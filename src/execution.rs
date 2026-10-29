@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::classfile::{ClassFile, Code, Constant, Member};
+use crate::classfile::{parse_class, ClassFile, Code, Constant, Member, ParseError};
 
 const MAX_CODE: usize = 4096;
 const MAX_STACK: usize = 64;
@@ -17,6 +17,13 @@ const MAX_METHODS: usize = 64;
 const MAX_OBJECTS: usize = 64;
 const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
+const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
+const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
+const CHECKPOINT_FORMAT_VERSION: u16 = 1;
+const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 1;
+const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
+const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
+const CHECKPOINT_HEADER_LEN: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrepareError {
@@ -30,6 +37,7 @@ pub enum PrepareErrorKind {
     AmbiguousMethod,
     UnsupportedMethod(&'static str),
     UnsupportedOpcode(u8),
+    AllocationFailed,
     TruncatedOperand,
     InvalidLocal,
     UninitializedLocal,
@@ -56,6 +64,39 @@ pub enum PrepareErrorKind {
     UnresolvedField,
     InvalidExceptionHandler,
     UnsupportedExceptionHandler(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReferenceProgramError {
+    InputTooLarge,
+    AllocationFailed,
+    ClassFile(ParseError),
+    Prepare(PrepareError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckpointError {
+    UnboundProgram,
+    UnsupportedState,
+    InputTooLarge,
+    InvalidHeader,
+    UnsupportedFormatVersion,
+    UnsupportedRuntimeVersion,
+    InvalidLength,
+    ChecksumMismatch,
+    ProgramMismatch,
+    InvalidEncoding,
+    InvalidFrame,
+    InvalidObjectGraph,
+    AllocationFailed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProgramIdentity {
+    preparation_mode: u8,
+    entry_name: Vec<u8>,
+    entry_descriptor: Vec<u8>,
+    class_file: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,6 +226,7 @@ pub struct IntProgram {
     methods: Vec<MethodProgram>,
     entry: usize,
     fields: Vec<FieldProgram>,
+    checkpoint_identity: Option<ProgramIdentity>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -484,6 +526,18 @@ impl MethodProgram {
         methods: &[MethodProgram],
         fields: &[FieldProgram],
     ) -> Result<(), PrepareError> {
+        self.validate_at_positions(methods, fields, &[]).map(|_| ())
+    }
+
+    /// Validate the method with the same data-flow analysis used at prepare
+    /// time, returning only requested instruction-entry facts. Checkpoint
+    /// validation uses this to avoid retaining dense verifier state per method.
+    fn validate_at_positions(
+        &self,
+        methods: &[MethodProgram],
+        fields: &[FieldProgram],
+        requested_positions: &[usize],
+    ) -> Result<Vec<FrameShape>, PrepareError> {
         let instructions = &self.instructions;
         let mut entry = FrameShape {
             stack: Vec::new(),
@@ -898,7 +952,18 @@ impl MethodProgram {
                 return Err(error(instructions[index].pc, kind));
             }
         }
-        Ok(())
+        let mut requested = Vec::new();
+        requested
+            .try_reserve_exact(requested_positions.len())
+            .map_err(|_| error(self.code_len, PrepareErrorKind::AllocationFailed))?;
+        for &position in requested_positions {
+            let state = states
+                .get(position)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| error(self.code_len, PrepareErrorKind::UnreachableInstruction))?;
+            requested.push(state.clone());
+        }
+        Ok(requested)
     }
 }
 
@@ -1082,6 +1147,7 @@ impl IntProgram {
             methods: vec![method],
             entry: 0,
             fields: Vec::new(),
+            checkpoint_identity: None,
         })
     }
 
@@ -1234,6 +1300,7 @@ impl IntProgram {
             methods,
             entry: 0,
             fields: Vec::new(),
+            checkpoint_identity: None,
         })
     }
 
@@ -1661,7 +1728,48 @@ impl IntProgram {
             methods,
             entry: 0,
             fields,
+            checkpoint_identity: None,
         })
+    }
+
+    /// Parse and prepare a bounded reference program while retaining the exact
+    /// input bytes and selected entry identity required by checkpoint binding.
+    pub fn prepare_reference_program_from_bytes(
+        class_bytes: &[u8],
+        entry_name: &[u8],
+        entry_descriptor: &[u8],
+    ) -> Result<Self, ReferenceProgramError> {
+        if class_bytes.len() > MAX_CHECKPOINT_CLASS_BYTES
+            || entry_name.len() > usize::from(u16::MAX)
+            || entry_descriptor.len() > usize::from(u16::MAX)
+        {
+            return Err(ReferenceProgramError::InputTooLarge);
+        }
+        let class = parse_class(class_bytes).map_err(ReferenceProgramError::ClassFile)?;
+        let mut program = Self::prepare_reference_program(&class, entry_name, entry_descriptor)
+            .map_err(ReferenceProgramError::Prepare)?;
+        let mut owned_name = Vec::new();
+        owned_name
+            .try_reserve_exact(entry_name.len())
+            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        owned_name.extend_from_slice(entry_name);
+        let mut owned_descriptor = Vec::new();
+        owned_descriptor
+            .try_reserve_exact(entry_descriptor.len())
+            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        owned_descriptor.extend_from_slice(entry_descriptor);
+        let mut owned_class = Vec::new();
+        owned_class
+            .try_reserve_exact(class_bytes.len())
+            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        owned_class.extend_from_slice(class_bytes);
+        program.checkpoint_identity = Some(ProgramIdentity {
+            preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
+            entry_name: owned_name,
+            entry_descriptor: owned_descriptor,
+            class_file: owned_class,
+        });
+        Ok(program)
     }
 
     pub fn code_len(&self) -> usize {
@@ -2144,6 +2252,13 @@ fn supported_method_arguments(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObjectId(usize);
 
+impl ObjectId {
+    /// Stable machine-local logical ID for explicit trace and fixture output.
+    pub fn logical_id(self) -> u16 {
+        u16::try_from(self.0).expect("object IDs are bounded by the machine limit")
+    }
+}
+
 /// Inspection value owned by one `IntMachine`; object IDs are meaningful only
 /// in the machine that produced them. References cannot be injected into it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2383,6 +2498,55 @@ impl IntMachine {
     pub fn object_count(&self) -> usize {
         self.objects.len()
     }
+
+    /// Encode a bounded running state. Programs prepared from mutable parsed
+    /// class models are intentionally executable but have no byte-bound image
+    /// identity and therefore cannot be checkpointed.
+    pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
+        let identity = self
+            .program
+            .checkpoint_identity
+            .as_ref()
+            .ok_or(CheckpointError::UnboundProgram)?;
+        validate_checkpoint_state(
+            &self.program,
+            identity,
+            &self.static_fields,
+            &self.objects,
+            &self.frames,
+            self.outcome,
+        )?;
+        encode_checkpoint(self, identity)
+    }
+
+    /// Validate an image against this machine's immutable prepared program,
+    /// build a complete candidate off to the side, then replace logical state
+    /// in one commit. Every error leaves this machine unchanged.
+    pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
+        if self.outcome != MachineOutcome::Running {
+            return Err(CheckpointError::UnsupportedState);
+        }
+        let identity = self
+            .program
+            .checkpoint_identity
+            .as_ref()
+            .ok_or(CheckpointError::UnboundProgram)?;
+        let candidate = decode_checkpoint(&self.program, identity, image)?;
+        validate_checkpoint_state(
+            &self.program,
+            identity,
+            &candidate.static_fields,
+            &candidate.objects,
+            &candidate.frames,
+            MachineOutcome::Running,
+        )?;
+        self.static_fields = candidate.static_fields;
+        self.objects = candidate.objects;
+        self.frames = candidate.frames;
+        self.outcome = MachineOutcome::Running;
+        Ok(())
+    }
+
     /// Return the immutable logical creation trace for a completed Throwable.
     /// Object references and incomplete constructor chains have no trace view.
     pub fn throwable_trace(&self, id: ObjectId) -> Option<&[ThrowableTraceFrame]> {
@@ -2796,6 +2960,688 @@ impl IntMachine {
     }
 }
 
+struct CheckpointWriter {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl CheckpointWriter {
+    fn new(limit: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            limit,
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> Result<(), CheckpointError> {
+        let new_len = self
+            .bytes
+            .len()
+            .checked_add(bytes.len())
+            .ok_or(CheckpointError::InputTooLarge)?;
+        if new_len > self.limit {
+            return Err(CheckpointError::InputTooLarge);
+        }
+        self.bytes
+            .try_reserve(bytes.len())
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn u8(&mut self, value: u8) -> Result<(), CheckpointError> {
+        self.push(&[value])
+    }
+
+    fn u16(&mut self, value: usize) -> Result<(), CheckpointError> {
+        let value = u16::try_from(value).map_err(|_| CheckpointError::InputTooLarge)?;
+        self.push(&value.to_be_bytes())
+    }
+
+    fn u32(&mut self, value: usize) -> Result<(), CheckpointError> {
+        let value = u32::try_from(value).map_err(|_| CheckpointError::InputTooLarge)?;
+        self.push(&value.to_be_bytes())
+    }
+
+    fn i32(&mut self, value: i32) -> Result<(), CheckpointError> {
+        self.push(&value.to_be_bytes())
+    }
+}
+
+fn encode_checkpoint(
+    machine: &IntMachine,
+    identity: &ProgramIdentity,
+) -> Result<Vec<u8>, CheckpointError> {
+    if identity.preparation_mode != CHECKPOINT_REFERENCE_PREPARATION_MODE
+        || identity.class_file.len() > MAX_CHECKPOINT_CLASS_BYTES
+    {
+        return Err(CheckpointError::UnsupportedState);
+    }
+    let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
+    payload.u8(identity.preparation_mode)?;
+    payload.u16(identity.entry_name.len())?;
+    payload.push(&identity.entry_name)?;
+    payload.u16(identity.entry_descriptor.len())?;
+    payload.push(&identity.entry_descriptor)?;
+    payload.u32(identity.class_file.len())?;
+    payload.push(&identity.class_file)?;
+    payload.u8(0)?; // Running outcome.
+    payload.u16(machine.static_fields.len())?;
+    for value in &machine.static_fields {
+        encode_value(&mut payload, Some(*value))?;
+    }
+    payload.u16(machine.objects.len())?;
+    for (index, object) in machine.objects.iter().enumerate() {
+        payload.u16(index + 1)?;
+        payload.u8(1)?; // Guest class.
+        payload.u8(u8::from(object.construction_complete))?;
+        payload.u16(object.fields.len())?;
+        for value in &object.fields {
+            encode_value(&mut payload, Some(*value))?;
+        }
+    }
+    payload.u16(machine.frames.len())?;
+    for frame in &machine.frames {
+        payload.u16(frame.method)?;
+        let method = &machine.program.methods[frame.method];
+        let pc = method
+            .instructions
+            .get(frame.position)
+            .ok_or(CheckpointError::InvalidFrame)?
+            .pc;
+        payload.u16(pc)?;
+        match frame.call_site_pc {
+            None => payload.u8(0)?,
+            Some(pc) => {
+                payload.u8(1)?;
+                payload.u16(pc)?;
+            }
+        }
+        payload.u16(frame.locals.len())?;
+        for value in &frame.locals {
+            encode_value(&mut payload, *value)?;
+        }
+        payload.u16(frame.stack.len())?;
+        for value in &frame.stack {
+            encode_value(&mut payload, Some(*value))?;
+        }
+    }
+
+    let mut image = CheckpointWriter::new(MAX_CHECKPOINT_BYTES);
+    image.push(CHECKPOINT_MAGIC)?;
+    image.push(&CHECKPOINT_FORMAT_VERSION.to_be_bytes())?;
+    image.push(&CHECKPOINT_RUNTIME_SEMANTICS_VERSION.to_be_bytes())?;
+    image.u32(payload.bytes.len())?;
+    image.push(&[0, 0, 0, 0])?;
+    image.push(&payload.bytes)?;
+    let checksum = crc32_parts(&image.bytes[..16], &image.bytes[CHECKPOINT_HEADER_LEN..]);
+    image.bytes[16..20].copy_from_slice(&checksum.to_be_bytes());
+    Ok(image.bytes)
+}
+
+fn encode_value(
+    writer: &mut CheckpointWriter,
+    value: Option<Value>,
+) -> Result<(), CheckpointError> {
+    match value {
+        None => writer.u8(0),
+        Some(Value::Int(value)) => {
+            writer.u8(1)?;
+            writer.i32(value)
+        }
+        Some(Value::Null) => writer.u8(2),
+        Some(Value::Object(id)) => {
+            writer.u8(3)?;
+            writer.u16(id.0)
+        }
+        Some(Value::UninitializedObject(_)) => Err(CheckpointError::UnsupportedState),
+    }
+}
+
+struct CheckpointReader<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+}
+
+impl<'a> CheckpointReader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, offset: 0 }
+    }
+
+    fn take(&mut self, count: usize) -> Result<&'a [u8], CheckpointError> {
+        let end = self
+            .offset
+            .checked_add(count)
+            .ok_or(CheckpointError::InvalidLength)?;
+        let result = self
+            .bytes
+            .get(self.offset..end)
+            .ok_or(CheckpointError::InvalidLength)?;
+        self.offset = end;
+        Ok(result)
+    }
+
+    fn u8(&mut self) -> Result<u8, CheckpointError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u16(&mut self) -> Result<usize, CheckpointError> {
+        Ok(u16::from_be_bytes(self.take(2)?.try_into().expect("two bytes")) as usize)
+    }
+
+    fn u32(&mut self) -> Result<usize, CheckpointError> {
+        usize::try_from(u32::from_be_bytes(
+            self.take(4)?.try_into().expect("four bytes"),
+        ))
+        .map_err(|_| CheckpointError::InvalidLength)
+    }
+
+    fn i32(&mut self) -> Result<i32, CheckpointError> {
+        Ok(i32::from_be_bytes(
+            self.take(4)?.try_into().expect("four bytes"),
+        ))
+    }
+
+    fn finish(self) -> Result<(), CheckpointError> {
+        if self.offset == self.bytes.len() {
+            Ok(())
+        } else {
+            Err(CheckpointError::InvalidLength)
+        }
+    }
+}
+
+struct CheckpointCandidate {
+    static_fields: Vec<Value>,
+    objects: Vec<ObjectRecord>,
+    frames: Vec<IntFrame>,
+}
+
+fn decode_checkpoint(
+    program: &IntProgram,
+    identity: &ProgramIdentity,
+    image: &[u8],
+) -> Result<CheckpointCandidate, CheckpointError> {
+    if image.len() > MAX_CHECKPOINT_BYTES {
+        return Err(CheckpointError::InputTooLarge);
+    }
+    if image.len() < CHECKPOINT_HEADER_LEN || &image[..8] != CHECKPOINT_MAGIC {
+        return Err(CheckpointError::InvalidHeader);
+    }
+    let format_version = u16::from_be_bytes(image[8..10].try_into().expect("header slice"));
+    if format_version != CHECKPOINT_FORMAT_VERSION {
+        return Err(CheckpointError::UnsupportedFormatVersion);
+    }
+    let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
+    if runtime_version != CHECKPOINT_RUNTIME_SEMANTICS_VERSION {
+        return Err(CheckpointError::UnsupportedRuntimeVersion);
+    }
+    let payload_len = u32::from_be_bytes(image[12..16].try_into().expect("header slice")) as usize;
+    if payload_len != image.len() - CHECKPOINT_HEADER_LEN {
+        return Err(CheckpointError::InvalidLength);
+    }
+    let expected_checksum = u32::from_be_bytes(image[16..20].try_into().expect("header slice"));
+    if crc32_parts(&image[..16], &image[CHECKPOINT_HEADER_LEN..]) != expected_checksum {
+        return Err(CheckpointError::ChecksumMismatch);
+    }
+
+    let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
+    if reader.u8()? != identity.preparation_mode {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    let entry_name_len = reader.u16()?;
+    if reader.take(entry_name_len)? != identity.entry_name {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    let descriptor_len = reader.u16()?;
+    if reader.take(descriptor_len)? != identity.entry_descriptor {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    let class_len = reader.u32()?;
+    if class_len > MAX_CHECKPOINT_CLASS_BYTES {
+        return Err(CheckpointError::InputTooLarge);
+    }
+    if reader.take(class_len)? != identity.class_file {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    if reader.u8()? != 0 {
+        return Err(CheckpointError::UnsupportedState);
+    }
+
+    let static_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
+    let mut static_fields = Vec::new();
+    static_fields
+        .try_reserve_exact(static_count)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for _ in 0..static_count {
+        static_fields.push(decode_value(&mut reader, false)?.expect("nonempty field value"));
+    }
+
+    let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+    let mut objects = Vec::new();
+    objects
+        .try_reserve_exact(object_count)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for index in 0..object_count {
+        if reader.u16()? != index + 1 || reader.u8()? != 1 || reader.u8()? != 1 {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
+        let mut fields = Vec::new();
+        fields
+            .try_reserve_exact(field_count)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for _ in 0..field_count {
+            fields.push(decode_value(&mut reader, false)?.expect("nonempty field value"));
+        }
+        objects.push(ObjectRecord {
+            class: ClassId::Guest,
+            construction_complete: true,
+            throwable_trace: None,
+            fields,
+        });
+    }
+
+    let frame_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
+    if frame_count == 0 {
+        return Err(CheckpointError::InvalidFrame);
+    }
+    let mut frames = Vec::new();
+    frames
+        .try_reserve_exact(frame_count)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for _ in 0..frame_count {
+        let method_id = reader.u16()?;
+        let method = program
+            .methods
+            .get(method_id)
+            .ok_or(CheckpointError::InvalidFrame)?;
+        let next_pc = reader.u16()?;
+        let position = method
+            .instructions
+            .binary_search_by_key(&next_pc, |instruction| instruction.pc)
+            .map_err(|_| CheckpointError::InvalidFrame)?;
+        let call_site_pc = match reader.u8()? {
+            0 => None,
+            1 => Some(reader.u16()?),
+            _ => return Err(CheckpointError::InvalidEncoding),
+        };
+        let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
+        if local_count != method.max_locals {
+            return Err(CheckpointError::InvalidFrame);
+        }
+        let mut locals = Vec::new();
+        locals
+            .try_reserve_exact(local_count)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for _ in 0..local_count {
+            locals.push(decode_value(&mut reader, true)?);
+        }
+        let stack_count = bounded_count(reader.u16()?, MAX_STACK)?;
+        if stack_count > method.max_stack {
+            return Err(CheckpointError::InvalidFrame);
+        }
+        let mut stack = Vec::new();
+        stack
+            .try_reserve_exact(stack_count)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for _ in 0..stack_count {
+            stack.push(decode_value(&mut reader, false)?.expect("nonempty stack value"));
+        }
+        frames.push(IntFrame {
+            method: method_id,
+            position,
+            call_site_pc,
+            constructor_receiver: None,
+            constructor_super_initialized: false,
+            stack,
+            locals,
+        });
+    }
+    reader.finish()?;
+    Ok(CheckpointCandidate {
+        static_fields,
+        objects,
+        frames,
+    })
+}
+
+fn bounded_count(count: usize, maximum: usize) -> Result<usize, CheckpointError> {
+    if count > maximum {
+        Err(CheckpointError::InputTooLarge)
+    } else {
+        Ok(count)
+    }
+}
+
+fn decode_value(
+    reader: &mut CheckpointReader<'_>,
+    allow_empty: bool,
+) -> Result<Option<Value>, CheckpointError> {
+    match reader.u8()? {
+        0 if allow_empty => Ok(None),
+        0 => Err(CheckpointError::InvalidEncoding),
+        1 => Ok(Some(Value::Int(reader.i32()?))),
+        2 => Ok(Some(Value::Null)),
+        3 => Ok(Some(Value::Object(ObjectId(reader.u16()?)))),
+        _ => Err(CheckpointError::InvalidEncoding),
+    }
+}
+
+fn crc32_parts(first: &[u8], second: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for byte in first.iter().chain(second) {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            let mask = 0u32.wrapping_sub(crc & 1);
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+#[derive(Clone, Copy)]
+enum RequestedFact {
+    Frame(usize),
+    Caller(usize),
+}
+
+fn validate_checkpoint_state(
+    program: &IntProgram,
+    identity: &ProgramIdentity,
+    static_fields: &[Value],
+    objects: &[ObjectRecord],
+    frames: &[IntFrame],
+    outcome: MachineOutcome,
+) -> Result<(), CheckpointError> {
+    if outcome != MachineOutcome::Running
+        || identity.preparation_mode != CHECKPOINT_REFERENCE_PREPARATION_MODE
+        || identity.class_file.len() > MAX_CHECKPOINT_CLASS_BYTES
+        || identity.entry_descriptor != b"()I"
+        || frames.is_empty()
+        || frames.len() > MAX_FRAMES
+        || objects.len() > MAX_OBJECTS
+        || program.methods.len() > MAX_METHODS + 2
+        || program.entry >= program.methods.len()
+        || identity.entry_name != program.methods[program.entry].name
+        || identity.entry_descriptor != program.methods[program.entry].descriptor
+        || program.methods[program.entry].return_type != ReturnType::Int
+    {
+        return Err(CheckpointError::UnsupportedState);
+    }
+
+    let expected_static_count = program
+        .fields
+        .iter()
+        .filter(|field| field.is_static)
+        .count();
+    let expected_instance_count = program.fields.len() - expected_static_count;
+    if static_fields.len() != expected_static_count {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
+    for field in program.fields.iter().filter(|field| field.is_static) {
+        let value = *static_fields
+            .get(field.slot)
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        validate_typed_value(value, field.value_type, objects)?;
+    }
+
+    for object in objects {
+        if object.class != ClassId::Guest
+            || !object.construction_complete
+            || object.throwable_trace.is_some()
+        {
+            return Err(CheckpointError::UnsupportedState);
+        }
+        if object.fields.len() != expected_instance_count {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        for field in program.fields.iter().filter(|field| !field.is_static) {
+            let value = *object
+                .fields
+                .get(field.slot)
+                .ok_or(CheckpointError::InvalidObjectGraph)?;
+            validate_typed_value(value, field.value_type, objects)?;
+        }
+    }
+
+    let mut requested_by_method = Vec::new();
+    requested_by_method
+        .try_reserve_exact(program.methods.len())
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for _ in &program.methods {
+        requested_by_method.push(Vec::<(usize, RequestedFact)>::new());
+    }
+
+    for (frame_index, frame) in frames.iter().enumerate() {
+        let method = program
+            .methods
+            .get(frame.method)
+            .ok_or(CheckpointError::InvalidFrame)?;
+        if method.owner != ClassId::Guest
+            || method.constructor
+            || frame.constructor_receiver.is_some()
+            || frame.constructor_super_initialized
+            || frame.position >= method.instructions.len()
+            || frame.locals.len() != method.max_locals
+            || frame.stack.len() > method.max_stack
+        {
+            return Err(CheckpointError::UnsupportedState);
+        }
+        if frame_index == 0 {
+            if frame.method != program.entry || frame.call_site_pc.is_some() {
+                return Err(CheckpointError::InvalidFrame);
+            }
+        } else if frame.call_site_pc.is_none() {
+            return Err(CheckpointError::InvalidFrame);
+        }
+        for value in frame.locals.iter().flatten().copied() {
+            validate_heap_reference(value, objects)?;
+        }
+        for value in frame.stack.iter().copied() {
+            validate_heap_reference(value, objects)?;
+        }
+        let requests = &mut requested_by_method[frame.method];
+        requests
+            .try_reserve(1)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        requests.push((frame.position, RequestedFact::Frame(frame_index)));
+    }
+
+    for child_index in 1..frames.len() {
+        let parent_index = child_index - 1;
+        let parent = &frames[parent_index];
+        let child = &frames[child_index];
+        let parent_method = &program.methods[parent.method];
+        let call_pc = child.call_site_pc.ok_or(CheckpointError::InvalidFrame)?;
+        let call_position = parent_method
+            .instructions
+            .binary_search_by_key(&call_pc, |instruction| instruction.pc)
+            .map_err(|_| CheckpointError::InvalidFrame)?;
+        if parent.position != call_position + 1
+            || !matches!(
+                parent_method.instructions[call_position].op,
+                Op::Call(target) if target == child.method
+            )
+        {
+            return Err(CheckpointError::InvalidFrame);
+        }
+        let requests = &mut requested_by_method[parent.method];
+        requests
+            .try_reserve(1)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        requests.push((call_position, RequestedFact::Caller(child_index)));
+    }
+
+    for (method_id, requests) in requested_by_method.iter().enumerate() {
+        if requests.is_empty() {
+            continue;
+        }
+        let method = &program.methods[method_id];
+        let mut positions = Vec::new();
+        positions
+            .try_reserve_exact(requests.len())
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        positions.extend(requests.iter().map(|(position, _)| *position));
+        let shapes = method
+            .validate_at_positions(&program.methods, &program.fields, &positions)
+            .map_err(|error| {
+                if error.kind == PrepareErrorKind::AllocationFailed {
+                    CheckpointError::AllocationFailed
+                } else {
+                    CheckpointError::InvalidFrame
+                }
+            })?;
+        for ((position, request), shape) in requests.iter().zip(shapes.iter()) {
+            match *request {
+                RequestedFact::Frame(frame_index) => {
+                    validate_frame_against_shape(
+                        &frames[frame_index],
+                        shape,
+                        objects,
+                        frame_index + 1 == frames.len(),
+                    )?;
+                }
+                RequestedFact::Caller(child_index) => {
+                    let parent_index = child_index - 1;
+                    let parent = &frames[parent_index];
+                    let instruction = &program.methods[parent.method].instructions[*position];
+                    let Op::Call(target) = instruction.op else {
+                        return Err(CheckpointError::InvalidFrame);
+                    };
+                    if target != frames[child_index].method {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    let callee = &program.methods[target];
+                    let prefix_len = shape
+                        .stack
+                        .len()
+                        .checked_sub(callee.parameters.len())
+                        .ok_or(CheckpointError::InvalidFrame)?;
+                    if parent.stack.len() != prefix_len {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    for (actual, expected) in parent.stack.iter().zip(&shape.stack[..prefix_len]) {
+                        validate_value_against_fact(*actual, *expected, objects)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_frame_against_shape(
+    frame: &IntFrame,
+    shape: &FrameShape,
+    objects: &[ObjectRecord],
+    check_stack: bool,
+) -> Result<(), CheckpointError> {
+    if (check_stack && frame.stack.len() != shape.stack.len())
+        || frame.locals.len() != shape.locals.len()
+    {
+        return Err(CheckpointError::InvalidFrame);
+    }
+    if check_stack {
+        for (actual, expected) in frame.stack.iter().zip(&shape.stack) {
+            validate_value_against_fact(*actual, *expected, objects)?;
+        }
+    }
+    for (actual, expected) in frame.locals.iter().zip(&shape.locals) {
+        match expected {
+            Some(expected) => {
+                let actual = actual.ok_or(CheckpointError::InvalidFrame)?;
+                validate_value_against_fact(actual, *expected, objects)?;
+            }
+            None => {
+                if let Some(actual) = actual {
+                    validate_heap_reference(*actual, objects)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_value_against_fact(
+    value: Value,
+    expected: VerificationValue,
+    objects: &[ObjectRecord],
+) -> Result<(), CheckpointError> {
+    validate_heap_reference(value, objects)?;
+    let matches = match (value, expected) {
+        (Value::Int(_), VerificationValue::Int) => true,
+        (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
+        (Value::Object(id), VerificationValue::Reference(class)) => {
+            let actual = objects
+                .get(
+                    id.0.checked_sub(1)
+                        .ok_or(CheckpointError::InvalidObjectGraph)?,
+                )
+                .ok_or(CheckpointError::InvalidObjectGraph)?
+                .class;
+            class_assignable(actual, class)
+        }
+        (_, VerificationValue::Uninitialized { .. } | VerificationValue::UninitializedThis(_)) => {
+            return Err(CheckpointError::UnsupportedState)
+        }
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(CheckpointError::InvalidFrame)
+    }
+}
+
+fn validate_typed_value(
+    value: Value,
+    expected: ValueType,
+    objects: &[ObjectRecord],
+) -> Result<(), CheckpointError> {
+    validate_heap_reference(value, objects)?;
+    let matches = match (value, expected) {
+        (Value::Int(_), ValueType::Int) => true,
+        (Value::Null, ValueType::Reference(_)) => true,
+        (Value::Object(id), ValueType::Reference(class)) => {
+            let actual = objects
+                .get(
+                    id.0.checked_sub(1)
+                        .ok_or(CheckpointError::InvalidObjectGraph)?,
+                )
+                .ok_or(CheckpointError::InvalidObjectGraph)?
+                .class;
+            class_assignable(actual, class)
+        }
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(CheckpointError::InvalidObjectGraph)
+    }
+}
+
+fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(), CheckpointError> {
+    match value {
+        Value::Int(_) | Value::Null => Ok(()),
+        Value::Object(id) => match objects.get(
+            id.0.checked_sub(1)
+                .ok_or(CheckpointError::InvalidObjectGraph)?,
+        ) {
+            Some(object) if object.class == ClassId::Guest && object.construction_complete => {
+                Ok(())
+            }
+            _ => Err(CheckpointError::InvalidObjectGraph),
+        },
+        Value::UninitializedObject(_) => Err(CheckpointError::UnsupportedState),
+    }
+}
+
+fn class_assignable(actual: ClassId, expected: ClassId) -> bool {
+    actual == expected || expected == ClassId::Object
+}
+
 fn reference_identity(value: Value) -> Option<ObjectId> {
     match value {
         Value::Null => None,
@@ -2835,6 +3681,8 @@ mod tests {
         include_bytes!("../tests/fixtures/compiled/ExceptionIdentity.class");
     const GUEST_STATE_GRAPH: &[u8] =
         include_bytes!("../tests/fixtures/compiled/GuestStateGraph.class");
+    const CHECKPOINT_STATE: &[u8] =
+        include_bytes!("../tests/fixtures/compiled/CheckpointState.class");
     const NESTED_STATIC_CALLS: &[u8] =
         include_bytes!("../tests/fixtures/compiled/NestedStaticCalls.class");
 
@@ -3720,6 +4568,7 @@ mod tests {
             methods,
             entry: 0,
             fields: Vec::new(),
+            checkpoint_identity: None,
         });
 
         while vm.object_count() < MAX_OBJECTS || vm.frames().len() != 1 || vm.frame_pc(0) != Some(2)
@@ -3874,6 +4723,7 @@ mod tests {
             methods,
             entry: 0,
             fields,
+            checkpoint_identity: None,
         };
         let mut vm = IntMachine::new(program);
 
@@ -3928,6 +4778,7 @@ mod tests {
             methods: vec![method],
             entry: 0,
             fields,
+            checkpoint_identity: None,
         });
         assert_eq!(vm.step(), Step::Advanced { next_pc: 1 });
         assert_eq!(vm.operand_stack(), &[Value::Null]);
@@ -3986,6 +4837,7 @@ mod tests {
             methods: vec![put_method],
             entry: 0,
             fields: vm.program.fields.clone(),
+            checkpoint_identity: None,
         });
         assert_eq!(put_vm.step(), Step::Advanced { next_pc: 1 });
         assert_eq!(put_vm.step(), Step::Advanced { next_pc: 2 });
@@ -4286,6 +5138,7 @@ mod tests {
             methods,
             entry: 0,
             fields: Vec::new(),
+            checkpoint_identity: None,
         });
 
         assert_eq!(vm.run(64), None);
@@ -4334,6 +5187,7 @@ mod tests {
                 methods: vec![method],
                 entry: 0,
                 fields: Vec::new(),
+                checkpoint_identity: None,
             })
             .run(10),
             Some(0)
@@ -4381,5 +5235,58 @@ mod tests {
             .unwrap_err(),
             error(1, PrepareErrorKind::UnsupportedOpcode(0x9b))
         );
+    }
+
+    #[test]
+    fn checkpoint_reuses_current_verifier_facts_without_argument_history() {
+        let program =
+            IntProgram::prepare_reference_program_from_bytes(CHECKPOINT_STATE, b"evaluate", b"()I")
+                .unwrap();
+        let caller = &program.methods[program.entry];
+        let call_position = caller
+            .instructions
+            .iter()
+            .position(|instruction| instruction.pc == 30)
+            .unwrap();
+        let continuation_position = caller
+            .instructions
+            .iter()
+            .position(|instruction| instruction.pc == 33)
+            .unwrap();
+        let shapes = caller
+            .validate_at_positions(
+                &program.methods,
+                &program.fields,
+                &[call_position, continuation_position],
+            )
+            .unwrap();
+        assert_eq!(
+            shapes[0].stack,
+            [VerificationValue::Int, VerificationValue::Int]
+        );
+        assert_eq!(shapes[0].locals[1], None);
+        assert_eq!(
+            shapes[1].stack,
+            [VerificationValue::Int, VerificationValue::Int]
+        );
+
+        let mut machine = IntMachine::new(program);
+        for _ in 0..100 {
+            if machine.frames().len() == 2
+                && machine.frame_method_signature(1)
+                    == Some((b"helper".as_slice(), b"(I)I".as_slice()))
+                && machine.frame_pc(1) == Some(2)
+            {
+                break;
+            }
+            assert!(matches!(machine.step(), Step::Advanced { .. }));
+        }
+        assert_eq!(machine.frame_pc(0), Some(33));
+        assert_eq!(machine.frames()[0].operand_stack(), &[Value::Int(5)]);
+        assert_eq!(machine.frames()[0].locals()[1], Some(Value::Int(99)));
+        assert_eq!(machine.frames()[1].locals(), &[Some(Value::Int(3))]);
+        machine
+            .checkpoint()
+            .expect("stale local and changed callee argument are valid");
     }
 }

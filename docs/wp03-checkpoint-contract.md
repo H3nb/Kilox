@@ -1,10 +1,11 @@
 # WP03 bounded checkpoint-feasibility contract
 
-**Status:** local design contract only. No codec, restore path, cross-process
-test, G3 pass, runtime acceptance, or specification-use clearance is claimed.
-This increment reuses the admitted W13 `GuestStateGraph` program and
-`IntMachine`; it does not broaden class loading, execution, or host APIs. The
-fixture's compiler and class provenance remain in the
+**Status:** local bounded implementation and feasibility evidence. This
+increment adds one versioned codec, staged restore, and an independent-process
+test for the declared subset. It does not claim accepted G3 completion, runtime
+acceptance, or specification-use clearance. It reuses the admitted W13
+`GuestStateGraph` program and `IntMachine`; it does not broaden class loading,
+execution, or host APIs. The fixture's compiler and class provenance remain in the
 [fixture manifest](../tests/fixtures/manifest.json), and its executable
 boundary remains in the [WP02 contract](wp02-execution-contract.md).
 
@@ -306,3 +307,31 @@ The encoding, checksum, size limits, restore transaction, and process harness
 are project policy. G3 acceptance still requires the independent process,
 continuation-trace, final-value, and failure-atomicity evidence in the
 [validation plan](validation-plan.md#required-invariants-for-g3).
+
+## Local implementation evidence
+
+`IntProgram::prepare_reference_program_from_bytes` parses and retains the
+bounded original class bytes and selected entry tuple. The legacy mutable-model
+preparation path remains executable but has no checkpoint identity.
+`IntMachine::checkpoint` emits this schema; `restore_checkpoint` checks a
+fresh running target, decodes into bounded candidate vectors, validates the
+program binding, graph, types, active PCs and call chain, and only then replaces
+the four logical state components. The implementation uses CRC-32/ISO-HDLC
+from the standard library and adds no crate dependency.
+
+The committed original `CheckpointState` fixture protects structural cases
+beyond the graph example: it suspends a caller with a stack prefix, retains a
+stale initialized value in a verifier-unusable local, and changes a consumed
+callee argument in its local array. Its second `()I` entry checks that raw class
+equality alone does not bind different preparations. Provenance is recorded in
+the fixture manifest and README.
+
+`tests/checkpoint_tests.rs` launches producer A, waits for A's successful OS
+exit, then starts fresh restorer B; the supervisor owns no machine. It compares
+the explicit continuation trace and final guest observations. A fresh process
+C restores a CRC-recomputed image with the child payload changed from 15 to 14;
+the guest returns 15 and the observed payload remains 14. Separate restore
+cases cover truncation, checksum, header/runtime/mode, exact class and entry
+identity, invalid PC, dangling object reference, an unbound target, terminal
+target, and preservation/continued execution after failure. These are local
+tests of the declared experiment, not a public compatibility result.

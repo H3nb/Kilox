@@ -129,6 +129,25 @@
       "sha256": "71f273310b3ac9302ee579d41cc7e633e8ab20b2ab395beaa9a3e3207c7e0cbd",
       "expected": "GuestStateGraph.evaluate()I returns 0; new creates default guest fields before the distinct constructor step; guest constructors update machine-local fields/statics; root/next aliases preserve identity across same-class helpers; host inspection stops before finish(LGuestStateGraph;LGuestStateGraph;LGuestStateGraph;)I at PC 0",
       "specification": "JVMS Second Edition §§2.5.1,4.1,4.3.2,4.5,4.7.2,4.8.2,4.9.4,5.4.2,5.4.3.2,5.5 and ch. 6 new, ifeq, ifne, invokespecial, getfield, putfield, getstatic, putstatic; no CLDC StackMap claim"
+    },
+    {
+      "path": "compiled/CheckpointState.class",
+      "source": "java/CheckpointState.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original WP03 checkpoint-boundary source fixture",
+      "source_bytes_normalized": 560,
+      "source_sha256": "8938821913d28709e4deb93a29b8a575735706527de57c30e3112f6f79286906",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
+      "compiler_input_bytes": 560,
+      "compiler_input_sha256": "8938821913d28709e4deb93a29b8a575735706527de57c30e3112f6f79286906",
+      "compiler_input_note": "The compiler consumed the committed source bytes with LF line endings",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/CheckpointState.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "sha256": "7748e67f0962a2874844cdee9bb8b2c77d06a90e0fc2802366121c8ca8d89387",
+      "expected": "evaluate()I suspends at helper(I)I with a caller stack prefix, stale initialized but verifier-unusable caller local, and callee local changed from the original argument; same class has a distinct second ()I entry for binding checks",
+      "specification": "JVMS Second Edition §§3.6,4.3.3,4.7.3,4.9.2 and ch. 6 invokestatic, istore, iadd; no CLDC StackMap claim"
     }
   ]
 }

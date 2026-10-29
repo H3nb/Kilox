@@ -2,7 +2,7 @@
 
 **Experimental, independent Java ME VM research in Rust** — investigating whether a VM that owns its execution state can support reliable checkpoint/restore and eventually rewind. Intended as a possible *optional* engine for JL-Mod Plus, **not** a replacement for its existing Android runtime.
 
-> **Current status — G1 and bounded WP02 execution experiments (partial G2).** G1 reads bounded CLDC-era class structures. WP02 validates and steps a restricted integer `()I` / `(I)I` subset, plus local-only Object/Throwable identity, explicit non-null Throwable propagation, and one guest-state graph with VM-owned object identity, guest fields and per-machine statics. These are **not** full class-file/CLDC verification, a general bytecode interpreter, a general-purpose object heap, general exception semantics, a MIDlet runtime, functioning snapshot, or rewind. No Java ME compatibility or TCK certification is claimed.
+> **Current status — G1 and bounded WP02 execution experiments (partial G2).** G1 reads bounded CLDC-era class structures. WP02 validates and steps a restricted integer `()I` / `(I)I` subset, plus local-only Object/Throwable identity, explicit non-null Throwable propagation, and one guest-state graph with VM-owned object identity, guest fields and per-machine statics. A local W14 experiment now encodes and restores one bounded running state across distinct OS processes. These are **not** full class-file/CLDC verification, a general bytecode interpreter, a general-purpose object heap, general exception semantics, a MIDlet runtime, accepted G3 completion, or rewind. No Java ME compatibility or TCK certification is claimed.
 
 ## Research goals and gates
 
@@ -28,7 +28,7 @@ targets, not capabilities already implemented.
 - [`docs/architecture.md`](docs/architecture.md): current technical hypotheses and state ownership.
 - [`docs/validation-plan.md`](docs/validation-plan.md): gates with concrete success/failure evidence.
 - [`src/classfile.rs`](src/classfile.rs): G1 bounded, borrowed class-file reader (versions 45.x–48.0), not a verifier.
-- [`src/execution.rs`](src/execution.rs): WP02 bounded integer, reference-identity, guest-field/state and local-exception execution experiments with VM-owned frames; see [scope/limitations](docs/wp02-execution-contract.md).
+- [`src/execution.rs`](src/execution.rs): WP02 bounded integer, reference-identity, guest-field/state, local-exception, and local checkpoint experiments with VM-owned frames; see [execution scope](docs/wp02-execution-contract.md) and [checkpoint contract](docs/wp03-checkpoint-contract.md).
 - [`docs/testing.md`](docs/testing.md): original guest fixture policy, public CI and private compatibility corpus.
 - [`docs/adr/`](docs/adr/): accepted architectural decisions.
 

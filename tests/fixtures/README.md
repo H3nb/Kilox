@@ -227,7 +227,25 @@ does not complete an abandoned guest allocation. Fresh machines start with
 independent static state.
 
 This is a local execution experiment, not general class loading, class
-initialization, CLDC preverification, full exception semantics, snapshot or
-restore, or public CLDC/MIDP acceptance. Its field, opcode, constructor,
+initialization, CLDC preverification, full exception semantics, or public
+CLDC/MIDP acceptance. It does not establish snapshot/restore semantics beyond
+the separate W14 bounded image described below. Its field, opcode, constructor,
 inspection, and host-failure limits are in
 [`docs/wp02-execution-contract.md`](../../docs/wp02-execution-contract.md).
+
+### WP03 `CheckpointState.class` (local boundary and identity fixture)
+
+`CheckpointState.java` is an original GPL-3.0-only auxiliary fixture compiled
+with the permitted offline ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) using
+`-source 1.4 -target 1.4 -g:none`. The resulting 305-byte class is version
+48.0 with SHA-256
+`7748e67f0962a2874844cdee9bb8b2c77d06a90e0fc2802366121c8ca8d89387`; exact
+source and compiler-input hashes are in [`manifest.json`](manifest.json).
+
+The `evaluate()I` / `helper(I)I` path supplies a nonempty suspended caller
+stack prefix, an initialized value in a verifier-unusable local, and a callee
+local changed after its original argument was consumed. A second valid static
+`()I` entry in the same class protects entry-name binding. It exercises
+checkpoint validation of prepared control-flow facts, not guest field or heap
+semantics. It is a raw 48.0 class fixture, **not CLDC-preverified**.
