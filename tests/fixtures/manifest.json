@@ -97,7 +97,12 @@
       "source": "java/ExceptionIdentity.java",
       "license": "GPL-3.0-only",
       "authoring": "Original WP02-W9 source fixture; compiled for the WP02-W12 local exception experiment",
-      "source_sha256": "cef9f54f98b08be2d44617ad8c08622a9cf7bfd31e3599e8cb2fc91fe28ae6f6",
+      "source_bytes_normalized": 663,
+      "source_sha256": "c8785b44bfa08a498020589513f038b329573902bee79a69c56cdb932c8816e2",
+      "source_sha256_normalization": "UTF-8 source normalized from CRLF to LF; portable digest of the committed Git blob",
+      "compiler_input_bytes": 689,
+      "compiler_input_sha256": "cef9f54f98b08be2d44617ad8c08622a9cf7bfd31e3599e8cb2fc91fe28ae6f6",
+      "compiler_input_note": "Original ECJ input used CRLF line endings; its raw-byte digest is retained separately",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
       "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/ExceptionIdentity.java",
       "class_file_version": "48.0",
@@ -105,6 +110,25 @@
       "sha256": "fcc6795c9a96d9170f28250ab6c9de4c8c5c15bef61154f340cdb011f0ae6f94",
       "expected": "ExceptionIdentity.evaluate()I returns 0; local catch and caller catch after rethrow observe the same Throwable identity; ordered table entries are [8,10)->10 and [18,22)->24",
       "specification": "JVMS Second Edition §§3.6.5,3.10,4.7.3,4.7.4,4.8.2,4.9.2,4.9.4 and ch. 6 athrow; official CLDC 1.1 Throwable API; no CLDC StackMap claim"
+    },
+    {
+      "path": "compiled/GuestStateGraph.class",
+      "source": "java/GuestStateGraph.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original WP03 guest-state proposal source, admitted as the WP02-W13 local experiment fixture",
+      "source_bytes_normalized": 2038,
+      "source_sha256": "f31a2a2ad3b79624e2d800ceb7f6c10725135215882b3e68d0a39fa91c8db258",
+      "source_sha256_normalization": "UTF-8 source normalized from CRLF to LF; portable digest of the committed Git blob",
+      "compiler_input_bytes": 2039,
+      "compiler_input_sha256": "bfb3612f6f564ad6390b148e44473991e5dc6f5d746dc45a286c56fa408664a8",
+      "compiler_input_note": "Original ECJ input had LF line endings and a CRLF final terminator; its raw-byte digest is retained separately",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/GuestStateGraph.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "sha256": "71f273310b3ac9302ee579d41cc7e633e8ab20b2ab395beaa9a3e3207c7e0cbd",
+      "expected": "GuestStateGraph.evaluate()I returns 0; new creates default guest fields before the distinct constructor step; guest constructors update machine-local fields/statics; root/next aliases preserve identity across same-class helpers; host inspection stops before finish(LGuestStateGraph;LGuestStateGraph;LGuestStateGraph;)I at PC 0",
+      "specification": "JVMS Second Edition §§2.5.1,4.1,4.3.2,4.5,4.7.2,4.8.2,4.9.4,5.4.2,5.4.3.2,5.5 and ch. 6 new, ifeq, ifne, invokespecial, getfield, putfield, getstatic, putstatic; no CLDC StackMap claim"
     }
   ]
 }

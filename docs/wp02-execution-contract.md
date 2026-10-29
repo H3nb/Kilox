@@ -339,13 +339,14 @@ final verifier clauses or implementation-use clearance. This remains a local
 feasibility experiment; no full G2, CLDC/MIDP runtime, distribution, or rights
 claim follows.
 
-## WP02-W13 bounded guest field-state experiment — contract candidate
+## WP02-W13 bounded guest field-state experiment
 
-This draft extends the same `prepare_reference_program` interpreter subset for
-the original `GuestStateGraph` proposal. It supersedes the W10/W11 “no fields”
-and one-argument helper limits only for this extension; W10-W12 behavior and
-the integer-only preparation APIs remain. This is a bounded local experiment,
-not general class loading, CLDC verification, or a completion of G2.
+This contract extends the same `prepare_reference_program` interpreter subset
+for the original `GuestStateGraph` fixture. It supersedes the W10/W11 “no
+fields” and one-argument helper limits only for this extension; W10-W12
+behavior and the integer-only preparation APIs remain. This is a bounded local
+experiment, not general class loading, CLDC verification, or a completion of
+G2.
 
 Admission remains one version 48.0 concrete guest class, distinct from
 `java/lang/Object` and `java/lang/Throwable`, with direct superclass Object,
@@ -411,21 +412,34 @@ class-file representation, and §4.8.2 exempts Object's constructor from the
 superclass-constructor rule. This slice therefore uses a VM-authored Object
 bootstrap body; it does not require literal `Object.class` bytes or claim a
 complete CLDC Object implementation. Before the direct-super call returns,
-W13 permits no field operation or escape of `this`. JVMS Second Edition
-§4.9.4 allows assigning current-class fields before a superclass call, but
-W13 excludes that case because the fixture does not use it.
+the uninitialized `this` value cannot be used as a field receiver or escape
+through a static call, return, or field store. W13 does not admit the JVMS
+Second Edition §4.9.4 allowance for assigning current-class fields before a
+superclass call; the fixture does not need that behavior. Operations on other
+initialized objects and static fields remain governed by the admitted types
+and opcodes.
 
 After Object's constructor returns, verifier aliases of the guest constructor's
-`uninitializedThis` become an ordinary typed GuestStateGraph reference. They
-may be used by any otherwise-admitted instruction and method in the closed
-subset; W13 does not add a receiver-only restriction or track special
-post-super provenance. That usable reference has the same machine-local object
-identity, while the allocation record remains incomplete and the caller's
-allocation-site aliases remain uninitialized. Only normal return from the
-guest constructor completes the record and promotes matching caller aliases.
-The incomplete-record flag is not a verifier type and must not block an
-otherwise-valid typed reference operation. Constructor throws and exception
-handlers remain excluded from this slice.
+`uninitializedThis` become ordinary typed GuestStateGraph references. They may
+be used by any otherwise-admitted instruction and method in the closed subset;
+W13 does not add a receiver-only restriction or track special post-super
+provenance. A constructor frame retains the original receiver's machine-local
+object ID separately from its mutable local slots. Its direct-super-return
+fact is also separate from those slots. This permits ordinary bytecode to
+overwrite local 0 without changing which allocation that constructor belongs
+to or falsely satisfying the superclass-call requirement. The usable `this`
+reference has the same identity while the allocation record remains incomplete
+and the allocating caller's aliases remain uninitialized. Only normal return
+from that guest constructor completes the original record and promotes matching
+caller aliases. The completion flag is not a verifier type and must not block
+an otherwise-valid typed reference operation.
+
+The guest constructor's own `Code` exception table and direct `athrow` opcode
+are unsupported. W13 performs no call-graph throw-effect analysis: an otherwise
+admitted helper may throw. If an exception unwinds through a guest constructor,
+the W12 dispatcher pops that frame without completing its allocation or
+promoting the allocating caller's aliases; an outer handler may catch the same
+Throwable under the existing W12 rules.
 
 The added executable instructions are `getfield`, `putfield`, `getstatic`,
 and `putstatic`; `new` now admits the exact guest class, and
@@ -474,7 +488,7 @@ and unsupported-null-field failures are terminal host-policy outcomes. A
 failing `new` or field instruction must not partially change its PC, stack,
 field slots, object count or static store.
 
-The source-only proposal is a version 48.0 `ACC_PUBLIC | ACC_FINAL |
+The admitted original fixture is a version 48.0 `ACC_PUBLIC | ACC_FINAL |
 ACC_SUPER` class with no interfaces, class attributes, or `<clinit>`. It has
 four private fields (`root` and
 `constructorCalls` static; `next` and `payload` instance), public
@@ -486,18 +500,24 @@ four private fields (`root` and
 constructor checks `next == null` and `payload == 0`, writes a payload and
 increments the static counter; two allocations are linked, aliased across
 helpers, and one payload is changed through an alias. `evaluate()` returns 0
-on a fresh machine. The source is 2,039 bytes, SHA-256
-`bfb3612f6f564ad6390b148e44473991e5dc6f5d746dc45a286c56fa408664a8`; ECJ
+on a fresh machine. The committed UTF-8 source is 2,038 bytes after CRLF-to-LF
+normalization, with portable SHA-256
+`f31a2a2ad3b79624e2d800ceb7f6c10725135215882b3e68d0a39fa91c8db258`. The
+original 2,039-byte compiler input has one CRLF terminator and SHA-256
+`bfb3612f6f564ad6390b148e44473991e5dc6f5d746dc45a286c56fa408664a8`; both
+hashes identify the same source text: one is the committed LF-normalized text,
+the other is the exact historical compiler-input byte sequence. ECJ
 3.26.0 (`v20210609-0549`, JAR SHA-256
 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`), run
 with `java -jar <ecj-3.26.0.jar> -source 1.4 -target 1.4 -g:none -d
-<temp>/classes <temp>/src/GuestStateGraph.java`, produced a 903-byte version
+<temp>/classes <temp>/src/GuestStateGraph.java`, produced the checked-in
+903-byte version
 48.0 class, SHA-256
 `71f273310b3ac9302ee579d41cc7e633e8ab20b2ab395beaa9a3e3207c7e0cbd`.
-Those hashes identify the unadmitted proposal only. It is original
-GPL-3.0-only fixture source; its JDK 17 result of 0 is auxiliary source
-evidence, not Rust execution or a CLDC oracle. Any later checked-in fixture
-requires full provenance and review. Useful failure cases
+The source is original GPL-3.0-only fixture material. Its JDK 17 result of 0
+is auxiliary source evidence, not Rust execution or a CLDC oracle. The Rust
+execution and field-state assertions are recorded in the focused tests.
+Useful failure cases
 are wrong field constant-pool kind/owner/type/staticness, missing direct
 super-constructor call, field use before that call, null receiver atomicity,
 the field bound and existing allocation-cap atomicity. Running the original

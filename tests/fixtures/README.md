@@ -1,5 +1,10 @@
 # G1 original class-file fixture
 
+In `manifest.json`, `source_sha256` identifies UTF-8 source normalized to LF,
+so it matches the committed Git blob independent of checkout line endings.
+When the exact original compiler input bytes are known, `compiler_input_sha256`
+records that raw-byte digest separately; it may use different line endings.
+
 - Class: `compiled/MinimalClass.class`, 171 bytes, version **48.0** (Java 1.4).
 - Source: `java/MinimalClass.java`, independently authored for this project; **GPL-3.0-only**.
 - Compiler: Eclipse Compiler for Java **3.26.0**, executed using Java 21. Compiler binary is **not redistributed**.
@@ -178,6 +183,11 @@ no fields, interfaces, class attributes, `<clinit>`, `StackMap`, or
 `StackMapTable`. Reproduction and the expected behavior are recorded in
 [`manifest.json`](manifest.json).
 
+The normalized committed source is 663 bytes with SHA-256
+`c8785b44bfa08a498020589513f038b329573902bee79a69c56cdb932c8816e2`.
+The original 689-byte ECJ input used CRLF line endings and has raw-byte SHA-256
+`cef9f54f98b08be2d44617ad8c08622a9cf7bfd31e3599e8cb2fc91fe28ae6f6`.
+
 The fixture returns `0` after catching one Throwable locally and again in its
 caller after `rethrow(Throwable)V`; both handlers observe the same VM-owned
 identity. Its table entries are `[8,10) -> 10` and `[18,22) -> 24`, each
@@ -191,3 +201,33 @@ This is a local feasibility slice, not general Java exception semantics. The
 fixture is **not CLDC-preverified** and does not validate CLDC `StackMap`,
 general loading/linking, implicit exceptions, NPE construction for `athrow null`,
 Java thread uncaught-exception behavior, or public runtime acceptance.
+
+### WP02-W13 `GuestStateGraph.class` (local guest-state experiment)
+
+`GuestStateGraph.java` is the original GPL-3.0-only source fixture for the
+bounded guest-state experiment. ECJ 3.26.0 (`v20210609-0549`, compiler
+SHA-256 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+compiled it with `-source 1.4 -target 1.4 -g:none`. The compiler is not
+redistributed. The 903-byte class is version 48.0 with SHA-256
+`71f273310b3ac9302ee579d41cc7e633e8ab20b2ab395beaa9a3e3207c7e0cbd`; the
+source hash, command, and exact class hash are recorded in `manifest.json`.
+The source hash there is over UTF-8 text normalized to LF (the committed Git
+blob); a separate digest records the original compiler-input bytes, which had
+a CRLF final terminator.
+The fixture has no interfaces, class attributes, `<clinit>`, `StackMap`, or
+`StackMapTable`.
+
+The Rust execution test runs `evaluate()I` to result `0`, stops before
+`finish(LGuestStateGraph;LGuestStateGraph;LGuestStateGraph;)I` at PC 0, and
+inspects the original argument IDs, static root/counter, and instance link and
+payload values. Another test checks default instance slots after `new` but
+before the distinct `dup` and constructor steps. Constructor tests verify the
+stepped Object/guest chain, local-0 replacement safety, and that a helper throw
+does not complete an abandoned guest allocation. Fresh machines start with
+independent static state.
+
+This is a local execution experiment, not general class loading, class
+initialization, CLDC preverification, full exception semantics, snapshot or
+restore, or public CLDC/MIDP acceptance. Its field, opcode, constructor,
+inspection, and host-failure limits are in
+[`docs/wp02-execution-contract.md`](../../docs/wp02-execution-contract.md).
