@@ -123,10 +123,12 @@ fields/interfaces/`<clinit>`, and the selected static methods `evaluate()I`
 and `echo(Ljava/lang/Object;)Ljava/lang/Object;`. This exact class name cannot
 shadow the bootstrap Object type. Only those methods and the VM-authored
 bootstrap `Object.<init>()V` body are verified; the generated entry `<init>` is
-not executable through this entry. Calls resolve only `new Object`,
-`Object.<init>()V`, and same-class `echo`; other classes, method references,
-handlers, nested Code attributes and opcodes are rejected before a machine is
-created.
+not executable through this entry. In the selected `evaluate` body, calls and
+allocations resolve only `new Object`, `Object.<init>()V`, and same-class
+`echo`. Calls, allocations, and constructor invocations inside `echo` are
+rejected; nested or recursive reference calls are not supported. Other classes,
+method references, handlers, nested Code attributes and opcodes are rejected
+before a machine is created.
 
 The reused interpreter has typed frame values for int, null, allocated Object
 IDs and uninitialized Object IDs. The allowed reference instructions are

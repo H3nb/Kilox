@@ -935,7 +935,9 @@ impl IntProgram {
 
     /// Prepare the single original reference-identity experiment. This admits
     /// only ReferenceIdentity.evaluate()I, its static echo(Object)Object helper,
-    /// and the VM-authored root Object constructor body.
+    /// and the VM-authored root Object constructor body. The `new`,
+    /// `invokespecial`, and `invokestatic` resolution subset applies only to
+    /// instructions in `evaluate`; `echo` cannot allocate or invoke methods.
     pub fn prepare_reference_identity(class: &ClassFile<'_>) -> Result<Self, PrepareError> {
         const ENTRY_CLASS: &[u8] = b"ReferenceIdentity";
         const OBJECT_CLASS: &[u8] = b"java/lang/Object";
