@@ -1533,7 +1533,6 @@ fn method_name_kind(name: &[u8], pc: usize) -> Result<MethodNameKind, PrepareErr
     let is_ignorable = is_identifier_ignorable_ascii;
     if !is_start(first)
         || bytes.any(|byte| !is_start(byte) && !byte.is_ascii_digit() && !is_ignorable(byte))
-        || is_java2_keyword_or_literal(name)
     {
         return Err(error(pc, PrepareErrorKind::InvalidMethodName));
     }
@@ -1544,6 +1543,9 @@ fn method_name_kind(name: &[u8], pc: usize) -> Result<MethodNameKind, PrepareErr
                 "identifier-ignorable method names are outside this subset",
             ),
         ));
+    }
+    if is_java2_keyword_or_literal(name) {
+        return Err(error(pc, PrepareErrorKind::InvalidMethodName));
     }
     Ok(MethodNameKind::Ordinary)
 }
@@ -1606,16 +1608,7 @@ fn is_java2_keyword_or_literal(name: &[u8]) -> bool {
         b"volatile",
         b"while",
     ];
-    if name.iter().copied().any(is_identifier_ignorable_ascii) {
-        KEYWORDS_AND_LITERALS.iter().any(|keyword| {
-            name.iter()
-                .copied()
-                .filter(|byte| !is_identifier_ignorable_ascii(*byte))
-                .eq(keyword.iter().copied())
-        })
-    } else {
-        KEYWORDS_AND_LITERALS.contains(&name)
-    }
+    KEYWORDS_AND_LITERALS.contains(&name)
 }
 
 fn require_ordinary_method_name(name: &[u8], pc: usize) -> Result<(), PrepareError> {
@@ -2358,7 +2351,12 @@ mod tests {
         );
         assert_eq!(
             method_name_kind(b"cl\x01ass", 3),
-            Err(error(3, PrepareErrorKind::InvalidMethodName))
+            Err(error(
+                3,
+                PrepareErrorKind::UnsupportedMethod(
+                    "identifier-ignorable method names are outside this subset"
+                )
+            ))
         );
         assert_eq!(
             method_name_kind(b"\xc3\xa9", 3),
