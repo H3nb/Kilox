@@ -40,6 +40,7 @@ pub enum PrepareErrorKind {
     InstructionsAfterReturn,
     InvalidMethodReference,
     UnresolvedMethod,
+    InvalidMethodName,
     InvalidClassAccessFlags,
     InvalidMethodAccessFlags,
     TypeMismatch,
@@ -805,7 +806,7 @@ impl IntProgram {
         check_class_admission(class)?;
         // This proof admits only ordinary static methods as entrypoints.
         // Constructor/class-initializer names are not callable as ordinary methods.
-        if name.starts_with(b"<") {
+        if method_name_kind(name, 0)? != MethodNameKind::Ordinary {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("special method entry unsupported"),
@@ -890,7 +891,7 @@ impl IntProgram {
                 let signature = class
                     .utf8_bytes(*descriptor_index)
                     .ok_or_else(|| error(at, PrepareErrorKind::InvalidMethodReference))?;
-                if method_name.starts_with(b"<") {
+                if method_reference_name_kind(method_name, at)? != MethodNameKind::Ordinary {
                     return Err(error(
                         at,
                         PrepareErrorKind::UnsupportedMethod(
@@ -1081,11 +1082,21 @@ impl IntProgram {
                     Op::Invoke(cp_index) => {
                         let (owner, target_name, descriptor) =
                             method_reference(class, cp_index, instruction.pc)?;
-                        if owner != guest_name || target_name.starts_with(b"<") {
+                        if owner != guest_name {
                             return Err(error(
                                 instruction.pc,
                                 PrepareErrorKind::UnsupportedMethod(
-                                    "only same-class ordinary static calls are supported",
+                                    "only same-class static calls are supported",
+                                ),
+                            ));
+                        }
+                        if method_reference_name_kind(target_name, instruction.pc)?
+                            != MethodNameKind::Ordinary
+                        {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "only ordinary same-class static calls are supported",
                                 ),
                             ));
                         }
@@ -1126,6 +1137,15 @@ impl IntProgram {
                     Op::InvokeSpecial(cp_index) => {
                         let (owner, target_name, descriptor) =
                             method_reference(class, cp_index, instruction.pc)?;
+                        let name_kind = method_reference_name_kind(target_name, instruction.pc)?;
+                        if name_kind != MethodNameKind::Constructor {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "only bootstrap constructor invocation is supported",
+                                ),
+                            ));
+                        }
                         let target_id = match (owner, target_name, descriptor) {
                             (OBJECT_NAME, INIT_NAME, VOID_DESCRIPTOR) => OBJECT_CONSTRUCTOR_ID,
                             (THROWABLE_NAME, INIT_NAME, VOID_DESCRIPTOR) => {
@@ -1172,6 +1192,10 @@ fn check_reference_method(
     if (member.access_flags & 0x0007).count_ones() > 1 {
         return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
     }
+    let name = class
+        .utf8_bytes(member.name_index)
+        .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
+    require_ordinary_method_name(name, 0)?;
     if member.access_flags & ACC_STATIC == 0
         || member.access_flags & ACC_SYNCHRONIZED_NATIVE_ABSTRACT != 0
     {
@@ -1306,6 +1330,119 @@ fn method_reference<'bytes>(
     Ok((owner, name, descriptor))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MethodNameKind {
+    Ordinary,
+    Constructor,
+    ClassInitializer,
+}
+
+// JVMS Second Edition §§4.4.6 and 4.6 refer method names to Java-language
+// identifiers, with <init> and <clinit> as separate method_info special names.
+// Keep this execution subset ASCII-only: classfile parsing has already checked
+// MUTF-8, and identifier bytes are compared without decoding or normalization.
+fn method_name_kind(name: &[u8], pc: usize) -> Result<MethodNameKind, PrepareError> {
+    if name == b"<init>" {
+        return Ok(MethodNameKind::Constructor);
+    }
+    if name == b"<clinit>" {
+        return Ok(MethodNameKind::ClassInitializer);
+    }
+    if !name.is_ascii() {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("non-ASCII method names are outside this subset"),
+        ));
+    }
+
+    let mut bytes = name.iter().copied();
+    let Some(first) = bytes.next() else {
+        return Err(error(pc, PrepareErrorKind::InvalidMethodName));
+    };
+    let is_start = |byte: u8| byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$';
+    if !is_start(first)
+        || bytes.any(|byte| !is_start(byte) && !byte.is_ascii_digit())
+        || is_java2_keyword_or_literal(name)
+    {
+        return Err(error(pc, PrepareErrorKind::InvalidMethodName));
+    }
+    Ok(MethodNameKind::Ordinary)
+}
+
+fn is_java2_keyword_or_literal(name: &[u8]) -> bool {
+    const KEYWORDS_AND_LITERALS: &[&[u8]] = &[
+        b"abstract",
+        b"boolean",
+        b"break",
+        b"byte",
+        b"case",
+        b"catch",
+        b"char",
+        b"class",
+        b"const",
+        b"continue",
+        b"default",
+        b"do",
+        b"double",
+        b"else",
+        b"extends",
+        b"final",
+        b"finally",
+        b"float",
+        b"for",
+        b"goto",
+        b"if",
+        b"implements",
+        b"import",
+        b"instanceof",
+        b"int",
+        b"interface",
+        b"long",
+        b"native",
+        b"new",
+        b"null",
+        b"package",
+        b"private",
+        b"protected",
+        b"public",
+        b"return",
+        b"short",
+        b"static",
+        b"strictfp",
+        b"super",
+        b"switch",
+        b"synchronized",
+        b"this",
+        b"throw",
+        b"throws",
+        b"transient",
+        b"try",
+        b"true",
+        b"false",
+        b"void",
+        b"volatile",
+        b"while",
+    ];
+    KEYWORDS_AND_LITERALS.contains(&name)
+}
+
+fn require_ordinary_method_name(name: &[u8], pc: usize) -> Result<(), PrepareError> {
+    match method_name_kind(name, pc)? {
+        MethodNameKind::Ordinary => Ok(()),
+        MethodNameKind::Constructor | MethodNameKind::ClassInitializer => Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("special method is not an executable helper"),
+        )),
+    }
+}
+
+fn method_reference_name_kind(name: &[u8], pc: usize) -> Result<MethodNameKind, PrepareError> {
+    match method_name_kind(name, pc)? {
+        MethodNameKind::ClassInitializer => Err(error(pc, PrepareErrorKind::InvalidMethodName)),
+        kind => Ok(kind),
+    }
+}
+
 // This is a deliberately narrow executable-admission boundary, not a
 // substitute for the class-file verifier or CLDC preverification.
 fn check_class_admission(class: &ClassFile<'_>) -> Result<(), PrepareError> {
@@ -1342,6 +1479,10 @@ fn supported_method_arguments(
             ))
         }
     };
+    let method_name = class
+        .utf8_bytes(member.name_index)
+        .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
+    require_ordinary_method_name(method_name, 0)?;
     if member.access_flags & 0x0008 == 0 || member.access_flags & (0x0020 | 0x0100 | 0x0400) != 0 {
         return Err(error(
             0,
@@ -1848,9 +1989,31 @@ mod tests {
         include_bytes!("../tests/fixtures/compiled/ReferenceIdentity.class");
     const THROWABLE_IDENTITY: &[u8] =
         include_bytes!("../tests/fixtures/compiled/ThrowableIdentity.class");
+    const NESTED_STATIC_CALLS: &[u8] =
+        include_bytes!("../tests/fixtures/compiled/NestedStaticCalls.class");
 
     fn prepare_reference(class: &ClassFile<'_>) -> Result<IntProgram, PrepareError> {
         IntProgram::prepare_reference_program(class, b"evaluate", b"()I")
+    }
+
+    fn rename_utf8_constants(input: &[u8], original: &[u8], replacement: &[u8]) -> Vec<u8> {
+        assert_eq!(original.len(), replacement.len());
+        let class = crate::classfile::parse_class(input).unwrap();
+        let base = input.as_ptr() as usize;
+        let offsets: Vec<usize> = class
+            .constant_pool
+            .iter()
+            .filter_map(|constant| match constant {
+                Constant::Utf8(bytes) if *bytes == original => Some(bytes.as_ptr() as usize - base),
+                _ => None,
+            })
+            .collect();
+        assert!(!offsets.is_empty(), "UTF-8 constant to rename exists");
+        let mut renamed = input.to_vec();
+        for offset in offsets {
+            renamed[offset..offset + replacement.len()].copy_from_slice(replacement);
+        }
+        renamed
     }
 
     fn verified(bytes: &[u8], stack: u16) -> Result<IntProgram, PrepareError> {
@@ -1862,6 +2025,87 @@ mod tests {
             attributes: Vec::new(),
         };
         IntProgram::verify(&code, 0)
+    }
+
+    #[test]
+    fn method_name_admission_uses_the_historical_ascii_identifier_subset() {
+        for name in [
+            b"_".as_slice(),
+            b"_helper",
+            b"$helper",
+            b"value2",
+            b"assert",
+            b"enum",
+        ] {
+            assert_eq!(method_name_kind(name, 3), Ok(MethodNameKind::Ordinary));
+        }
+        assert_eq!(
+            method_name_kind(b"<init>", 3),
+            Ok(MethodNameKind::Constructor)
+        );
+        assert_eq!(
+            method_name_kind(b"<clinit>", 3),
+            Ok(MethodNameKind::ClassInitializer)
+        );
+        for name in [
+            b"".as_slice(),
+            b"1value",
+            b"bad/name",
+            b"bad.name",
+            b"bad;name",
+            b"bad[name",
+            b"bad-name",
+            b"class",
+            b"return",
+            b"true",
+            b"false",
+            b"null",
+        ] {
+            assert_eq!(
+                method_name_kind(name, 3),
+                Err(error(3, PrepareErrorKind::InvalidMethodName))
+            );
+        }
+        assert_eq!(
+            method_name_kind(b"\xc3\xa9", 3),
+            Err(error(
+                3,
+                PrepareErrorKind::UnsupportedMethod(
+                    "non-ASCII method names are outside this subset"
+                )
+            ))
+        );
+
+        let bad_entry = rename_utf8_constants(REFERENCE_IDENTITY, b"evaluate", b"bad/name");
+        let class = crate::classfile::parse_class(&bad_entry).unwrap();
+        let expected = error(0, PrepareErrorKind::InvalidMethodName);
+        assert_eq!(
+            IntProgram::prepare(&class, b"bad/name").unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            IntProgram::prepare_with_calls(&class, b"bad/name", b"()I").unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            IntProgram::prepare_reference_program(&class, b"bad/name", b"()I").unwrap_err(),
+            expected
+        );
+
+        let bad_helper_reference = rename_utf8_constants(REFERENCE_IDENTITY, b"echo", b"b/dX");
+        let class = crate::classfile::parse_class(&bad_helper_reference).unwrap();
+        assert_eq!(
+            prepare_reference(&class).unwrap_err(),
+            error(9, PrepareErrorKind::InvalidMethodName)
+        );
+
+        let bad_w7_reference =
+            rename_utf8_constants(NESTED_STATIC_CALLS, b"increment", b"bad/nameX");
+        let class = crate::classfile::parse_class(&bad_w7_reference).unwrap();
+        assert_eq!(
+            IntProgram::prepare_with_calls(&class, b"evaluate", b"(I)I").unwrap_err(),
+            error(1, PrepareErrorKind::InvalidMethodName)
+        );
     }
 
     #[test]

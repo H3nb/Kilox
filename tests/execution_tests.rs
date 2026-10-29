@@ -506,7 +506,8 @@ fn special_method_entry_is_rejected_before_building_a_machine() {
     // G1 accepts structural class data; it does not perform the complete
     // JVMS class/member-name verification. Do not execute a malformed
     // static int-return method masquerading as a constructor.
-    for special_name in [b"<init>".as_slice(), b"<invalid>".as_slice()] {
+    {
+        let special_name = b"<init>".as_slice();
         let mut class = parse_class(NESTED).unwrap();
         class.constant_pool[10] = Constant::Utf8(special_name);
         assert_eq!(
@@ -516,6 +517,14 @@ fn special_method_entry_is_rejected_before_building_a_machine() {
             PrepareErrorKind::UnsupportedMethod("special method entry unsupported")
         );
     }
+    let mut invalid_name = parse_class(NESTED).unwrap();
+    invalid_name.constant_pool[10] = Constant::Utf8(b"<invalid>");
+    assert_eq!(
+        IntProgram::prepare_with_calls(&invalid_name, b"<invalid>", b"(I)I")
+            .unwrap_err()
+            .kind,
+        PrepareErrorKind::InvalidMethodName
+    );
 
     // The transitive Methodref target must also be an ordinary method.
     // CP #20 is both increment(I)I's method name and its Methodref name.
@@ -525,7 +534,7 @@ fn special_method_entry_is_rejected_before_building_a_machine() {
         IntProgram::prepare_with_calls(&invalid_callee, b"evaluate", b"(I)I")
             .unwrap_err()
             .kind,
-        PrepareErrorKind::UnsupportedMethod("special method invocation unsupported")
+        PrepareErrorKind::InvalidMethodName
     );
 
     // A user-supplied special name must never select a normal method.
