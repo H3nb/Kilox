@@ -1,88 +1,86 @@
 # Project status and coordinator handoff
 
-**Observed:** 2026-10-29; refresh live GitHub refs, canonical Issues and
-Actions before taking another task. The [project plan](project-plan.md),
-[parallel workflow](parallel-development.md) and
-[quality rules](engineering-quality.md) remain authoritative.
+**Observed:** 2026-10-30. Refresh remote heads, open work and Actions before
+resuming. The [project plan](project-plan.md), [parallel workflow](parallel-development.md)
+and [quality rules](engineering-quality.md) own scope and coordination.
 
-## Integrated WP02 evidence
+## Public baseline
 
-| Deliverable | Source | Evidence and limitations |
-| --- | --- | --- |
-| G1 parser and initial int proof | [PR #1](https://github.com/H3nb/J2ME-VM/pull/1), [PR #3](https://github.com/H3nb/J2ME-VM/pull/3) | Structural reading and bounded straight-line stepping, not a CLDC verifier |
-| Original Java sources and 48.0 fixture classes | [PR #9](https://github.com/H3nb/J2ME-VM/pull/9), [PR #11](https://github.com/H3nb/J2ME-VM/pull/11) | GPLv3-only, independently authored; legacy CLDC preverification not established |
-| W1 and W3 graded CLDC evidence | [PR #8](https://github.com/H3nb/J2ME-VM/pull/8), [PR #15](https://github.com/H3nb/J2ME-VM/pull/15) | Historical typechecker and JCP 2007 evidence; **N01 final clauses and implementation-use terms remain unresolved** |
-| W4 local and branch execution subset | [PR #16](https://github.com/H3nb/J2ME-VM/pull/16) | Validated local state, CFG, Java overflow, stepping, bounded and resumable execution; **not full G2** |
-| W6 original invocation fixtures | [PR #20](https://github.com/H3nb/J2ME-VM/pull/20), squash `12b91eba` | Original Java 1.4 class-file 48.0 nested/recursive static call fixtures; provenance and negative mutation recipes. Not CLDC-preverified. |
-| W7 VM-owned static call frames | [PR #23](https://github.com/H3nb/J2ME-VM/pull/23), squash `bc371f1` | Bounded same-class descriptor-aware `invokestatic` and `ireturn`, explicit nested frames, 64-frame and 64-method limits, subset-level access checks; **partial G2 only**. |
+Public `main` is `5b2552423593a4343ae93166f9783aa29959496b`, observed equal to
+the remote with no open PR. [Post-merge CI #40902149184](https://github.com/H3nb/J2ME-VM/actions/runs/40902149184)
+succeeded. Public main has G1 structural reading and a bounded integer/static-call
+execution proof, not the local reference experiments described below or a MIDP runtime.
 
-After W3 squash `bc1c60a`, a coordinator candidate applied exactly the
-W4 source/test blobs. [Combined CI #40817525937](https://github.com/H3nb/J2ME-VM/actions/runs/40817525937)
-passed and the resulting [W4 squash `263b6326`](https://github.com/H3nb/J2ME-VM/commit/263b6326b5acc9504d6405615f72402e2155c998)
-has **identical Git tree `1eb592e1d4f435a414dfdeab3852d9792a6c7c9d`**.
-[Post-merge CI #40817648432](https://github.com/H3nb/J2ME-VM/actions/runs/40817648432)
-passed format, Clippy and **22 tests**. Coordinator reviewed both PRs, but
-no second independent review session reviewed the coordinator's own
-integration decisions.
+| Integrated output | Evidence and limits |
+| --- | --- |
+| G1 parser and initial integer proof | [PR #1](https://github.com/H3nb/J2ME-VM/pull/1), [PR #3](https://github.com/H3nb/J2ME-VM/pull/3); parsing is not CLDC verification. |
+| Original 48.0 fixtures and historical CLDC research | [PR #9](https://github.com/H3nb/J2ME-VM/pull/9), [PR #11](https://github.com/H3nb/J2ME-VM/pull/11), [PR #8](https://github.com/H3nb/J2ME-VM/pull/8), [PR #15](https://github.com/H3nb/J2ME-VM/pull/15); final N01 clauses remain unverified. |
+| W4 locals, arithmetic, branches and resumable budgets | [PR #16](https://github.com/H3nb/J2ME-VM/pull/16), squash `263b6326`; 22-test post-merge evidence, not full G2. |
+| W6/W7 same-class static calls and owned frames | [PR #20](https://github.com/H3nb/J2ME-VM/pull/20), [PR #23](https://github.com/H3nb/J2ME-VM/pull/23), squash `bc371f1`; bounded method/frame tables, not general invocation. |
+| W7 preparation resource correction | Independent [audit #24](https://github.com/H3nb/J2ME-VM/issues/24) found repeated method-table scans; [PR #29](https://github.com/H3nb/J2ME-VM/pull/29), squash `9a77276`, fixes [#28](https://github.com/H3nb/J2ME-VM/issues/28). See [reproduction and limits](wp02-method-lookup-evidence.md). Head and post-merge CI passed; 30 tests. |
+| W8/W9 research and original reference/exception sources | [PR #31](https://github.com/H3nb/J2ME-VM/pull/31), squash `2b9e38e`; independent source/fixture review and CI passed. Public documentation and metadata use neutral project roles. |
+| Official CLDC access/terms routes | [PR #32](https://github.com/H3nb/J2ME-VM/pull/32), squash `5b25524`; primary acquisition metadata checked without accepting agreements or downloading final specification archives. This is not rights clearance or final-clause verification. |
 
-W6 post-merge [CI #40880712729](https://github.com/H3nb/J2ME-VM/actions/runs/40880712729) and W7 post-merge [CI #40881324313](https://github.com/H3nb/J2ME-VM/actions/runs/40881324313) succeeded. W7's final merged state passed format, Clippy and **29 Rust tests**. Original integration used coordinator **self-review**. The subsequent separate independent audit is recorded in [Issue #24](https://github.com/H3nb/J2ME-VM/issues/24). Its preparation resource finding [#28](https://github.com/H3nb/J2ME-VM/issues/28) was corrected by [PR #29](https://github.com/H3nb/J2ME-VM/pull/29), squash `9a77276d829e1b12464eb2a44e2718729b5941c0`.
+The W4 combined candidate and merged tree both had Git tree
+`1eb592e1d4f435a414dfdeab3852d9792a6c7c9d`; its
+[combined CI](https://github.com/H3nb/J2ME-VM/actions/runs/40817525937) and
+[post-merge CI](https://github.com/H3nb/J2ME-VM/actions/runs/40817648432) passed.
+That integration used coordinator self-review. W7 later received a separate
+independent audit; these are distinct review records.
 
-## Canonical tasks, boundaries and next action
+## Local experiments in this checkout
 
-- [W3 Issue #12](https://github.com/H3nb/J2ME-VM/issues/12):
-  **research output integrated**, but **N01 final-source verification remains
-  blocked**. Keep source-authored 2003 manuscript distinct from authenticated
-  JSR final attachments and from 2012 Oracle correction. Do not impose
-  2007 proposed resolution timing as proven final.
-- [W4 Issue #13](https://github.com/H3nb/J2ME-VM/issues/13):
-  **integrated**, with no claim that G2 passes or `StackMap` is implemented.
-- Coordinator owns shared status and the
-  [execution contract](wp02-execution-contract.md); W3/W4 code/doc ownership
-  ended at successful integration. New worker sessions require new canonical
-  assignment and separate branches.
+The active goal remains a tested CLDC/MIDP runtime. The maintainer authorized
+focused commits and squash merges after review and relevant successful CI.
+The following experiments are committed locally and **have not been pushed,
+submitted as PRs or merged into public main**. They explore original fixtures
+and required interface contracts without accepting new runtime, licensing or
+conformance claims. [Issue #33](https://github.com/H3nb/J2ME-VM/issues/33) records
+the local reference scope; subsequent local handoffs follow the parallel-workflow
+fallback when a new public assignment cannot be created.
 
-## Current coordinator handoff
+| Local increment | Head / evidence / remaining boundary |
+| --- | --- |
+| W10 Object/reference identity | `codex/wp02-reference-experiment`, `c4491ae0fa18c466eaa08ce2702fade5245ee51e`; typed frames, bounded Object identities, stepped root constructor and atomic host limits. Independent review and local fmt/Clippy/35 tests passed. |
+| W11 Throwable identity and helper calls | `codex/wp02-throwable-experiment`; source head `755df3f3e5ae87360ce7fe914c389906046c10bb`, including `b082e1e` constructor/trace work and `60b42c8` fixed-null message inspection. Independent review of `60b42c8` passed 38 tests, with a confirmed shared malformed-method-name admission finding. The corrective `755df3f` passes author fmt/Clippy/39 tests; its independent incremental review is pending. Latest public documentation is merged into this local branch. |
 
-The active goal is a tested CLDC/MIDP runtime with focused commits and independent
-review. The maintainer authorized squash merges after review and successful
-relevant CI. No competing active assignment or open PR existed at dispatch.
-Three read-only workers reported
-through the coordinator; only the coordinator wrote/published shared files.
+The [execution contract](wp02-execution-contract.md) owns the exact subset.
+W11 uses real stepped Throwable-to-Object constructor frames and distinguishes
+superclass return from whole-object completion. Creation traces contain logical
+guest method IDs and call-site PCs; the only admitted constructor has fixed-null
+message state. There are no host pointers, external VM classes or copied runtime
+implementations. Original compiled fixture hashes/recipes are in the
+[manifest](../tests/fixtures/manifest.json). No experiment CI has run.
 
-- **Observed main:** `9a77276d829e1b12464eb2a44e2718729b5941c0`, clean and equal
-  to the remote after #29. [Post-merge CI #40897667351](https://github.com/H3nb/J2ME-VM/actions/runs/40897667351)
-  passed. Research/audit started at `37e32cd179223378fa6f271fd48fc9b33622a394`;
-  local Windows MSVC, Rust/Cargo 1.99.1 checks passed on both the original
-  29-test baseline and the 30-test fix head.
-- **Audit #24 completed:** confirmed repeated full-method-table scans during
-  preparation. [PR #29](https://github.com/H3nb/J2ME-VM/pull/29), head
-  `bbca3ee4f68ab80d7884511d3846337bcbc7ef1e`, replaces them with one temporary
-  signature index. The coordinator measured identical admitted input at
-  5,926 ms before / 51 ms after; the single-call control costs <1 ms / 13 ms.
-  The separate auditor reviewed the entire exact-head diff, reproduced the
-  input hashes and ran fmt/Clippy/30 tests. [Head CI #40894710139](https://github.com/H3nb/J2ME-VM/actions/runs/40894710139)
-  passed. **Integrated** as `9a77276d829e1b12464eb2a44e2718729b5941c0`;
-  #28 is closed. No general speed or memory-use claim follows.
-- **W8 #25 / W9 #26 research:** [reference/exception prerequisites](wp02-reference-exception-research.md)
-  and [original source-only fixture evidence](../tests/fixtures/reference-exception-w9.md)
-  are prepared for review. Coordinator independently rebuilt the diagnostic
-  48.0 outputs, checked hashes and zero results on JDK 17, and checked a
-  deliberately broken null-return variant. No binary is newly checked in and
-  neither candidate runs on this VM. These tasks are not a heap or `athrow`
-  implementation authorization. Their live issues/PR carry final review state.
-- **Standards/rights:** final CLDC N01 remains open in #12. Historical JVMS
-  implementation terms also need a recorded applicable basis in
-  [#30](https://github.com/H3nb/J2ME-VM/issues/30); see
-  [licensing and provenance](licensing-and-provenance.md). Research does not
-  settle those terms or establish certification.
+The malformed-name fix checks selected/reachable declarations and references at
+execution admission using the historical ASCII identifier subset. Non-ASCII
+names are explicitly unsupported; the structural parser retains exact validated
+MUTF-8 bytes. This is not complete class-file or CLDC verification.
 
-**Next action:** finish W8/W9 evidence integration against the #29 baseline,
-then reconcile this handoff with actual main/CI. Resolve the affected
-rights/specification gaps before a bounded bootstrap
-class/type/initialization contract and reference implementation. Preserve the
-future caller call-site PC requirement for exception propagation. G2 is still
-partial; G3 snapshot remains a later gate. Do not start a speculative heap,
-general loader or null-only framework from these research notes.
+## Unresolved evidence and next action
 
-No JAR runtime, MIDP stack, general class loader, checkpoint/restore,
-rewind, Android/JL-Mod Plus integration, or compatibility certification exists.
+- [Issue #30](https://github.com/H3nb/J2ME-VM/issues/30) remains open for the
+  applicable implementation-use basis. [Issue #12](https://github.com/H3nb/J2ME-VM/issues/12)
+  was closed by the maintainer; no new final technical text or rights evidence
+  accompanied that closure. N01 technical questions remain unresolved under
+  the [specification map](specification-map.md) and [licensing policy](licensing-and-provenance.md).
+- The SquirrelJME comparison is limited to its public legal statement. Its
+  fair-use position does not establish this project's use basis. Unexpected
+  nonlegal search excerpts were excluded; no implementation was adopted.
+  Affected future design must be independently derived from allowed contracts
+  by a contributor who does not rely on those excerpts.
+- The coordinator currently owns integration/status; the W11 writer has frozen
+  writes after `755df3f`. Finish the independent name-fix review and combined
+  local checks before starting another dependent implementation.
+- **Next bounded local dependency:** W12, guest `athrow` and ordered handler
+  propagation using the original `ExceptionIdentity` source. Preserve the same
+  thrown identity, caller invocation PC, cleared handler stack and immutable
+  creation trace. Define uncaught inspection and explicit unsupported null-throw
+  behavior; do not fake a guest NullPointerException. Record a separate writer,
+  branch and acceptance scope before implementation.
+
+G2 remains partial. No general loader, class initialization, fields/statics,
+arrays, GC, guest exception handling, concurrency, JAR/MIDlet runtime,
+checkpoint/restore, rewind, Android/JL-Mod Plus integration or certification is
+established. G3 still requires the old process to exit before a distinct process
+restores; local cloning cannot satisfy that gate.
