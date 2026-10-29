@@ -35,7 +35,10 @@ Official CLDC 1.1 [Throwable](https://docs.oracle.com/javame/config/cldc/ref-imp
 confirms the constructor API, not an available executable runtime. Final CLDC
 verification/StackMap and resolution timing remain unresolved in N01.
 
-## Actual compilation and inspection
+## W9 baseline compilation and inspection
+
+This records the fixture compilation and host-only diagnostic from W9, not
+later Rust VM execution.
 
 Private offline compiler: ECJ 3.26.0, `v20210609-0549`, SHA-256
 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`;
@@ -60,10 +63,13 @@ classes extend Object and have generated default constructors invoking
 checked their zero results and printed `ReferenceIdentity=0; ExceptionIdentity=0`.
 The coordinator also changed only a temporary copy of `echo` to return a fresh
 Object for null and observed status `5`, confirming that the revised null oracle
-detects that credible incorrect behavior. No corrupted class-file mutations or
-Rust VM execution were performed. JDK 17 is an auxiliary observation, not the
-CLDC verifier or an oracle for CLDC-specific behavior. Diagnostic bytes are not
-added to `manifest.json`, which inventories checked-in binaries.
+detects that credible incorrect behavior. At the W9 baseline, no corrupted
+class-file mutations or Rust VM execution had been performed, and these outputs
+were diagnostic only. W10, W11 and W12 later checked the corresponding
+`ReferenceIdentity`, `ThrowableIdentity` and `ExceptionIdentity` binaries into
+the fixture manifest and added bounded Rust execution tests. JDK 17 remains an
+auxiliary observation, not the CLDC verifier or an oracle for CLDC-specific
+behavior.
 
 ## Observed bytecode and missing runtime contracts
 
@@ -90,10 +96,14 @@ exception handlers were outside that then-current subset.
 Neither file supplies runtime library classes, loading, initialization or
 preverification. Class version 48.0 is not CLDC-preverification evidence.
 
-## Bounded negative recipes, not executed tests
+## W9 negative recipes and later test coverage
 
-Coordinates apply only to the exact diagnostic bytes/hashes above. Use a
-class-file-aware mutation when sizes change; never overwrite a golden fixture.
+At W9, these were proposed mutations, not executed tests. Coordinates apply
+only to the exact diagnostic bytes/hashes above. Use a class-file-aware
+mutation when sizes change; never overwrite a golden fixture. W12 now tests
+an invalid handler end/target boundary, wrong catch constant-pool kind,
+unsupported catch class and Object-typed `athrow`. The remaining out-of-range
+target and operand-interior start examples below remain recipes.
 
 | Mutation | Expected boundary, without inventing CLDC exception timing |
 | --- | --- |
@@ -106,5 +116,5 @@ class-file-aware mutation when sizes change; never overwrite a golden fixture.
 
 A separate well-formed symbolic reference to an absent class is a resolution
 case, not malformed CP data. Exact CLDC failure timing remains open. These
-recipes must be reviewed against the eventual accepted slice before adding
-executable Rust tests; they are not assertions that current W7 admits the input.
+recipes remain subject to review against the relevant accepted slice; they are
+not claims about CLDC failure types or timing.

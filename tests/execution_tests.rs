@@ -414,6 +414,66 @@ fn original_exception_identity_catches_local_and_rethrown_objects() {
 }
 
 #[test]
+fn object_typed_rethrow_helper_is_rejected_before_machine_creation() {
+    let mut class = parse_class(EXCEPTION_IDENTITY).unwrap();
+    let object_descriptor_index = class.constant_pool.len() as u16;
+    class
+        .constant_pool
+        .push(Constant::Utf8(b"(Ljava/lang/Object;)V"));
+
+    let rethrow_member_index = class
+        .methods
+        .iter()
+        .position(|method| class.utf8_bytes(method.name_index) == Some(b"rethrow"))
+        .unwrap();
+    class.methods[rethrow_member_index].descriptor_index = object_descriptor_index;
+
+    let rethrow_name_and_type_index = class
+        .constant_pool
+        .iter()
+        .find_map(|constant| {
+            let Constant::Methodref {
+                class_index,
+                name_and_type_index,
+            } = constant
+            else {
+                return None;
+            };
+            let Constant::Class { name_index } = class.constant_pool.get(*class_index as usize)?
+            else {
+                return None;
+            };
+            let Constant::NameAndType {
+                name_index: method_name,
+                ..
+            } = class.constant_pool.get(*name_and_type_index as usize)?
+            else {
+                return None;
+            };
+            (class.utf8_bytes(*name_index) == Some(b"ExceptionIdentity")
+                && class.utf8_bytes(*method_name) == Some(b"rethrow"))
+            .then_some(*name_and_type_index)
+        })
+        .unwrap();
+    let rethrow_name_index = match &class.constant_pool[rethrow_name_and_type_index as usize] {
+        Constant::NameAndType { name_index, .. } => *name_index,
+        _ => unreachable!("rethrow reference uses a name-and-type constant"),
+    };
+    class.constant_pool[rethrow_name_and_type_index as usize] = Constant::NameAndType {
+        name_index: rethrow_name_index,
+        descriptor_index: object_descriptor_index,
+    };
+
+    assert_eq!(
+        IntProgram::prepare_reference_program(&class, b"evaluate", b"()I").unwrap_err(),
+        PrepareError {
+            pc: 1,
+            kind: PrepareErrorKind::TypeMismatch,
+        }
+    );
+}
+
+#[test]
 fn exception_handler_keeps_object_identity_and_creation_trace_across_call_frames() {
     let class = parse_class(EXCEPTION_IDENTITY).unwrap();
     let program = IntProgram::prepare_reference_program(&class, b"evaluate", b"()I").unwrap();

@@ -181,9 +181,10 @@ no fields, interfaces, class attributes, `<clinit>`, `StackMap`, or
 The fixture returns `0` after catching one Throwable locally and again in its
 caller after `rethrow(Throwable)V`; both handlers observe the same VM-owned
 identity. Its table entries are `[8,10) -> 10` and `[18,22) -> 24`, each
-catching Throwable. It exercises explicit non-null `athrow`, table-order
-selection and caller lookup at invoke PC 19. Rust tests separately cover
-handler stack clearing, malformed boundaries, uncaught identity, and the
+catching Throwable. It exercises explicit non-null `athrow` and caller lookup
+at invoke PC 19. Since the source ranges are disjoint, a separate mutated-class
+Rust test overlaps the rows to verify table-order selection. Rust tests also
+cover handler stack clearing, malformed boundaries, uncaught identity, and the
 atomic host failure for `athrow null`.
 
 This is a local feasibility slice, not general Java exception semantics. The

@@ -24,9 +24,11 @@ panics, not a guest verifier error.
 
 Method names on the selected legacy method, or on the selected/reachable
 invocation closure, are checked at executable admission. This policy accepts
-the ASCII Java 2 identifier subset (including `$` and `_` starts, and the
-Java 2 keyword/literal exclusions), rejects malformed ASCII names such as
-`bad/name` with `InvalidMethodName`, and reports non-ASCII names as unsupported.
+the implemented ASCII Java 2 identifier subset (including `$` and `_` starts,
+and the Java 2 keyword/literal exclusions), rejects malformed ASCII names such
+as `bad/name` with `InvalidMethodName`, and reports non-ASCII names and
+historically valid identifiers containing ASCII identifier-ignorable controls
+as unsupported.
 The structural parser continues to retain validated MUTF-8 bytes; the execution
 subset does not decode, normalize, or compare names lossily. Exact `<init>` and
 `<clinit>` declaration names are recognized separately, but special names are
@@ -37,7 +39,10 @@ all class names. The relevant historical rules are JVMS Second Edition
 [§§4.4.2, 4.4.6, 4.4.7 and 4.6](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html),
 which tie method names to Java-language identifiers and give `<init>`/`<clinit>`
 their separate roles; non-ASCII identifier classification remains outside
-this executable subset.
+this executable subset. Java 2's `Character` API documents identifier-part
+characters that are ignorable in an identifier; this subset reports valid
+ASCII control forms as unsupported rather than implementing that full name
+behavior ([Java 2 `Character` API](https://docs.oracle.com/javase/jp/1.4/api/java/lang/Character.html)).
 
 The supported method may have no exception handlers or nested `Code`
 attributes. Project resource policies cap the method at **4096 code bytes,
@@ -320,10 +325,11 @@ handler stack clearing, uncaught identity, unsupported null-throw atomicity,
 and meaningful malformed/type/handler-limit rejection. Record the fixture
 compiler, source, SHA-256 and lack of CLDC preverification in the manifest.
 Run relevant local fmt/Clippy/tests and independently review the effective diff.
-The exercised path has one entry method, the reachable `rethrow(Throwable)V`
-helper, the VM-owned Object/Throwable bootstrap constructors, and only the
-fixture's non-null explicit throws; implicit exceptions and arbitrary call
-graphs are outside this slice.
+The original fixture exercises one entry method, the reachable
+`rethrow(Throwable)V` helper, the VM-owned Object/Throwable bootstrap
+constructors, and non-null explicit throws. The preparer retains the bounded
+same-class static helper closure described above; cross-class linking and
+implicit exception construction remain outside this slice.
 
 Normative base: JVMS Second Edition §§3.6.5 and 3.10, the [Code attribute and
 exception table in §4.7.3](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html),

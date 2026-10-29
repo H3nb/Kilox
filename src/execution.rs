@@ -1509,6 +1509,8 @@ enum MethodNameKind {
 // identifiers, with <init> and <clinit> as separate method_info special names.
 // Keep this execution subset ASCII-only: classfile parsing has already checked
 // MUTF-8, and identifier bytes are compared without decoding or normalization.
+// Java 2 also ignores certain control chars inside identifiers; this subset
+// reports those valid historical names as unsupported rather than malformed.
 fn method_name_kind(name: &[u8], pc: usize) -> Result<MethodNameKind, PrepareError> {
     if name == b"<init>" {
         return Ok(MethodNameKind::Constructor);
@@ -1528,13 +1530,26 @@ fn method_name_kind(name: &[u8], pc: usize) -> Result<MethodNameKind, PrepareErr
         return Err(error(pc, PrepareErrorKind::InvalidMethodName));
     };
     let is_start = |byte: u8| byte.is_ascii_alphabetic() || byte == b'_' || byte == b'$';
+    let is_ignorable = is_identifier_ignorable_ascii;
     if !is_start(first)
-        || bytes.any(|byte| !is_start(byte) && !byte.is_ascii_digit())
+        || bytes.any(|byte| !is_start(byte) && !byte.is_ascii_digit() && !is_ignorable(byte))
         || is_java2_keyword_or_literal(name)
     {
         return Err(error(pc, PrepareErrorKind::InvalidMethodName));
     }
+    if name[1..].iter().copied().any(is_ignorable) {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod(
+                "identifier-ignorable method names are outside this subset",
+            ),
+        ));
+    }
     Ok(MethodNameKind::Ordinary)
+}
+
+fn is_identifier_ignorable_ascii(byte: u8) -> bool {
+    matches!(byte, 0x01..=0x08 | 0x0e..=0x1b | 0x7f)
 }
 
 fn is_java2_keyword_or_literal(name: &[u8]) -> bool {
@@ -1591,7 +1606,16 @@ fn is_java2_keyword_or_literal(name: &[u8]) -> bool {
         b"volatile",
         b"while",
     ];
-    KEYWORDS_AND_LITERALS.contains(&name)
+    if name.iter().copied().any(is_identifier_ignorable_ascii) {
+        KEYWORDS_AND_LITERALS.iter().any(|keyword| {
+            name.iter()
+                .copied()
+                .filter(|byte| !is_identifier_ignorable_ascii(*byte))
+                .eq(keyword.iter().copied())
+        })
+    } else {
+        KEYWORDS_AND_LITERALS.contains(&name)
+    }
 }
 
 fn require_ordinary_method_name(name: &[u8], pc: usize) -> Result<(), PrepareError> {
@@ -2324,6 +2348,19 @@ mod tests {
             );
         }
         assert_eq!(
+            method_name_kind(b"eval\x01ate", 3),
+            Err(error(
+                3,
+                PrepareErrorKind::UnsupportedMethod(
+                    "identifier-ignorable method names are outside this subset"
+                )
+            ))
+        );
+        assert_eq!(
+            method_name_kind(b"cl\x01ass", 3),
+            Err(error(3, PrepareErrorKind::InvalidMethodName))
+        );
+        assert_eq!(
             method_name_kind(b"\xc3\xa9", 3),
             Err(error(
                 3,
@@ -2331,6 +2368,19 @@ mod tests {
                     "non-ASCII method names are outside this subset"
                 )
             ))
+        );
+
+        let ignorable_name = b"eval\x01ate";
+        let bytes = rename_utf8_constants(REFERENCE_IDENTITY, b"evaluate", ignorable_name);
+        let class = crate::classfile::parse_class(&bytes).unwrap();
+        assert_eq!(
+            IntProgram::prepare_reference_program(&class, ignorable_name, b"()I").unwrap_err(),
+            error(
+                0,
+                PrepareErrorKind::UnsupportedMethod(
+                    "identifier-ignorable method names are outside this subset"
+                )
+            )
         );
 
         let bad_entry = rename_utf8_constants(REFERENCE_IDENTITY, b"evaluate", b"bad/name");
