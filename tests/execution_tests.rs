@@ -739,6 +739,12 @@ fn reference_admission_preserves_w12_class_flags_and_ignores_unknown_attributes(
     let program = IntProgram::prepare_reference_program(&non_final, b"evaluate", b"()I").unwrap();
     assert_eq!(IntMachine::new(program).run(256), Some(0));
 
+    let mut abstract_static = parse_class(REFERENCE_IDENTITY).unwrap();
+    abstract_static.access_flags = (abstract_static.access_flags & !0x0010) | 0x0400;
+    let program =
+        IntProgram::prepare_reference_program(&abstract_static, b"evaluate", b"()I").unwrap();
+    assert_eq!(IntMachine::new(program).run(256), Some(0));
+
     let mut unknown_attribute = parse_class(REFERENCE_IDENTITY).unwrap();
     assert!(unknown_attribute.attributes.is_empty());
     let name_index = unknown_attribute
