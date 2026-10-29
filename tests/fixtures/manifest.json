@@ -65,6 +65,19 @@
       "sha256": "19882d5f8a9c7b8d35dad9cf54467d428839da34cef7db3e17875083b9faeedf",
       "expected": "evaluate(I)I = max(depth,0) if completed; depth=n requires n+1 active frames for n>=0; see invocation-w6.md",
       "specification": "JVMS Second Edition §§3.6,4.3.3,4.4.2,4.7.3,4.9; ch. 6 invokestatic, ireturn, iadd, isub, if_icmpgt; no CLDC StackMap claim"
+    },
+    {
+      "path": "compiled/ReferenceIdentity.class",
+      "source": "java/ReferenceIdentity.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original WP02-W9 source fixture; compiled for the WP02-W10 local reference experiment",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/ReferenceIdentity.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "sha256": "457827a5674af9fcc245baa61a13ba6c8b34198db3145e9930aaa2ec086fedce",
+      "expected": "ReferenceIdentity.evaluate()I returns 0; alias and null survive echo(Object)Object, distinct new Object allocations compare unequal, and null compares only equal to null",
+      "specification": "JVMS Second Edition §§3.4,3.6,3.7,3.9,4.3.3,4.8.2,4.9.4 and ch. 6 aconst_null, aload, astore, areturn, dup, if_acmp*, ifnull, invokespecial, invokestatic, new; no CLDC StackMap claim"
     }
   ]
 }

@@ -1,10 +1,13 @@
 # W9 original reference and exception fixture design
 
 **Scope:** [Issue #26](https://github.com/H3nb/J2ME-VM/issues/26), reviewed against
-`37e32cd179223378fa6f271fd48fc9b33622a394`, 2026-10-29. Only original Java source
-is admitted here. Diagnostic binaries remain outside the repository; the current
-VM cannot execute either candidate. The [W8 research](../../docs/wp02-reference-exception-research.md)
-owns the runtime prerequisites, not this fixture note.
+`37e32cd179223378fa6f271fd48fc9b33622a394`, 2026-10-29. At that W9 baseline,
+only the original Java sources were admitted, both diagnostic binaries remained
+outside the repository, and neither candidate was run on the Rust VM. WP02-W10
+later added a bounded local execution experiment for `ReferenceIdentity` only;
+see the [W10 execution contract](../../docs/wp02-execution-contract.md#wp02-w10-bounded-reference-identity-experiment).
+The [W8 research](../../docs/wp02-reference-exception-research.md) owns the
+runtime prerequisites, not this fixture note.
 
 ## Provenance and independently expected results
 

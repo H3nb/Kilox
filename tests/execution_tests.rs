@@ -4,7 +4,7 @@
 
 use j2me_vm::classfile::{parse_class, Constant};
 use j2me_vm::execution::{
-    ExecutionError, IntMachine, IntProgram, PrepareError, PrepareErrorKind, Step,
+    ExecutionError, IntMachine, IntProgram, PrepareError, PrepareErrorKind, Step, Value,
 };
 
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/MinimalClass.class");
@@ -12,6 +12,7 @@ const LOCALS: &[u8] = include_bytes!("fixtures/compiled/LocalArithmetic.class");
 const LOOP: &[u8] = include_bytes!("fixtures/compiled/BranchLoop.class");
 const NESTED: &[u8] = include_bytes!("fixtures/compiled/NestedStaticCalls.class");
 const RECURSIVE: &[u8] = include_bytes!("fixtures/compiled/RecursiveStaticCalls.class");
+const REFERENCE_IDENTITY: &[u8] = include_bytes!("fixtures/compiled/ReferenceIdentity.class");
 
 #[test]
 fn original_class_is_executed_only_after_subset_validation() {
@@ -22,7 +23,7 @@ fn original_class_is_executed_only_after_subset_validation() {
     assert_eq!(vm.pc(), 0);
     assert_eq!(vm.run(0), None);
     assert_eq!(vm.step(), Step::Advanced { next_pc: 2 });
-    assert_eq!(vm.operand_stack(), &[42]);
+    assert_eq!(vm.operand_stack(), &[Value::Int(42)]);
     assert_eq!(vm.step(), Step::Returned(42));
     assert_eq!(vm.pc(), 3);
     assert_eq!(vm.step(), Step::AlreadyReturned(42));
@@ -48,7 +49,7 @@ fn original_local_arithmetic_vectors_and_independent_frames() {
     assert_eq!(program.code_len(), 15);
     for (input, expected) in [(5, 12), (-3, -4), (i32::MAX, 0), (i32::MIN, 2)] {
         let mut vm = IntMachine::with_int_arg(program.clone(), input);
-        assert_eq!(vm.locals(), &[Some(input), None, None]);
+        assert_eq!(vm.locals(), &[Some(Value::Int(input)), None, None]);
         assert_eq!(vm.run(100), Some(expected));
         assert_eq!(vm.result(), Some(expected));
         assert_eq!(vm.step(), Step::AlreadyReturned(expected));
@@ -57,10 +58,10 @@ fn original_local_arithmetic_vectors_and_independent_frames() {
     let mut first = IntMachine::with_int_arg(program.clone(), 5);
     let mut second = IntMachine::with_int_arg(program, -3);
     assert_eq!(first.step(), Step::Advanced { next_pc: 1 });
-    assert_eq!(first.operand_stack(), &[5]);
+    assert_eq!(first.operand_stack(), &[Value::Int(5)]);
     assert_eq!(second.pc(), 0);
     assert_eq!(second.operand_stack(), &[]);
-    assert_eq!(second.locals(), &[Some(-3), None, None]);
+    assert_eq!(second.locals(), &[Some(Value::Int(-3)), None, None]);
     assert_eq!(first.run(100), Some(12));
     assert_eq!(second.run(100), Some(-4));
 }
@@ -80,11 +81,18 @@ fn original_loop_vectors_budget_and_pc_boundaries() {
     let mut vm = IntMachine::with_int_arg(program.clone(), 3);
     assert_eq!(vm.run(4), None); // two initialized integer locals
     assert_eq!(vm.pc(), 4);
-    assert_eq!(vm.locals(), &[Some(3), Some(0), Some(0)]);
+    assert_eq!(
+        vm.locals(),
+        &[
+            Some(Value::Int(3)),
+            Some(Value::Int(0)),
+            Some(Value::Int(0))
+        ]
+    );
     assert_eq!(vm.step(), Step::Advanced { next_pc: 25 }); // forward goto
     assert_eq!(vm.run(2), None);
     assert_eq!(vm.pc(), 27);
-    assert_eq!(vm.operand_stack(), &[0, 3]);
+    assert_eq!(vm.operand_stack(), &[Value::Int(0), Value::Int(3)]);
     assert_eq!(vm.step(), Step::Advanced { next_pc: 7 }); // signed backward if_icmplt
     assert_eq!(vm.operand_stack(), &[]);
 
@@ -203,7 +211,7 @@ fn iinc_wraps_java_signed_int_instead_of_panicking() {
     let program = changed_loop_code(&[0x84, 0x00, 0x01, 0x1a, 0xac], 1, 1).unwrap();
     let mut vm = IntMachine::with_int_arg(program, i32::MAX);
     assert_eq!(vm.step(), Step::Advanced { next_pc: 3 });
-    assert_eq!(vm.locals(), &[Some(i32::MIN)]);
+    assert_eq!(vm.locals(), &[Some(Value::Int(i32::MIN))]);
     assert_eq!(vm.run(2), Some(i32::MIN));
 }
 
@@ -289,12 +297,23 @@ fn original_nested_invocations_select_descriptors_and_preserve_callers() {
     assert_eq!(vm.step(), Step::Advanced { next_pc: 0 }); // invokestatic adjust(I)I
     assert_eq!(vm.frames().len(), 2);
     assert_eq!(vm.frames()[0].operand_stack(), &[]); // caller argument transferred
-    assert_eq!(vm.frames()[1].locals(), &[Some(4)]);
+    assert_eq!(vm.frames()[1].locals(), &[Some(Value::Int(4))]);
     assert_eq!(vm.frame_pc(0), Some(4)); // caller resumes after the 3-byte invoke
     assert_eq!(vm.run(1), None);
     assert_eq!(vm.frames().len(), 2);
     assert_eq!(vm.run(100), Some(15));
     assert_eq!(vm.step(), Step::AlreadyReturned(15));
+}
+
+#[test]
+fn original_reference_identity_preserves_aliases_and_null_through_a_call() {
+    let class = parse_class(REFERENCE_IDENTITY).unwrap();
+    let program = IntProgram::prepare_reference_identity(&class).unwrap();
+    let mut vm = IntMachine::new(program);
+    assert_eq!(vm.object_count(), 0);
+    assert_eq!(vm.run(200), Some(0));
+    assert_eq!(vm.object_count(), 2);
+    assert_eq!(vm.result(), Some(0));
 }
 
 #[test]
@@ -359,6 +378,17 @@ fn recursive_frames_budget_and_call_depth_are_vm_owned() {
     let mut exact = IntMachine::with_int_arg(program.clone(), 63);
     assert_eq!(exact.run(1000), Some(63)); // maximum 64 simultaneous frames
     let mut too_deep = IntMachine::with_int_arg(program, 64);
+    loop {
+        let frames_before_call = too_deep.frames().to_vec();
+        match too_deep.step() {
+            Step::Failed(ExecutionError::CallDepthExceeded) => {
+                assert_eq!(too_deep.frames(), frames_before_call);
+                break;
+            }
+            Step::Advanced { .. } => {}
+            other => panic!("unexpected recursive execution result: {other:?}"),
+        }
+    }
     assert_eq!(too_deep.run(1000), None);
     assert_eq!(too_deep.failure(), Some(ExecutionError::CallDepthExceeded));
     assert_eq!(too_deep.frames().len(), 64);

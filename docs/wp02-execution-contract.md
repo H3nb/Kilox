@@ -109,3 +109,71 @@ The synthetic class environment is treated as already initialized **only for thi
 A prepared `IntProgram` owns each reachable validated method once, and `IntMachine` owns explicit frames with method ID, position/PC, operand stack and locals. At `invokestatic`, the argument is moved from the caller into the new callee's local 0; the caller's remaining stack and next PC are retained. At callee `ireturn`, the callee frame is removed and the int value is pushed on the caller stack. These transitions each consume **one guest opcode**, with no recursive Rust interpretation. `run(budget)` counts across the complete stack and executes at most 65,536 instructions per call; a normal exhausted budget preserves resumable frames. At most **64 distinct entry/reachable methods** are prepared in one `IntProgram` (experimental method-table resource bound), independently of the maximum **64 active frames, including the entry**, admitted at runtime. A 65th-frame attempt reports `CallDepthExceeded`, separately from budget exhaustion, without performing a partial frame transition; it is a terminal experimental host-policy failure, **not** a Java `StackOverflowError`. Inspection exposes active frame locals/stacks/PCs. The existing exact-one-stack-item `ireturn` rule remains an **experimental restriction**, not a JVMS return requirement.
 
 This increment depends on original 48.0 W6 fixtures; tests and CI must establish its actual behavior. It does **not** establish CLDC verification, heap support, snapshot/restore or G2 completion. Normative base: JVMS Second Edition §§3.6, 4.3.3, 4.4.2, 4.7.3, 4.9, 5.4.3.3, 5.5 and chapter 6 `invokestatic`/`ireturn`, with JSR 139 N01 gaps still pending in Issue #12.
+
+## WP02-W10 bounded reference-identity experiment
+
+This bounded experiment extends the W7 frame engine for the original
+[`ReferenceIdentity`](../tests/fixtures/reference-exception-w9.md) fixture. It
+does not claim full G2, a CLDC runtime, MIDP compatibility or Java certification.
+The `ExceptionIdentity` candidate remains unsupported.
+
+`IntProgram::prepare_reference_identity` admits only class-file version 48.0,
+class name `ReferenceIdentity`, direct superclass `java/lang/Object`, no
+fields/interfaces/`<clinit>`, and the selected static methods `evaluate()I`
+and `echo(Ljava/lang/Object;)Ljava/lang/Object;`. This exact class name cannot
+shadow the bootstrap Object type. Only those methods and the VM-authored
+bootstrap `Object.<init>()V` body are verified; the generated entry `<init>` is
+not executable through this entry. Calls resolve only `new Object`,
+`Object.<init>()V`, and same-class `echo`; other classes, method references,
+handlers, nested Code attributes and opcodes are rejected before a machine is
+created.
+
+The reused interpreter has typed frame values for int, null, allocated Object
+IDs and uninitialized Object IDs. The allowed reference instructions are
+`new`, `dup`, `aconst_null`, `aload`/`astore`, `if_acmpeq`/`if_acmpne`,
+`ifnull`/`ifnonnull`, `invokestatic`, `invokespecial`, `areturn` and `return`.
+The existing `IntMachine` entry and final `int` result remain in place; stack
+and local inspection now exposes typed `Value`s.
+
+Each `IntMachine` owns at most 64 Object records. IDs are machine-local,
+monotonic and never reused; no host pointers are guest values. There is no GC,
+field storage, arrays or cross-machine reference transfer. A record starts
+uninitialized at `new`. The matching `invokespecial` enters an ordinary
+constructor frame, and a separate `return` instruction marks the record
+initialized and promotes only aliases of that same runtime ID. The verifier
+tracks a separate uninitialized value keyed by bytecode allocation site and
+class; it rejects reference use before initialization and double-init. Both
+constructor and static helper call/return transitions are stepped through
+frames, not shortcuts. The fixture regression returns 0 and the step tests
+inspect the Object constructor and `echo` frames.
+
+The 65th allocation attempt fails with terminal host-policy
+`ObjectLimitExceeded`, not a guest `OutOfMemoryError`; its PC, stack, locals and
+heap count stay unchanged. The cap counts unreachable objects because there is
+no collector. The closed experiment assumes its bootstrap Object type and
+admitted entry class are already initialized; the exact entry fixture has no
+`<clinit>`. It neither stores general class-initialization state nor proves
+Java initialization semantics. `new` class-resolution failure, other Object
+APIs, class-loader behavior and Java exceptions/handlers are outside this
+experiment.
+
+The internal root Object constructor is a VM-authored one-instruction method
+representation whose `return` is actually stepped in a frame. JVMS Second
+Edition §4's opening paragraph permits valid class representations without
+external class-file bytes; §3.7 leaves object layout to the implementation, so
+no literal `Object.class` is required. §4.8.2 exempts the root Object
+constructor from calling a superclass initializer. §4.9.4 separately defines
+uninitialized allocation-site verifier values and alias promotion; §§3.4,
+3.6, 3.9 and chapter 6 define reference values, frames, initialization
+methods and the supported instructions. The official [CLDC 1.1 Object API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html)
+declares Object the hierarchy root and `Object()` public. These references do
+not close the open CLDC verifier or implementation-terms questions.
+
+The original 323-byte compiler output, source, compiler identity, command and
+SHA-256 are recorded in [`manifest.json`](../tests/fixtures/manifest.json).
+It is version 48.0 and not CLDC-preverified. JVMS Second Edition's published
+[implementation terms](https://docs.oracle.com/javase/specs/jvms/se6/html/Copyright.doc.html)
+condition its limited grant on a complete, non-subsetted implementation and
+other stated requirements. This subset does not establish those conditions;
+CLDC/JSR terms and implementation clearance remain unresolved. No rights,
+distribution or public-runtime acceptance conclusion is made here.

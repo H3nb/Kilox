@@ -123,8 +123,26 @@ an interpreter execution result, CLDC verification or G2 completion.
 
 ## WP02-W9 source candidates (Issue #26)
 
-`ReferenceIdentity.java` and `ExceptionIdentity.java` are original source-only
+`ReferenceIdentity.java` and `ExceptionIdentity.java` are original source
 candidates for future reference and exception contracts. See
 [reference-exception-w9.md](reference-exception-w9.md) for independently expected
 results, actual offline 48.0 compilation evidence and missing runtime behavior.
-No new compiled binary is checked in or executable on the current VM.
+
+### WP02-W10 `ReferenceIdentity.class` (local execution experiment)
+
+The focused reference-identity experiment now executes the original
+`ReferenceIdentity.java` fixture as a 48.0 class file. ECJ 3.26.0
+(`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) built
+the class with `-source 1.4 -target 1.4 -g:none`. The compiler binary is not
+redistributed. The output is 323 bytes, has SHA-256
+`457827a5674af9fcc245baa61a13ba6c8b34198db3145e9930aaa2ec086fedce`, and has
+no fields, interfaces, class attributes, `<clinit>`, `StackMap` or
+`StackMapTable`. The exact command and expected behavior are recorded in
+[`manifest.json`](manifest.json).
+
+This binary is a narrow execution regression for alias/reference-return/null
+identity and the Object constructor path. It is **not CLDC-preverified** and
+does not validate the legacy `StackMap` gate, full loading/linking/class
+initialization, or public runtime acceptance. `ExceptionIdentity.java` remains
+source-only; guest exceptions and handlers are not implemented by this slice.

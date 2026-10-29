@@ -238,3 +238,17 @@ fn original_wp02_source_fixtures_parse_as_java_1_4_class_files() {
             .is_some_and(|code| !code.instructions.is_empty()));
     }
 }
+
+#[test]
+fn reference_identity_execution_fixture_is_original_version_48_class_file() {
+    let bytes = include_bytes!("fixtures/compiled/ReferenceIdentity.class");
+    let class = parse_class(bytes).expect("ECJ-produced original Java 1.4 fixture");
+    assert_eq!((class.major_version, class.minor_version), (48, 0));
+    assert_eq!(class.class_name_bytes(), Some(&b"ReferenceIdentity"[..]));
+    assert!(class.fields.is_empty());
+    assert!(class.interfaces.is_empty());
+    assert!(class
+        .methods
+        .iter()
+        .all(|method| class.utf8_bytes(method.name_index) != Some(&b"<clinit>"[..])));
+}

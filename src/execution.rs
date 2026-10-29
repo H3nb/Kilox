@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Bounded integer-only execution proof, not a CLDC verifier or class loader.
-//! JVMS Second Edition §§3.6, 4.7.3, 4.9 and chapter 6 instruction contracts.
+//! Bounded typed execution experiments, not a CLDC verifier or class loader.
+//! JVMS Second Edition §§3.6, 3.9, 4.7.3, 4.9.4, 5.5 and chapter 6.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -13,6 +13,7 @@ const MAX_LOCALS: usize = 64;
 const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 64;
 const MAX_METHODS: usize = 64;
+const MAX_OBJECTS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrepareError {
@@ -41,6 +42,9 @@ pub enum PrepareErrorKind {
     UnresolvedMethod,
     InvalidClassAccessFlags,
     InvalidMethodAccessFlags,
+    TypeMismatch,
+    InvalidConstructor,
+    InvalidClassReference,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,16 +73,55 @@ impl Comparison {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Op {
     Push(i32),
-    Load(usize),
-    Store(usize),
+    LoadInt(usize),
+    StoreInt(usize),
+    LoadReference(usize),
+    StoreReference(usize),
     Increment(usize, i32),
     Add,
     Subtract,
     CompareBranch(Comparison, usize),
+    ReferenceCompareBranch(Comparison, usize),
+    NullBranch(bool, usize),
     Goto(usize),
-    Return,
+    ReturnInt,
+    ReturnReference,
+    ReturnVoid,
     Invoke(u16),
+    InvokeSpecial(u16),
+    New(u16),
+    AllocateObject,
+    Duplicate,
+    PushNull,
     Call(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClassId {
+    Object,
+    Entry,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValueType {
+    Int,
+    Reference(ClassId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerificationValue {
+    Int,
+    Reference(ClassId),
+    Null,
+    Uninitialized { site: usize, class: ClassId },
+    UninitializedThis(ClassId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReturnType {
+    Int,
+    Reference(ClassId),
+    Void,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +136,10 @@ struct MethodProgram {
     code_len: usize,
     max_stack: usize,
     max_locals: usize,
-    arguments: usize,
+    parameters: Vec<ValueType>,
+    return_type: ReturnType,
+    owner: ClassId,
+    constructor: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,8 +150,8 @@ pub struct IntProgram {
 
 #[derive(Clone, PartialEq, Eq)]
 struct FrameShape {
-    depth: usize,
-    initialized: Vec<bool>,
+    stack: Vec<VerificationValue>,
+    locals: Vec<Option<VerificationValue>>,
 }
 
 fn error(pc: usize, kind: PrepareErrorKind) -> PrepareError {
@@ -132,6 +178,26 @@ fn branch_target(bytes: &[u8], at: usize) -> Result<usize, PrepareError> {
 
 impl MethodProgram {
     fn decode(code: &Code<'_>, arguments: usize, allow_calls: bool) -> Result<Self, PrepareError> {
+        Self::decode_typed(
+            code,
+            vec![ValueType::Int; arguments],
+            ReturnType::Int,
+            ClassId::Entry,
+            false,
+            allow_calls,
+            false,
+        )
+    }
+
+    fn decode_typed(
+        code: &Code<'_>,
+        parameters: Vec<ValueType>,
+        return_type: ReturnType,
+        owner: ClassId,
+        constructor: bool,
+        allow_calls: bool,
+        allow_reference_ops: bool,
+    ) -> Result<Self, PrepareError> {
         let bytes = code.instructions;
         let max_stack = code.max_stack as usize;
         let max_locals = code.max_locals as usize;
@@ -141,7 +207,8 @@ impl MethodProgram {
                 PrepareErrorKind::UnsupportedMethod("resource budget exceeded"),
             ));
         }
-        if max_locals < arguments {
+        let local_arguments = parameters.len() + usize::from(constructor);
+        if max_locals < local_arguments {
             return Err(error(0, PrepareErrorKind::InvalidLocal));
         }
 
@@ -172,13 +239,25 @@ impl MethodProgram {
                     let index = operand(bytes, at, pc)? as usize;
                     pc += 1;
                     if opcode == 0x15 {
-                        Op::Load(index)
+                        Op::LoadInt(index)
                     } else {
-                        Op::Store(index)
+                        Op::StoreInt(index)
                     }
                 }
-                0x1a..=0x1d => Op::Load((opcode - 0x1a) as usize),
-                0x3b..=0x3e => Op::Store((opcode - 0x3b) as usize),
+                0x1a..=0x1d => Op::LoadInt((opcode - 0x1a) as usize),
+                0x19 if allow_reference_ops => {
+                    let index = operand(bytes, at, pc)? as usize;
+                    pc += 1;
+                    Op::LoadReference(index)
+                }
+                0x2a..=0x2d if allow_reference_ops => Op::LoadReference((opcode - 0x2a) as usize),
+                0x3b..=0x3e => Op::StoreInt((opcode - 0x3b) as usize),
+                0x3a if allow_reference_ops => {
+                    let index = operand(bytes, at, pc)? as usize;
+                    pc += 1;
+                    Op::StoreReference(index)
+                }
+                0x4b..=0x4e if allow_reference_ops => Op::StoreReference((opcode - 0x4b) as usize),
                 0x60 => Op::Add,
                 0x64 => Op::Subtract,
                 0x84 => {
@@ -199,20 +278,57 @@ impl MethodProgram {
                     pc += 2;
                     Op::CompareBranch(condition, branch_target(bytes, at)?)
                 }
+                0xa5..=0xa6 if allow_reference_ops => {
+                    let condition = if opcode == 0xa5 {
+                        Comparison::Equal
+                    } else {
+                        Comparison::NotEqual
+                    };
+                    pc += 2;
+                    Op::ReferenceCompareBranch(condition, branch_target(bytes, at)?)
+                }
                 0xa7 => {
                     pc += 2;
                     Op::Goto(branch_target(bytes, at)?)
                 }
-                0xac => Op::Return,
+                0xac => Op::ReturnInt,
+                0xb0 if allow_reference_ops => Op::ReturnReference,
+                0xb1 if allow_reference_ops => Op::ReturnVoid,
                 0xb8 if allow_calls => {
                     let hi = operand(bytes, at, pc)?;
                     let lo = operand(bytes, at, pc + 1)?;
                     pc += 2;
                     Op::Invoke(u16::from_be_bytes([hi, lo]))
                 }
+                0xb7 if allow_reference_ops => {
+                    let hi = operand(bytes, at, pc)?;
+                    let lo = operand(bytes, at, pc + 1)?;
+                    pc += 2;
+                    Op::InvokeSpecial(u16::from_be_bytes([hi, lo]))
+                }
+                0xbb if allow_reference_ops => {
+                    let hi = operand(bytes, at, pc)?;
+                    let lo = operand(bytes, at, pc + 1)?;
+                    pc += 2;
+                    Op::New(u16::from_be_bytes([hi, lo]))
+                }
+                0x59 if allow_reference_ops => Op::Duplicate,
+                0x01 if allow_reference_ops => Op::PushNull,
+                0xc6..=0xc7 if allow_reference_ops => {
+                    pc += 2;
+                    Op::NullBranch(opcode == 0xc6, branch_target(bytes, at)?)
+                }
                 _ => return Err(error(at, PrepareErrorKind::UnsupportedOpcode(opcode))),
             };
-            if matches!(op, Op::Load(i) | Op::Store(i) | Op::Increment(i, _) if i >= max_locals) {
+            if matches!(
+                op,
+                Op::LoadInt(i)
+                    | Op::StoreInt(i)
+                    | Op::LoadReference(i)
+                    | Op::StoreReference(i)
+                    | Op::Increment(i, _)
+                    if i >= max_locals
+            ) {
                 return Err(error(at, PrepareErrorKind::InvalidLocal));
             }
             instructions.push(Instruction { pc: at, op });
@@ -221,7 +337,10 @@ impl MethodProgram {
         // Replace bytecode targets with indices only after all boundaries are known.
         for instruction in &mut instructions {
             let target = match &mut instruction.op {
-                Op::CompareBranch(_, target) | Op::Goto(target) => target,
+                Op::CompareBranch(_, target)
+                | Op::ReferenceCompareBranch(_, target)
+                | Op::NullBranch(_, target)
+                | Op::Goto(target) => target,
                 _ => continue,
             };
             *target = pc_to_index[*target]
@@ -237,25 +356,31 @@ impl MethodProgram {
             code_len: bytes.len(),
             max_stack,
             max_locals,
-            arguments,
+            parameters,
+            return_type,
+            owner,
+            constructor,
         })
     }
 
     fn validate(&self, methods: &[MethodProgram]) -> Result<(), PrepareError> {
         let instructions = &self.instructions;
-        let max_stack = self.max_stack;
-        let max_locals = self.max_locals;
-        let arguments = self.arguments;
-        // Forward fixed point: every incoming edge must agree on operand
-        // stack height; a local is definitely assigned only if assigned on
-        // every predecessor path. Back-edges are revisited when facts shrink.
         let mut entry = FrameShape {
-            depth: 0,
-            initialized: vec![false; max_locals],
+            stack: Vec::new(),
+            locals: vec![None; self.max_locals],
         };
-        for initialized in &mut entry.initialized[..arguments] {
-            *initialized = true;
+        let mut first_parameter = 0;
+        if self.constructor {
+            entry.locals[0] = Some(VerificationValue::UninitializedThis(self.owner));
+            first_parameter = 1;
         }
+        for (index, parameter) in self.parameters.iter().enumerate() {
+            entry.locals[index + first_parameter] = Some(match parameter {
+                ValueType::Int => VerificationValue::Int,
+                ValueType::Reference(class) => VerificationValue::Reference(*class),
+            });
+        }
+
         let mut states = vec![None::<FrameShape>; instructions.len()];
         states[0] = Some(entry);
         let mut pending = VecDeque::from([0]);
@@ -265,63 +390,224 @@ impl MethodProgram {
             let mut out = states[index].as_ref().expect("queued state").clone();
             let successors = match instruction.op {
                 Op::Push(_) => {
-                    out.depth += 1;
+                    out.stack.push(VerificationValue::Int);
                     vec![index + 1]
                 }
-                Op::Load(local) => {
-                    if !out.initialized[local] {
-                        return Err(error(instruction.pc, PrepareErrorKind::UninitializedLocal));
-                    }
-                    out.depth += 1;
+                Op::PushNull => {
+                    out.stack.push(VerificationValue::Null);
                     vec![index + 1]
                 }
-                Op::Store(local) => {
-                    if out.depth == 0 {
-                        return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
+                Op::LoadInt(local) => {
+                    let value = out.locals[local].ok_or_else(|| {
+                        error(instruction.pc, PrepareErrorKind::UninitializedLocal)
+                    })?;
+                    if value != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.depth -= 1;
-                    out.initialized[local] = true;
+                    out.stack.push(value);
+                    vec![index + 1]
+                }
+                Op::LoadReference(local) => {
+                    let value = out.locals[local].ok_or_else(|| {
+                        error(instruction.pc, PrepareErrorKind::UninitializedLocal)
+                    })?;
+                    if !is_reference_value(value) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(value);
+                    vec![index + 1]
+                }
+                Op::StoreInt(local) => {
+                    let value = pop_type(&mut out.stack, instruction.pc)?;
+                    if value != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.locals[local] = Some(value);
+                    vec![index + 1]
+                }
+                Op::StoreReference(local) => {
+                    let value = pop_type(&mut out.stack, instruction.pc)?;
+                    if !is_reference_value(value) && !is_uninitialized(value) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.locals[local] = Some(value);
                     vec![index + 1]
                 }
                 Op::Increment(local, _) => {
-                    if !out.initialized[local] {
+                    if out.locals[local] != Some(VerificationValue::Int) {
                         return Err(error(instruction.pc, PrepareErrorKind::UninitializedLocal));
                     }
                     vec![index + 1]
                 }
                 Op::Add | Op::Subtract => {
-                    if out.depth < 2 {
-                        return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
+                    let rhs = pop_type(&mut out.stack, instruction.pc)?;
+                    let lhs = pop_type(&mut out.stack, instruction.pc)?;
+                    if lhs != VerificationValue::Int || rhs != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.depth -= 1;
+                    out.stack.push(VerificationValue::Int);
                     vec![index + 1]
                 }
                 Op::CompareBranch(_, target) => {
-                    if out.depth < 2 {
-                        return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
+                    let rhs = pop_type(&mut out.stack, instruction.pc)?;
+                    let lhs = pop_type(&mut out.stack, instruction.pc)?;
+                    if lhs != VerificationValue::Int || rhs != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.depth -= 2;
+                    check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
                     vec![target, index + 1]
                 }
-                Op::Goto(target) => vec![target],
-                Op::Call(target) => {
-                    let arguments = methods[target].arguments;
-                    if out.depth < arguments {
-                        return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
+                Op::ReferenceCompareBranch(_, target) => {
+                    let rhs = pop_type(&mut out.stack, instruction.pc)?;
+                    let lhs = pop_type(&mut out.stack, instruction.pc)?;
+                    if !is_initialized_reference(lhs) || !is_initialized_reference(rhs) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.depth = out.depth - arguments + 1;
+                    check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                    vec![target, index + 1]
+                }
+                Op::NullBranch(_, target) => {
+                    let value = pop_type(&mut out.stack, instruction.pc)?;
+                    if !is_initialized_reference(value) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                    vec![target, index + 1]
+                }
+                Op::Goto(target) => {
+                    check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                    vec![target]
+                }
+                Op::AllocateObject => {
+                    out.stack.push(VerificationValue::Uninitialized {
+                        site: instruction.pc,
+                        class: ClassId::Object,
+                    });
                     vec![index + 1]
                 }
-                Op::Invoke(_) => unreachable!("unresolved invoke cannot be verified"),
-                Op::Return => {
-                    if out.depth != 1 {
+                Op::Duplicate => {
+                    let value = *out
+                        .stack
+                        .last()
+                        .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
+                    out.stack.push(value);
+                    vec![index + 1]
+                }
+                Op::Call(target) => {
+                    let callee = &methods[target];
+                    let parameter_count = callee.parameters.len();
+                    let receiver_count = usize::from(callee.constructor);
+                    let needed = parameter_count + receiver_count;
+                    if out.stack.len() < needed {
+                        return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
+                    }
+                    let argument_start = out.stack.len() - parameter_count;
+                    for (value, parameter) in
+                        out.stack[argument_start..].iter().zip(&callee.parameters)
+                    {
+                        if !assignable_to(*value, *parameter) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    let base = out.stack.len() - needed;
+                    let initialized = if callee.constructor {
+                        let receiver = out.stack[base];
+                        let initialized_class = match receiver {
+                            VerificationValue::Uninitialized { site, class }
+                                if class == callee.owner =>
+                            {
+                                let token = VerificationValue::Uninitialized { site, class };
+                                Some((token, VerificationValue::Reference(class)))
+                            }
+                            VerificationValue::UninitializedThis(class)
+                                if superclass(class) == Some(callee.owner) =>
+                            {
+                                Some((
+                                    VerificationValue::UninitializedThis(class),
+                                    VerificationValue::Reference(class),
+                                ))
+                            }
+                            _ => None,
+                        };
+                        Some(initialized_class.ok_or_else(|| {
+                            error(instruction.pc, PrepareErrorKind::InvalidConstructor)
+                        })?)
+                    } else {
+                        None
+                    };
+                    out.stack.truncate(base);
+                    if let Some((old, new)) = initialized {
+                        for value in &mut out.stack {
+                            if *value == old {
+                                *value = new;
+                            }
+                        }
+                        for value in out.locals.iter_mut().flatten() {
+                            if *value == old {
+                                *value = new;
+                            }
+                        }
+                    }
+                    match callee.return_type {
+                        ReturnType::Int => out.stack.push(VerificationValue::Int),
+                        ReturnType::Reference(class) => {
+                            out.stack.push(VerificationValue::Reference(class))
+                        }
+                        ReturnType::Void => {}
+                    }
+                    vec![index + 1]
+                }
+                Op::ReturnInt => {
+                    if self.return_type != ReturnType::Int || out.stack.len() != 1 {
                         return Err(error(instruction.pc, PrepareErrorKind::InvalidReturnStack));
+                    }
+                    if out.stack[0] != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     has_return = true;
                     Vec::new()
                 }
+                Op::ReturnReference => {
+                    if !matches!(self.return_type, ReturnType::Reference(_)) || out.stack.len() != 1
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidReturnStack));
+                    }
+                    let ReturnType::Reference(class) = self.return_type else {
+                        unreachable!();
+                    };
+                    if !assignable_to(out.stack[0], ValueType::Reference(class)) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    has_return = true;
+                    Vec::new()
+                }
+                Op::ReturnVoid => {
+                    if self.return_type != ReturnType::Void || !out.stack.is_empty() {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidReturnStack));
+                    }
+                    if self.constructor
+                        && self.owner != ClassId::Object
+                        && out.locals[0] != Some(VerificationValue::Reference(self.owner))
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
+                    }
+                    has_return = true;
+                    Vec::new()
+                }
+                Op::Invoke(_) | Op::InvokeSpecial(_) => {
+                    return Err(error(
+                        instruction.pc,
+                        PrepareErrorKind::InvalidMethodReference,
+                    ));
+                }
+                Op::New(_) => {
+                    return Err(error(
+                        instruction.pc,
+                        PrepareErrorKind::InvalidClassReference,
+                    ));
+                }
             };
-            if out.depth > max_stack {
+            if out.stack.len() > self.max_stack {
                 return Err(error(instruction.pc, PrepareErrorKind::StackOverflow));
             }
             for successor in successors {
@@ -334,18 +620,29 @@ impl MethodProgram {
                         pending.push_back(successor);
                     }
                     Some(existing) => {
-                        if existing.depth != out.depth {
+                        if existing.stack.len() != out.stack.len() {
                             return Err(error(
                                 instructions[successor].pc,
                                 PrepareErrorKind::InconsistentStackJoin,
                             ));
                         }
                         let mut changed = false;
-                        for (current, incoming) in
-                            existing.initialized.iter_mut().zip(&out.initialized)
-                        {
-                            if *current && !incoming {
-                                *current = false;
+                        for (current, incoming) in existing.stack.iter_mut().zip(&out.stack) {
+                            let merged = merge_reference(*current, *incoming).ok_or_else(|| {
+                                error(instructions[successor].pc, PrepareErrorKind::TypeMismatch)
+                            })?;
+                            if *current != merged {
+                                *current = merged;
+                                changed = true;
+                            }
+                        }
+                        for (current, incoming) in existing.locals.iter_mut().zip(&out.locals) {
+                            let merged = match (*current, *incoming) {
+                                (Some(left), Some(right)) => merge_reference(left, right),
+                                _ => None,
+                            };
+                            if *current != merged {
+                                *current = merged;
                                 changed = true;
                             }
                         }
@@ -361,7 +658,7 @@ impl MethodProgram {
         }
         for (index, state) in states.iter().enumerate() {
             if state.is_none() {
-                let kind = if index > 0 && matches!(instructions[index - 1].op, Op::Return) {
+                let kind = if index > 0 && is_return(instructions[index - 1].op) {
                     PrepareErrorKind::InstructionsAfterReturn
                 } else {
                     PrepareErrorKind::UnreachableInstruction
@@ -369,9 +666,101 @@ impl MethodProgram {
                 return Err(error(instructions[index].pc, kind));
             }
         }
-
         Ok(())
     }
+}
+
+fn pop_type(
+    stack: &mut Vec<VerificationValue>,
+    pc: usize,
+) -> Result<VerificationValue, PrepareError> {
+    stack
+        .pop()
+        .ok_or_else(|| error(pc, PrepareErrorKind::StackUnderflow))
+}
+
+fn is_reference_value(value: VerificationValue) -> bool {
+    matches!(
+        value,
+        VerificationValue::Reference(_)
+            | VerificationValue::Null
+            | VerificationValue::Uninitialized { .. }
+            | VerificationValue::UninitializedThis(_)
+    )
+}
+
+fn is_initialized_reference(value: VerificationValue) -> bool {
+    matches!(
+        value,
+        VerificationValue::Reference(_) | VerificationValue::Null
+    )
+}
+
+fn is_uninitialized(value: VerificationValue) -> bool {
+    matches!(
+        value,
+        VerificationValue::Uninitialized { .. } | VerificationValue::UninitializedThis(_)
+    )
+}
+
+fn assignable_to(value: VerificationValue, target: ValueType) -> bool {
+    match (value, target) {
+        (VerificationValue::Int, ValueType::Int) => true,
+        (VerificationValue::Null, ValueType::Reference(_)) => true,
+        (VerificationValue::Reference(source), ValueType::Reference(target)) => {
+            source == target || superclass(source) == Some(target)
+        }
+        _ => false,
+    }
+}
+
+fn merge_reference(left: VerificationValue, right: VerificationValue) -> Option<VerificationValue> {
+    if left == right {
+        return Some(left);
+    }
+    match (left, right) {
+        (VerificationValue::Null, VerificationValue::Reference(class))
+        | (VerificationValue::Reference(class), VerificationValue::Null) => {
+            Some(VerificationValue::Reference(class))
+        }
+        (VerificationValue::Reference(left), VerificationValue::Reference(right))
+            if superclass(left) == Some(right) =>
+        {
+            Some(VerificationValue::Reference(right))
+        }
+        (VerificationValue::Reference(left), VerificationValue::Reference(right))
+            if superclass(right) == Some(left) =>
+        {
+            Some(VerificationValue::Reference(left))
+        }
+        _ => None,
+    }
+}
+
+fn superclass(class: ClassId) -> Option<ClassId> {
+    match class {
+        ClassId::Object => None,
+        ClassId::Entry => Some(ClassId::Object),
+    }
+}
+
+fn check_uninitialized_back_edge(
+    shape: &FrameShape,
+    index: usize,
+    target: usize,
+    pc: usize,
+) -> Result<(), PrepareError> {
+    if target <= index
+        && (shape.stack.iter().copied().any(is_uninitialized)
+            || shape.locals.iter().flatten().copied().any(is_uninitialized))
+    {
+        return Err(error(pc, PrepareErrorKind::InvalidConstructor));
+    }
+    Ok(())
+}
+
+fn is_return(op: Op) -> bool {
+    matches!(op, Op::ReturnInt | Op::ReturnReference | Op::ReturnVoid)
 }
 
 impl IntProgram {
@@ -544,9 +933,226 @@ impl IntProgram {
         Ok(Self { methods, entry: 0 })
     }
 
+    /// Prepare the single original reference-identity experiment. This admits
+    /// only ReferenceIdentity.evaluate()I, its static echo(Object)Object helper,
+    /// and the VM-authored root Object constructor body.
+    pub fn prepare_reference_identity(class: &ClassFile<'_>) -> Result<Self, PrepareError> {
+        const ENTRY_CLASS: &[u8] = b"ReferenceIdentity";
+        const OBJECT_CLASS: &[u8] = b"java/lang/Object";
+        const ECHO_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;)Ljava/lang/Object;";
+        check_class_admission(class)?;
+        if class.major_version != 48
+            || class.minor_version != 0
+            || class.class_name_bytes() != Some(ENTRY_CLASS)
+            || !class.interfaces.is_empty()
+            || !class.fields.is_empty()
+            || referenced_class_name(class, class.super_class, 0)? != OBJECT_CLASS
+        {
+            return Err(error(0, PrepareErrorKind::InvalidClassReference));
+        }
+        if class
+            .methods
+            .iter()
+            .any(|member| class.utf8_bytes(member.name_index) == Some(b"<clinit>".as_slice()))
+        {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("class initialization unsupported"),
+            ));
+        }
+
+        let entry_index = unique_method(class, b"evaluate", b"()I")?;
+        let echo_index = unique_method(class, b"echo", ECHO_DESCRIPTOR)?;
+        let entry = &class.methods[entry_index];
+        let echo = &class.methods[echo_index];
+        check_reference_method(class, entry, b"()I")?;
+        check_reference_method(class, echo, ECHO_DESCRIPTOR)?;
+
+        let mut entry_program = MethodProgram::decode_typed(
+            entry.code.as_ref().expect("validated Code presence"),
+            Vec::new(),
+            ReturnType::Int,
+            ClassId::Entry,
+            false,
+            true,
+            true,
+        )?;
+        let echo_program = MethodProgram::decode_typed(
+            echo.code.as_ref().expect("validated Code presence"),
+            vec![ValueType::Reference(ClassId::Object)],
+            ReturnType::Reference(ClassId::Object),
+            ClassId::Entry,
+            false,
+            true,
+            true,
+        )?;
+        // The root Object constructor is represented as a normal one-op guest
+        // method. Its body is not elided at runtime; it returns through the
+        // ordinary frame path. JVMS Second Edition §4.8.2 exempts this root
+        // constructor from invoking a superclass constructor.
+        let object_constructor = MethodProgram {
+            instructions: vec![Instruction {
+                pc: 0,
+                op: Op::ReturnVoid,
+            }],
+            code_len: 1,
+            max_stack: 0,
+            max_locals: 1,
+            parameters: Vec::new(),
+            return_type: ReturnType::Void,
+            owner: ClassId::Object,
+            constructor: true,
+        };
+
+        for instruction in &mut entry_program.instructions {
+            match instruction.op {
+                Op::New(cp_index) => {
+                    if referenced_class_name(class, cp_index, instruction.pc)? != OBJECT_CLASS {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "only java/lang/Object allocation is supported",
+                            ),
+                        ));
+                    }
+                    instruction.op = Op::AllocateObject;
+                }
+                Op::Invoke(cp_index) => {
+                    let (owner, method_name, descriptor) =
+                        method_reference(class, cp_index, instruction.pc)?;
+                    if owner != ENTRY_CLASS
+                        || method_name != b"echo"
+                        || descriptor != ECHO_DESCRIPTOR
+                    {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "only ReferenceIdentity.echo(Object)Object is supported",
+                            ),
+                        ));
+                    }
+                    instruction.op = Op::Call(1);
+                }
+                Op::InvokeSpecial(cp_index) => {
+                    let (owner, method_name, descriptor) =
+                        method_reference(class, cp_index, instruction.pc)?;
+                    if owner != OBJECT_CLASS || method_name != b"<init>" || descriptor != b"()V" {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "only java/lang/Object.<init>()V is supported",
+                            ),
+                        ));
+                    }
+                    instruction.op = Op::Call(2);
+                }
+                _ => {}
+            }
+        }
+
+        let methods = vec![entry_program, echo_program, object_constructor];
+        for method in &methods {
+            method.validate(&methods)?;
+        }
+        Ok(Self { methods, entry: 0 })
+    }
+
     pub fn code_len(&self) -> usize {
         self.methods[self.entry].code_len
     }
+}
+
+fn unique_method(
+    class: &ClassFile<'_>,
+    name: &[u8],
+    descriptor: &[u8],
+) -> Result<usize, PrepareError> {
+    let mut found = None;
+    for (index, member) in class.methods.iter().enumerate() {
+        if class.utf8_bytes(member.name_index) == Some(name)
+            && class.utf8_bytes(member.descriptor_index) == Some(descriptor)
+            && found.replace(index).is_some()
+        {
+            return Err(error(0, PrepareErrorKind::AmbiguousMethod));
+        }
+    }
+    found.ok_or_else(|| error(0, PrepareErrorKind::MethodNotFound))
+}
+
+fn check_reference_method(
+    class: &ClassFile<'_>,
+    member: &Member<'_>,
+    expected_descriptor: &[u8],
+) -> Result<(), PrepareError> {
+    const ACC_STATIC: u16 = 0x0008;
+    const ACC_SYNCHRONIZED_NATIVE_ABSTRACT: u16 = 0x0020 | 0x0100 | 0x0400;
+    if (member.access_flags & 0x0007).count_ones() > 1 {
+        return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
+    }
+    if class.utf8_bytes(member.descriptor_index) != Some(expected_descriptor)
+        || member.access_flags & ACC_STATIC == 0
+        || member.access_flags & ACC_SYNCHRONIZED_NATIVE_ABSTRACT != 0
+    {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedMethod("requires the selected static method shape"),
+        ));
+    }
+    let code = member
+        .code
+        .as_ref()
+        .ok_or_else(|| error(0, PrepareErrorKind::UnsupportedMethod("missing Code")))?;
+    if !code.exceptions.is_empty() || !code.attributes.is_empty() {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedMethod("handlers and nested attributes unsupported"),
+        ));
+    }
+    Ok(())
+}
+
+fn referenced_class_name<'bytes>(
+    class: &ClassFile<'bytes>,
+    cp_index: u16,
+    pc: usize,
+) -> Result<&'bytes [u8], PrepareError> {
+    let Some(Constant::Class { name_index }) = class.constant_pool.get(cp_index as usize) else {
+        return Err(error(pc, PrepareErrorKind::InvalidClassReference));
+    };
+    class
+        .utf8_bytes(*name_index)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))
+}
+
+type MethodReference<'a> = (&'a [u8], &'a [u8], &'a [u8]);
+
+fn method_reference<'bytes>(
+    class: &ClassFile<'bytes>,
+    cp_index: u16,
+    pc: usize,
+) -> Result<MethodReference<'bytes>, PrepareError> {
+    let Some(Constant::Methodref {
+        class_index,
+        name_and_type_index,
+    }) = class.constant_pool.get(cp_index as usize)
+    else {
+        return Err(error(pc, PrepareErrorKind::InvalidMethodReference));
+    };
+    let owner = referenced_class_name(class, *class_index, pc)?;
+    let Some(Constant::NameAndType {
+        name_index,
+        descriptor_index,
+    }) = class.constant_pool.get(*name_and_type_index as usize)
+    else {
+        return Err(error(pc, PrepareErrorKind::InvalidMethodReference));
+    };
+    let name = class
+        .utf8_bytes(*name_index)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    let descriptor = class
+        .utf8_bytes(*descriptor_index)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    Ok((owner, name, descriptor))
 }
 
 // This is a deliberately narrow executable-admission boundary, not a
@@ -604,19 +1210,42 @@ fn supported_method_arguments(
     Ok(arguments)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjectId(usize);
+
+/// Inspection value owned by one `IntMachine`; object IDs are meaningful only
+/// in the machine that produced them. References cannot be injected into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Value {
+    Int(i32),
+    Null,
+    Object(ObjectId),
+    UninitializedObject(ObjectId),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntFrame {
     method: usize,
     position: usize,
-    stack: Vec<i32>,
-    locals: Vec<Option<i32>>,
+    stack: Vec<Value>,
+    locals: Vec<Option<Value>>,
 }
 
 impl IntFrame {
-    fn new(method: usize, program: &MethodProgram, argument: Option<i32>) -> Self {
+    fn new(
+        method: usize,
+        program: &MethodProgram,
+        receiver: Option<Value>,
+        arguments: &[Value],
+    ) -> Self {
         let mut locals = vec![None; program.max_locals];
-        if let Some(value) = argument {
-            locals[0] = Some(value);
+        let mut next = 0;
+        if let Some(receiver) = receiver {
+            locals[0] = Some(receiver);
+            next = 1;
+        }
+        for (index, value) in arguments.iter().copied().enumerate() {
+            locals[index + next] = Some(value);
         }
         Self {
             method,
@@ -629,10 +1258,10 @@ impl IntFrame {
     pub fn method_id(&self) -> usize {
         self.method
     }
-    pub fn operand_stack(&self) -> &[i32] {
+    pub fn operand_stack(&self) -> &[Value] {
         &self.stack
     }
-    pub fn locals(&self) -> &[Option<i32>] {
+    pub fn locals(&self) -> &[Option<Value>] {
         &self.locals
     }
 }
@@ -640,12 +1269,20 @@ impl IntFrame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionError {
     CallDepthExceeded,
+    ObjectLimitExceeded,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ObjectRecord {
+    class: ClassId,
+    initialized: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntMachine {
     program: IntProgram,
     frames: Vec<IntFrame>,
+    objects: Vec<ObjectRecord>,
     result: Option<i32>,
     failure: Option<ExecutionError>,
 }
@@ -661,26 +1298,33 @@ pub enum Step {
 
 impl IntMachine {
     pub fn new(program: IntProgram) -> Self {
-        assert_eq!(
-            program.methods[program.entry].arguments, 0,
+        assert!(
+            program.methods[program.entry].parameters.is_empty(),
             "use with_int_arg for (I)I"
         );
-        Self::create(program, None)
+        Self::create(program, &[])
     }
 
     pub fn with_int_arg(program: IntProgram, value: i32) -> Self {
         assert_eq!(
-            program.methods[program.entry].arguments, 1,
+            program.methods[program.entry].parameters,
+            [ValueType::Int],
             "use new for ()I"
         );
-        Self::create(program, Some(value))
+        Self::create(program, &[Value::Int(value)])
     }
 
-    fn create(program: IntProgram, argument: Option<i32>) -> Self {
-        let frame = IntFrame::new(program.entry, &program.methods[program.entry], argument);
+    fn create(program: IntProgram, arguments: &[Value]) -> Self {
+        let frame = IntFrame::new(
+            program.entry,
+            &program.methods[program.entry],
+            None,
+            arguments,
+        );
         Self {
             program,
             frames: vec![frame],
+            objects: Vec::new(),
             result: None,
             failure: None,
         }
@@ -703,12 +1347,12 @@ impl IntMachine {
         self.frame_pc(self.frames.len().saturating_sub(1))
             .unwrap_or_else(|| self.program.methods[self.program.entry].code_len)
     }
-    pub fn operand_stack(&self) -> &[i32] {
+    pub fn operand_stack(&self) -> &[Value] {
         self.frames
             .last()
             .map_or(&[], |frame| frame.operand_stack())
     }
-    pub fn locals(&self) -> &[Option<i32>] {
+    pub fn locals(&self) -> &[Option<Value>] {
         self.frames.last().map_or(&[], |frame| frame.locals())
     }
     pub fn result(&self) -> Option<i32> {
@@ -716,6 +1360,9 @@ impl IntMachine {
     }
     pub fn failure(&self) -> Option<ExecutionError> {
         self.failure
+    }
+    pub fn object_count(&self) -> usize {
+        self.objects.len()
     }
 
     /// Exactly one guest opcode, including call or return, is one step. No
@@ -737,67 +1384,170 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::CallDepthExceeded);
             }
             let callee = &self.program.methods[target];
-            let arg = if callee.arguments == 1 {
-                Some(
-                    *self.frames[current]
-                        .stack
-                        .last()
-                        .expect("validated invocation argument"),
-                )
+            let receiver_count = usize::from(callee.constructor);
+            let argument_count = callee.parameters.len();
+            let needed = receiver_count + argument_count;
+            let start = self.frames[current]
+                .stack
+                .len()
+                .checked_sub(needed)
+                .expect("validated invocation stack");
+            let receiver = if callee.constructor {
+                Some(self.frames[current].stack[start])
             } else {
                 None
             };
-            // State transition is committed only after the depth preflight.
+            let arguments_start = start + receiver_count;
+            let arguments = self.frames[current].stack[arguments_start..].to_vec();
+            let callee_frame = IntFrame::new(target, callee, receiver, &arguments);
+            // No caller state changes until the depth/argument/frame preflight
+            // and callee frame construction have succeeded.
             self.frames[current].position += 1;
-            if callee.arguments == 1 {
-                self.frames[current].stack.pop();
-            }
-            self.frames.push(IntFrame::new(target, callee, arg));
+            self.frames[current].stack.truncate(start);
+            self.frames.push(callee_frame);
             return Step::Advanced { next_pc: self.pc() };
         }
-        if instruction.op == Op::Return {
-            let value = self.frames[current].stack.pop().expect("validated return");
+        if matches!(instruction.op, Op::ReturnInt | Op::ReturnReference) {
+            let value = self.frames[current]
+                .stack
+                .pop()
+                .expect("validated return value");
             self.frames.pop();
             if let Some(caller) = self.frames.last_mut() {
                 caller.stack.push(value);
                 return Step::Advanced { next_pc: self.pc() };
             }
+            let Value::Int(value) = value else {
+                unreachable!("the only entry method returns int")
+            };
             self.result = Some(value);
             return Step::Returned(value);
         }
+        if instruction.op == Op::ReturnVoid {
+            let returning = self.frames.pop().expect("active frame");
+            let method = &self.program.methods[returning.method];
+            if method.constructor {
+                let Value::UninitializedObject(id) =
+                    returning.locals[0].expect("constructor receiver local")
+                else {
+                    unreachable!("validated constructor receiver")
+                };
+                let object = self
+                    .objects
+                    .get_mut(id.0 - 1)
+                    .expect("constructor receiver exists in heap");
+                debug_assert_eq!(object.class, method.owner);
+                debug_assert!(!object.initialized);
+                object.initialized = true;
+                for frame in &mut self.frames {
+                    promote_reference(&mut frame.stack, id);
+                    for local in frame.locals.iter_mut().flatten() {
+                        if *local == Value::UninitializedObject(id) {
+                            *local = Value::Object(id);
+                        }
+                    }
+                }
+            }
+            return Step::Advanced { next_pc: self.pc() };
+        }
+
+        if instruction.op == Op::AllocateObject {
+            if self.objects.len() >= MAX_OBJECTS {
+                self.failure = Some(ExecutionError::ObjectLimitExceeded);
+                return Step::Failed(ExecutionError::ObjectLimitExceeded);
+            }
+            let id = ObjectId(self.objects.len() + 1);
+            // `new` commits heap allocation, stack push and PC advancement as
+            // one transition after the object budget preflight.
+            let frame = &mut self.frames[current];
+            frame.stack.push(Value::UninitializedObject(id));
+            self.objects.push(ObjectRecord {
+                class: ClassId::Object,
+                initialized: false,
+            });
+            frame.position += 1;
+            debug_assert!(frame.stack.len() <= self.program.methods[frame.method].max_stack);
+            return Step::Advanced { next_pc: self.pc() };
+        }
+
         let frame = &mut self.frames[current];
         frame.position += 1;
         match instruction.op {
-            Op::Push(value) => frame.stack.push(value),
-            Op::Load(local) => frame
+            Op::Push(value) => frame.stack.push(Value::Int(value)),
+            Op::LoadInt(local) | Op::LoadReference(local) => frame
                 .stack
                 .push(frame.locals[local].expect("validated local read")),
-            Op::Store(local) => {
+            Op::StoreInt(local) | Op::StoreReference(local) => {
                 frame.locals[local] = Some(frame.stack.pop().expect("validated store"))
             }
+            Op::PushNull => frame.stack.push(Value::Null),
+            Op::Duplicate => {
+                let value = *frame.stack.last().expect("validated dup");
+                frame.stack.push(value);
+            }
             Op::Increment(local, amount) => {
-                let value = frame.locals[local].expect("validated increment");
-                frame.locals[local] = Some(value.wrapping_add(amount));
+                let Some(Value::Int(value)) = frame.locals[local] else {
+                    unreachable!("validated integer local")
+                };
+                frame.locals[local] = Some(Value::Int(value.wrapping_add(amount)));
             }
             Op::Add => {
-                let rhs = frame.stack.pop().expect("validated RHS");
-                let lhs = frame.stack.pop().expect("validated LHS");
-                frame.stack.push(lhs.wrapping_add(rhs));
+                let Some(Value::Int(rhs)) = frame.stack.pop() else {
+                    unreachable!("validated RHS")
+                };
+                let Some(Value::Int(lhs)) = frame.stack.pop() else {
+                    unreachable!("validated LHS")
+                };
+                frame.stack.push(Value::Int(lhs.wrapping_add(rhs)));
             }
             Op::Subtract => {
-                let rhs = frame.stack.pop().expect("validated RHS");
-                let lhs = frame.stack.pop().expect("validated LHS");
-                frame.stack.push(lhs.wrapping_sub(rhs));
+                let Some(Value::Int(rhs)) = frame.stack.pop() else {
+                    unreachable!("validated RHS")
+                };
+                let Some(Value::Int(lhs)) = frame.stack.pop() else {
+                    unreachable!("validated LHS")
+                };
+                frame.stack.push(Value::Int(lhs.wrapping_sub(rhs)));
             }
             Op::CompareBranch(condition, target) => {
-                let rhs = frame.stack.pop().expect("validated RHS");
-                let lhs = frame.stack.pop().expect("validated LHS");
+                let Some(Value::Int(rhs)) = frame.stack.pop() else {
+                    unreachable!("validated RHS")
+                };
+                let Some(Value::Int(lhs)) = frame.stack.pop() else {
+                    unreachable!("validated LHS")
+                };
                 if condition.test(lhs, rhs) {
                     frame.position = target;
                 }
             }
+            Op::ReferenceCompareBranch(condition, target) => {
+                let rhs = frame.stack.pop().expect("validated reference RHS");
+                let lhs = frame.stack.pop().expect("validated reference LHS");
+                let same_reference = reference_identity(lhs) == reference_identity(rhs);
+                let take_branch = match condition {
+                    Comparison::Equal => same_reference,
+                    Comparison::NotEqual => !same_reference,
+                    _ => unreachable!("only reference equality branches are decoded"),
+                };
+                if take_branch {
+                    frame.position = target;
+                }
+            }
+            Op::NullBranch(branch_if_null, target) => {
+                let value = frame.stack.pop().expect("validated reference");
+                if matches!(value, Value::Null) == branch_if_null {
+                    frame.position = target;
+                }
+            }
             Op::Goto(target) => frame.position = target,
-            Op::Return | Op::Call(_) | Op::Invoke(_) => {
+            Op::ReturnInt
+            | Op::ReturnReference
+            | Op::ReturnVoid
+            | Op::Call(_)
+            | Op::Invoke(_)
+            | Op::InvokeSpecial(_)
+            | Op::New(_)
+            | Op::AllocateObject => {
                 unreachable!("handled or rejected before execution")
             }
         }
@@ -825,9 +1575,30 @@ impl IntMachine {
     }
 }
 
+fn reference_identity(value: Value) -> Option<ObjectId> {
+    match value {
+        Value::Null => None,
+        Value::Object(id) => Some(id),
+        Value::UninitializedObject(_) | Value::Int(_) => {
+            unreachable!("verified reference comparison operands")
+        }
+    }
+}
+
+fn promote_reference(stack: &mut [Value], id: ObjectId) {
+    for value in stack {
+        if *value == Value::UninitializedObject(id) {
+            *value = Value::Object(id);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const REFERENCE_IDENTITY: &[u8] =
+        include_bytes!("../tests/fixtures/compiled/ReferenceIdentity.class");
 
     fn verified(bytes: &[u8], stack: u16) -> Result<IntProgram, PrepareError> {
         let code = Code {
@@ -866,7 +1637,7 @@ mod tests {
         let mut vm =
             IntMachine::new(verified(&[0x11, 0x80, 0, 0x10, 0xff, 0x64, 0xac], 2).unwrap());
         assert_eq!(vm.run(2), None);
-        assert_eq!(vm.operand_stack(), &[-32768, -1]);
+        assert_eq!(vm.operand_stack(), &[Value::Int(-32768), Value::Int(-1)]);
         assert_eq!(vm.run(2), Some(-32767));
         assert_eq!(vm.step(), Step::AlreadyReturned(-32767));
     }
@@ -877,9 +1648,256 @@ mod tests {
         let mut first = IntMachine::new(program.clone());
         let second = IntMachine::new(program);
         assert_eq!(first.step(), Step::Advanced { next_pc: 1 });
-        assert_eq!(first.operand_stack(), &[2]);
+        assert_eq!(first.operand_stack(), &[Value::Int(2)]);
         assert_eq!(second.pc(), 0);
-        assert_eq!(second.operand_stack(), &[]);
+        assert_eq!(second.operand_stack(), &[] as &[Value]);
         assert_eq!(first.run(3), Some(5));
+    }
+
+    fn class_index(class: &ClassFile<'_>, name: &[u8]) -> u16 {
+        class
+            .constant_pool
+            .iter()
+            .enumerate()
+            .find_map(|(index, constant)| match constant {
+                Constant::Class { name_index } if class.utf8_bytes(*name_index) == Some(name) => {
+                    Some(index as u16)
+                }
+                _ => None,
+            })
+            .expect("class reference in original fixture")
+    }
+
+    fn object_constructor_index(class: &ClassFile<'_>) -> u16 {
+        class
+            .constant_pool
+            .iter()
+            .enumerate()
+            .find_map(|(index, constant)| {
+                let Constant::Methodref {
+                    class_index,
+                    name_and_type_index,
+                } = constant
+                else {
+                    return None;
+                };
+                let Constant::NameAndType {
+                    name_index,
+                    descriptor_index,
+                } = &class.constant_pool[*name_and_type_index as usize]
+                else {
+                    return None;
+                };
+                (referenced_class_name(class, *class_index, 0)
+                    .is_ok_and(|owner| owner == b"java/lang/Object")
+                    && class.utf8_bytes(*name_index) == Some(b"<init>".as_slice())
+                    && class.utf8_bytes(*descriptor_index) == Some(b"()V".as_slice()))
+                .then_some(index as u16)
+            })
+            .expect("Object.<init>()V reference in original fixture")
+    }
+
+    fn replace_evaluate_code<'a>(
+        class: &mut ClassFile<'a>,
+        bytes: &'a [u8],
+        max_stack: u16,
+        max_locals: u16,
+    ) {
+        let index = class
+            .methods
+            .iter()
+            .position(|method| class.utf8_bytes(method.name_index) == Some(b"evaluate".as_slice()))
+            .expect("evaluate method in original fixture");
+        let code = class.methods[index]
+            .code
+            .as_mut()
+            .expect("evaluate Code attribute");
+        code.instructions = bytes;
+        code.max_stack = max_stack;
+        code.max_locals = max_locals;
+    }
+
+    #[test]
+    fn object_constructor_runs_as_a_frame_and_promotes_the_same_aliases() {
+        let class = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let program = IntProgram::prepare_reference_identity(&class).unwrap();
+        let mut vm = IntMachine::new(program.clone());
+
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 3 }); // new Object
+        let Value::UninitializedObject(id) = vm.operand_stack()[0] else {
+            panic!("new must create an uninitialized VM-owned object")
+        };
+        assert_eq!(vm.object_count(), 1);
+        assert!(!vm.objects[id.0 - 1].initialized);
+
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 4 }); // dup
+        assert_eq!(vm.operand_stack(), &[Value::UninitializedObject(id); 2]);
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 0 }); // invokespecial enters ctor frame
+        assert_eq!(vm.frames.len(), 2);
+        let constructor = &program.methods[vm.frames[1].method];
+        assert_eq!(constructor.owner, ClassId::Object);
+        assert!(constructor.constructor);
+        assert_eq!(vm.frames[1].locals[0], Some(Value::UninitializedObject(id)));
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 7 }); // Object.<init> return
+        assert_eq!(vm.frames.len(), 1);
+        assert!(vm.objects[id.0 - 1].initialized);
+        assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
+
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 8 }); // astore_0
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 9 }); // aload_0
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 0 }); // invokestatic enters echo
+        let echo = &program.methods[vm.frames[1].method];
+        assert_eq!(echo.owner, ClassId::Entry);
+        assert_eq!(echo.parameters, [ValueType::Reference(ClassId::Object)]);
+        assert_eq!(echo.return_type, ReturnType::Reference(ClassId::Object));
+        assert_eq!(vm.frames[1].locals[0], Some(Value::Object(id)));
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 1 }); // aload_0
+        assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 12 }); // areturn to evaluate
+        assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
+    }
+
+    #[test]
+    fn reference_verification_rejects_int_use_early_identity_use_and_double_init() {
+        let mut wrong_type = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let echo_index = wrong_type
+            .methods
+            .iter()
+            .position(|method| wrong_type.utf8_bytes(method.name_index) == Some(b"echo".as_slice()))
+            .unwrap();
+        wrong_type.methods[echo_index]
+            .code
+            .as_mut()
+            .unwrap()
+            .instructions = &[0x1a, 0xac]; // iload_0; ireturn on a reference parameter
+        assert_eq!(
+            IntProgram::prepare_reference_identity(&wrong_type)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::TypeMismatch
+        );
+
+        let mut early_use = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let object_class = class_index(&early_use, b"java/lang/Object");
+        let bytes = [
+            0xbb,
+            (object_class >> 8) as u8,
+            object_class as u8,
+            0x59, // dup
+            0xa5,
+            0x00,
+            0x05, // compare uninitialized aliases
+            0x03,
+            0xac,
+            0x03,
+            0xac,
+        ];
+        replace_evaluate_code(&mut early_use, &bytes, 2, 1);
+        assert_eq!(
+            IntProgram::prepare_reference_identity(&early_use).unwrap_err(),
+            error(4, PrepareErrorKind::TypeMismatch)
+        );
+
+        let mut double_init = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let object_class = class_index(&double_init, b"java/lang/Object");
+        let constructor = object_constructor_index(&double_init);
+        let bytes = [
+            0xbb,
+            (object_class >> 8) as u8,
+            object_class as u8,
+            0x59,
+            0xb7,
+            (constructor >> 8) as u8,
+            constructor as u8,
+            0xb7,
+            (constructor >> 8) as u8,
+            constructor as u8,
+            0x03,
+            0xac,
+        ];
+        replace_evaluate_code(&mut double_init, &bytes, 2, 1);
+        assert_eq!(
+            IntProgram::prepare_reference_identity(&double_init).unwrap_err(),
+            error(7, PrepareErrorKind::InvalidConstructor)
+        );
+    }
+
+    #[test]
+    fn reference_experiment_rejects_bootstrap_object_shadowing_and_wrong_superclass() {
+        let class = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let object = class_index(&class, b"java/lang/Object");
+        let entry = class_index(&class, b"ReferenceIdentity");
+
+        let mut shadow = class.clone();
+        shadow.this_class = object;
+        assert_eq!(
+            IntProgram::prepare_reference_identity(&shadow)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidClassReference
+        );
+
+        let mut wrong_superclass = class;
+        wrong_superclass.super_class = entry;
+        assert_eq!(
+            IntProgram::prepare_reference_identity(&wrong_superclass)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidClassReference
+        );
+    }
+
+    #[test]
+    fn object_limit_failure_leaves_the_failing_new_transition_atomic() {
+        let mut class = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let object_class = class_index(&class, b"java/lang/Object");
+        let constructor = object_constructor_index(&class);
+        let mut bytes = vec![0x03, 0x3c]; // iconst_0; istore_1
+        let loop_pc = bytes.len();
+        bytes.extend_from_slice(&[
+            0xbb,
+            (object_class >> 8) as u8,
+            object_class as u8,
+            0x59,
+            0xb7,
+            (constructor >> 8) as u8,
+            constructor as u8,
+            0x4b, // astore_0
+            0x84,
+            0x01,
+            0x01, // iinc 1, 1
+            0x1b, // iload_1
+            0x10,
+            (MAX_OBJECTS + 1) as u8,
+        ]);
+        let branch_pc = bytes.len();
+        let branch_offset = (loop_pc as i32 - branch_pc as i32) as i16;
+        bytes.extend_from_slice(&[
+            0xa1,
+            branch_offset.to_be_bytes()[0],
+            branch_offset.to_be_bytes()[1], // if_icmplt loop
+            0x03,
+            0xac, // iconst_0; ireturn
+        ]);
+        replace_evaluate_code(&mut class, &bytes, 2, 2);
+        let program = IntProgram::prepare_reference_identity(&class).unwrap();
+        let mut vm = IntMachine::new(program);
+
+        while vm.object_count() < MAX_OBJECTS || vm.pc() != loop_pc {
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+        }
+        assert_eq!(vm.pc(), loop_pc);
+        assert_eq!(vm.operand_stack(), &[] as &[Value]);
+        let before_pc = vm.pc();
+        let before_stack = vm.operand_stack().to_vec();
+        let before_locals = vm.locals().to_vec();
+        let before_object_count = vm.object_count();
+
+        assert_eq!(vm.step(), Step::Failed(ExecutionError::ObjectLimitExceeded));
+        assert_eq!(vm.pc(), before_pc);
+        assert_eq!(vm.operand_stack(), before_stack);
+        assert_eq!(vm.locals(), before_locals);
+        assert_eq!(vm.object_count(), before_object_count);
+        assert_eq!(vm.failure(), Some(ExecutionError::ObjectLimitExceeded));
     }
 }
