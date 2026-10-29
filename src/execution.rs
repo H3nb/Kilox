@@ -1548,6 +1548,16 @@ impl IntMachine {
         object.throwable_trace.as_deref()
     }
 
+    /// Inspect the logical message state of the admitted zero-argument
+    /// Throwable constructor. No guest message accessor is implemented.
+    pub fn throwable_message(&self, id: ObjectId) -> Option<Value> {
+        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        if object.class != ClassId::Throwable || !object.initialized {
+            return None;
+        }
+        Some(Value::Null)
+    }
+
     fn creation_trace(&self, current_pc: usize) -> Vec<ThrowableTraceFrame> {
         self.frames
             .iter()
@@ -1990,6 +2000,7 @@ mod tests {
         };
         assert_eq!(vm.object_count(), 1);
         assert!(!vm.objects[id.0 - 1].initialized);
+        assert_eq!(vm.throwable_message(id), None);
 
         assert_eq!(vm.step(), Step::Advanced { next_pc: 4 }); // dup
         assert_eq!(vm.operand_stack(), &[Value::UninitializedObject(id); 2]);
@@ -2002,6 +2013,7 @@ mod tests {
         assert_eq!(vm.step(), Step::Advanced { next_pc: 7 }); // Object.<init> return
         assert_eq!(vm.frames.len(), 1);
         assert!(vm.objects[id.0 - 1].initialized);
+        assert_eq!(vm.throwable_message(id), None);
         assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
 
         assert_eq!(vm.step(), Step::Advanced { next_pc: 8 }); // astore_0
@@ -2035,6 +2047,7 @@ mod tests {
         };
         assert_eq!(vm.objects[id.0 - 1].class, ClassId::Throwable);
         assert!(!vm.objects[id.0 - 1].initialized);
+        assert_eq!(vm.throwable_message(id), None);
         assert_eq!(vm.step(), Step::Advanced { next_pc: 4 }); // dup
 
         let expected_trace = [
@@ -2063,6 +2076,7 @@ mod tests {
             Some(expected_trace.as_slice())
         );
         assert_eq!(vm.throwable_trace(id), None); // hidden until full construction
+        assert_eq!(vm.throwable_message(id), None); // likewise not observable yet
 
         assert_eq!(vm.step(), Step::Advanced { next_pc: 1 }); // Throwable aload_0
         assert_eq!(
@@ -2084,11 +2098,13 @@ mod tests {
             &[Value::UninitializedObject(id)]
         );
         assert!(!vm.objects[id.0 - 1].initialized);
+        assert_eq!(vm.throwable_message(id), None);
 
         assert_eq!(vm.step(), Step::Advanced { next_pc: 7 }); // Throwable ctor returns
         assert_eq!(vm.frames.len(), 2);
         assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
         assert!(vm.objects[id.0 - 1].initialized);
+        assert_eq!(vm.throwable_message(id), Some(Value::Null));
         let saved_trace = vm.throwable_trace(id).unwrap().to_vec();
         assert_eq!(saved_trace, expected_trace);
 
@@ -2097,6 +2113,7 @@ mod tests {
         assert_eq!(vm.run(256), Some(0));
         assert_eq!(vm.object_count(), 2);
         assert_eq!(vm.throwable_trace(id), Some(saved_trace.as_slice()));
+        assert_eq!(vm.throwable_message(id), Some(Value::Null));
     }
 
     #[test]

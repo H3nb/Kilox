@@ -186,16 +186,24 @@ declares Object as the hierarchy root and its no-argument constructor public.
 
 The official [CLDC 1.1 Throwable API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html)
 specifies a stack snapshot at Throwable creation and a null message for its
-zero-argument constructor. As a project experiment policy, immediately before
-the successful Throwable-constructor frame is pushed, the VM records an
-immutable root-to-current logical guest trace on that object. A suspended
-caller contributes its invocation bytecode PC; the current guest method
-contributes the `invokespecial` PC. Entries are program-local method-table IDs
-and guest PCs, not Rust/native/OS frames or pointers. This capture phase and
-representation are project choices; the API does not prescribe this format or
-instruction phase. The view is available only after complete construction and
-remains unchanged as execution advances. No message storage/access, trace API
-formatting, `printStackTrace`, `athrow`, or handler behavior is implemented.
+zero-argument constructor. That constructor's logical message state is exactly
+null. Because the closed subset admits only `Throwable.<init>()V` and no message
+mutation, the VM represents this as fixed constructor state rather than a
+mutable per-object payload. The host inspection method `throwable_message(id)`
+returns `Some(Value::Null)` only for a completed Throwable and `None` for an
+Object or an incomplete Throwable; it is not a guest `getMessage` method.
+
+As a separate project experiment policy, immediately before the successful
+Throwable-constructor frame is pushed, the VM records an immutable
+root-to-current logical guest trace on that object. A suspended caller
+contributes its invocation bytecode PC; the current guest method contributes
+the `invokespecial` PC. Entries are program-local method-table IDs and guest
+PCs, not Rust/native/OS frames or pointers. This capture phase and representation
+are project choices; the API does not prescribe this format or instruction
+phase. The view is available only after complete construction and remains
+unchanged as execution advances. Message-taking constructors, guest
+`getMessage`, trace API formatting, `printStackTrace`, `athrow`, and handler
+behavior are unsupported.
 
 The experiment assumes the guest class and bootstrap classes are already
 initialized; it excludes `<clinit>` and does not establish class-initialization
