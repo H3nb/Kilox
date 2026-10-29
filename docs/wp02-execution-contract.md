@@ -394,38 +394,60 @@ continues to own the existing 64-object budget; the project-policy 64-field
 cap bounds each object to at most 64 instance slots and the class to at most
 64 static slots.
 
-`new Guest` enters the real guest `<init>()V` method from the admitted class;
-it is not elided or replaced with host-created state. For this fixture-shaped
-constructor, the first two instructions are `aload_0; invokespecial
-java/lang/Object.<init>()V`. The call uses `uninitializedThis` and must return
-exactly once before guest field access; the guest constructor may return
-normally only after that return. The VM-authored Object constructor
-remains a normal stepped frame. JVMS Second Edition §4.1 does not require
-every class to have an external class-file representation, and §4.8.2 exempts
-Object's constructor from the superclass-constructor rule. This slice
-therefore uses a VM-authored Object bootstrap body; it does not require literal
-`Object.class` bytes or claim a complete CLDC Object implementation. Before
-the super call returns, W13 permits no field operation or escape of `this`.
-JVMS Second Edition §4.9.4 allows the narrower case of assigning
-current-class fields before a superclass call, but W13 deliberately excludes
-it because this fixture does not use it. After Object's constructor returns,
-the guest constructor's verifier aliases of `this` become usable as the guest
-class, but only as the receiver for that object's own field reads/writes.
-They cannot be stored as a reference value, passed to a helper, returned,
-compared, or otherwise escape before the guest constructor returns. The object
-record and the caller's `new` aliases nevertheless remain incomplete and
-unusable until the guest constructor itself returns. Only that outer return
-completes the record and promotes the caller's aliases. The guest constructor
-cannot call a guest helper, throw, or install exception handlers in this
-slice. This keeps constructor-this usability distinct from whole-allocation
-completion without claiming full constructor verification.
+For the fixture's `create()` method, `new` at PC 0 is one step: it allocates a
+machine-owned GuestStateGraph record, initializes its instance fields to
+defaults, and pushes an uninitialized allocation-site value. It does not call
+the constructor. `dup` at PC 3 is a separate step. `invokespecial` at PC 4 is
+another step: it passes one matching allocation-site value to the real guest
+`<init>()V` frame. In that frame, the first two instructions are `aload_0` and
+`invokespecial java/lang/Object.<init>()V` at PC 1; the latter pushes the
+VM-authored Object constructor frame as another ordinary step. The direct
+super-constructor call uses `uninitializedThis`, must return exactly once
+before normal guest-constructor return, and precedes the fixture's field
+accesses. No constructor is elided or replaced with host-created state.
+
+JVMS Second Edition §4.1 does not require every class to have an external
+class-file representation, and §4.8.2 exempts Object's constructor from the
+superclass-constructor rule. This slice therefore uses a VM-authored Object
+bootstrap body; it does not require literal `Object.class` bytes or claim a
+complete CLDC Object implementation. Before the direct-super call returns,
+W13 permits no field operation or escape of `this`. JVMS Second Edition
+§4.9.4 allows assigning current-class fields before a superclass call, but
+W13 excludes that case because the fixture does not use it.
+
+After Object's constructor returns, verifier aliases of the guest constructor's
+`uninitializedThis` become an ordinary typed GuestStateGraph reference. They
+may be used by any otherwise-admitted instruction and method in the closed
+subset; W13 does not add a receiver-only restriction or track special
+post-super provenance. That usable reference has the same machine-local object
+identity, while the allocation record remains incomplete and the caller's
+allocation-site aliases remain uninitialized. Only normal return from the
+guest constructor completes the record and promotes matching caller aliases.
+The incomplete-record flag is not a verifier type and must not block an
+otherwise-valid typed reference operation. Constructor throws and exception
+handlers remain excluded from this slice.
 
 The added executable instructions are `getfield`, `putfield`, `getstatic`,
-and `putstatic`, together with `new Guest` and its real guest constructor;
-all previously admitted integer, reference, call and W12 exception
-instructions remain. The supported field value types are only `int` and the
-guest class reference (including `null`). Receiver or stored-value type
-mismatches fail preparation. The JVM-required null receiver result for
+and `putstatic`; `new` now admits the exact guest class, and
+`invokespecial` admits its actual `<init>()V` target in addition to the
+existing bootstrap targets. The GuestStateGraph fixture also needs these two
+single-integer conditional branches:
+
+| Opcode | W13 behavior |
+| --- | --- |
+| `ifeq` (`0x99`) | Pop one `int`; branch if it is zero. |
+| `ifne` (`0x9a`) | Pop one `int`; branch if it is nonzero. |
+
+Each branch uses the signed 16-bit offset relative to its opcode PC, validates
+an opcode-boundary target, and has both target and fall-through CFG successors.
+These two opcodes are admitted only in the W13 `prepare_reference_program`
+closure; legacy `IntProgram::prepare` and `prepare_with_calls` remain unchanged
+and continue to reject them. `iflt`, `ifge`, `ifgt`, and `ifle` remain
+unsupported. The fixture uses `ifeq` at `evaluate` PC 11 and `ifne` in
+`<init>` at PC 15. All previously admitted integer, reference, call and W12
+exception instructions remain. The supported field value types are only
+`int` and the guest class reference (including `null`). Receiver or
+stored-value type mismatches fail preparation. The JVM-required null receiver result for
 `getfield`/`putfield` is `NullPointerException`, but that exception class is
 not implemented here. A null receiver therefore produces an explicit terminal
 host-policy `NullFieldAccessUnsupported`, preserving PC, frames, operand
@@ -488,7 +510,7 @@ Normative base: JVMS Second Edition [§2.5.1 default variable values](https://do
 [§4.1 class-file representation, §4.8.2 and §4.9.4 constructor constraints](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html),
 [§5.4.2 preparation, §5.4.3.2 field resolution and §5.5 initialization](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html),
 and chapter 6 [`new`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc10.html),
-[`invokespecial`/`invokestatic`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html),
+[`ifeq`/`ifne`/`invokespecial`/`invokestatic`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html),
 [`getfield`/`getstatic`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc5.html),
 and [`putfield`/`putstatic`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html).
 The constructor signature also follows the official
