@@ -78,15 +78,33 @@ class-file or CLDC verification.
   distinguishes instruction-end verifier locals from runtime catch state.
   Independent source/fixture review is complete. Performance at every maximum
   policy limit was not stress-measured; no speed claim is made.
-- **Next bounded dependency:** define and review a snapshot-free guest-state
-  experiment before implementation. It should exercise a real guest
-  constructor, default int/reference fields, a per-machine static root/counter,
+- **W13 assignment: contract drafting, implementation not started.** Baseline
+  `b2165e18fa4678b8a3a581517e21c0d7915ee15b`; separate local branch
+  `codex/wp02-guest-state-experiment`. The guest-state contributor is the sole
+  execution-contract and later source/test/fixture writer; the coordinator
+  owns status/integration, and separate source and fixture reviewers retain
+  their roles. Publication/PR/merge is excluded; the existing local handoff
+  fallback applies. Review the contract before dependent code changes.
+- W13 serves R02/R08 and the state prerequisite for R03: a real guest
+  constructor, default int/reference fields, per-machine static root/counter,
   two linked objects and aliases across nested helpers, plus a precise inspect
-  stop. An original `GuestStateGraph` source/compiler proposal exists outside
-  the repository but is not yet admitted. Record the new branch, sole writer,
-  supported field/descriptor/constructor rules, rejection cases and primary
-  clauses before expanding the engine. Do not begin a snapshot codec or skip
-  the remaining WP02/G2 evidence from the exception result.
+  stop. Reuse the existing engine. Specify supported field/descriptor/constructor
+  rules, method arity and bounds, ownership, failure atomicity and applicable
+  primary clauses. Preserve the explicit class-initialization precondition;
+  do not invent general initialization/linking semantics from N01 assumptions.
+- The original `GuestStateGraph` proposal is outside the repository, not yet
+  admitted: source SHA-256 `bfb3612f6f564ad6390b148e44473991e5dc6f5d746dc45a286c56fa408664a8`;
+  compiled 903-byte class 48.0 SHA-256 `71f273310b3ac9302ee579d41cc7e633e8ab20b2ab395beaa9a3e3207c7e0cbd`.
+  Independent coordinator compilation reproduced the class hash. A temporary
+  JDK 17 harness observed `0,1` for two calls in one class context, repeated in
+  a fresh host process: the first call meets the source oracle, the second
+  detects prior static state. This is auxiliary source evidence, not Rust VM
+  execution, CLDC verification, or G3 recovery evidence.
+- W13 acceptance requires meaningful defaults/constructor/field/alias/static
+  isolation and inspect-state evidence plus malformed/type/limit failures,
+  local fmt/Clippy/tests and independent review. No snapshot codec, process
+  recovery harness, arrays, GC, concurrency, host resources or new dependency
+  is assigned. Do not skip the remaining WP02/G2 evidence.
 
 G2 remains partial. No general loader, class initialization, fields/statics,
 arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
