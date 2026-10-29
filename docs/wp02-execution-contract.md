@@ -338,3 +338,159 @@ The official CLDC 1.1 Throwable API supplies its class/interface contract, not
 final verifier clauses or implementation-use clearance. This remains a local
 feasibility experiment; no full G2, CLDC/MIDP runtime, distribution, or rights
 claim follows.
+
+## WP02-W13 bounded guest field-state experiment — contract candidate
+
+This draft extends the same `prepare_reference_program` interpreter subset for
+the original `GuestStateGraph` proposal. It supersedes the W10/W11 “no fields”
+and one-argument helper limits only for this extension; W10-W12 behavior and
+the integer-only preparation APIs remain. This is a bounded local experiment,
+not general class loading, CLDC verification, or a completion of G2.
+
+Admission remains one version 48.0 concrete guest class, distinct from
+`java/lang/Object` and `java/lang/Throwable`, with direct superclass Object,
+no interfaces, flags `ACC_PUBLIC | ACC_FINAL | ACC_SUPER`, and no `<clinit>`.
+The selected entry remains an ordinary static `()I` method. Reachable static
+helpers remain same-class, concrete and unsynchronized; they may take at most
+three one-slot arguments and return
+`int`, `void`, or an admitted reference. Reference descriptors may name only
+Object, Throwable, or the exact guest class. Arrays, other guest classes,
+instance helpers (apart from the admitted constructor), cross-class calls and
+other descriptors remain outside the subset. Same-class reachable static
+helper closure remains bounded to 64 guest methods, including the entry and
+constructor. Existing Object/Throwable bootstrap constructors and W12
+non-null throw/handler rules remain as previously specified.
+
+The class may declare at most 64 fields. Each field name uses the existing
+exact ASCII identifier subset; each descriptor is either `I` or the exact
+`L<guest-class-name>;` type. Admit only `ACC_PRIVATE`, optionally combined with
+`ACC_STATIC`; final, volatile, transient and other field flags are unsupported.
+`ConstantValue` is unsupported because this experiment does not implement
+class-initialization assignments. `<clinit>` remains excluded. Other field
+attributes carry no executable semantics in this slice and are not interpreted.
+A reached field reference must be a `CONSTANT_Fieldref` to the exact guest
+class and resolve by its exact name and descriptor to one declared field.
+`getstatic`/`putstatic` must resolve to a static field; `getfield`/`putfield`
+must resolve to an instance field. There is no inherited or cross-class field
+lookup. Wrong constant-pool kinds, missing fields, unsupported descriptors
+and staticness mismatches fail preparation before a machine is created; these
+are subset diagnostics, not claims about JVM linkage-error timing.
+
+The immutable prepared program owns field definitions and resolved field
+identities. Each `IntMachine` owns a separate static store and its object
+records; no static or object state is shared between machines created from
+the same program. Machine construction treats the admitted guest class and
+bootstrap types as already initialized. This is an explicit experiment
+precondition, not implemented initialization timing; it is permitted for this
+fixture because the guest has neither `<clinit>` nor `ConstantValue`. Its
+static storage begins with specified defaults: `int` zero and guest references
+`null`. `new` creates those same defaults in every guest object's instance
+slots before its constructor runs. Static `root`/`constructorCalls`, object
+`next`/`payload`, and all reference IDs are machine-local. The machine
+continues to own the existing 64-object budget; the project-policy 64-field
+cap bounds each object to at most 64 instance slots and the class to at most
+64 static slots.
+
+`new Guest` enters the real guest `<init>()V` method from the admitted class;
+it is not elided or replaced with host-created state. For this fixture-shaped
+constructor, the first two instructions are `aload_0; invokespecial
+java/lang/Object.<init>()V`. The call uses `uninitializedThis` and must return
+exactly once before guest field access; the guest constructor may return
+normally only after that return. The VM-authored Object constructor
+remains a normal stepped frame. JVMS Second Edition §4.1 does not require
+every class to have an external class-file representation, and §4.8.2 exempts
+Object's constructor from the superclass-constructor rule. This slice
+therefore uses a VM-authored Object bootstrap body; it does not require literal
+`Object.class` bytes or claim a complete CLDC Object implementation. Before
+the super call returns, W13 permits no field operation or escape of `this`.
+JVMS Second Edition §4.9.4 allows the narrower case of assigning
+current-class fields before a superclass call, but W13 deliberately excludes
+it because this fixture does not use it. After Object's constructor returns,
+the guest constructor's verifier aliases of `this` become usable as the guest
+class, but only as the receiver for that object's own field reads/writes.
+They cannot be stored as a reference value, passed to a helper, returned,
+compared, or otherwise escape before the guest constructor returns. The object
+record and the caller's `new` aliases nevertheless remain incomplete and
+unusable until the guest constructor itself returns. Only that outer return
+completes the record and promotes the caller's aliases. The guest constructor
+cannot call a guest helper, throw, or install exception handlers in this
+slice. This keeps constructor-this usability distinct from whole-allocation
+completion without claiming full constructor verification.
+
+The added executable instructions are `getfield`, `putfield`, `getstatic`,
+and `putstatic`, together with `new Guest` and its real guest constructor;
+all previously admitted integer, reference, call and W12 exception
+instructions remain. The supported field value types are only `int` and the
+guest class reference (including `null`). Receiver or stored-value type
+mismatches fail preparation. The JVM-required null receiver result for
+`getfield`/`putfield` is `NullPointerException`, but that exception class is
+not implemented here. A null receiver therefore produces an explicit terminal
+host-policy `NullFieldAccessUnsupported`, preserving PC, frames, operand
+stack, statics and heap; it is not treated as a guest exception. No host API
+may write guest fields or statics.
+
+Read-only inspection must expose a frame's exact method name, descriptor and
+next bytecode PC, plus static and instance values by exact field name and
+descriptor. The host drives the existing one-op `step()` loop and stops before
+`finish(LGuestStateGraph;LGuestStateGraph;LGuestStateGraph;)I` PC 0; it does not
+execute that opcode before reading state. At this point the active guest
+frames are `evaluate`, `link`, `inspect`, and `finish`; `finish` locals 0–2
+contain parent, child and alias. The stop can inspect `root`,
+`constructorCalls`, both `next`/`payload` pairs, and identity equality through
+the machine-local IDs. This is the needed inspection point, not a general
+breakpoint or debugger service.
+
+Preparation retains the existing 4096-byte Code, 64-stack-slot, 64-local-slot,
+64-method, 64-frame and 32-handler bounds; the project-policy limits are 64
+field definitions and three one-slot helper arguments. Reached symbolic references,
+field/value types, constructor ownership/use, branch boundaries and stack
+effects must be validated before machine creation. Object-limit, call-depth
+and unsupported-null-field failures are terminal host-policy outcomes. A
+failing `new` or field instruction must not partially change its PC, stack,
+field slots, object count or static store.
+
+The source-only proposal is a version 48.0 `ACC_PUBLIC | ACC_FINAL |
+ACC_SUPER` class with no interfaces, class attributes, or `<clinit>`. It has
+four private fields (`root` and
+`constructorCalls` static; `next` and `payload` instance), public
+`evaluate()I`/`<init>()V`, and same-class static helpers
+`create()LGuestStateGraph;`,
+`link(LGuestStateGraph;LGuestStateGraph;)I`,
+`inspect(LGuestStateGraph;LGuestStateGraph;)I`, and
+`finish(LGuestStateGraph;LGuestStateGraph;LGuestStateGraph;)I`. Its
+constructor checks `next == null` and `payload == 0`, writes a payload and
+increments the static counter; two allocations are linked, aliased across
+helpers, and one payload is changed through an alias. `evaluate()` returns 0
+on a fresh machine. The source is 2,039 bytes, SHA-256
+`bfb3612f6f564ad6390b148e44473991e5dc6f5d746dc45a286c56fa408664a8`; ECJ
+3.26.0 (`v20210609-0549`, JAR SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`), run
+with `java -jar <ecj-3.26.0.jar> -source 1.4 -target 1.4 -g:none -d <temp>`,
+produced a 903-byte version 48.0 class, SHA-256
+`71f273310b3ac9302ee579d41cc7e633e8ab20b2ab395beaa9a3e3207c7e0cbd`.
+Those hashes identify the unadmitted proposal only. It is original
+GPL-3.0-only fixture source; its JDK 17 result of 0 is auxiliary source
+evidence, not Rust execution or a CLDC oracle. Any later checked-in fixture
+requires full provenance and review. Useful failure cases
+are wrong field constant-pool kind/owner/type/staticness, missing direct
+super-constructor call, field use before that call, null receiver atomicity,
+the field bound and existing allocation-cap atomicity. Running the original
+entry in two fresh machines and stopping before the named helper opcode
+protects machine-local statics and inspectable guest state.
+
+Normative base: JVMS Second Edition [§2.5.1 default variable values](https://docs.oracle.com/javase/specs/jvms/se6/html/Concepts.doc.html),
+[§4.3.2 field descriptors and §4.5 field declarations](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html),
+[§4.7.2 `ConstantValue`](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html),
+[§4.1 class-file representation, §4.8.2 and §4.9.4 constructor constraints](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html),
+[§5.4.2 preparation, §5.4.3.2 field resolution and §5.5 initialization](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html),
+and chapter 6 [`new`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc10.html),
+[`invokespecial`/`invokestatic`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html),
+[`getfield`/`getstatic`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc5.html),
+and [`putfield`/`putstatic`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html).
+The constructor signature also follows the official
+[CLDC 1.1 `Object()` API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html);
+the VM-authored stepped body is only this experiment's bootstrap behavior,
+not a full CLDC library implementation.
+These historical sources do not close the unresolved CLDC preverification,
+final-clause or implementation-use questions; this draft does not claim
+CLDC/MIDP acceptance or rights clearance.
