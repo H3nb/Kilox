@@ -108,3 +108,11 @@ experiment now owns bounded static fields and linked guest objects, with a
 named frame/field inspection point. G3 still requires an explicit checkpoint
 format and the two-process/failure-atomicity evidence above; a same-process
 clone or the auxiliary host JVM runs cannot supply it. No snapshot exists.
+
+The local [WP03 checkpoint contract](wp03-checkpoint-contract.md) defines the
+next feasibility experiment. Its versioned identity-bound encoding and
+failure-atomic validation are accepted for implementation, not as evidence
+that restore works. The process harness must also consume an intentionally
+changed, type-valid heap value, so a deterministic rerun cannot masquerade as
+restoration. Record executable outcomes and measurements before assessing G3;
+the unresolved G2 and specification-use dependencies remain explicit.

@@ -93,7 +93,7 @@ class-file or CLDC verification.
   hashes from historical compiler-input byte hashes. The constructor, field,
   null-receiver, helper-arity and inspection boundaries are owned by the
   [W13 contract](wp02-execution-contract.md#wp02-w13-bounded-guest-field-state-experiment).
-- **W14 assignment: checkpoint contract drafting; no codec implemented.**
+- **W14 assignment: local checkpoint implementation; no codec evidence yet.**
   Baseline `3aa929afc400cf185c56f0220eabd6d0c8e7e212`; separate local branch
   `codex/wp03-checkpoint-experiment`. The checkpoint contributor is the sole
   contract and later codec/test/harness writer; the coordinator owns status,
@@ -101,18 +101,25 @@ class-file or CLDC verification.
   the fixture reviewer checks independent process/trace oracles. No publication,
   PR, merge, new dependency, host-resource integration or profile expansion is
   assigned. Use the existing local assignment fallback.
-- W14 first prepares a local WP03 checkpoint-feasibility contract using the
-  same original graph and existing engine. Specify a
-  bounded versioned encoding, code/runtime identity, graph/frame consistency,
-  integrity and validation before committing any restored state. Explicitly
-  support or reject constructor/terminal states and existing host-policy
-  failures; do not silently omit them. The proof must terminate producer
-  process A before distinct process B restores, then compare continuation
-  trace, object/static aliases and final values against a controlled run.
-  Invalid restore must leave a running target unchanged. No snapshot exists
-  yet. Record a separate writer/branch before implementation; this is
-  preparatory local research and cannot bypass the remaining WP02/G2 or
-  specification/rights acceptance evidence.
+- W14's [checkpoint contract](wp03-checkpoint-contract.md), frozen at
+  `26f8322c84e5fd90db682f8b7eacd93e4b8d2cd0`, received independent source/state
+  and fixture/process review. The coordinator accepted it for local
+  implementation after separating generic eligibility from fixture constants
+  and binding exact class bytes, preparation mode and entry identity through
+  fresh parse-and-prepare. Suspended callers are validated before their
+  pending return value is pushed; stale initialized values in unusable local
+  slots are preserved. Dense object IDs determine allocator continuity.
+  Restore must validate bounded temporary state before committing it.
+- The assigned proof uses the original graph and existing engine: wait for
+  producer A to exit before starting restorer B, then compare continuation
+  trace, object/static aliases and final values. A third fresh process restores
+  a type-valid, rechecksummed payload change to distinguish restore from entry
+  replay. Separate invalid-PC and dangling-reference cases must leave a
+  nontrivial running target unchanged and able to continue. A tiny original
+  auxiliary fixture may supply two valid static entries for identity rejection;
+  the graph fixture has only one such entry. This adds test evidence, not new
+  execution behavior. No snapshot exists yet. Local research cannot bypass
+  remaining WP02/G2 or specification/rights acceptance evidence.
 
 G2 remains partial. No general loader, class initialization, general heap,
 arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
