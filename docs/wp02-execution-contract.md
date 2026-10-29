@@ -1,4 +1,4 @@
-# WP02: bounded integer execution proof
+# WP02: bounded execution experiments
 
 **Status:** [PR #3](https://github.com/H3nb/J2ME-VM/pull/3),
 [PR #16](https://github.com/H3nb/J2ME-VM/pull/16), and bounded invocation
@@ -365,7 +365,11 @@ Object, Throwable, or the exact guest class. Arrays, other guest classes,
 instance helpers (apart from the admitted constructor), cross-class calls and
 other descriptors remain outside the subset. Same-class reachable static
 helper closure remains bounded to 64 guest methods, including the entry and
-constructor. Existing Object/Throwable bootstrap constructors and W12
+constructor. The only guest constructor is public `()V` with exactly
+`ACC_PUBLIC`: it is a concrete, unsynchronized instance method with `Code`.
+Alternate constructor descriptors and access flags are unsupported. It must
+call the direct Object superclass constructor exactly once before normal
+return. Existing Object/Throwable bootstrap constructors and W12
 non-null throw/handler rules remain as previously specified.
 
 The class may declare at most 64 fields. Each field name uses the existing
