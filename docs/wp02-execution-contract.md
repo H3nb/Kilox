@@ -465,8 +465,9 @@ on a fresh machine. The source is 2,039 bytes, SHA-256
 `bfb3612f6f564ad6390b148e44473991e5dc6f5d746dc45a286c56fa408664a8`; ECJ
 3.26.0 (`v20210609-0549`, JAR SHA-256
 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`), run
-with `java -jar <ecj-3.26.0.jar> -source 1.4 -target 1.4 -g:none -d <temp>`,
-produced a 903-byte version 48.0 class, SHA-256
+with `java -jar <ecj-3.26.0.jar> -source 1.4 -target 1.4 -g:none -d
+<temp>/classes <temp>/src/GuestStateGraph.java`, produced a 903-byte version
+48.0 class, SHA-256
 `71f273310b3ac9302ee579d41cc7e633e8ab20b2ab395beaa9a3e3207c7e0cbd`.
 Those hashes identify the unadmitted proposal only. It is original
 GPL-3.0-only fixture source; its JDK 17 result of 0 is auxiliary source
