@@ -44,6 +44,7 @@ fallback when a new public assignment cannot be created.
 | W10 Object/reference identity | `codex/wp02-reference-experiment`, `c4491ae0fa18c466eaa08ce2702fade5245ee51e`; typed frames, bounded Object identities, stepped root constructor and atomic host limits. Independent review and local fmt/Clippy/35 tests passed. |
 | W11 Throwable identity and helper calls | `codex/wp02-throwable-experiment`, source head `0fc2d4e3c37e557ed74e7bc8861f9714f8a97222`; stepped constructor chain, fixed-null message inspection and logical creation trace. Independent review found and verified the correction of malformed reached method names. Author, coordinator and separate reviewer fmt/Clippy/40-test checks passed on this source head (Windows MSVC, Rust/Cargo 1.99.1). Latest public documentation is included. |
 | W12 guest exception propagation | `codex/wp02-exception-experiment`, final source head `e6542cd6aaf03194615daa6563aee85b38316beb`; initial implementation `ef5b5b7`. Original local/caller catches preserve the same Throwable identity and creation trace; ordered/range-correct handlers, stack clearing, uncaught identity and atomic unsupported null-throw failure are exercised. Author, coordinator and independent reviewer fmt/Clippy/49-test checks passed on the final source head. Fixture reviewer verified the original source/class hashes and separate mutation oracles. No CI or runtime/publication acceptance is inferred. |
+| W13 guest fields and static state | `codex/wp02-guest-state-experiment`; implementation `ae36e0b`, corrected source `e33e2b1048bcd1341f9fd567b7ef713fd90e57ef`, final documentation head `78b9ec669dc85198273139d889365bd73e971813`. Original GuestStateGraph returns zero and exposes four frames, linked object IDs, payloads and separate per-machine statics before `finish` PC 0. Immutable constructor receiver metadata survives local-0 replacement; helper unwinding does not complete construction. Independent source review and 61-test/fmt/Clippy checks passed; coordinator repeated checks at the final head and verified all nine class hashes and both canonical source hashes. No CI run. |
 
 The [execution contract](wp02-execution-contract.md) owns the exact subset.
 W11 uses real stepped Throwable-to-Object constructor frames and distinguishes
@@ -78,38 +79,34 @@ class-file or CLDC verification.
   distinguishes instruction-end verifier locals from runtime catch state.
   Independent source/fixture review is complete. Performance at every maximum
   policy limit was not stress-measured; no speed claim is made.
-- **W13 assignment: implementation ready.** Baseline
-  `b2165e18fa4678b8a3a581517e21c0d7915ee15b`; separate local branch
-  `codex/wp02-guest-state-experiment`. The guest-state contributor is the sole
-  execution-contract and later source/test/fixture writer; the coordinator
-  owns status/integration, and separate source and fixture reviewers retain
-  their roles. Publication/PR/merge is excluded; the existing local handoff
-  fallback applies. The contract at
-  `3830e6acd5471f2b316656ddb20e57caf468b800` passed independent source-clause
-  and fixture review; no production code or W13 execution evidence exists yet.
-  The same contributor may now implement that bounded contract.
-- W13 serves R02/R08 and the state prerequisite for R03: a real guest
-  constructor, default int/reference fields, per-machine static root/counter,
-  two linked objects and aliases across nested helpers, plus a precise inspect
-  stop. Reuse the existing engine. Specify supported field/descriptor/constructor
-  rules, method arity and bounds, ownership, failure atomicity and applicable
-  primary clauses. Preserve the explicit class-initialization precondition;
-  do not invent general initialization/linking semantics from N01 assumptions.
-- The original `GuestStateGraph` proposal is outside the repository, not yet
-  admitted: source SHA-256 `bfb3612f6f564ad6390b148e44473991e5dc6f5d746dc45a286c56fa408664a8`;
+- **W13 local review complete; source writes frozen.** The coordinator owns
+  status/integration. Review removed unjustified exact class-flag and
+  no-class-attribute guards that regressed W12 admission. Non-final and
+  abstract static-only classes remain usable; a reached abstract guest
+  allocation is explicitly unsupported. A raw unknown-class-attribute probe
+  independently confirmed the unchanged parser route. No general class
+  initialization or linking claim follows.
+- `GuestStateGraph` is now an admitted original local fixture: committed LF
+  source SHA-256 `f31a2a2ad3b79624e2d800ceb7f6c10725135215882b3e68d0a39fa91c8db258`;
   compiled 903-byte class 48.0 SHA-256 `71f273310b3ac9302ee579d41cc7e633e8ab20b2ab395beaa9a3e3207c7e0cbd`.
-  Independent coordinator compilation reproduced the class hash. A temporary
-  JDK 17 harness observed `0,1` for two calls in one class context, repeated in
-  a fresh host process: the first call meets the source oracle, the second
-  detects prior static state. This is auxiliary source evidence, not Rust VM
-  execution, CLDC verification, or G3 recovery evidence.
-- W13 acceptance requires meaningful defaults/constructor/field/alias/static
-  isolation and inspect-state evidence plus malformed/type/limit failures,
-  local fmt/Clippy/tests and independent review. No snapshot codec, process
-  recovery harness, arrays, GC, concurrency, host resources or new dependency
-  is assigned. Do not skip the remaining WP02/G2 evidence.
+  The [manifest](../tests/fixtures/manifest.json) separates canonical source
+  hashes from historical compiler-input byte hashes. The constructor, field,
+  null-receiver, helper-arity and inspection boundaries are owned by the
+  [W13 contract](wp02-execution-contract.md#wp02-w13-bounded-guest-field-state-experiment).
+- **Next bounded dependency:** prepare a local WP03 checkpoint-feasibility
+  contract using the same original graph and existing engine. Specify a
+  bounded versioned encoding, code/runtime identity, graph/frame consistency,
+  integrity and validation before committing any restored state. Explicitly
+  support or reject constructor/terminal states and existing host-policy
+  failures; do not silently omit them. The proof must terminate producer
+  process A before distinct process B restores, then compare continuation
+  trace, object/static aliases and final values against a controlled run.
+  Invalid restore must leave a running target unchanged. No snapshot exists
+  yet. Record a separate writer/branch before implementation; this is
+  preparatory local research and cannot bypass the remaining WP02/G2 or
+  specification/rights acceptance evidence.
 
-G2 remains partial. No general loader, class initialization, fields/statics,
+G2 remains partial. No general loader, class initialization, general heap,
 arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
 checkpoint/restore, rewind, Android/JL-Mod Plus integration or certification is
 established. G3 still requires the old process to exit before a distinct process

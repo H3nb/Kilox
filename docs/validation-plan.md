@@ -103,6 +103,8 @@ runtime or a passed gate through a documentation update.
 version-specific verification/admission contract, declared loading/linking
 and error timing, object/exception behavior beyond each closed experiment,
 and explicit debugger/exception-stop behavior. Resolve affected N01 questions
-and review the combined declared subset before acceptance. G3 separately
-requires static/reference-graph state, an explicit checkpoint format and the
-two-process/failure-atomicity evidence above. No snapshot exists.
+and review the combined declared subset before acceptance. The local W13
+experiment now owns bounded static fields and linked guest objects, with a
+named frame/field inspection point. G3 still requires an explicit checkpoint
+format and the two-process/failure-atomicity evidence above; a same-process
+clone or the auxiliary host JVM runs cannot supply it. No snapshot exists.
