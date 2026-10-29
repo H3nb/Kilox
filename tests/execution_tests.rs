@@ -44,6 +44,24 @@ fn other_methods_are_not_assumed_executable() {
 }
 
 #[test]
+fn reference_program_rejects_malformed_angle_bracket_entry_name() {
+    let mut class = parse_class(REFERENCE_IDENTITY).unwrap();
+    let evaluate_name = class
+        .constant_pool
+        .iter()
+        .position(|constant| matches!(constant, Constant::Utf8(name) if *name == b"evaluate"))
+        .expect("fixture contains evaluate method name");
+    class.constant_pool[evaluate_name] = Constant::Utf8(b"<badnam>");
+
+    assert_eq!(
+        IntProgram::prepare_reference_program(&class, b"<badnam>", b"()I")
+            .unwrap_err()
+            .kind,
+        PrepareErrorKind::InvalidMethodName
+    );
+}
+
+#[test]
 fn original_local_arithmetic_vectors_and_independent_frames() {
     let class = parse_class(LOCALS).unwrap();
     let program = IntProgram::prepare(&class, b"evaluate").unwrap();

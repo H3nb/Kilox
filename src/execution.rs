@@ -965,7 +965,9 @@ impl IntProgram {
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
-        if entry_name.starts_with(b"<") || entry_descriptor != b"()I" {
+        if method_name_kind(entry_name, 0)? != MethodNameKind::Ordinary
+            || entry_descriptor != b"()I"
+        {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("entry must be an ordinary static ()I method"),
