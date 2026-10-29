@@ -124,9 +124,10 @@ an interpreter execution result, CLDC verification or G2 completion.
 ## WP02-W9 source candidates (Issue #26)
 
 `ReferenceIdentity.java` and `ExceptionIdentity.java` are original source
-candidates for future reference and exception contracts. See
+fixtures for the W10-W12 reference and exception experiments. See
 [reference-exception-w9.md](reference-exception-w9.md) for independently expected
-results, actual offline 48.0 compilation evidence and missing runtime behavior.
+results and original 48.0 compilation evidence; the local execution boundaries
+are in the owning execution contract below.
 
 ### WP02-W10 `ReferenceIdentity.class` (local execution experiment)
 
@@ -144,8 +145,8 @@ no fields, interfaces, class attributes, `<clinit>`, `StackMap` or
 This binary is a narrow execution regression for alias/reference-return/null
 identity and the Object constructor path. It is **not CLDC-preverified** and
 does not validate the legacy `StackMap` gate, full loading/linking/class
-initialization, or public runtime acceptance. `ExceptionIdentity.java` remains
-source-only; guest exceptions and handlers are not implemented by this slice.
+initialization, or public runtime acceptance. W10 did not include guest
+exception propagation; see the W12 slice below.
 
 ### WP02-W11 `ThrowableIdentity.class` (local execution experiment)
 
@@ -160,7 +161,32 @@ contains no fields, interfaces, class attributes, `<clinit>`, `StackMap` or
 aliases, null, and same-class helper calls. The exact command and expected
 result are in [`manifest.json`](manifest.json).
 
-This fixture is **not CLDC-preverified**. It does not exercise `athrow`, guest
-exception propagation, handlers, message access, or stack-trace formatting.
-The experiment's internal logical trace is inspected by Rust tests; that does
-not establish a public Throwable API implementation or CLDC runtime acceptance.
+This fixture is **not CLDC-preverified**. W11 itself did not exercise `athrow`
+or handlers. The experiment's internal logical trace is inspected by Rust
+tests; that does not establish a public Throwable API implementation or CLDC
+runtime acceptance.
+
+### WP02-W12 `ExceptionIdentity.class` (local exception experiment)
+
+The local exception experiment executes the original `ExceptionIdentity.java`
+fixture as a 48.0 class file. ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) built it
+with `-source 1.4 -target 1.4 -g:none`; the compiler binary is not
+redistributed. The class is 353 bytes with SHA-256
+`fcc6795c9a96d9170f28250ab6c9de4c8c5c15bef61154f340cdb011f0ae6f94`. It has
+no fields, interfaces, class attributes, `<clinit>`, `StackMap`, or
+`StackMapTable`. Reproduction and the expected behavior are recorded in
+[`manifest.json`](manifest.json).
+
+The fixture returns `0` after catching one Throwable locally and again in its
+caller after `rethrow(Throwable)V`; both handlers observe the same VM-owned
+identity. Its table entries are `[8,10) -> 10` and `[18,22) -> 24`, each
+catching Throwable. It exercises explicit non-null `athrow`, table-order
+selection and caller lookup at invoke PC 19. Rust tests separately cover
+handler stack clearing, malformed boundaries, uncaught identity, and the
+atomic host failure for `athrow null`.
+
+This is a local feasibility slice, not general Java exception semantics. The
+fixture is **not CLDC-preverified** and does not validate CLDC `StackMap`,
+general loading/linking, implicit exceptions, NPE construction for `athrow null`,
+Java thread uncaught-exception behavior, or public runtime acceptance.

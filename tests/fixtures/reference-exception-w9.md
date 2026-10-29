@@ -6,7 +6,10 @@ only the original Java sources were admitted, both diagnostic binaries remained
 outside the repository, and neither candidate was run on the Rust VM. WP02-W10
 later added a bounded local execution experiment for `ReferenceIdentity` only;
 WP02-W11 later added a separate bounded local `ThrowableIdentity` experiment.
-See the [W10/W11 execution contract](../../docs/wp02-execution-contract.md#wp02-w10-and-wp02-w11-bounded-reference-identity-and-throwable-experiments).
+WP02-W12 later admitted a bounded local `ExceptionIdentity` exception-path
+experiment; its limits are in the current execution contract.
+See the [W10/W11 execution contract](../../docs/wp02-execution-contract.md#wp02-w10-and-wp02-w11-bounded-reference-identity-and-throwable-experiments)
+and the [W12 exception contract](../../docs/wp02-execution-contract.md#wp02-w12-bounded-guest-exception-experiment).
 The [W8 research](../../docs/wp02-reference-exception-research.md) owns the
 runtime prerequisites, not this fixture note.
 
@@ -81,8 +84,9 @@ The helper has an `Exceptions` metadata attribute; metadata is not a substitute
 for `athrow` execution. This fixture tests matching Throwable catches, not subtype
 selection, handler precedence, uncaught termination or `athrow null`.
 
-Current admission rejects these candidates: reference-producing opcodes/types,
-constructors, object-return/void calls and exception handlers are outside W7.
+At the W9/W7 baseline, admission rejected these candidates:
+reference-producing opcodes/types, constructors, object-return/void calls and
+exception handlers were outside that then-current subset.
 Neither file supplies runtime library classes, loading, initialization or
 preverification. Class version 48.0 is not CLDC-preverification evidence.
 

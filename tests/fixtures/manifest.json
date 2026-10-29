@@ -91,6 +91,20 @@
       "sha256": "158ECC4C42B752BBB91BE95A5803A1EF729196866E3A75AC340F8843D0DA622A",
       "expected": "ThrowableIdentity.evaluate()I returns 0; distinct Throwable allocations, aliases and null survive same-class helper calls",
       "specification": "JVMS Second Edition §§3.4,3.6,3.9,4.3.3,4.4.2,4.7.3,4.8.2,4.9.4 and ch. 6 aconst_null, aload, astore, areturn, dup, if_acmp*, ifnull, invokespecial, invokestatic, new; official CLDC 1.1 Throwable API; no CLDC StackMap claim"
+    },
+    {
+      "path": "compiled/ExceptionIdentity.class",
+      "source": "java/ExceptionIdentity.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original WP02-W9 source fixture; compiled for the WP02-W12 local exception experiment",
+      "source_sha256": "cef9f54f98b08be2d44617ad8c08622a9cf7bfd31e3599e8cb2fc91fe28ae6f6",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/ExceptionIdentity.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "sha256": "fcc6795c9a96d9170f28250ab6c9de4c8c5c15bef61154f340cdb011f0ae6f94",
+      "expected": "ExceptionIdentity.evaluate()I returns 0; local catch and caller catch after rethrow observe the same Throwable identity; ordered table entries are [8,10)->10 and [18,22)->24",
+      "specification": "JVMS Second Edition §§3.6.5,3.10,4.7.3,4.7.4,4.8.2,4.9.2,4.9.4 and ch. 6 athrow; official CLDC 1.1 Throwable API; no CLDC StackMap claim"
     }
   ]
 }

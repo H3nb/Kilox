@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded typed execution experiments, not a CLDC verifier or class loader.
-//! JVMS Second Edition §§3.6, 3.9, 4.7.3, 4.9.4, 5.5 and chapter 6.
+//! JVMS Second Edition §§3.6, 3.6.5, 3.9, 3.10, 4.7.3, 4.9.2, 4.9.4,
+//! 5.5 and chapter 6.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -14,6 +15,7 @@ const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 64;
 const MAX_METHODS: usize = 64;
 const MAX_OBJECTS: usize = 64;
+const MAX_EXCEPTION_HANDLERS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrepareError {
@@ -46,6 +48,8 @@ pub enum PrepareErrorKind {
     TypeMismatch,
     InvalidConstructor,
     InvalidClassReference,
+    InvalidExceptionHandler,
+    UnsupportedExceptionHandler(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +95,7 @@ enum Op {
     Invoke(u16),
     InvokeSpecial(u16),
     New(u16),
+    Throw,
     AllocateObject(ClassId),
     Duplicate,
     PushNull,
@@ -132,6 +137,14 @@ struct Instruction {
     op: Op,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ExceptionHandlerProgram {
+    start_pc: usize,
+    end_pc: usize,
+    handler_index: usize,
+    catch_all: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct MethodProgram {
     instructions: Vec<Instruction>,
@@ -142,6 +155,7 @@ struct MethodProgram {
     return_type: ReturnType,
     owner: ClassId,
     constructor: bool,
+    exception_handlers: Vec<ExceptionHandlerProgram>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,6 +221,12 @@ impl MethodProgram {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("resource budget exceeded"),
+            ));
+        }
+        if code.exceptions.len() > MAX_EXCEPTION_HANDLERS {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
             ));
         }
         let local_arguments = parameters.len() + usize::from(constructor);
@@ -314,6 +334,7 @@ impl MethodProgram {
                     pc += 2;
                     Op::New(u16::from_be_bytes([hi, lo]))
                 }
+                0xbf if allow_reference_ops => Op::Throw,
                 0x59 if allow_reference_ops => Op::Duplicate,
                 0x01 if allow_reference_ops => Op::PushNull,
                 0xc6..=0xc7 if allow_reference_ops => {
@@ -349,6 +370,55 @@ impl MethodProgram {
                 .ok_or_else(|| error(instruction.pc, PrepareErrorKind::InvalidBranchTarget))?;
         }
 
+        let mut exception_handlers = Vec::with_capacity(code.exceptions.len());
+        for handler in &code.exceptions {
+            let start_pc = handler.start_pc as usize;
+            let end_pc = handler.end_pc as usize;
+            let handler_pc = handler.handler_pc as usize;
+            if start_pc >= end_pc || end_pc > bytes.len() {
+                return Err(error(start_pc, PrepareErrorKind::InvalidExceptionHandler));
+            }
+            let start_index = pc_to_index
+                .get(start_pc)
+                .copied()
+                .flatten()
+                .ok_or_else(|| error(start_pc, PrepareErrorKind::InvalidExceptionHandler))?;
+            let end_index = if end_pc == bytes.len() {
+                instructions.len()
+            } else {
+                pc_to_index
+                    .get(end_pc)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| error(end_pc, PrepareErrorKind::InvalidExceptionHandler))?
+            };
+            let handler_index = pc_to_index
+                .get(handler_pc)
+                .copied()
+                .flatten()
+                .ok_or_else(|| error(handler_pc, PrepareErrorKind::InvalidExceptionHandler))?;
+            if max_stack == 0 {
+                return Err(error(handler_pc, PrepareErrorKind::StackOverflow));
+            }
+            if instructions[start_index..end_index]
+                .iter()
+                .any(|instruction| matches!(instruction.op, Op::InvokeSpecial(_)))
+            {
+                return Err(error(
+                    start_pc,
+                    PrepareErrorKind::UnsupportedExceptionHandler(
+                        "protected constructor invocation unsupported",
+                    ),
+                ));
+            }
+            exception_handlers.push(ExceptionHandlerProgram {
+                start_pc,
+                end_pc,
+                handler_index,
+                catch_all: handler.catch_type == 0,
+            });
+        }
+
         if instructions.is_empty() {
             return Err(error(0, PrepareErrorKind::MissingReturn));
         }
@@ -362,6 +432,7 @@ impl MethodProgram {
             return_type,
             owner,
             constructor,
+            exception_handlers,
         })
     }
 
@@ -387,6 +458,7 @@ impl MethodProgram {
         states[0] = Some(entry);
         let mut pending = VecDeque::from([0]);
         let mut has_return = false;
+        let mut has_throw = false;
         while let Some(index) = pending.pop_front() {
             let instruction = &instructions[index];
             let mut out = states[index].as_ref().expect("queued state").clone();
@@ -596,6 +668,17 @@ impl MethodProgram {
                     has_return = true;
                     Vec::new()
                 }
+                Op::Throw => {
+                    let thrown = pop_type(&mut out.stack, instruction.pc)?;
+                    if !matches!(
+                        thrown,
+                        VerificationValue::Reference(ClassId::Throwable) | VerificationValue::Null
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    has_throw = true;
+                    Vec::new()
+                }
                 Op::Invoke(_) | Op::InvokeSpecial(_) => {
                     return Err(error(
                         instruction.pc,
@@ -612,50 +695,57 @@ impl MethodProgram {
             if out.stack.len() > self.max_stack {
                 return Err(error(instruction.pc, PrepareErrorKind::StackOverflow));
             }
+            let covered_handlers: Vec<usize> = self
+                .exception_handlers
+                .iter()
+                .filter(|handler| {
+                    instruction.pc >= handler.start_pc && instruction.pc < handler.end_pc
+                })
+                .map(|handler| handler.handler_index)
+                .collect();
+            let mut exceptional_state = None;
+            if !covered_handlers.is_empty() {
+                if states[index]
+                    .as_ref()
+                    .expect("queued state")
+                    .locals
+                    .iter()
+                    .flatten()
+                    .chain(out.locals.iter().flatten())
+                    .copied()
+                    .any(is_uninitialized)
+                {
+                    return Err(error(
+                        instruction.pc,
+                        PrepareErrorKind::InvalidExceptionHandler,
+                    ));
+                }
+                let mut handler_state = out.clone();
+                handler_state.stack.clear();
+                handler_state
+                    .stack
+                    .push(VerificationValue::Reference(ClassId::Throwable));
+                exceptional_state = Some(handler_state);
+            }
             for successor in successors {
                 if successor >= instructions.len() {
                     return Err(error(instruction.pc, PrepareErrorKind::MissingReturn));
                 }
-                match &mut states[successor] {
-                    None => {
-                        states[successor] = Some(out.clone());
-                        pending.push_back(successor);
-                    }
-                    Some(existing) => {
-                        if existing.stack.len() != out.stack.len() {
-                            return Err(error(
-                                instructions[successor].pc,
-                                PrepareErrorKind::InconsistentStackJoin,
-                            ));
-                        }
-                        let mut changed = false;
-                        for (current, incoming) in existing.stack.iter_mut().zip(&out.stack) {
-                            let merged = merge_reference(*current, *incoming).ok_or_else(|| {
-                                error(instructions[successor].pc, PrepareErrorKind::TypeMismatch)
-                            })?;
-                            if *current != merged {
-                                *current = merged;
-                                changed = true;
-                            }
-                        }
-                        for (current, incoming) in existing.locals.iter_mut().zip(&out.locals) {
-                            let merged = match (*current, *incoming) {
-                                (Some(left), Some(right)) => merge_reference(left, right),
-                                _ => None,
-                            };
-                            if *current != merged {
-                                *current = merged;
-                                changed = true;
-                            }
-                        }
-                        if changed {
-                            pending.push_back(successor);
-                        }
-                    }
+                merge_successor_state(instructions, &mut states, &mut pending, successor, &out)?;
+            }
+            if let Some(handler_state) = exceptional_state.as_ref() {
+                for successor in covered_handlers {
+                    merge_successor_state(
+                        instructions,
+                        &mut states,
+                        &mut pending,
+                        successor,
+                        handler_state,
+                    )?;
                 }
             }
         }
-        if !has_return {
+        if !has_return && !has_throw {
             return Err(error(self.code_len, PrepareErrorKind::MissingReturn));
         }
         for (index, state) in states.iter().enumerate() {
@@ -670,6 +760,50 @@ impl MethodProgram {
         }
         Ok(())
     }
+}
+
+fn merge_successor_state(
+    instructions: &[Instruction],
+    states: &mut [Option<FrameShape>],
+    pending: &mut VecDeque<usize>,
+    successor: usize,
+    incoming: &FrameShape,
+) -> Result<(), PrepareError> {
+    let pc = instructions[successor].pc;
+    match &mut states[successor] {
+        None => {
+            states[successor] = Some(incoming.clone());
+            pending.push_back(successor);
+        }
+        Some(existing) => {
+            if existing.stack.len() != incoming.stack.len() {
+                return Err(error(pc, PrepareErrorKind::InconsistentStackJoin));
+            }
+            let mut changed = false;
+            for (current, incoming) in existing.stack.iter_mut().zip(&incoming.stack) {
+                let merged = merge_reference(*current, *incoming)
+                    .ok_or_else(|| error(pc, PrepareErrorKind::TypeMismatch))?;
+                if *current != merged {
+                    *current = merged;
+                    changed = true;
+                }
+            }
+            for (current, incoming) in existing.locals.iter_mut().zip(&incoming.locals) {
+                let merged = match (*current, *incoming) {
+                    (Some(left), Some(right)) => merge_reference(left, right),
+                    _ => None,
+                };
+                if *current != merged {
+                    *current = merged;
+                    changed = true;
+                }
+            }
+            if changed {
+                pending.push_back(successor);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn pop_type(
@@ -1019,6 +1153,7 @@ impl IntProgram {
             return_type: ReturnType::Void,
             owner: ClassId::Object,
             constructor: true,
+            exception_handlers: Vec::new(),
         };
         let throwable_constructor = MethodProgram {
             instructions: vec![
@@ -1042,6 +1177,7 @@ impl IntProgram {
             return_type: ReturnType::Void,
             owner: ClassId::Throwable,
             constructor: true,
+            exception_handlers: Vec::new(),
         };
         let mut compiled = vec![None, Some(object_constructor), Some(throwable_constructor)];
         let mut member_to_id = vec![None; class.methods.len()];
@@ -1222,10 +1358,40 @@ fn check_reference_method(
         .code
         .as_ref()
         .ok_or_else(|| error(0, PrepareErrorKind::UnsupportedMethod("missing Code")))?;
-    if !code.exceptions.is_empty() || !code.attributes.is_empty() {
+    if code.exceptions.len() > MAX_EXCEPTION_HANDLERS {
         return Err(error(
             0,
-            PrepareErrorKind::UnsupportedMethod("handlers and nested attributes unsupported"),
+            PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
+        ));
+    }
+    for handler in &code.exceptions {
+        if handler.catch_type == 0 {
+            continue;
+        }
+        let catch_name =
+            referenced_class_name(class, handler.catch_type, handler.start_pc as usize)?;
+        match catch_name {
+            b"java/lang/Throwable" => {}
+            b"java/lang/Object" => {
+                return Err(error(
+                    handler.start_pc as usize,
+                    PrepareErrorKind::InvalidExceptionHandler,
+                ));
+            }
+            _ => {
+                return Err(error(
+                    handler.start_pc as usize,
+                    PrepareErrorKind::UnsupportedExceptionHandler(
+                        "catch class outside the supported hierarchy",
+                    ),
+                ));
+            }
+        }
+    }
+    if !code.attributes.is_empty() {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedMethod("nested Code attributes unsupported"),
         ));
     }
     Ok(signature)
@@ -1567,6 +1733,15 @@ impl IntFrame {
 pub enum ExecutionError {
     CallDepthExceeded,
     ObjectLimitExceeded,
+    NullThrowUnsupported,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MachineOutcome {
+    Running,
+    Returned(i32),
+    Failed(ExecutionError),
+    Uncaught(ObjectId),
 }
 
 /// A Throwable creation-time frame. `method_id` indexes the immutable method
@@ -1599,8 +1774,7 @@ pub struct IntMachine {
     program: IntProgram,
     frames: Vec<IntFrame>,
     objects: Vec<ObjectRecord>,
-    result: Option<i32>,
-    failure: Option<ExecutionError>,
+    outcome: MachineOutcome,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1610,6 +1784,8 @@ pub enum Step {
     AlreadyReturned(i32),
     Failed(ExecutionError),
     AlreadyFailed(ExecutionError),
+    Uncaught(ObjectId),
+    AlreadyUncaught(ObjectId),
 }
 
 impl IntMachine {
@@ -1642,8 +1818,7 @@ impl IntMachine {
             program,
             frames: vec![frame],
             objects: Vec::new(),
-            result: None,
-            failure: None,
+            outcome: MachineOutcome::Running,
         }
     }
 
@@ -1673,10 +1848,29 @@ impl IntMachine {
         self.frames.last().map_or(&[], |frame| frame.locals())
     }
     pub fn result(&self) -> Option<i32> {
-        self.result
+        match self.outcome {
+            MachineOutcome::Returned(value) => Some(value),
+            MachineOutcome::Running | MachineOutcome::Failed(_) | MachineOutcome::Uncaught(_) => {
+                None
+            }
+        }
     }
     pub fn failure(&self) -> Option<ExecutionError> {
-        self.failure
+        match self.outcome {
+            MachineOutcome::Failed(error) => Some(error),
+            MachineOutcome::Running | MachineOutcome::Returned(_) | MachineOutcome::Uncaught(_) => {
+                None
+            }
+        }
+    }
+    /// Return the identity of an object that left the active frame chain uncaught.
+    pub fn uncaught_exception(&self) -> Option<ObjectId> {
+        match self.outcome {
+            MachineOutcome::Uncaught(object) => Some(object),
+            MachineOutcome::Running | MachineOutcome::Returned(_) | MachineOutcome::Failed(_) => {
+                None
+            }
+        }
     }
     pub fn object_count(&self) -> usize {
         self.objects.len()
@@ -1716,14 +1910,53 @@ impl IntMachine {
             .collect()
     }
 
+    fn dispatch_throw(&mut self, id: ObjectId, mut throwing_pc: usize) -> Step {
+        let object = self
+            .objects
+            .get(id.0 - 1)
+            .expect("verified Throwable identity exists");
+        debug_assert_eq!(object.class, ClassId::Throwable);
+        debug_assert!(object.initialized);
+
+        loop {
+            let current = self.frames.len() - 1;
+            let method_id = self.frames[current].method;
+            let handler_index = self.program.methods[method_id]
+                .exception_handlers
+                .iter()
+                .find(|handler| {
+                    throwing_pc >= handler.start_pc
+                        && throwing_pc < handler.end_pc
+                        && (handler.catch_all || object.class == ClassId::Throwable)
+                })
+                .map(|handler| handler.handler_index);
+            if let Some(handler_index) = handler_index {
+                let frame = &mut self.frames[current];
+                frame.stack.clear();
+                frame.stack.push(Value::Object(id));
+                frame.position = handler_index;
+                return Step::Advanced { next_pc: self.pc() };
+            }
+
+            let popped = self.frames.pop().expect("active frame during throw");
+            if let Some(call_site_pc) = popped.call_site_pc {
+                throwing_pc = call_site_pc;
+            } else {
+                debug_assert!(self.frames.is_empty());
+                self.outcome = MachineOutcome::Uncaught(id);
+                return Step::Uncaught(id);
+            }
+        }
+    }
+
     /// Exactly one guest opcode, including call or return, is one step. No
     /// native Rust recursion is used for nested Java calls.
     pub fn step(&mut self) -> Step {
-        if let Some(value) = self.result {
-            return Step::AlreadyReturned(value);
-        }
-        if let Some(err) = self.failure {
-            return Step::AlreadyFailed(err);
+        match self.outcome {
+            MachineOutcome::Running => {}
+            MachineOutcome::Returned(value) => return Step::AlreadyReturned(value),
+            MachineOutcome::Failed(error) => return Step::AlreadyFailed(error),
+            MachineOutcome::Uncaught(object) => return Step::AlreadyUncaught(object),
         }
         let current = self.frames.len() - 1;
         let method_id = self.frames[current].method;
@@ -1731,7 +1964,7 @@ impl IntMachine {
             self.program.methods[method_id].instructions[self.frames[current].position].clone();
         if let Op::Call(target) = instruction.op {
             if self.frames.len() >= MAX_FRAMES {
-                self.failure = Some(ExecutionError::CallDepthExceeded);
+                self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
                 return Step::Failed(ExecutionError::CallDepthExceeded);
             }
             let callee = &self.program.methods[target];
@@ -1777,6 +2010,23 @@ impl IntMachine {
             self.frames.push(callee_frame);
             return Step::Advanced { next_pc: self.pc() };
         }
+        if instruction.op == Op::Throw {
+            match self.frames[current]
+                .stack
+                .last()
+                .copied()
+                .expect("verified athrow operand")
+            {
+                Value::Null => {
+                    self.outcome = MachineOutcome::Failed(ExecutionError::NullThrowUnsupported);
+                    return Step::Failed(ExecutionError::NullThrowUnsupported);
+                }
+                Value::Object(id) => return self.dispatch_throw(id, instruction.pc),
+                Value::Int(_) | Value::UninitializedObject(_) => {
+                    unreachable!("verified athrow operand")
+                }
+            }
+        }
         if matches!(instruction.op, Op::ReturnInt | Op::ReturnReference) {
             let value = self.frames[current]
                 .stack
@@ -1790,7 +2040,7 @@ impl IntMachine {
             let Value::Int(value) = value else {
                 unreachable!("the only entry method returns int")
             };
-            self.result = Some(value);
+            self.outcome = MachineOutcome::Returned(value);
             return Step::Returned(value);
         }
         if instruction.op == Op::ReturnVoid {
@@ -1833,7 +2083,7 @@ impl IntMachine {
 
         if let Op::AllocateObject(class) = instruction.op {
             if self.objects.len() >= MAX_OBJECTS {
-                self.failure = Some(ExecutionError::ObjectLimitExceeded);
+                self.outcome = MachineOutcome::Failed(ExecutionError::ObjectLimitExceeded);
                 return Step::Failed(ExecutionError::ObjectLimitExceeded);
             }
             let id = ObjectId(self.objects.len() + 1);
@@ -1928,6 +2178,7 @@ impl IntMachine {
             | Op::Invoke(_)
             | Op::InvokeSpecial(_)
             | Op::New(_)
+            | Op::Throw
             | Op::AllocateObject(_) => {
                 unreachable!("handled or rejected before execution")
             }
@@ -1939,16 +2190,18 @@ impl IntMachine {
     /// Guest instruction budget spans every nested call. Failure is terminal
     /// and separately inspectable; budget exhaustion leaves frames resumable.
     pub fn run(&mut self, budget: usize) -> Option<i32> {
-        if self.result.is_some() {
-            return self.result;
-        }
-        if self.failure.is_some() {
-            return None;
+        match self.outcome {
+            MachineOutcome::Returned(value) => return Some(value),
+            MachineOutcome::Running => {}
+            MachineOutcome::Failed(_) | MachineOutcome::Uncaught(_) => return None,
         }
         for _ in 0..budget.min(MAX_RUN_STEPS) {
             match self.step() {
                 Step::Returned(value) | Step::AlreadyReturned(value) => return Some(value),
-                Step::Failed(_) | Step::AlreadyFailed(_) => return None,
+                Step::Failed(_)
+                | Step::AlreadyFailed(_)
+                | Step::Uncaught(_)
+                | Step::AlreadyUncaught(_) => return None,
                 Step::Advanced { .. } => {}
             }
         }
@@ -1991,6 +2244,8 @@ mod tests {
         include_bytes!("../tests/fixtures/compiled/ReferenceIdentity.class");
     const THROWABLE_IDENTITY: &[u8] =
         include_bytes!("../tests/fixtures/compiled/ThrowableIdentity.class");
+    const EXCEPTION_IDENTITY: &[u8] =
+        include_bytes!("../tests/fixtures/compiled/ExceptionIdentity.class");
     const NESTED_STATIC_CALLS: &[u8] =
         include_bytes!("../tests/fixtures/compiled/NestedStaticCalls.class");
 
@@ -2360,6 +2615,176 @@ mod tests {
         assert_eq!(vm.object_count(), 2);
         assert_eq!(vm.throwable_trace(id), Some(saved_trace.as_slice()));
         assert_eq!(vm.throwable_message(id), Some(Value::Null));
+    }
+
+    #[test]
+    fn exception_handler_edges_use_instruction_end_local_facts() {
+        let method = MethodProgram {
+            instructions: vec![
+                Instruction {
+                    pc: 0,
+                    op: Op::Push(1),
+                },
+                Instruction {
+                    pc: 1,
+                    op: Op::StoreInt(1),
+                },
+                Instruction {
+                    pc: 2,
+                    op: Op::LoadReference(0),
+                },
+                Instruction {
+                    pc: 3,
+                    op: Op::StoreReference(1),
+                },
+                Instruction {
+                    pc: 4,
+                    op: Op::LoadReference(1),
+                },
+                Instruction {
+                    pc: 5,
+                    op: Op::Throw,
+                },
+                Instruction {
+                    pc: 6,
+                    op: Op::StoreReference(2),
+                },
+                Instruction {
+                    pc: 7,
+                    op: Op::LoadReference(1),
+                },
+                Instruction {
+                    pc: 8,
+                    op: Op::LoadReference(0),
+                },
+                Instruction {
+                    pc: 9,
+                    op: Op::ReferenceCompareBranch(Comparison::Equal, 12),
+                },
+                Instruction {
+                    pc: 10,
+                    op: Op::Push(1),
+                },
+                Instruction {
+                    pc: 11,
+                    op: Op::ReturnInt,
+                },
+                Instruction {
+                    pc: 12,
+                    op: Op::Push(0),
+                },
+                Instruction {
+                    pc: 13,
+                    op: Op::ReturnInt,
+                },
+            ],
+            code_len: 14,
+            max_stack: 2,
+            max_locals: 3,
+            parameters: vec![ValueType::Reference(ClassId::Throwable)],
+            return_type: ReturnType::Int,
+            owner: ClassId::Guest,
+            constructor: false,
+            exception_handlers: vec![ExceptionHandlerProgram {
+                start_pc: 3,
+                end_pc: 6,
+                handler_index: 6,
+                catch_all: false,
+            }],
+        };
+
+        // The protected astore replaces local 1's int fact with Throwable.
+        // Its handler successor must receive that instruction-end fact, or
+        // the handler's later reference load would be rejected as uninitialized.
+        method.validate(&[]).unwrap();
+    }
+
+    #[test]
+    fn exception_dispatch_clears_the_entire_operand_stack() {
+        let class = crate::classfile::parse_class(EXCEPTION_IDENTITY).unwrap();
+        let mut program = prepare_reference(&class).unwrap();
+        let throwable_constructor = program
+            .methods
+            .iter()
+            .position(|method| method.owner == ClassId::Throwable && method.constructor)
+            .expect("bootstrap Throwable constructor exists");
+        program.methods[0] = MethodProgram {
+            instructions: vec![
+                Instruction {
+                    pc: 0,
+                    op: Op::AllocateObject(ClassId::Throwable),
+                },
+                Instruction {
+                    pc: 1,
+                    op: Op::Duplicate,
+                },
+                Instruction {
+                    pc: 2,
+                    op: Op::Call(throwable_constructor),
+                },
+                Instruction {
+                    pc: 3,
+                    op: Op::StoreReference(0),
+                },
+                Instruction {
+                    pc: 4,
+                    op: Op::Push(77),
+                },
+                Instruction {
+                    pc: 5,
+                    op: Op::LoadReference(0),
+                },
+                Instruction {
+                    pc: 6,
+                    op: Op::Throw,
+                },
+                Instruction {
+                    pc: 7,
+                    op: Op::StoreReference(1),
+                },
+                Instruction {
+                    pc: 8,
+                    op: Op::Push(0),
+                },
+                Instruction {
+                    pc: 9,
+                    op: Op::ReturnInt,
+                },
+            ],
+            code_len: 10,
+            max_stack: 2,
+            max_locals: 2,
+            parameters: Vec::new(),
+            return_type: ReturnType::Int,
+            owner: ClassId::Guest,
+            constructor: false,
+            exception_handlers: vec![ExceptionHandlerProgram {
+                start_pc: 6,
+                end_pc: 7,
+                handler_index: 7,
+                catch_all: false,
+            }],
+        };
+        let methods = program.methods.clone();
+        for method in &methods {
+            method.validate(&methods).unwrap();
+        }
+        let mut vm = IntMachine::new(program);
+
+        for _ in 0..30 {
+            if vm.frame_pc(0) == Some(7) {
+                break;
+            }
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+        }
+        assert_eq!(vm.frame_pc(0), Some(7));
+        let Value::Object(id) = vm.frames()[0].locals()[0].unwrap() else {
+            panic!("expected initialized Throwable in local 0")
+        };
+        assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
+        assert_eq!(vm.frames()[0].locals()[1], None);
+        assert_eq!(vm.run(10), Some(0));
+        assert_eq!(vm.frames().len(), 0);
     }
 
     #[test]

@@ -107,7 +107,8 @@ implementation terms before CLDC-admission assertions can be finalized.
 Full G2 additionally needs broader class/descriptor constraints,
 general type verification where applicable, class loading and symbolic
 resolution beyond W7's same-class proof, general object identity and typed
-references beyond the narrow W10/W11 experiment, exception propagation,
+references beyond the narrow W10/W11 experiment, exception propagation beyond
+the narrow W12 experiment,
 debugging stops and non-`int` state. W7 has already
 proven **bounded** nested calls and return frames; that is not equivalent to
 general invocation support. G3 separately requires a real **process A exits →
@@ -133,8 +134,8 @@ This increment depends on original 48.0 W6 fixtures; tests and CI must establish
 These local experiments extend the W7 frame engine for the original
 [`ReferenceIdentity`](../tests/fixtures/reference-exception-w9.md) and
 `ThrowableIdentity` fixtures. They do not claim full G2, a CLDC runtime, MIDP
-compatibility or Java certification. `ExceptionIdentity` remains unsupported:
-there is no guest `athrow`, exception propagation, or handler execution.
+compatibility or Java certification. The W10/W11 increments did not include
+`athrow` or handlers; the bounded extension is specified below.
 
 ### Closed entry and reachable-method subset
 
@@ -154,9 +155,10 @@ treated as loaded or executable. A reachable method must be static, concrete,
 unsynchronized, and have at most one parameter and one result. Supported
 parameter and result types are `int`, `java/lang/Object`, and
 `java/lang/Throwable`; a helper may also return `void`. Arrays, other classes,
-fields, interfaces, class initialization, cross-class calls, handlers, nested
-`Code` attributes, and unsupported constant-pool references or opcodes are
-rejected before execution. Reachable methods may allocate only bootstrap
+fields, interfaces, class initialization, cross-class calls, nested `Code`
+attributes, and unsupported constant-pool references or opcodes are rejected
+before execution. W10/W11 reject handlers; W12 below adds only its stated
+Throwable handlers. Reachable methods may allocate only bootstrap
 Object or Throwable and may invoke only their matching `()V` bootstrap
 constructor or another admitted same-class static helper. Calls and allocations
 inside helpers are included in that closure; this remains a closed subset, not
@@ -255,12 +257,14 @@ makes no permission, distribution, or public-runtime acceptance conclusion.
 
 ## WP02-W12 bounded guest exception experiment
 
-**Planned local contract; not implemented at this contract commit.** This
-increment extends `prepare_reference_program` and the existing frame engine
-for the original `ExceptionIdentity` program. The integer-only preparation
-paths retain their handler/opcode exclusions. W10/W11 class, descriptor,
-constructor, method/frame/object and instruction-budget boundaries remain.
-No new dependency, external runtime class or host thread is needed.
+This local increment extends `prepare_reference_program` and the existing
+frame engine for the original `ExceptionIdentity` program. The integer-only
+preparation paths retain their handler/opcode exclusions. W10/W11 class,
+descriptor, constructor, method/frame/object and instruction-budget boundaries
+remain. No new dependency, external runtime class or host thread is needed.
+This is a feasibility experiment only; its admitted classes lack CLDC legacy
+`StackMap` preverification and the increment does not establish CLDC/MIDP
+runtime acceptance or specification implementation rights.
 
 The admitted extension is `athrow` of a fully constructed bootstrap Throwable
 and ordered exception tables whose `catch_type` is zero or exactly
@@ -272,14 +276,19 @@ An end equal to code length is permitted. At most 32 handlers per method are
 admitted as a project resource policy, checked before handler CFG expansion.
 
 The subset verifier includes a handler successor from every covered reachable
-instruction, with pre-instruction local facts and exactly one Throwable on
-its operand stack. It checks handler stack capacity, local merges and all
-normal control-flow/type invariants. `athrow` has no normal successor; a
-reachable abrupt exit satisfies termination without an invented normal return.
+instruction. It uses the local-variable state after modeling that instruction,
+as JVMS Second Edition §4.9.2 specifies, and replaces the operand stack with
+exactly one Throwable reference for the handler edge. Runtime dispatch keeps
+the selected frame's actual locals, clears its complete operand stack and
+pushes the thrown identity. The verifier checks handler stack capacity, local
+merges and all normal control-flow/type invariants. `athrow` has no normal
+successor; a reachable abrupt exit satisfies termination without an invented
+normal return.
 An integer, Object-typed or uninitialized operand cannot be thrown. As explicit
-experimental restrictions, protected constructor invocations and uninitialized
-local facts in protected code are excluded; this increment does not solve
-general constructor-exception verification or legacy CLDC StackMap checking.
+experimental restrictions, protected constructor invocations and any
+uninitialized local fact at the start or modeled end of protected code are
+excluded; this increment does not solve general constructor-exception
+verification or legacy CLDC StackMap checking.
 
 One successful non-null `athrow` is one guest instruction step, including its
 bounded handler search and frame unwinding. Search preserves table order and
@@ -311,9 +320,15 @@ handler stack clearing, uncaught identity, unsupported null-throw atomicity,
 and meaningful malformed/type/handler-limit rejection. Record the fixture
 compiler, source, SHA-256 and lack of CLDC preverification in the manifest.
 Run relevant local fmt/Clippy/tests and independently review the effective diff.
+The exercised path has one entry method, the reachable `rethrow(Throwable)V`
+helper, the VM-owned Object/Throwable bootstrap constructors, and only the
+fixture's non-null explicit throws; implicit exceptions and arbitrary call
+graphs are outside this slice.
 
-Normative base: JVMS Second Edition §§3.6.5, 3.10, 4.7.3, 4.7.4, 4.8.2,
-4.9.2 and 4.9.4, and chapter 6 `athrow`. The official CLDC 1.1 Throwable
-API supplies its class/interface contract, not final verifier clauses or
-implementation-use clearance. This remains a local feasibility experiment;
-no full G2, CLDC/MIDP runtime, distribution, or rights claim follows.
+Normative base: JVMS Second Edition §§3.6.5 and 3.10, the [Code attribute and
+exception table in §4.7.3](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html),
+§§4.8.2, 4.9.2 and 4.9.4, and [chapter 6 `athrow`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html#athrow).
+The official CLDC 1.1 Throwable API supplies its class/interface contract, not
+final verifier clauses or implementation-use clearance. This remains a local
+feasibility experiment; no full G2, CLDC/MIDP runtime, distribution, or rights
+claim follows.
