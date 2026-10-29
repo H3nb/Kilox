@@ -365,6 +365,9 @@ The class may declare at most 64 fields. Each field name uses the existing
 exact ASCII identifier subset; each descriptor is either `I` or the exact
 `L<guest-class-name>;` type. Admit only `ACC_PRIVATE`, optionally combined with
 `ACC_STATIC`; final, volatile, transient and other field flags are unsupported.
+Validate the entire declared field table, including unreferenced fields:
+duplicate `(name, descriptor)` pairs are rejected, while same-name fields
+with different descriptors remain distinct and resolve by the exact pair.
 `ConstantValue` is unsupported because this experiment does not implement
 class-initialization assignments. `<clinit>` remains excluded. Other field
 attributes carry no executable semantics in this slice and are not interpreted.
