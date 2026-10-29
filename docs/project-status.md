@@ -93,8 +93,16 @@ class-file or CLDC verification.
   hashes from historical compiler-input byte hashes. The constructor, field,
   null-receiver, helper-arity and inspection boundaries are owned by the
   [W13 contract](wp02-execution-contract.md#wp02-w13-bounded-guest-field-state-experiment).
-- **Next bounded dependency:** prepare a local WP03 checkpoint-feasibility
-  contract using the same original graph and existing engine. Specify a
+- **W14 assignment: checkpoint contract drafting; no codec implemented.**
+  Baseline `3aa929afc400cf185c56f0220eabd6d0c8e7e212`; separate local branch
+  `codex/wp03-checkpoint-experiment`. The checkpoint contributor is the sole
+  contract and later codec/test/harness writer; the coordinator owns status,
+  validation and integration. The source reviewer checks schema/state safety;
+  the fixture reviewer checks independent process/trace oracles. No publication,
+  PR, merge, new dependency, host-resource integration or profile expansion is
+  assigned. Use the existing local assignment fallback.
+- W14 first prepares a local WP03 checkpoint-feasibility contract using the
+  same original graph and existing engine. Specify a
   bounded versioned encoding, code/runtime identity, graph/frame consistency,
   integrity and validation before committing any restored state. Explicitly
   support or reject constructor/terminal states and existing host-policy
