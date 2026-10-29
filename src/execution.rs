@@ -90,7 +90,7 @@ enum Op {
     Invoke(u16),
     InvokeSpecial(u16),
     New(u16),
-    AllocateObject,
+    AllocateObject(ClassId),
     Duplicate,
     PushNull,
     Call(usize),
@@ -99,7 +99,8 @@ enum Op {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClassId {
     Object,
-    Entry,
+    Throwable,
+    Guest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,7 +183,7 @@ impl MethodProgram {
             code,
             vec![ValueType::Int; arguments],
             ReturnType::Int,
-            ClassId::Entry,
+            ClassId::Guest,
             false,
             allow_calls,
             false,
@@ -478,10 +479,10 @@ impl MethodProgram {
                     check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
                     vec![target]
                 }
-                Op::AllocateObject => {
+                Op::AllocateObject(class) => {
                     out.stack.push(VerificationValue::Uninitialized {
                         site: instruction.pc,
-                        class: ClassId::Object,
+                        class,
                     });
                     vec![index + 1]
                 }
@@ -740,7 +741,7 @@ fn merge_reference(left: VerificationValue, right: VerificationValue) -> Option<
 fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
         ClassId::Object => None,
-        ClassId::Entry => Some(ClassId::Object),
+        ClassId::Throwable | ClassId::Guest => Some(ClassId::Object),
     }
 }
 
@@ -933,24 +934,41 @@ impl IntProgram {
         Ok(Self { methods, entry: 0 })
     }
 
-    /// Prepare the single original reference-identity experiment. This admits
-    /// only ReferenceIdentity.evaluate()I, its static echo(Object)Object helper,
-    /// and the VM-authored root Object constructor body. The `new`,
-    /// `invokespecial`, and `invokestatic` resolution subset applies only to
-    /// instructions in `evaluate`; `echo` cannot allocate or invoke methods.
-    pub fn prepare_reference_identity(class: &ClassFile<'_>) -> Result<Self, PrepareError> {
-        const ENTRY_CLASS: &[u8] = b"ReferenceIdentity";
-        const OBJECT_CLASS: &[u8] = b"java/lang/Object";
-        const ECHO_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;)Ljava/lang/Object;";
+    /// Prepare one static `()I` entry method and its reachable same-class
+    /// static helpers for the bounded Object/Throwable identity experiment.
+    /// Bootstrap constructors are VM-authored methods stepped by this same
+    /// interpreter; this is not general class loading or CLDC verification.
+    pub fn prepare_reference_program(
+        class: &ClassFile<'_>,
+        entry_name: &[u8],
+        entry_descriptor: &[u8],
+    ) -> Result<Self, PrepareError> {
+        const OBJECT_NAME: &[u8] = b"java/lang/Object";
+        const THROWABLE_NAME: &[u8] = b"java/lang/Throwable";
+        const INIT_NAME: &[u8] = b"<init>";
+        const VOID_DESCRIPTOR: &[u8] = b"()V";
+        const OBJECT_CONSTRUCTOR_ID: usize = 1;
+        const THROWABLE_CONSTRUCTOR_ID: usize = 2;
+
         check_class_admission(class)?;
+        let guest_name = class
+            .class_name_bytes()
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
         if class.major_version != 48
             || class.minor_version != 0
-            || class.class_name_bytes() != Some(ENTRY_CLASS)
+            || guest_name == OBJECT_NAME
+            || guest_name == THROWABLE_NAME
             || !class.interfaces.is_empty()
             || !class.fields.is_empty()
-            || referenced_class_name(class, class.super_class, 0)? != OBJECT_CLASS
+            || referenced_class_name(class, class.super_class, 0)? != OBJECT_NAME
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
+        }
+        if entry_name.starts_with(b"<") || entry_descriptor != b"()I" {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("entry must be an ordinary static ()I method"),
+            ));
         }
         if class
             .methods
@@ -963,35 +981,29 @@ impl IntProgram {
             ));
         }
 
-        let entry_index = unique_method(class, b"evaluate", b"()I")?;
-        let echo_index = unique_method(class, b"echo", ECHO_DESCRIPTOR)?;
-        let entry = &class.methods[entry_index];
-        let echo = &class.methods[echo_index];
-        check_reference_method(class, entry, b"()I")?;
-        check_reference_method(class, echo, ECHO_DESCRIPTOR)?;
+        // Index all declared signatures once. Duplicate signatures remain
+        // ambiguous, while unrelated unreachable methods are not admitted.
+        let mut members_by_signature = BTreeMap::new();
+        for (index, member) in class.methods.iter().enumerate() {
+            let (Some(name), Some(descriptor)) = (
+                class.utf8_bytes(member.name_index),
+                class.utf8_bytes(member.descriptor_index),
+            ) else {
+                continue;
+            };
+            members_by_signature
+                .entry((name, descriptor))
+                .and_modify(|member| *member = None)
+                .or_insert(Some(index));
+        }
+        let entry_index = match members_by_signature.get(&(entry_name, entry_descriptor)) {
+            Some(Some(index)) => *index,
+            Some(None) => return Err(error(0, PrepareErrorKind::AmbiguousMethod)),
+            None => return Err(error(0, PrepareErrorKind::MethodNotFound)),
+        };
 
-        let mut entry_program = MethodProgram::decode_typed(
-            entry.code.as_ref().expect("validated Code presence"),
-            Vec::new(),
-            ReturnType::Int,
-            ClassId::Entry,
-            false,
-            true,
-            true,
-        )?;
-        let echo_program = MethodProgram::decode_typed(
-            echo.code.as_ref().expect("validated Code presence"),
-            vec![ValueType::Reference(ClassId::Object)],
-            ReturnType::Reference(ClassId::Object),
-            ClassId::Entry,
-            false,
-            true,
-            true,
-        )?;
-        // The root Object constructor is represented as a normal one-op guest
-        // method. Its body is not elided at runtime; it returns through the
-        // ordinary frame path. JVMS Second Edition §4.8.2 exempts this root
-        // constructor from invoking a superclass constructor.
+        // IDs 1 and 2 are the two bootstrap constructors. Guest methods start
+        // at 0 for the entry and are appended as the call graph is resolved.
         let object_constructor = MethodProgram {
             instructions: vec![Instruction {
                 pc: 0,
@@ -1005,54 +1017,141 @@ impl IntProgram {
             owner: ClassId::Object,
             constructor: true,
         };
+        let throwable_constructor = MethodProgram {
+            instructions: vec![
+                Instruction {
+                    pc: 0,
+                    op: Op::LoadReference(0),
+                },
+                Instruction {
+                    pc: 1,
+                    op: Op::Call(OBJECT_CONSTRUCTOR_ID),
+                },
+                Instruction {
+                    pc: 4,
+                    op: Op::ReturnVoid,
+                },
+            ],
+            code_len: 5,
+            max_stack: 1,
+            max_locals: 1,
+            parameters: Vec::new(),
+            return_type: ReturnType::Void,
+            owner: ClassId::Throwable,
+            constructor: true,
+        };
+        let mut compiled = vec![None, Some(object_constructor), Some(throwable_constructor)];
+        let mut member_to_id = vec![None; class.methods.len()];
+        member_to_id[entry_index] = Some(0usize);
+        let mut pending = VecDeque::from([entry_index]);
+        let mut guest_method_count = 1usize;
 
-        for instruction in &mut entry_program.instructions {
-            match instruction.op {
-                Op::New(cp_index) => {
-                    if referenced_class_name(class, cp_index, instruction.pc)? != OBJECT_CLASS {
-                        return Err(error(
+        while let Some(member_index) = pending.pop_front() {
+            let method_id = member_to_id[member_index].expect("queued method id");
+            let member = &class.methods[member_index];
+            let (parameters, return_type) = check_reference_method(class, member)?;
+            let code = member.code.as_ref().expect("validated Code presence");
+            let mut method = MethodProgram::decode_typed(
+                code,
+                parameters,
+                return_type,
+                ClassId::Guest,
+                false,
+                true,
+                true,
+            )?;
+            for instruction in &mut method.instructions {
+                match instruction.op {
+                    Op::New(cp_index) => {
+                        instruction.op = match referenced_class_name(
+                            class,
+                            cp_index,
                             instruction.pc,
-                            PrepareErrorKind::UnsupportedMethod(
-                                "only java/lang/Object allocation is supported",
-                            ),
-                        ));
+                        )? {
+                            OBJECT_NAME => Op::AllocateObject(ClassId::Object),
+                            THROWABLE_NAME => Op::AllocateObject(ClassId::Throwable),
+                            _ => return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "only bootstrap Object and Throwable allocation is supported",
+                                ),
+                            )),
+                        };
                     }
-                    instruction.op = Op::AllocateObject;
-                }
-                Op::Invoke(cp_index) => {
-                    let (owner, method_name, descriptor) =
-                        method_reference(class, cp_index, instruction.pc)?;
-                    if owner != ENTRY_CLASS
-                        || method_name != b"echo"
-                        || descriptor != ECHO_DESCRIPTOR
-                    {
-                        return Err(error(
-                            instruction.pc,
-                            PrepareErrorKind::UnsupportedMethod(
-                                "only ReferenceIdentity.echo(Object)Object is supported",
-                            ),
-                        ));
+                    Op::Invoke(cp_index) => {
+                        let (owner, target_name, descriptor) =
+                            method_reference(class, cp_index, instruction.pc)?;
+                        if owner != guest_name || target_name.starts_with(b"<") {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "only same-class ordinary static calls are supported",
+                                ),
+                            ));
+                        }
+                        let target_index =
+                            match members_by_signature.get(&(target_name, descriptor)) {
+                                Some(Some(index)) => *index,
+                                Some(None) => {
+                                    return Err(error(
+                                        instruction.pc,
+                                        PrepareErrorKind::AmbiguousMethod,
+                                    ))
+                                }
+                                None => {
+                                    return Err(error(
+                                        instruction.pc,
+                                        PrepareErrorKind::UnresolvedMethod,
+                                    ))
+                                }
+                            };
+                        let target_id = if let Some(existing) = member_to_id[target_index] {
+                            existing
+                        } else {
+                            if guest_method_count >= MAX_METHODS {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::UnsupportedMethod("method count limit"),
+                                ));
+                            }
+                            let id = compiled.len();
+                            member_to_id[target_index] = Some(id);
+                            compiled.push(None);
+                            pending.push_back(target_index);
+                            guest_method_count += 1;
+                            id
+                        };
+                        instruction.op = Op::Call(target_id);
                     }
-                    instruction.op = Op::Call(1);
-                }
-                Op::InvokeSpecial(cp_index) => {
-                    let (owner, method_name, descriptor) =
-                        method_reference(class, cp_index, instruction.pc)?;
-                    if owner != OBJECT_CLASS || method_name != b"<init>" || descriptor != b"()V" {
-                        return Err(error(
-                            instruction.pc,
-                            PrepareErrorKind::UnsupportedMethod(
-                                "only java/lang/Object.<init>()V is supported",
-                            ),
-                        ));
+                    Op::InvokeSpecial(cp_index) => {
+                        let (owner, target_name, descriptor) =
+                            method_reference(class, cp_index, instruction.pc)?;
+                        let target_id = match (owner, target_name, descriptor) {
+                            (OBJECT_NAME, INIT_NAME, VOID_DESCRIPTOR) => OBJECT_CONSTRUCTOR_ID,
+                            (THROWABLE_NAME, INIT_NAME, VOID_DESCRIPTOR) => {
+                                THROWABLE_CONSTRUCTOR_ID
+                            }
+                            _ => {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::UnsupportedMethod(
+                                        "only bootstrap Object() and Throwable() constructors are supported",
+                                    ),
+                                ))
+                            }
+                        };
+                        instruction.op = Op::Call(target_id);
                     }
-                    instruction.op = Op::Call(2);
+                    _ => {}
                 }
-                _ => {}
             }
+            compiled[method_id] = Some(method);
         }
 
-        let methods = vec![entry_program, echo_program, object_constructor];
+        let methods: Vec<MethodProgram> = compiled
+            .into_iter()
+            .map(|method| method.expect("all bootstrap and reachable methods are present"))
+            .collect();
         for method in &methods {
             method.validate(&methods)?;
         }
@@ -1064,35 +1163,16 @@ impl IntProgram {
     }
 }
 
-fn unique_method(
-    class: &ClassFile<'_>,
-    name: &[u8],
-    descriptor: &[u8],
-) -> Result<usize, PrepareError> {
-    let mut found = None;
-    for (index, member) in class.methods.iter().enumerate() {
-        if class.utf8_bytes(member.name_index) == Some(name)
-            && class.utf8_bytes(member.descriptor_index) == Some(descriptor)
-            && found.replace(index).is_some()
-        {
-            return Err(error(0, PrepareErrorKind::AmbiguousMethod));
-        }
-    }
-    found.ok_or_else(|| error(0, PrepareErrorKind::MethodNotFound))
-}
-
 fn check_reference_method(
     class: &ClassFile<'_>,
     member: &Member<'_>,
-    expected_descriptor: &[u8],
-) -> Result<(), PrepareError> {
+) -> Result<(Vec<ValueType>, ReturnType), PrepareError> {
     const ACC_STATIC: u16 = 0x0008;
     const ACC_SYNCHRONIZED_NATIVE_ABSTRACT: u16 = 0x0020 | 0x0100 | 0x0400;
     if (member.access_flags & 0x0007).count_ones() > 1 {
         return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
     }
-    if class.utf8_bytes(member.descriptor_index) != Some(expected_descriptor)
-        || member.access_flags & ACC_STATIC == 0
+    if member.access_flags & ACC_STATIC == 0
         || member.access_flags & ACC_SYNCHRONIZED_NATIVE_ABSTRACT != 0
     {
         return Err(error(
@@ -1100,6 +1180,18 @@ fn check_reference_method(
             PrepareErrorKind::UnsupportedMethod("requires the selected static method shape"),
         ));
     }
+    let descriptor = class.utf8_bytes(member.descriptor_index).ok_or_else(|| {
+        error(
+            0,
+            PrepareErrorKind::UnsupportedMethod("invalid method descriptor"),
+        )
+    })?;
+    let signature = parse_reference_descriptor(descriptor).ok_or_else(|| {
+        error(
+            0,
+            PrepareErrorKind::UnsupportedMethod("descriptor outside reference subset"),
+        )
+    })?;
     let code = member
         .code
         .as_ref()
@@ -1110,7 +1202,64 @@ fn check_reference_method(
             PrepareErrorKind::UnsupportedMethod("handlers and nested attributes unsupported"),
         ));
     }
-    Ok(())
+    Ok(signature)
+}
+
+fn parse_reference_descriptor(signature: &[u8]) -> Option<(Vec<ValueType>, ReturnType)> {
+    if signature.first() != Some(&b'(') {
+        return None;
+    }
+    let close = signature.iter().position(|byte| *byte == b')')?;
+    let mut parameters = Vec::new();
+    let mut at = 1usize;
+    while at < close {
+        parameters.push(parse_reference_descriptor_type(signature, &mut at, close)?);
+        if parameters.len() > 1 {
+            return None;
+        }
+    }
+    if at != close {
+        return None;
+    }
+    let mut return_at = close + 1;
+    let return_type = if signature.get(return_at) == Some(&b'V') {
+        return_at += 1;
+        ReturnType::Void
+    } else {
+        match parse_reference_descriptor_type(signature, &mut return_at, signature.len())? {
+            ValueType::Int => ReturnType::Int,
+            ValueType::Reference(class) => ReturnType::Reference(class),
+        }
+    };
+    (return_at == signature.len()).then_some((parameters, return_type))
+}
+
+fn parse_reference_descriptor_type(
+    signature: &[u8],
+    at: &mut usize,
+    end: usize,
+) -> Option<ValueType> {
+    match *signature.get(*at)? {
+        b'I' => {
+            *at += 1;
+            Some(ValueType::Int)
+        }
+        b'L' => {
+            let semicolon = signature[*at + 1..end]
+                .iter()
+                .position(|byte| *byte == b';')?
+                + *at
+                + 1;
+            let class_name = &signature[*at + 1..semicolon];
+            *at = semicolon + 1;
+            match class_name {
+                b"java/lang/Object" => Some(ValueType::Reference(ClassId::Object)),
+                b"java/lang/Throwable" => Some(ValueType::Reference(ClassId::Throwable)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 fn referenced_class_name<'bytes>(
@@ -1229,6 +1378,7 @@ pub enum Value {
 pub struct IntFrame {
     method: usize,
     position: usize,
+    call_site_pc: Option<usize>,
     stack: Vec<Value>,
     locals: Vec<Option<Value>>,
 }
@@ -1239,6 +1389,7 @@ impl IntFrame {
         program: &MethodProgram,
         receiver: Option<Value>,
         arguments: &[Value],
+        call_site_pc: Option<usize>,
     ) -> Self {
         let mut locals = vec![None; program.max_locals];
         let mut next = 0;
@@ -1252,6 +1403,7 @@ impl IntFrame {
         Self {
             method,
             position: 0,
+            call_site_pc,
             stack: Vec::new(),
             locals,
         }
@@ -1274,10 +1426,29 @@ pub enum ExecutionError {
     ObjectLimitExceeded,
 }
 
+/// A Throwable creation-time frame. `method_id` indexes the immutable method
+/// table owned by the same prepared program; `pc` is a guest bytecode PC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThrowableTraceFrame {
+    method_id: usize,
+    pc: usize,
+}
+
+impl ThrowableTraceFrame {
+    pub fn method_id(&self) -> usize {
+        self.method_id
+    }
+
+    pub fn pc(&self) -> usize {
+        self.pc
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ObjectRecord {
     class: ClassId,
     initialized: bool,
+    throwable_trace: Option<Box<[ThrowableTraceFrame]>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1322,6 +1493,7 @@ impl IntMachine {
             &program.methods[program.entry],
             None,
             arguments,
+            None,
         );
         Self {
             program,
@@ -1366,6 +1538,30 @@ impl IntMachine {
     pub fn object_count(&self) -> usize {
         self.objects.len()
     }
+    /// Return the immutable logical creation trace for a completed Throwable.
+    /// Object references and incomplete constructor chains have no trace view.
+    pub fn throwable_trace(&self, id: ObjectId) -> Option<&[ThrowableTraceFrame]> {
+        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        if object.class != ClassId::Throwable || !object.initialized {
+            return None;
+        }
+        object.throwable_trace.as_deref()
+    }
+
+    fn creation_trace(&self, current_pc: usize) -> Vec<ThrowableTraceFrame> {
+        self.frames
+            .iter()
+            .enumerate()
+            .map(|(index, frame)| ThrowableTraceFrame {
+                method_id: frame.method,
+                pc: self.frames.get(index + 1).map_or(current_pc, |callee| {
+                    callee
+                        .call_site_pc
+                        .expect("suspended caller has an invocation PC")
+                }),
+            })
+            .collect()
+    }
 
     /// Exactly one guest opcode, including call or return, is one step. No
     /// native Rust recursion is used for nested Java calls.
@@ -1401,9 +1597,28 @@ impl IntMachine {
             };
             let arguments_start = start + receiver_count;
             let arguments = self.frames[current].stack[arguments_start..].to_vec();
-            let callee_frame = IntFrame::new(target, callee, receiver, &arguments);
+            let trace_capture = if callee.constructor && callee.owner == ClassId::Throwable {
+                let Some(Value::UninitializedObject(id)) = receiver else {
+                    unreachable!("verified Throwable constructor receiver")
+                };
+                let object = self
+                    .objects
+                    .get(id.0 - 1)
+                    .expect("Throwable constructor allocation exists");
+                debug_assert_eq!(object.class, ClassId::Throwable);
+                debug_assert!(!object.initialized);
+                debug_assert!(object.throwable_trace.is_none());
+                Some((id, self.creation_trace(instruction.pc)))
+            } else {
+                None
+            };
+            let callee_frame =
+                IntFrame::new(target, callee, receiver, &arguments, Some(instruction.pc));
             // No caller state changes until the depth/argument/frame preflight
             // and callee frame construction have succeeded.
+            if let Some((id, trace)) = trace_capture {
+                self.objects[id.0 - 1].throwable_trace = Some(trace.into_boxed_slice());
+            }
             self.frames[current].position += 1;
             self.frames[current].stack.truncate(start);
             self.frames.push(callee_frame);
@@ -1429,31 +1644,41 @@ impl IntMachine {
             let returning = self.frames.pop().expect("active frame");
             let method = &self.program.methods[returning.method];
             if method.constructor {
-                let Value::UninitializedObject(id) =
-                    returning.locals[0].expect("constructor receiver local")
-                else {
-                    unreachable!("validated constructor receiver")
+                let id = match returning.locals[0].expect("constructor receiver local") {
+                    Value::UninitializedObject(id) | Value::Object(id) => id,
+                    Value::Int(_) | Value::Null => unreachable!("validated constructor receiver"),
                 };
-                let object = self
-                    .objects
-                    .get_mut(id.0 - 1)
-                    .expect("constructor receiver exists in heap");
-                debug_assert_eq!(object.class, method.owner);
-                debug_assert!(!object.initialized);
-                object.initialized = true;
-                for frame in &mut self.frames {
-                    promote_reference(&mut frame.stack, id);
-                    for local in frame.locals.iter_mut().flatten() {
-                        if *local == Value::UninitializedObject(id) {
-                            *local = Value::Object(id);
-                        }
+                let returns_to_constructor = self
+                    .frames
+                    .last()
+                    .is_some_and(|caller| self.program.methods[caller.method].constructor);
+                if method.owner == ClassId::Object && returns_to_constructor {
+                    let caller = self.frames.last().expect("constructor caller exists");
+                    debug_assert_eq!(
+                        self.program.methods[caller.method].owner,
+                        ClassId::Throwable
+                    );
+                    let object = &self.objects[id.0 - 1];
+                    debug_assert_eq!(object.class, ClassId::Throwable);
+                    debug_assert!(!object.initialized);
+                    promote_frame_reference(self.frames.last_mut().expect("caller remains"), id);
+                } else {
+                    let object = self
+                        .objects
+                        .get_mut(id.0 - 1)
+                        .expect("constructor receiver exists in heap");
+                    debug_assert_eq!(object.class, method.owner);
+                    debug_assert!(!object.initialized);
+                    object.initialized = true;
+                    for frame in &mut self.frames {
+                        promote_frame_reference(frame, id);
                     }
                 }
             }
             return Step::Advanced { next_pc: self.pc() };
         }
 
-        if instruction.op == Op::AllocateObject {
+        if let Op::AllocateObject(class) = instruction.op {
             if self.objects.len() >= MAX_OBJECTS {
                 self.failure = Some(ExecutionError::ObjectLimitExceeded);
                 return Step::Failed(ExecutionError::ObjectLimitExceeded);
@@ -1464,8 +1689,9 @@ impl IntMachine {
             let frame = &mut self.frames[current];
             frame.stack.push(Value::UninitializedObject(id));
             self.objects.push(ObjectRecord {
-                class: ClassId::Object,
+                class,
                 initialized: false,
+                throwable_trace: None,
             });
             frame.position += 1;
             debug_assert!(frame.stack.len() <= self.program.methods[frame.method].max_stack);
@@ -1549,7 +1775,7 @@ impl IntMachine {
             | Op::Invoke(_)
             | Op::InvokeSpecial(_)
             | Op::New(_)
-            | Op::AllocateObject => {
+            | Op::AllocateObject(_) => {
                 unreachable!("handled or rejected before execution")
             }
         }
@@ -1595,12 +1821,27 @@ fn promote_reference(stack: &mut [Value], id: ObjectId) {
     }
 }
 
+fn promote_frame_reference(frame: &mut IntFrame, id: ObjectId) {
+    promote_reference(&mut frame.stack, id);
+    for local in frame.locals.iter_mut().flatten() {
+        if *local == Value::UninitializedObject(id) {
+            *local = Value::Object(id);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const REFERENCE_IDENTITY: &[u8] =
         include_bytes!("../tests/fixtures/compiled/ReferenceIdentity.class");
+    const THROWABLE_IDENTITY: &[u8] =
+        include_bytes!("../tests/fixtures/compiled/ThrowableIdentity.class");
+
+    fn prepare_reference(class: &ClassFile<'_>) -> Result<IntProgram, PrepareError> {
+        IntProgram::prepare_reference_program(class, b"evaluate", b"()I")
+    }
 
     fn verified(bytes: &[u8], stack: u16) -> Result<IntProgram, PrepareError> {
         let code = Code {
@@ -1670,7 +1911,12 @@ mod tests {
             .expect("class reference in original fixture")
     }
 
-    fn object_constructor_index(class: &ClassFile<'_>) -> u16 {
+    fn method_reference_index(
+        class: &ClassFile<'_>,
+        owner: &[u8],
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> u16 {
         class
             .constant_pool
             .iter()
@@ -1690,13 +1936,16 @@ mod tests {
                 else {
                     return None;
                 };
-                (referenced_class_name(class, *class_index, 0)
-                    .is_ok_and(|owner| owner == b"java/lang/Object")
-                    && class.utf8_bytes(*name_index) == Some(b"<init>".as_slice())
-                    && class.utf8_bytes(*descriptor_index) == Some(b"()V".as_slice()))
+                (referenced_class_name(class, *class_index, 0).is_ok_and(|value| value == owner)
+                    && class.utf8_bytes(*name_index) == Some(name)
+                    && class.utf8_bytes(*descriptor_index) == Some(descriptor))
                 .then_some(index as u16)
             })
-            .expect("Object.<init>()V reference in original fixture")
+            .expect("required method reference in original fixture")
+    }
+
+    fn object_constructor_index(class: &ClassFile<'_>) -> u16 {
+        method_reference_index(class, b"java/lang/Object", b"<init>", b"()V")
     }
 
     fn replace_evaluate_code<'a>(
@@ -1705,11 +1954,21 @@ mod tests {
         max_stack: u16,
         max_locals: u16,
     ) {
+        replace_method_code(class, b"evaluate", bytes, max_stack, max_locals);
+    }
+
+    fn replace_method_code<'a>(
+        class: &mut ClassFile<'a>,
+        name: &[u8],
+        bytes: &'a [u8],
+        max_stack: u16,
+        max_locals: u16,
+    ) {
         let index = class
             .methods
             .iter()
-            .position(|method| class.utf8_bytes(method.name_index) == Some(b"evaluate".as_slice()))
-            .expect("evaluate method in original fixture");
+            .position(|method| class.utf8_bytes(method.name_index) == Some(name))
+            .expect("method in original fixture");
         let code = class.methods[index]
             .code
             .as_mut()
@@ -1722,7 +1981,7 @@ mod tests {
     #[test]
     fn object_constructor_runs_as_a_frame_and_promotes_the_same_aliases() {
         let class = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
-        let program = IntProgram::prepare_reference_identity(&class).unwrap();
+        let program = prepare_reference(&class).unwrap();
         let mut vm = IntMachine::new(program.clone());
 
         assert_eq!(vm.step(), Step::Advanced { next_pc: 3 }); // new Object
@@ -1749,7 +2008,7 @@ mod tests {
         assert_eq!(vm.step(), Step::Advanced { next_pc: 9 }); // aload_0
         assert_eq!(vm.step(), Step::Advanced { next_pc: 0 }); // invokestatic enters echo
         let echo = &program.methods[vm.frames[1].method];
-        assert_eq!(echo.owner, ClassId::Entry);
+        assert_eq!(echo.owner, ClassId::Guest);
         assert_eq!(echo.parameters, [ValueType::Reference(ClassId::Object)]);
         assert_eq!(echo.return_type, ReturnType::Reference(ClassId::Object));
         assert_eq!(vm.frames[1].locals[0], Some(Value::Object(id)));
@@ -1757,6 +2016,87 @@ mod tests {
         assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
         assert_eq!(vm.step(), Step::Advanced { next_pc: 12 }); // areturn to evaluate
         assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
+    }
+
+    #[test]
+    fn throwable_constructor_chain_separates_super_return_from_object_completion() {
+        let class = crate::classfile::parse_class(THROWABLE_IDENTITY).unwrap();
+        let program = prepare_reference(&class).unwrap();
+        let mut vm = IntMachine::new(program.clone());
+
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 0 }); // makeThrowable enters
+        let entry_method = vm.frames[0].method;
+        let helper_method = vm.frames[1].method;
+        assert_eq!(vm.frame_pc(0), Some(3)); // continuation after call
+        assert_eq!(vm.frames[1].call_site_pc, Some(0)); // original invokestatic PC
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 3 }); // new Throwable
+        let Value::UninitializedObject(id) = vm.operand_stack()[0] else {
+            panic!("Throwable new must create a VM-owned uninitialized instance")
+        };
+        assert_eq!(vm.objects[id.0 - 1].class, ClassId::Throwable);
+        assert!(!vm.objects[id.0 - 1].initialized);
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 4 }); // dup
+
+        let expected_trace = [
+            ThrowableTraceFrame {
+                method_id: entry_method,
+                pc: vm.frames[1].call_site_pc.unwrap(),
+            },
+            ThrowableTraceFrame {
+                method_id: helper_method,
+                pc: vm.pc(),
+            },
+        ];
+        assert_eq!(expected_trace[0].pc, 0);
+        assert_eq!(expected_trace[1].pc, 4);
+        assert_eq!(
+            vm.step(),
+            Step::Advanced { next_pc: 0 } // Throwable.<init> enters
+        );
+        assert_eq!(vm.frames.len(), 3);
+        let throwable_constructor = &program.methods[vm.frames[2].method];
+        assert_eq!(throwable_constructor.owner, ClassId::Throwable);
+        assert!(throwable_constructor.constructor);
+        assert_eq!(vm.frames[2].locals[0], Some(Value::UninitializedObject(id)));
+        assert_eq!(
+            vm.objects[id.0 - 1].throwable_trace.as_deref(),
+            Some(expected_trace.as_slice())
+        );
+        assert_eq!(vm.throwable_trace(id), None); // hidden until full construction
+
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 1 }); // Throwable aload_0
+        assert_eq!(
+            vm.frames[2].operand_stack(),
+            &[Value::UninitializedObject(id)]
+        );
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 0 }); // Object.<init> enters
+        assert_eq!(vm.frames.len(), 4);
+        let object_constructor = &program.methods[vm.frames[3].method];
+        assert_eq!(object_constructor.owner, ClassId::Object);
+        assert!(object_constructor.constructor);
+        assert_eq!(vm.frames[3].locals[0], Some(Value::UninitializedObject(id)));
+
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 4 }); // Object super returns
+        assert_eq!(vm.frames.len(), 3);
+        assert_eq!(vm.frames[2].locals[0], Some(Value::Object(id)));
+        assert_eq!(
+            vm.frames[1].operand_stack(),
+            &[Value::UninitializedObject(id)]
+        );
+        assert!(!vm.objects[id.0 - 1].initialized);
+
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 7 }); // Throwable ctor returns
+        assert_eq!(vm.frames.len(), 2);
+        assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
+        assert!(vm.objects[id.0 - 1].initialized);
+        let saved_trace = vm.throwable_trace(id).unwrap().to_vec();
+        assert_eq!(saved_trace, expected_trace);
+
+        assert_eq!(vm.step(), Step::Advanced { next_pc: 3 }); // helper areturn
+        assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
+        assert_eq!(vm.run(256), Some(0));
+        assert_eq!(vm.object_count(), 2);
+        assert_eq!(vm.throwable_trace(id), Some(saved_trace.as_slice()));
     }
 
     #[test]
@@ -1773,9 +2113,7 @@ mod tests {
             .unwrap()
             .instructions = &[0x1a, 0xac]; // iload_0; ireturn on a reference parameter
         assert_eq!(
-            IntProgram::prepare_reference_identity(&wrong_type)
-                .unwrap_err()
-                .kind,
+            prepare_reference(&wrong_type).unwrap_err().kind,
             PrepareErrorKind::TypeMismatch
         );
 
@@ -1796,7 +2134,7 @@ mod tests {
         ];
         replace_evaluate_code(&mut early_use, &bytes, 2, 1);
         assert_eq!(
-            IntProgram::prepare_reference_identity(&early_use).unwrap_err(),
+            prepare_reference(&early_use).unwrap_err(),
             error(4, PrepareErrorKind::TypeMismatch)
         );
 
@@ -1819,7 +2157,7 @@ mod tests {
         ];
         replace_evaluate_code(&mut double_init, &bytes, 2, 1);
         assert_eq!(
-            IntProgram::prepare_reference_identity(&double_init).unwrap_err(),
+            prepare_reference(&double_init).unwrap_err(),
             error(7, PrepareErrorKind::InvalidConstructor)
         );
     }
@@ -1833,19 +2171,97 @@ mod tests {
         let mut shadow = class.clone();
         shadow.this_class = object;
         assert_eq!(
-            IntProgram::prepare_reference_identity(&shadow)
-                .unwrap_err()
-                .kind,
+            prepare_reference(&shadow).unwrap_err().kind,
             PrepareErrorKind::InvalidClassReference
         );
 
         let mut wrong_superclass = class;
         wrong_superclass.super_class = entry;
         assert_eq!(
-            IntProgram::prepare_reference_identity(&wrong_superclass)
-                .unwrap_err()
-                .kind,
+            prepare_reference(&wrong_superclass).unwrap_err().kind,
             PrepareErrorKind::InvalidClassReference
+        );
+
+        let throwable_class = crate::classfile::parse_class(THROWABLE_IDENTITY).unwrap();
+        let throwable = class_index(&throwable_class, b"java/lang/Throwable");
+        let mut throwable_shadow = throwable_class.clone();
+        throwable_shadow.this_class = throwable;
+        assert_eq!(
+            prepare_reference(&throwable_shadow).unwrap_err().kind,
+            PrepareErrorKind::InvalidClassReference
+        );
+        let mut wrong_bootstrap_parent = throwable_class;
+        wrong_bootstrap_parent.super_class = throwable;
+        assert_eq!(
+            prepare_reference(&wrong_bootstrap_parent).unwrap_err().kind,
+            PrepareErrorKind::InvalidClassReference
+        );
+    }
+
+    #[test]
+    fn throwable_constructor_rejects_uninitialized_escape_and_wrong_owner() {
+        let class = crate::classfile::parse_class(THROWABLE_IDENTITY).unwrap();
+        assert!(matches!(
+            IntProgram::prepare_reference_program(
+                &class,
+                b"makeThrowable",
+                b"()Ljava/lang/Object;"
+            )
+            .unwrap_err()
+            .kind,
+            PrepareErrorKind::UnsupportedMethod(_)
+        ));
+        assert!(matches!(
+            IntProgram::prepare_reference_program(
+                &class,
+                b"echo",
+                b"(Ljava/lang/Object;)Ljava/lang/Object;"
+            )
+            .unwrap_err()
+            .kind,
+            PrepareErrorKind::UnsupportedMethod(_)
+        ));
+        let echo = method_reference_index(
+            &class,
+            b"ThrowableIdentity",
+            b"echo",
+            b"(Ljava/lang/Object;)Ljava/lang/Object;",
+        );
+        let mut escape = class.clone();
+        let make_throwable = escape
+            .methods
+            .iter()
+            .position(|method| {
+                escape.utf8_bytes(method.name_index) == Some(b"makeThrowable".as_slice())
+            })
+            .unwrap();
+        let mut escape_code = escape.methods[make_throwable]
+            .code
+            .as_ref()
+            .unwrap()
+            .instructions
+            .to_vec();
+        escape_code[4] = 0xb8; // invokestatic echo consumes an uninitialized receiver
+        escape_code[5..7].copy_from_slice(&echo.to_be_bytes());
+        replace_method_code(&mut escape, b"makeThrowable", &escape_code, 2, 0);
+        assert_eq!(
+            prepare_reference(&escape).unwrap_err(),
+            error(4, PrepareErrorKind::TypeMismatch)
+        );
+
+        let object_init = object_constructor_index(&class);
+        let mut wrong_owner = class.clone();
+        let mut wrong_owner_code = wrong_owner.methods[make_throwable]
+            .code
+            .as_ref()
+            .unwrap()
+            .instructions
+            .to_vec();
+        wrong_owner_code[5..7].copy_from_slice(&object_init.to_be_bytes());
+        replace_method_code(&mut wrong_owner, b"makeThrowable", &wrong_owner_code, 2, 0);
+        assert_eq!(
+            prepare_reference(&wrong_owner).unwrap_err(),
+            error(4, PrepareErrorKind::InvalidConstructor)
         );
     }
 
@@ -1882,7 +2298,7 @@ mod tests {
             0xac, // iconst_0; ireturn
         ]);
         replace_evaluate_code(&mut class, &bytes, 2, 2);
-        let program = IntProgram::prepare_reference_identity(&class).unwrap();
+        let program = prepare_reference(&class).unwrap();
         let mut vm = IntMachine::new(program);
 
         while vm.object_count() < MAX_OBJECTS || vm.pc() != loop_pc {

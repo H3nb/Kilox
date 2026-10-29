@@ -13,6 +13,7 @@ const LOOP: &[u8] = include_bytes!("fixtures/compiled/BranchLoop.class");
 const NESTED: &[u8] = include_bytes!("fixtures/compiled/NestedStaticCalls.class");
 const RECURSIVE: &[u8] = include_bytes!("fixtures/compiled/RecursiveStaticCalls.class");
 const REFERENCE_IDENTITY: &[u8] = include_bytes!("fixtures/compiled/ReferenceIdentity.class");
+const THROWABLE_IDENTITY: &[u8] = include_bytes!("fixtures/compiled/ThrowableIdentity.class");
 
 #[test]
 fn original_class_is_executed_only_after_subset_validation() {
@@ -308,10 +309,21 @@ fn original_nested_invocations_select_descriptors_and_preserve_callers() {
 #[test]
 fn original_reference_identity_preserves_aliases_and_null_through_a_call() {
     let class = parse_class(REFERENCE_IDENTITY).unwrap();
-    let program = IntProgram::prepare_reference_identity(&class).unwrap();
+    let program = IntProgram::prepare_reference_program(&class, b"evaluate", b"()I").unwrap();
     let mut vm = IntMachine::new(program);
     assert_eq!(vm.object_count(), 0);
     assert_eq!(vm.run(200), Some(0));
+    assert_eq!(vm.object_count(), 2);
+    assert_eq!(vm.result(), Some(0));
+}
+
+#[test]
+fn original_throwable_identity_preserves_aliases_and_null_through_helpers() {
+    let class = parse_class(THROWABLE_IDENTITY).unwrap();
+    let program = IntProgram::prepare_reference_program(&class, b"evaluate", b"()I").unwrap();
+    let mut vm = IntMachine::new(program);
+    assert_eq!(vm.object_count(), 0);
+    assert_eq!(vm.run(256), Some(0));
     assert_eq!(vm.object_count(), 2);
     assert_eq!(vm.result(), Some(0));
 }

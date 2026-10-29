@@ -89,8 +89,9 @@ N01 still requires original final JSR 139 editions and legally reviewed
 implementation terms before CLDC-admission assertions can be finalized.
 Full G2 additionally needs broader class/descriptor constraints,
 general type verification where applicable, class loading and symbolic
-resolution beyond W7's same-class proof, object identity and typed references,
-exception propagation, debugging stops and non-`int` state. W7 has already
+resolution beyond W7's same-class proof, general object identity and typed
+references beyond the narrow W10/W11 experiment, exception propagation,
+debugging stops and non-`int` state. W7 has already
 proven **bounded** nested calls and return frames; that is not equivalent to
 general invocation support. G3 separately requires a real **process A exits →
 process B restores** proof. This execution prototype does not justify
@@ -110,72 +111,119 @@ A prepared `IntProgram` owns each reachable validated method once, and `IntMachi
 
 This increment depends on original 48.0 W6 fixtures; tests and CI must establish its actual behavior. It does **not** establish CLDC verification, heap support, snapshot/restore or G2 completion. Normative base: JVMS Second Edition §§3.6, 4.3.3, 4.4.2, 4.7.3, 4.9, 5.4.3.3, 5.5 and chapter 6 `invokestatic`/`ireturn`, with JSR 139 N01 gaps still pending in Issue #12.
 
-## WP02-W10 bounded reference-identity experiment
+## WP02-W10 and WP02-W11 bounded reference-identity and Throwable experiments
 
-This bounded experiment extends the W7 frame engine for the original
-[`ReferenceIdentity`](../tests/fixtures/reference-exception-w9.md) fixture. It
-does not claim full G2, a CLDC runtime, MIDP compatibility or Java certification.
-The `ExceptionIdentity` candidate remains unsupported.
+These local experiments extend the W7 frame engine for the original
+[`ReferenceIdentity`](../tests/fixtures/reference-exception-w9.md) and
+`ThrowableIdentity` fixtures. They do not claim full G2, a CLDC runtime, MIDP
+compatibility or Java certification. `ExceptionIdentity` remains unsupported:
+there is no guest `athrow`, exception propagation, or handler execution.
 
-`IntProgram::prepare_reference_identity` admits only class-file version 48.0,
-class name `ReferenceIdentity`, direct superclass `java/lang/Object`, no
-fields/interfaces/`<clinit>`, and the selected static methods `evaluate()I`
-and `echo(Ljava/lang/Object;)Ljava/lang/Object;`. This exact class name cannot
-shadow the bootstrap Object type. Only those methods and the VM-authored
-bootstrap `Object.<init>()V` body are verified; the generated entry `<init>` is
-not executable through this entry. In the selected `evaluate` body, calls and
-allocations resolve only `new Object`, `Object.<init>()V`, and same-class
-`echo`. Calls, allocations, and constructor invocations inside `echo` are
-rejected; nested or recursive reference calls are not supported. Other classes,
-method references, handlers, nested Code attributes and opcodes are rejected
-before a machine is created.
+### Closed entry and reachable-method subset
 
-The reused interpreter has typed frame values for int, null, allocated Object
-IDs and uninitialized Object IDs. The allowed reference instructions are
-`new`, `dup`, `aconst_null`, `aload`/`astore`, `if_acmpeq`/`if_acmpne`,
-`ifnull`/`ifnonnull`, `invokestatic`, `invokespecial`, `areturn` and `return`.
-The existing `IntMachine` entry and final `int` result remain in place; stack
-and local inspection now exposes typed `Value`s.
+`IntProgram::prepare_reference_program(class, entry_name, entry_descriptor)`
+admits one version 48.0 class with an exact, non-normalized class name distinct
+from `java/lang/Object` and `java/lang/Throwable`, direct superclass
+`java/lang/Object`, no fields, interfaces, or `<clinit>`. The selected entry
+must be an ordinary static concrete unsynchronized `()I` method. This is the
+only root shape supported by the existing `IntMachine::new` host API; helper
+methods may use the narrower descriptors below, but reference-returning or
+parameterized helpers cannot be selected as machine entries. A generated
+guest `<init>` is not entered by this API.
 
-Each `IntMachine` owns at most 64 Object records. IDs are machine-local,
-monotonic and never reused; no host pointers are guest values. There is no GC,
-field storage, arrays or cross-machine reference transfer. A record starts
-uninitialized at `new`. The matching `invokespecial` enters an ordinary
-constructor frame, and a separate `return` instruction marks the record
-initialized and promotes only aliases of that same runtime ID. The verifier
-tracks a separate uninitialized value keyed by bytecode allocation site and
-class; it rejects reference use before initialization and double-init. Both
-constructor and static helper call/return transitions are stepped through
-frames, not shortcuts. The fixture regression returns 0 and the step tests
-inspect the Object constructor and `echo` frames.
+Preparation decodes and resolves the entry's static same-class helper closure,
+bounded to 64 guest methods including the entry; unused method bodies are not
+treated as loaded or executable. A reachable method must be static, concrete,
+unsynchronized, and have at most one parameter and one result. Supported
+parameter and result types are `int`, `java/lang/Object`, and
+`java/lang/Throwable`; a helper may also return `void`. Arrays, other classes,
+fields, interfaces, class initialization, cross-class calls, handlers, nested
+`Code` attributes, and unsupported constant-pool references or opcodes are
+rejected before execution. Reachable methods may allocate only bootstrap
+Object or Throwable and may invoke only their matching `()V` bootstrap
+constructor or another admitted same-class static helper. Calls and allocations
+inside helpers are included in that closure; this remains a closed subset, not
+a general class loader or symbolic linker. The shared integer arithmetic,
+local, branch and return instructions remain available alongside `new`,
+`dup`, `aconst_null`, `aload`/`astore`, `if_acmp*`, `ifnull`/`ifnonnull`,
+`invokestatic`, `invokespecial`, `areturn`, and `return`.
 
-The 65th allocation attempt fails with terminal host-policy
-`ObjectLimitExceeded`, not a guest `OutOfMemoryError`; its PC, stack, locals and
-heap count stay unchanged. The cap counts unreachable objects because there is
-no collector. The closed experiment assumes its bootstrap Object type and
-admitted entry class are already initialized; the exact entry fixture has no
-`<clinit>`. It neither stores general class-initialization state nor proves
-Java initialization semantics. `new` class-resolution failure, other Object
-APIs, class-loader behavior and Java exceptions/handlers are outside this
-experiment.
+### VM-owned identity and constructor state
 
-The internal root Object constructor is a VM-authored one-instruction method
-representation whose `return` is actually stepped in a frame. JVMS Second
-Edition §4's opening paragraph permits valid class representations without
-external class-file bytes; §3.7 leaves object layout to the implementation, so
-no literal `Object.class` is required. §4.8.2 exempts the root Object
-constructor from calling a superclass initializer. §4.9.4 separately defines
-uninitialized allocation-site verifier values and alias promotion; §§3.4,
-3.6, 3.9 and chapter 6 define reference values, frames, initialization
-methods and the supported instructions. The official [CLDC 1.1 Object API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html)
-declares Object the hierarchy root and `Object()` public. These references do
-not close the open CLDC verifier or implementation-terms questions.
+The existing interpreter represents values as typed integers, null, or
+machine-local Object IDs. Each `IntMachine` owns at most 64 object records;
+IDs are monotonic and never reused, and host pointers are never guest values.
+There is no collector, fields, arrays, or cross-machine reference transfer.
+The verifier's uninitialized allocation fact is keyed by class and bytecode
+allocation site; constructor `this` state is tracked separately in its frame.
+Neither fact is the runtime Object ID. An allocated record also tracks its
+exact bootstrap class and whole-construction completion.
 
-The original 323-byte compiler output, source, compiler identity, command and
-SHA-256 are recorded in [`manifest.json`](../tests/fixtures/manifest.json).
-It is version 48.0 and not CLDC-preverified. JVMS Second Edition's published
-[implementation terms](https://docs.oracle.com/javase/specs/jvms/se6/html/Copyright.doc.html)
-condition its limited grant on a complete, non-subsetted implementation and
-other stated requirements. This subset does not establish those conditions;
-CLDC/JSR terms and implementation clearance remain unresolved. No rights,
-distribution or public-runtime acceptance conclusion is made here.
+`new Throwable` creates one uninitialized Throwable identity. Its guest
+`invokespecial Throwable.<init>()V` enters a VM-authored ordinary constructor
+frame, which loads `this`, invokes the VM-authored `Object.<init>()V` frame,
+then returns. The root Object constructor's one-instruction body is a stepped
+`return`; the Throwable constructor's super call is also a stepped call. When
+Object's constructor returns into Throwable's constructor, only the latter
+frame's `this` becomes usable. The outer allocation-site aliases and object
+record remain uninitialized. Only after the Throwable constructor itself
+returns does the record become fully initialized and matching aliases in
+remaining frames become usable. This distinction prevents a superclass
+constructor return from completing a derived allocation. Early use, alias
+escape, double initialization, and a wrong constructor owner are rejected by
+the subset verifier.
+
+The root Object constructor is represented internally; no literal
+`Object.class` bytes are required by this experiment. JVMS Second Edition
+ClassFile §4 allows class representations without external class-file bytes,
+§3.7 leaves object representation open, and §4.8.2 exempts the root Object
+constructor from the superclass-initialization requirement. A derived
+Throwable constructor still follows the ordinary superclass call path. The
+official [CLDC 1.1 Object API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html)
+declares Object as the hierarchy root and its no-argument constructor public.
+
+### Throwable creation trace and limits
+
+The official [CLDC 1.1 Throwable API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html)
+specifies a stack snapshot at Throwable creation and a null message for its
+zero-argument constructor. As a project experiment policy, immediately before
+the successful Throwable-constructor frame is pushed, the VM records an
+immutable root-to-current logical guest trace on that object. A suspended
+caller contributes its invocation bytecode PC; the current guest method
+contributes the `invokespecial` PC. Entries are program-local method-table IDs
+and guest PCs, not Rust/native/OS frames or pointers. This capture phase and
+representation are project choices; the API does not prescribe this format or
+instruction phase. The view is available only after complete construction and
+remains unchanged as execution advances. No message storage/access, trace API
+formatting, `printStackTrace`, `athrow`, or handler behavior is implemented.
+
+The experiment assumes the guest class and bootstrap classes are already
+initialized; it excludes `<clinit>` and does not establish class-initialization
+semantics. At most 64 active frames, including the entry, are admitted. The
+65th object allocation fails with terminal host-policy `ObjectLimitExceeded`,
+not a guest `OutOfMemoryError`; the failing PC, stack, locals, and object count
+remain unchanged. The cap includes unreachable records because there is no
+collector. Call-depth failure is likewise a terminal host-policy error. A
+normal `run(budget)` executes at most 65,536 guest instructions per call and
+leaves frames resumable on budget exhaustion. Unsupported bytecode and
+malformed reachable references fail preparation; these are subset diagnostics,
+not claims about CLDC guest error types or failure timing.
+
+### Evidence and remaining gates
+
+Original 48.0 class files and provenance are recorded in the
+[fixture manifest](../tests/fixtures/manifest.json). The W10 and W11 fixture
+programs return `0` in the Rust experiment; focused step tests observe Object
+construction, Throwable-to-Object-to-Throwable constructor returns, helper
+identity transport, and trace persistence. These fixtures lack CLDC legacy
+`StackMap` attributes and are **not CLDC-preverified**; they do not establish
+CLDC verification, complete API behavior, general heap/exception semantics,
+snapshot/restore, or runtime acceptance.
+
+Normative references are JVMS Second Edition §§3.4, 3.6, 3.9, 4.3.3, 4.4.2,
+4.7.3, 4.8.2, 4.9.4 and the chapter 6 definitions for the supported
+instructions, plus the official CLDC 1.1 Object and Throwable API contracts.
+They do not close the open CLDC verification or implementation-terms questions.
+Rights and implementation clearance remain a separate unresolved gate under
+[licensing and provenance](licensing-and-provenance.md); this local experiment
+makes no permission, distribution, or public-runtime acceptance conclusion.

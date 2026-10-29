@@ -2,7 +2,7 @@
 
 **Experimental, independent Java ME VM research in Rust** — investigating whether a VM that owns its execution state can support reliable checkpoint/restore and eventually rewind. Intended as a possible *optional* engine for JL-Mod Plus, **not** a replacement for its existing Android runtime.
 
-> **Current status — G1 and bounded WP02 static invocation proof integrated (partial G2).** G1 reads bounded CLDC-era class structures. WP02 validates and steps a restricted integer `()I` / `(I)I` subset with locals, branching, nested/recursive same-class `invokestatic`, and explicit VM-owned call frames. It is **not** full class-file/CLDC verification. There is **no general bytecode interpreter, object heap, exception propagation, MIDlet runtime, functioning snapshot, or rewind**. No Java ME compatibility or TCK certification is claimed.
+> **Current status — G1 and bounded WP02 execution experiments (partial G2).** G1 reads bounded CLDC-era class structures. WP02 validates and steps a restricted integer `()I` / `(I)I` subset, plus a local-only Object/Throwable reference-identity experiment with explicit VM-owned frames and object identities. These are **not** full class-file/CLDC verification, a general bytecode interpreter, a general-purpose object heap, guest exception propagation, a MIDlet runtime, functioning snapshot, or rewind. No Java ME compatibility or TCK certification is claimed.
 
 ## Research goals and gates
 

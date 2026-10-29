@@ -146,3 +146,21 @@ identity and the Object constructor path. It is **not CLDC-preverified** and
 does not validate the legacy `StackMap` gate, full loading/linking/class
 initialization, or public runtime acceptance. `ExceptionIdentity.java` remains
 source-only; guest exceptions and handlers are not implemented by this slice.
+
+### WP02-W11 `ThrowableIdentity.class` (local execution experiment)
+
+The local Throwable experiment executes the original `ThrowableIdentity.java`
+fixture as a version 48.0 class file. ECJ 3.26.0 (`v20210609-0549`, compiler
+SHA-256 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+built it with `-source 1.4 -target 1.4 -g:none`. The compiler binary is not
+redistributed. The output is 428 bytes, has SHA-256
+`158ECC4C42B752BBB91BE95A5803A1EF729196866E3A75AC340F8843D0DA622A`, and
+contains no fields, interfaces, class attributes, `<clinit>`, `StackMap` or
+`StackMapTable`. It tests identity across separate Throwable allocations,
+aliases, null, and same-class helper calls. The exact command and expected
+result are in [`manifest.json`](manifest.json).
+
+This fixture is **not CLDC-preverified**. It does not exercise `athrow`, guest
+exception propagation, handlers, message access, or stack-trace formatting.
+The experiment's internal logical trace is inspected by Rust tests; that does
+not establish a public Throwable API implementation or CLDC runtime acceptance.

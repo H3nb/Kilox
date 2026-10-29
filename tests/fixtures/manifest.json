@@ -78,6 +78,19 @@
       "sha256": "457827a5674af9fcc245baa61a13ba6c8b34198db3145e9930aaa2ec086fedce",
       "expected": "ReferenceIdentity.evaluate()I returns 0; alias and null survive echo(Object)Object, distinct new Object allocations compare unequal, and null compares only equal to null",
       "specification": "JVMS Second Edition §§3.4,3.6,3.7,3.9,4.3.3,4.8.2,4.9.4 and ch. 6 aconst_null, aload, astore, areturn, dup, if_acmp*, ifnull, invokespecial, invokestatic, new; no CLDC StackMap claim"
+    },
+    {
+      "path": "compiled/ThrowableIdentity.class",
+      "source": "java/ThrowableIdentity.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original WP02-W9 source fixture; compiled for the WP02-W11 local Throwable experiment",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/ThrowableIdentity.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "sha256": "158ECC4C42B752BBB91BE95A5803A1EF729196866E3A75AC340F8843D0DA622A",
+      "expected": "ThrowableIdentity.evaluate()I returns 0; distinct Throwable allocations, aliases and null survive same-class helper calls",
+      "specification": "JVMS Second Edition §§3.4,3.6,3.9,4.3.3,4.4.2,4.7.3,4.8.2,4.9.4 and ch. 6 aconst_null, aload, astore, areturn, dup, if_acmp*, ifnull, invokespecial, invokestatic, new; official CLDC 1.1 Throwable API; no CLDC StackMap claim"
     }
   ]
 }

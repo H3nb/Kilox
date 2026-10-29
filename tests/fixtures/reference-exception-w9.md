@@ -5,7 +5,8 @@
 only the original Java sources were admitted, both diagnostic binaries remained
 outside the repository, and neither candidate was run on the Rust VM. WP02-W10
 later added a bounded local execution experiment for `ReferenceIdentity` only;
-see the [W10 execution contract](../../docs/wp02-execution-contract.md#wp02-w10-bounded-reference-identity-experiment).
+WP02-W11 later added a separate bounded local `ThrowableIdentity` experiment.
+See the [W10/W11 execution contract](../../docs/wp02-execution-contract.md#wp02-w10-and-wp02-w11-bounded-reference-identity-and-throwable-experiments).
 The [W8 research](../../docs/wp02-reference-exception-research.md) owns the
 runtime prerequisites, not this fixture note.
 
