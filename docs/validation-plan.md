@@ -84,13 +84,25 @@ A separate `feature/g1-classfile-parser` branch adds an original compiler-produc
 
 ## WP02 proof boundary (partial G2, not a passed gate)
 
-The accepted bounded proof now steps original Java 1.4 static `()I` and
-`(I)I` methods with integer locals, signed branching and backward loops under
-[the WP02 contract](wp02-execution-contract.md). The method is decoded and
-subset-validated before creating a machine. [W4 head CI](https://github.com/H3nb/J2ME-VM/actions/runs/40816652770),
+Public main steps original Java 1.4 static `()I` and `(I)I` fixtures with
+integer locals, signed branches, loops and bounded same-class nested calls
+under [the WP02 contract](wp02-execution-contract.md). W7 established owned
+call/return frames; those are no longer an entirely missing capability.
+Instructions are decoded and subset-validated before machine creation; this
+is not general class-file or CLDC verification.
+
+The historical W4 [head CI](https://github.com/H3nb/J2ME-VM/actions/runs/40816652770),
 [combined-tree CI](https://github.com/H3nb/J2ME-VM/actions/runs/40817525937) and
-[main CI](https://github.com/H3nb/J2ME-VM/actions/runs/40817648432) passed
-with 22 Rust tests; **G2 is not passed**. Before G2 acceptance, provide
-remaining general type/CLDC verifier contracts, loading/linking, calls and
-return frames, exception paths, debugger stops and specification-correct
-error timing with independently derived test evidence. No snapshot exists.
+[post-merge CI](https://github.com/H3nb/J2ME-VM/actions/runs/40817648432) passed
+22 tests on their recorded trees. Later integrated and local experimental
+results belong in [project status](project-status.md), with their exact heads,
+checks and publication limits. A local experiment does not become a public
+runtime or a passed gate through a documentation update.
+
+**G2 is not passed.** Its remaining evidence includes the applicable
+version-specific verification/admission contract, declared loading/linking
+and error timing, object/exception behavior beyond each closed experiment,
+and explicit debugger/exception-stop behavior. Resolve affected N01 questions
+and review the combined declared subset before acceptance. G3 separately
+requires static/reference-graph state, an explicit checkpoint format and the
+two-process/failure-atomicity evidence above. No snapshot exists.

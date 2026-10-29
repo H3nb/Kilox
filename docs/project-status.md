@@ -43,6 +43,7 @@ fallback when a new public assignment cannot be created.
 | --- | --- |
 | W10 Object/reference identity | `codex/wp02-reference-experiment`, `c4491ae0fa18c466eaa08ce2702fade5245ee51e`; typed frames, bounded Object identities, stepped root constructor and atomic host limits. Independent review and local fmt/Clippy/35 tests passed. |
 | W11 Throwable identity and helper calls | `codex/wp02-throwable-experiment`, source head `0fc2d4e3c37e557ed74e7bc8861f9714f8a97222`; stepped constructor chain, fixed-null message inspection and logical creation trace. Independent review found and verified the correction of malformed reached method names. Author, coordinator and separate reviewer fmt/Clippy/40-test checks passed on this source head (Windows MSVC, Rust/Cargo 1.99.1). Latest public documentation is included. |
+| W12 guest exception propagation | `codex/wp02-exception-experiment`, final source head `e6542cd6aaf03194615daa6563aee85b38316beb`; initial implementation `ef5b5b7`. Original local/caller catches preserve the same Throwable identity and creation trace; ordered/range-correct handlers, stack clearing, uncaught identity and atomic unsupported null-throw failure are exercised. Author, coordinator and independent reviewer fmt/Clippy/49-test checks passed on the final source head. Fixture reviewer verified the original source/class hashes and separate mutation oracles. No CI or runtime/publication acceptance is inferred. |
 
 The [execution contract](wp02-execution-contract.md) owns the exact subset.
 W11 uses real stepped Throwable-to-Object constructor frames and distinguishes
@@ -54,8 +55,11 @@ implementations. Original compiled fixture hashes/recipes are in the
 
 The malformed-name fix checks selected/reachable declarations and references at
 execution admission using the historical ASCII identifier subset. Non-ASCII
-names are explicitly unsupported; the structural parser retains exact validated
-MUTF-8 bytes. This is not complete class-file or CLDC verification.
+names and historical identifier-ignorable control forms are explicitly
+unsupported; keyword checks preserve exact spelling. W12's final follow-up
+corrects an inherited false-invalid diagnostic for these control forms. The
+structural parser retains exact validated MUTF-8 bytes. This is not complete
+class-file or CLDC verification.
 
 ## Unresolved evidence and next action
 
@@ -69,23 +73,23 @@ MUTF-8 bytes. This is not complete class-file or CLDC verification.
   nonlegal search excerpts were excluded; no implementation was adopted.
   Affected future design must be independently derived from allowed contracts
   by a contributor who does not rely on those excerpts.
-- **Active local assignment: W12 guest exception experiment.** Starting source
-  `0fc2d4e3c37e557ed74e7bc8861f9714f8a97222`; separate branch
-  `codex/wp02-exception-experiment`. The exception contributor is the sole
-  source/test/fixture and execution-contract writer; the coordinator owns
-  integration and this status file; the independent auditor reviews source
-  and the fixture reviewer checks the original evidence. No publication or
-  merge is assigned. Prerequisite W11 review/checks passed.
-- W12 implements the [bounded exception contract](wp02-execution-contract.md#wp02-w12-bounded-guest-exception-experiment)
-  using original `ExceptionIdentity`: same thrown identity, caller invocation
-  PC, cleared handler stack, ordered/range-correct handlers and unchanged
-  creation trace. Uncaught inspection and explicit unsupported null-throw are
-  distinct outcomes. Acceptance requires meaningful positive/rejection cases,
-  local fmt/Clippy/tests and independent review; a failed experiment is valid
-  evidence. At this assignment commit, W12 implementation is not yet present.
+- **W12 local review complete; source writes frozen.** The coordinator owns
+  status/integration. The [exception contract](wp02-execution-contract.md#wp02-w12-bounded-guest-exception-experiment)
+  distinguishes instruction-end verifier locals from runtime catch state.
+  Independent source/fixture review is complete. Performance at every maximum
+  policy limit was not stress-measured; no speed claim is made.
+- **Next bounded dependency:** define and review a snapshot-free guest-state
+  experiment before implementation. It should exercise a real guest
+  constructor, default int/reference fields, a per-machine static root/counter,
+  two linked objects and aliases across nested helpers, plus a precise inspect
+  stop. An original `GuestStateGraph` source/compiler proposal exists outside
+  the repository but is not yet admitted. Record the new branch, sole writer,
+  supported field/descriptor/constructor rules, rejection cases and primary
+  clauses before expanding the engine. Do not begin a snapshot codec or skip
+  the remaining WP02/G2 evidence from the exception result.
 
 G2 remains partial. No general loader, class initialization, fields/statics,
-arrays, GC, guest exception handling, concurrency, JAR/MIDlet runtime,
+arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
 checkpoint/restore, rewind, Android/JL-Mod Plus integration or certification is
 established. G3 still requires the old process to exit before a distinct process
 restores; local cloning cannot satisfy that gate.
