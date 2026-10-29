@@ -78,13 +78,16 @@ class-file or CLDC verification.
   distinguishes instruction-end verifier locals from runtime catch state.
   Independent source/fixture review is complete. Performance at every maximum
   policy limit was not stress-measured; no speed claim is made.
-- **W13 assignment: contract drafting, implementation not started.** Baseline
+- **W13 assignment: implementation ready.** Baseline
   `b2165e18fa4678b8a3a581517e21c0d7915ee15b`; separate local branch
   `codex/wp02-guest-state-experiment`. The guest-state contributor is the sole
   execution-contract and later source/test/fixture writer; the coordinator
   owns status/integration, and separate source and fixture reviewers retain
   their roles. Publication/PR/merge is excluded; the existing local handoff
-  fallback applies. Review the contract before dependent code changes.
+  fallback applies. The contract at
+  `3830e6acd5471f2b316656ddb20e57caf468b800` passed independent source-clause
+  and fixture review; no production code or W13 execution evidence exists yet.
+  The same contributor may now implement that bounded contract.
 - W13 serves R02/R08 and the state prerequisite for R03: a real guest
   constructor, default int/reference fields, per-machine static root/counter,
   two linked objects and aliases across nested helpers, plus a precise inspect
