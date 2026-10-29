@@ -252,3 +252,68 @@ They do not close the open CLDC verification or implementation-terms questions.
 Rights and implementation clearance remain a separate unresolved gate under
 [licensing and provenance](licensing-and-provenance.md); this local experiment
 makes no permission, distribution, or public-runtime acceptance conclusion.
+
+## WP02-W12 bounded guest exception experiment
+
+**Planned local contract; not implemented at this contract commit.** This
+increment extends `prepare_reference_program` and the existing frame engine
+for the original `ExceptionIdentity` program. The integer-only preparation
+paths retain their handler/opcode exclusions. W10/W11 class, descriptor,
+constructor, method/frame/object and instruction-budget boundaries remain.
+No new dependency, external runtime class or host thread is needed.
+
+The admitted extension is `athrow` of a fully constructed bootstrap Throwable
+and ordered exception tables whose `catch_type` is zero or exactly
+`java/lang/Throwable`. Other catch classes are outside this closed class
+environment; `Object` is not a legal catch class. Preparation must validate
+every admitted handler's constant-pool kind, instruction boundaries,
+`start_pc < end_pc`, inclusive start/exclusive end and in-range handler target.
+An end equal to code length is permitted. At most 32 handlers per method are
+admitted as a project resource policy, checked before handler CFG expansion.
+
+The subset verifier includes a handler successor from every covered reachable
+instruction, with pre-instruction local facts and exactly one Throwable on
+its operand stack. It checks handler stack capacity, local merges and all
+normal control-flow/type invariants. `athrow` has no normal successor; a
+reachable abrupt exit satisfies termination without an invented normal return.
+An integer, Object-typed or uninitialized operand cannot be thrown. As explicit
+experimental restrictions, protected constructor invocations and uninitialized
+local facts in protected code are excluded; this increment does not solve
+general constructor-exception verification or legacy CLDC StackMap checking.
+
+One successful non-null `athrow` is one guest instruction step, including its
+bounded handler search and frame unwinding. Search preserves table order and
+uses the throwing opcode's PC in its frame. In each caller it uses the stored
+invocation PC, not the normal continuation PC. Unmatched frames are removed;
+the first matching frame keeps its locals, clears its complete operand stack,
+pushes the same thrown Object ID and resumes at the handler. Throwing and
+catching do not change the object's creation trace or message state.
+
+If no frame handles the object, all frames leave the active stack and a
+terminal uncaught-object outcome retains its ID for inspection. This host API
+outcome is distinct from normal return, budget exhaustion and terminal
+resource-policy failure; it does not establish Java thread lifecycle or
+uncaught-exception printing. The interpreter must have one authoritative
+execution outcome rather than independent potentially conflicting result,
+failure and uncaught flags.
+
+The normative behavior of `athrow null` is a new NullPointerException. This
+experiment does not yet implement that class/hierarchy: a null operand yields
+an explicit terminal unsupported-operation host failure, preserving the
+failing PC, frames, heap and operand stack. It is neither malformed bytecode,
+a caught Java exception nor an uncaught null object. Implicit guest exceptions,
+other Throwable classes, synchronization and general linking remain excluded.
+
+Acceptance evidence is the independently authored 48.0 `ExceptionIdentity`
+fixture (expected result zero), local/caller caught identity, unchanged creation
+trace, caller call-site range selection, handler ordering/range boundaries,
+handler stack clearing, uncaught identity, unsupported null-throw atomicity,
+and meaningful malformed/type/handler-limit rejection. Record the fixture
+compiler, source, SHA-256 and lack of CLDC preverification in the manifest.
+Run relevant local fmt/Clippy/tests and independently review the effective diff.
+
+Normative base: JVMS Second Edition §§3.6.5, 3.10, 4.7.3, 4.7.4, 4.8.2,
+4.9.2 and 4.9.4, and chapter 6 `athrow`. The official CLDC 1.1 Throwable
+API supplies its class/interface contract, not final verifier clauses or
+implementation-use clearance. This remains a local feasibility experiment;
+no full G2, CLDC/MIDP runtime, distribution, or rights claim follows.

@@ -42,7 +42,7 @@ fallback when a new public assignment cannot be created.
 | Local increment | Head / evidence / remaining boundary |
 | --- | --- |
 | W10 Object/reference identity | `codex/wp02-reference-experiment`, `c4491ae0fa18c466eaa08ce2702fade5245ee51e`; typed frames, bounded Object identities, stepped root constructor and atomic host limits. Independent review and local fmt/Clippy/35 tests passed. |
-| W11 Throwable identity and helper calls | `codex/wp02-throwable-experiment`; source head `755df3f3e5ae87360ce7fe914c389906046c10bb`, including `b082e1e` constructor/trace work and `60b42c8` fixed-null message inspection. Independent review of `60b42c8` passed 38 tests, with a confirmed shared malformed-method-name admission finding. The corrective `755df3f` passes author fmt/Clippy/39 tests; its independent incremental review is pending. Latest public documentation is merged into this local branch. |
+| W11 Throwable identity and helper calls | `codex/wp02-throwable-experiment`, source head `0fc2d4e3c37e557ed74e7bc8861f9714f8a97222`; stepped constructor chain, fixed-null message inspection and logical creation trace. Independent review found and verified the correction of malformed reached method names. Author, coordinator and separate reviewer fmt/Clippy/40-test checks passed on this source head (Windows MSVC, Rust/Cargo 1.99.1). Latest public documentation is included. |
 
 The [execution contract](wp02-execution-contract.md) owns the exact subset.
 W11 uses real stepped Throwable-to-Object constructor frames and distinguishes
@@ -69,15 +69,20 @@ MUTF-8 bytes. This is not complete class-file or CLDC verification.
   nonlegal search excerpts were excluded; no implementation was adopted.
   Affected future design must be independently derived from allowed contracts
   by a contributor who does not rely on those excerpts.
-- The coordinator currently owns integration/status; the W11 writer has frozen
-  writes after `755df3f`. Finish the independent name-fix review and combined
-  local checks before starting another dependent implementation.
-- **Next bounded local dependency:** W12, guest `athrow` and ordered handler
-  propagation using the original `ExceptionIdentity` source. Preserve the same
-  thrown identity, caller invocation PC, cleared handler stack and immutable
-  creation trace. Define uncaught inspection and explicit unsupported null-throw
-  behavior; do not fake a guest NullPointerException. Record a separate writer,
-  branch and acceptance scope before implementation.
+- **Active local assignment: W12 guest exception experiment.** Starting source
+  `0fc2d4e3c37e557ed74e7bc8861f9714f8a97222`; separate branch
+  `codex/wp02-exception-experiment`. The exception contributor is the sole
+  source/test/fixture and execution-contract writer; the coordinator owns
+  integration and this status file; the independent auditor reviews source
+  and the fixture reviewer checks the original evidence. No publication or
+  merge is assigned. Prerequisite W11 review/checks passed.
+- W12 implements the [bounded exception contract](wp02-execution-contract.md#wp02-w12-bounded-guest-exception-experiment)
+  using original `ExceptionIdentity`: same thrown identity, caller invocation
+  PC, cleared handler stack, ordered/range-correct handlers and unchanged
+  creation trace. Uncaught inspection and explicit unsupported null-throw are
+  distinct outcomes. Acceptance requires meaningful positive/rejection cases,
+  local fmt/Clippy/tests and independent review; a failed experiment is valid
+  evidence. At this assignment commit, W12 implementation is not yet present.
 
 G2 remains partial. No general loader, class initialization, fields/statics,
 arrays, GC, guest exception handling, concurrency, JAR/MIDlet runtime,
