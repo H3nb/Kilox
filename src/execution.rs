@@ -1252,7 +1252,7 @@ impl IntProgram {
         const VOID_DESCRIPTOR: &[u8] = b"()V";
         const OBJECT_CONSTRUCTOR_ID: usize = 1;
         const THROWABLE_CONSTRUCTOR_ID: usize = 2;
-        const GUEST_CLASS_FLAGS: u16 = 0x0001 | 0x0010 | 0x0020;
+        const ACC_ABSTRACT: u16 = 0x0400;
 
         check_class_admission(class)?;
         let guest_name = class
@@ -1262,9 +1262,7 @@ impl IntProgram {
             || class.minor_version != 0
             || guest_name == OBJECT_NAME
             || guest_name == THROWABLE_NAME
-            || class.access_flags != GUEST_CLASS_FLAGS
             || !class.interfaces.is_empty()
-            || !class.attributes.is_empty()
             || referenced_class_name(class, class.super_class, 0)? != OBJECT_NAME
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
@@ -1477,7 +1475,17 @@ impl IntProgram {
                             match referenced_class_name(class, cp_index, instruction.pc)? {
                                 OBJECT_NAME => Op::AllocateObject(ClassId::Object),
                                 THROWABLE_NAME => Op::AllocateObject(ClassId::Throwable),
-                                name if name == guest_name => Op::AllocateObject(ClassId::Guest),
+                                name if name == guest_name => {
+                                    if class.access_flags & ACC_ABSTRACT != 0 {
+                                        return Err(error(
+                                            instruction.pc,
+                                            PrepareErrorKind::UnsupportedMethod(
+                                                "abstract guest allocation unsupported",
+                                            ),
+                                        ));
+                                    }
+                                    Op::AllocateObject(ClassId::Guest)
+                                }
                                 _ => {
                                     return Err(error(
                                         instruction.pc,
@@ -4012,6 +4020,16 @@ mod tests {
                 PrepareErrorKind::UnsupportedMethod(
                     "direct athrow in guest constructor unsupported"
                 )
+            )
+        );
+
+        let mut abstract_guest = crate::classfile::parse_class(GUEST_STATE_GRAPH).unwrap();
+        abstract_guest.access_flags = (abstract_guest.access_flags & !0x0010) | 0x0400;
+        assert_eq!(
+            prepare_reference(&abstract_guest).unwrap_err(),
+            error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("abstract guest allocation unsupported")
             )
         );
 

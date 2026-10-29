@@ -2,7 +2,7 @@
 //! WP02: original Java 1.4 class -> checked integer subset -> VM-owned frame.
 //! Not CLDC verification: fixtures have no legacy StackMap preverification.
 
-use j2me_vm::classfile::{parse_class, Constant, ParseErrorKind};
+use j2me_vm::classfile::{parse_class, Attribute, Constant, ParseErrorKind};
 use j2me_vm::execution::{
     ExecutionError, IntMachine, IntProgram, PrepareError, PrepareErrorKind, Step, Value,
 };
@@ -730,6 +730,33 @@ fn guest_static_fields_are_owned_by_each_machine() {
         Some(Value::Int(0))
     );
     assert_eq!(second.run(500), Some(0));
+}
+
+#[test]
+fn reference_admission_preserves_w12_class_flags_and_ignores_unknown_attributes() {
+    let mut non_final = parse_class(REFERENCE_IDENTITY).unwrap();
+    non_final.access_flags &= !0x0010; // ACC_FINAL is not needed by the W12 slice.
+    let program = IntProgram::prepare_reference_program(&non_final, b"evaluate", b"()I").unwrap();
+    assert_eq!(IntMachine::new(program).run(256), Some(0));
+
+    let mut unknown_attribute = parse_class(REFERENCE_IDENTITY).unwrap();
+    assert!(unknown_attribute.attributes.is_empty());
+    let name_index = unknown_attribute
+        .constant_pool
+        .iter()
+        .position(|constant| matches!(constant, Constant::Utf8(name) if *name == b"echo"))
+        .expect("existing UTF-8 constant can name an unknown attribute")
+        as u16;
+    unknown_attribute.attributes.push(Attribute {
+        name_index,
+        // The input ends with its 2-byte class-attribute count; this empty
+        // attribute's info would start after its 6-byte header.
+        info_offset: REFERENCE_IDENTITY.len() + 6,
+        info: &[],
+    });
+    let program =
+        IntProgram::prepare_reference_program(&unknown_attribute, b"evaluate", b"()I").unwrap();
+    assert_eq!(IntMachine::new(program).run(256), Some(0));
 }
 
 #[test]

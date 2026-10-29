@@ -348,9 +348,15 @@ behavior and the integer-only preparation APIs remain. This is a bounded local
 experiment, not general class loading, CLDC verification, or a completion of
 G2.
 
-Admission remains one version 48.0 concrete guest class, distinct from
-`java/lang/Object` and `java/lang/Throwable`, with direct superclass Object,
-no interfaces, flags `ACC_PUBLIC | ACC_FINAL | ACC_SUPER`, and no `<clinit>`.
+Admission remains one version 48.0 guest class, distinct from
+`java/lang/Object` and `java/lang/Throwable`, with direct superclass Object
+and no interfaces. The existing class-admission check rejects interfaces and
+the invalid `ACC_FINAL | ACC_ABSTRACT` combination; this slice does not require
+the `ACC_PUBLIC`, `ACC_FINAL`, or `ACC_SUPER` bits. Unknown class attributes
+are ignored under JVMS Second Edition §4.7.1 and have no execution semantics
+here. `<clinit>` remains excluded. If a decoded `new` in a selected or reached
+method targets the guest class, preparation rejects it when `ACC_ABSTRACT` is
+set, because that class cannot be instantiated by this bounded slice.
 The selected entry remains an ordinary static `()I` method. Reachable static
 helpers remain same-class, concrete and unsynchronized; they may take at most
 three one-slot arguments and return
