@@ -127,12 +127,22 @@ class-file or CLDC verification.
   `None` at a host boundary while `step()` carries its structured reason.
   No G3/G3H acceptance or resolution of earlier WP02/profile/rights evidence
   follows from these local results.
-- **Next action:** record a separate owner/branch for the WP05 virtual-thread
-  and scheduler contract. Define per-thread frames/outcomes, shared state,
-  instruction-budget fairness, monitor ownership/reentrancy, blocking/wakeup,
-  time, interrupt and checkpoint boundaries from the applicable primary
-  contracts before code. Preserve the existing core/host evidence; identify
-  unresolved normative dependencies rather than guess Java thread semantics.
+- **W16 assignment: WP05 contract and prerequisite research only.** Baseline
+  `4c908d86bb44fc2c6c03f20ed84056e50636877b`; isolated branch
+  `codex/wp05-virtual-concurrency`. The concurrency contributor owns the new
+  contract and map entry; the coordinator owns status, validation and
+  integration. Separate source/state and fixture/process reviewers check the
+  frozen result. Use the local assignment fallback. No source/test changes,
+  publication, dependency or Java thread-support claim is assigned yet.
+- W16 defines per-thread frames/outcomes, shared state, instruction-budget
+  fairness, monitor ownership/reentrancy, blocking/wakeup, time, interrupt and
+  checkpoint boundaries from applicable version-specific primary contracts.
+  It must identify prerequisites in the current entry/method, type and native
+  model; preparation is not permission to approximate missing Java APIs or
+  replace the runtime goal with a scheduler-only result. Preserve core/host
+  evidence and identify unresolved normative dependencies rather than guess.
+  The next action is review of the dependency-aware contract and its bounded
+  implementation proposal before any code assignment.
 
 G2 remains partial. No general loader, class initialization, general heap,
 arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
