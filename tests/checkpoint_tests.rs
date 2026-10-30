@@ -130,7 +130,7 @@ fn checkpoint_process_worker() {
             file.write_all(&image).expect("write complete checkpoint");
             file.sync_all().expect("flush checkpoint before close");
             drop(file);
-            let report = continue_and_report(&mut machine, None);
+            let report = continue_and_report(&mut machine, Some(0));
             fs::write(report_path, report).expect("write producer report");
         }
         "B" => {
@@ -138,7 +138,7 @@ fn checkpoint_process_worker() {
             machine
                 .restore_checkpoint(&fs::read(image_path).expect("read A image"))
                 .expect("restore exact A state in fresh process");
-            let report = continue_and_report(&mut machine, None);
+            let report = continue_and_report(&mut machine, Some(0));
             fs::write(report_path, report).expect("write restorer report");
         }
         "C" => {
@@ -146,7 +146,7 @@ fn checkpoint_process_worker() {
             machine
                 .restore_checkpoint(&fs::read(image_path).expect("read alternate image"))
                 .expect("restore altered valid state in fresh process");
-            let report = continue_and_report(&mut machine, None);
+            let report = continue_and_report(&mut machine, Some(15));
             fs::write(report_path, report).expect("write altered-state report");
         }
         other => panic!("unknown worker role {other}"),
@@ -155,6 +155,7 @@ fn checkpoint_process_worker() {
 
 fn continue_and_report(machine: &mut IntMachine, expected: Option<i32>) -> String {
     let (parent, child, alias) = finish_arguments(machine);
+    assert_eq!(machine.operand_stack(), &[Value::Object(parent)]);
     let mut trace = String::new();
     let mut completed_result = None;
     for _ in 0..65_536 {
