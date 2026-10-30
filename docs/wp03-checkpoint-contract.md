@@ -316,8 +316,9 @@ preparation path remains executable but has no checkpoint identity.
 `IntMachine::checkpoint` emits this schema; `restore_checkpoint` checks a
 fresh running target, decodes into bounded candidate vectors, validates the
 program binding, graph, types, active PCs and call chain, and only then replaces
-the four logical state components. The implementation uses CRC-32/ISO-HDLC
-from the standard library and adds no crate dependency.
+the four logical state components. The codec implements CRC-32/ISO-HDLC
+locally without a new crate dependency. Reviewed observations and measurement
+limits are recorded in the [checkpoint evidence](wp03-checkpoint-evidence.md).
 
 The committed original `CheckpointState` fixture protects structural cases
 beyond the graph example: it suspends a caller with a stack prefix, retains a

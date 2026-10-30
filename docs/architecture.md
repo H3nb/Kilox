@@ -68,7 +68,10 @@ There are **two distinct milestones**:
 - **Core snapshot:** restore bytecode-visible state wholly owned by VM. This proves PC/frames/heap/classes/virtual threads can continue from a new instance.
 - **Game snapshot:** core snapshot **plus** MIDP/JSR runtime, media/renderer state, device input, timers and persistent/external resource reconciliation. This is **not guaranteed** by core snapshot success.
 
-Proposed durable snapshot envelope (not yet a chosen wire format):
+The local W14 [checkpoint contract](wp03-checkpoint-contract.md) chooses a
+narrow core-state wire format; its [evidence](wp03-checkpoint-evidence.md)
+does not establish recovery of the full runtime below. A proposed future
+complete-runtime envelope is:
 
 ```text
 magic | format_version | VM_semantics_version | fixture/runtime hashes

@@ -45,6 +45,7 @@ fallback when a new public assignment cannot be created.
 | W11 Throwable identity and helper calls | `codex/wp02-throwable-experiment`, source head `0fc2d4e3c37e557ed74e7bc8861f9714f8a97222`; stepped constructor chain, fixed-null message inspection and logical creation trace. Independent review found and verified the correction of malformed reached method names. Author, coordinator and separate reviewer fmt/Clippy/40-test checks passed on this source head (Windows MSVC, Rust/Cargo 1.99.1). Latest public documentation is included. |
 | W12 guest exception propagation | `codex/wp02-exception-experiment`, final source head `e6542cd6aaf03194615daa6563aee85b38316beb`; initial implementation `ef5b5b7`. Original local/caller catches preserve the same Throwable identity and creation trace; ordered/range-correct handlers, stack clearing, uncaught identity and atomic unsupported null-throw failure are exercised. Author, coordinator and independent reviewer fmt/Clippy/49-test checks passed on the final source head. Fixture reviewer verified the original source/class hashes and separate mutation oracles. No CI or runtime/publication acceptance is inferred. |
 | W13 guest fields and static state | `codex/wp02-guest-state-experiment`; implementation `ae36e0b`, corrected source `e33e2b1048bcd1341f9fd567b7ef713fd90e57ef`, final documentation head `78b9ec669dc85198273139d889365bd73e971813`. Original GuestStateGraph returns zero and exposes four frames, linked object IDs, payloads and separate per-machine statics before `finish` PC 0. Immutable constructor receiver metadata survives local-0 replacement; helper unwinding does not complete construction. Independent source review and 61-test/fmt/Clippy checks passed; coordinator repeated checks at the final head and verified all nine class hashes and both canonical source hashes. No CI run. |
+| W14 bounded checkpoint and restore | `codex/wp03-checkpoint-experiment`; production source `1a90b1e6f02a739f94de11fd15ab133ca18f8730`, final test head `0a02be4bd385c3abb1e7a6f35ac3c2a466e7322a`. Bytes-and-entry-bound preparation, bounded versioned encoding, typed graph/frame validation and staged restore. A exits before B restores; traces/final graph agree, and C consumes an altered heap value. Independent source/fixture review, 69 local tests and coordinator probes/measurements passed within their stated scope. See [checkpoint evidence](wp03-checkpoint-evidence.md). No CI or accepted G3 claim. |
 
 The [execution contract](wp02-execution-contract.md) owns the exact subset.
 W11 uses real stepped Throwable-to-Object constructor frames and distinguishes
@@ -93,36 +94,27 @@ class-file or CLDC verification.
   hashes from historical compiler-input byte hashes. The constructor, field,
   null-receiver, helper-arity and inspection boundaries are owned by the
   [W13 contract](wp02-execution-contract.md#wp02-w13-bounded-guest-field-state-experiment).
-- **W14 assignment: local checkpoint implementation; no codec evidence yet.**
-  Baseline `3aa929afc400cf185c56f0220eabd6d0c8e7e212`; separate local branch
-  `codex/wp03-checkpoint-experiment`. The checkpoint contributor is the sole
-  contract and later codec/test/harness writer; the coordinator owns status,
-  validation and integration. The source reviewer checks schema/state safety;
-  the fixture reviewer checks independent process/trace oracles. No publication,
-  PR, merge, new dependency, host-resource integration or profile expansion is
-  assigned. Use the existing local assignment fallback.
-- W14's [checkpoint contract](wp03-checkpoint-contract.md), frozen at
-  `26f8322c84e5fd90db682f8b7eacd93e4b8d2cd0`, received independent source/state
-  and fixture/process review. The coordinator accepted it for local
-  implementation after separating generic eligibility from fixture constants
-  and binding exact class bytes, preparation mode and entry identity through
-  fresh parse-and-prepare. Suspended callers are validated before their
-  pending return value is pushed; stale initialized values in unusable local
-  slots are preserved. Dense object IDs determine allocator continuity.
-  Restore must validate bounded temporary state before committing it.
-- The assigned proof uses the original graph and existing engine: wait for
-  producer A to exit before starting restorer B, then compare continuation
-  trace, object/static aliases and final values. A third fresh process restores
-  a type-valid, rechecksummed payload change to distinguish restore from entry
-  replay. Separate invalid-PC and dangling-reference cases must leave a
-  nontrivial running target unchanged and able to continue. A tiny original
-  auxiliary fixture may supply two valid static entries for identity rejection;
-  the graph fixture has only one such entry. This adds test evidence, not new
-  execution behavior. No snapshot exists yet. Local research cannot bypass
-  remaining WP02/G2 or specification/rights acceptance evidence.
+- **W14 local review complete; source/tests frozen.** Baseline
+  `3aa929afc400cf185c56f0220eabd6d0c8e7e212`; branch and final source/test heads
+  are recorded above. The checkpoint contributor completed the assigned
+  codec/test/harness work; the coordinator owns handoff and integration.
+  The [contract](wp03-checkpoint-contract.md) and
+  [evidence](wp03-checkpoint-evidence.md) distinguish generic structural
+  eligibility from the fixture oracle. Restore consumes serialized state,
+  validates suspended callers before their pending result exists, and commits
+  only after complete validation. No dependency, unsafe code or host resource
+  was added. Publication and runtime acceptance remain unassigned.
+- **Next action:** record a separate owner/branch for the bounded WP04/G3H
+  synthetic host-request contract. Use the existing local assignment fallback.
+  Define pending continuation, owner/timeline identity, completion/cancellation,
+  stale/duplicate event rejection, unsupported resources and restore failure
+  before implementation. Preserve W14's evidence and do not infer Java ME
+  library semantics from this project-defined host experiment. Local research
+  cannot bypass the remaining WP02/G2 or specification/rights acceptance evidence.
 
 G2 remains partial. No general loader, class initialization, general heap,
 arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
-checkpoint/restore, rewind, Android/JL-Mod Plus integration or certification is
-established. G3 still requires the old process to exit before a distinct process
-restores; local cloning cannot satisfy that gate.
+general checkpoint/restore, rewind, Android/JL-Mod Plus integration or
+certification is established. W14 supplies positive bounded core-recovery
+evidence, including process exit and independent restoration. G3 remains
+unaccepted while its preceding dependencies are unresolved.

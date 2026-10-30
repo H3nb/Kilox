@@ -105,14 +105,17 @@ and error timing, object/exception behavior beyond each closed experiment,
 and explicit debugger/exception-stop behavior. Resolve affected N01 questions
 and review the combined declared subset before acceptance. The local W13
 experiment now owns bounded static fields and linked guest objects, with a
-named frame/field inspection point. G3 still requires an explicit checkpoint
-format and the two-process/failure-atomicity evidence above; a same-process
-clone or the auxiliary host JVM runs cannot supply it. No snapshot exists.
+named frame/field inspection point. The local W14 increment now supplies a
+bounded checkpoint format and process-separated/failure-atomicity evidence;
+a same-process clone or the auxiliary host JVM runs cannot supply it.
 
 The local [WP03 checkpoint contract](wp03-checkpoint-contract.md) defines the
-next feasibility experiment. Its versioned identity-bound encoding and
-failure-atomic validation are accepted for implementation, not as evidence
-that restore works. The process harness must also consume an intentionally
-changed, type-valid heap value, so a deterministic rerun cannot masquerade as
-restoration. Record executable outcomes and measurements before assessing G3;
-the unresolved G2 and specification-use dependencies remain explicit.
+implemented feasibility scope. At final test head
+`0a02be4bd385c3abb1e7a6f35ac3c2a466e7322a`, A exits before B starts; the
+continuation trace and final graph agree, and C consumes an intentionally
+changed, type-valid heap value. Wrong-PC and dangling-reference images leave
+the running target unchanged and able to continue. Local checks, independent
+review, measurements and untested limits are recorded in
+[checkpoint evidence](wp03-checkpoint-evidence.md). This is positive technical
+evidence for the declared subset, not accepted G3 completion: unresolved G2
+and specification-use dependencies remain explicit.
