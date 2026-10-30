@@ -19,8 +19,8 @@ const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
-const CHECKPOINT_FORMAT_VERSION: u16 = 1;
-const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 1;
+const CHECKPOINT_FORMAT_VERSION: u16 = 2;
+const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 2;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -64,6 +64,8 @@ pub enum PrepareErrorKind {
     UnresolvedField,
     InvalidExceptionHandler,
     UnsupportedExceptionHandler(&'static str),
+    InvalidNativeMethod,
+    UnsupportedNativeMethod(&'static str),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,8 +78,11 @@ pub enum ReferenceProgramError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckpointError {
+    BusyTarget,
+    TargetRetired,
     UnboundProgram,
     UnsupportedState,
+    UnsupportedWhileActive,
     InputTooLarge,
     InvalidHeader,
     UnsupportedFormatVersion,
@@ -89,6 +94,103 @@ pub enum CheckpointError {
     InvalidFrame,
     InvalidObjectGraph,
     AllocationFailed,
+    IdentityReservationRequired,
+    IdentityUnavailable,
+    IdentityCollision,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostIdentity([u8; 16]);
+
+impl HostIdentity {
+    pub const fn new(bytes: [u8; 16]) -> Self {
+        Self(bytes)
+    }
+
+    pub const fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostIdentityError {
+    Unavailable,
+}
+
+/// The embedding must supply identities that are fresh and not reused while
+/// callbacks carrying them can still arrive.
+pub trait HostIdentityProvider {
+    fn reserve_owner(&mut self) -> Result<HostIdentity, HostIdentityError>;
+    fn reserve_activation(
+        &mut self,
+        owner: HostIdentity,
+    ) -> Result<HostIdentity, HostIdentityError>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostOperation {
+    Echo,
+    UnsupportedResource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostToken {
+    owner: HostIdentity,
+    activation: HostIdentity,
+    sequence: u64,
+}
+
+impl HostToken {
+    pub const fn owner(&self) -> HostIdentity {
+        self.owner
+    }
+
+    pub const fn activation(&self) -> HostIdentity {
+        self.activation
+    }
+
+    pub const fn sequence(&self) -> u64 {
+        self.sequence
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostRequest {
+    pub token: HostToken,
+    pub operation: HostOperation,
+    pub argument: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostPreconditionFailure {
+    ActivationRequired,
+    ActivationRetired,
+    RequestSequenceExhausted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostBindingError {
+    AlreadyBound,
+    Retired,
+    UnsupportedPendingResource,
+    IdentityUnavailable,
+    IdentityCollision,
+    MachineNotRunning,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostEventError {
+    NoPendingRequest,
+    NoCallbackAuthority,
+    StaleToken,
+    MismatchedEchoResult,
+    AllocationFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostTerminalOutcome {
+    Failed(u16),
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,6 +312,7 @@ struct MethodProgram {
     name: Vec<u8>,
     descriptor: Vec<u8>,
     exception_handlers: Vec<ExceptionHandlerProgram>,
+    native_hook: Option<HostOperation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -518,6 +621,7 @@ impl MethodProgram {
             name: Vec::new(),
             descriptor: Vec::new(),
             exception_handlers,
+            native_hook: None,
         })
     }
 
@@ -1456,6 +1560,7 @@ impl IntProgram {
             name: INIT_NAME.to_vec(),
             descriptor: VOID_DESCRIPTOR.to_vec(),
             exception_handlers: Vec::new(),
+            native_hook: None,
         };
         let throwable_constructor = MethodProgram {
             instructions: vec![
@@ -1482,6 +1587,7 @@ impl IntProgram {
             name: INIT_NAME.to_vec(),
             descriptor: VOID_DESCRIPTOR.to_vec(),
             exception_handlers: Vec::new(),
+            native_hook: None,
         };
         let mut compiled = vec![None, Some(object_constructor), Some(throwable_constructor)];
         let mut member_to_id = vec![None; class.methods.len()];
@@ -1499,6 +1605,24 @@ impl IntProgram {
                 .utf8_bytes(member.descriptor_index)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
             let constructor = method_name == INIT_NAME;
+            if member.access_flags & 0x0100 != 0 {
+                let operation = check_native_hook(member, method_name, descriptor)?;
+                compiled[method_id] = Some(MethodProgram {
+                    instructions: Vec::new(),
+                    code_len: 0,
+                    max_stack: 0,
+                    max_locals: 1,
+                    parameters: vec![ValueType::Int],
+                    return_type: ReturnType::Int,
+                    owner: ClassId::Guest,
+                    constructor: false,
+                    name: method_name.to_vec(),
+                    descriptor: descriptor.to_vec(),
+                    exception_handlers: Vec::new(),
+                    native_hook: Some(operation),
+                });
+                continue;
+            }
             let (parameters, return_type) = if constructor {
                 check_guest_constructor(class, member)?;
                 (Vec::new(), ReturnType::Void)
@@ -1722,7 +1846,9 @@ impl IntProgram {
             .map(|method| method.expect("all bootstrap and reachable methods are present"))
             .collect();
         for method in &methods {
-            method.validate(&methods, &fields)?;
+            if method.native_hook.is_none() {
+                method.validate(&methods, &fields)?;
+            }
         }
         Ok(Self {
             methods,
@@ -1852,6 +1978,71 @@ fn check_reference_method(
         ));
     }
     Ok(signature)
+}
+
+fn check_native_hook(
+    member: &Member<'_>,
+    name: &[u8],
+    descriptor: &[u8],
+) -> Result<HostOperation, PrepareError> {
+    const ACC_PUBLIC: u16 = 0x0001;
+    const ACC_PRIVATE: u16 = 0x0002;
+    const ACC_PROTECTED: u16 = 0x0004;
+    const ACC_STATIC: u16 = 0x0008;
+    const ACC_FINAL: u16 = 0x0010;
+    const ACC_SYNCHRONIZED: u16 = 0x0020;
+    const ACC_NATIVE: u16 = 0x0100;
+    const ACC_ABSTRACT: u16 = 0x0400;
+    const ACC_STRICT: u16 = 0x0800;
+    const VISIBILITY: u16 = ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED;
+
+    if (member.access_flags & VISIBILITY).count_ones() > 1
+        || (member.access_flags & ACC_ABSTRACT != 0
+            && member.access_flags
+                & (ACC_PRIVATE
+                    | ACC_STATIC
+                    | ACC_FINAL
+                    | ACC_SYNCHRONIZED
+                    | ACC_NATIVE
+                    | ACC_STRICT)
+                != 0)
+    {
+        return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
+    }
+    if member.code.is_some() {
+        return Err(error(0, PrepareErrorKind::InvalidNativeMethod));
+    }
+    let operation = match name {
+        b"hostEcho" => HostOperation::Echo,
+        b"unsupportedResource" => HostOperation::UnsupportedResource,
+        _ => {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedNativeMethod("native symbol outside host subset"),
+            ));
+        }
+    };
+    if descriptor != b"(I)I" {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedNativeMethod("native descriptor outside host subset"),
+        ));
+    }
+    let required = ACC_STATIC | ACC_NATIVE;
+    let assigned = VISIBILITY
+        | ACC_STATIC
+        | ACC_FINAL
+        | ACC_SYNCHRONIZED
+        | ACC_NATIVE
+        | ACC_ABSTRACT
+        | ACC_STRICT;
+    if member.access_flags & assigned != required {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedNativeMethod("flags outside host-hook subset"),
+        ));
+    }
+    Ok(operation)
 }
 
 fn parse_reference_descriptor(
@@ -2347,9 +2538,11 @@ pub enum ExecutionError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MachineOutcome {
     Running,
+    AwaitingHost,
     Returned(i32),
     Failed(ExecutionError),
     Uncaught(ObjectId),
+    HostTerminated(HostTerminalOutcome),
 }
 
 /// A Throwable creation-time frame. `method_id` indexes the immutable method
@@ -2378,18 +2571,65 @@ struct ObjectRecord {
     fields: Vec<Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingHostCall {
+    operation: HostOperation,
+    argument: i32,
+    sequence: u64,
+    caller_method: usize,
+    call_site_pc: usize,
+    continuation_pc: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HostBindingState {
+    Unbound,
+    Bound {
+        owner: HostIdentity,
+        activation: HostIdentity,
+    },
+    Retired,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct IntMachine {
     program: IntProgram,
     frames: Vec<IntFrame>,
     objects: Vec<ObjectRecord>,
     static_fields: Vec<Value>,
     outcome: MachineOutcome,
+    pending_host_call: Option<PendingHostCall>,
+    next_request_sequence: u64,
+    host_binding: HostBindingState,
+}
+
+impl Clone for IntMachine {
+    fn clone(&self) -> Self {
+        Self {
+            program: self.program.clone(),
+            frames: self.frames.clone(),
+            objects: self.objects.clone(),
+            static_fields: self.static_fields.clone(),
+            outcome: self.outcome,
+            pending_host_call: self.pending_host_call,
+            next_request_sequence: self.next_request_sequence,
+            host_binding: if matches!(self.host_binding, HostBindingState::Bound { .. }) {
+                HostBindingState::Unbound
+            } else {
+                self.host_binding
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     Advanced { next_pc: usize },
+    HostRequested(HostRequest),
+    AwaitingHost,
+    HostPrecondition(HostPreconditionFailure),
+    HostTerminated(HostTerminalOutcome),
+    AlreadyHostTerminated(HostTerminalOutcome),
     Returned(i32),
     AlreadyReturned(i32),
     Failed(ExecutionError),
@@ -2436,6 +2676,9 @@ impl IntMachine {
             objects: Vec::new(),
             static_fields,
             outcome: MachineOutcome::Running,
+            pending_host_call: None,
+            next_request_sequence: 1,
+            host_binding: HostBindingState::Unbound,
         }
     }
 
@@ -2473,36 +2716,193 @@ impl IntMachine {
     pub fn result(&self) -> Option<i32> {
         match self.outcome {
             MachineOutcome::Returned(value) => Some(value),
-            MachineOutcome::Running | MachineOutcome::Failed(_) | MachineOutcome::Uncaught(_) => {
-                None
-            }
+            MachineOutcome::Running
+            | MachineOutcome::AwaitingHost
+            | MachineOutcome::Failed(_)
+            | MachineOutcome::Uncaught(_)
+            | MachineOutcome::HostTerminated(_) => None,
         }
     }
     pub fn failure(&self) -> Option<ExecutionError> {
         match self.outcome {
             MachineOutcome::Failed(error) => Some(error),
-            MachineOutcome::Running | MachineOutcome::Returned(_) | MachineOutcome::Uncaught(_) => {
-                None
-            }
+            MachineOutcome::Running
+            | MachineOutcome::AwaitingHost
+            | MachineOutcome::Returned(_)
+            | MachineOutcome::Uncaught(_)
+            | MachineOutcome::HostTerminated(_) => None,
         }
     }
     /// Return the identity of an object that left the active frame chain uncaught.
     pub fn uncaught_exception(&self) -> Option<ObjectId> {
         match self.outcome {
             MachineOutcome::Uncaught(object) => Some(object),
-            MachineOutcome::Running | MachineOutcome::Returned(_) | MachineOutcome::Failed(_) => {
-                None
-            }
+            MachineOutcome::Running
+            | MachineOutcome::AwaitingHost
+            | MachineOutcome::Returned(_)
+            | MachineOutcome::Failed(_)
+            | MachineOutcome::HostTerminated(_) => None,
+        }
+    }
+    pub fn host_terminal_outcome(&self) -> Option<HostTerminalOutcome> {
+        match self.outcome {
+            MachineOutcome::HostTerminated(outcome) => Some(outcome),
+            _ => None,
         }
     }
     pub fn object_count(&self) -> usize {
         self.objects.len()
     }
 
+    /// Bind callback authority using identities supplied by the embedding.
+    /// A pending pure Echo call is returned for dispatch with its new token.
+    pub fn bind_host<P: HostIdentityProvider>(
+        &mut self,
+        provider: &mut P,
+    ) -> Result<Option<HostRequest>, HostBindingError> {
+        match self.host_binding {
+            HostBindingState::Bound { .. } => return Err(HostBindingError::AlreadyBound),
+            HostBindingState::Retired => return Err(HostBindingError::Retired),
+            HostBindingState::Unbound => {}
+        }
+        if !matches!(
+            self.outcome,
+            MachineOutcome::Running | MachineOutcome::AwaitingHost
+        ) {
+            return Err(HostBindingError::MachineNotRunning);
+        }
+        if self
+            .pending_host_call
+            .is_some_and(|call| call.operation == HostOperation::UnsupportedResource)
+        {
+            return Err(HostBindingError::UnsupportedPendingResource);
+        }
+        let owner = provider
+            .reserve_owner()
+            .map_err(|_| HostBindingError::IdentityUnavailable)?;
+        let activation = provider
+            .reserve_activation(owner)
+            .map_err(|_| HostBindingError::IdentityUnavailable)?;
+        self.host_binding = HostBindingState::Bound { owner, activation };
+        Ok(self.pending_host_request())
+    }
+
+    /// Retire callback authority when the embedding stops or disposes a VM.
+    /// The logical guest state is retained for inspection but cannot be rebound.
+    pub fn retire_host(&mut self) -> Result<(), HostBindingError> {
+        match self.host_binding {
+            HostBindingState::Retired => Err(HostBindingError::Retired),
+            HostBindingState::Unbound | HostBindingState::Bound { .. } => {
+                self.host_binding = HostBindingState::Retired;
+                Ok(())
+            }
+        }
+    }
+
+    /// Return the currently dispatchable request, if this machine has both a
+    /// pending call and live callback authority.
+    pub fn pending_host_request(&self) -> Option<HostRequest> {
+        let pending = self.pending_host_call?;
+        let HostBindingState::Bound { owner, activation } = self.host_binding else {
+            return None;
+        };
+        Some(HostRequest {
+            token: HostToken {
+                owner,
+                activation,
+                sequence: pending.sequence,
+            },
+            operation: pending.operation,
+            argument: pending.argument,
+        })
+    }
+
+    /// Deliver a controlled integer result for the current request. Echo is
+    /// deterministic and only accepts the saved argument; the synthetic
+    /// unsupported-resource hook has no deterministic result promise.
+    pub fn complete_host_request(
+        &mut self,
+        token: HostToken,
+        result: i32,
+    ) -> Result<(), HostEventError> {
+        let pending = self
+            .pending_host_call
+            .ok_or(HostEventError::NoPendingRequest)?;
+        self.validate_host_token(token, pending)?;
+        if pending.operation == HostOperation::Echo && result != pending.argument {
+            return Err(HostEventError::MismatchedEchoResult);
+        }
+        let Some(frame) = self.frames.last_mut() else {
+            return Err(HostEventError::NoPendingRequest);
+        };
+        if frame.method != pending.caller_method
+            || frame.stack.len() >= self.program.methods[frame.method].max_stack
+        {
+            return Err(HostEventError::NoPendingRequest);
+        }
+        frame
+            .stack
+            .try_reserve(1)
+            .map_err(|_| HostEventError::AllocationFailed)?;
+        frame.stack.push(Value::Int(result));
+        self.pending_host_call = None;
+        self.outcome = MachineOutcome::Running;
+        Ok(())
+    }
+
+    pub fn fail_host_request(
+        &mut self,
+        token: HostToken,
+        host_code: u16,
+    ) -> Result<(), HostEventError> {
+        let pending = self
+            .pending_host_call
+            .ok_or(HostEventError::NoPendingRequest)?;
+        self.validate_host_token(token, pending)?;
+        self.pending_host_call = None;
+        self.outcome = MachineOutcome::HostTerminated(HostTerminalOutcome::Failed(host_code));
+        Ok(())
+    }
+
+    pub fn cancel_host_request(&mut self, token: HostToken) -> Result<(), HostEventError> {
+        let pending = self
+            .pending_host_call
+            .ok_or(HostEventError::NoPendingRequest)?;
+        self.validate_host_token(token, pending)?;
+        self.pending_host_call = None;
+        self.outcome = MachineOutcome::HostTerminated(HostTerminalOutcome::Cancelled);
+        Ok(())
+    }
+
+    fn validate_host_token(
+        &self,
+        token: HostToken,
+        pending: PendingHostCall,
+    ) -> Result<(), HostEventError> {
+        let HostBindingState::Bound { owner, activation } = self.host_binding else {
+            return Err(HostEventError::NoCallbackAuthority);
+        };
+        let expected = HostToken {
+            owner,
+            activation,
+            sequence: pending.sequence,
+        };
+        if token != expected {
+            return Err(HostEventError::StaleToken);
+        }
+        Ok(())
+    }
+
     /// Encode a bounded running state. Programs prepared from mutable parsed
     /// class models are intentionally executable but have no byte-bound image
     /// identity and therefore cannot be checkpointed.
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
+        if self
+            .pending_host_call
+            .is_some_and(|call| call.operation == HostOperation::UnsupportedResource)
+        {
+            return Err(CheckpointError::UnsupportedWhileActive);
+        }
         let identity = self
             .program
             .checkpoint_identity
@@ -2511,20 +2911,50 @@ impl IntMachine {
         validate_checkpoint_state(
             &self.program,
             identity,
-            &self.static_fields,
-            &self.objects,
-            &self.frames,
-            self.outcome,
+            CheckpointState {
+                static_fields: &self.static_fields,
+                objects: &self.objects,
+                frames: &self.frames,
+                outcome: self.outcome,
+                pending_host_call: self.pending_host_call,
+                next_request_sequence: self.next_request_sequence,
+            },
         )?;
         encode_checkpoint(self, identity)
     }
 
     /// Validate an image against this machine's immutable prepared program,
     /// build a complete candidate off to the side, then replace logical state
-    /// in one commit. Every error leaves this machine unchanged.
+    /// in one commit. This convenience path restores only unbound images into
+    /// unbound targets; host-aware restores use the identity-provider method.
+    /// Every error leaves this machine unchanged.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
-        if self.outcome != MachineOutcome::Running {
-            return Err(CheckpointError::UnsupportedState);
+        self.restore_checkpoint_inner(image, None).map(|_| ())
+    }
+
+    /// Restore and reserve callback authority only after the complete candidate
+    /// image has passed validation. A pending pure call is returned for
+    /// dispatch under the new activation.
+    pub fn restore_checkpoint_with_provider<P: HostIdentityProvider>(
+        &mut self,
+        image: &[u8],
+        provider: &mut P,
+    ) -> Result<Option<HostRequest>, CheckpointError> {
+        self.restore_checkpoint_inner(image, Some(provider))
+    }
+
+    fn restore_checkpoint_inner(
+        &mut self,
+        image: &[u8],
+        provider: Option<&mut dyn HostIdentityProvider>,
+    ) -> Result<Option<HostRequest>, CheckpointError> {
+        // Target eligibility is checked before parsing or comparing the image
+        // identity, so a live request is never displaced by an image.
+        if self.outcome != MachineOutcome::Running || self.pending_host_call.is_some() {
+            return Err(CheckpointError::BusyTarget);
+        }
+        if self.host_binding == HostBindingState::Retired {
+            return Err(CheckpointError::TargetRetired);
         }
         let identity = self
             .program
@@ -2535,16 +2965,52 @@ impl IntMachine {
         validate_checkpoint_state(
             &self.program,
             identity,
-            &candidate.static_fields,
-            &candidate.objects,
-            &candidate.frames,
-            MachineOutcome::Running,
+            CheckpointState {
+                static_fields: &candidate.static_fields,
+                objects: &candidate.objects,
+                frames: &candidate.frames,
+                outcome: candidate.outcome,
+                pending_host_call: candidate.pending_host_call,
+                next_request_sequence: candidate.next_request_sequence,
+            },
         )?;
+
+        let new_binding = match self.host_binding {
+            HostBindingState::Bound {
+                owner,
+                activation: old_activation,
+            } => {
+                let provider = provider.ok_or(CheckpointError::IdentityReservationRequired)?;
+                let activation = provider
+                    .reserve_activation(owner)
+                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
+                if activation == old_activation {
+                    return Err(CheckpointError::IdentityCollision);
+                }
+                HostBindingState::Bound { owner, activation }
+            }
+            HostBindingState::Unbound if candidate.pending_host_call.is_some() => {
+                let provider = provider.ok_or(CheckpointError::IdentityReservationRequired)?;
+                let owner = provider
+                    .reserve_owner()
+                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
+                let activation = provider
+                    .reserve_activation(owner)
+                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
+                HostBindingState::Bound { owner, activation }
+            }
+            HostBindingState::Unbound => HostBindingState::Unbound,
+            HostBindingState::Retired => return Err(CheckpointError::TargetRetired),
+        };
+
         self.static_fields = candidate.static_fields;
         self.objects = candidate.objects;
         self.frames = candidate.frames;
-        self.outcome = MachineOutcome::Running;
-        Ok(())
+        self.pending_host_call = candidate.pending_host_call;
+        self.next_request_sequence = candidate.next_request_sequence;
+        self.outcome = candidate.outcome;
+        self.host_binding = new_binding;
+        Ok(self.pending_host_request())
     }
 
     /// Return the immutable logical creation trace for a completed Throwable.
@@ -2646,15 +3112,20 @@ impl IntMachine {
     pub fn step(&mut self) -> Step {
         match self.outcome {
             MachineOutcome::Running => {}
+            MachineOutcome::AwaitingHost => return Step::AwaitingHost,
             MachineOutcome::Returned(value) => return Step::AlreadyReturned(value),
             MachineOutcome::Failed(error) => return Step::AlreadyFailed(error),
             MachineOutcome::Uncaught(object) => return Step::AlreadyUncaught(object),
+            MachineOutcome::HostTerminated(outcome) => return Step::AlreadyHostTerminated(outcome),
         }
         let current = self.frames.len() - 1;
         let method_id = self.frames[current].method;
         let instruction =
             self.program.methods[method_id].instructions[self.frames[current].position].clone();
         if let Op::Call(target) = instruction.op {
+            if let Some(operation) = self.program.methods[target].native_hook {
+                return self.begin_host_call(current, target, operation, instruction.pc);
+            }
             if self.frames.len() >= MAX_FRAMES {
                 self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
                 return Step::Failed(ExecutionError::CallDepthExceeded);
@@ -2944,11 +3415,19 @@ impl IntMachine {
         match self.outcome {
             MachineOutcome::Returned(value) => return Some(value),
             MachineOutcome::Running => {}
-            MachineOutcome::Failed(_) | MachineOutcome::Uncaught(_) => return None,
+            MachineOutcome::Failed(_)
+            | MachineOutcome::Uncaught(_)
+            | MachineOutcome::HostTerminated(_) => return None,
+            MachineOutcome::AwaitingHost => return None,
         }
         for _ in 0..budget.min(MAX_RUN_STEPS) {
             match self.step() {
                 Step::Returned(value) | Step::AlreadyReturned(value) => return Some(value),
+                Step::HostRequested(_)
+                | Step::AwaitingHost
+                | Step::HostPrecondition(_)
+                | Step::HostTerminated(_)
+                | Step::AlreadyHostTerminated(_) => return None,
                 Step::Failed(_)
                 | Step::AlreadyFailed(_)
                 | Step::Uncaught(_)
@@ -2957,6 +3436,60 @@ impl IntMachine {
             }
         }
         None
+    }
+
+    fn begin_host_call(
+        &mut self,
+        frame_index: usize,
+        method_id: usize,
+        operation: HostOperation,
+        call_site_pc: usize,
+    ) -> Step {
+        match self.host_binding {
+            HostBindingState::Unbound => {
+                return Step::HostPrecondition(HostPreconditionFailure::ActivationRequired)
+            }
+            HostBindingState::Retired => {
+                return Step::HostPrecondition(HostPreconditionFailure::ActivationRetired)
+            }
+            HostBindingState::Bound { .. } => {}
+        }
+        if self.next_request_sequence == u64::MAX {
+            return Step::HostPrecondition(HostPreconditionFailure::RequestSequenceExhausted);
+        }
+
+        let method = &self.program.methods[method_id];
+        debug_assert_eq!(method.native_hook, Some(operation));
+        debug_assert_eq!(method.parameters, [ValueType::Int]);
+        debug_assert_eq!(method.return_type, ReturnType::Int);
+        let frame = &self.frames[frame_index];
+        let Some(Value::Int(argument)) = frame.stack.last().copied() else {
+            unreachable!("verified native argument")
+        };
+        let continuation = self.program.methods[frame.method]
+            .instructions
+            .get(frame.position + 1)
+            .expect("validated native call has a continuation")
+            .pc;
+        let pending = PendingHostCall {
+            operation,
+            argument,
+            sequence: self.next_request_sequence,
+            caller_method: frame.method,
+            call_site_pc,
+            continuation_pc: continuation,
+        };
+
+        let frame = &mut self.frames[frame_index];
+        frame.stack.pop();
+        frame.position += 1;
+        self.next_request_sequence += 1;
+        self.pending_host_call = Some(pending);
+        self.outcome = MachineOutcome::AwaitingHost;
+        Step::HostRequested(
+            self.pending_host_request()
+                .expect("preflight established live host binding"),
+        )
     }
 }
 
@@ -3003,6 +3536,10 @@ impl CheckpointWriter {
         self.push(&value.to_be_bytes())
     }
 
+    fn u64(&mut self, value: u64) -> Result<(), CheckpointError> {
+        self.push(&value.to_be_bytes())
+    }
+
     fn i32(&mut self, value: i32) -> Result<(), CheckpointError> {
         self.push(&value.to_be_bytes())
     }
@@ -3025,7 +3562,22 @@ fn encode_checkpoint(
     payload.push(&identity.entry_descriptor)?;
     payload.u32(identity.class_file.len())?;
     payload.push(&identity.class_file)?;
-    payload.u8(0)?; // Running outcome.
+    let pending = match machine.outcome {
+        MachineOutcome::Running if machine.pending_host_call.is_none() => None,
+        MachineOutcome::AwaitingHost => machine.pending_host_call,
+        _ => return Err(CheckpointError::UnsupportedState),
+    };
+    payload.u8(u8::from(pending.is_some()))?; // 0 Running; 1 AwaitingHost.
+    payload.u64(machine.next_request_sequence)?;
+    if let Some(pending) = pending {
+        if pending.operation != HostOperation::Echo {
+            return Err(CheckpointError::UnsupportedWhileActive);
+        }
+        payload.u8(1)?; // hostEcho(I)I
+        payload.u64(pending.sequence)?;
+        payload.i32(pending.argument)?;
+        payload.u16(pending.call_site_pc)?;
+    }
     payload.u16(machine.static_fields.len())?;
     for value in &machine.static_fields {
         encode_value(&mut payload, Some(*value))?;
@@ -3136,6 +3688,12 @@ impl<'a> CheckpointReader<'a> {
         .map_err(|_| CheckpointError::InvalidLength)
     }
 
+    fn u64(&mut self) -> Result<u64, CheckpointError> {
+        Ok(u64::from_be_bytes(
+            self.take(8)?.try_into().expect("eight bytes"),
+        ))
+    }
+
     fn i32(&mut self) -> Result<i32, CheckpointError> {
         Ok(i32::from_be_bytes(
             self.take(4)?.try_into().expect("four bytes"),
@@ -3155,6 +3713,18 @@ struct CheckpointCandidate {
     static_fields: Vec<Value>,
     objects: Vec<ObjectRecord>,
     frames: Vec<IntFrame>,
+    outcome: MachineOutcome,
+    pending_host_call: Option<PendingHostCall>,
+    next_request_sequence: u64,
+}
+
+struct CheckpointState<'a> {
+    static_fields: &'a [Value],
+    objects: &'a [ObjectRecord],
+    frames: &'a [IntFrame],
+    outcome: MachineOutcome,
+    pending_host_call: Option<PendingHostCall>,
+    next_request_sequence: u64,
 }
 
 fn decode_checkpoint(
@@ -3204,9 +3774,31 @@ fn decode_checkpoint(
     if reader.take(class_len)? != identity.class_file {
         return Err(CheckpointError::ProgramMismatch);
     }
-    if reader.u8()? != 0 {
-        return Err(CheckpointError::UnsupportedState);
+    let outcome_tag = reader.u8()?;
+    let next_request_sequence = reader.u64()?;
+    if next_request_sequence == 0 {
+        return Err(CheckpointError::InvalidEncoding);
     }
+    let pending_record = match outcome_tag {
+        0 => None,
+        1 => {
+            let operation = match reader.u8()? {
+                1 => HostOperation::Echo,
+                _ => return Err(CheckpointError::UnsupportedState),
+            };
+            let sequence = reader.u64()?;
+            let argument = reader.i32()?;
+            let call_site_pc = reader.u16()?;
+            if sequence == 0
+                || sequence == u64::MAX
+                || sequence.checked_add(1) != Some(next_request_sequence)
+            {
+                return Err(CheckpointError::InvalidEncoding);
+            }
+            Some((operation, argument, sequence, call_site_pc))
+        }
+        _ => return Err(CheckpointError::InvalidEncoding),
+    };
 
     let static_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
     let mut static_fields = Vec::new();
@@ -3299,10 +3891,39 @@ fn decode_checkpoint(
         });
     }
     reader.finish()?;
+    let (outcome, pending_host_call) = match pending_record {
+        None => (MachineOutcome::Running, None),
+        Some((operation, argument, sequence, call_site_pc)) => {
+            let frame = frames.last().ok_or(CheckpointError::InvalidFrame)?;
+            let method = program
+                .methods
+                .get(frame.method)
+                .ok_or(CheckpointError::InvalidFrame)?;
+            let continuation_pc = method
+                .instructions
+                .get(frame.position)
+                .ok_or(CheckpointError::InvalidFrame)?
+                .pc;
+            (
+                MachineOutcome::AwaitingHost,
+                Some(PendingHostCall {
+                    operation,
+                    argument,
+                    sequence,
+                    caller_method: frame.method,
+                    call_site_pc,
+                    continuation_pc,
+                }),
+            )
+        }
+    };
     Ok(CheckpointCandidate {
         static_fields,
         objects,
         frames,
+        outcome,
+        pending_host_call,
+        next_request_sequence,
     })
 }
 
@@ -3344,17 +3965,35 @@ fn crc32_parts(first: &[u8], second: &[u8]) -> u32 {
 enum RequestedFact {
     Frame(usize),
     Caller(usize),
+    PendingHost,
 }
 
 fn validate_checkpoint_state(
     program: &IntProgram,
     identity: &ProgramIdentity,
-    static_fields: &[Value],
-    objects: &[ObjectRecord],
-    frames: &[IntFrame],
-    outcome: MachineOutcome,
+    state: CheckpointState<'_>,
 ) -> Result<(), CheckpointError> {
-    if outcome != MachineOutcome::Running
+    let CheckpointState {
+        static_fields,
+        objects,
+        frames,
+        outcome,
+        pending_host_call,
+        next_request_sequence,
+    } = state;
+    let outcome_matches_pending = matches!(
+        (outcome, pending_host_call),
+        (MachineOutcome::Running, None)
+            | (
+                MachineOutcome::AwaitingHost,
+                Some(PendingHostCall {
+                    operation: HostOperation::Echo,
+                    ..
+                })
+            )
+    );
+    if !outcome_matches_pending
+        || next_request_sequence == 0
         || identity.preparation_mode != CHECKPOINT_REFERENCE_PREPARATION_MODE
         || identity.class_file.len() > MAX_CHECKPOINT_CLASS_BYTES
         || identity.entry_descriptor != b"()I"
@@ -3420,6 +4059,7 @@ fn validate_checkpoint_state(
             .ok_or(CheckpointError::InvalidFrame)?;
         if method.owner != ClassId::Guest
             || method.constructor
+            || method.native_hook.is_some()
             || frame.constructor_receiver.is_some()
             || frame.constructor_super_initialized
             || frame.position >= method.instructions.len()
@@ -3473,6 +4113,45 @@ fn validate_checkpoint_state(
         requests.push((call_position, RequestedFact::Caller(child_index)));
     }
 
+    if let Some(pending) = pending_host_call {
+        if pending.sequence == 0
+            || pending.sequence == u64::MAX
+            || pending.sequence.checked_add(1) != Some(next_request_sequence)
+            || pending.caller_method != frames.last().ok_or(CheckpointError::InvalidFrame)?.method
+        {
+            return Err(CheckpointError::InvalidFrame);
+        }
+        let frame_index = frames.len() - 1;
+        let frame = &frames[frame_index];
+        let method = &program.methods[frame.method];
+        let call_position = method
+            .instructions
+            .binary_search_by_key(&pending.call_site_pc, |instruction| instruction.pc)
+            .map_err(|_| CheckpointError::InvalidFrame)?;
+        let continuation_pc = method
+            .instructions
+            .get(frame.position)
+            .ok_or(CheckpointError::InvalidFrame)?
+            .pc;
+        if frame.position != call_position + 1
+            || continuation_pc != pending.continuation_pc
+            || !matches!(
+                method.instructions[call_position].op,
+                Op::Call(target)
+                    if program.methods[target].native_hook == Some(pending.operation)
+                        && program.methods[target].parameters == [ValueType::Int]
+                        && program.methods[target].return_type == ReturnType::Int
+            )
+        {
+            return Err(CheckpointError::InvalidFrame);
+        }
+        let requests = &mut requested_by_method[frame.method];
+        requests
+            .try_reserve(1)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        requests.push((call_position, RequestedFact::PendingHost));
+    }
+
     for (method_id, requests) in requested_by_method.iter().enumerate() {
         if requests.is_empty() {
             continue;
@@ -3499,7 +4178,7 @@ fn validate_checkpoint_state(
                         &frames[frame_index],
                         shape,
                         objects,
-                        frame_index + 1 == frames.len(),
+                        frame_index + 1 == frames.len() && pending_host_call.is_none(),
                     )?;
                 }
                 RequestedFact::Caller(child_index) => {
@@ -3522,6 +4201,29 @@ fn validate_checkpoint_state(
                         return Err(CheckpointError::InvalidFrame);
                     }
                     for (actual, expected) in parent.stack.iter().zip(&shape.stack[..prefix_len]) {
+                        validate_value_against_fact(*actual, *expected, objects)?;
+                    }
+                }
+                RequestedFact::PendingHost => {
+                    let pending = pending_host_call.ok_or(CheckpointError::InvalidFrame)?;
+                    let frame = frames.last().ok_or(CheckpointError::InvalidFrame)?;
+                    let instruction = &program.methods[frame.method].instructions[*position];
+                    let Op::Call(target) = instruction.op else {
+                        return Err(CheckpointError::InvalidFrame);
+                    };
+                    let callee = &program.methods[target];
+                    if callee.native_hook != Some(pending.operation) {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    let prefix_len = shape
+                        .stack
+                        .len()
+                        .checked_sub(callee.parameters.len())
+                        .ok_or(CheckpointError::InvalidFrame)?;
+                    if frame.stack.len() != prefix_len {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    for (actual, expected) in frame.stack.iter().zip(&shape.stack[..prefix_len]) {
                         validate_value_against_fact(*actual, *expected, objects)?;
                     }
                 }
@@ -3672,6 +4374,10 @@ fn promote_frame_reference(frame: &mut IntFrame, id: ObjectId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::io::Write;
+    use std::process::Command;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     const REFERENCE_IDENTITY: &[u8] =
         include_bytes!("../tests/fixtures/compiled/ReferenceIdentity.class");
@@ -3683,8 +4389,63 @@ mod tests {
         include_bytes!("../tests/fixtures/compiled/GuestStateGraph.class");
     const CHECKPOINT_STATE: &[u8] =
         include_bytes!("../tests/fixtures/compiled/CheckpointState.class");
+    const HOST_REQUEST: &[u8] = include_bytes!("../tests/fixtures/compiled/HostRequest.class");
     const NESTED_STATIC_CALLS: &[u8] =
         include_bytes!("../tests/fixtures/compiled/NestedStaticCalls.class");
+
+    #[derive(Clone, Copy)]
+    struct TestIdentityProvider {
+        owner: Result<HostIdentity, HostIdentityError>,
+        activation: Result<HostIdentity, HostIdentityError>,
+    }
+
+    impl HostIdentityProvider for TestIdentityProvider {
+        fn reserve_owner(&mut self) -> Result<HostIdentity, HostIdentityError> {
+            self.owner
+        }
+
+        fn reserve_activation(
+            &mut self,
+            _owner: HostIdentity,
+        ) -> Result<HostIdentity, HostIdentityError> {
+            self.activation
+        }
+    }
+
+    fn test_provider(owner: u8, activation: u8) -> TestIdentityProvider {
+        TestIdentityProvider {
+            owner: Ok(HostIdentity::new([owner; 16])),
+            activation: Ok(HostIdentity::new([activation; 16])),
+        }
+    }
+
+    fn prepare_host_request(entry: &[u8]) -> IntProgram {
+        IntProgram::prepare_reference_program_from_bytes(HOST_REQUEST, entry, b"()I")
+            .expect("prepare original synthetic host-request fixture")
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct HostMachineSnapshot {
+        frames: Vec<IntFrame>,
+        objects: Vec<ObjectRecord>,
+        static_fields: Vec<Value>,
+        outcome: MachineOutcome,
+        pending_host_call: Option<PendingHostCall>,
+        next_request_sequence: u64,
+        host_binding: HostBindingState,
+    }
+
+    fn host_state_snapshot(machine: &IntMachine) -> HostMachineSnapshot {
+        HostMachineSnapshot {
+            frames: machine.frames.clone(),
+            objects: machine.objects.clone(),
+            static_fields: machine.static_fields.clone(),
+            outcome: machine.outcome,
+            pending_host_call: machine.pending_host_call,
+            next_request_sequence: machine.next_request_sequence,
+            host_binding: machine.host_binding,
+        }
+    }
 
     fn prepare_reference(class: &ClassFile<'_>) -> Result<IntProgram, PrepareError> {
         IntProgram::prepare_reference_program(class, b"evaluate", b"()I")
@@ -4161,6 +4922,7 @@ mod tests {
                 handler_index: 6,
                 catch_all: false,
             }],
+            native_hook: None,
         };
 
         // The protected astore replaces local 1's int fact with Throwable.
@@ -4236,6 +4998,7 @@ mod tests {
                 handler_index: 7,
                 catch_all: false,
             }],
+            native_hook: None,
         };
         let methods = program.methods.clone();
         for method in &methods {
@@ -4517,6 +5280,7 @@ mod tests {
                 name: b"evaluate".to_vec(),
                 descriptor: b"()I".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
             MethodProgram {
                 instructions: vec![Instruction {
@@ -4533,6 +5297,7 @@ mod tests {
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
             MethodProgram {
                 instructions: vec![
@@ -4559,6 +5324,7 @@ mod tests {
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
         ];
         for method in &methods {
@@ -4657,6 +5423,7 @@ mod tests {
                 name: b"evaluate".to_vec(),
                 descriptor: b"()I".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
             MethodProgram {
                 instructions: vec![Instruction {
@@ -4673,6 +5440,7 @@ mod tests {
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
             MethodProgram {
                 instructions: vec![
@@ -4707,6 +5475,7 @@ mod tests {
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
         ];
         let fields = vec![FieldProgram {
@@ -4763,6 +5532,7 @@ mod tests {
             name: b"evaluate".to_vec(),
             descriptor: b"()I".to_vec(),
             exception_handlers: Vec::new(),
+            native_hook: None,
         };
         let fields = vec![FieldProgram {
             name: b"payload".to_vec(),
@@ -4829,6 +5599,7 @@ mod tests {
             name: b"evaluate".to_vec(),
             descriptor: b"()I".to_vec(),
             exception_handlers: Vec::new(),
+            native_hook: None,
         };
         put_method
             .validate(std::slice::from_ref(&put_method), &vm.program.fields)
@@ -4928,6 +5699,7 @@ mod tests {
             name: b"<init>".to_vec(),
             descriptor: b"()V".to_vec(),
             exception_handlers: Vec::new(),
+            native_hook: None,
         };
         let instance_field = [FieldProgram {
             name: b"payload".to_vec(),
@@ -4968,6 +5740,7 @@ mod tests {
             name: b"<init>".to_vec(),
             descriptor: b"()V".to_vec(),
             exception_handlers: Vec::new(),
+            native_hook: None,
         };
         let static_reference_field = [FieldProgram {
             name: b"root".to_vec(),
@@ -5027,6 +5800,7 @@ mod tests {
                 name: b"evaluate".to_vec(),
                 descriptor: b"()I".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
             MethodProgram {
                 instructions: vec![Instruction {
@@ -5043,6 +5817,7 @@ mod tests {
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
             MethodProgram {
                 instructions: vec![
@@ -5073,6 +5848,7 @@ mod tests {
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
             MethodProgram {
                 instructions: vec![
@@ -5103,6 +5879,7 @@ mod tests {
                 name: b"raise".to_vec(),
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
             MethodProgram {
                 instructions: vec![
@@ -5129,6 +5906,7 @@ mod tests {
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
+                native_hook: None,
             },
         ];
         for method in &methods {
@@ -5288,5 +6066,734 @@ mod tests {
         machine
             .checkpoint()
             .expect("stale local and changed callee argument are valid");
+    }
+
+    #[test]
+    fn native_echo_suspends_at_call_and_preserves_the_stack_prefix() {
+        let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
+        assert_eq!(machine.run(100), None);
+        assert_eq!(machine.frame_pc(0), Some(3));
+        let before = host_state_snapshot(&machine);
+        assert_eq!(
+            machine.step(),
+            Step::HostPrecondition(HostPreconditionFailure::ActivationRequired)
+        );
+        assert_eq!(host_state_snapshot(&machine), before);
+
+        let mut provider = test_provider(1, 2);
+        assert_eq!(machine.bind_host(&mut provider), Ok(None));
+        let Step::HostRequested(request) = machine.step() else {
+            panic!("native invocation must suspend and return one request")
+        };
+        assert_eq!(request.operation, HostOperation::Echo);
+        assert_eq!(request.argument, 7);
+        assert_eq!(machine.frame_pc(0), Some(6));
+        assert_eq!(machine.operand_stack(), &[Value::Int(5)]);
+        assert_eq!(machine.step(), Step::AwaitingHost);
+        assert_eq!(machine.run(100), None);
+        assert_eq!(machine.pending_host_request(), Some(request));
+        let before_mismatch = host_state_snapshot(&machine);
+        assert_eq!(
+            machine.complete_host_request(request.token, 8),
+            Err(HostEventError::MismatchedEchoResult)
+        );
+        assert_eq!(host_state_snapshot(&machine), before_mismatch);
+        machine
+            .complete_host_request(request.token, 7)
+            .expect("matching echo result resumes the saved call");
+        assert_eq!(machine.frame_pc(0), Some(6));
+        assert_eq!(machine.operand_stack(), &[Value::Int(5), Value::Int(7)]);
+        assert_eq!(machine.run(10), Some(12));
+    }
+
+    #[test]
+    fn native_hook_admission_distinguishes_invalid_and_unsupported_flags() {
+        let original = crate::classfile::parse_class(HOST_REQUEST).unwrap();
+        let hook_index = original
+            .methods
+            .iter()
+            .position(|method| original.utf8_bytes(method.name_index) == Some(b"hostEcho"))
+            .unwrap();
+
+        let mut ignored_reserved = original.clone();
+        ignored_reserved.methods[hook_index].access_flags |= 0x0040;
+        assert!(
+            IntProgram::prepare_reference_program(&ignored_reserved, b"evaluate", b"()I").is_ok()
+        );
+
+        for extra_flag in [0x0001, 0x0010, 0x0020, 0x0800] {
+            let mut unsupported = original.clone();
+            unsupported.methods[hook_index].access_flags |= extra_flag;
+            assert!(matches!(
+                IntProgram::prepare_reference_program(&unsupported, b"evaluate", b"()I"),
+                Err(PrepareError {
+                    kind: PrepareErrorKind::UnsupportedNativeMethod(
+                        "flags outside host-hook subset"
+                    ),
+                    ..
+                })
+            ));
+        }
+
+        let mut conflicting_visibility = original.clone();
+        conflicting_visibility.methods[hook_index].access_flags |= 0x0003;
+        assert_eq!(
+            IntProgram::prepare_reference_program(&conflicting_visibility, b"evaluate", b"()I")
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidMethodAccessFlags
+        );
+
+        let mut abstract_native = original.clone();
+        abstract_native.methods[hook_index].access_flags |= 0x0400;
+        assert_eq!(
+            IntProgram::prepare_reference_program(&abstract_native, b"evaluate", b"()I")
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidMethodAccessFlags
+        );
+
+        let mut native_with_code = original;
+        native_with_code.methods[hook_index].code = Some(Code {
+            max_stack: 0,
+            max_locals: 1,
+            instructions: &[],
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        });
+        assert_eq!(
+            IntProgram::prepare_reference_program(&native_with_code, b"evaluate", b"()I")
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidNativeMethod
+        );
+
+        let ordinary_code = [0x10, 9, 0xac];
+        let mut ordinary_named_hook = crate::classfile::parse_class(HOST_REQUEST).unwrap();
+        let ordinary_hook_index = ordinary_named_hook
+            .methods
+            .iter()
+            .position(|method| {
+                ordinary_named_hook.utf8_bytes(method.name_index) == Some(b"hostEcho")
+            })
+            .unwrap();
+        ordinary_named_hook.methods[ordinary_hook_index].access_flags &= !0x0100;
+        ordinary_named_hook.methods[ordinary_hook_index].code = Some(Code {
+            max_stack: 1,
+            max_locals: 1,
+            instructions: &ordinary_code,
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        });
+        let ordinary_program =
+            IntProgram::prepare_reference_program(&ordinary_named_hook, b"evaluate", b"()I")
+                .unwrap();
+        assert_eq!(IntMachine::new(ordinary_program).run(20), Some(14));
+    }
+
+    #[test]
+    fn callback_owner_activation_and_sequence_are_checked_independently() {
+        let mut machine = IntMachine::new(prepare_host_request(b"twice"));
+        let mut provider = test_provider(11, 12);
+        machine.bind_host(&mut provider).unwrap();
+        assert_eq!(machine.run(100), None);
+        let first = machine.pending_host_request().unwrap();
+        assert_eq!(first.token.sequence(), 1);
+        machine.complete_host_request(first.token, 7).unwrap();
+        assert_eq!(machine.run(100), None);
+        let second = machine.pending_host_request().unwrap();
+        assert_eq!(second.token.owner(), first.token.owner());
+        assert_eq!(second.token.activation(), first.token.activation());
+        assert_eq!(second.token.sequence(), 2);
+
+        let before = host_state_snapshot(&machine);
+        let wrong_owner = HostToken {
+            owner: HostIdentity::new([99; 16]),
+            activation: second.token.activation,
+            sequence: second.token.sequence,
+        };
+        let wrong_activation = HostToken {
+            owner: second.token.owner,
+            activation: HostIdentity::new([98; 16]),
+            sequence: second.token.sequence,
+        };
+        assert_eq!(
+            machine.complete_host_request(wrong_owner, 7),
+            Err(HostEventError::StaleToken)
+        );
+        assert_eq!(
+            machine.complete_host_request(wrong_activation, 7),
+            Err(HostEventError::StaleToken)
+        );
+        assert_eq!(
+            machine.complete_host_request(first.token, 7),
+            Err(HostEventError::StaleToken),
+            "sequence 1 cannot satisfy sequence 2"
+        );
+        assert_eq!(host_state_snapshot(&machine), before);
+        machine.complete_host_request(second.token, 7).unwrap();
+        assert_eq!(machine.run(10), Some(14));
+        assert_eq!(
+            machine.complete_host_request(second.token, 7),
+            Err(HostEventError::NoPendingRequest)
+        );
+    }
+
+    #[test]
+    fn clone_drops_callback_authority_and_rebind_reissues_only_pure_calls() {
+        let mut original = IntMachine::new(prepare_host_request(b"evaluate"));
+        let mut original_provider = test_provider(21, 22);
+        original.bind_host(&mut original_provider).unwrap();
+        assert_eq!(original.run(100), None);
+        let original_request = original.pending_host_request().unwrap();
+
+        let mut detached = original.clone();
+        assert_ne!(
+            detached, original,
+            "active authority participates in equality"
+        );
+        assert_eq!(detached.pending_host_request(), None);
+        assert_eq!(
+            detached.complete_host_request(original_request.token, 7),
+            Err(HostEventError::NoCallbackAuthority)
+        );
+        let mut detached_provider = test_provider(23, 24);
+        let rebound = detached
+            .bind_host(&mut detached_provider)
+            .unwrap()
+            .expect("pure pending call is reissued on binding");
+        assert_ne!(rebound.token, original_request.token);
+        assert_eq!(original.pending_host_request(), Some(original_request));
+
+        original
+            .complete_host_request(original_request.token, 7)
+            .unwrap();
+        detached.complete_host_request(rebound.token, 7).unwrap();
+        assert_eq!(original.run(10), Some(12));
+        assert_eq!(detached.run(10), Some(12));
+
+        let mut unsupported = IntMachine::new(prepare_host_request(b"evaluateUnsupported"));
+        let mut unsupported_provider = test_provider(31, 32);
+        unsupported.bind_host(&mut unsupported_provider).unwrap();
+        assert_eq!(unsupported.run(100), None);
+        let mut detached_unsupported = unsupported.clone();
+        let mut forbidden_provider = test_provider(33, 34);
+        assert_eq!(
+            detached_unsupported.bind_host(&mut forbidden_provider),
+            Err(HostBindingError::UnsupportedPendingResource)
+        );
+        assert_eq!(detached_unsupported.pending_host_request(), None);
+        assert_eq!(
+            unsupported.checkpoint(),
+            Err(CheckpointError::UnsupportedWhileActive)
+        );
+    }
+
+    #[test]
+    fn retired_host_binding_rejects_late_callbacks_without_mutation() {
+        let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
+        let mut provider = test_provider(25, 26);
+        machine.bind_host(&mut provider).unwrap();
+        assert_eq!(machine.run(100), None);
+        let request = machine.pending_host_request().unwrap();
+
+        machine.retire_host().unwrap();
+        assert_eq!(machine.pending_host_request(), None);
+        let before = host_state_snapshot(&machine);
+        assert_eq!(
+            machine.complete_host_request(request.token, 7),
+            Err(HostEventError::NoCallbackAuthority)
+        );
+        assert_eq!(host_state_snapshot(&machine), before);
+        assert_eq!(
+            machine.bind_host(&mut provider),
+            Err(HostBindingError::Retired)
+        );
+        assert_eq!(host_state_snapshot(&machine), before);
+    }
+
+    #[test]
+    fn exhausted_sequence_and_missing_binding_are_nonterminal_stops() {
+        let mut missing = IntMachine::new(prepare_host_request(b"evaluate"));
+        assert_eq!(missing.run(100), None);
+        let pc = missing.frame_pc(0);
+        assert_eq!(
+            missing.step(),
+            Step::HostPrecondition(HostPreconditionFailure::ActivationRequired)
+        );
+        assert_eq!(missing.frame_pc(0), pc);
+        assert_eq!(missing.outcome, MachineOutcome::Running);
+
+        let mut exhausted = IntMachine::new(prepare_host_request(b"evaluate"));
+        let mut provider = test_provider(41, 42);
+        exhausted.bind_host(&mut provider).unwrap();
+        while exhausted.frame_pc(0) != Some(3) {
+            assert!(matches!(exhausted.step(), Step::Advanced { .. }));
+        }
+        exhausted.next_request_sequence = u64::MAX;
+        let before = host_state_snapshot(&exhausted);
+        assert_eq!(
+            exhausted.step(),
+            Step::HostPrecondition(HostPreconditionFailure::RequestSequenceExhausted)
+        );
+        assert_eq!(exhausted.run(100), None);
+        assert_eq!(host_state_snapshot(&exhausted), before);
+        assert_eq!(exhausted.outcome, MachineOutcome::Running);
+    }
+
+    #[test]
+    fn pending_echo_checkpoint_reissues_under_a_fresh_identity() {
+        let mut source = IntMachine::new(prepare_host_request(b"evaluate"));
+        let mut source_provider = test_provider(51, 52);
+        source.bind_host(&mut source_provider).unwrap();
+        assert_eq!(source.run(100), None);
+        let source_request = source.pending_host_request().unwrap();
+        let image = source
+            .checkpoint()
+            .expect("pure pending request is eligible");
+
+        let mut target = IntMachine::new(prepare_host_request(b"evaluate"));
+        let before = host_state_snapshot(&target);
+        assert_eq!(
+            target.restore_checkpoint(&image),
+            Err(CheckpointError::IdentityReservationRequired)
+        );
+        assert_eq!(host_state_snapshot(&target), before);
+        let mut target_provider = test_provider(53, 54);
+        let restored_request = target
+            .restore_checkpoint_with_provider(&image, &mut target_provider)
+            .unwrap()
+            .expect("restore reissues host request");
+        assert_eq!(restored_request.operation, HostOperation::Echo);
+        assert_eq!(restored_request.argument, 7);
+        assert_eq!(
+            restored_request.token.sequence(),
+            source_request.token.sequence()
+        );
+        assert_ne!(restored_request.token, source_request.token);
+        assert_eq!(target.frame_pc(0), Some(6));
+        assert_eq!(target.operand_stack(), &[Value::Int(5)]);
+        target
+            .complete_host_request(restored_request.token, 7)
+            .unwrap();
+        assert_eq!(target.run(10), Some(12));
+    }
+
+    #[test]
+    fn failed_activation_reservation_preserves_a_bound_target_and_old_callback() {
+        let mut source = IntMachine::new(prepare_host_request(b"evaluate"));
+        let mut source_provider = test_provider(61, 62);
+        source.bind_host(&mut source_provider).unwrap();
+        assert_eq!(source.run(100), None);
+        let image = source.checkpoint().unwrap();
+
+        for activation_result in [
+            Err(HostIdentityError::Unavailable),
+            Ok(HostIdentity::new([72; 16])),
+        ] {
+            let mut target = IntMachine::new(prepare_host_request(b"evaluate"));
+            while target.frame_pc(0) != Some(3) {
+                assert!(matches!(target.step(), Step::Advanced { .. }));
+            }
+            let old_owner = HostIdentity::new([71; 16]);
+            let old_activation = HostIdentity::new([72; 16]);
+            let mut initial = TestIdentityProvider {
+                owner: Ok(old_owner),
+                activation: Ok(old_activation),
+            };
+            target.bind_host(&mut initial).unwrap();
+            let before = host_state_snapshot(&target);
+            let mut reservation = TestIdentityProvider {
+                owner: Err(HostIdentityError::Unavailable),
+                activation: activation_result,
+            };
+            let expected = if activation_result.is_err() {
+                CheckpointError::IdentityUnavailable
+            } else {
+                CheckpointError::IdentityCollision
+            };
+            assert_eq!(
+                target.restore_checkpoint_with_provider(&image, &mut reservation),
+                Err(expected)
+            );
+            assert_eq!(host_state_snapshot(&target), before);
+
+            let Step::HostRequested(request) = target.step() else {
+                panic!("old binding must remain usable after failed restore")
+            };
+            assert_eq!(request.token.owner(), old_owner);
+            assert_eq!(request.token.activation(), old_activation);
+            target.complete_host_request(request.token, 7).unwrap();
+            assert_eq!(target.run(10), Some(12));
+        }
+    }
+
+    #[test]
+    fn active_unsupported_request_blocks_restore_before_program_identity() {
+        let mut echo = IntMachine::new(prepare_host_request(b"evaluate"));
+        let mut echo_provider = test_provider(81, 82);
+        echo.bind_host(&mut echo_provider).unwrap();
+        assert_eq!(echo.run(100), None);
+        let echo_image = echo.checkpoint().unwrap();
+
+        let mut active = IntMachine::new(prepare_host_request(b"evaluateUnsupported"));
+        let mut active_provider = test_provider(83, 84);
+        active.bind_host(&mut active_provider).unwrap();
+        assert_eq!(active.run(100), None);
+        let request = active.pending_host_request().unwrap();
+        assert_eq!(request.operation, HostOperation::UnsupportedResource);
+        let before = host_state_snapshot(&active);
+        let mut failed_provider = TestIdentityProvider {
+            owner: Err(HostIdentityError::Unavailable),
+            activation: Err(HostIdentityError::Unavailable),
+        };
+        assert_eq!(
+            active.restore_checkpoint_with_provider(&echo_image, &mut failed_provider),
+            Err(CheckpointError::BusyTarget),
+            "target-busy precondition precedes the different selected entry identity"
+        );
+        assert_eq!(host_state_snapshot(&active), before);
+        assert_eq!(
+            active.checkpoint(),
+            Err(CheckpointError::UnsupportedWhileActive)
+        );
+        active.cancel_host_request(request.token).unwrap();
+        assert_eq!(
+            active.host_terminal_outcome(),
+            Some(HostTerminalOutcome::Cancelled)
+        );
+        assert_eq!(
+            active.cancel_host_request(request.token),
+            Err(HostEventError::NoPendingRequest)
+        );
+        assert_eq!(active.run(10), None);
+
+        let mut failed = IntMachine::new(prepare_host_request(b"evaluateUnsupported"));
+        let mut failed_provider = test_provider(85, 86);
+        failed.bind_host(&mut failed_provider).unwrap();
+        assert_eq!(failed.run(100), None);
+        let failed_request = failed.pending_host_request().unwrap();
+        let wrong_token = HostToken {
+            sequence: failed_request.token.sequence() + 1,
+            ..failed_request.token
+        };
+        let before = host_state_snapshot(&failed);
+        assert_eq!(
+            failed.fail_host_request(wrong_token, 23),
+            Err(HostEventError::StaleToken)
+        );
+        assert_eq!(host_state_snapshot(&failed), before);
+        failed.fail_host_request(failed_request.token, 23).unwrap();
+        assert_eq!(
+            failed.host_terminal_outcome(),
+            Some(HostTerminalOutcome::Failed(23))
+        );
+        assert_eq!(
+            failed.fail_host_request(failed_request.token, 23),
+            Err(HostEventError::NoPendingRequest)
+        );
+    }
+
+    #[test]
+    fn successful_same_target_restore_rotates_activation_without_reusing_old_token() {
+        let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
+        let owner = HostIdentity::new([91; 16]);
+        let old_activation = HostIdentity::new([92; 16]);
+        let mut initial = TestIdentityProvider {
+            owner: Ok(owner),
+            activation: Ok(old_activation),
+        };
+        machine.bind_host(&mut initial).unwrap();
+        assert_eq!(machine.run(100), None);
+        let old_request = machine.pending_host_request().unwrap();
+        let image = machine.checkpoint().unwrap();
+        machine.complete_host_request(old_request.token, 7).unwrap();
+        assert_eq!(machine.frame_pc(0), Some(6));
+
+        let new_activation = HostIdentity::new([93; 16]);
+        let mut rotation = TestIdentityProvider {
+            owner: Err(HostIdentityError::Unavailable),
+            activation: Ok(new_activation),
+        };
+        let request = machine
+            .restore_checkpoint_with_provider(&image, &mut rotation)
+            .unwrap()
+            .expect("pending call is reissued under the rotated activation");
+        assert_eq!(request.token.owner(), owner);
+        assert_eq!(request.token.activation(), new_activation);
+        assert_eq!(request.token.sequence(), old_request.token.sequence());
+        assert_eq!(
+            machine.complete_host_request(old_request.token, 7),
+            Err(HostEventError::StaleToken)
+        );
+        machine.complete_host_request(request.token, 7).unwrap();
+        assert_eq!(machine.run(10), Some(12));
+    }
+
+    #[test]
+    fn invalid_pending_callsite_restore_preserves_state_and_live_binding() {
+        let mut source = IntMachine::new(prepare_host_request(b"evaluate"));
+        let mut source_provider = test_provider(111, 112);
+        source.bind_host(&mut source_provider).unwrap();
+        assert_eq!(source.run(100), None);
+        let mut invalid = source.checkpoint().unwrap();
+        let call_site = pending_call_site_offset(&invalid);
+        invalid[call_site..call_site + 2].copy_from_slice(&u16::MAX.to_be_bytes());
+        let checksum = crc32_parts(&invalid[..16], &invalid[20..]);
+        invalid[16..20].copy_from_slice(&checksum.to_be_bytes());
+
+        let mut target = IntMachine::new(prepare_host_request(b"evaluate"));
+        while target.frame_pc(0) != Some(3) {
+            assert!(matches!(target.step(), Step::Advanced { .. }));
+        }
+        let owner = HostIdentity::new([113; 16]);
+        let activation = HostIdentity::new([114; 16]);
+        let mut initial = TestIdentityProvider {
+            owner: Ok(owner),
+            activation: Ok(activation),
+        };
+        target.bind_host(&mut initial).unwrap();
+        let before = host_state_snapshot(&target);
+        let mut no_reservation = TestIdentityProvider {
+            owner: Err(HostIdentityError::Unavailable),
+            activation: Err(HostIdentityError::Unavailable),
+        };
+        assert_eq!(
+            target.restore_checkpoint_with_provider(&invalid, &mut no_reservation),
+            Err(CheckpointError::InvalidFrame)
+        );
+        assert_eq!(host_state_snapshot(&target), before);
+        let Step::HostRequested(request) = target.step() else {
+            panic!("failed restore must preserve old bound execution")
+        };
+        assert_eq!(request.token.owner(), owner);
+        assert_eq!(request.token.activation(), activation);
+        target.complete_host_request(request.token, 7).unwrap();
+        assert_eq!(target.run(10), Some(12));
+    }
+
+    #[test]
+    fn host_request_process_worker() {
+        let Ok(role) = std::env::var("J2ME_VM_W15_ROLE") else {
+            return;
+        };
+        let image_path = std::env::var_os("J2ME_VM_W15_IMAGE").unwrap();
+        let alternate_path = std::env::var_os("J2ME_VM_W15_ALTERNATE").unwrap();
+        let token_path = std::env::var_os("J2ME_VM_W15_TOKEN").unwrap();
+        let report_path = std::env::var_os("J2ME_VM_W15_REPORT").unwrap();
+        match role.as_str() {
+            "A" => {
+                let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
+                let mut provider = test_provider(101, 102);
+                machine.bind_host(&mut provider).unwrap();
+                assert_eq!(machine.run(100), None);
+                let request = machine.pending_host_request().unwrap();
+                assert_eq!(request.argument, 7);
+                let image = machine.checkpoint().unwrap();
+                let mut file = fs::File::create(&image_path).unwrap();
+                file.write_all(&image).unwrap();
+                file.sync_all().unwrap();
+                drop(file);
+                fs::write(token_path, encode_test_token(request.token)).unwrap();
+                machine.complete_host_request(request.token, 7).unwrap();
+                fs::write(report_path, continue_host_request(&mut machine)).unwrap();
+            }
+            "B" => {
+                let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
+                let mut provider = test_provider(103, 104);
+                let request = machine
+                    .restore_checkpoint_with_provider(&fs::read(image_path).unwrap(), &mut provider)
+                    .unwrap()
+                    .unwrap();
+                let old = decode_test_token(&fs::read(token_path).unwrap());
+                assert_ne!(old.owner(), request.token.owner());
+                let before = host_state_snapshot(&machine);
+                assert_eq!(
+                    machine.complete_host_request(old, 7),
+                    Err(HostEventError::StaleToken)
+                );
+                let owner_only = HostToken {
+                    owner: old.owner,
+                    activation: request.token.activation,
+                    sequence: request.token.sequence,
+                };
+                assert_eq!(
+                    machine.complete_host_request(owner_only, 7),
+                    Err(HostEventError::StaleToken)
+                );
+                assert_eq!(host_state_snapshot(&machine), before);
+                machine.complete_host_request(request.token, 7).unwrap();
+                let report = continue_host_request(&mut machine);
+                assert_eq!(
+                    machine.complete_host_request(request.token, 7),
+                    Err(HostEventError::NoPendingRequest)
+                );
+                fs::write(report_path, report).unwrap();
+            }
+            "C" => {
+                let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
+                let mut provider = test_provider(105, 106);
+                let request = machine
+                    .restore_checkpoint_with_provider(
+                        &fs::read(alternate_path).unwrap(),
+                        &mut provider,
+                    )
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(request.argument, 8);
+                machine.complete_host_request(request.token, 8).unwrap();
+                fs::write(report_path, continue_host_request(&mut machine)).unwrap();
+            }
+            _ => panic!("unknown worker role"),
+        }
+    }
+
+    #[test]
+    fn host_echo_checkpoint_continues_after_producer_process_exits() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after Unix epoch")
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("j2me-vm-w15-host-{}-{nonce}", std::process::id()));
+        fs::create_dir(&directory).unwrap();
+        let image = directory.join("image.bin");
+        let alternate = directory.join("alternate.bin");
+        let token = directory.join("old-token.bin");
+        let report_a = directory.join("a.txt");
+        let report_b = directory.join("b.txt");
+        let report_c = directory.join("c.txt");
+
+        let a = run_host_worker("A", &image, &alternate, &token, &report_a);
+        assert!(
+            a.status.success(),
+            "A failed: {}",
+            String::from_utf8_lossy(&a.stderr)
+        );
+        let baseline = fs::read_to_string(&report_a).unwrap();
+        assert!(baseline.contains("result=12\n"));
+        let mut changed = fs::read(&image).unwrap();
+        set_pending_argument(&mut changed, 8);
+        fs::write(&alternate, changed).unwrap();
+
+        // `output` waits for successful process exit before the next process
+        // is created. The supervisor itself owns no VM.
+        let b = run_host_worker("B", &image, &alternate, &token, &report_b);
+        assert!(
+            b.status.success(),
+            "B failed: {}",
+            String::from_utf8_lossy(&b.stderr)
+        );
+        assert_eq!(fs::read_to_string(&report_b).unwrap(), baseline);
+
+        let c = run_host_worker("C", &image, &alternate, &token, &report_c);
+        assert!(
+            c.status.success(),
+            "C failed: {}",
+            String::from_utf8_lossy(&c.stderr)
+        );
+        let report_c = fs::read_to_string(&report_c).unwrap();
+        assert!(report_c.contains("result=13\n"));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    fn run_host_worker(
+        role: &str,
+        image: &std::path::Path,
+        alternate: &std::path::Path,
+        token: &std::path::Path,
+        report: &std::path::Path,
+    ) -> std::process::Output {
+        Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("execution::tests::host_request_process_worker")
+            .arg("--nocapture")
+            .env("J2ME_VM_W15_ROLE", role)
+            .env("J2ME_VM_W15_IMAGE", image)
+            .env("J2ME_VM_W15_ALTERNATE", alternate)
+            .env("J2ME_VM_W15_TOKEN", token)
+            .env("J2ME_VM_W15_REPORT", report)
+            .output()
+            .expect("launch independent worker process")
+    }
+
+    fn continue_host_request(machine: &mut IntMachine) -> String {
+        let mut trace = Vec::new();
+        for _ in 0..32 {
+            let depth = machine.frames.len().checked_sub(1).expect("active frame");
+            let method = machine.frame_method_signature(depth).unwrap();
+            let method_name = std::str::from_utf8(method.0).unwrap().to_owned();
+            let pc = machine.frame_pc(depth).unwrap();
+            match machine.step() {
+                Step::Advanced { .. } => trace.push(format!("{method_name}@{pc}")),
+                Step::Returned(value) => {
+                    trace.push(format!("{method_name}@{pc}"));
+                    return format!("trace={}\nresult={value}\n", trace.join(","));
+                }
+                other => panic!("unexpected host continuation step: {other:?}"),
+            }
+        }
+        panic!("host fixture did not finish within its small step bound")
+    }
+
+    fn encode_test_token(token: HostToken) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(40);
+        bytes.extend_from_slice(token.owner.as_bytes());
+        bytes.extend_from_slice(token.activation.as_bytes());
+        bytes.extend_from_slice(&token.sequence.to_be_bytes());
+        bytes
+    }
+
+    fn decode_test_token(bytes: &[u8]) -> HostToken {
+        assert_eq!(bytes.len(), 40);
+        HostToken {
+            owner: HostIdentity(bytes[..16].try_into().unwrap()),
+            activation: HostIdentity(bytes[16..32].try_into().unwrap()),
+            sequence: u64::from_be_bytes(bytes[32..40].try_into().unwrap()),
+        }
+    }
+
+    fn set_pending_argument(image: &mut [u8], value: i32) {
+        let mut cursor = 20;
+        cursor += 1;
+        let name_len = read_test_u16(image, &mut cursor);
+        cursor += name_len;
+        let descriptor_len = read_test_u16(image, &mut cursor);
+        cursor += descriptor_len;
+        let class_len = read_test_u32(image, &mut cursor);
+        cursor += class_len;
+        assert_eq!(image[cursor], 1, "pending outcome");
+        cursor += 1 + 8;
+        assert_eq!(image[cursor], 1, "hostEcho operation");
+        cursor += 1 + 8;
+        image[cursor..cursor + 4].copy_from_slice(&value.to_be_bytes());
+        let checksum = crc32_parts(&image[..16], &image[20..]);
+        image[16..20].copy_from_slice(&checksum.to_be_bytes());
+    }
+
+    fn pending_call_site_offset(image: &[u8]) -> usize {
+        let mut cursor = 20;
+        cursor += 1;
+        let name_len = read_test_u16(image, &mut cursor);
+        cursor += name_len;
+        let descriptor_len = read_test_u16(image, &mut cursor);
+        cursor += descriptor_len;
+        let class_len = read_test_u32(image, &mut cursor);
+        cursor += class_len;
+        assert_eq!(image[cursor], 1);
+        cursor += 1 + 8 + 1 + 8 + 4;
+        cursor
+    }
+
+    fn read_test_u16(bytes: &[u8], cursor: &mut usize) -> usize {
+        let value = u16::from_be_bytes(bytes[*cursor..*cursor + 2].try_into().unwrap()) as usize;
+        *cursor += 2;
+        value
+    }
+
+    fn read_test_u32(bytes: &[u8], cursor: &mut usize) -> usize {
+        let value = u32::from_be_bytes(bytes[*cursor..*cursor + 4].try_into().unwrap()) as usize;
+        *cursor += 4;
+        value
     }
 }

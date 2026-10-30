@@ -118,7 +118,7 @@
       "authoring": "Original WP03 guest-state proposal source, admitted as the WP02-W13 local experiment fixture",
       "source_bytes_normalized": 2038,
       "source_sha256": "f31a2a2ad3b79624e2d800ceb7f6c10725135215882b3e68d0a39fa91c8db258",
-      "source_sha256_normalization": "UTF-8 source normalized from CRLF to LF; portable digest of the committed Git blob",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
       "compiler_input_bytes": 2039,
       "compiler_input_sha256": "bfb3612f6f564ad6390b148e44473991e5dc6f5d746dc45a286c56fa408664a8",
       "compiler_input_note": "Original ECJ input had LF line endings and a CRLF final terminator; its raw-byte digest is retained separately",
@@ -148,6 +148,25 @@
       "sha256": "7748e67f0962a2874844cdee9bb8b2c77d06a90e0fc2802366121c8ca8d89387",
       "expected": "evaluate()I suspends at helper(I)I with a caller stack prefix, stale initialized but verifier-unusable caller local, and callee local changed from the original argument; same class has a distinct second ()I entry for binding checks",
       "specification": "JVMS Second Edition §§3.6,4.3.3,4.7.3,4.9.2 and ch. 6 invokestatic, istore, iadd; no CLDC StackMap claim"
+    },
+    {
+      "path": "compiled/HostRequest.class",
+      "source": "java/HostRequest.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original WP04 synthetic host-boundary fixture",
+      "source_bytes_normalized": 423,
+      "source_sha256": "8489aa85acf61fb62f568e350f694f96798d5053757bd17161e144023f73e8dd",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
+      "compiler_input_bytes": 423,
+      "compiler_input_sha256": "8489aa85acf61fb62f568e350f694f96798d5053757bd17161e144023f73e8dd",
+      "compiler_input_note": "ECJ consumed the committed source bytes with LF line endings",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/HostRequest.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "sha256": "8cd875de1b3e2d6d534f0500c085ef71d6838d00268d36d1835115de6c69e9c3",
+      "expected": "evaluate()I requests hostEcho(7) with caller stack prefix 5 and resumes to 12 on controlled completion; twice()I requests two equal echo values under distinct sequences; evaluateUnsupported()I demonstrates a synthetic noncheckpointable active request",
+      "specification": "JVMS Second Edition §§3.6,4.6,4.7.3,4.9.2 and ch. 6 invokestatic, iadd, ireturn; asynchronous suspension and host policy are project-defined; no CLDC StackMap claim"
     }
   ]
 }

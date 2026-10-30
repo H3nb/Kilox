@@ -187,6 +187,14 @@ fn continue_and_report(machine: &mut IntMachine, expected: Option<i32>) -> Strin
         let step = machine.step();
         let step_name = match step {
             Step::Advanced { .. } => "advanced".to_owned(),
+            Step::HostRequested(request) => {
+                panic!("unexpected host request {:?}", request.operation)
+            }
+            Step::AwaitingHost => panic!("unexpected pending host call"),
+            Step::HostPrecondition(reason) => panic!("unexpected host precondition {reason:?}"),
+            Step::HostTerminated(reason) | Step::AlreadyHostTerminated(reason) => {
+                panic!("unexpected terminal host outcome {reason:?}")
+            }
             Step::Returned(value) => format!("returned:{value}"),
             Step::AlreadyReturned(value) => format!("already-returned:{value}"),
             Step::Failed(error) => panic!("unexpected host execution failure {error:?}"),
@@ -318,7 +326,7 @@ fn object_field_value_offset(image: &[u8], wanted_id: u16, wanted_field: usize) 
     cursor += descriptor_len;
     let class_len = read_u32(image, &mut cursor) as usize;
     cursor += class_len;
-    cursor += 1;
+    cursor += 1 + 8; // outcome tag and v2 next request sequence.
     let static_count = read_u16(image, &mut cursor) as usize;
     for _ in 0..static_count {
         skip_value(image, &mut cursor);
@@ -429,7 +437,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
     }
 
     let mut wrong_version = image.clone();
-    wrong_version[10..12].copy_from_slice(&2u16.to_be_bytes());
+    wrong_version[10..12].copy_from_slice(&1u16.to_be_bytes());
     write_checksum(&mut wrong_version);
     let mut target = prepare_guest();
     stop_before_finish_field_read(&mut target);
@@ -442,7 +450,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
     assert_eq!(target.run(10_000), Some(0));
 
     let mut wrong_format = image.clone();
-    wrong_format[8..10].copy_from_slice(&2u16.to_be_bytes());
+    wrong_format[8..10].copy_from_slice(&1u16.to_be_bytes());
     write_checksum(&mut wrong_format);
     assert_atomic_failure(wrong_format, CheckpointError::UnsupportedFormatVersion);
 
@@ -471,7 +479,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
     let before = terminal.clone();
     assert_eq!(
         terminal.restore_checkpoint(&image),
-        Err(CheckpointError::UnsupportedState)
+        Err(CheckpointError::BusyTarget)
     );
     assert_eq!(terminal, before);
 
@@ -640,7 +648,7 @@ fn first_static_object_id_offset(image: &[u8]) -> usize {
     let descriptor_len = read_u16(image, &mut cursor) as usize;
     cursor += descriptor_len;
     let class_len = read_u32(image, &mut cursor) as usize;
-    cursor += class_len + 1;
+    cursor += class_len + 1 + 8;
     let static_count = read_u16(image, &mut cursor) as usize;
     assert!(static_count > 0);
     assert_eq!(image[cursor], 3);
@@ -655,7 +663,7 @@ fn frames_offset(image: &[u8]) -> usize {
     let descriptor_len = read_u16(image, &mut cursor) as usize;
     cursor += descriptor_len;
     let class_len = read_u32(image, &mut cursor) as usize;
-    cursor += class_len + 1;
+    cursor += class_len + 1 + 8;
     let static_count = read_u16(image, &mut cursor) as usize;
     for _ in 0..static_count {
         skip_value(image, &mut cursor);
