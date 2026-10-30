@@ -104,13 +104,20 @@ class-file or CLDC verification.
   validates suspended callers before their pending result exists, and commits
   only after complete validation. No dependency, unsafe code or host resource
   was added. Publication and runtime acceptance remain unassigned.
-- **Next action:** record a separate owner/branch for the bounded WP04/G3H
-  synthetic host-request contract. Use the existing local assignment fallback.
-  Define pending continuation, owner/timeline identity, completion/cancellation,
-  stale/duplicate event rejection, unsupported resources and restore failure
-  before implementation. Preserve W14's evidence and do not infer Java ME
-  library semantics from this project-defined host experiment. Local research
-  cannot bypass the remaining WP02/G2 or specification/rights acceptance evidence.
+- **W15 assignment: local WP04/G3H contract preparation only.** Baseline
+  `422311e8f3d7c01ba51fa37e1158963acc9d3625`; isolated branch
+  `codex/wp04-host-feasibility`. The host-feasibility contributor owns the
+  new bounded contract and its documentation-map entry; the coordinator owns
+  status, validation and integration. Separate source/state and fixture/process
+  reviewers check the frozen contract. Use the existing local assignment
+  fallback; no publication or source/test implementation is assigned yet.
+- W15 defines pending continuation, owner/timeline identity,
+  completion/cancellation, stale/duplicate event rejection, one unsupported
+  resource policy and restore failure before implementation. Preserve W14's
+  evidence and do not infer Java ME library semantics from this project-defined
+  host experiment. Contract research does not accept G3 or bypass the remaining
+  WP02/G2 or specification/rights evidence. The next action is independent
+  review of the frozen behavioral contract before any implementation decision.
 
 G2 remains partial. No general loader, class initialization, general heap,
 arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
