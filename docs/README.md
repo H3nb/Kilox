@@ -9,8 +9,8 @@ This index selects an **owning document** rather than introducing duplicate poli
 | Current baseline, open work, evidence pointers and next action | [`project-status.md`](project-status.md) |
 | MIDP version differences, evidence limits and evolution experiments | [`profile-evolution.md`](profile-evolution.md) and [ADR-0005](adr/0005-legacy-midp-first-with-profile-aware-contexts.md) |
 | First executable proof, supported bytecodes and rejection contract | [`wp02-execution-contract.md`](wp02-execution-contract.md) |
-| Bounded core checkpoint format, restore invariants and G3 process proof | [`wp03-checkpoint-contract.md`](wp03-checkpoint-contract.md) |
-| Synthetic host-request, callback ownership, and G3H feasibility contract | [`wp04-host-feasibility-contract.md`](wp04-host-feasibility-contract.md) |
+| Historical W14 v1 checkpoint rules and bounded core-state restore | [`wp03-checkpoint-contract.md`](wp03-checkpoint-contract.md) |
+| Current local v2 synthetic host-request lifecycle, callback ownership, restore policy and G3H feasibility | [`wp04-host-feasibility-contract.md`](wp04-host-feasibility-contract.md) |
 | Local checkpoint observations, review, measurements and limits | [`wp03-checkpoint-evidence.md`](wp03-checkpoint-evidence.md) |
 | Reference/exception prerequisites and source-only fixture research | [`wp02-reference-exception-research.md`](wp02-reference-exception-research.md) |
 | VM/host ownership, execution model, snapshot semantics and open design questions | [`architecture.md`](architecture.md) |

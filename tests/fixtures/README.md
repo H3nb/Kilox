@@ -229,7 +229,8 @@ independent static state.
 This is a local execution experiment, not general class loading, class
 initialization, CLDC preverification, full exception semantics, or public
 CLDC/MIDP acceptance. It does not establish snapshot/restore semantics beyond
-the separate W14 bounded image described below. Its field, opcode, constructor,
+the separate W14/W15 bounded images described in the checkpoint and host
+contracts. Its field, opcode, constructor,
 inspection, and host-failure limits are in
 [`docs/wp02-execution-contract.md`](../../docs/wp02-execution-contract.md).
 
@@ -249,3 +250,35 @@ local changed after its original argument was consumed. A second valid static
 `()I` entry in the same class protects entry-name binding. It exercises
 checkpoint validation of prepared control-flow facts, not guest field or heap
 semantics. It is a raw 48.0 class fixture, **not CLDC-preverified**.
+
+### WP04 `HostRequest.class` (local synthetic host-boundary experiment)
+
+`HostRequest.java` is an original GPL-3.0-only fixture compiled with the
+permitted offline ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) using
+`-source 1.4 -target 1.4 -g:none`. The compiler is not redistributed. The
+class is version 48.0, 353 bytes, and has SHA-256
+`8cd875de1b3e2d6d534f0500c085ef71d6838d00268d36d1835115de6c69e9c3`. Its
+committed UTF-8/LF source is 423 bytes with SHA-256
+`8489aa85acf61fb62f568e350f694f96798d5053757bd17161e144023f73e8dd`.
+The exact command and artifact metadata are in [`manifest.json`](manifest.json).
+
+Rebuild the source-generated fixture with the already-authorized compiler:
+
+```sh
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none \
+  -d tests/fixtures/compiled tests/fixtures/java/HostRequest.java
+```
+
+The fixture declares the synthetic `hostEcho(I)I` and
+`unsupportedResource(I)I` native boundaries. `evaluate()I` exercises a
+nonempty operand-stack prefix and returns 12 under the controlled echo result;
+`twice()I` makes equal requests with distinct logical sequence values; and
+`evaluateUnsupported()I` demonstrates the explicit active-resource checkpoint
+refusal. These are project test bindings, not Java ME APIs and not claims about
+real host services. The A/B/C process proof and callback limits are in the
+[WP04 host contract](../../docs/wp04-host-feasibility-contract.md).
+
+The fixture is **not CLDC-preverified**. This experiment does not establish
+native-library compatibility, CLDC/MIDP runtime acceptance, production host
+resource recovery, or the separate specification implementation-use terms.

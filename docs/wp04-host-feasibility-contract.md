@@ -1,12 +1,12 @@
 # WP04 synthetic host-request feasibility contract
 
-**Status:** W15 local design contract, pending independent review. This is a
-bounded G3H experiment proposal, not an implementation or gate result. It
-builds on the W13 execution subset and W14 checkpoint format; it does not
+**Status:** W15 local synthetic host-request implementation contract and
+feasibility experiment. It builds on the W13 execution subset and extends the
+W14 checkpoint format to v2; it is not an accepted G3H gate result and does not
 establish CLDC/MIDP acceptance, specification-use clearance, or production
-host-resource recovery. See the [WP02 execution contract](wp02-execution-contract.md)
-and [WP03 checkpoint contract](wp03-checkpoint-contract.md) for the existing
-admission and v1 snapshot boundaries.
+host-resource recovery. The [WP03 checkpoint contract](wp03-checkpoint-contract.md)
+records the historical v1 format; the [WP02 execution contract](wp02-execution-contract.md)
+owns the preceding admission boundary.
 
 ## Purpose and boundary
 
@@ -32,13 +32,17 @@ and `ACC_NATIVE`: no visibility flag (package-visible), no `ACC_FINAL`,
 `Code` attribute. The hook-specific flag rule does not change W13's admission
 of ordinary guest helpers. Under JVMS Second Edition §4.6, conflicting
 visibility flags or `ACC_ABSTRACT` combined with the required static/native
-flags are structurally invalid and report `InvalidClassFile`. A legal method
-with other assigned flags is not malformed, but is outside the hook subset
-and reports `UnsupportedHostMethodFlags`; a legal abstract declaration does
-not bind as a native hook. Bits unassigned in this class-file edition must be
-ignored as §4.6 directs and do not add hook behavior. A `Code` attribute on a
-native method is invalid under §4.7.3. These are class-file admission
-diagnostics, not Java guest exception timing.
+flags are structurally invalid and preparation reports
+`PrepareErrorKind::InvalidMethodAccessFlags`. A legal native method with other
+assigned flags is not malformed, but is outside the hook subset and reports
+`PrepareErrorKind::UnsupportedNativeMethod("flags outside host-hook subset")`;
+abstract plus native is an invalid combination and cannot bind. Bits
+unassigned in this class-file edition must be ignored as §4.6 directs and do
+not add hook behavior. A `Code` attribute on a native method is invalid under
+§4.7.3; preparation reports `PrepareErrorKind::InvalidNativeMethod`. These are
+class-file admission diagnostics, not Java guest exception timing. The
+operation binding is selected only for native declarations: ordinary bytecode
+methods with the same names continue through ordinary guest execution.
 
 Only these exact same-class static method declarations and reached
 `invokestatic` references are admitted by this experiment. Other native or
@@ -48,10 +52,10 @@ unsupported. The guest class is already initialized under W13's explicit
 precondition; this experiment adds no `<clinit>` or class-initialization
 semantics. Legacy integer preparers retain their existing exclusions and do
 not dispatch these hooks. A program without either synthetic declaration
-remains runnable and checkpointable under the W14 no-host path without host
-identities. A host-capable program must be bound before reaching the synthetic
-native call; without a binding, the call reports a host-policy precondition
-failure before changing its PC or stack.
+remains runnable and checkpointable in the current v2 no-host path without
+host identities. A host-capable program must be bound before reaching the
+synthetic native call; without a binding, the call reports a host-policy
+precondition failure before changing its PC or stack.
 
 An ordinary `invokestatic` to an exact synthetic native declaration is chosen
 over a private test opcode: it uses the existing guest call path and the
@@ -87,15 +91,17 @@ preserved exactly.
 
 If the machine is unbound or the next request sequence is the exhausted
 `u64::MAX` sentinel, the step instead returns a structured host precondition
-stop (`HostActivationRequired` takes precedence, then
+stop (`ActivationRequired` takes precedence, then
 `RequestSequenceExhausted`). It leaves the
 outcome `Running` and leaves PC, stack, locals, pending request and sequence
 unchanged; it does not throw a guest exception or become a terminal host
 failure. After a missing binding is supplied, the same call can be stepped
 again. Sequence exhaustion requires restoring an earlier nonexhausted state
-or creating a new machine. `run(budget)` must surface either stop immediately
-and return; it must not retry a nonprogressing call at the same PC or spend
-the remaining budget in a loop.
+or creating a new machine. `run(budget)` preserves its existing `Option<i32>`
+result and immediately returns `None` for a host request, pending call, or host
+precondition; it must not retry a nonprogressing call at the same PC or spend
+the remaining budget in a loop. `step()` carries the structured reason. `None`
+alone does not distinguish a host stop from other non-result outcomes.
 
 A pending record contains an operation tag, argument, nonwrapping logical
 request sequence, caller frame/method identity, call-site and continuation
@@ -129,7 +135,8 @@ repeat is stale. This is an at-most-once VM delivery rule, not an exactly-once
 external-effect guarantee. Cancellation/failure is a host outcome, not a
 guest `Throwable`; no Java exception behavior is inferred. Terminal host
 outcomes are not checkpointable. On machine stop/disposal, the host retires
-the active activation before releasing the target; any later event is stale.
+the active activation before releasing the target; subsequent delivery is
+rejected because the machine has no callback authority.
 Tokens correlate lifecycle state and are not authentication secrets; the
 embedding boundary remains responsible for which host may inject events.
 
@@ -153,9 +160,11 @@ It must guarantee that identities are fresh and non-reused for as long as any
 callback from them could still arrive.
 The VM does not claim that a PID, process-local counter, serialized epoch, or
 reused token provides this guarantee. If the embedding cannot supply fresh
-identities, it cannot enable this host-request path. The process-test adapter
-records reservations in its supervisor across A/B; a product host still needs
-its own lifetime-appropriate identity source. Logical request sequences
+identities, it cannot enable this host-request path. The A/B/C process test
+workers use distinct preselected owner/activation values and assert that A and
+B owners differ; this checks that pair and is not a global reservation
+service. A product host still needs its own lifetime-appropriate identity
+source. Logical request sequences
 are preserved with VM state and never wrap; exhaustion rejects the call
 before changing its PC, stack, or pending state. Owner/activation identities
 and callback tokens are never serialized. Each independent machine gets a
@@ -168,7 +177,10 @@ Host binding has three states: `Unbound`, `Bound(owner, activation)`, and
 already bound or retired machine fails without changing it. A successful
 restore is the only in-place rebind: after validation and fresh-identity
 reservation, it atomically retires the old activation and installs the new
-one. Stop/disposal retires the current activation and does not permit reuse.
+one. `retire_host` leaves a pending logical call available for inspection but
+removes its callback authority; late delivery returns
+`HostEventError::NoCallbackAuthority`, and a retired target cannot be rebound.
+Stop/disposal retires the current activation and does not permit reuse.
 The VM rejects an activation equal to the target's currently bound activation;
 the host reservation provider is still responsible for detecting reuse across
 other machines and processes. A detached clone is `Unbound` and must receive a
@@ -202,8 +214,8 @@ authority and can still complete or cancel its request. Clone must not copy or
 share the original token; machine equality must include active identity and
 must not ignore epoch changes to preserve a test shortcut. An unbound no-host
 machine still clones to an equal logical state; only an existing host binding
-is dropped. W14 no-host execution
-and checkpoint behavior remain available to unbound machines.
+is dropped. W14's no-host execution and core-state eligibility remain
+available to unbound machines under the current v2 wire format.
 
 This detached-clone choice keeps the existing clone operation useful for
 logical test/fork state without duplicating callback rights. Removing `Clone`
@@ -259,6 +271,12 @@ rather than silently retiring it. This explicit refusal avoids silently
 discarding any pending operation. No external effect exists in this
 experiment for restore or cancellation to undo.
 
+Restore checks target eligibility first: a target that is not `Running` or
+still has a pending request returns `BusyTarget` before parsing the image or
+comparing selected-entry/program identity. Thus a pending
+`unsupportedResource(I)I` target reports busy even when the supplied valid
+image selects another entry. The request and current binding remain intact.
+
 For an eligible target, restore verifies the exact prepared program identity
 and current/suspended frame verifier facts, then checks that an image's pending
 request frame and continuation match the admitted native call and that its
@@ -283,7 +301,7 @@ consumed argument. A stops on that native call, checkpoints while
 post-call guest instruction trace and final result `12`, then exits. B prepares
 the same bytes and entry, restores the image with fresh host identities,
 receives the reissued request, injects the same result, and compares the guest
-continuation trace and final VM-visible state with A. The trace excludes
+continuation trace and final result with A. The trace excludes
 transient request tokens. Assert that A and B reserved different owner IDs.
 The test also sends A's old token to B and
 requires rejection without mutation, accepts B's token once, and rejects a
@@ -357,6 +375,7 @@ This proves only one synthetic resumable native boundary and one explicit
 unsupported-active policy in the bounded single-thread experiment. It does
 not prove CLDC native-library compatibility, arbitrary host effects, media or
 network recovery, concurrent requests, scheduler semantics, exactly-once
-external work, general checkpoint coverage, or G3H acceptance. Fixture
-provenance and measured evidence belong in the existing fixture/evidence
-documents after implementation; this contract does not claim those results.
+external work, general checkpoint coverage, or G3H acceptance. The local
+process test and fixture provenance are recorded in the [fixture notes](../tests/fixtures/README.md)
+and [manifest](../tests/fixtures/manifest.json); project readiness and gate
+evidence remain in the separately maintained status and validation documents.

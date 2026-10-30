@@ -1,5 +1,11 @@
 # WP03 bounded checkpoint-feasibility contract
 
+> **Historical format note:** This document records W14's version 1 core-state
+> format and evidence. W15 replaces the active wire format with version 2 to
+> carry one pending synthetic host request; v1 images are intentionally
+> rejected. The current format and host lifecycle are owned by the
+> [WP04 contract](wp04-host-feasibility-contract.md).
+
 **Status:** local bounded implementation and feasibility evidence. This
 increment adds one versioned codec, staged restore, and an independent-process
 test for the declared subset. It does not claim accepted G3 completion, runtime
