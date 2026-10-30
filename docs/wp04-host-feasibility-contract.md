@@ -39,8 +39,9 @@ assigned flags is not malformed, but is outside the hook subset and reports
 abstract plus native is an invalid combination and cannot bind. Bits
 unassigned in this class-file edition must be ignored as §4.6 directs and do
 not add hook behavior. A `Code` attribute on a native method is invalid under
-§4.7.3; preparation reports `PrepareErrorKind::InvalidNativeMethod`. These are
-class-file admission diagnostics, not Java guest exception timing. The
+§4.7.3: the bytes-based path rejects it in the structural reader, while a
+malformed parsed model reports `PrepareErrorKind::InvalidNativeMethod`.
+These are class-file admission diagnostics, not Java guest exception timing. The
 operation binding is selected only for native declarations: ordinary bytecode
 methods with the same names continue through ordinary guest execution.
 
@@ -167,9 +168,10 @@ service. A product host still needs its own lifetime-appropriate identity
 source. Logical request sequences
 are preserved with VM state and never wrap; exhaustion rejects the call
 before changing its PC, stack, or pending state. Owner/activation identities
-and callback tokens are never serialized. Each independent machine gets a
-distinct owner identity; reactivation of that machine, including after restore,
-gets a new activation identity. Logical request numbering starts at 1; the
+and callback tokens are never serialized into checkpoint images. Each
+independent machine gets a distinct owner identity; reactivation of that
+machine, including after restore, gets a new activation identity. Logical
+request numbering starts at 1; the
 `u64::MAX` next-sequence value is an exhausted sentinel and is never issued.
 
 Host binding has three states: `Unbound`, `Bound(owner, activation)`, and
@@ -183,8 +185,9 @@ removes its callback authority; late delivery returns
 Stop/disposal retires the current activation and does not permit reuse.
 The VM rejects an activation equal to the target's currently bound activation;
 the host reservation provider is still responsible for detecting reuse across
-other machines and processes. A detached clone is `Unbound` and must receive a
-fresh owner and activation before a pending pure request can be reissued.
+other machines and processes. A fork from a bound machine is `Unbound` and
+must receive a fresh owner and activation before a pending pure request can
+be reissued.
 
 Every host activation and every successful restore into a bound target gets a
 fresh activation identity. Restoring a pending pure request
@@ -343,9 +346,9 @@ unchanged. Then issue the guest request on each target and accept a completion
 under its original activation. This separately proves provider failure and
 local activation-collision handling do not retire the live binding.
 
-Clone a machine while a pure request is pending as a separate ownership case:
-the clone retains the waiting caller but has no callback authority. Sending
-the original token to the clone must not accept it; after the clone is bound
+Fork a machine while a pure request is pending as a separate ownership case:
+the fork retains the waiting caller but has no callback authority. Sending
+the original token to the fork must not accept it; after the fork is bound
 with fresh identities, its newly issued token works, while the original token
 still works only for the original machine.
 
@@ -367,7 +370,7 @@ partial mutation. For a malformed image against an otherwise eligible target,
 verify its prior logical state and active identity remain unchanged. A
 mismatching `hostEcho` result must likewise be rejected while retaining the
 request so the correct result can still complete it. For successful restore,
-verify callbacks from the old activation no longer work. A process-local clone
+verify callbacks from the old activation no longer work. A process-local fork
 or host-JVM run is not evidence of G3H process recovery.
 
 This proves only one synthetic resumable native boundary and one explicit
@@ -376,5 +379,6 @@ not prove CLDC native-library compatibility, arbitrary host effects, media or
 network recovery, concurrent requests, scheduler semantics, exactly-once
 external work, general checkpoint coverage, or G3H acceptance. The local
 process test and fixture provenance are recorded in the [fixture notes](../tests/fixtures/README.md)
-and [manifest](../tests/fixtures/manifest.json); project readiness and gate
-evidence remain in the separately maintained status and validation documents.
+and [manifest](../tests/fixtures/manifest.json). Reviewed observations and
+measurement limits are in the [host evidence](wp04-host-evidence.md); project
+readiness and gate evidence remain in the status and validation documents.

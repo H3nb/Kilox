@@ -11,6 +11,7 @@ This index selects an **owning document** rather than introducing duplicate poli
 | First executable proof, supported bytecodes and rejection contract | [`wp02-execution-contract.md`](wp02-execution-contract.md) |
 | Historical W14 v1 checkpoint rules and bounded core-state restore | [`wp03-checkpoint-contract.md`](wp03-checkpoint-contract.md) |
 | Current local v2 synthetic host-request lifecycle, callback ownership, restore policy and G3H feasibility | [`wp04-host-feasibility-contract.md`](wp04-host-feasibility-contract.md) |
+| Local host-request process, ownership, hostile-input and measurement evidence | [`wp04-host-evidence.md`](wp04-host-evidence.md) |
 | Local checkpoint observations, review, measurements and limits | [`wp03-checkpoint-evidence.md`](wp03-checkpoint-evidence.md) |
 | Reference/exception prerequisites and source-only fixture research | [`wp02-reference-exception-research.md`](wp02-reference-exception-research.md) |
 | VM/host ownership, execution model, snapshot semantics and open design questions | [`architecture.md`](architecture.md) |

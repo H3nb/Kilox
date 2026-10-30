@@ -120,14 +120,19 @@ review, measurements and untested limits are recorded in
 evidence for the declared subset, not accepted G3 completion: unresolved G2
 and specification-use dependencies remain explicit.
 
-## WP04 host-boundary preparation
+## WP04 local host-boundary evidence
 
-The local [synthetic host contract](wp04-host-feasibility-contract.md), frozen
-at `17e8bf8b9bbb3703133e4a0709d2a44086720f30`, has independent source/state
-and fixture/process review. It is accepted for local implementation, not a
-G3H result. Its proof must recover a pending pure request after producer exit,
-consume an altered request argument, and distinguish owner, activation and
-sequence failures. Failed identity acquisition/restore must preserve the
-target and callback authority; an active unsupported request must remain
-completable after checkpoint/restore refusal. No executable evidence for this
-increment exists yet. Earlier gate/profile/rights limits remain unchanged.
+At corrected source `fd500deb9c1aea6c29f1c068f52f5fb90ff646cd`, the
+[synthetic host contract](wp04-host-feasibility-contract.md) has positive
+local implementation evidence and independent source/fixture review. A exits
+before B restores a pending echo; C consumes an altered argument. Token-field
+isolation, fresh activation, detached forks, retired authority, provider
+failure, unsupported-active refusal and state-preserving validation are
+exercised. A final Rust API audit corrected the initial Clone/Eq-law violation
+using explicit `fork_detached()`, preserving full equality and v2 data.
+
+Checks, original fixture reproduction, bounded mutation probes and measurements
+are recorded in [host evidence](wp04-host-evidence.md). The host must provide
+fresh identities, and these bindings perform no real external effect. This
+does not accept G3H or prove Java ME native services; earlier gate/profile and
+specification-use limits remain unchanged.

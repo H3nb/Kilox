@@ -145,6 +145,11 @@ not an assumption that swapping a heap alone is atomic.
 
 ## 10. Host requests and effect policy
 
+The local W15 [host contract](wp04-host-feasibility-contract.md) and
+[evidence](wp04-host-evidence.md) cover only synthetic echo and unsupported-active
+policies with v2 recovery. They do not establish production host services or
+the full runtime lifecycle described below.
+
 Conceptual lifecycle: guest issues a request; its thread either obtains a
 synchronous result or blocks with an explicit logical continuation; the host
 returns a completion event; the VM accepts it at a defined scheduling point.

@@ -46,6 +46,7 @@ fallback when a new public assignment cannot be created.
 | W12 guest exception propagation | `codex/wp02-exception-experiment`, final source head `e6542cd6aaf03194615daa6563aee85b38316beb`; initial implementation `ef5b5b7`. Original local/caller catches preserve the same Throwable identity and creation trace; ordered/range-correct handlers, stack clearing, uncaught identity and atomic unsupported null-throw failure are exercised. Author, coordinator and independent reviewer fmt/Clippy/49-test checks passed on the final source head. Fixture reviewer verified the original source/class hashes and separate mutation oracles. No CI or runtime/publication acceptance is inferred. |
 | W13 guest fields and static state | `codex/wp02-guest-state-experiment`; implementation `ae36e0b`, corrected source `e33e2b1048bcd1341f9fd567b7ef713fd90e57ef`, final documentation head `78b9ec669dc85198273139d889365bd73e971813`. Original GuestStateGraph returns zero and exposes four frames, linked object IDs, payloads and separate per-machine statics before `finish` PC 0. Immutable constructor receiver metadata survives local-0 replacement; helper unwinding does not complete construction. Independent source review and 61-test/fmt/Clippy checks passed; coordinator repeated checks at the final head and verified all nine class hashes and both canonical source hashes. No CI run. |
 | W14 bounded checkpoint and restore | `codex/wp03-checkpoint-experiment`; production source `1a90b1e6f02a739f94de11fd15ab133ca18f8730`, final test head `0a02be4bd385c3abb1e7a6f35ac3c2a466e7322a`. Bytes-and-entry-bound preparation, bounded versioned encoding, typed graph/frame validation and staged restore. A exits before B restores; traces/final graph agree, and C consumes an altered heap value. Independent source/fixture review, 69 local tests and coordinator probes/measurements passed within their stated scope. See [checkpoint evidence](wp03-checkpoint-evidence.md). No CI or accepted G3 claim. |
+| W15 synthetic host request and v2 restore | `codex/wp04-host-feasibility`; implementation `0668e0d1684203d32ad5815f8c652d391c0e90ed`, corrected source `fd500deb9c1aea6c29f1c068f52f5fb90ff646cd`. Owned pending continuation, fresh callback binding, typed event delivery, unsupported-active refusal, and A/B/C process proof. Parent audit found a Rust Clone/Eq-law violation; the correction exposes explicit `fork_detached()` and keeps full equality. Independent reviews and coordinator fmt/Clippy/82 tests plus one compile-fail doctest passed. See [host evidence](wp04-host-evidence.md) for probes, measurements and limits. No CI or accepted G3H claim. |
 
 The [execution contract](wp02-execution-contract.md) owns the exact subset.
 W11 uses real stepped Throwable-to-Object constructor frames and distinguishes
@@ -104,34 +105,39 @@ class-file or CLDC verification.
   validates suspended callers before their pending result exists, and commits
   only after complete validation. No dependency, unsafe code or host resource
   was added. Publication and runtime acceptance remain unassigned.
-- **W15 assignment: local WP04/G3H implementation; no executable evidence yet.** Baseline
+- **W15 local review complete; source/tests frozen.** Baseline
   `422311e8f3d7c01ba51fa37e1158963acc9d3625`; isolated branch
-  `codex/wp04-host-feasibility`. The host-feasibility contributor owns the
+  `codex/wp04-host-feasibility`. The host-feasibility contributor completed the
   host contract, code, original fixtures and process harness; the coordinator
-  owns status, validation and integration. Use the existing local assignment
-  fallback. No publication, new dependency, real host effect or profile/API
-  expansion is assigned.
-- The [synthetic host contract](wp04-host-feasibility-contract.md), frozen at
-  `17e8bf8b9bbb3703133e4a0709d2a44086720f30`, received independent source/state
-  and fixture/process review and is ready for local implementation. Follow-up
-  clarified native flags and their primary clauses, nonterminal precondition
-  stops, and isolated identity/sequence failure oracles. Owner/activation
-  identities are host-reserved prerequisites, never snapshot data. A cloned
-  logical state must not retain live callback authority.
-- W15 implements a pure echo request, one unsupported-active policy, explicit
-  pending continuation, event delivery/cancellation and bounded v2 restore.
-  Restore target eligibility precedes image identity checks; active requests
-  are not silently discarded. The integer `run()` helper returns immediately
-  with `None` at a host precondition, while `step()` carries its structured
-  reason. Preserve W14's logical proof, record intentional v1 rejection and
-  do not infer Java ME APIs from these project bindings. No G3/G3H acceptance
-  or resolution of WP02/profile/rights evidence follows. The next action is
-  frozen-code review and actual positive, malformed, ownership and process
-  evidence for the declared implementation.
+  owns handoff/integration.
+  Use the existing local assignment fallback. No publication, new dependency,
+  real host effect or Java ME API expansion was accepted.
+- The [host contract](wp04-host-feasibility-contract.md) and
+  [evidence](wp04-host-evidence.md) distinguish the native argument/return
+  boundary from project-defined asynchronous policy. Owner/activation
+  identities are host-reserved prerequisites, never checkpoint data.
+  `fork_detached()` preserves logical state without copying bound authority;
+  `IntMachine` deliberately does not implement Rust `Clone`. Full equality
+  remains available for state/authority comparisons. The correction is an API
+  change with no v2 byte-layout or native-execution change.
+- V2 restore preserves W14's logical recovery proof and intentionally rejects
+  v1 images. Restore target eligibility precedes image identity checks;
+  active requests are not silently discarded. Provider and validation failures
+  retain the target's state and binding. The integer `run()` helper stops with
+  `None` at a host boundary while `step()` carries its structured reason.
+  No G3/G3H acceptance or resolution of earlier WP02/profile/rights evidence
+  follows from these local results.
+- **Next action:** record a separate owner/branch for the WP05 virtual-thread
+  and scheduler contract. Define per-thread frames/outcomes, shared state,
+  instruction-budget fairness, monitor ownership/reentrancy, blocking/wakeup,
+  time, interrupt and checkpoint boundaries from the applicable primary
+  contracts before code. Preserve the existing core/host evidence; identify
+  unresolved normative dependencies rather than guess Java thread semantics.
 
 G2 remains partial. No general loader, class initialization, general heap,
 arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
 general checkpoint/restore, rewind, Android/JL-Mod Plus integration or
 certification is established. W14 supplies positive bounded core-recovery
 evidence, including process exit and independent restoration. G3 remains
-unaccepted while its preceding dependencies are unresolved.
+unaccepted while its preceding dependencies are unresolved. W15 adds positive
+synthetic host-boundary evidence; G3H is likewise unaccepted.
