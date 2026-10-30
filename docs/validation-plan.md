@@ -119,3 +119,15 @@ review, measurements and untested limits are recorded in
 [checkpoint evidence](wp03-checkpoint-evidence.md). This is positive technical
 evidence for the declared subset, not accepted G3 completion: unresolved G2
 and specification-use dependencies remain explicit.
+
+## WP04 host-boundary preparation
+
+The local [synthetic host contract](wp04-host-feasibility-contract.md), frozen
+at `17e8bf8b9bbb3703133e4a0709d2a44086720f30`, has independent source/state
+and fixture/process review. It is accepted for local implementation, not a
+G3H result. Its proof must recover a pending pure request after producer exit,
+consume an altered request argument, and distinguish owner, activation and
+sequence failures. Failed identity acquisition/restore must preserve the
+target and callback authority; an active unsupported request must remain
+completable after checkpoint/restore refusal. No executable evidence for this
+increment exists yet. Earlier gate/profile/rights limits remain unchanged.

@@ -104,20 +104,30 @@ class-file or CLDC verification.
   validates suspended callers before their pending result exists, and commits
   only after complete validation. No dependency, unsafe code or host resource
   was added. Publication and runtime acceptance remain unassigned.
-- **W15 assignment: local WP04/G3H contract preparation only.** Baseline
+- **W15 assignment: local WP04/G3H implementation; no executable evidence yet.** Baseline
   `422311e8f3d7c01ba51fa37e1158963acc9d3625`; isolated branch
   `codex/wp04-host-feasibility`. The host-feasibility contributor owns the
-  new bounded contract and its documentation-map entry; the coordinator owns
-  status, validation and integration. Separate source/state and fixture/process
-  reviewers check the frozen contract. Use the existing local assignment
-  fallback; no publication or source/test implementation is assigned yet.
-- W15 defines pending continuation, owner/timeline identity,
-  completion/cancellation, stale/duplicate event rejection, one unsupported
-  resource policy and restore failure before implementation. Preserve W14's
-  evidence and do not infer Java ME library semantics from this project-defined
-  host experiment. Contract research does not accept G3 or bypass the remaining
-  WP02/G2 or specification/rights evidence. The next action is independent
-  review of the frozen behavioral contract before any implementation decision.
+  host contract, code, original fixtures and process harness; the coordinator
+  owns status, validation and integration. Use the existing local assignment
+  fallback. No publication, new dependency, real host effect or profile/API
+  expansion is assigned.
+- The [synthetic host contract](wp04-host-feasibility-contract.md), frozen at
+  `17e8bf8b9bbb3703133e4a0709d2a44086720f30`, received independent source/state
+  and fixture/process review and is ready for local implementation. Follow-up
+  clarified native flags and their primary clauses, nonterminal precondition
+  stops, and isolated identity/sequence failure oracles. Owner/activation
+  identities are host-reserved prerequisites, never snapshot data. A cloned
+  logical state must not retain live callback authority.
+- W15 implements a pure echo request, one unsupported-active policy, explicit
+  pending continuation, event delivery/cancellation and bounded v2 restore.
+  Restore target eligibility precedes image identity checks; active requests
+  are not silently discarded. The integer `run()` helper returns immediately
+  with `None` at a host precondition, while `step()` carries its structured
+  reason. Preserve W14's logical proof, record intentional v1 rejection and
+  do not infer Java ME APIs from these project bindings. No G3/G3H acceptance
+  or resolution of WP02/profile/rights evidence follows. The next action is
+  frozen-code review and actual positive, malformed, ownership and process
+  evidence for the declared implementation.
 
 G2 remains partial. No general loader, class initialization, general heap,
 arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
