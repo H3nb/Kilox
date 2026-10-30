@@ -26,6 +26,20 @@ original guest class per operation, with no `Code` attribute:
 | `static native int hostEcho(int value)` | `hostEcho(I)I` requests the supplied integer and completes with that same integer | Pure, safe to reissue after restore |
 | `static native int unsupportedResource(int value)` | `unsupportedResource(I)I` denotes a synthetic active resource request; the harness performs no resource effect | `Unsupported while active`; checkpoint must refuse |
 
+For either hook, the only assigned method flags admitted are `ACC_STATIC`
+and `ACC_NATIVE`: no visibility flag (package-visible), no `ACC_FINAL`,
+`ACC_SYNCHRONIZED`, `ACC_ABSTRACT`, or `ACC_STRICT`; the declaration has no
+`Code` attribute. The hook-specific flag rule does not change W13's admission
+of ordinary guest helpers. Under JVMS Second Edition §4.6, conflicting
+visibility flags or `ACC_ABSTRACT` combined with the required static/native
+flags are structurally invalid and report `InvalidClassFile`. A legal method
+with other assigned flags is not malformed, but is outside the hook subset
+and reports `UnsupportedHostMethodFlags`; a legal abstract declaration does
+not bind as a native hook. Bits unassigned in this class-file edition must be
+ignored as §4.6 directs and do not add hook behavior. A `Code` attribute on a
+native method is invalid under §4.7.3. These are class-file admission
+diagnostics, not Java guest exception timing.
+
 Only these exact same-class static method declarations and reached
 `invokestatic` references are admitted by this experiment. Other native or
 external methods, Java ME services, general class loading, multiple pending
@@ -49,8 +63,9 @@ The JVMS Second Edition §6.5 `invokestatic` clause describes the static call
 operand/descriptor and the native-method boundary, including arguments passed
 to native code and a returned value pushed on the operand stack
 ([Oracle-hosted historical text](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)).
-Its class-file §4.6 method rules define native method flags/Code shape
-([Oracle-hosted class-file text](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)).
+Class-file §4.6 defines method flags, while §4.7.3 prohibits a `Code` attribute
+on native methods
+([Oracle-hosted historical class-file text](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)).
 It does not define asynchronous suspension, request IDs, callback freshness,
 checkpoint policy, or replay. Those are project policy below; do not describe
 them as Java or CLDC semantics. JSR 139 / MIDP implementation-access questions
@@ -69,6 +84,18 @@ continuation; no Rust call stack, closure, future, pointer, or thread stands in
 for it. With one VM thread and at most one request, this frame is the caller
 awaiting an `int` result. The caller's remaining operand-stack prefix is
 preserved exactly.
+
+If the machine is unbound or the next request sequence is the exhausted
+`u64::MAX` sentinel, the step instead returns a structured host precondition
+stop (`HostActivationRequired` takes precedence, then
+`RequestSequenceExhausted`). It leaves the
+outcome `Running` and leaves PC, stack, locals, pending request and sequence
+unchanged; it does not throw a guest exception or become a terminal host
+failure. After a missing binding is supplied, the same call can be stepped
+again. Sequence exhaustion requires restoring an earlier nonexhausted state
+or creating a new machine. `run(budget)` must surface either stop immediately
+and return; it must not retry a nonprogressing call at the same PC or spend
+the remaining budget in a loop.
 
 A pending record contains an operation tag, argument, nonwrapping logical
 request sequence, caller frame/method identity, call-site and continuation
@@ -155,6 +182,12 @@ including inability to obtain a fresh activation, changes neither the target's
 logical state nor its current owner/activation or event acceptance. Candidate
 bytes and all continuation/resource checks are validated before commit; the
 new activation becomes current only with a successful state commit.
+
+For a bound target, an identity-provider refusal or a returned activation
+equal to the target's current activation also rejects restore without changing
+the target or its binding. The VM can catch equality with that target's current
+activation; cross-machine and cross-process nonreuse remains the provider's
+obligation.
 
 `IntMachine` currently implements `Clone`. The host-aware contract retains
 logical cloning but makes a clone detached: it copies guest frames, heap,
@@ -251,9 +284,14 @@ post-call guest instruction trace and final result `12`, then exits. B prepares
 the same bytes and entry, restores the image with fresh host identities,
 receives the reissued request, injects the same result, and compares the guest
 continuation trace and final VM-visible state with A. The trace excludes
-transient request tokens. The test also sends A's old token to B and
+transient request tokens. Assert that A and B reserved different owner IDs.
+The test also sends A's old token to B and
 requires rejection without mutation, accepts B's token once, and rejects a
-duplicate. The owner mismatch demonstrates cross-instance isolation.
+duplicate. The A token differs in owner and activation, so also test a token
+with A's owner but B's activation and request sequence; this owner-only
+mismatch must be rejected without mutation before the genuine B token is
+accepted. A test-only token constructor suffices; no public token-forging API
+is added.
 
 For a valid-state use witness, copy the image, change only the pending
 `hostEcho` argument from 7 to 8, recompute the checksum, and restore it in a
@@ -273,13 +311,33 @@ alone would not prove it. Separately, try a malformed image against an
 eligible `Running`, request-free target and verify failure leaves its full
 logical state and active identity unchanged.
 
+For request-sequence isolation, run two identical `hostEcho(7)` calls in one
+activation, such as `hostEcho(7) + hostEcho(7)`. After request 1 completes and
+request 2 is pending, inject request 1's token with result 7. Owner and
+activation match, but sequence differs; rejection must preserve request 2,
+after which its own token completes the guest result 14.
+
+For identity-reservation atomicity, use two bound, request-free `Running`
+targets positioned immediately before their first host call, and the same
+valid pending-`hostEcho` image. On the first target, make the provider refuse a
+fresh activation; on the second, make it return that target's current
+activation. Each restore must fail with the full logical state and binding
+unchanged. Then issue the guest request on each target and accept a completion
+under its original activation. This separately proves provider failure and
+local activation-collision handling do not retire the live binding.
+
 Clone a machine while a pure request is pending as a separate ownership case:
 the clone retains the waiting caller but has no callback authority. Sending
 the original token to the clone must not accept it; after the clone is bound
 with fresh identities, its newly issued token works, while the original token
 still works only for the original machine.
 
-One active `unsupportedResource(I)I` checkpoint refusal must report its
+Position each machine immediately before the native call for the call-time
+failure cases. An unbound precondition and an exhausted
+`next_request_sequence` must each make `step` and `run(budget)` stop at the
+same PC with the same structured reason and no state change; binding repairs
+the first, while an earlier-state restore or new machine is required for the
+second. One active `unsupportedResource(I)I` checkpoint refusal must report its
 specific policy reason and preserve complete machine/request state; after a
 controlled completion or cancellation, the machine follows the stated
 transition, without any actual resource effect. Also apply the valid
