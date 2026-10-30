@@ -125,6 +125,11 @@ fn checkpoint_process_worker() {
         "A" => {
             let mut machine = prepare_guest();
             stop_before_finish_field_read(&mut machine);
+            let (_, child, _) = finish_arguments(&machine);
+            assert_eq!(
+                machine.instance_field(child, b"next", b"LGuestStateGraph;"),
+                Some(Value::Null)
+            );
             let image = machine.checkpoint().expect("encode running safe point");
             let mut file = File::create(&image_path).expect("create checkpoint file");
             file.write_all(&image).expect("write complete checkpoint");
@@ -138,6 +143,11 @@ fn checkpoint_process_worker() {
             machine
                 .restore_checkpoint(&fs::read(image_path).expect("read A image"))
                 .expect("restore exact A state in fresh process");
+            let (_, child, _) = finish_arguments(&machine);
+            assert_eq!(
+                machine.instance_field(child, b"next", b"LGuestStateGraph;"),
+                Some(Value::Null)
+            );
             let report = continue_and_report(&mut machine, Some(0));
             fs::write(report_path, report).expect("write restorer report");
         }
@@ -146,6 +156,11 @@ fn checkpoint_process_worker() {
             machine
                 .restore_checkpoint(&fs::read(image_path).expect("read alternate image"))
                 .expect("restore altered valid state in fresh process");
+            let (_, child, _) = finish_arguments(&machine);
+            assert_eq!(
+                machine.instance_field(child, b"next", b"LGuestStateGraph;"),
+                Some(Value::Null)
+            );
             let report = continue_and_report(&mut machine, Some(15));
             fs::write(report_path, report).expect("write altered-state report");
         }
@@ -241,12 +256,16 @@ fn continue_and_report(machine: &mut IntMachine, expected: Option<i32>) -> Strin
     else {
         panic!("child payload is not int")
     };
+    assert_eq!(
+        machine.instance_field(child, b"next", b"LGuestStateGraph;"),
+        Some(Value::Null)
+    );
     assert_eq!(alias, child);
     let mut report = String::new();
     use std::fmt::Write as _;
     write!(
         report,
-        "trace:\n{trace}result={result}\nroot={}\nconstructor_calls={calls}\nparent={}\nchild={}\nalias={}\nparent_next={}\nparent_payload={parent_payload}\nchild_payload={child_payload}\nobject_count={}\n",
+        "trace:\n{trace}result={result}\nroot={}\nconstructor_calls={calls}\nparent={}\nchild={}\nalias={}\nparent_next={}\nchild_next=null\nparent_payload={parent_payload}\nchild_payload={child_payload}\nobject_count={}\n",
         root.logical_id(),
         parent.logical_id(),
         child.logical_id(),
