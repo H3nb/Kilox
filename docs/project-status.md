@@ -127,22 +127,45 @@ class-file or CLDC verification.
   `None` at a host boundary while `step()` carries its structured reason.
   No G3/G3H acceptance or resolution of earlier WP02/profile/rights evidence
   follows from these local results.
-- **W16 assignment: WP05 contract and prerequisite research only.** Baseline
-  `4c908d86bb44fc2c6c03f20ed84056e50636877b`; isolated branch
-  `codex/wp05-virtual-concurrency`. The concurrency contributor owns the new
-  contract and map entry; the coordinator owns status, validation and
-  integration. Separate source/state and fixture/process reviewers check the
-  frozen result. Use the local assignment fallback. No source/test changes,
-  publication, dependency or Java thread-support claim is assigned yet.
-- W16 defines per-thread frames/outcomes, shared state, instruction-budget
-  fairness, monitor ownership/reentrancy, blocking/wakeup, time, interrupt and
-  checkpoint boundaries from applicable version-specific primary contracts.
-  It must identify prerequisites in the current entry/method, type and native
-  model; preparation is not permission to approximate missing Java APIs or
-  replace the runtime goal with a scheduler-only result. Preserve core/host
-  evidence and identify unresolved normative dependencies rather than guess.
-  The next action is review of the dependency-aware contract and its bounded
-  implementation proposal before any code assignment.
+- **W16 contract review complete; no source changes.** Contract head
+  `c475d851535ec8ec42d1ea5ebbaee44970f69ee4` follows draft `f4537e6` and
+  review corrections `383d827`. Separate source/state and fixture/process
+  reviews confirmed multi-root union preparation, coherent launch selection,
+  timed-wait linked indexes, global execution-failure policy and terminal
+  lifecycle validation. The coordinator strengthened the process witness to
+  compare global interleaving, not only independent per-thread traces.
+- The standalone research publication candidate is `e53852be446eebc8c495cb1d6fc5fe546cb8282b`
+  on `codex/wp05-contract-publication`, based on public main `5b25524`.
+  It contains only the reviewed contract, one documentation-map row and public
+  status updates; it excludes this local implementation stack. Exact-head
+  publication review and CI are pending. The coordinator alone integrates it.
+- **W17 assignment: local WP05 scheduler backend.** Starting head
+  `c475d851535ec8ec42d1ea5ebbaee44970f69ee4`; branch
+  `codex/wp05-virtual-concurrency`. The concurrency contributor owns source,
+  original fixtures/provenance and executable tests for the first slice in the
+  [reviewed concurrency contract](wp05-concurrency-contract.md#dependency-order-and-first-increment).
+  The coordinator owns status/validation/evidence and integration; separate
+  source/state and fixture/process reviewers inspect the frozen implementation.
+  Use the existing local assignment fallback. Authorized work is original local
+  implementation, checks and focused commits; no publication, dependency,
+  Java Thread API, G4 acceptance, Android or real host effect is assigned.
+- W17 must reuse one interpreter and one multi-root-prepared method table,
+  with shared heap/statics and per-thread frames/outcomes. Preserve W15 callback
+  authority and explicit `fork_detached()`; do not introduce Rust `Clone` on
+  a live machine. The aggregate 64-frame/object/thread bounds, 32-instruction
+  quantum, checked admission, version-3 atomic restore and unsupported-state
+  refusals are acceptance conditions. Volatile admission applies generically
+  to the supported field types, without fixture-name special cases.
+- The W17 process witness must capture an already-terminal uncaught context,
+  at least two Ready IDs in rotated order, and a selected context with a partial
+  quantum whose continuation reaches its saved rotation boundary before return
+  or blocking. Four original entry roots can protect these conditions in one
+  fixture. A/B must match the global ordered thread/method/PC trace and final
+  state; C must consume the saved altered field after publication but before
+  the consumer's read. Include meaningful execution-failure, multi-root
+  rejection and correctly checksummed invalid-restore evidence. Run relevant
+  fmt/Clippy/locked tests, retain previous core/host regression proof, and freeze
+  focused commits for independent review before acceptance.
 
 G2 remains partial. No general loader, class initialization, general heap,
 arrays, GC, general guest exception handling, concurrency, JAR/MIDlet runtime,
