@@ -409,7 +409,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
     ] {
         let mut target = prepare_guest();
         stop_before_finish_field_read(&mut target);
-        let before = target.clone();
+        let before = target.fork_detached();
         assert_eq!(target.restore_checkpoint(&malformed), Err(expected));
         assert_eq!(target, before);
         assert_eq!(target.run(10_000), Some(0));
@@ -430,7 +430,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
     ] {
         let mut target = prepare_guest();
         stop_before_finish_field_read(&mut target);
-        let before = target.clone();
+        let before = target.fork_detached();
         assert_eq!(target.restore_checkpoint(&candidate), Err(expected));
         assert_eq!(target, before);
         assert_eq!(target.run(10_000), Some(0));
@@ -441,7 +441,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
     write_checksum(&mut wrong_version);
     let mut target = prepare_guest();
     stop_before_finish_field_read(&mut target);
-    let before = target.clone();
+    let before = target.fork_detached();
     assert_eq!(
         target.restore_checkpoint(&wrong_version),
         Err(CheckpointError::UnsupportedRuntimeVersion)
@@ -476,7 +476,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
             .unwrap();
     let mut terminal = IntMachine::new(terminal_program);
     assert_eq!(terminal.run(10_000), Some(0));
-    let before = terminal.clone();
+    let before = terminal.fork_detached();
     assert_eq!(
         terminal.restore_checkpoint(&image),
         Err(CheckpointError::BusyTarget)
@@ -487,7 +487,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
     let unbound = IntProgram::prepare_reference_program(&class, b"evaluate", b"()I").unwrap();
     let mut target = IntMachine::new(unbound);
     stop_before_finish_field_read(&mut target);
-    let before = target.clone();
+    let before = target.fork_detached();
     assert_eq!(target.checkpoint(), Err(CheckpointError::UnboundProgram));
     assert_eq!(
         target.restore_checkpoint(&image),
@@ -541,7 +541,7 @@ fn checkpoint_binding_includes_selected_entry_and_preserves_suspended_state() {
         IntProgram::prepare_reference_program_from_bytes(CHECKPOINT_STATE, b"altEntry", b"()I")
             .unwrap(),
     );
-    let before = different_entry.clone();
+    let before = different_entry.fork_detached();
     assert_eq!(
         different_entry.restore_checkpoint(&image),
         Err(CheckpointError::ProgramMismatch)
@@ -624,7 +624,7 @@ fn frame_pc_offset(image: &[u8], frame_index: usize) -> usize {
 fn assert_atomic_failure(image: Vec<u8>, expected: CheckpointError) {
     let mut target = prepare_guest();
     stop_before_finish_field_read(&mut target);
-    let before = target.clone();
+    let before = target.fork_detached();
     assert_eq!(target.restore_checkpoint(&image), Err(expected));
     assert_eq!(target, before);
     assert_eq!(target.run(10_000), Some(0));

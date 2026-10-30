@@ -2591,6 +2591,17 @@ enum HostBindingState {
     Retired,
 }
 
+/// A bounded guest machine and its current host-callback authority.
+///
+/// This type intentionally does not implement [`Clone`]. An explicit detached
+/// logical fork is available through [`IntMachine::fork_detached`].
+///
+/// ```compile_fail
+/// use j2me_vm::execution::IntMachine;
+///
+/// fn requires_clone<T: Clone>() {}
+/// requires_clone::<IntMachine>();
+/// ```
 #[derive(Debug, PartialEq, Eq)]
 pub struct IntMachine {
     program: IntProgram,
@@ -2601,25 +2612,6 @@ pub struct IntMachine {
     pending_host_call: Option<PendingHostCall>,
     next_request_sequence: u64,
     host_binding: HostBindingState,
-}
-
-impl Clone for IntMachine {
-    fn clone(&self) -> Self {
-        Self {
-            program: self.program.clone(),
-            frames: self.frames.clone(),
-            objects: self.objects.clone(),
-            static_fields: self.static_fields.clone(),
-            outcome: self.outcome,
-            pending_host_call: self.pending_host_call,
-            next_request_sequence: self.next_request_sequence,
-            host_binding: if matches!(self.host_binding, HostBindingState::Bound { .. }) {
-                HostBindingState::Unbound
-            } else {
-                self.host_binding
-            },
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2639,6 +2631,35 @@ pub enum Step {
 }
 
 impl IntMachine {
+    /// Create a logical fork without copying bound callback authority.
+    ///
+    /// A bound source produces an unbound fork while remaining bound itself.
+    /// Unbound and retired binding states are preserved. A pending pure request
+    /// can be reissued after the fork receives fresh host identities; a pending
+    /// unsupported resource request remains unavailable. Equality includes the
+    /// binding state, so a bound machine and its detached fork are unequal.
+    ///
+    /// This is an explicit operation rather than [`Clone`]: Rust documents that
+    /// for a type implementing both `Clone` and `Eq`, `x.clone() == x` is
+    /// required. Dropping callback authority would violate that law
+    /// ([Rust `Clone` and `PartialEq`/`Eq`](https://doc.rust-lang.org/std/clone/trait.Clone.html#clone-and-partialeqeq)).
+    pub fn fork_detached(&self) -> Self {
+        Self {
+            program: self.program.clone(),
+            frames: self.frames.clone(),
+            objects: self.objects.clone(),
+            static_fields: self.static_fields.clone(),
+            outcome: self.outcome,
+            pending_host_call: self.pending_host_call,
+            next_request_sequence: self.next_request_sequence,
+            host_binding: if matches!(self.host_binding, HostBindingState::Bound { .. }) {
+                HostBindingState::Unbound
+            } else {
+                self.host_binding
+            },
+        }
+    }
+
     pub fn new(program: IntProgram) -> Self {
         assert!(
             program.methods[program.entry].parameters.is_empty(),
@@ -6240,14 +6261,14 @@ mod tests {
     }
 
     #[test]
-    fn clone_drops_callback_authority_and_rebind_reissues_only_pure_calls() {
+    fn detached_fork_drops_callback_authority_and_rebind_reissues_only_pure_calls() {
         let mut original = IntMachine::new(prepare_host_request(b"evaluate"));
         let mut original_provider = test_provider(21, 22);
         original.bind_host(&mut original_provider).unwrap();
         assert_eq!(original.run(100), None);
         let original_request = original.pending_host_request().unwrap();
 
-        let mut detached = original.clone();
+        let mut detached = original.fork_detached();
         assert_ne!(
             detached, original,
             "active authority participates in equality"
@@ -6276,7 +6297,7 @@ mod tests {
         let mut unsupported_provider = test_provider(31, 32);
         unsupported.bind_host(&mut unsupported_provider).unwrap();
         assert_eq!(unsupported.run(100), None);
-        let mut detached_unsupported = unsupported.clone();
+        let mut detached_unsupported = unsupported.fork_detached();
         let mut forbidden_provider = test_provider(33, 34);
         assert_eq!(
             detached_unsupported.bind_host(&mut forbidden_provider),
@@ -6299,6 +6320,12 @@ mod tests {
 
         machine.retire_host().unwrap();
         assert_eq!(machine.pending_host_request(), None);
+        let mut fork = machine.fork_detached();
+        assert_eq!(fork, machine, "forking a retired machine preserves closure");
+        assert_eq!(
+            fork.bind_host(&mut provider),
+            Err(HostBindingError::Retired)
+        );
         let before = host_state_snapshot(&machine);
         assert_eq!(
             machine.complete_host_request(request.token, 7),

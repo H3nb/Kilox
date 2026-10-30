@@ -201,27 +201,26 @@ the target or its binding. The VM can catch equality with that target's current
 activation; cross-machine and cross-process nonreuse remains the provider's
 obligation.
 
-`IntMachine` currently implements `Clone`. The host-aware contract retains
-logical cloning but makes a clone detached: it copies guest frames, heap,
-statics, and any pending logical continuation, while dropping live callback
-authority. A detached clone cannot issue or accept host events, or restore a
-pending host request, until the embedding binds fresh owner/activation
-identities. Binding a clone with a pending pure call reissues that logical
-request with a new token. A clone carrying `unsupportedResource` remains
-detached and blocked; it cannot rebind or checkpoint that active operation
-and can only be inspected or discarded. The original machine keeps its own
-authority and can still complete or cancel its request. Clone must not copy or
-share the original token; machine equality must include active identity and
-must not ignore epoch changes to preserve a test shortcut. An unbound no-host
-machine still clones to an equal logical state; only an existing host binding
-is dropped. W14's no-host execution and core-state eligibility remain
-available to unbound machines under the current v2 wire format.
+`IntMachine` deliberately does not implement Rust `Clone`. It also implements
+`Eq`, and callback authority participates in equality. Rust's documented
+`Clone`/`PartialEq`/`Eq` law requires `x.clone() == x` for an `Eq` type; dropping
+bound authority during trait cloning would violate that law ([Rust `Clone` and
+`PartialEq`/`Eq`](https://doc.rust-lang.org/std/clone/trait.Clone.html#clone-and-partialeqeq)).
+Immutable `IntProgram` definitions remain `Clone`.
 
-This detached-clone choice keeps the existing clone operation useful for
-logical test/fork state without duplicating callback rights. Removing `Clone`
-would avoid detached-state rules but would change current call sites; sharing a
-cloneable callback identity would admit cross-instance events. The latter is
-rejected.
+The explicit `IntMachine::fork_detached` operation copies guest frames, heap,
+statics, and any pending logical continuation. It drops a bound source's live
+callback authority while leaving the source unchanged; the result is unbound
+and unequal to its bound source. A fork from an unbound machine remains equal
+to the source, while a fork from a retired machine remains retired. An unbound
+fork cannot issue or accept host events until the embedding binds fresh
+owner/activation identities. Binding a fork with a pending pure call reissues
+that logical request with a new token. A fork carrying `unsupportedResource`
+remains unavailable: it cannot rebind or checkpoint that active operation and
+can only be inspected or discarded. The explicit operation never copies or
+shares the original callback token. W14's no-host execution and core-state
+eligibility remain available to unbound machines under the current v2 wire
+format.
 
 ## Checkpoint identity and eligibility
 
