@@ -4,6 +4,9 @@
 backend and its dependencies; it is not implementation evidence, G4 acceptance,
 or a Java ME thread-support claim. Public `main` remains single-threaded. The
 local W14/W15 checkpoint and host-request experiments are separate evidence.
+Implementation observations below refer to unpublished local W14/W15
+experiments, not capabilities or source on public `main`. This contract is
+standalone research and does not establish API acceptance or rights clearance.
 
 ## Authority and scope
 
@@ -61,11 +64,12 @@ versioned primary source before claiming support.
 One VM owns the shared guest heap, class/static state, virtual clock, monitor
 table, host-event boundary, and a bounded table of logical threads. Retain the
 current VM-wide 64-frame and 64-object limits for the first backend, add a
-64-record logical-thread limit, and retain the 1 MiB checkpoint cap. With one
-blocked cause per context, this also bounds monitor, timer and pending-request
-queue entries by 64. Existing method, code, local and operand-stack limits
-remain in force. Frames remain subject to the aggregate VM-wide cap, so each
-started live thread consumes at least one of the 64 frame slots. These are
+64-record logical-thread limit, and retain the 1 MiB checkpoint cap. A blocked
+context may have linked indexes in more than one queue (for example, an
+`Object.wait` wait-set entry and its timeout timer); each individual index is
+bounded by the 64-thread limit. Existing method, code, local and operand-stack
+limits remain in force. Frames remain subject to the aggregate VM-wide cap, so
+each started live thread consumes at least one of the 64 frame slots. These are
 project resource limits, not CLDC maxima; changing them requires compatibility
 and restore review. Exhaustion stops private launch setup before execution;
 mapping Java API allocation or start exhaustion to guest-visible errors remains
@@ -97,6 +101,18 @@ must not impersonate `Thread.start()` or count as API support. One interpreter
 driver keeps guest scheduling state visible to checkpoints and avoids hidden
 OS-thread stacks.
 
+The backend needs one multi-root preparation, not several single-root programs
+merged or cloned after preparation. It accepts ordered `(name, ()I)` static
+entry tuples. Duplicate tuples are rejected; each tuple must resolve to exactly
+one declared static method with that descriptor, and every root is validated.
+If any root or reachable helper is missing, ambiguous, or unsupported,
+preparation rejects the whole launch before execution. The preparer computes
+and validates the union of the roots' supported same-class static call
+closures. It assigns one shared deterministic method table; each method has
+one program method ID across all roots and helper calls. Launch order is
+separate from the shared code table, while the complete ordered root tuple
+list is bound into program and snapshot identity.
+
 Each thread has one primary state: `New`, `Ready`, `Running` (the selected
 context), `Blocked` with exactly one cause, or `Terminated` with a normal or
 uncaught-exception outcome. The eventual CLDC `Thread` API maps to these states:
@@ -118,6 +134,18 @@ exception terminates only its own context; it must not corrupt another thread's
 frames or the VM's shared state. Application/runtime policy for reporting an
 uncaught exception and deciding when a MIDlet session ends is a later WP06
 dependency.
+
+Keep runtime execution failures separate from guest exceptions. If a supported
+instruction reaches a non-guest execution/resource failure, such as a bounded
+frame or object limit, the driver stops globally with a structured
+`ExecutionFailed { thread_id, pc, reason }` machine outcome. The failing
+instruction is atomic: it changes no frame, PC, operand, heap or static state.
+This is a machine failure, not a thread-termination transition; the selected
+context remains at the failing PC. Other contexts and shared state remain
+inspectable as they stood at failure, but no peer continues after it. Do not
+turn the error into a guest `Throwable`, return a normal result, or retry the failing instruction. This terminal
+execution-failure state is not checkpoint-eligible; a prior valid checkpoint
+remains the recovery point.
 
 CLDC `Object.wait` requires monitor ownership; a non-owner call reports
 `IllegalMonitorStateException`, while a null receiver raises
@@ -323,7 +351,10 @@ A complete threaded image preserves shared statics and heap IDs, including
 VM-owned special object state such as the bounded Throwable null-message value
 and logical creation trace; each thread's
 frames, locals, stacks, current PC, call-site/return continuation, priority,
-interrupt status, `Thread`/`Runnable` associations and lifecycle outcome;
+interrupt status, `Thread`/`Runnable` associations, blocked cause, wait reentry
+count and deferred wake result, and lifecycle outcome; retain the IDs and
+outcomes of contexts that have terminated normally or by uncaught guest
+exception while peers remain live, even after their frames are removed;
 ready-queue order and selected-thread quantum; monitor owners, recursion
 counts, entry queues and wait sets; virtual clock, deadlines, timer order and
 the next timer-registration sequence; the next thread ID and host-request
@@ -337,25 +368,37 @@ Decode into bounded candidate state, then validate before commit. Check limits,
 unique thread IDs and a saved next-ID greater than all IDs in the image;
 validate every thread's frame/PC/call chain and verifier facts, and exactly
 one primary state per record. `Running` matches the selected slot; `Ready`
-appears once in the ready queue; `Blocked` matches exactly one wait/entry
-queue, timer, target-termination wait or pending request; `New` and `Terminated` appear in none of those
-execution locations. At a quiescent safepoint with no runnable context, the
-selected slot is empty; while execution is runnable, exactly one context is
-`Running` and selected. Every queued ID must exist once.
-Monitor owners and waiters must exist, recursion counts must be coherent,
-and a thread's blocked reason must match its queue/timer/join target/pending
-call. Object and class references must resolve and agree with the prepared
-layouts. Due timers are delivered as ordinary scheduler transitions before a
-requested capture; serialization itself does not advance time or deliver
+appears once in the ready queue; `New` and `Terminated` appear in no runnable or
+blocked index. At a quiescent safepoint with no runnable context, the selected
+slot is empty; while guest execution is runnable, exactly one context is
+`Running` and selected. Every queue and timer index has unique, live thread IDs
+and no orphan registrations.
+
+A blocked thread has exactly one logical cause, with all indexes required by
+that cause. Monitor entry has one entry-queue membership. `Object.wait` has one
+wait-set membership and, when timed, one timer registration as well; notify,
+timeout or interruption removes the wait-set and timer indexes atomically and
+transfers the thread to monitor-entry competition. A sleeping thread has one
+timer only, a joiner resolves to its target's termination wait, and a host wait
+resolves to one pending request. Preserve the wait's saved reentry count and
+deferred completion result while the thread waits to reacquire the monitor.
+Reject missing, duplicate or incompatible memberships rather than collapsing
+them into one generic queue slot. Monitor owners and waiters must exist,
+recursion counts must be coherent, and each blocked reason must agree with its
+associated indexes. Object and class references must resolve and agree with the
+prepared layouts. Due timers are delivered as ordinary scheduler transitions
+before a requested capture; serialization itself does not advance time or deliver
 events. Special-object metadata such as Throwable creation traces must resolve
-to saved logical thread/method/PC identities, never host stacks. Callback sequences must be
+to program method/PC identities and any logical thread references the format
+actually records, never host stacks. Callback sequences must be
 unique, monotonic and attached to one awaiting thread; the saved next-request
 sequence exceeds every pending request sequence. No in-progress or
 uninitialized allocation, active constructor, unsupported resource,
 half-applied event or host native stack may disappear from the image.
 
 Images over 1 MiB are rejected before writing or decoding; checkpoint failure
-does not change the running VM. Any invalid or incompatible image leaves the target's full logical state,
+does not change the running VM. Any invalid or incompatible image leaves the
+target's full logical state,
 binding, callback acceptance and event queue unchanged. For a valid restore,
 reserve fresh callback authority only after validation, then atomically commit
 the VM state and reissue supported pending requests. If reservation fails, the
@@ -378,14 +421,16 @@ log, never inferred from the new process's wall clock.
 | Versioned whole-scheduler snapshots and atomic restore | G4 checkpoint claims | W14/W15 formats are single-threaded; new scheduler/block/monitor/time state requires incompatible versioned encoding and hostile-state validation. |
 
 The proposed first implementation is a **scheduler-backend feasibility slice**,
-not Java `Thread` support. Its private test launch plan selects two to 64
-unique static guest entry methods with descriptor `()I` from one
-prepared same-class program. The launch transition creates every logical
-context before the first guest instruction and marks them ready; its ordered
-entry list sets the initial round-robin cursor. Each gets a root frame, the
-same project baseline priority, a stable logical ID and an independent
-terminal result; all share that program's heap/statics. The launch plan is part
-program/snapshot identity. It is a harness/backend entry contract, not a
+not Java `Thread` support. Its private launch plan selects two to 64 unique
+static `()I` entry tuples from one multi-root-prepared same-class program. One
+atomic launch transition creates every logical context and root frame before
+guest execution. At the first checkpointable state, the first ordered entry is
+`Running` and selected with a full 32-instruction quantum; the others are
+`Ready` in launch order. No intermediate state with runnable work but no
+selected thread is checkpointable. Each context has the same project baseline
+priority, a stable logical ID and an independent terminal result; all share the
+prepared program's heap, statics and method table. The complete launch plan is
+part of program and snapshot identity. It is a harness/backend contract, not a
 Java-defined constructor or fake `Thread.start()` implementation.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
@@ -407,14 +452,22 @@ no broader Java memory-model claim follows. Inspection must show the peer publis
 the first context remains live in the loop, then both finish under the
 equal-priority budget with inspectable per-context results and frame traces.
 Add a third entry that exits by uncaught guest exception while a peer continues
-to protect outcome isolation. Stop at a selected global scheduler boundary
-with multiple contexts live. Producer A writes, flushes and closes the image,
-then continues to record its post-stop trace and outcomes and exits
+to protect outcome isolation. In a separate bounded launch, exercise object-
+limit `ExecutionFailed`: assert its thread ID, PC and reason, no failed-step
+mutation, unchanged peer/shared state, and checkpoint refusal; do not expect a
+guest `OutOfMemoryError`. Stop at a selected global scheduler boundary with
+multiple contexts live and a nontrivial ready-queue order. At that stop,
+require the selected thread to have 1–31 instructions remaining in its quantum,
+and retain any entry that has already returned or terminated by uncaught guest
+exception alongside the live contexts. Producer A writes, flushes and closes
+the image, then continues to record its post-stop trace and outcomes and exits
 successfully. A supervisor with no VM waits for that exit before it starts
-fresh process B to restore and continue. Compare per-thread instruction traces,
-shared fields, and terminal outcomes. In fresh process C, restore a
-valid-checksum image whose
-saved result field was changed; continuation must observe that saved value,
+fresh process B to restore and continue. Compare the single global ordered
+continuation trace of `(thread ID, method ID, PC)` steps, as well as per-thread
+traces, shared fields, and terminal outcomes. In fresh process C, restore a
+valid-checksum image captured after the publisher has stored the flag and
+result but before the waiting context consumes that result, with the saved
+result field changed; continuation must observe that saved value,
 proving the decoder uses image state rather than restarting the launch plan.
 Include checksum/truncation plus correctly checksummed
 invalid PC, duplicate/missing run-queue membership, wrong launch identity,
