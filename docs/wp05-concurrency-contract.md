@@ -349,12 +349,13 @@ interpretation changes.
 
 A complete threaded image preserves shared statics and heap IDs, including
 VM-owned special object state such as the bounded Throwable null-message value
-and logical creation trace; each thread's
-frames, locals, stacks, current PC, call-site/return continuation, priority,
-interrupt status, `Thread`/`Runnable` associations, blocked cause, wait reentry
-count and deferred wake result, and lifecycle outcome; retain the IDs and
-outcomes of contexts that have terminated normally or by uncaught guest
-exception while peers remain live, even after their frames are removed;
+and logical creation trace; every thread record's ID, priority, interrupt
+status, `Thread`/`Runnable` associations and lifecycle outcome. For each live
+execution context, preserve frames, locals, stacks, current PC,
+call-site/return continuation, blocked cause, wait reentry count and deferred
+wake result. A `New` or `Terminated` context has no execution frames; retain
+each terminated context's ID and outcome while peers remain live, even after
+its frames are removed;
 ready-queue order and selected-thread quantum; monitor owners, recursion
 counts, entry queues and wait sets; virtual clock, deadlines, timer order and
 the next timer-registration sequence; the next thread ID and host-request
@@ -366,13 +367,16 @@ handles are never serialized.
 
 Decode into bounded candidate state, then validate before commit. Check limits,
 unique thread IDs and a saved next-ID greater than all IDs in the image;
-validate every thread's frame/PC/call chain and verifier facts, and exactly
-one primary state per record. `Running` matches the selected slot; `Ready`
-appears once in the ready queue; `New` and `Terminated` appear in no runnable or
-blocked index. At a quiescent safepoint with no runnable context, the selected
-slot is empty; while guest execution is runnable, exactly one context is
-`Running` and selected. Every queue and timer index has unique, live thread IDs
-and no orphan registrations.
+validate the frame/PC/call chain and verifier facts for each live
+`Running`/`Ready`/`Blocked` context, and exactly one primary state per record.
+`Running` matches the selected slot; `Ready` appears once in the ready queue.
+`New` and `Terminated` contexts have no execution frames and appear in no
+runnable or blocked index. Validate a `New` context's unstarted state and a
+`Terminated` context's outcome; an uncaught-exception outcome must reference a
+valid guest `Throwable`. At a quiescent safepoint with no runnable context, the
+selected slot is empty; while guest execution is runnable, exactly one context
+is `Running` and selected. Every queue and timer index has unique, live thread
+IDs and no orphan registrations.
 
 A blocked thread has exactly one logical cause, with all indexes required by
 that cause. Monitor entry has one entry-queue membership. `Object.wait` has one
