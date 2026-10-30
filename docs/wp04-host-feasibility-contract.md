@@ -1,0 +1,304 @@
+# WP04 synthetic host-request feasibility contract
+
+**Status:** W15 local design contract, pending independent review. This is a
+bounded G3H experiment proposal, not an implementation or gate result. It
+builds on the W13 execution subset and W14 checkpoint format; it does not
+establish CLDC/MIDP acceptance, specification-use clearance, or production
+host-resource recovery. See the [WP02 execution contract](wp02-execution-contract.md)
+and [WP03 checkpoint contract](wp03-checkpoint-contract.md) for the existing
+admission and v1 snapshot boundaries.
+
+## Purpose and boundary
+
+Exercise one guest-to-host call that suspends with a VM-owned logical
+continuation, can be checkpointed while pending, and resumes after a fresh
+process restores it. A second synthetic request demonstrates explicit refusal
+to checkpoint an active unrecoverable-resource policy. Neither request opens a
+real resource or performs network, media, storage, UI, or other external
+effects. These are project test bindings, not Java ME APIs or a general native
+method facility.
+
+Use one package-visible, static, native, unsynchronized declaration in the
+original guest class per operation, with no `Code` attribute:
+
+| Guest declaration | Project binding | Recovery policy |
+| --- | --- | --- |
+| `static native int hostEcho(int value)` | `hostEcho(I)I` requests the supplied integer and completes with that same integer | Pure, safe to reissue after restore |
+| `static native int unsupportedResource(int value)` | `unsupportedResource(I)I` denotes a synthetic active resource request; the harness performs no resource effect | `Unsupported while active`; checkpoint must refuse |
+
+Only these exact same-class static method declarations and reached
+`invokestatic` references are admitted by this experiment. Other native or
+external methods, Java ME services, general class loading, multiple pending
+requests, multiple guest threads, and calls outside the W13 closure remain
+unsupported. The guest class is already initialized under W13's explicit
+precondition; this experiment adds no `<clinit>` or class-initialization
+semantics. Legacy integer preparers retain their existing exclusions and do
+not dispatch these hooks. A program without either synthetic declaration
+remains runnable and checkpointable under the W14 no-host path without host
+identities. A host-capable program must be bound before reaching the synthetic
+native call; without a binding, the call reports a host-policy precondition
+failure before changing its PC or stack.
+
+An ordinary `invokestatic` to an exact synthetic native declaration is chosen
+over a private test opcode: it uses the existing guest call path and the
+specification's declared native boundary, while the added suspension policy
+stays explicit. A custom opcode would require a second decoding/execution
+surface without improving the G3H evidence.
+
+The JVMS Second Edition §6.5 `invokestatic` clause describes the static call
+operand/descriptor and the native-method boundary, including arguments passed
+to native code and a returned value pushed on the operand stack
+([Oracle-hosted historical text](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)).
+Its class-file §4.6 method rules define native method flags/Code shape
+([Oracle-hosted class-file text](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)).
+It does not define asynchronous suspension, request IDs, callback freshness,
+checkpoint policy, or replay. Those are project policy below; do not describe
+them as Java or CLDC semantics. JSR 139 / MIDP implementation-access questions
+remain outside this contract and unresolved.
+
+## Pending call and event lifecycle
+
+The `invokestatic` that reaches an admitted native declaration is one guest
+instruction. Before changing the frame, the interpreter confirms a valid
+host activation, descriptor, operand types, one available pending-request
+slot, and an issuable request sequence. The step then consumes the integer
+argument, advances the caller PC to the instruction after the call, pushes no
+result, records a pending request, and changes the machine outcome from
+`Running` to `AwaitingHost`. The guest frame remains the explicit
+continuation; no Rust call stack, closure, future, pointer, or thread stands in
+for it. With one VM thread and at most one request, this frame is the caller
+awaiting an `int` result. The caller's remaining operand-stack prefix is
+preserved exactly.
+
+A pending record contains an operation tag, argument, nonwrapping logical
+request sequence, caller frame/method identity, call-site and continuation
+PCs, and the `int` result contract. The VM validates that the saved call site
+is the admitted `invokestatic`, that its descriptor matches, that the caller
+PC is its continuation, and that the current stack is the call's post-argument,
+pre-result state. A completion is accepted only at the explicit host/VM
+boundary, never by re-entering the VM during an instruction.
+
+The suspension step returns one `HostRequest` record to the embedding with its
+current token, operation and argument. While the machine remains
+`AwaitingHost`, stepping makes no progress and emits no second request. A
+successful restore or rebind of a pending pure request emits one new record
+for the new activation. With no event, the machine stays pending; W15 adds no
+timeout clock or implicit cancellation.
+
+| Event | Accepted transition |
+| --- | --- |
+| `Complete(token, int)` for the current pending call | Clear pending state, push exactly one `int` result on the saved caller stack, and return to `Running` at the saved continuation |
+| `Fail(token, u16 host code)` or `Cancel(token)` for the current call | Clear pending state and enter a terminal host-failure or host-cancelled outcome; do not synthesize a Java exception or resume guest code |
+| Wrong owner, activation, request sequence, duplicate, or late event | Reject without changing VM state or event-acceptance state |
+
+For `hostEcho(I)I`, a completion value must equal the saved argument; a
+mismatching value is rejected without consuming the request. This keeps the
+reissued operation deterministic. The synthetic unsupported-resource binding
+does not promise a deterministic result after completion because it is never
+checkpointable while active.
+
+Only one matching event can consume a request. After any accepted event, a
+repeat is stale. This is an at-most-once VM delivery rule, not an exactly-once
+external-effect guarantee. Cancellation/failure is a host outcome, not a
+guest `Throwable`; no Java exception behavior is inferred. Terminal host
+outcomes are not checkpointable. On machine stop/disposal, the host retires
+the active activation before releasing the target; any later event is stale.
+Tokens correlate lifecycle state and are not authentication secrets; the
+embedding boundary remains responsible for which host may inject events.
+
+The pure echo operation may be reissued once under a restored activation,
+because repeating it has no external effect and returns the same value for
+the saved argument. A pending `unsupportedResource` request is a valid runtime
+state but `checkpoint` returns a structured `UnsupportedWhileActive` reason
+and leaves the machine and pending request unchanged. It may complete or be
+cancelled under the table above. The experiment does not pretend that the
+synthetic request actually acquired or restored a device resource.
+
+## Callback ownership, restore and cloning
+
+Callback authority is transient host state, not snapshot state. An event token
+contains `(owner identity, activation identity, logical request sequence)`;
+the two host identities are fixed 16-byte opaque values and the logical
+sequence is `u64`.
+The host supplies opaque owner and activation identities through a
+reservation operation that fails closed when it cannot provide a fresh value.
+It must guarantee that identities are fresh and non-reused for as long as any
+callback from them could still arrive.
+The VM does not claim that a PID, process-local counter, serialized epoch, or
+reused token provides this guarantee. If the embedding cannot supply fresh
+identities, it cannot enable this host-request path. The process-test adapter
+records reservations in its supervisor across A/B; a product host still needs
+its own lifetime-appropriate identity source. Logical request sequences
+are preserved with VM state and never wrap; exhaustion rejects the call
+before changing its PC, stack, or pending state. Owner/activation identities
+and callback tokens are never serialized. Each independent machine gets a
+distinct owner identity; reactivation of that machine, including after restore,
+gets a new activation identity. Logical request numbering starts at 1; the
+`u64::MAX` next-sequence value is an exhausted sentinel and is never issued.
+
+Host binding has three states: `Unbound`, `Bound(owner, activation)`, and
+`Retired`. Initial binding is allowed only from `Unbound`; trying to bind an
+already bound or retired machine fails without changing it. A successful
+restore is the only in-place rebind: after validation and fresh-identity
+reservation, it atomically retires the old activation and installs the new
+one. Stop/disposal retires the current activation and does not permit reuse.
+The VM rejects an activation equal to the target's currently bound activation;
+the host reservation provider is still responsible for detecting reuse across
+other machines and processes. A detached clone is `Unbound` and must receive a
+fresh owner and activation before a pending pure request can be reissued.
+
+Every host activation and every successful restore into a bound target gets a
+fresh activation identity. Restoring a pending pure request
+preserves its logical request and continuation but issues it under the new
+activation. Old callbacks therefore fail the token check. A failed restore,
+including inability to obtain a fresh activation, changes neither the target's
+logical state nor its current owner/activation or event acceptance. Candidate
+bytes and all continuation/resource checks are validated before commit; the
+new activation becomes current only with a successful state commit.
+
+`IntMachine` currently implements `Clone`. The host-aware contract retains
+logical cloning but makes a clone detached: it copies guest frames, heap,
+statics, and any pending logical continuation, while dropping live callback
+authority. A detached clone cannot issue or accept host events, or restore a
+pending host request, until the embedding binds fresh owner/activation
+identities. Binding a clone with a pending pure call reissues that logical
+request with a new token. A clone carrying `unsupportedResource` remains
+detached and blocked; it cannot rebind or checkpoint that active operation
+and can only be inspected or discarded. The original machine keeps its own
+authority and can still complete or cancel its request. Clone must not copy or
+share the original token; machine equality must include active identity and
+must not ignore epoch changes to preserve a test shortcut. An unbound no-host
+machine still clones to an equal logical state; only an existing host binding
+is dropped. W14 no-host execution
+and checkpoint behavior remain available to unbound machines.
+
+This detached-clone choice keeps the existing clone operation useful for
+logical test/fork state without duplicating callback rights. Removing `Clone`
+would avoid detached-state rules but would change current call sites; sharing a
+cloneable callback identity would admit cross-instance events. The latter is
+rejected.
+
+## Checkpoint identity and eligibility
+
+W15 evolves W14's explicit format to version 2 and increments its
+runtime-semantics identity. The format-version and runtime-semantics header
+fields are both `u16` and equal 2. Version 1 images are rejected; there is no
+migration or schema guessing. W14's non-host execution and state semantics
+remain, but old bytes are not silently treated as version 2. The program
+identity continues to bind exact class bytes, preparation mode, entry name and
+descriptor, plus the runtime-semantics version. The version also covers the
+synthetic method binding and its request/restore policy. The existing
+parsed-model preparation path remains snapshot-unbound as specified by W14.
+Keeping a v1 decoder would add a compatibility path for this still-local
+experimental format; it is not selected. Any future migration requirement
+needs its own reviewed contract.
+
+Version 2 retains W14's magic, fixed header/checksum coverage, 1 MiB image cap,
+and existing 64-element runtime bounds; the checksum covers the new payload
+fields as well. It adds outcome tag 1, `AwaitingHost`, alongside W14's tag 0,
+`Running`.
+The v2 payload retains W14's preparation/entry/class identity and static,
+heap, and frame record order. Immediately after the outcome tag it stores
+`next_request_sequence:u64` (at least 1; `u64::MAX` means exhausted and is
+never issued). Tag 0 carries no request record. Tag 1 carries exactly one
+record: `operation_tag:u8` (1 = `hostEcho(I)I`), `request_sequence:u64`,
+`argument:i32`, and `call_site_pc:u16`. The pending caller is the top saved
+frame; that frame's saved PC is the continuation after the call, its method
+identity locates the call-site bytecode, and the fixed `(I)I` descriptor
+defines the absent `int` result. The pending sequence is below the sentinel
+and `next_request_sequence == request_sequence + 1`. Neither outcome encodes
+owner/activation tokens, host callbacks, or host queues.
+Snapshot eligibility is W14's bounded state with outcome `Running` and no
+pending request, or `AwaitingHost` with exactly one `hostEcho(I)I` request.
+Active unsupported-resource requests, host-terminal outcomes, multiple
+requests, unknown operation tags, and any state outside W14's admitted
+execution/heap subset are refused. Recomputed checksums do not excuse invalid
+code identity, request kind, arguments, frame/PC, stack prefix, or result
+descriptor.
+
+Restore builds and validates a candidate before commit. The target must be
+`Running` and have no pending host request. In particular, applying a valid
+pending-`hostEcho` image to a target with an active `unsupportedResource`
+request returns a target-busy failure before commit; the refusal preserves
+its pending request and token, so the matching completion or cancel event
+remains acceptable. It also refuses a target with an active pure request
+rather than silently retiring it. This explicit refusal avoids silently
+discarding any pending operation. No external effect exists in this
+experiment for restore or cancellation to undo.
+
+For an eligible target, restore verifies the exact prepared program identity
+and current/suspended frame verifier facts, then checks that an image's pending
+request frame and continuation match the admitted native call and that its
+post-argument stack prefix is valid. It also validates the saved next logical
+request sequence. Only after all checks and fresh activation acquisition
+succeed may it replace target state and retire the prior activation. A bound
+target keeps its owner and receives a fresh activation; a detached/new target
+restoring a pending request must receive both a fresh owner and activation
+before commit. A detached target restored without a pending request remains
+detached. No host operation is dispatched during decoding or validation. For
+a pending pure request, successful restore returns/reissues a host request
+under the new token; a later matching completion supplies the absent result.
+
+## Bounded proof and failure cases
+
+The host-free supervisor starts producer process A, waits for A's successful
+OS exit, then launches an independently created restorer process B. Neither
+machine lives in the supervisor. A uses a guest expression such as
+`5 + hostEcho(7)`, so the caller has an operand-stack prefix below the
+consumed argument. A stops on that native call, checkpoints while
+`hostEcho(I)I` is pending, injects the controlled result `7`, records the
+post-call guest instruction trace and final result `12`, then exits. B prepares
+the same bytes and entry, restores the image with fresh host identities,
+receives the reissued request, injects the same result, and compares the guest
+continuation trace and final VM-visible state with A. The trace excludes
+transient request tokens. The test also sends A's old token to B and
+requires rejection without mutation, accepts B's token once, and rejects a
+duplicate. The owner mismatch demonstrates cross-instance isolation.
+
+For a valid-state use witness, copy the image, change only the pending
+`hostEcho` argument from 7 to 8, recompute the checksum, and restore it in a
+fresh process C. The reissued operation must carry 8, complete with 8, and the
+guest continuation must return 13. This is a well-typed alternate pending
+state, not a corruption case; it demonstrates that restore consumes the
+serialized request record rather than reconstructing the fixture's original
+call input.
+
+An activation-rotation case must use the same target and owner: checkpoint a
+pending request with logical sequence 1, complete it, then, before stepping
+the continuation, restore that image into the now-`Running` target. The
+restored pending request again has logical sequence 1, but has a new activation
+identity. The old completion must be rejected and the newly issued token
+accepted. This makes epoch rotation observable; cross-process owner mismatch
+alone would not prove it. Separately, try a malformed image against an
+eligible `Running`, request-free target and verify failure leaves its full
+logical state and active identity unchanged.
+
+Clone a machine while a pure request is pending as a separate ownership case:
+the clone retains the waiting caller but has no callback authority. Sending
+the original token to the clone must not accept it; after the clone is bound
+with fresh identities, its newly issued token works, while the original token
+still works only for the original machine.
+
+One active `unsupportedResource(I)I` checkpoint refusal must report its
+specific policy reason and preserve complete machine/request state; after a
+controlled completion or cancellation, the machine follows the stated
+transition, without any actual resource effect. Also apply the valid
+pending-`hostEcho` image to that active target and require the target-busy
+failure and subsequent acceptance of the original matching event.
+Representative malformed, wrong-version/program,
+invalid call-site/continuation, stale/duplicate,
+request-sequence exhaustion, and failed-restore cases must reject without
+partial mutation. For a malformed image against an otherwise eligible target,
+verify its prior logical state and active identity remain unchanged. A
+mismatching `hostEcho` result must likewise be rejected while retaining the
+request so the correct result can still complete it. For successful restore,
+verify callbacks from the old activation no longer work. A process-local clone
+or host-JVM run is not evidence of G3H process recovery.
+
+This proves only one synthetic resumable native boundary and one explicit
+unsupported-active policy in the bounded single-thread experiment. It does
+not prove CLDC native-library compatibility, arbitrary host effects, media or
+network recovery, concurrent requests, scheduler semantics, exactly-once
+external work, general checkpoint coverage, or G3H acceptance. Fixture
+provenance and measured evidence belong in the existing fixture/evidence
+documents after implementation; this contract does not claim those results.
