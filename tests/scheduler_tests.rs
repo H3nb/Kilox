@@ -106,7 +106,7 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
     assert_eq!(vm.thread_frame_pc(1, 0), Some(0));
     assert_eq!(vm.static_field(b"published", b"I"), Some(Value::Int(1)));
     assert_eq!(vm.static_field(b"result", b"I"), Some(Value::Int(41)));
-    let image = vm.checkpoint().expect("version-5 whole scheduler image");
+    let image = vm.checkpoint().expect("version-6 whole scheduler image");
     let mut restored = prepare();
     restored
         .restore_checkpoint(&image)
@@ -134,6 +134,9 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
                 pc,
                 ..
             } => continuation.push((thread_id, method_id, pc)),
+            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
+                panic!("integer scheduler fixture entered a monitor wait")
+            }
             SchedulerStep::Complete => break,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                 panic!("scheduler failed: {failure:?}")
@@ -157,6 +160,9 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
                 pc,
                 ..
             } => restored_continuation.push((thread_id, method_id, pc)),
+            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
+                panic!("restored integer fixture entered a monitor wait")
+            }
             SchedulerStep::Complete => break,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                 panic!("restored scheduler failed: {failure:?}")
@@ -395,6 +401,9 @@ fn scheduler_steps_until_complete(vm: &mut SchedulerMachine) -> Vec<SchedulerSte
             SchedulerStep::Advanced { .. }
             | SchedulerStep::Returned { .. }
             | SchedulerStep::Uncaught { .. } => steps.push(step),
+            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
+                panic!("nested-helper fixture entered a monitor wait")
+            }
             SchedulerStep::Complete => return steps,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                 panic!("nested-helper continuation failed: {failure:?}")
@@ -477,6 +486,9 @@ fn assert_scheduler_failure_atomic(
                 panic!("failure occurred without the observed failing transition: {failure:?}")
             }
             SchedulerStep::Complete => panic!("resource context completed unexpectedly"),
+            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
+                panic!("resource context entered a monitor wait unexpectedly")
+            }
         }
     }
     panic!("resource failure did not occur within the bounded instruction window");
@@ -621,6 +633,9 @@ fn scheduler_restore_rejects_hostile_images_without_changing_target() {
     let mut old_format_v4 = valid.clone();
     old_format_v4[8..10].copy_from_slice(&4u16.to_be_bytes());
     rechecksum(&mut old_format_v4);
+    let mut old_format_v5 = valid.clone();
+    old_format_v5[8..10].copy_from_slice(&5u16.to_be_bytes());
+    rechecksum(&mut old_format_v5);
     let mut old_runtime_v2 = valid.clone();
     old_runtime_v2[10..12].copy_from_slice(&2u16.to_be_bytes());
     rechecksum(&mut old_runtime_v2);
@@ -630,6 +645,9 @@ fn scheduler_restore_rejects_hostile_images_without_changing_target() {
     let mut old_runtime_v4 = valid.clone();
     old_runtime_v4[10..12].copy_from_slice(&4u16.to_be_bytes());
     rechecksum(&mut old_runtime_v4);
+    let mut old_runtime_v5 = valid.clone();
+    old_runtime_v5[10..12].copy_from_slice(&5u16.to_be_bytes());
+    rechecksum(&mut old_runtime_v5);
 
     let cases = [
         (corrupt_checksum, CheckpointError::ChecksumMismatch),
@@ -645,9 +663,11 @@ fn scheduler_restore_rejects_hostile_images_without_changing_target() {
         (old_format_v2, CheckpointError::UnsupportedFormatVersion),
         (old_format_v3, CheckpointError::UnsupportedFormatVersion),
         (old_format_v4, CheckpointError::UnsupportedFormatVersion),
+        (old_format_v5, CheckpointError::UnsupportedFormatVersion),
         (old_runtime_v2, CheckpointError::UnsupportedRuntimeVersion),
         (old_runtime_v3, CheckpointError::UnsupportedRuntimeVersion),
         (old_runtime_v4, CheckpointError::UnsupportedRuntimeVersion),
+        (old_runtime_v5, CheckpointError::UnsupportedRuntimeVersion),
     ];
 
     let mut target = prepare();
@@ -731,6 +751,9 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
                 pc,
                 format!("uncaught:{}", object.logical_id()),
             ),
+            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
+                panic!("integer scheduler witness entered a monitor wait")
+            }
             SchedulerStep::Complete => break,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                 panic!("scheduler continuation failed: {failure:?}")
@@ -806,7 +829,7 @@ fn assert_success(output: &Output, worker: &str) {
 }
 
 fn alter_saved_result_and_rechecksum(image: &mut [u8], value: i32) {
-    assert_eq!(image.get(8..10), Some(&5u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     assert_eq!(image[offset], 2); // Scheduler preparation mode.
     offset += 1;
@@ -921,6 +944,14 @@ fn scheduler_offsets(image: &[u8]) -> SchedulerOffsets {
         }
     }
 
+    let monitor_count = read_u16(image, offset);
+    offset += 2;
+    for _ in 0..monitor_count {
+        offset += 2 + 8 + 4;
+        let entry_count = read_u16(image, offset);
+        offset += 2 + entry_count * 8;
+    }
+
     let context_count = offset;
     let contexts = read_u16(image, offset);
     offset += 2;
@@ -938,6 +969,11 @@ fn scheduler_offsets(image: &[u8]) -> SchedulerOffsets {
                 uncaught_object = offset;
             }
             offset += 2;
+        }
+        match image[offset] {
+            0 => offset += 1,
+            1 => offset += 3,
+            _ => panic!("unknown blocked-cause encoding"),
         }
         let frame_count = offset;
         let frames = read_u16(image, offset);

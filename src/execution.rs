@@ -20,12 +20,12 @@ const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
-const CHECKPOINT_FORMAT_VERSION: u16 = 5;
-const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 5;
+const CHECKPOINT_FORMAT_VERSION: u16 = 6;
+const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 6;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
 const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
-const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 5;
-const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 5;
+const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 6;
+const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 6;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -267,6 +267,8 @@ enum Op {
     PutField(usize),
     GetStatic(usize),
     PutStatic(usize),
+    MonitorEnter,
+    MonitorExit,
     Throw,
     AllocateObject(ClassId),
     Pop,
@@ -284,6 +286,7 @@ enum ClassId {
     Exception,
     RuntimeException,
     NullPointerException,
+    IllegalMonitorStateException,
     Guest,
 }
 
@@ -380,6 +383,13 @@ struct FrameShape {
     constructor_super_initialized: bool,
 }
 
+#[derive(Clone, Copy)]
+struct OpcodeAdmission {
+    calls: bool,
+    references: bool,
+    monitors: bool,
+}
+
 fn error(pc: usize, kind: PrepareErrorKind) -> PrepareError {
     PrepareError { pc, kind }
 }
@@ -446,6 +456,33 @@ impl MethodProgram {
         allow_calls: bool,
         allow_reference_ops: bool,
     ) -> Result<Self, PrepareError> {
+        Self::decode_typed_with_admission(
+            code,
+            parameters,
+            return_type,
+            owner,
+            constructor,
+            OpcodeAdmission {
+                calls: allow_calls,
+                references: allow_reference_ops,
+                monitors: false,
+            },
+        )
+    }
+
+    fn decode_typed_with_admission(
+        code: &Code<'_>,
+        parameters: Vec<ValueType>,
+        return_type: ReturnType,
+        owner: ClassId,
+        constructor: bool,
+        admission: OpcodeAdmission,
+    ) -> Result<Self, PrepareError> {
+        let OpcodeAdmission {
+            calls: allow_calls,
+            references: allow_reference_ops,
+            monitors: allow_monitor_ops,
+        } = admission;
         let bytes = code.instructions;
         let max_stack = code.max_stack as usize;
         let max_locals = code.max_locals as usize;
@@ -615,6 +652,8 @@ impl MethodProgram {
                     pc += 2;
                     Op::New(u16::from_be_bytes([hi, lo]))
                 }
+                0xc2 if allow_monitor_ops => Op::MonitorEnter,
+                0xc3 if allow_monitor_ops => Op::MonitorExit,
                 0xbf if allow_reference_ops => Op::Throw,
                 0x57 if allow_reference_ops => Op::Pop,
                 0x58 if allow_reference_ops => Op::Pop2,
@@ -1002,6 +1041,15 @@ impl MethodProgram {
                     if !matches!(
                         receiver,
                         VerificationValue::Reference(ClassId::Guest) | VerificationValue::Null
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    vec![index + 1]
+                }
+                Op::MonitorEnter | Op::MonitorExit => {
+                    if !matches!(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        VerificationValue::Reference(_) | VerificationValue::Null
                     ) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
@@ -1450,7 +1498,9 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Throwable | ClassId::Guest => Some(ClassId::Object),
         ClassId::Exception => Some(ClassId::Throwable),
         ClassId::RuntimeException => Some(ClassId::Exception),
-        ClassId::NullPointerException => Some(ClassId::RuntimeException),
+        ClassId::NullPointerException | ClassId::IllegalMonitorStateException => {
+            Some(ClassId::RuntimeException)
+        }
     }
 }
 
@@ -1487,6 +1537,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/Exception" => Some(ClassId::Exception),
         b"java/lang/RuntimeException" => Some(ClassId::RuntimeException),
         b"java/lang/NullPointerException" => Some(ClassId::NullPointerException),
+        b"java/lang/IllegalMonitorStateException" => Some(ClassId::IllegalMonitorStateException),
         name if name == guest_name => Some(ClassId::Guest),
         _ => None,
     }
@@ -1499,6 +1550,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         ClassId::Exception => root_count.checked_add(2),
         ClassId::RuntimeException => root_count.checked_add(3),
         ClassId::NullPointerException => root_count.checked_add(4),
+        ClassId::IllegalMonitorStateException => root_count.checked_add(5),
         ClassId::Guest => None,
     }
 }
@@ -1540,6 +1592,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Exception => Some("java.lang.Exception"),
         ClassId::RuntimeException => Some("java.lang.RuntimeException"),
         ClassId::NullPointerException => Some("java.lang.NullPointerException"),
+        ClassId::IllegalMonitorStateException => Some("java.lang.IllegalMonitorStateException"),
         ClassId::Guest => None,
     }
 }
@@ -1799,6 +1852,8 @@ impl IntProgram {
         const EXCEPTION_NAME: &[u8] = b"java/lang/Exception";
         const RUNTIME_EXCEPTION_NAME: &[u8] = b"java/lang/RuntimeException";
         const NULL_POINTER_EXCEPTION_NAME: &[u8] = b"java/lang/NullPointerException";
+        const ILLEGAL_MONITOR_STATE_EXCEPTION_NAME: &[u8] =
+            b"java/lang/IllegalMonitorStateException";
         const INIT_NAME: &[u8] = b"<init>";
         const VOID_DESCRIPTOR: &[u8] = b"()V";
         const OBJECT_CONSTRUCTOR_ID: usize = 1;
@@ -1816,6 +1871,7 @@ impl IntProgram {
             || guest_name == EXCEPTION_NAME
             || guest_name == RUNTIME_EXCEPTION_NAME
             || guest_name == NULL_POINTER_EXCEPTION_NAME
+            || guest_name == ILLEGAL_MONITOR_STATE_EXCEPTION_NAME
             || !class.interfaces.is_empty()
             || referenced_class_name(class, class.super_class, 0)? != OBJECT_NAME
         {
@@ -2031,6 +2087,10 @@ impl IntProgram {
             ClassId::NullPointerException,
             exception_constructor + 1,
         )));
+        compiled.push(Some(bootstrap_super_constructor(
+            ClassId::IllegalMonitorStateException,
+            exception_constructor + 1,
+        )));
         let mut pending = pending_roots;
         let mut guest_method_count = root_members.len();
 
@@ -2077,14 +2137,17 @@ impl IntProgram {
                 check_reference_method(class, member, guest_name)?
             };
             let code = member.code.as_ref().expect("validated Code presence");
-            let mut method = MethodProgram::decode_typed(
+            let mut method = MethodProgram::decode_typed_with_admission(
                 code,
                 parameters,
                 return_type,
                 ClassId::Guest,
                 constructor,
-                true,
-                true,
+                OpcodeAdmission {
+                    calls: true,
+                    references: true,
+                    monitors: scheduler,
+                },
             )?;
             method.name = method_name.to_vec();
             method.descriptor = descriptor.to_vec();
@@ -2374,7 +2437,7 @@ impl IntProgram {
     }
 
     /// Prepare a scheduler launch plan and bind it to the exact class bytes and
-    /// ordered roots for version-5 scheduler checkpoints.
+    /// ordered roots for version-6 scheduler checkpoints.
     pub fn prepare_scheduler_program_from_bytes(
         class_bytes: &[u8],
         entries: &[(&[u8], &[u8])],
@@ -3101,6 +3164,11 @@ pub enum ExecutionError {
     CallDepthExceeded,
     ObjectLimitExceeded,
     InvalidConstructorState,
+    MonitorReentryLimitExceeded,
+    MonitorQueueLimitExceeded,
+    InvalidMonitorState,
+    UnsupportedMonitorTermination,
+    SchedulerContextRequired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3137,6 +3205,20 @@ struct ObjectRecord {
     construction_complete: bool,
     throwable_trace: Option<Box<[ThrowableTraceFrame]>>,
     fields: Vec<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MonitorRecord {
+    owner_thread: Option<u64>,
+    reentry_count: u32,
+    entry_queue: VecDeque<u64>,
+}
+
+struct SchedulerInstructionContext<'a> {
+    thread_id: u64,
+    thread_count: usize,
+    owns_monitor: bool,
+    monitors: &'a mut [Option<MonitorRecord>],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3184,7 +3266,11 @@ pub struct IntMachine {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    Advanced { next_pc: usize },
+    Advanced {
+        next_pc: usize,
+    },
+    /// Internal scheduler result: monitorenter remains at its original PC.
+    MonitorBlocked(ObjectId),
     HostRequested(HostRequest),
     AwaitingHost,
     HostPrecondition(HostPreconditionFailure),
@@ -3208,6 +3294,8 @@ pub enum SchedulerTerminalOutcome {
 pub enum SchedulerThreadState {
     Ready,
     Running,
+    /// Waiting in this object's entry queue; the context will retry monitorenter.
+    BlockedOnMonitor(ObjectId),
     Terminated(SchedulerTerminalOutcome),
 }
 
@@ -3238,14 +3326,25 @@ pub enum SchedulerStep {
         pc: usize,
         object: ObjectId,
     },
+    /// Contended monitorenter blocked this context without consuming its operand or PC.
+    MonitorBlocked {
+        thread_id: u64,
+        method_id: usize,
+        pc: usize,
+        object: ObjectId,
+    },
     ExecutionFailed(SchedulerFailure),
     AlreadyFailed(SchedulerFailure),
+    /// No context is runnable; live contexts are blocked on explicit monitors.
+    Quiescent,
     Complete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerRunStop {
     BudgetExhausted,
+    /// No context is runnable; live contexts are blocked on explicit monitors.
+    Quiescent,
     Complete,
     ExecutionFailed(SchedulerFailure),
 }
@@ -3255,6 +3354,7 @@ struct SchedulerContext {
     id: u64,
     root_method: usize,
     frames: Vec<IntFrame>,
+    blocked_on_monitor: Option<ObjectId>,
     terminal: Option<SchedulerTerminalOutcome>,
 }
 
@@ -3264,6 +3364,7 @@ struct SchedulerContext {
 pub struct SchedulerMachine {
     engine: IntMachine,
     contexts: Vec<SchedulerContext>,
+    monitors: Vec<Option<MonitorRecord>>,
     ready: VecDeque<u64>,
     selected: Option<u64>,
     remaining_quantum: u8,
@@ -3302,6 +3403,11 @@ impl IntMachine {
     }
 
     pub fn new(program: IntProgram) -> Self {
+        assert_eq!(
+            program.entries.len(),
+            1,
+            "use SchedulerMachine for a multi-root program"
+        );
         assert!(
             program.methods[program.entry].parameters.is_empty(),
             "use with_int_arg for (I)I"
@@ -3310,6 +3416,11 @@ impl IntMachine {
     }
 
     pub fn with_int_arg(program: IntProgram, value: i32) -> Self {
+        assert_eq!(
+            program.entries.len(),
+            1,
+            "use SchedulerMachine for a multi-root program"
+        );
         assert_eq!(
             program.methods[program.entry].parameters,
             [ValueType::Int],
@@ -3738,36 +3849,40 @@ impl IntMachine {
             .collect()
     }
 
-    fn allocate_implicit_null_pointer_exception(
+    fn throw_implicit_exception(
         &mut self,
+        class: ClassId,
         fault_pc: usize,
-    ) -> Result<ObjectId, ExecutionError> {
+        owns_monitor: bool,
+    ) -> Step {
+        if owns_monitor && self.exception_handler_target(class, fault_pc).is_none() {
+            self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
+            return Step::Failed(ExecutionError::UnsupportedMonitorTermination);
+        }
         if self.objects.len() >= MAX_OBJECTS {
-            return Err(ExecutionError::ObjectLimitExceeded);
+            self.outcome = MachineOutcome::Failed(ExecutionError::ObjectLimitExceeded);
+            return Step::Failed(ExecutionError::ObjectLimitExceeded);
         }
         let trace = self.creation_trace(fault_pc).into_boxed_slice();
         let id = ObjectId(self.objects.len() + 1);
         self.objects.push(ObjectRecord {
-            class: ClassId::NullPointerException,
+            class,
             construction_complete: true,
             throwable_trace: Some(trace),
             fields: Vec::new(),
         });
-        Ok(id)
+        self.dispatch_throw(id, fault_pc, owns_monitor)
     }
 
-    fn dispatch_throw(&mut self, id: ObjectId, mut throwing_pc: usize) -> Step {
-        let object = self
-            .objects
-            .get(id.0 - 1)
-            .expect("verified Throwable identity exists");
-        debug_assert!(is_throwable_class(object.class));
-        debug_assert!(object.construction_complete);
-
-        loop {
-            let current = self.frames.len() - 1;
-            let method_id = self.frames[current].method;
-            let handler_index = self.program.methods[method_id]
+    fn exception_handler_target(
+        &self,
+        thrown_class: ClassId,
+        mut throwing_pc: usize,
+    ) -> Option<(usize, usize)> {
+        for frame_index in (0..self.frames.len()).rev() {
+            let frame = &self.frames[frame_index];
+            let method = &self.program.methods[frame.method];
+            if let Some(handler_index) = method
                 .exception_handlers
                 .iter()
                 .find(|handler| {
@@ -3775,26 +3890,151 @@ impl IntMachine {
                         && throwing_pc < handler.end_pc
                         && handler
                             .catch_class
-                            .is_none_or(|catch| is_assignable(object.class, catch))
+                            .is_none_or(|catch| is_assignable(thrown_class, catch))
                 })
-                .map(|handler| handler.handler_index);
-            if let Some(handler_index) = handler_index {
-                let frame = &mut self.frames[current];
-                frame.stack.clear();
-                frame.stack.push(Value::Object(id));
-                frame.position = handler_index;
-                return Step::Advanced { next_pc: self.pc() };
+                .map(|handler| handler.handler_index)
+            {
+                return Some((frame_index, handler_index));
             }
-
-            let popped = self.frames.pop().expect("active frame during throw");
-            if let Some(call_site_pc) = popped.call_site_pc {
-                throwing_pc = call_site_pc;
-            } else {
-                debug_assert!(self.frames.is_empty());
-                self.outcome = MachineOutcome::Uncaught(id);
-                return Step::Uncaught(id);
+            if frame_index > 0 {
+                throwing_pc = frame
+                    .call_site_pc
+                    .expect("suspended caller has an invocation PC");
             }
         }
+        None
+    }
+
+    fn dispatch_throw(&mut self, id: ObjectId, throwing_pc: usize, owns_monitor: bool) -> Step {
+        let object = self
+            .objects
+            .get(id.0 - 1)
+            .expect("verified Throwable identity exists");
+        debug_assert!(is_throwable_class(object.class));
+        debug_assert!(object.construction_complete);
+        let thrown_class = object.class;
+        if let Some((frame_index, handler_index)) =
+            self.exception_handler_target(thrown_class, throwing_pc)
+        {
+            self.frames.truncate(frame_index + 1);
+            let frame = self.frames.last_mut().expect("handler frame exists");
+            frame.stack.clear();
+            frame.stack.push(Value::Object(id));
+            frame.position = handler_index;
+            Step::Advanced { next_pc: self.pc() }
+        } else if owns_monitor {
+            self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
+            Step::Failed(ExecutionError::UnsupportedMonitorTermination)
+        } else {
+            self.frames.clear();
+            self.outcome = MachineOutcome::Uncaught(id);
+            Step::Uncaught(id)
+        }
+    }
+
+    fn step_monitor_instruction(
+        &mut self,
+        frame_index: usize,
+        instruction: Instruction,
+        context: &mut SchedulerInstructionContext<'_>,
+    ) -> Step {
+        let Some(value) = self.frames[frame_index].stack.last().copied() else {
+            unreachable!("verified monitor operand")
+        };
+        if value == Value::Null {
+            return self.throw_implicit_exception(
+                ClassId::NullPointerException,
+                instruction.pc,
+                context.owns_monitor,
+            );
+        }
+        let Value::Object(object_id) = value else {
+            unreachable!("verified monitor reference")
+        };
+        let Some(object_index) = object_id.0.checked_sub(1) else {
+            self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+            return Step::Failed(ExecutionError::InvalidMonitorState);
+        };
+        if !self
+            .objects
+            .get(object_index)
+            .is_some_and(|object| object.construction_complete)
+        {
+            self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+            return Step::Failed(ExecutionError::InvalidMonitorState);
+        }
+        let Some(monitor_slot) = context.monitors.get_mut(object_index) else {
+            self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+            return Step::Failed(ExecutionError::InvalidMonitorState);
+        };
+
+        match instruction.op {
+            Op::MonitorEnter => match monitor_slot {
+                None => {
+                    *monitor_slot = Some(MonitorRecord {
+                        owner_thread: Some(context.thread_id),
+                        reentry_count: 1,
+                        entry_queue: VecDeque::new(),
+                    });
+                }
+                Some(monitor) if monitor.owner_thread == Some(context.thread_id) => {
+                    let Some(count) = monitor.reentry_count.checked_add(1) else {
+                        self.outcome =
+                            MachineOutcome::Failed(ExecutionError::MonitorReentryLimitExceeded);
+                        return Step::Failed(ExecutionError::MonitorReentryLimitExceeded);
+                    };
+                    monitor.reentry_count = count;
+                }
+                Some(monitor) if monitor.owner_thread.is_some() => {
+                    if monitor.entry_queue.contains(&context.thread_id)
+                        || monitor.entry_queue.len() >= context.thread_count
+                        || monitor.entry_queue.try_reserve(1).is_err()
+                    {
+                        self.outcome =
+                            MachineOutcome::Failed(ExecutionError::MonitorQueueLimitExceeded);
+                        return Step::Failed(ExecutionError::MonitorQueueLimitExceeded);
+                    }
+                    monitor.entry_queue.push_back(context.thread_id);
+                    return Step::MonitorBlocked(object_id);
+                }
+                Some(monitor) if monitor.entry_queue.is_empty() => {
+                    monitor.owner_thread = Some(context.thread_id);
+                    monitor.reentry_count = 1;
+                }
+                Some(_) => {
+                    self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                    return Step::Failed(ExecutionError::InvalidMonitorState);
+                }
+            },
+            Op::MonitorExit => {
+                let Some(monitor) = monitor_slot.as_mut() else {
+                    return self.throw_implicit_exception(
+                        ClassId::IllegalMonitorStateException,
+                        instruction.pc,
+                        context.owns_monitor,
+                    );
+                };
+                if monitor.owner_thread != Some(context.thread_id) {
+                    return self.throw_implicit_exception(
+                        ClassId::IllegalMonitorStateException,
+                        instruction.pc,
+                        context.owns_monitor,
+                    );
+                }
+                if monitor.reentry_count > 1 {
+                    monitor.reentry_count -= 1;
+                } else {
+                    monitor.owner_thread = None;
+                    monitor.reentry_count = 0;
+                }
+            }
+            _ => unreachable!("only monitor instructions use this path"),
+        }
+
+        let frame = &mut self.frames[frame_index];
+        frame.stack.pop();
+        frame.position += 1;
+        Step::Advanced { next_pc: self.pc() }
     }
 
     /// Exactly one guest opcode, including call or return, is one step. No
@@ -3804,6 +4044,14 @@ impl IntMachine {
     }
 
     fn step_with_reserved_frames(&mut self, reserved_frames: usize) -> Step {
+        self.step_with_scheduler_context(reserved_frames, None)
+    }
+
+    fn step_with_scheduler_context(
+        &mut self,
+        reserved_frames: usize,
+        mut scheduler: Option<&mut SchedulerInstructionContext<'_>>,
+    ) -> Step {
         match self.outcome {
             MachineOutcome::Running => {}
             MachineOutcome::AwaitingHost => return Step::AwaitingHost,
@@ -3816,6 +4064,16 @@ impl IntMachine {
         let method_id = self.frames[current].method;
         let instruction =
             self.program.methods[method_id].instructions[self.frames[current].position].clone();
+        if matches!(instruction.op, Op::MonitorEnter | Op::MonitorExit) {
+            let Some(context) = scheduler.as_deref_mut() else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::SchedulerContextRequired);
+                return Step::Failed(ExecutionError::SchedulerContextRequired);
+            };
+            return self.step_monitor_instruction(current, instruction, context);
+        }
+        let owns_monitor = scheduler
+            .as_ref()
+            .is_some_and(|context| context.owns_monitor);
         if let Op::Call(target) = instruction.op {
             if let Some(operation) = self.program.methods[target].native_hook {
                 return self.begin_host_call(current, target, operation, instruction.pc);
@@ -3878,16 +4136,13 @@ impl IntMachine {
                 .expect("verified athrow operand")
             {
                 Value::Null => {
-                    let id = match self.allocate_implicit_null_pointer_exception(instruction.pc) {
-                        Ok(id) => id,
-                        Err(error) => {
-                            self.outcome = MachineOutcome::Failed(error);
-                            return Step::Failed(error);
-                        }
-                    };
-                    return self.dispatch_throw(id, instruction.pc);
+                    return self.throw_implicit_exception(
+                        ClassId::NullPointerException,
+                        instruction.pc,
+                        owns_monitor,
+                    );
                 }
-                Value::Object(id) => return self.dispatch_throw(id, instruction.pc),
+                Value::Object(id) => return self.dispatch_throw(id, instruction.pc, owns_monitor),
                 Value::Int(_) | Value::Long(_) | Value::UninitializedObject(_) => {
                     unreachable!("verified athrow operand")
                 }
@@ -3897,20 +4152,22 @@ impl IntMachine {
             let receiver_offset = 1 + usize::from(matches!(instruction.op, Op::PutField(_)));
             let receiver_index = self.frames[current].stack.len() - receiver_offset;
             if self.frames[current].stack[receiver_index] == Value::Null {
-                let id = match self.allocate_implicit_null_pointer_exception(instruction.pc) {
-                    Ok(id) => id,
-                    Err(error) => {
-                        self.outcome = MachineOutcome::Failed(error);
-                        return Step::Failed(error);
-                    }
-                };
-                return self.dispatch_throw(id, instruction.pc);
+                return self.throw_implicit_exception(
+                    ClassId::NullPointerException,
+                    instruction.pc,
+                    owns_monitor,
+                );
             }
         }
         if matches!(
             instruction.op,
             Op::ReturnInt | Op::ReturnLong | Op::ReturnReference
         ) {
+            if self.frames.len() == 1 && owns_monitor {
+                self.outcome =
+                    MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
+                return Step::Failed(ExecutionError::UnsupportedMonitorTermination);
+            }
             let value = self.frames[current]
                 .stack
                 .pop()
@@ -3927,6 +4184,11 @@ impl IntMachine {
             return Step::Returned(value);
         }
         if instruction.op == Op::ReturnVoid {
+            if self.frames.len() == 1 && owns_monitor {
+                self.outcome =
+                    MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
+                return Step::Failed(ExecutionError::UnsupportedMonitorTermination);
+            }
             let active = &self.frames[current];
             let method = &self.program.methods[active.method];
             if method.constructor
@@ -4203,6 +4465,8 @@ impl IntMachine {
             | Op::Invoke(_)
             | Op::InvokeSpecial(_)
             | Op::New(_)
+            | Op::MonitorEnter
+            | Op::MonitorExit
             | Op::Throw
             | Op::AllocateObject(_) => {
                 unreachable!("handled or rejected before execution")
@@ -4236,6 +4500,7 @@ impl IntMachine {
                 Step::Failed(_)
                 | Step::AlreadyFailed(_)
                 | Step::Uncaught(_)
+                | Step::MonitorBlocked(_)
                 | Step::AlreadyUncaught(_) => return None,
                 Step::Advanced { .. } => {}
             }
@@ -4320,15 +4585,22 @@ impl SchedulerMachine {
             ));
         }
 
-        let mut engine = IntMachine::new(program);
+        let mut engine = IntMachine::create(program, &[]);
         let mut contexts = Vec::new();
         contexts
             .try_reserve_exact(engine.program.entries.len())
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         let mut ready = VecDeque::new();
         ready
-            .try_reserve(engine.program.entries.len() - 1)
+            // At most one queue entry can exist per launch context. Reserve
+            // the full bound so waking an entry queue cannot fail halfway.
+            .try_reserve_exact(engine.program.entries.len())
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        let mut monitors = Vec::new();
+        monitors
+            .try_reserve_exact(MAX_OBJECTS)
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        monitors.resize_with(MAX_OBJECTS, || None);
         let mut first_frames = std::mem::take(&mut engine.frames);
 
         for (index, root_method) in engine.program.entries.iter().copied().enumerate() {
@@ -4349,6 +4621,7 @@ impl SchedulerMachine {
                 id,
                 root_method,
                 frames,
+                blocked_on_monitor: None,
                 terminal: None,
             });
             if index > 0 {
@@ -4363,6 +4636,7 @@ impl SchedulerMachine {
         Ok(Self {
             engine,
             contexts,
+            monitors,
             ready,
             selected: Some(1),
             remaining_quantum: SCHEDULER_QUANTUM,
@@ -4385,6 +4659,8 @@ impl SchedulerMachine {
             Some(SchedulerThreadState::Terminated(outcome))
         } else if self.selected == Some(thread_id) {
             Some(SchedulerThreadState::Running)
+        } else if let Some(object) = context.blocked_on_monitor {
+            Some(SchedulerThreadState::BlockedOnMonitor(object))
         } else {
             Some(SchedulerThreadState::Ready)
         }
@@ -4459,13 +4735,54 @@ impl SchedulerMachine {
         self.engine.exception_class_name(id)
     }
 
+    /// Return the logical owner of a complete object, or `None` when unowned.
+    pub fn monitor_owner(&self, object: ObjectId) -> Option<u64> {
+        let index = object.0.checked_sub(1)?;
+        self.engine.objects.get(index)?;
+        self.monitors.get(index)?.as_ref()?.owner_thread
+    }
+
+    /// Return an object's monitor recursion count; zero means currently unowned.
+    pub fn monitor_reentry_count(&self, object: ObjectId) -> Option<u32> {
+        let index = object.0.checked_sub(1)?;
+        self.engine.objects.get(index)?;
+        Some(
+            self.monitors
+                .get(index)?
+                .as_ref()
+                .map_or(0, |monitor| monitor.reentry_count),
+        )
+    }
+
+    /// Return blocked entrants in their deterministic FIFO wake order.
+    pub fn monitor_entry_order(&self, object: ObjectId) -> Option<Vec<u64>> {
+        let index = object.0.checked_sub(1)?;
+        self.engine.objects.get(index)?;
+        Some(
+            self.monitors
+                .get(index)?
+                .as_ref()
+                .map_or_else(Vec::new, |monitor| {
+                    monitor.entry_queue.iter().copied().collect()
+                }),
+        )
+    }
+
     /// Execute exactly one guest instruction from the selected context.
     pub fn step(&mut self) -> SchedulerStep {
         if let Some(failure) = self.failure {
             return SchedulerStep::AlreadyFailed(failure);
         }
         let Some(thread_id) = self.selected else {
-            return SchedulerStep::Complete;
+            return if self
+                .contexts
+                .iter()
+                .all(|context| context.terminal.is_some())
+            {
+                SchedulerStep::Complete
+            } else {
+                SchedulerStep::Quiescent
+            };
         };
         let Some(context_index) = self.context_index(thread_id) else {
             unreachable!("selected scheduler ID resolves to one context")
@@ -4484,20 +4801,47 @@ impl SchedulerMachine {
             .filter(|context| context.id != thread_id && context.terminal.is_none())
             .map(|context| context.frames.len())
             .sum();
+        let owns_monitor =
+            self.monitors.iter().flatten().any(|monitor| {
+                monitor.owner_thread == Some(thread_id) && monitor.reentry_count > 0
+            });
 
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
-        let result = self.engine.step_with_reserved_frames(reserved_frames);
+        let result = {
+            let mut scheduler_context = SchedulerInstructionContext {
+                thread_id,
+                thread_count: self.contexts.len(),
+                owns_monitor,
+                monitors: &mut self.monitors,
+            };
+            self.engine
+                .step_with_scheduler_context(reserved_frames, Some(&mut scheduler_context))
+        };
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
 
         match result {
             Step::Advanced { .. } => {
                 self.engine.outcome = MachineOutcome::Running;
+                self.wake_released_monitors();
                 self.consume_quantum(thread_id);
                 SchedulerStep::Advanced {
                     thread_id,
                     method_id,
                     pc,
+                }
+            }
+            Step::MonitorBlocked(object) => {
+                self.engine.outcome = MachineOutcome::Running;
+                self.contexts[context_index].blocked_on_monitor = Some(object);
+                self.selected = None;
+                self.remaining_quantum = 0;
+                self.select_next();
+                SchedulerStep::MonitorBlocked {
+                    thread_id,
+                    method_id,
+                    pc,
+                    object,
                 }
             }
             Step::Returned(value) => {
@@ -4554,23 +4898,33 @@ impl SchedulerMachine {
             match self.step() {
                 SchedulerStep::Advanced { .. }
                 | SchedulerStep::Returned { .. }
-                | SchedulerStep::Uncaught { .. } => {}
+                | SchedulerStep::Uncaught { .. }
+                | SchedulerStep::MonitorBlocked { .. } => {}
                 SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                     return SchedulerRunStop::ExecutionFailed(failure)
                 }
+                SchedulerStep::Quiescent => return SchedulerRunStop::Quiescent,
                 SchedulerStep::Complete => return SchedulerRunStop::Complete,
             }
         }
         if let Some(failure) = self.failure {
             SchedulerRunStop::ExecutionFailed(failure)
         } else if self.selected.is_none() {
-            SchedulerRunStop::Complete
+            if self
+                .contexts
+                .iter()
+                .all(|context| context.terminal.is_some())
+            {
+                SchedulerRunStop::Complete
+            } else {
+                SchedulerRunStop::Quiescent
+            }
         } else {
             SchedulerRunStop::BudgetExhausted
         }
     }
 
-    /// Encode a bounded, version-5 image at the current instruction boundary.
+    /// Encode a bounded, version-6 image at the current instruction boundary.
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
         if self.failure.is_some() {
             return Err(CheckpointError::UnsupportedState);
@@ -4587,6 +4941,7 @@ impl SchedulerMachine {
             SchedulerCheckpointState {
                 static_fields: &self.engine.static_fields,
                 objects: &self.engine.objects,
+                monitors: &self.monitors,
                 contexts: &self.contexts,
                 ready: &self.ready,
                 selected: self.selected,
@@ -4613,6 +4968,7 @@ impl SchedulerMachine {
             SchedulerCheckpointState {
                 static_fields: &candidate.static_fields,
                 objects: &candidate.objects,
+                monitors: &candidate.monitors,
                 contexts: &candidate.contexts,
                 ready: &candidate.ready,
                 selected: candidate.selected,
@@ -4623,6 +4979,7 @@ impl SchedulerMachine {
 
         self.engine.static_fields = candidate.static_fields;
         self.engine.objects = candidate.objects;
+        self.monitors = candidate.monitors;
         self.contexts = candidate.contexts;
         self.ready = candidate.ready;
         self.selected = candidate.selected;
@@ -4670,6 +5027,32 @@ impl SchedulerMachine {
         } else {
             0
         };
+    }
+
+    fn wake_released_monitors(&mut self) {
+        for index in 0..self.monitors.len() {
+            let released = self.monitors[index]
+                .as_ref()
+                .is_some_and(|monitor| monitor.owner_thread.is_none());
+            if !released {
+                continue;
+            }
+
+            let Some(mut monitor) = self.monitors[index].take() else {
+                unreachable!("released monitor was present")
+            };
+            debug_assert_eq!(monitor.reentry_count, 0);
+            let object = ObjectId(index + 1);
+            for thread_id in monitor.entry_queue.drain(..) {
+                let context_index = self
+                    .context_index(thread_id)
+                    .expect("monitor entry queue identifies a launch context");
+                let context = &mut self.contexts[context_index];
+                debug_assert_eq!(context.blocked_on_monitor, Some(object));
+                context.blocked_on_monitor = None;
+                self.ready.push_back(thread_id);
+            }
+        }
     }
 }
 
@@ -4909,6 +5292,7 @@ struct CheckpointCandidate {
 struct SchedulerCheckpointCandidate {
     static_fields: Vec<Value>,
     objects: Vec<ObjectRecord>,
+    monitors: Vec<Option<MonitorRecord>>,
     contexts: Vec<SchedulerContext>,
     ready: VecDeque<u64>,
     selected: Option<u64>,
@@ -4928,6 +5312,7 @@ struct CheckpointState<'a> {
 struct SchedulerCheckpointState<'a> {
     static_fields: &'a [Value],
     objects: &'a [ObjectRecord],
+    monitors: &'a [Option<MonitorRecord>],
     contexts: &'a [SchedulerContext],
     ready: &'a VecDeque<u64>,
     selected: Option<u64>,
@@ -5149,6 +5534,7 @@ fn class_tag(class: ClassId) -> u8 {
         ClassId::Exception => 4,
         ClassId::RuntimeException => 5,
         ClassId::NullPointerException => 6,
+        ClassId::IllegalMonitorStateException => 7,
     }
 }
 
@@ -5160,6 +5546,7 @@ fn class_from_tag(tag: u8) -> Result<ClassId, CheckpointError> {
         4 => Ok(ClassId::Exception),
         5 => Ok(ClassId::RuntimeException),
         6 => Ok(ClassId::NullPointerException),
+        7 => Ok(ClassId::IllegalMonitorStateException),
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
 }
@@ -5274,6 +5661,32 @@ fn encode_scheduler_checkpoint(
     for (index, object) in machine.engine.objects.iter().enumerate() {
         encode_object_record(&mut payload, index + 1, object)?;
     }
+    let active_monitors = machine
+        .monitors
+        .iter()
+        .filter(|monitor| monitor.is_some())
+        .count();
+    payload.u16(active_monitors)?;
+    for (index, monitor) in machine.monitors.iter().enumerate() {
+        let Some(monitor) = monitor else {
+            continue;
+        };
+        let owner = monitor
+            .owner_thread
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if monitor.reentry_count == 0 {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        payload.u16(index + 1)?;
+        payload.u64(owner)?;
+        payload.u32(
+            usize::try_from(monitor.reentry_count).map_err(|_| CheckpointError::InvalidEncoding)?,
+        )?;
+        payload.u16(monitor.entry_queue.len())?;
+        for thread_id in &monitor.entry_queue {
+            payload.u64(*thread_id)?;
+        }
+    }
     payload.u16(machine.contexts.len())?;
     for context in &machine.contexts {
         payload.u64(context.id)?;
@@ -5286,6 +5699,13 @@ fn encode_scheduler_checkpoint(
             }
             Some(SchedulerTerminalOutcome::Uncaught(object)) => {
                 payload.u8(2)?;
+                payload.u16(object.0)?;
+            }
+        }
+        match context.blocked_on_monitor {
+            None => payload.u8(0)?,
+            Some(object) => {
+                payload.u8(1)?;
                 payload.u16(object.0)?;
             }
         }
@@ -5416,6 +5836,46 @@ fn decode_scheduler_checkpoint(
     for index in 0..object_count {
         objects.push(decode_object_record(&mut reader, index + 1)?);
     }
+    let monitor_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+    let mut monitors = Vec::new();
+    monitors
+        .try_reserve_exact(MAX_OBJECTS)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    monitors.resize_with(MAX_OBJECTS, || None);
+    let mut queued_context_count = 0usize;
+    for _ in 0..monitor_count {
+        let object_id = reader.u16()?;
+        let object_index = object_id
+            .checked_sub(1)
+            .filter(|index| *index < object_count)
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if monitors[object_index].is_some() {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        let owner_thread = reader.u64()?;
+        let reentry_count =
+            u32::try_from(reader.u32()?).map_err(|_| CheckpointError::InvalidEncoding)?;
+        if owner_thread == 0 || reentry_count == 0 {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        let entry_count = bounded_count(reader.u16()?, MAX_THREADS)?;
+        queued_context_count = queued_context_count
+            .checked_add(entry_count)
+            .filter(|count| *count <= MAX_THREADS)
+            .ok_or(CheckpointError::InputTooLarge)?;
+        let mut entry_queue = VecDeque::new();
+        entry_queue
+            .try_reserve(entry_count)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for _ in 0..entry_count {
+            entry_queue.push_back(reader.u64()?);
+        }
+        monitors[object_index] = Some(MonitorRecord {
+            owner_thread: Some(owner_thread),
+            reentry_count,
+            entry_queue,
+        });
+    }
     let context_count = bounded_count(reader.u16()?, MAX_THREADS)?;
     if !(2..=MAX_THREADS).contains(&context_count) {
         return Err(CheckpointError::InvalidEncoding);
@@ -5432,6 +5892,11 @@ fn decode_scheduler_checkpoint(
             0 => None,
             1 => Some(SchedulerTerminalOutcome::Returned(reader.i32()?)),
             2 => Some(SchedulerTerminalOutcome::Uncaught(ObjectId(reader.u16()?))),
+            _ => return Err(CheckpointError::InvalidEncoding),
+        };
+        let blocked_on_monitor = match reader.u8()? {
+            0 => None,
+            1 => Some(ObjectId(reader.u16()?)),
             _ => return Err(CheckpointError::InvalidEncoding),
         };
         let frame_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
@@ -5495,6 +5960,7 @@ fn decode_scheduler_checkpoint(
             id,
             root_method,
             frames,
+            blocked_on_monitor,
             terminal,
         });
     }
@@ -5502,6 +5968,7 @@ fn decode_scheduler_checkpoint(
     Ok(SchedulerCheckpointCandidate {
         static_fields,
         objects,
+        monitors,
         contexts,
         ready,
         selected,
@@ -5561,7 +6028,7 @@ fn validate_checkpoint_state(
         || frames.is_empty()
         || frames.len() > MAX_FRAMES
         || objects.len() > MAX_OBJECTS
-        || program.methods.len() > MAX_METHODS + 5
+        || program.methods.len() > MAX_METHODS + 6
         || program.entry >= program.methods.len()
         || identity.entry_name != program.methods[program.entry].name
         || identity.entry_descriptor != program.methods[program.entry].descriptor
@@ -5775,6 +6242,7 @@ fn validate_scheduler_checkpoint_state(
     let SchedulerCheckpointState {
         static_fields,
         objects,
+        monitors,
         contexts,
         ready,
         selected,
@@ -5788,7 +6256,8 @@ fn validate_scheduler_checkpoint_state(
         || contexts.len() != program.entries.len()
         || contexts.len() > MAX_THREADS
         || objects.len() > MAX_OBJECTS
-        || program.methods.len() > MAX_METHODS + 5
+        || monitors.len() != MAX_OBJECTS
+        || program.methods.len() > MAX_METHODS + 6
         || program.fields.len() > MAX_FIELDS
         || program
             .methods
@@ -5816,6 +6285,7 @@ fn validate_scheduler_checkpoint_state(
 
     let mut max_thread_id = 0u64;
     let mut live_count = 0usize;
+    let mut blocked_count = 0usize;
     let mut aggregate_frames = 0usize;
     let mut context_ids = BTreeMap::new();
     let mut flat_frames = Vec::<&IntFrame>::new();
@@ -5837,7 +6307,7 @@ fn validate_scheduler_checkpoint_state(
         }
         max_thread_id = max_thread_id.max(context.id);
         if let Some(outcome) = context.terminal {
-            if !context.frames.is_empty() {
+            if !context.frames.is_empty() || context.blocked_on_monitor.is_some() {
                 return Err(CheckpointError::InvalidFrame);
             }
             if let SchedulerTerminalOutcome::Uncaught(object_id) = outcome {
@@ -5859,6 +6329,9 @@ fn validate_scheduler_checkpoint_state(
 
         if context.frames.is_empty() {
             return Err(CheckpointError::InvalidFrame);
+        }
+        if context.blocked_on_monitor.is_some() {
+            blocked_count += 1;
         }
         live_count += 1;
         aggregate_frames = aggregate_frames
@@ -5910,10 +6383,10 @@ fn validate_scheduler_checkpoint_state(
             .iter()
             .find(|context| context.id == selected_id)
             .ok_or(CheckpointError::InvalidEncoding)?;
-        if selected_context.terminal.is_some() {
+        if selected_context.terminal.is_some() || selected_context.blocked_on_monitor.is_some() {
             return Err(CheckpointError::InvalidEncoding);
         }
-    } else if remaining_quantum != 0 || live_count != 0 {
+    } else if remaining_quantum != 0 {
         return Err(CheckpointError::InvalidEncoding);
     }
 
@@ -5924,17 +6397,76 @@ fn validate_scheduler_checkpoint_state(
             .find(|context| context.id == *thread_id)
             .ok_or(CheckpointError::InvalidEncoding)?;
         if context.terminal.is_some()
+            || context.blocked_on_monitor.is_some()
             || Some(*thread_id) == selected
             || ready_ids.insert(*thread_id, ()).is_some()
         {
             return Err(CheckpointError::InvalidEncoding);
         }
     }
-    if selected.is_some() && ready.len() + 1 != live_count {
+    if selected.is_some() && ready.len() + 1 + blocked_count != live_count {
         return Err(CheckpointError::InvalidEncoding);
     }
-    if selected.is_none() && !ready.is_empty() {
+    if selected.is_none() && (!ready.is_empty() || blocked_count != live_count) {
         return Err(CheckpointError::InvalidEncoding);
+    }
+
+    let mut queued_contexts = BTreeMap::new();
+    for (object_index, monitor) in monitors.iter().enumerate() {
+        let Some(monitor) = monitor else {
+            continue;
+        };
+        let object_id = ObjectId(object_index + 1);
+        if objects
+            .get(object_index)
+            .is_none_or(|object| !object.construction_complete)
+            || monitor.owner_thread.is_none()
+            || monitor.reentry_count == 0
+            || monitor.entry_queue.len() > contexts.len()
+        {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        let owner = monitor.owner_thread.expect("checked present owner");
+        let owner_context = contexts
+            .iter()
+            .find(|context| context.id == owner)
+            .ok_or(CheckpointError::InvalidEncoding)?;
+        if owner_context.terminal.is_some() {
+            return Err(CheckpointError::InvalidEncoding);
+        }
+        for thread_id in &monitor.entry_queue {
+            if *thread_id == owner || queued_contexts.insert(*thread_id, object_id).is_some() {
+                return Err(CheckpointError::InvalidEncoding);
+            }
+            let context = contexts
+                .iter()
+                .find(|context| context.id == *thread_id)
+                .ok_or(CheckpointError::InvalidEncoding)?;
+            if context.terminal.is_some() || context.blocked_on_monitor != Some(object_id) {
+                return Err(CheckpointError::InvalidEncoding);
+            }
+        }
+    }
+    for context in contexts {
+        if let Some(object_id) = context.blocked_on_monitor {
+            if queued_contexts.get(&context.id) != Some(&object_id) {
+                return Err(CheckpointError::InvalidEncoding);
+            }
+            let frame = context.frames.last().ok_or(CheckpointError::InvalidFrame)?;
+            let method = program
+                .methods
+                .get(frame.method)
+                .ok_or(CheckpointError::InvalidFrame)?;
+            let instruction = method
+                .instructions
+                .get(frame.position)
+                .ok_or(CheckpointError::InvalidFrame)?;
+            if instruction.op != Op::MonitorEnter
+                || frame.stack.last() != Some(&Value::Object(object_id))
+            {
+                return Err(CheckpointError::InvalidFrame);
+            }
+        }
     }
 
     let mut requested_by_method = Vec::new();
@@ -6092,9 +6624,15 @@ fn validate_throwable_trace(
             let implicit_null_fault = object_class == ClassId::NullPointerException
                 && matches!(
                     instruction.op,
-                    Op::Throw | Op::GetField(_) | Op::PutField(_)
+                    Op::Throw
+                        | Op::GetField(_)
+                        | Op::PutField(_)
+                        | Op::MonitorEnter
+                        | Op::MonitorExit
                 );
-            if !explicit_construction && !implicit_null_fault {
+            let implicit_monitor_fault = object_class == ClassId::IllegalMonitorStateException
+                && instruction.op == Op::MonitorExit;
+            if !explicit_construction && !implicit_null_fault && !implicit_monitor_fault {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
         }
@@ -6421,6 +6959,7 @@ mod tests {
     const HOST_REQUEST: &[u8] = include_bytes!("../tests/fixtures/compiled/HostRequest.class");
     const NESTED_STATIC_CALLS: &[u8] =
         include_bytes!("../tests/fixtures/compiled/NestedStaticCalls.class");
+    const MONITOR_PROOF: &[u8] = include_bytes!("../tests/fixtures/compiled/MonitorProof.class");
 
     #[derive(Clone, Copy)]
     struct TestIdentityProvider {
@@ -8978,5 +9517,133 @@ mod tests {
         let value = u32::from_be_bytes(bytes[*cursor..*cursor + 4].try_into().unwrap()) as usize;
         *cursor += 4;
         value
+    }
+
+    fn owned_monitor_machine(roots: &[(&[u8], &[u8])], reentry_count: u32) -> SchedulerMachine {
+        let program =
+            IntProgram::prepare_scheduler_program_from_bytes(MONITOR_PROOF, roots).unwrap();
+        let mut machine = SchedulerMachine::new(program).unwrap();
+        let fields = machine
+            .engine
+            .program
+            .fields
+            .iter()
+            .filter(|field| !field.is_static)
+            .map(|field| default_value(field.value_type))
+            .collect();
+        machine.engine.objects.push(ObjectRecord {
+            class: ClassId::Guest,
+            construction_complete: true,
+            throwable_trace: None,
+            fields,
+        });
+        machine.monitors[0] = Some(MonitorRecord {
+            owner_thread: Some(1),
+            reentry_count,
+            entry_queue: VecDeque::new(),
+        });
+        machine
+    }
+
+    fn set_selected_frame_at_op(
+        machine: &mut SchedulerMachine,
+        op: Op,
+        stack: Vec<Value>,
+    ) -> usize {
+        let method_id = machine.contexts[0].frames[0].method;
+        let position = machine.engine.program.methods[method_id]
+            .instructions
+            .iter()
+            .position(|instruction| instruction.op == op)
+            .expect("fixture method contains requested instruction");
+        let frame = &mut machine.contexts[0].frames[0];
+        frame.position = position;
+        frame.stack = stack;
+        method_id
+    }
+
+    fn assert_scheduler_failure_preserved_state(
+        machine: &mut SchedulerMachine,
+        method_id: usize,
+        pc: usize,
+        reason: ExecutionError,
+    ) {
+        let frame_before = machine.contexts[0].frames.clone();
+        let objects_before = machine.engine.objects.clone();
+        let statics_before = machine.engine.static_fields.clone();
+        let monitors_before = machine.monitors.clone();
+        let ready_before = machine.ready.clone();
+        let selected_before = machine.selected;
+        let quantum_before = machine.remaining_quantum;
+        let expected = SchedulerFailure {
+            thread_id: 1,
+            method_id,
+            pc,
+            reason,
+        };
+
+        assert_eq!(machine.step(), SchedulerStep::ExecutionFailed(expected));
+        assert_eq!(machine.contexts[0].frames, frame_before);
+        assert_eq!(machine.engine.objects, objects_before);
+        assert_eq!(machine.engine.static_fields, statics_before);
+        assert_eq!(machine.monitors, monitors_before);
+        assert_eq!(machine.ready, ready_before);
+        assert_eq!(machine.selected, selected_before);
+        assert_eq!(machine.remaining_quantum, quantum_before);
+        assert_eq!(machine.step(), SchedulerStep::AlreadyFailed(expected));
+    }
+
+    #[test]
+    fn monitor_terminal_refusal_and_reentry_overflow_leave_guest_state_unchanged() {
+        let return_roots = &[
+            (b"busy".as_slice(), b"()I".as_slice()),
+            (b"contender", b"()I"),
+        ];
+        let mut returning = owned_monitor_machine(return_roots, 1);
+        let method_id =
+            set_selected_frame_at_op(&mut returning, Op::ReturnInt, vec![Value::Int(7)]);
+        let pc = returning.engine.program.methods[method_id].instructions
+            [returning.contexts[0].frames[0].position]
+            .pc;
+        assert_scheduler_failure_preserved_state(
+            &mut returning,
+            method_id,
+            pc,
+            ExecutionError::UnsupportedMonitorTermination,
+        );
+
+        let entry_roots = &[(b"owner".as_slice(), b"()I".as_slice()), (b"busy", b"()I")];
+        let mut reentering = owned_monitor_machine(entry_roots, u32::MAX);
+        let method_id = set_selected_frame_at_op(
+            &mut reentering,
+            Op::MonitorEnter,
+            vec![Value::Object(ObjectId(1))],
+        );
+        let pc = reentering.engine.program.methods[method_id].instructions
+            [reentering.contexts[0].frames[0].position]
+            .pc;
+        assert_scheduler_failure_preserved_state(
+            &mut reentering,
+            method_id,
+            pc,
+            ExecutionError::MonitorReentryLimitExceeded,
+        );
+    }
+
+    #[test]
+    fn uncaught_null_throw_while_holding_monitor_fails_before_exception_allocation() {
+        let roots = &[(b"fail".as_slice(), b"()I".as_slice()), (b"busy", b"()I")];
+        let mut machine = owned_monitor_machine(roots, 1);
+        let method_id = set_selected_frame_at_op(&mut machine, Op::Throw, vec![Value::Null]);
+        let pc = machine.engine.program.methods[method_id].instructions
+            [machine.contexts[0].frames[0].position]
+            .pc;
+        assert_scheduler_failure_preserved_state(
+            &mut machine,
+            method_id,
+            pc,
+            ExecutionError::UnsupportedMonitorTermination,
+        );
+        assert_eq!(machine.engine.objects.len(), 1);
     }
 }

@@ -202,7 +202,7 @@ fn long_locals_fields_and_suspended_caller_prefix_survive_checkpoint() {
     let mut restored = single(b"checkpointRoot");
     restored
         .restore_checkpoint(&image)
-        .expect("restore long values with matching v5 semantics");
+        .expect("restore long values with matching v6 semantics");
     assert_eq!(restored.checkpoint().unwrap(), image);
     let source_trace = int_continuation(&mut source);
     let restored_trace = int_continuation(&mut restored);
@@ -327,7 +327,7 @@ fn long_scheduler_process_worker() {
     match role.as_str() {
         "A" => {
             wait_for_long_scheduler_witness(&mut vm);
-            let image = vm.checkpoint().expect("encode v5 scheduler long state");
+            let image = vm.checkpoint().expect("encode v6 scheduler long state");
             let mut file = File::create(&image_path).unwrap();
             file.write_all(&image).unwrap();
             file.sync_all().unwrap();
@@ -392,6 +392,9 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
                 object.logical_id()
             )
             .unwrap(),
+            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
+                panic!("long scheduler fixture entered a monitor wait")
+            }
             SchedulerStep::Complete => break,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                 panic!("long scheduler continuation failed: {failure:?}")
@@ -440,7 +443,7 @@ fn assert_success(output: &Output, worker: &str) {
 }
 
 fn scheduler_static_offsets(image: &[u8]) -> Vec<usize> {
-    assert_eq!(image.get(8..10), Some(&5u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     offset += 1;
     let roots = read_u16(image, offset);
@@ -474,7 +477,7 @@ fn new_long_scheduler() -> SchedulerMachine {
 }
 
 fn scheduler_stack_count_offset(image: &[u8], wanted_thread_id: u64) -> usize {
-    assert_eq!(image.get(8..10), Some(&5u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     offset += 1;
     let root_count = read_u16(image, offset);
@@ -501,6 +504,13 @@ fn scheduler_stack_count_offset(image: &[u8], wanted_thread_id: u64) -> usize {
         "long scheduler proof allocates no objects"
     );
     offset += 2;
+    let monitor_count = read_u16(image, offset);
+    offset += 2;
+    for _ in 0..monitor_count {
+        offset += 2 + 8 + 4;
+        let entry_count = read_u16(image, offset);
+        offset += 2 + entry_count * 8;
+    }
     let context_count = read_u16(image, offset);
     offset += 2;
     for _ in 0..context_count {
@@ -511,6 +521,11 @@ fn scheduler_stack_count_offset(image: &[u8], wanted_thread_id: u64) -> usize {
             1 => offset += 1 + 4,
             2 => offset += 1 + 2,
             _ => panic!("unknown terminal encoding"),
+        }
+        match image[offset] {
+            0 => offset += 1,
+            1 => offset += 3,
+            _ => panic!("unknown blocked-cause encoding"),
         }
         let frame_count = read_u16(image, offset);
         offset += 2;
@@ -554,7 +569,7 @@ fn alter_saved_long(image: &mut [u8], value: i64) {
 }
 
 fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) -> usize {
-    assert_eq!(image.get(8..10), Some(&5u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     offset += 1;
     let name_len = read_u16(image, offset);
@@ -616,7 +631,7 @@ fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) 
 }
 
 fn singleton_stack_count_offset(image: &[u8], wanted_frame: usize) -> usize {
-    assert_eq!(image.get(8..10), Some(&5u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     offset += 1;
     let name_len = read_u16(image, offset);
@@ -688,7 +703,7 @@ fn skip_value(bytes: &[u8], offset: usize) -> usize {
             1 => 5,
             3 => 3,
             4 => 9,
-            _ => panic!("unknown v5 value tag"),
+            _ => panic!("unknown v6 value tag"),
         }
 }
 

@@ -3,8 +3,10 @@
 > **Format history:** This document records W14's version 1 core-state format
 > and evidence. W15 introduced version 2 for one pending synthetic host request;
 > W18 advanced the core and scheduler formats to version 4 for category-2 long
-> values. W19 advances both active formats to version 5 for the fixed guest
-> exception hierarchy and exception graph metadata. Versions 1–4 are rejected
+> values. W19 advanced both active formats to version 5 for the fixed guest
+> exception hierarchy and exception graph metadata. W20 advances the current
+> core and scheduler formats to version 6 for `IllegalMonitorStateException`
+> metadata and explicit monitor state. Versions 1–5 are rejected
 > without migration. Current wire details and host lifecycle are owned by the
 > [WP04 contract](wp04-host-feasibility-contract.md).
 
@@ -18,12 +20,13 @@ execution, or host APIs. The fixture's compiler and class provenance remain in t
 boundary remains in the [WP02 contract](wp02-execution-contract.md).
 
 W18 introduced version 4 with one signed 64-bit long value tag and the
-two-slot/two-word validation rules owned by WP02. W19 sets both active
-checkpoint/runtime-semantics versions to 5. It keeps the bounded staged-restore
-design, extends object records with the fixed exception class tags, and
-validates exception class and trace metadata before commit. The long value tag
-and its interpretation are unchanged. Versions 1–4 are rejected without
-migration. WP04 owns the current wire layout and pending-host behavior.
+two-slot/two-word validation rules owned by WP02. W19 set both active
+checkpoint/runtime-semantics versions to 5, extending object records with the
+fixed exception class tags and validated trace metadata. W20 sets the active
+core and scheduler versions to 6; the scheduler payload also carries bounded
+monitor ownership and blocked-entry state. The long value tag and its
+interpretation are unchanged. Versions 1–5 are rejected without migration.
+WP04 owns the current wire layout and pending-host behavior.
 
 The container and checkpoint protocol below are project policy; the JVMS does
 not define this format. The fixture is a useful core-state case because its
@@ -109,7 +112,8 @@ failures (`CallDepthExceeded`, `ObjectLimitExceeded`,
 `NullFieldAccessUnsupported`, `NullThrowUnsupported`, or
 `InvalidConstructorState`). `Returned` and uncaught-Throwable outcomes are
 also rejected. W19's version-5 codec adds the fixed exception hierarchy and
-validated exception graph records; those records are outside this historical
+validated exception graph records; W20's version-6 codec additionally records
+explicit scheduler monitors. Those records are outside this historical
 v1 subset. Class initialization remains W13's completed precondition;
 class-init state, scheduler, virtual time, host requests, and external
 resources are not represented. Handler/exception state or any record/value

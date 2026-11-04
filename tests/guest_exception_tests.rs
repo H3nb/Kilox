@@ -156,8 +156,8 @@ fn checkpoint_round_trip_preserves_implicit_npe_class_and_trace_atomically() {
     };
     let trace = source.throwable_trace(saved).unwrap().to_vec();
     let before = source.frames().to_vec();
-    let image = source.checkpoint().expect("v5 singleton image");
-    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 5);
+    let image = source.checkpoint().expect("v6 singleton image");
+    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 6);
 
     let mut target = prepare(b"checkpointCaughtNpe");
     assert!(matches!(target.step(), Step::Advanced { .. }));
@@ -187,7 +187,7 @@ fn checkpoint_round_trip_preserves_implicit_npe_class_and_trace_atomically() {
     assert_eq!(target.run(20_000), Some(41));
 
     let mut old_format = image.clone();
-    old_format[8..10].copy_from_slice(&4u16.to_be_bytes());
+    old_format[8..10].copy_from_slice(&5u16.to_be_bytes());
     let mut unchanged_target = prepare(b"checkpointCaughtNpe");
     assert_eq!(
         unchanged_target.restore_checkpoint(&old_format),
@@ -197,7 +197,7 @@ fn checkpoint_round_trip_preserves_implicit_npe_class_and_trace_atomically() {
     let mut restored = prepare(b"checkpointCaughtNpe");
     restored
         .restore_checkpoint(&image)
-        .expect("restore v5 image");
+        .expect("restore v6 image");
     assert_eq!(restored.frames(), before);
     let Value::Object(restored_id) = restored
         .static_field(b"saved", b"Ljava/lang/Throwable;")
@@ -254,7 +254,7 @@ fn null_exception_resource_failure_preserves_faulting_state() {
 }
 
 #[test]
-fn scheduler_uncaught_npe_does_not_stop_peers_and_v5_keeps_shared_graph() {
+fn scheduler_uncaught_npe_does_not_stop_peers_and_v6_keeps_shared_graph() {
     let roots: &[(&[u8], &[u8])] = &[
         (b"schedulerReader", b"()I"),
         (b"schedulerThrower", b"()I"),
@@ -299,8 +299,8 @@ fn scheduler_uncaught_npe_does_not_stop_peers_and_v5_keeps_shared_graph() {
 
     let image = source
         .checkpoint()
-        .expect("scheduler v5 image with both NPEs");
-    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 5);
+        .expect("scheduler v6 image with both NPEs");
+    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 6);
     let program = IntProgram::prepare_scheduler_program_from_bytes(GUEST_EXCEPTION, roots).unwrap();
     let mut restored = SchedulerMachine::new(program).unwrap();
     restored.restore_checkpoint(&image).unwrap();

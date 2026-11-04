@@ -1,8 +1,8 @@
 # WP04 synthetic host-request feasibility contract
 
 **Status:** W15 local synthetic host-request contract, extended by W18's
-category-2 values and W19's fixed guest exception hierarchy and version-5
-checkpoint codec. It builds on the W13
+category-2 values, W19's fixed guest exception hierarchy, and W20's version-6
+core/scheduler checkpoint semantics. It builds on the W13
 execution subset and is not an accepted G3H gate result and does not
 establish CLDC/MIDP acceptance, specification-use clearance, or production
 host-resource recovery. The [WP03 checkpoint contract](wp03-checkpoint-contract.md)
@@ -54,7 +54,7 @@ unsupported. The guest class is already initialized under W13's explicit
 precondition; this experiment adds no `<clinit>` or class-initialization
 semantics. Legacy integer preparers retain their existing exclusions and do
 not dispatch these hooks. A program without either synthetic declaration
-remains runnable and checkpointable in the current v5 no-host path without
+remains runnable and checkpointable in the current v6 no-host path without
 host identities. A host-capable program must be bound before reaching the
 synthetic native call; without a binding, the call reports a host-policy
 precondition failure before changing its PC or stack.
@@ -223,7 +223,7 @@ that logical request with a new token. A fork carrying `unsupportedResource`
 remains unavailable: it cannot rebind or checkpoint that active operation and
 can only be inspected or discarded. The explicit operation never copies or
 shares the original callback token. W14's no-host execution and core-state
-eligibility remain available to unbound machines under the current v5 wire
+eligibility remain available to unbound machines under the current v6 wire
 format.
 
 ## Checkpoint identity and eligibility
@@ -265,19 +265,25 @@ multiple requests, unknown operation tags and states outside this extended
 subset are refused. Recomputed checksums do not excuse invalid code identity,
 request kind, arguments, frame/PC, stack prefix or result descriptor.
 
-### Current value and object codec (v5)
+### Current value, object and scheduler codec (v6)
 
 W18 introduced format/runtime-semantics version 4 with value tag 4 storing one
-signed `i64` in big-endian order. W19 sets both active headers to version 5,
-retaining the 1 MiB bound, checksum coverage, preparation identity, host
+signed `i64` in big-endian order. W19 set both active headers to version 5;
+W20 sets the current core and scheduler headers to version 6, retaining the
+1 MiB bound, checksum coverage, preparation identity, host
 request record, and staged validate-before-commit behavior. Value tags retain
-their meaning. Object class tags 1 through 6 identify Guest, Object, Throwable,
-Exception, RuntimeException and NullPointerException; exception trace records
-are validated against the prepared call graph before commit. The fixed class
-hierarchy and trace rules are owned by [WP02](wp02-execution-contract.md).
-Versions 1–4 are rejected without migration.
+their meaning. Object class tags 1 through 7 identify Guest, Object, Throwable,
+Exception, RuntimeException, NullPointerException, and
+IllegalMonitorStateException; exception trace records are validated against
+the prepared call graph before commit. The fixed class hierarchy and trace
+rules are owned by [WP02](wp02-execution-contract.md). The scheduler payload
+also stores each active monitor's object ID, owner thread, reentry count, and
+FIFO entry IDs, plus a blocked-on-monitor cause per context. Restore requires
+queue membership to match a live context stopped at that monitor's
+`monitorenter` with its reference operand intact. Versions 1–5 are rejected
+without migration.
 
-Each v5 object record contains `id:u16`, `class_tag:u8`,
+Each v6 object record contains `id:u16`, `class_tag:u8`,
 `construction_complete:u8`, `field_count:u16`, the tagged field values, then
 `trace_tag:u8`. Trace tag 0 has no payload; tag 1 carries `frame_count:u16`
 and that many `method_id:u16, pc:u16` pairs in caller-to-creator order. Integer

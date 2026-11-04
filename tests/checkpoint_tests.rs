@@ -187,6 +187,7 @@ fn continue_and_report(machine: &mut IntMachine, expected: Option<i32>) -> Strin
         let step = machine.step();
         let step_name = match step {
             Step::Advanced { .. } => "advanced".to_owned(),
+            Step::MonitorBlocked(_) => panic!("singleton executor admitted a monitor opcode"),
             Step::HostRequested(request) => {
                 panic!("unexpected host request {:?}", request.operation)
             }
@@ -326,7 +327,7 @@ fn object_field_value_offset(image: &[u8], wanted_id: u16, wanted_field: usize) 
     cursor += descriptor_len;
     let class_len = read_u32(image, &mut cursor) as usize;
     cursor += class_len;
-    cursor += 1 + 8; // outcome tag and v5 next request sequence.
+    cursor += 1 + 8; // outcome tag and v6 next request sequence.
     let static_count = read_u16(image, &mut cursor) as usize;
     for _ in 0..static_count {
         skip_value(image, &mut cursor);
@@ -446,7 +447,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
         assert_eq!(target.run(10_000), Some(0));
     }
 
-    for old_runtime_version in 1u16..=4 {
+    for old_runtime_version in 1u16..=5 {
         let mut wrong_version = image.clone();
         wrong_version[10..12].copy_from_slice(&old_runtime_version.to_be_bytes());
         write_checksum(&mut wrong_version);
@@ -461,7 +462,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
         assert_eq!(target.run(10_000), Some(0));
     }
 
-    for old_format_version in 1u16..=4 {
+    for old_format_version in 1u16..=5 {
         let mut wrong_format = image.clone();
         wrong_format[8..10].copy_from_slice(&old_format_version.to_be_bytes());
         write_checksum(&mut wrong_format);

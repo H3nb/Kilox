@@ -582,10 +582,12 @@ order; this does not assert a broader Java memory-model implementation.
 
 The runtime and snapshot checks use the same local-pair and stack-word rules.
 The W18 version-4 checkpoint stores a long as tag 4 followed by signed `i64`
-big-endian bytes. W19 advances the active core and scheduler checkpoint to
-version 5 with fixed exception class tags and validated exception traces;
-versions 1–4 are rejected without migration. This behavior is bounded VM
-evidence, not a claim of full JVM verification or CLDC conformance.
+big-endian bytes. W19 advanced the active checkpoint to version 5 with fixed
+exception class tags and validated exception traces; W20 advances the current
+core and scheduler formats to version 6 for `IllegalMonitorStateException`
+metadata and scheduler monitor state. Versions 1–5 are rejected without
+migration. This behavior is bounded VM evidence, not a claim of full JVM
+verification or CLDC conformance.
 
 Normative basis: JVMS Second Edition §§3.3.1, 3.6.1–3.6.2, 4.3.2–4.3.3,
 4.4.5, 4.7.3, 4.9.2–4.9.3 and chapter 6 [`ldc2_w` and long operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html),
@@ -625,7 +627,7 @@ still freezes the scheduler under the existing global policy.
 
 The typed reference path admits category-1 `pop`, which compiler-generated
 unused catch variables require; it rejects category-2 values. Legacy
-integer-only preparation remains unchanged. Checkpoint v5 records the fixed
+integer-only preparation remains unchanged. Checkpoint v6 records the fixed
 object class tag and validates exception hierarchy, completed graph edges, and
 trace method/PC identities before committing restore. Active constructor
 frames remain ineligible, while a completed trace may retain a guest
@@ -642,3 +644,38 @@ official CLDC 1.1 [`Throwable`](https://docs.oracle.com/javame/config/cldc/ref-i
 and [`NullPointerException`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/NullPointerException.html).
 These historical API and JVM sources do not resolve final CLDC text or
 specification-use terms; no certification or rights clearance is claimed.
+
+## W20 bounded explicit monitors
+
+Scheduler preparation admits explicit `monitorenter` and `monitorexit` over
+the one shared guest heap. Each object ID has one logical owner, checked
+`u32` reentry count, and FIFO entry queue. Reentry increments the count;
+contended entry leaves the reference and PC unchanged and blocks that context.
+When exit releases the count to zero, all queued contexts become Ready in
+queue order and retry the original instruction. This deterministic wake-and-
+retry policy does not hand off ownership or claim Java FIFO acquisition
+fairness. Singleton reference preparation rejects monitor bytecodes, and
+`ACC_SYNCHRONIZED`, `wait`/`notify`, class monitors, timers, and Thread APIs
+remain unsupported.
+
+Null monitor operands dispatch a guest NPE; non-owner `monitorexit` dispatches
+a guest `IllegalMonitorStateException`, both through the fixed exception
+hierarchy. Explicit monitor cleanup occurs only when guest handler bytecode
+runs. The historical JVMS does not specify the disposition of explicit
+monitors when a guest context terminates, so this slice makes a bounded project
+choice: a root return or genuinely uncaught exception while holding a monitor
+fails globally as `UnsupportedMonitorTermination` before changing the
+instruction, frames, heap, statics, monitor table, or peer state. A caught
+exception may run cleanup handlers, and an inner helper may return while its
+caller still owns a monitor. `u32` reentry overflow and the bounded entry-queue
+resource limit are structured global execution failures, not guest errors.
+
+Version-6 scheduler images preserve monitor owner/count/entry order and the
+matching per-context blocked cause. Restore validates the monitor/object
+identity, live owner, unique queue membership, blocked frame at its pending
+`monitorenter`, and intact reference operand before commit. If every live
+context is blocked and there is no Ready entry, the scheduler reports a
+checkpointable `Quiescent` state rather than completion or a spin. Images from
+versions 1–5 are incompatible. JVMS Second Edition chapter 6 defines the
+explicit monitor instructions; these project queue and terminal policies do
+not resolve final CLDC text, the CLDC memory-model crosswalk, or use rights.

@@ -307,7 +307,7 @@ the reader must observe 99.
 
 The separate `objectReader` / `objectPublisher` roots publish one constructed
 guest object through a volatile guest-reference field and read its payload from
-the shared heap. Their version-5 checkpoint preserves the reference and object
+the shared heap. Their version-6 checkpoint preserves the reference and object
 field before the reader consumes it. Separate `frameLimit` checks cover
 aggregate frame exhaustion and a valid checkpoint with suspended caller PC 5
 and callee PC 0. The finite `helperResult` root checkpoints with three nested
@@ -336,7 +336,7 @@ Compiler and source hashes are also recorded in [`manifest.json`](manifest.json)
 The fixture checks signed overflow, negation, `i2l` sign extension, narrowing,
 comparison, odd-slot and mixed-parameter helper calls, `dup2`/`pop2`, long
 static and instance fields, and a long local and suspended-caller stack value
-through v5 checkpoint restore. It returns 42 from its arithmetic root and
+through v6 checkpoint restore. It returns 42 from its arithmetic root and
 `0x5566778f` from the checkpoint root. It is **not CLDC-preverified**; these
 are bounded VM execution and codec cases, not a full verifier or CLDC
 conformance result.
@@ -376,7 +376,7 @@ The fixture exercises the fixed exception superclass constructors, alias
 completion, trace capture after a Guest constructor, ordered catches and
 transitive assignability, and a reference join at `Exception`. It checks
 implicit NPE dispatch for null `athrow`, `getfield`, and long-valued
-`putfield`; the last verifies category-2 receiver handling. Its singleton v5
+`putfield`; the last verifies category-2 receiver handling. Its singleton v6
 checkpoint retains a caught NPE's class and fault trace. Scheduler roots cover
 uncaught-context isolation and sharing an NPE graph across restore. A separate
 allocation-cap case checks atomic failure when implicit exception creation
@@ -388,3 +388,29 @@ Normative basis: JVMS Second Edition §§3.10 and 4.9.2 and chapter 6
 RuntimeException, and NullPointerException API contracts. These historical
 sources do not resolve final CLDC text or specification-use terms. The fixture
 does not establish CLDC compatibility, certification, or rights clearance.
+
+### W20 `MonitorProof.class` (explicit monitor scheduling)
+
+`MonitorProof.java` is an original GPL-3.0-only fixture compiled with the
+permitted offline ECJ 3.26.0 (`v20210609-0549`, JAR SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) using
+`-source 1.4 -target 1.4 -g:none`. The 1,308-byte class is version 48.0 with
+SHA-256 `0541fbcb68e3be82931c8ad5d60b6d02d0259f83df9222081b964af0144da7d8`.
+The committed UTF-8/LF source and compiler input are 2,479 bytes with SHA-256
+`d5d2423f63d75949f712a75ffdd5adc6bc5ed69910018fce8e81b4b7cb33a6ad`.
+The compiler ran on Microsoft OpenJDK 17.0.20. The command and hashes are in
+[`manifest.json`](manifest.json). The class is **not CLDC-preverified**.
+
+The test roots contend for a shared reentrant monitor, retain a blocked
+`monitorenter` through v6 checkpoint/restore, then retry after release and
+observe the published payload. Separate roots exercise catch-all monitor
+cleanup before an uncaught NPE, NPE dispatch and graph restore for null
+`monitorenter`, and a two-monitor deadlock whose all-blocked scheduler state
+remains checkpointable.
+This is bounded monitor execution, not Java `Thread`/`Runnable` or a fairness
+claim. The terminal-with-owned-monitor refusal and FIFO wake/retry order are
+project policies. JVMS Second Edition chapter 6 defines the explicit monitor
+instructions; the CLDC 1.1 NPE API defines the null-fault class. The terminal
+disposition for explicitly owned monitors remains
+outside this experiment's claim. No CLDC compatibility, certification, or
+rights clearance follows.

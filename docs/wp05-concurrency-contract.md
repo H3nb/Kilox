@@ -1,12 +1,10 @@
 # WP05 virtual concurrency contract and prerequisites
 
-**Status:** W16 design contract only. This defines the bounded concurrency
-backend and its dependencies; it is not implementation evidence, G4 acceptance,
-or a Java ME thread-support claim. Public `main` remains single-threaded. The
-local W14/W15 checkpoint and host-request experiments are separate evidence.
-Implementation observations below refer to unpublished local W14/W15
-experiments, not capabilities or source on public `main`. This contract is
-standalone research and does not establish API acceptance or rights clearance.
+**Status:** W16 design contract with bounded unpublished W17–W20 local
+execution/checkpoint experiments. W20 adds explicit object monitor execution
+to the launch-plan scheduler; it does not establish G4 acceptance, Java ME
+thread support, or capability on public `main`. The final CLDC crosswalk and
+implementation-use rights remain unresolved.
 
 ## Authority and scope
 
@@ -212,9 +210,16 @@ invocation with its operands intact, without a checkpointable half-entered
 callee. A null monitor operand raises `NullPointerException`; a non-owner exit
 raises `IllegalMonitorStateException`.
 
-Monitor reentry counters use checked finite arithmetic; overflow stops before
-the instruction changes monitor ownership, operand stack or PC. The guest-
-visible mapping for this resource exhaustion remains a prerequisite.
+W20 admits only explicit `monitorenter` and `monitorexit` in scheduler mode.
+Singleton reference preparation rejects those opcodes. Reentry uses a checked
+`u32`; overflow and entry-queue exhaustion fail globally as structured resource
+errors before changing the instruction, monitor ownership, operand stack, PC,
+or peer state. These are project resource policies, not guest exceptions.
+Releasing a monitor to zero wakes all queued entrants in FIFO order and clears
+the queue. They return to Ready and retry their saved `monitorenter`; no owner
+is reserved and no Java FIFO acquisition-fairness claim is made. If all live
+contexts are blocked with no Ready context, `Quiescent` is distinct from
+completion and is checkpointable.
 
 `ACC_SYNCHRONIZED` methods acquire their instance monitor before the body and
 release it on normal or abrupt method completion. Static synchronized methods
@@ -281,9 +286,14 @@ structured locking; guest `monitorexit` ownership is still checked. This choice
 must be revisited if the exact CLDC verifier/preverification contract imposes
 a stronger rule. Guest exception handlers must run the guest's monitor cleanup
 code; only the implicit monitor of an `ACC_SYNCHRONIZED` method is released by
-method completion itself. Resolve from the applicable primary source what
-happens to explicit monitor ownership if a thread terminates uncaught before
-cleanup; do not invent automatic release or retain behavior.
+method completion itself. The historical JVMS leaves explicit-monitor
+disposition at thread termination unspecified. W20 therefore makes an explicit
+bounded project choice: if a root return or genuinely uncaught guest exception
+would end a context while it owns an explicit monitor, the VM fails globally
+with `UnsupportedMonitorTermination` before committing that instruction or
+changing frames, heap, statics, monitors, or peer state. A caught exception can
+run guest cleanup, and an inner helper can return while its caller still holds
+the monitor. This refusal does not resolve the normative terminal disposition.
 
 ## Host requests and callback authority
 
@@ -349,10 +359,12 @@ interpretation changes.
 
 W18 advanced the scheduler image from version 3 to version 4 because `long`
 became a category-2 value in fields, locals, operand stacks, and helper
-continuations. W19 advances the active image to version 5 for fixed exception
-class tags and validated exception traces. Long value tag 4 and its signed
-big-endian `i64` encoding are unchanged. Versions 1–4 are rejected without
-migration.
+continuations. W19 advanced the active image to version 5 for fixed exception
+class tags and validated exception traces. W20 advances active core and
+scheduler images to version 6 for `IllegalMonitorStateException` metadata and
+explicit monitor ownership, reentry, entry order, and blocked causes. Long
+value tag 4 and its signed big-endian `i64` encoding are unchanged. Versions
+1–5 are rejected without migration.
 
 A complete threaded image preserves shared statics and heap IDs, including
 VM-owned special object state such as the bounded Throwable null-message value
@@ -422,16 +434,16 @@ log, never inferred from the new process's wall clock.
 | Dependency | Needed before | Current limitation / scope rule |
 | --- | --- | --- |
 | Exact CLDC 1.1 / 1.1.1 and MIDP threading crosswalk plus reviewed use terms | Any compatibility or implementation-rights claim | The API pages and inherited JVMS clauses do not settle final JSR amendments or rights. |
-| Per-thread call stacks, outcomes, shared VM state, inspection and budgeted scheduler | Any concurrent guest execution | Current `IntMachine` has one frame chain and one outcome. The backend can be prototyped before guest Thread APIs, but only proves that backend. |
-| Generic admission and ordered access for supported volatile fields | Busy-wait visibility in the first fixture | Current field admission rejects `ACC_VOLATILE`; the first backend must admit the flag generically for supported field types, not by special-casing the fixture name. The global instruction order supplies this slice's access order. |
+| Per-thread call stacks, outcomes, shared VM state, inspection and budgeted scheduler | Any concurrent guest execution | W17 supplies a private multi-root backend before Java Thread APIs; it proves only that scheduler subset. |
+| Generic admission and ordered access for supported volatile fields | Busy-wait visibility in the first fixture | Scheduler preparation admits `ACC_VOLATILE` generically for supported field types. The global instruction order supplies this slice's access order; no broader memory-model claim follows. |
 | Class hierarchy/linkage, `invokevirtual`, `invokeinterface`, `Runnable`, `Thread` objects and exact `Thread.start()` / `run()V` behavior | Real CLDC `Thread`/`Runnable` support | Current preparation admits one guest class and static helper calls; no Thread class/API or dynamic dispatch exists. Do not replace these signatures with test intrinsics. |
-| Required Thread/Object exception identities and propagation (`IllegalThreadStateException`, `IllegalMonitorStateException`, `InterruptedException`, null/runtime failures) | Observable API errors from start, wait, interrupt or monitor operations | Host execution failures are not guest exceptions. Add only exact Java ME API errors needed by the admitted behavior. |
-| Reentrant object monitors and implicit synchronized-method entry/exit; `Class` objects and initialization locks for static synchronization | `synchronized`, `wait`/`notify`, joins and concurrent class initialization | Current objects have no monitor state; class initialization is a completed precondition and no `Class` objects exist. |
-| Category-2 `long`, timer input, deadlines and wake ordering | `sleep(long)`, timed `wait` and real-time mapping | Current values contain only int/reference/null. Virtual-time evidence is not elapsed-real-time compatibility. |
+| Thread/Object exception identities beyond the fixed monitor errors (`IllegalThreadStateException`, `InterruptedException`, remaining null/runtime failures) | Observable API errors from start, wait, interrupt or monitor operations | W20 adds monitor NPE and `IllegalMonitorStateException`; host execution failures remain distinct. Add only identities needed by admitted behavior. |
+| Implicit synchronized-method entry/exit, `Class` objects and initialization locks for static synchronization | Synchronized methods, wait/notify, joins and concurrent class initialization | W20 owns explicit monitorenter/exit state only. Class initialization is a completed precondition; no `Class` objects exist. |
+| Timer input, deadlines and wake ordering | `sleep(long)`, timed `wait` and real-time mapping | W18 adds signed category-2 long values; timers remain unimplemented. Virtual-time evidence is not elapsed-real-time compatibility. |
 | Per-thread host pending records and activation-safe multi-request delivery | Any host/native call reachable by multiple guest threads | W15 stores one pending request. First backend rejects host hooks in its multi-entry program. |
-| Versioned whole-scheduler snapshots and atomic restore | G4 checkpoint claims | W14/W15 formats are single-threaded; new scheduler/block/monitor/time state requires incompatible versioned encoding and hostile-state validation. |
+| Versioned whole-scheduler snapshots and atomic restore | G4 checkpoint claims | W20 adds a bounded v6 monitor/blocked-state codec; time, wait-set, Thread and host multi-request state remain outside it. |
 
-The proposed first implementation is a **scheduler-backend feasibility slice**,
+The current implementation is a **scheduler-backend feasibility slice**,
 not Java `Thread` support. Its private launch plan selects two to 64 unique
 static `()I` entry tuples from one multi-root-prepared same-class program. One
 atomic launch transition creates every logical context and root frame before
@@ -446,11 +458,10 @@ Java-defined constructor or fake `Thread.start()` implementation.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
-execution and version-5 process checkpoint/restore for states with no owned or
-contended monitors, waiters, timers, host hooks, in-progress constructors or
-uninitialized allocations. It explicitly rejects reachable monitor operations,
-synchronized methods, Java Thread/Runnable API references, native hooks, class
-initialization and unsupported value/exception forms. It does not implement
+execution and version-6 process checkpoint/restore, including explicit held
+and contended monitors. It rejects wait/notify, synchronized methods, Java
+Thread/Runnable API references, native hooks, class initialization, active
+constructors, and unsupported value/exception forms. It does not implement
 `Thread`, `Runnable`, priorities other than the fixed test
 priority, start-once behavior, wait/wakeup, sleep, interrupt, or any MIDP
 lifecycle API. It does not pass G4.
