@@ -20,6 +20,7 @@ const ROOTS: &[(&[u8], &[u8])] = &[
 ];
 const OBJECT_ROOTS: &[(&[u8], &[u8])] = &[(b"objectReader", b"()I"), (b"objectPublisher", b"()I")];
 const FRAME_LIMIT_ROOTS: &[(&[u8], &[u8])] = &[(b"frameLimit", b"()I"), (b"busy", b"()I")];
+const HELPER_ROOTS: &[(&[u8], &[u8])] = &[(b"helperResult", b"()I"), (b"busy", b"()I")];
 const OBJECT_LIMIT_ROOTS: &[(&[u8], &[u8])] = &[(b"allocateUntilLimit", b"()I"), (b"busy", b"()I")];
 
 struct TempDir(PathBuf);
@@ -320,6 +321,87 @@ fn volatile_reference_publication_shares_guest_heap_and_checkpoint_graph() {
         restored.instance_field(restored_shared, b"payload", b"I"),
         Some(Value::Int(73))
     );
+}
+
+#[test]
+fn scheduler_checkpoint_restores_suspended_helpers_and_caller_prefix() {
+    let program =
+        IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, FRAME_LIMIT_ROOTS)
+            .expect("prepare recursive scheduler root");
+    let mut frame_limit = SchedulerMachine::new(program).unwrap();
+    for _ in 0..16 {
+        if frame_limit.thread_frames(1).unwrap().len() == 2 {
+            break;
+        }
+        assert!(matches!(frame_limit.step(), SchedulerStep::Advanced { .. }));
+    }
+    assert_eq!(frame_limit.selected_thread_id(), Some(1));
+    assert_eq!(frame_limit.thread_frame_pc(1, 0), Some(5));
+    assert_eq!(frame_limit.thread_frame_pc(1, 1), Some(0));
+    frame_limit
+        .checkpoint()
+        .expect("the reported suspended call is a supported safepoint");
+
+    let program = IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, HELPER_ROOTS)
+        .expect("prepare finite recursive helper root");
+    let mut vm = SchedulerMachine::new(program).unwrap();
+    for _ in 0..32 {
+        if vm.thread_frames(1).unwrap().len() == 3 {
+            break;
+        }
+        assert!(matches!(vm.step(), SchedulerStep::Advanced { .. }));
+    }
+    let frames = vm.thread_frames(1).unwrap();
+    assert_eq!(frames.len(), 3, "capture inside the nested helper chain");
+    assert_eq!(vm.selected_thread_id(), Some(1));
+    assert_eq!(frames[0].method_id(), vm.thread_root_method(1).unwrap());
+    assert_eq!(frames[1].method_id(), frames[2].method_id());
+    assert_eq!(
+        vm.thread_frame_method_signature(1, 1),
+        Some((&b"descend"[..], &b"(I)I"[..]))
+    );
+    assert_eq!(frames[0].operand_stack(), &[Value::Int(5)]);
+    assert!(frames[1].operand_stack().is_empty());
+    assert!(frames[2].operand_stack().is_empty());
+
+    let image = vm.checkpoint().expect("suspended caller prefix is valid");
+    let program = IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, HELPER_ROOTS)
+        .expect("prepare equivalent nested-helper restore target");
+    let mut restored = SchedulerMachine::new(program).unwrap();
+    restored
+        .restore_checkpoint(&image)
+        .expect("validate nested suspended callers before restore");
+    assert_eq!(restored.checkpoint().unwrap(), image);
+
+    assert_eq!(
+        scheduler_steps_until_complete(&mut restored),
+        scheduler_steps_until_complete(&mut vm)
+    );
+    assert_eq!(
+        vm.thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(5))
+    );
+    assert_eq!(
+        restored.thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(5))
+    );
+}
+
+fn scheduler_steps_until_complete(vm: &mut SchedulerMachine) -> Vec<SchedulerStep> {
+    let mut steps = Vec::new();
+    for _ in 0..10_000 {
+        let step = vm.step();
+        match step {
+            SchedulerStep::Advanced { .. }
+            | SchedulerStep::Returned { .. }
+            | SchedulerStep::Uncaught { .. } => steps.push(step),
+            SchedulerStep::Complete => return steps,
+            SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
+                panic!("nested-helper continuation failed: {failure:?}")
+            }
+        }
+    }
+    panic!("nested-helper continuation exceeded its bounded instruction window");
 }
 
 #[test]

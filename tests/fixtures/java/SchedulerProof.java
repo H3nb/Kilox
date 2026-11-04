@@ -67,6 +67,10 @@ public final class SchedulerProof {
         return descend(80);
     }
 
+    public static int helperResult() {
+        return 5 + descend(3);
+    }
+
     private static int descend(int remaining) {
         return remaining == 0 ? 0 : descend(remaining - 1);
     }

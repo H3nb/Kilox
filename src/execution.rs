@@ -5204,7 +5204,7 @@ fn validate_checkpoint_state(
 
 #[derive(Clone, Copy)]
 enum SchedulerRequestedFact {
-    Frame(usize),
+    Frame { index: usize, check_stack: bool },
     Caller { parent: usize, child: usize },
 }
 
@@ -5447,7 +5447,13 @@ fn validate_scheduler_checkpoint_state(
             requests
                 .try_reserve(1)
                 .map_err(|_| CheckpointError::AllocationFailed)?;
-            requests.push((frame.position, SchedulerRequestedFact::Frame(flat_index)));
+            requests.push((
+                frame.position,
+                SchedulerRequestedFact::Frame {
+                    index: flat_index,
+                    check_stack: depth + 1 == context.frames.len(),
+                },
+            ));
         }
         for child_depth in 1..context.frames.len() {
             let parent_flat = offset + child_depth - 1;
@@ -5503,17 +5509,17 @@ fn validate_scheduler_checkpoint_state(
             })?;
         for ((position, request), shape) in requests.iter().zip(shapes.iter()) {
             match *request {
-                SchedulerRequestedFact::Frame(frame_index) => {
-                    let frame = flat_frames[frame_index];
+                SchedulerRequestedFact::Frame { index, check_stack } => {
+                    let frame = flat_frames[index];
                     if frame.position != *position {
                         return Err(CheckpointError::InvalidFrame);
                     }
-                    validate_scheduler_frame_against_shape(frame, shape, objects, true)?;
+                    validate_scheduler_frame_against_shape(frame, shape, objects, check_stack)?;
                 }
                 SchedulerRequestedFact::Caller { parent, child } => {
                     let caller = flat_frames[parent];
                     let callee = flat_frames[child];
-                    if caller.position != *position {
+                    if caller.position != *position + 1 {
                         return Err(CheckpointError::InvalidFrame);
                     }
                     let instruction = method

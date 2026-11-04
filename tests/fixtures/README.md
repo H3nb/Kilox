@@ -289,7 +289,7 @@ resource recovery, or the separate specification implementation-use terms.
 permitted offline ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) and
 Microsoft OpenJDK 17.0.20 using `-source 1.4 -target 1.4 -g:none`. The compiler
-is not redistributed. The 934-byte class is version 48.0; source/compiler-input
+is not redistributed. The 982-byte class is version 48.0; source/compiler-input
 and class hashes are in [`manifest.json`](manifest.json). It is **not
 CLDC-preverified**.
 
@@ -306,9 +306,13 @@ the reader must observe 99.
 The separate `objectReader` / `objectPublisher` roots publish one constructed
 guest object through a volatile guest-reference field and read its payload from
 the shared heap. Their version-3 checkpoint preserves the reference and object
-field before the reader consumes it. `frameLimit` and `allocateUntilLimit`
-exercise aggregate frame and object exhaustion; a checkpoint immediately after
-`new` is refused while the allocation is uninitialized.
+field before the reader consumes it. Separate `frameLimit` checks cover
+aggregate frame exhaustion and a valid checkpoint with suspended caller PC 5
+and callee PC 0. The finite `helperResult` root checkpoints with three nested
+frames, including caller operand prefix `5`, restores the same continuation,
+and returns `5`. `allocateUntilLimit` exercises aggregate object exhaustion; a
+checkpoint immediately after `new` is refused while the allocation is
+uninitialized.
 
 This is a private launch-plan backend experiment, not Java `Thread` or
 `Runnable` support. Volatile reads and writes follow the project's single
