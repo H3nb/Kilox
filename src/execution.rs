@@ -15,6 +15,7 @@ const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 64;
 const MAX_METHODS: usize = 64;
 const MAX_OBJECTS: usize = 64;
+const MAX_THREADS: usize = 64;
 const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
@@ -22,6 +23,10 @@ const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 const CHECKPOINT_FORMAT_VERSION: u16 = 2;
 const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 2;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
+const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
+const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 3;
+const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 3;
+const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
 
@@ -198,6 +203,7 @@ struct ProgramIdentity {
     preparation_mode: u8,
     entry_name: Vec<u8>,
     entry_descriptor: Vec<u8>,
+    launch_entries: Vec<(Vec<u8>, Vec<u8>)>,
     class_file: Vec<u8>,
 }
 
@@ -328,6 +334,7 @@ struct FieldProgram {
 pub struct IntProgram {
     methods: Vec<MethodProgram>,
     entry: usize,
+    entries: Vec<usize>,
     fields: Vec<FieldProgram>,
     checkpoint_identity: Option<ProgramIdentity>,
 }
@@ -1250,6 +1257,7 @@ impl IntProgram {
         Ok(Self {
             methods: vec![method],
             entry: 0,
+            entries: vec![0],
             fields: Vec::new(),
             checkpoint_identity: None,
         })
@@ -1403,6 +1411,7 @@ impl IntProgram {
         Ok(Self {
             methods,
             entry: 0,
+            entries: vec![0],
             fields: Vec::new(),
             checkpoint_identity: None,
         })
@@ -1416,6 +1425,29 @@ impl IntProgram {
         class: &ClassFile<'_>,
         entry_name: &[u8],
         entry_descriptor: &[u8],
+    ) -> Result<Self, PrepareError> {
+        Self::prepare_reference_program_multi(class, &[(entry_name, entry_descriptor)], false)
+    }
+
+    /// Prepare one shared method table and state layout for an ordered set of
+    /// static `()I` scheduler roots. This backend does not expose Java threads.
+    pub fn prepare_scheduler_program(
+        class: &ClassFile<'_>,
+        entries: &[(&[u8], &[u8])],
+    ) -> Result<Self, PrepareError> {
+        if !(2..=MAX_THREADS).contains(&entries.len()) {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("scheduler root count limit"),
+            ));
+        }
+        Self::prepare_reference_program_multi(class, entries, true)
+    }
+
+    fn prepare_reference_program_multi(
+        class: &ClassFile<'_>,
+        entries: &[(&[u8], &[u8])],
+        scheduler: bool,
     ) -> Result<Self, PrepareError> {
         const OBJECT_NAME: &[u8] = b"java/lang/Object";
         const THROWABLE_NAME: &[u8] = b"java/lang/Throwable";
@@ -1438,13 +1470,21 @@ impl IntProgram {
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
-        if method_name_kind(entry_name, 0)? != MethodNameKind::Ordinary
-            || entry_descriptor != b"()I"
-        {
+        if entries.is_empty() {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("entry must be an ordinary static ()I method"),
             ));
+        }
+        for (name, descriptor) in entries {
+            if method_name_kind(name, 0)? != MethodNameKind::Ordinary || *descriptor != b"()I" {
+                return Err(error(
+                    0,
+                    PrepareErrorKind::UnsupportedMethod(
+                        "entry must be an ordinary static ()I method",
+                    ),
+                ));
+            }
         }
         if class
             .methods
@@ -1470,6 +1510,7 @@ impl IntProgram {
         for member in &class.fields {
             const ACC_PRIVATE: u16 = 0x0002;
             const ACC_STATIC: u16 = 0x0008;
+            const ACC_VOLATILE: u16 = 0x0040;
             let name = class
                 .utf8_bytes(member.name_index)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidFieldName))?;
@@ -1484,7 +1525,9 @@ impl IntProgram {
                         PrepareErrorKind::UnsupportedMethod("field descriptor outside subset"),
                     )
                 })?;
-            if member.access_flags & !(ACC_PRIVATE | ACC_STATIC) != 0
+            let permitted_field_flags =
+                ACC_PRIVATE | ACC_STATIC | if scheduler { ACC_VOLATILE } else { 0 };
+            if member.access_flags & !permitted_field_flags != 0
                 || member.access_flags & ACC_PRIVATE == 0
             {
                 return Err(error(0, PrepareErrorKind::InvalidFieldAccessFlags));
@@ -1537,14 +1580,28 @@ impl IntProgram {
                 .and_modify(|member| *member = None)
                 .or_insert(Some(index));
         }
-        let entry_index = match members_by_signature.get(&(entry_name, entry_descriptor)) {
-            Some(Some(index)) => *index,
-            Some(None) => return Err(error(0, PrepareErrorKind::AmbiguousMethod)),
-            None => return Err(error(0, PrepareErrorKind::MethodNotFound)),
-        };
+        let mut root_members = Vec::new();
+        let mut seen_entries = BTreeMap::new();
+        root_members
+            .try_reserve_exact(entries.len())
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        for (name, descriptor) in entries {
+            if seen_entries.insert((*name, *descriptor), ()).is_some() {
+                return Err(error(
+                    0,
+                    PrepareErrorKind::UnsupportedMethod("duplicate scheduler entry"),
+                ));
+            }
+            let member = match members_by_signature.get(&(*name, *descriptor)) {
+                Some(Some(index)) => *index,
+                Some(None) => return Err(error(0, PrepareErrorKind::AmbiguousMethod)),
+                None => return Err(error(0, PrepareErrorKind::MethodNotFound)),
+            };
+            root_members.push(member);
+        }
 
-        // IDs 1 and 2 are the two bootstrap constructors. Guest methods start
-        // at 0 for the entry and are appended as the call graph is resolved.
+        // Bootstrap constructor IDs stay fixed. Every root receives its ID
+        // before helper discovery, so all roots share one deterministic table.
         let object_constructor = MethodProgram {
             instructions: vec![Instruction {
                 pc: 0,
@@ -1591,9 +1648,27 @@ impl IntProgram {
         };
         let mut compiled = vec![None, Some(object_constructor), Some(throwable_constructor)];
         let mut member_to_id = vec![None; class.methods.len()];
-        member_to_id[entry_index] = Some(0usize);
-        let mut pending = VecDeque::from([entry_index]);
-        let mut guest_method_count = 1usize;
+        let mut pending_roots = VecDeque::new();
+        pending_roots
+            .try_reserve(root_members.len())
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        let mut root_ids = Vec::new();
+        root_ids
+            .try_reserve_exact(root_members.len())
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        for (root_position, member_index) in root_members.iter().copied().enumerate() {
+            let method_id = if root_position == 0 {
+                0
+            } else {
+                compiled.push(None);
+                compiled.len() - 1
+            };
+            member_to_id[member_index] = Some(method_id);
+            pending_roots.push_back(member_index);
+            root_ids.push(method_id);
+        }
+        let mut pending = pending_roots;
+        let mut guest_method_count = root_members.len();
 
         while let Some(member_index) = pending.pop_front() {
             let method_id = member_to_id[member_index].expect("queued method id");
@@ -1606,6 +1681,14 @@ impl IntProgram {
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
             let constructor = method_name == INIT_NAME;
             if member.access_flags & 0x0100 != 0 {
+                if scheduler {
+                    return Err(error(
+                        0,
+                        PrepareErrorKind::UnsupportedMethod(
+                            "native hooks are unsupported in scheduler closures",
+                        ),
+                    ));
+                }
                 let operation = check_native_hook(member, method_name, descriptor)?;
                 compiled[method_id] = Some(MethodProgram {
                     instructions: Vec::new(),
@@ -1853,6 +1936,7 @@ impl IntProgram {
         Ok(Self {
             methods,
             entry: 0,
+            entries: root_ids,
             fields,
             checkpoint_identity: None,
         })
@@ -1893,6 +1977,60 @@ impl IntProgram {
             preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
             entry_name: owned_name,
             entry_descriptor: owned_descriptor,
+            launch_entries: vec![(entry_name.to_vec(), entry_descriptor.to_vec())],
+            class_file: owned_class,
+        });
+        Ok(program)
+    }
+
+    /// Prepare a scheduler launch plan and bind it to the exact class bytes and
+    /// ordered roots for version-3 scheduler checkpoints.
+    pub fn prepare_scheduler_program_from_bytes(
+        class_bytes: &[u8],
+        entries: &[(&[u8], &[u8])],
+    ) -> Result<Self, ReferenceProgramError> {
+        if class_bytes.len() > MAX_CHECKPOINT_CLASS_BYTES
+            || !(2..=MAX_THREADS).contains(&entries.len())
+            || entries.iter().any(|(name, descriptor)| {
+                name.len() > usize::from(u16::MAX) || descriptor.len() > usize::from(u16::MAX)
+            })
+        {
+            return Err(ReferenceProgramError::InputTooLarge);
+        }
+        let class = parse_class(class_bytes).map_err(ReferenceProgramError::ClassFile)?;
+        let mut program = Self::prepare_scheduler_program(&class, entries)
+            .map_err(ReferenceProgramError::Prepare)?;
+        let mut launch_entries = Vec::new();
+        launch_entries
+            .try_reserve_exact(entries.len())
+            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        for (name, descriptor) in entries {
+            let mut owned_name = Vec::new();
+            owned_name
+                .try_reserve_exact(name.len())
+                .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+            owned_name.extend_from_slice(name);
+            let mut owned_descriptor = Vec::new();
+            owned_descriptor
+                .try_reserve_exact(descriptor.len())
+                .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+            owned_descriptor.extend_from_slice(descriptor);
+            launch_entries.push((owned_name, owned_descriptor));
+        }
+        let (entry_name, entry_descriptor) = launch_entries
+            .first()
+            .expect("root count validated")
+            .clone();
+        let mut owned_class = Vec::new();
+        owned_class
+            .try_reserve_exact(class_bytes.len())
+            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        owned_class.extend_from_slice(class_bytes);
+        program.checkpoint_identity = Some(ProgramIdentity {
+            preparation_mode: CHECKPOINT_SCHEDULER_PREPARATION_MODE,
+            entry_name,
+            entry_descriptor,
+            launch_entries,
             class_file: owned_class,
         });
         Ok(program)
@@ -2630,6 +2768,79 @@ pub enum Step {
     AlreadyUncaught(ObjectId),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulerTerminalOutcome {
+    Returned(i32),
+    Uncaught(ObjectId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulerThreadState {
+    Ready,
+    Running,
+    Terminated(SchedulerTerminalOutcome),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchedulerFailure {
+    pub thread_id: u64,
+    pub method_id: usize,
+    pub pc: usize,
+    pub reason: ExecutionError,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulerStep {
+    Advanced {
+        thread_id: u64,
+        method_id: usize,
+        pc: usize,
+    },
+    Returned {
+        thread_id: u64,
+        method_id: usize,
+        pc: usize,
+        value: i32,
+    },
+    Uncaught {
+        thread_id: u64,
+        method_id: usize,
+        pc: usize,
+        object: ObjectId,
+    },
+    ExecutionFailed(SchedulerFailure),
+    AlreadyFailed(SchedulerFailure),
+    Complete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulerRunStop {
+    BudgetExhausted,
+    Complete,
+    ExecutionFailed(SchedulerFailure),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SchedulerContext {
+    id: u64,
+    root_method: usize,
+    frames: Vec<IntFrame>,
+    terminal: Option<SchedulerTerminalOutcome>,
+}
+
+/// Deterministic equal-priority scheduler for a single shared program and
+/// heap. This private launch backend does not implement Java `Thread`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SchedulerMachine {
+    engine: IntMachine,
+    contexts: Vec<SchedulerContext>,
+    ready: VecDeque<u64>,
+    selected: Option<u64>,
+    remaining_quantum: u8,
+    next_thread_id: u64,
+    failure: Option<SchedulerFailure>,
+}
+
 impl IntMachine {
     /// Create a logical fork without copying bound callback authority.
     ///
@@ -3131,6 +3342,10 @@ impl IntMachine {
     /// Exactly one guest opcode, including call or return, is one step. No
     /// native Rust recursion is used for nested Java calls.
     pub fn step(&mut self) -> Step {
+        self.step_with_reserved_frames(0)
+    }
+
+    fn step_with_reserved_frames(&mut self, reserved_frames: usize) -> Step {
         match self.outcome {
             MachineOutcome::Running => {}
             MachineOutcome::AwaitingHost => return Step::AwaitingHost,
@@ -3147,7 +3362,7 @@ impl IntMachine {
             if let Some(operation) = self.program.methods[target].native_hook {
                 return self.begin_host_call(current, target, operation, instruction.pc);
             }
-            if self.frames.len() >= MAX_FRAMES {
+            if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
                 self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
                 return Step::Failed(ExecutionError::CallDepthExceeded);
             }
@@ -3514,6 +3729,377 @@ impl IntMachine {
     }
 }
 
+impl SchedulerMachine {
+    /// Create every launch context and root frame before any guest instruction
+    /// can execute. The input must come from the multi-root reference preparer.
+    pub fn new(program: IntProgram) -> Result<Self, PrepareError> {
+        if !(2..=MAX_THREADS).contains(&program.entries.len())
+            || program.entries.iter().any(|method_id| {
+                let Some(method) = program.methods.get(*method_id) else {
+                    return true;
+                };
+                !method.parameters.is_empty()
+                    || method.return_type != ReturnType::Int
+                    || method.owner != ClassId::Guest
+                    || method.constructor
+                    || method.native_hook.is_some()
+            })
+        {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("invalid scheduler launch plan"),
+            ));
+        }
+
+        let mut engine = IntMachine::new(program);
+        let mut contexts = Vec::new();
+        contexts
+            .try_reserve_exact(engine.program.entries.len())
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        let mut ready = VecDeque::new();
+        ready
+            .try_reserve(engine.program.entries.len() - 1)
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        let mut first_frames = std::mem::take(&mut engine.frames);
+
+        for (index, root_method) in engine.program.entries.iter().copied().enumerate() {
+            let frames = if index == 0 {
+                std::mem::take(&mut first_frames)
+            } else {
+                vec![IntFrame::new(
+                    root_method,
+                    &engine.program.methods[root_method],
+                    None,
+                    &[],
+                    None,
+                )]
+            };
+            let id = u64::try_from(index + 1)
+                .map_err(|_| error(0, PrepareErrorKind::UnsupportedMethod("thread ID limit")))?;
+            contexts.push(SchedulerContext {
+                id,
+                root_method,
+                frames,
+                terminal: None,
+            });
+            if index > 0 {
+                ready.push_back(id);
+            }
+        }
+        engine.outcome = MachineOutcome::Running;
+        let next_thread_id = u64::try_from(engine.program.entries.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+
+        Ok(Self {
+            engine,
+            contexts,
+            ready,
+            selected: Some(1),
+            remaining_quantum: SCHEDULER_QUANTUM,
+            next_thread_id,
+            failure: None,
+        })
+    }
+
+    pub fn thread_count(&self) -> usize {
+        self.contexts.len()
+    }
+
+    pub fn thread_id_at(&self, launch_index: usize) -> Option<u64> {
+        self.contexts.get(launch_index).map(|context| context.id)
+    }
+
+    pub fn thread_state(&self, thread_id: u64) -> Option<SchedulerThreadState> {
+        let context = self.context(thread_id)?;
+        if let Some(outcome) = context.terminal {
+            Some(SchedulerThreadState::Terminated(outcome))
+        } else if self.selected == Some(thread_id) {
+            Some(SchedulerThreadState::Running)
+        } else {
+            Some(SchedulerThreadState::Ready)
+        }
+    }
+
+    pub fn thread_frames(&self, thread_id: u64) -> Option<&[IntFrame]> {
+        Some(&self.context(thread_id)?.frames)
+    }
+
+    pub fn thread_root_method(&self, thread_id: u64) -> Option<usize> {
+        Some(self.context(thread_id)?.root_method)
+    }
+
+    pub fn thread_frame_pc(&self, thread_id: u64, depth: usize) -> Option<usize> {
+        let frame = self.context(thread_id)?.frames.get(depth)?;
+        let method = self.engine.program.methods.get(frame.method)?;
+        Some(
+            method
+                .instructions
+                .get(frame.position)
+                .map_or(method.code_len, |instruction| instruction.pc),
+        )
+    }
+
+    pub fn thread_frame_method_signature(
+        &self,
+        thread_id: u64,
+        depth: usize,
+    ) -> Option<(&[u8], &[u8])> {
+        let frame = self.context(thread_id)?.frames.get(depth)?;
+        let method = self.engine.program.methods.get(frame.method)?;
+        Some((&method.name, &method.descriptor))
+    }
+
+    pub fn thread_terminal_outcome(&self, thread_id: u64) -> Option<SchedulerTerminalOutcome> {
+        self.context(thread_id)?.terminal
+    }
+
+    pub fn selected_thread_id(&self) -> Option<u64> {
+        self.selected
+    }
+
+    pub fn remaining_quantum(&self) -> u8 {
+        self.remaining_quantum
+    }
+
+    pub fn ready_order(&self) -> impl Iterator<Item = u64> + '_ {
+        self.ready.iter().copied()
+    }
+
+    pub fn failure(&self) -> Option<SchedulerFailure> {
+        self.failure
+    }
+
+    pub fn object_count(&self) -> usize {
+        self.engine.object_count()
+    }
+
+    pub fn static_field(&self, name: &[u8], descriptor: &[u8]) -> Option<Value> {
+        self.engine.static_field(name, descriptor)
+    }
+
+    pub fn instance_field(&self, id: ObjectId, name: &[u8], descriptor: &[u8]) -> Option<Value> {
+        self.engine.instance_field(id, name, descriptor)
+    }
+
+    pub fn throwable_trace(&self, id: ObjectId) -> Option<&[ThrowableTraceFrame]> {
+        self.engine.throwable_trace(id)
+    }
+
+    /// Execute exactly one guest instruction from the selected context.
+    pub fn step(&mut self) -> SchedulerStep {
+        if let Some(failure) = self.failure {
+            return SchedulerStep::AlreadyFailed(failure);
+        }
+        let Some(thread_id) = self.selected else {
+            return SchedulerStep::Complete;
+        };
+        let Some(context_index) = self.context_index(thread_id) else {
+            unreachable!("selected scheduler ID resolves to one context")
+        };
+        let context = &self.contexts[context_index];
+        let frame = context
+            .frames
+            .last()
+            .expect("live context has a root frame");
+        let method_id = frame.method;
+        let method = &self.engine.program.methods[method_id];
+        let pc = method.instructions[frame.position].pc;
+        let reserved_frames = self
+            .contexts
+            .iter()
+            .filter(|context| context.id != thread_id && context.terminal.is_none())
+            .map(|context| context.frames.len())
+            .sum();
+
+        self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
+        debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
+        let result = self.engine.step_with_reserved_frames(reserved_frames);
+        self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
+
+        match result {
+            Step::Advanced { .. } => {
+                self.engine.outcome = MachineOutcome::Running;
+                self.consume_quantum(thread_id);
+                SchedulerStep::Advanced {
+                    thread_id,
+                    method_id,
+                    pc,
+                }
+            }
+            Step::Returned(value) => {
+                self.engine.outcome = MachineOutcome::Running;
+                self.contexts[context_index].terminal =
+                    Some(SchedulerTerminalOutcome::Returned(value));
+                self.finish_selected(thread_id);
+                SchedulerStep::Returned {
+                    thread_id,
+                    method_id,
+                    pc,
+                    value,
+                }
+            }
+            Step::Uncaught(object) => {
+                self.engine.outcome = MachineOutcome::Running;
+                self.contexts[context_index].terminal =
+                    Some(SchedulerTerminalOutcome::Uncaught(object));
+                self.finish_selected(thread_id);
+                SchedulerStep::Uncaught {
+                    thread_id,
+                    method_id,
+                    pc,
+                    object,
+                }
+            }
+            Step::Failed(reason) => {
+                self.engine.outcome = MachineOutcome::Running;
+                let failure = SchedulerFailure {
+                    thread_id,
+                    method_id,
+                    pc,
+                    reason,
+                };
+                self.failure = Some(failure);
+                SchedulerStep::ExecutionFailed(failure)
+            }
+            Step::HostRequested(_)
+            | Step::AwaitingHost
+            | Step::HostPrecondition(_)
+            | Step::HostTerminated(_)
+            | Step::AlreadyHostTerminated(_)
+            | Step::AlreadyReturned(_)
+            | Step::AlreadyFailed(_)
+            | Step::AlreadyUncaught(_) => {
+                unreachable!("scheduler closure excludes host hooks and starts fresh frames")
+            }
+        }
+    }
+
+    /// Run at most the requested number of guest instructions.
+    pub fn run(&mut self, budget: usize) -> SchedulerRunStop {
+        for _ in 0..budget.min(MAX_RUN_STEPS) {
+            match self.step() {
+                SchedulerStep::Advanced { .. }
+                | SchedulerStep::Returned { .. }
+                | SchedulerStep::Uncaught { .. } => {}
+                SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
+                    return SchedulerRunStop::ExecutionFailed(failure)
+                }
+                SchedulerStep::Complete => return SchedulerRunStop::Complete,
+            }
+        }
+        if let Some(failure) = self.failure {
+            SchedulerRunStop::ExecutionFailed(failure)
+        } else if self.selected.is_none() {
+            SchedulerRunStop::Complete
+        } else {
+            SchedulerRunStop::BudgetExhausted
+        }
+    }
+
+    /// Encode a bounded, version-3 image at the current instruction boundary.
+    pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
+        if self.failure.is_some() {
+            return Err(CheckpointError::UnsupportedState);
+        }
+        let identity = self
+            .engine
+            .program
+            .checkpoint_identity
+            .as_ref()
+            .ok_or(CheckpointError::UnboundProgram)?;
+        validate_scheduler_checkpoint_state(
+            &self.engine.program,
+            identity,
+            SchedulerCheckpointState {
+                static_fields: &self.engine.static_fields,
+                objects: &self.engine.objects,
+                contexts: &self.contexts,
+                ready: &self.ready,
+                selected: self.selected,
+                remaining_quantum: self.remaining_quantum,
+                next_thread_id: self.next_thread_id,
+            },
+        )?;
+        encode_scheduler_checkpoint(self, identity)
+    }
+
+    /// Decode and validate the whole candidate before replacing any scheduler
+    /// state. An invalid image leaves the target timeline unchanged.
+    pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
+        let identity = self
+            .engine
+            .program
+            .checkpoint_identity
+            .as_ref()
+            .ok_or(CheckpointError::UnboundProgram)?;
+        let candidate = decode_scheduler_checkpoint(&self.engine.program, identity, image)?;
+        validate_scheduler_checkpoint_state(
+            &self.engine.program,
+            identity,
+            SchedulerCheckpointState {
+                static_fields: &candidate.static_fields,
+                objects: &candidate.objects,
+                contexts: &candidate.contexts,
+                ready: &candidate.ready,
+                selected: candidate.selected,
+                remaining_quantum: candidate.remaining_quantum,
+                next_thread_id: candidate.next_thread_id,
+            },
+        )?;
+
+        self.engine.static_fields = candidate.static_fields;
+        self.engine.objects = candidate.objects;
+        self.contexts = candidate.contexts;
+        self.ready = candidate.ready;
+        self.selected = candidate.selected;
+        self.remaining_quantum = candidate.remaining_quantum;
+        self.next_thread_id = candidate.next_thread_id;
+        self.failure = None;
+        self.engine.frames.clear();
+        self.engine.outcome = MachineOutcome::Running;
+        self.engine.pending_host_call = None;
+        self.engine.next_request_sequence = 1;
+        self.engine.host_binding = HostBindingState::Unbound;
+        Ok(())
+    }
+
+    fn context(&self, thread_id: u64) -> Option<&SchedulerContext> {
+        self.contexts.iter().find(|context| context.id == thread_id)
+    }
+
+    fn context_index(&self, thread_id: u64) -> Option<usize> {
+        self.contexts
+            .iter()
+            .position(|context| context.id == thread_id)
+    }
+
+    fn consume_quantum(&mut self, thread_id: u64) {
+        debug_assert_eq!(self.selected, Some(thread_id));
+        self.remaining_quantum -= 1;
+        if self.remaining_quantum == 0 {
+            self.ready.push_back(thread_id);
+            self.select_next();
+        }
+    }
+
+    fn finish_selected(&mut self, thread_id: u64) {
+        debug_assert_eq!(self.selected, Some(thread_id));
+        self.selected = None;
+        self.remaining_quantum = 0;
+        self.select_next();
+    }
+
+    fn select_next(&mut self) {
+        self.selected = self.ready.pop_front();
+        self.remaining_quantum = if self.selected.is_some() {
+            SCHEDULER_QUANTUM
+        } else {
+            0
+        };
+    }
+}
+
 struct CheckpointWriter {
     bytes: Vec<u8>,
     limit: usize,
@@ -3739,6 +4325,16 @@ struct CheckpointCandidate {
     next_request_sequence: u64,
 }
 
+struct SchedulerCheckpointCandidate {
+    static_fields: Vec<Value>,
+    objects: Vec<ObjectRecord>,
+    contexts: Vec<SchedulerContext>,
+    ready: VecDeque<u64>,
+    selected: Option<u64>,
+    remaining_quantum: u8,
+    next_thread_id: u64,
+}
+
 struct CheckpointState<'a> {
     static_fields: &'a [Value],
     objects: &'a [ObjectRecord],
@@ -3746,6 +4342,16 @@ struct CheckpointState<'a> {
     outcome: MachineOutcome,
     pending_host_call: Option<PendingHostCall>,
     next_request_sequence: u64,
+}
+
+struct SchedulerCheckpointState<'a> {
+    static_fields: &'a [Value],
+    objects: &'a [ObjectRecord],
+    contexts: &'a [SchedulerContext],
+    ready: &'a VecDeque<u64>,
+    selected: Option<u64>,
+    remaining_quantum: u8,
+    next_thread_id: u64,
 }
 
 fn decode_checkpoint(
@@ -3968,6 +4574,348 @@ fn decode_value(
         3 => Ok(Some(Value::Object(ObjectId(reader.u16()?)))),
         _ => Err(CheckpointError::InvalidEncoding),
     }
+}
+
+fn encode_scheduler_checkpoint(
+    machine: &SchedulerMachine,
+    identity: &ProgramIdentity,
+) -> Result<Vec<u8>, CheckpointError> {
+    if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
+        || identity.class_file.len() > MAX_CHECKPOINT_CLASS_BYTES
+        || !(2..=MAX_THREADS).contains(&identity.launch_entries.len())
+    {
+        return Err(CheckpointError::UnsupportedState);
+    }
+    let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
+    payload.u8(identity.preparation_mode)?;
+    payload.u16(identity.launch_entries.len())?;
+    for (name, descriptor) in &identity.launch_entries {
+        payload.u16(name.len())?;
+        payload.push(name)?;
+        payload.u16(descriptor.len())?;
+        payload.push(descriptor)?;
+    }
+    payload.u32(identity.class_file.len())?;
+    payload.push(&identity.class_file)?;
+    payload.u64(machine.selected.unwrap_or(0))?;
+    payload.u8(machine.remaining_quantum)?;
+    payload.u64(machine.next_thread_id)?;
+
+    payload.u16(machine.ready.len())?;
+    for thread_id in &machine.ready {
+        payload.u64(*thread_id)?;
+    }
+
+    payload.u16(machine.engine.static_fields.len())?;
+    for value in &machine.engine.static_fields {
+        encode_value(&mut payload, Some(*value))?;
+    }
+    payload.u16(machine.engine.objects.len())?;
+    for (index, object) in machine.engine.objects.iter().enumerate() {
+        payload.u16(index + 1)?;
+        payload.u8(match object.class {
+            ClassId::Guest => 1,
+            ClassId::Object => 2,
+            ClassId::Throwable => 3,
+        })?;
+        payload.u8(u8::from(object.construction_complete))?;
+        payload.u16(object.fields.len())?;
+        for value in &object.fields {
+            encode_value(&mut payload, Some(*value))?;
+        }
+        match &object.throwable_trace {
+            None => payload.u8(0)?,
+            Some(trace) => {
+                payload.u8(1)?;
+                payload.u16(trace.len())?;
+                for frame in trace.iter() {
+                    payload.u16(frame.method_id)?;
+                    payload.u16(frame.pc)?;
+                }
+            }
+        }
+    }
+
+    payload.u16(machine.contexts.len())?;
+    for context in &machine.contexts {
+        payload.u64(context.id)?;
+        payload.u16(context.root_method)?;
+        match context.terminal {
+            None => payload.u8(0)?,
+            Some(SchedulerTerminalOutcome::Returned(value)) => {
+                payload.u8(1)?;
+                payload.i32(value)?;
+            }
+            Some(SchedulerTerminalOutcome::Uncaught(object)) => {
+                payload.u8(2)?;
+                payload.u16(object.0)?;
+            }
+        }
+        payload.u16(context.frames.len())?;
+        for frame in &context.frames {
+            payload.u16(frame.method)?;
+            let method = &machine.engine.program.methods[frame.method];
+            let pc = method
+                .instructions
+                .get(frame.position)
+                .ok_or(CheckpointError::InvalidFrame)?
+                .pc;
+            payload.u16(pc)?;
+            match frame.call_site_pc {
+                None => payload.u8(0)?,
+                Some(pc) => {
+                    payload.u8(1)?;
+                    payload.u16(pc)?;
+                }
+            }
+            payload.u16(frame.locals.len())?;
+            for value in &frame.locals {
+                encode_value(&mut payload, *value)?;
+            }
+            payload.u16(frame.stack.len())?;
+            for value in &frame.stack {
+                encode_value(&mut payload, Some(*value))?;
+            }
+        }
+    }
+
+    let mut image = CheckpointWriter::new(MAX_CHECKPOINT_BYTES);
+    image.push(CHECKPOINT_MAGIC)?;
+    image.push(&SCHEDULER_CHECKPOINT_FORMAT_VERSION.to_be_bytes())?;
+    image.push(&SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION.to_be_bytes())?;
+    image.u32(payload.bytes.len())?;
+    image.push(&[0, 0, 0, 0])?;
+    image.push(&payload.bytes)?;
+    let checksum = crc32_parts(&image.bytes[..16], &image.bytes[CHECKPOINT_HEADER_LEN..]);
+    image.bytes[16..20].copy_from_slice(&checksum.to_be_bytes());
+    Ok(image.bytes)
+}
+
+fn decode_scheduler_checkpoint(
+    program: &IntProgram,
+    identity: &ProgramIdentity,
+    image: &[u8],
+) -> Result<SchedulerCheckpointCandidate, CheckpointError> {
+    if image.len() > MAX_CHECKPOINT_BYTES {
+        return Err(CheckpointError::InputTooLarge);
+    }
+    if image.len() < CHECKPOINT_HEADER_LEN || &image[..8] != CHECKPOINT_MAGIC {
+        return Err(CheckpointError::InvalidHeader);
+    }
+    let format_version = u16::from_be_bytes(image[8..10].try_into().expect("header slice"));
+    if format_version != SCHEDULER_CHECKPOINT_FORMAT_VERSION {
+        return Err(CheckpointError::UnsupportedFormatVersion);
+    }
+    let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
+    if runtime_version != SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION {
+        return Err(CheckpointError::UnsupportedRuntimeVersion);
+    }
+    let payload_len = u32::from_be_bytes(image[12..16].try_into().expect("header slice")) as usize;
+    if payload_len != image.len() - CHECKPOINT_HEADER_LEN {
+        return Err(CheckpointError::InvalidLength);
+    }
+    let expected_checksum = u32::from_be_bytes(image[16..20].try_into().expect("header slice"));
+    if crc32_parts(&image[..16], &image[CHECKPOINT_HEADER_LEN..]) != expected_checksum {
+        return Err(CheckpointError::ChecksumMismatch);
+    }
+
+    let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
+    if reader.u8()? != CHECKPOINT_SCHEDULER_PREPARATION_MODE {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    let root_count = bounded_count(reader.u16()?, MAX_THREADS)?;
+    if root_count != identity.launch_entries.len() {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    for (name, descriptor) in &identity.launch_entries {
+        let name_len = reader.u16()?;
+        if reader.take(name_len)? != name {
+            return Err(CheckpointError::ProgramMismatch);
+        }
+        let descriptor_len = reader.u16()?;
+        if reader.take(descriptor_len)? != descriptor {
+            return Err(CheckpointError::ProgramMismatch);
+        }
+    }
+    let class_len = reader.u32()?;
+    if class_len > MAX_CHECKPOINT_CLASS_BYTES {
+        return Err(CheckpointError::InputTooLarge);
+    }
+    if reader.take(class_len)? != identity.class_file {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+
+    let selected = match reader.u64()? {
+        0 => None,
+        thread_id => Some(thread_id),
+    };
+    let remaining_quantum = reader.u8()?;
+    let next_thread_id = reader.u64()?;
+
+    let ready_count = bounded_count(reader.u16()?, MAX_THREADS)?;
+    let mut ready = VecDeque::new();
+    ready
+        .try_reserve(ready_count)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for _ in 0..ready_count {
+        ready.push_back(reader.u64()?);
+    }
+
+    let static_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
+    let mut static_fields = Vec::new();
+    static_fields
+        .try_reserve_exact(static_count)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for _ in 0..static_count {
+        static_fields.push(decode_value(&mut reader, false)?.expect("nonempty field value"));
+    }
+
+    let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+    let mut objects = Vec::new();
+    objects
+        .try_reserve_exact(object_count)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for index in 0..object_count {
+        if reader.u16()? != index + 1 {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        let class = match reader.u8()? {
+            1 => ClassId::Guest,
+            2 => ClassId::Object,
+            3 => ClassId::Throwable,
+            _ => return Err(CheckpointError::InvalidObjectGraph),
+        };
+        let construction_complete = match reader.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(CheckpointError::InvalidEncoding),
+        };
+        let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
+        let mut fields = Vec::new();
+        fields
+            .try_reserve_exact(field_count)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for _ in 0..field_count {
+            fields.push(decode_value(&mut reader, false)?.expect("nonempty field value"));
+        }
+        let throwable_trace = match reader.u8()? {
+            0 => None,
+            1 => {
+                let trace_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
+                let mut trace = Vec::new();
+                trace
+                    .try_reserve_exact(trace_count)
+                    .map_err(|_| CheckpointError::AllocationFailed)?;
+                for _ in 0..trace_count {
+                    trace.push(ThrowableTraceFrame {
+                        method_id: reader.u16()?,
+                        pc: reader.u16()?,
+                    });
+                }
+                Some(trace.into_boxed_slice())
+            }
+            _ => return Err(CheckpointError::InvalidEncoding),
+        };
+        objects.push(ObjectRecord {
+            class,
+            construction_complete,
+            throwable_trace,
+            fields,
+        });
+    }
+
+    let context_count = bounded_count(reader.u16()?, MAX_THREADS)?;
+    if !(2..=MAX_THREADS).contains(&context_count) {
+        return Err(CheckpointError::InvalidEncoding);
+    }
+    let mut contexts = Vec::new();
+    contexts
+        .try_reserve_exact(context_count)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    let mut aggregate_frames = 0usize;
+    for _ in 0..context_count {
+        let id = reader.u64()?;
+        let root_method = reader.u16()?;
+        let terminal = match reader.u8()? {
+            0 => None,
+            1 => Some(SchedulerTerminalOutcome::Returned(reader.i32()?)),
+            2 => Some(SchedulerTerminalOutcome::Uncaught(ObjectId(reader.u16()?))),
+            _ => return Err(CheckpointError::InvalidEncoding),
+        };
+        let frame_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
+        aggregate_frames = aggregate_frames
+            .checked_add(frame_count)
+            .filter(|count| *count <= MAX_FRAMES)
+            .ok_or(CheckpointError::InputTooLarge)?;
+        let mut frames = Vec::new();
+        frames
+            .try_reserve_exact(frame_count)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for _ in 0..frame_count {
+            let method_id = reader.u16()?;
+            let method = program
+                .methods
+                .get(method_id)
+                .ok_or(CheckpointError::InvalidFrame)?;
+            let pc = reader.u16()?;
+            let position = method
+                .instructions
+                .binary_search_by_key(&pc, |instruction| instruction.pc)
+                .map_err(|_| CheckpointError::InvalidFrame)?;
+            let call_site_pc = match reader.u8()? {
+                0 => None,
+                1 => Some(reader.u16()?),
+                _ => return Err(CheckpointError::InvalidEncoding),
+            };
+            let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
+            if local_count != method.max_locals {
+                return Err(CheckpointError::InvalidFrame);
+            }
+            let mut locals = Vec::new();
+            locals
+                .try_reserve_exact(local_count)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for _ in 0..local_count {
+                locals.push(decode_value(&mut reader, true)?);
+            }
+            let stack_count = bounded_count(reader.u16()?, MAX_STACK)?;
+            if stack_count > method.max_stack {
+                return Err(CheckpointError::InvalidFrame);
+            }
+            let mut stack = Vec::new();
+            stack
+                .try_reserve_exact(stack_count)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for _ in 0..stack_count {
+                stack.push(decode_value(&mut reader, false)?.expect("nonempty stack value"));
+            }
+            frames.push(IntFrame {
+                method: method_id,
+                position,
+                call_site_pc,
+                constructor_receiver: None,
+                constructor_super_initialized: false,
+                stack,
+                locals,
+            });
+        }
+        contexts.push(SchedulerContext {
+            id,
+            root_method,
+            frames,
+            terminal,
+        });
+    }
+    reader.finish()?;
+    Ok(SchedulerCheckpointCandidate {
+        static_fields,
+        objects,
+        contexts,
+        ready,
+        selected,
+        remaining_quantum,
+        next_thread_id,
+    })
 }
 
 fn crc32_parts(first: &[u8], second: &[u8]) -> u32 {
@@ -4252,6 +5200,492 @@ fn validate_checkpoint_state(
         }
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum SchedulerRequestedFact {
+    Frame(usize),
+    Caller { parent: usize, child: usize },
+}
+
+fn validate_scheduler_checkpoint_state(
+    program: &IntProgram,
+    identity: &ProgramIdentity,
+    state: SchedulerCheckpointState<'_>,
+) -> Result<(), CheckpointError> {
+    let SchedulerCheckpointState {
+        static_fields,
+        objects,
+        contexts,
+        ready,
+        selected,
+        remaining_quantum,
+        next_thread_id,
+    } = state;
+    if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
+        || identity.class_file.len() > MAX_CHECKPOINT_CLASS_BYTES
+        || !(2..=MAX_THREADS).contains(&identity.launch_entries.len())
+        || program.entries.len() != identity.launch_entries.len()
+        || contexts.len() != program.entries.len()
+        || contexts.len() > MAX_THREADS
+        || objects.len() > MAX_OBJECTS
+        || program.methods.len() > MAX_METHODS + 2
+        || program.fields.len() > MAX_FIELDS
+        || program
+            .methods
+            .iter()
+            .any(|method| method.native_hook.is_some())
+    {
+        return Err(CheckpointError::UnsupportedState);
+    }
+    for (name, descriptor, method_id) in identity
+        .launch_entries
+        .iter()
+        .zip(program.entries.iter().copied())
+        .map(|((name, descriptor), method)| (name, descriptor, method))
+    {
+        let method = program
+            .methods
+            .get(method_id)
+            .ok_or(CheckpointError::ProgramMismatch)?;
+        if method.name != *name || method.descriptor != *descriptor {
+            return Err(CheckpointError::ProgramMismatch);
+        }
+    }
+
+    let expected_static_count = program
+        .fields
+        .iter()
+        .filter(|field| field.is_static)
+        .count();
+    let expected_instance_count = program.fields.len() - expected_static_count;
+    if static_fields.len() != expected_static_count {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
+    for field in program.fields.iter().filter(|field| field.is_static) {
+        let value = *static_fields
+            .get(field.slot)
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        validate_scheduler_typed_value(value, field.value_type, objects)?;
+    }
+
+    for object in objects {
+        if !object.construction_complete {
+            return Err(CheckpointError::UnsupportedState);
+        }
+        match object.class {
+            ClassId::Guest => {
+                if object.fields.len() != expected_instance_count
+                    || object.throwable_trace.is_some()
+                {
+                    return Err(CheckpointError::InvalidObjectGraph);
+                }
+                for field in program.fields.iter().filter(|field| !field.is_static) {
+                    let value = *object
+                        .fields
+                        .get(field.slot)
+                        .ok_or(CheckpointError::InvalidObjectGraph)?;
+                    validate_scheduler_typed_value(value, field.value_type, objects)?;
+                }
+            }
+            ClassId::Object => {
+                if !object.fields.is_empty() || object.throwable_trace.is_some() {
+                    return Err(CheckpointError::InvalidObjectGraph);
+                }
+            }
+            ClassId::Throwable => {
+                if !object.fields.is_empty() {
+                    return Err(CheckpointError::InvalidObjectGraph);
+                }
+                let trace = object
+                    .throwable_trace
+                    .as_deref()
+                    .ok_or(CheckpointError::InvalidObjectGraph)?;
+                validate_scheduler_throwable_trace(program, trace)?;
+            }
+        }
+    }
+
+    let mut max_thread_id = 0u64;
+    let mut live_count = 0usize;
+    let mut aggregate_frames = 0usize;
+    let mut context_ids = BTreeMap::new();
+    let mut flat_frames = Vec::<&IntFrame>::new();
+    flat_frames
+        .try_reserve(MAX_FRAMES)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    let mut frame_offsets = Vec::new();
+    frame_offsets
+        .try_reserve_exact(contexts.len())
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+
+    for (launch_index, context) in contexts.iter().enumerate() {
+        if context.id == 0
+            || context.id != u64::try_from(launch_index + 1).unwrap_or(u64::MAX)
+            || context.root_method != program.entries[launch_index]
+            || context_ids.insert(context.id, ()).is_some()
+        {
+            return Err(CheckpointError::InvalidEncoding);
+        }
+        max_thread_id = max_thread_id.max(context.id);
+        if let Some(outcome) = context.terminal {
+            if !context.frames.is_empty() {
+                return Err(CheckpointError::InvalidFrame);
+            }
+            if let SchedulerTerminalOutcome::Uncaught(object_id) = outcome {
+                let object = objects
+                    .get(
+                        object_id
+                            .0
+                            .checked_sub(1)
+                            .ok_or(CheckpointError::InvalidObjectGraph)?,
+                    )
+                    .ok_or(CheckpointError::InvalidObjectGraph)?;
+                if object.class != ClassId::Throwable || !object.construction_complete {
+                    return Err(CheckpointError::InvalidObjectGraph);
+                }
+            }
+            frame_offsets.push(flat_frames.len());
+            continue;
+        }
+
+        if context.frames.is_empty() {
+            return Err(CheckpointError::InvalidFrame);
+        }
+        live_count += 1;
+        aggregate_frames = aggregate_frames
+            .checked_add(context.frames.len())
+            .filter(|count| *count <= MAX_FRAMES)
+            .ok_or(CheckpointError::InputTooLarge)?;
+        frame_offsets.push(flat_frames.len());
+        for (depth, frame) in context.frames.iter().enumerate() {
+            let method = program
+                .methods
+                .get(frame.method)
+                .ok_or(CheckpointError::InvalidFrame)?;
+            if method.owner != ClassId::Guest
+                || method.constructor
+                || method.native_hook.is_some()
+                || frame.constructor_receiver.is_some()
+                || frame.constructor_super_initialized
+                || frame.position >= method.instructions.len()
+                || frame.locals.len() != method.max_locals
+                || frame.stack.len() > method.max_stack
+            {
+                return Err(CheckpointError::UnsupportedState);
+            }
+            if depth == 0 {
+                if frame.method != context.root_method || frame.call_site_pc.is_some() {
+                    return Err(CheckpointError::InvalidFrame);
+                }
+            } else if frame.call_site_pc.is_none() {
+                return Err(CheckpointError::InvalidFrame);
+            }
+            for value in frame.locals.iter().flatten().copied() {
+                validate_scheduler_reference(value, objects)?;
+            }
+            for value in frame.stack.iter().copied() {
+                validate_scheduler_reference(value, objects)?;
+            }
+            flat_frames.push(frame);
+        }
+    }
+
+    if next_thread_id <= max_thread_id || next_thread_id == 0 {
+        return Err(CheckpointError::InvalidEncoding);
+    }
+    if let Some(selected_id) = selected {
+        if remaining_quantum == 0 || remaining_quantum > SCHEDULER_QUANTUM {
+            return Err(CheckpointError::InvalidEncoding);
+        }
+        let selected_context = contexts
+            .iter()
+            .find(|context| context.id == selected_id)
+            .ok_or(CheckpointError::InvalidEncoding)?;
+        if selected_context.terminal.is_some() {
+            return Err(CheckpointError::InvalidEncoding);
+        }
+    } else if remaining_quantum != 0 || live_count != 0 {
+        return Err(CheckpointError::InvalidEncoding);
+    }
+
+    let mut ready_ids = BTreeMap::new();
+    for thread_id in ready {
+        let context = contexts
+            .iter()
+            .find(|context| context.id == *thread_id)
+            .ok_or(CheckpointError::InvalidEncoding)?;
+        if context.terminal.is_some()
+            || Some(*thread_id) == selected
+            || ready_ids.insert(*thread_id, ()).is_some()
+        {
+            return Err(CheckpointError::InvalidEncoding);
+        }
+    }
+    if selected.is_some() && ready.len() + 1 != live_count {
+        return Err(CheckpointError::InvalidEncoding);
+    }
+    if selected.is_none() && !ready.is_empty() {
+        return Err(CheckpointError::InvalidEncoding);
+    }
+
+    let mut requested_by_method = Vec::new();
+    requested_by_method
+        .try_reserve_exact(program.methods.len())
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for _ in &program.methods {
+        requested_by_method.push(Vec::<(usize, SchedulerRequestedFact)>::new());
+    }
+    for (context_index, context) in contexts.iter().enumerate() {
+        if context.terminal.is_some() {
+            continue;
+        }
+        let offset = frame_offsets[context_index];
+        for (depth, frame) in context.frames.iter().enumerate() {
+            let flat_index = offset + depth;
+            let requests = &mut requested_by_method[frame.method];
+            requests
+                .try_reserve(1)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            requests.push((frame.position, SchedulerRequestedFact::Frame(flat_index)));
+        }
+        for child_depth in 1..context.frames.len() {
+            let parent_flat = offset + child_depth - 1;
+            let child_flat = offset + child_depth;
+            let parent = context.frames.get(child_depth - 1).expect("parent frame");
+            let child = context.frames.get(child_depth).expect("child frame");
+            let parent_method = &program.methods[parent.method];
+            let call_pc = child.call_site_pc.ok_or(CheckpointError::InvalidFrame)?;
+            let call_position = parent_method
+                .instructions
+                .binary_search_by_key(&call_pc, |instruction| instruction.pc)
+                .map_err(|_| CheckpointError::InvalidFrame)?;
+            if parent.position != call_position + 1
+                || !matches!(
+                    parent_method.instructions[call_position].op,
+                    Op::Call(target) if target == child.method
+                )
+            {
+                return Err(CheckpointError::InvalidFrame);
+            }
+            let requests = &mut requested_by_method[parent.method];
+            requests
+                .try_reserve(1)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            requests.push((
+                call_position,
+                SchedulerRequestedFact::Caller {
+                    parent: parent_flat,
+                    child: child_flat,
+                },
+            ));
+        }
+    }
+
+    for (method_id, requests) in requested_by_method.iter().enumerate() {
+        if requests.is_empty() {
+            continue;
+        }
+        let method = &program.methods[method_id];
+        let mut positions = Vec::new();
+        positions
+            .try_reserve_exact(requests.len())
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        positions.extend(requests.iter().map(|(position, _)| *position));
+        let shapes = method
+            .validate_at_positions(&program.methods, &program.fields, &positions)
+            .map_err(|error| {
+                if error.kind == PrepareErrorKind::AllocationFailed {
+                    CheckpointError::AllocationFailed
+                } else {
+                    CheckpointError::InvalidFrame
+                }
+            })?;
+        for ((position, request), shape) in requests.iter().zip(shapes.iter()) {
+            match *request {
+                SchedulerRequestedFact::Frame(frame_index) => {
+                    let frame = flat_frames[frame_index];
+                    if frame.position != *position {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    validate_scheduler_frame_against_shape(frame, shape, objects, true)?;
+                }
+                SchedulerRequestedFact::Caller { parent, child } => {
+                    let caller = flat_frames[parent];
+                    let callee = flat_frames[child];
+                    if caller.position != *position {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    let instruction = method
+                        .instructions
+                        .get(*position)
+                        .ok_or(CheckpointError::InvalidFrame)?;
+                    let Op::Call(target) = instruction.op else {
+                        return Err(CheckpointError::InvalidFrame);
+                    };
+                    if target != callee.method {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    let callee_method = &program.methods[target];
+                    let prefix_len = shape
+                        .stack
+                        .len()
+                        .checked_sub(callee_method.parameters.len())
+                        .ok_or(CheckpointError::InvalidFrame)?;
+                    if caller.stack.len() != prefix_len {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    for (actual, expected) in caller.stack.iter().zip(&shape.stack[..prefix_len]) {
+                        validate_scheduler_value_against_fact(*actual, *expected, objects)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_scheduler_throwable_trace(
+    program: &IntProgram,
+    trace: &[ThrowableTraceFrame],
+) -> Result<(), CheckpointError> {
+    if trace.is_empty() || trace.len() > MAX_FRAMES {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
+    for (index, frame) in trace.iter().enumerate() {
+        let method = program
+            .methods
+            .get(frame.method_id)
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        let instruction = method
+            .instructions
+            .iter()
+            .find(|instruction| instruction.pc == frame.pc)
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if method.owner != ClassId::Guest || method.constructor {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        let expected_target = trace.get(index + 1).map_or(2usize, |next| next.method_id);
+        if !matches!(instruction.op, Op::Call(target) if target == expected_target) {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+    }
+    if !program
+        .entries
+        .iter()
+        .any(|root| *root == trace[0].method_id)
+    {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
+    Ok(())
+}
+
+fn validate_scheduler_reference(
+    value: Value,
+    objects: &[ObjectRecord],
+) -> Result<(), CheckpointError> {
+    match value {
+        Value::Int(_) | Value::Null => Ok(()),
+        Value::Object(id) => match objects.get(
+            id.0.checked_sub(1)
+                .ok_or(CheckpointError::InvalidObjectGraph)?,
+        ) {
+            Some(object) if object.construction_complete => Ok(()),
+            _ => Err(CheckpointError::InvalidObjectGraph),
+        },
+        Value::UninitializedObject(_) => Err(CheckpointError::UnsupportedState),
+    }
+}
+
+fn validate_scheduler_typed_value(
+    value: Value,
+    expected: ValueType,
+    objects: &[ObjectRecord],
+) -> Result<(), CheckpointError> {
+    validate_scheduler_reference(value, objects)?;
+    let matches = match (value, expected) {
+        (Value::Int(_), ValueType::Int) => true,
+        (Value::Null, ValueType::Reference(_)) => true,
+        (Value::Object(id), ValueType::Reference(class)) => {
+            let actual = objects
+                .get(
+                    id.0.checked_sub(1)
+                        .ok_or(CheckpointError::InvalidObjectGraph)?,
+                )
+                .ok_or(CheckpointError::InvalidObjectGraph)?
+                .class;
+            class_assignable(actual, class)
+        }
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(CheckpointError::InvalidObjectGraph)
+    }
+}
+
+fn validate_scheduler_frame_against_shape(
+    frame: &IntFrame,
+    shape: &FrameShape,
+    objects: &[ObjectRecord],
+    check_stack: bool,
+) -> Result<(), CheckpointError> {
+    if (check_stack && frame.stack.len() != shape.stack.len())
+        || frame.locals.len() != shape.locals.len()
+    {
+        return Err(CheckpointError::InvalidFrame);
+    }
+    if check_stack {
+        for (actual, expected) in frame.stack.iter().zip(&shape.stack) {
+            validate_scheduler_value_against_fact(*actual, *expected, objects)?;
+        }
+    }
+    for (actual, expected) in frame.locals.iter().zip(&shape.locals) {
+        match expected {
+            Some(expected) => {
+                let actual = actual.ok_or(CheckpointError::InvalidFrame)?;
+                validate_scheduler_value_against_fact(actual, *expected, objects)?;
+            }
+            None => {
+                if let Some(actual) = actual {
+                    validate_scheduler_reference(*actual, objects)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_scheduler_value_against_fact(
+    value: Value,
+    expected: VerificationValue,
+    objects: &[ObjectRecord],
+) -> Result<(), CheckpointError> {
+    validate_scheduler_reference(value, objects)?;
+    let matches = match (value, expected) {
+        (Value::Int(_), VerificationValue::Int) => true,
+        (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
+        (Value::Object(id), VerificationValue::Reference(class)) => {
+            let actual = objects
+                .get(
+                    id.0.checked_sub(1)
+                        .ok_or(CheckpointError::InvalidObjectGraph)?,
+                )
+                .ok_or(CheckpointError::InvalidObjectGraph)?
+                .class;
+            class_assignable(actual, class)
+        }
+        (_, VerificationValue::Uninitialized { .. } | VerificationValue::UninitializedThis(_)) => {
+            return Err(CheckpointError::UnsupportedState)
+        }
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(CheckpointError::InvalidFrame)
+    }
 }
 
 fn validate_frame_against_shape(
@@ -5354,6 +6788,7 @@ mod tests {
         let mut vm = IntMachine::new(IntProgram {
             methods,
             entry: 0,
+            entries: vec![0],
             fields: Vec::new(),
             checkpoint_identity: None,
         });
@@ -5512,6 +6947,7 @@ mod tests {
         let program = IntProgram {
             methods,
             entry: 0,
+            entries: vec![0],
             fields,
             checkpoint_identity: None,
         };
@@ -5568,6 +7004,7 @@ mod tests {
         let mut vm = IntMachine::new(IntProgram {
             methods: vec![method],
             entry: 0,
+            entries: vec![0],
             fields,
             checkpoint_identity: None,
         });
@@ -5628,6 +7065,7 @@ mod tests {
         let mut put_vm = IntMachine::new(IntProgram {
             methods: vec![put_method],
             entry: 0,
+            entries: vec![0],
             fields: vm.program.fields.clone(),
             checkpoint_identity: None,
         });
@@ -5936,6 +7374,7 @@ mod tests {
         let mut vm = IntMachine::new(IntProgram {
             methods,
             entry: 0,
+            entries: vec![0],
             fields: Vec::new(),
             checkpoint_identity: None,
         });
@@ -5985,6 +7424,7 @@ mod tests {
             IntMachine::new(IntProgram {
                 methods: vec![method],
                 entry: 0,
+                entries: vec![0],
                 fields: Vec::new(),
                 checkpoint_identity: None,
             })

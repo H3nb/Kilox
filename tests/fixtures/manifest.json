@@ -167,6 +167,26 @@
       "sha256": "8cd875de1b3e2d6d534f0500c085ef71d6838d00268d36d1835115de6c69e9c3",
       "expected": "evaluate()I requests hostEcho(7) with caller stack prefix 5 and resumes to 12 on controlled completion; twice()I requests two equal echo values under distinct sequences; evaluateUnsupported()I demonstrates a synthetic noncheckpointable active request",
       "specification": "JVMS Second Edition §§3.6,4.6,4.7.3,4.9.2 and ch. 6 invokestatic, iadd, ireturn; asynchronous suspension and host policy are project-defined; no CLDC StackMap claim"
+    },
+    {
+      "path": "compiled/SchedulerProof.class",
+      "source": "java/SchedulerProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original WP05 private launch-plan scheduler and version-3 checkpoint fixture",
+      "source_bytes_normalized": 1744,
+      "source_sha256": "fe0f1d2478e9b834c76a31e8d12e33eef560ac6bd90c7cf66324d3b25d3207eb",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler_input_bytes": 1744,
+      "compiler_input_sha256": "fe0f1d2478e9b834c76a31e8d12e33eef560ac6bd90c7cf66324d3b25d3207eb",
+      "compiler_input_note": "The compiler consumed the committed original source with LF line endings",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/SchedulerProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 934,
+      "sha256": "c5246a85efa7d3a7574fa34a7e12da3802f99dfbc5e85ad7504900acdd02eb37",
+      "expected": "Ordered roots reader, thrower, publisher, busy reach one shared method table and heap. The producer checkpoint witness follows 44 instructions with thrower uncaught, publisher selected at PC 9 with 28 quantum instructions remaining, Ready IDs [4,1], reader at PC 0, published=1 and result=41. Fresh-process B matches the producer continuation; fresh-process C reads a valid-checksum saved result changed to 99. The two-root objectReader/objectPublisher case publishes one constructed Guest object through volatile SchedulerProof.shared, preserves its payload field through a version-3 checkpoint, and returns 73. frameLimit and allocateUntilLimit reach the aggregate frame and object resource failures.",
+      "specification": "JVMS Second Edition §§2.5.1,4.5,4.6,4.7.3,4.8.2,4.9.4 and ch. 6 getstatic, putstatic, getfield, putfield, new, invokespecial, invokestatic, if_acmp*, if*, iinc; official CLDC 1.1 Throwable API. Volatile visibility follows the project sequential instruction order; the CLDC memory-model crosswalk remains unresolved. No CLDC StackMap, Thread API, MIDP, or certification claim"
     }
   ]
 }

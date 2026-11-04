@@ -282,3 +282,36 @@ real host services. The A/B/C process proof and callback limits are in the
 The fixture is **not CLDC-preverified**. This experiment does not establish
 native-library compatibility, CLDC/MIDP runtime acceptance, production host
 resource recovery, or the separate specification implementation-use terms.
+
+### WP05 `SchedulerProof.class` (local scheduler backend fixture)
+
+`SchedulerProof.java` is an original GPL-3.0-only fixture compiled with the
+permitted offline ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) and
+Microsoft OpenJDK 17.0.20 using `-source 1.4 -target 1.4 -g:none`. The compiler
+is not redistributed. The 934-byte class is version 48.0; source/compiler-input
+and class hashes are in [`manifest.json`](manifest.json). It is **not
+CLDC-preverified**.
+
+The ordered four-root run `reader`, `thrower`, `publisher`, `busy` verifies a
+single shared method table, volatile integer state, deterministic 32-instruction
+rotation, independent return/uncaught outcomes, and the aggregate object limit.
+The process proof captures after 44 instructions while `publisher` is selected
+with 28 instructions remaining, ready IDs `[4, 1]`, `thrower` already uncaught,
+`reader` still at PC 0, and the saved result/flag set. Producer A closes the
+image and exits before B starts in a new process; B must reproduce A's global
+continuation. C restores the same image with its saved result changed to 99 and
+the reader must observe 99.
+
+The separate `objectReader` / `objectPublisher` roots publish one constructed
+guest object through a volatile guest-reference field and read its payload from
+the shared heap. Their version-3 checkpoint preserves the reference and object
+field before the reader consumes it. `frameLimit` and `allocateUntilLimit`
+exercise aggregate frame and object exhaustion; a checkpoint immediately after
+`new` is refused while the allocation is uninitialized.
+
+This is a private launch-plan backend experiment, not Java `Thread` or
+`Runnable` support. Volatile reads and writes follow the project's single
+instruction order; the CLDC memory-model crosswalk and specification-use terms
+remain unresolved. No CLDC verification, MIDP runtime, certification, or
+compatibility claim follows.
