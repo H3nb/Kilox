@@ -604,11 +604,13 @@ current execution subset, not general class loading or user-defined exception
 subclasses. VM-authored no-argument constructors execute as ordinary guest
 frames and call their immediate superclass constructor; receiver aliases are
 completed together when the outermost constructor returns. Constructor-chain
-frames do not add duplicate trace entries. The first completed explicit
-exception constructor captures one immutable guest call trace. An implicit
-null fault records the faulting method and PC directly. `NullPointerException`
-has the documented no-argument null message; no String constructor or message
-API is admitted.
+frames do not add duplicate trace entries. Explicit construction captures one
+immutable guest call trace when the outermost exception constructor is invoked;
+the trace becomes readable after construction completes. An implicit null fault
+records the faulting method and PC directly. Explicit no-argument constructors
+have no detail message. VM-created NPEs also use a fixed null message as this
+experiment's diagnostic policy; no String constructor or guest message API is
+admitted.
 
 Known exception descriptors are usable in fields, helper arguments and
 returns. Typed exception handlers resolve the declared catch class, use that
@@ -632,7 +634,8 @@ constructor frame that was present when the exception was created.
 Normative basis: JVMS Second Edition §§3.10 and 4.9.2, chapter 6
 [`athrow`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html#athrow),
 [`getfield`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc5.html),
-and [`putfield`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html);
+[`putfield`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html),
+and [`pop`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html);
 official CLDC 1.1 [`Throwable`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html),
 [`Exception`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Exception.html),
 [`RuntimeException`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/RuntimeException.html),

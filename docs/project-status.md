@@ -25,36 +25,40 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The current reviewed type/codec increment is
-`70bd219079cd2fd0e27f9587f6b132cb33db9bb0`. It adds bounded long values to
-reference/scheduler preparation: two-slot locals, word-based operand limits,
-supported arithmetic/conversions, fields and helper calls/returns. Core and
-scheduler images now use incompatible v4 format/runtime tokens; old images
-are rejected. Existing integer-only and singleton volatile admission remain
-unchanged. The [owning execution contract](wp02-execution-contract.md) and
-[long tests](../tests/long_value_tests.rs) define the exact scope.
+The current reviewed increment is
+`d2feca1797b8da2fd0091c0aa2360d43e3d31779`. It adds the closed bootstrap hierarchy
+`Object <- Throwable <- Exception <- RuntimeException <- NullPointerException`,
+stepped no-argument constructors, transitive reference joins and typed catch
+dispatch. Null `athrow`, `getfield` and `putfield` now dispatch real guest NPEs;
+failure to reserve an exception object remains an atomic execution/resource
+failure. The existing Guest class still extends Object. This is not general
+class loading or a complete exception library. The
+[execution contract](wp02-execution-contract.md) owns the exact scope.
 
-Author/coordinator fmt, locked Clippy and 100 unit/integration tests plus one
+Core and scheduler images use incompatible v5 format/runtime tokens and one
+object/trace codec. Restore validates class tags, typed graph edges and creation
+traces before commit. Constructor frames remain checkpoint-ineligible; completed
+traces may retain historical Guest constructor frames. Versions 1–4 are rejected
+without migration. Long values and the synthetic host lifecycle remain exercised.
+
+Author/coordinator fmt, locked Clippy and 106 unit/integration tests plus one
 compile-fail doctest passed on Windows MSVC/Rust 1.99.1. Independent review found
-no blocker. All 14 class hashes match the [manifest](../tests/fixtures/manifest.json);
-three changed/added fixtures independently rebuilt byte for byte. Additional
-original raw controls verify slot overlap/joins, word/category bounds and
-signed conversion, with fresh-VM restore and full frame equality at each
-positive instruction boundary. Java 17 observations are auxiliary, not CLDC
-verification authority.
+no source blocker. All 15 fixture class hashes and recorded normalized source
+hashes match the [manifest](../tests/fixtures/manifest.json); the new exception
+fixture independently rebuilt byte for byte. Original controls also restored
+full VM state at every eligible boundary, including constructor-origin traces,
+and rejected broad handler types and category-2 `pop`.
 
-An external supervisor proved A exited before B and their global continuation
-reports match. C changed only the saved long's high/sign bit, retained its low
-32 bits, and observed -7988766420418267256. The 612-byte image preserves selected
-publisher 2, quantum 26 and Ready order [3,1]. No performance claim follows.
-Earlier [core](wp03-checkpoint-evidence.md), [host](wp04-host-evidence.md) and
-[scheduler](../tests/scheduler_tests.rs) behavior remains exercised. Historical
-v1/v2/v3 proof and ignored evidence archives are preserved at their pinned heads.
+An external supervisor reaped producer A before launching fresh consumer B.
+Their continuation reports match and return 41 from a saved NPE graph. C changed
+only a saved int to -17 with a valid checksum and returned -17. Four valid-checksum
+class/trace/version mutations were rejected without changing a nonvirgin target,
+which still continued to 41. This is bounded recovery evidence, not a passed
+CLDC/MIDP gate. Historical evidence remains pinned to its tested source versions.
 
-This branch is unpushed, with no GitHub CI for the local implementation.
-Long support does not implement Thread/Runnable, timers, monitors, general class
-loading, full arithmetic/CLDC verification or MIDP, and does not pass G4 or clear
-#30. Source is frozen; the coordinator owns integration and the next increment.
-The next dependency is the class/guest-error model required by real monitor and
-Thread behavior. Public runtime acceptance still needs the open standards/use
-basis; no missing Java API may be approximated by a successful stub.
+This branch is unpushed, with no GitHub CI for the local implementation. General
+class loading/initialization, virtual/interface calls, Thread/Runnable, monitors,
+timers and MIDP remain unimplemented. The next bounded work is monitor ownership
+and blocked-context transitions under the [WP05 proposal](wp05-concurrency-contract.md).
+Public runtime acceptance still needs the open standards/use basis in #30; no
+missing Java API may be approximated by a successful stub.

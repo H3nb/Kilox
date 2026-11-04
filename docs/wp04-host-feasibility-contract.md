@@ -256,15 +256,16 @@ identity locates the call-site bytecode, and the fixed `(I)I` descriptor
 defines the absent `int` result. The pending sequence is below the sentinel
 and `next_request_sequence == request_sequence + 1`. Neither outcome encodes
 owner/activation tokens, host callbacks, or host queues.
-Snapshot eligibility is W14's bounded state with outcome `Running` and no
-pending request, or `AwaitingHost` with exactly one `hostEcho(I)I` request.
-Active unsupported-resource requests, host-terminal outcomes, multiple
-requests, unknown operation tags, and any state outside W14's admitted
-execution/heap subset are refused. Recomputed checksums do not excuse invalid
-code identity, request kind, arguments, frame/PC, stack prefix, or result
-descriptor.
+Snapshot eligibility is the bounded execution subset with outcome `Running`
+and no pending request, or `AwaitingHost` with exactly one `hostEcho(I)I`
+request. W18 adds long values; W19 adds completed Object and exception records
+with validated traces. Active constructors and incomplete allocations remain
+ineligible. Active unsupported-resource requests, host-terminal outcomes,
+multiple requests, unknown operation tags and states outside this extended
+subset are refused. Recomputed checksums do not excuse invalid code identity,
+request kind, arguments, frame/PC, stack prefix or result descriptor.
 
-### W18 long-value and checkpoint version update
+### Current value and object codec (v5)
 
 W18 introduced format/runtime-semantics version 4 with value tag 4 storing one
 signed `i64` in big-endian order. W19 sets both active headers to version 5,
@@ -275,6 +276,16 @@ Exception, RuntimeException and NullPointerException; exception trace records
 are validated against the prepared call graph before commit. The fixed class
 hierarchy and trace rules are owned by [WP02](wp02-execution-contract.md).
 Versions 1–4 are rejected without migration.
+
+Each v5 object record contains `id:u16`, `class_tag:u8`,
+`construction_complete:u8`, `field_count:u16`, the tagged field values, then
+`trace_tag:u8`. Trace tag 0 has no payload; tag 1 carries `frame_count:u16`
+and that many `method_id:u16, pc:u16` pairs in caller-to-creator order. Integer
+fields retain the existing big-endian encoding. Eligible objects are complete.
+Guest records have exactly their declared instance fields and no trace; Object
+has neither fields nor trace; exception records have no fields and require a
+valid creation trace. Both core and scheduler preparation modes use this object
+record codec; their surrounding execution/host state remains distinct.
 
 The synthetic native method signatures remain exactly `(I)I`. An `int`
 pending result is absent while suspended, and a valid caller stack prefix may

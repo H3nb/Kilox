@@ -105,7 +105,8 @@ Generic v1 state rules are:
 V1 rejects active constructor frames, constructor metadata, `uninitializedThis`,
 allocation-site values, incomplete objects, `Object` or `Throwable` heap
 records, Throwable traces, non-running outcomes, and terminal host-policy
-failures (`CallDepthExceeded`, `ObjectLimitExceeded`, or
+failures (`CallDepthExceeded`, `ObjectLimitExceeded`,
+`NullFieldAccessUnsupported`, `NullThrowUnsupported`, or
 `InvalidConstructorState`). `Returned` and uncaught-Throwable outcomes are
 also rejected. W19's version-5 codec adds the fixed exception hierarchy and
 validated exception graph records; those records are outside this historical
