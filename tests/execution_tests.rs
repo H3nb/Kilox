@@ -1107,7 +1107,7 @@ fn exception_table_rejects_invalid_boundaries_types_and_excess_entries() {
 }
 
 #[test]
-fn null_athrow_is_an_atomic_terminal_host_failure() {
+fn null_athrow_dispatches_a_guest_npe_to_the_existing_handler() {
     let null_throw = replace_code_byte(EXCEPTION_IDENTITY, b"evaluate", 8, 0x01);
     let class = parse_class(&null_throw).unwrap();
     let program = IntProgram::prepare_reference_program(&class, b"evaluate", b"()I").unwrap();
@@ -1121,24 +1121,20 @@ fn null_athrow_is_an_atomic_terminal_host_failure() {
     }
     assert_eq!(vm.frame_pc(0), Some(9));
     assert_eq!(vm.operand_stack(), &[Value::Null]);
-    let frames_before = vm.frames().to_vec();
     let object_count_before = vm.object_count();
 
+    assert_eq!(vm.step(), Step::Advanced { next_pc: 10 });
+    let [Value::Object(exception)] = vm.operand_stack() else {
+        panic!("the matching handler receives the synthesized NPE");
+    };
     assert_eq!(
-        vm.step(),
-        Step::Failed(ExecutionError::NullThrowUnsupported)
+        vm.exception_class_name(*exception),
+        Some("java.lang.NullPointerException")
     );
-    assert_eq!(vm.frames(), frames_before);
-    assert_eq!(vm.frame_pc(0), Some(9));
-    assert_eq!(vm.operand_stack(), &[Value::Null]);
-    assert_eq!(vm.object_count(), object_count_before);
-    assert_eq!(vm.failure(), Some(ExecutionError::NullThrowUnsupported));
+    assert_eq!(vm.object_count(), object_count_before + 1);
+    assert_eq!(vm.failure(), None);
     assert_eq!(vm.result(), None);
     assert_eq!(vm.uncaught_exception(), None);
-    assert_eq!(
-        vm.step(),
-        Step::AlreadyFailed(ExecutionError::NullThrowUnsupported)
-    );
 }
 
 #[test]

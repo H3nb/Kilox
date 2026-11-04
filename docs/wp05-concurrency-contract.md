@@ -347,10 +347,12 @@ rather than guessed or reinterpreted. Include every admitted state in the
 image; bump the schema/semantics version when its representation or
 interpretation changes.
 
-W18 advances the implemented scheduler image from version 3 to version 4
-because `long` is now a category-2 value in fields, locals, operand stacks,
-and helper continuations. Version 4 encodes one long value as tag 4 followed
-by signed big-endian `i64`; older images are rejected without migration.
+W18 advanced the scheduler image from version 3 to version 4 because `long`
+became a category-2 value in fields, locals, operand stacks, and helper
+continuations. W19 advances the active image to version 5 for fixed exception
+class tags and validated exception traces. Long value tag 4 and its signed
+big-endian `i64` encoding are unchanged. Versions 1–4 are rejected without
+migration.
 
 A complete threaded image preserves shared statics and heap IDs, including
 VM-owned special object state such as the bounded Throwable null-message value
@@ -444,7 +446,7 @@ Java-defined constructor or fake `Thread.start()` implementation.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
-execution and version-4 process checkpoint/restore for states with no owned or
+execution and version-5 process checkpoint/restore for states with no owned or
 contended monitors, waiters, timers, host hooks, in-progress constructors or
 uninitialized allocations. It explicitly rejects reachable monitor operations,
 synchronized methods, Java Thread/Runnable API references, native hooks, class

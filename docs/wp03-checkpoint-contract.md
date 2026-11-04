@@ -1,10 +1,12 @@
 # WP03 bounded checkpoint-feasibility contract
 
-> **Historical format note:** This document records W14's version 1 core-state
-> format and evidence. W15 introduced version 2 for one pending synthetic host
-> request; W18 advances the active core and scheduler formats to version 4 for
-> category-2 long values. Older images are intentionally rejected. The current
-> format and host lifecycle are owned by the [WP04 contract](wp04-host-feasibility-contract.md).
+> **Format history:** This document records W14's version 1 core-state format
+> and evidence. W15 introduced version 2 for one pending synthetic host request;
+> W18 advanced the core and scheduler formats to version 4 for category-2 long
+> values. W19 advances both active formats to version 5 for the fixed guest
+> exception hierarchy and exception graph metadata. Versions 1–4 are rejected
+> without migration. Current wire details and host lifecycle are owned by the
+> [WP04 contract](wp04-host-feasibility-contract.md).
 
 **Status:** local bounded implementation and feasibility evidence. This
 increment adds one versioned codec, staged restore, and an independent-process
@@ -15,12 +17,13 @@ execution, or host APIs. The fixture's compiler and class provenance remain in t
 [fixture manifest](../tests/fixtures/manifest.json), and its executable
 boundary remains in the [WP02 contract](wp02-execution-contract.md).
 
-W18 updates the active core and scheduler checkpoint/runtime-semantics
-versions to 4. Both retain the existing staged, bounded restore design and
-reject older version-1 through version-3 images without migration. The version-4 value codec
-adds a long tag carrying one signed 64-bit value; local and stack validation
-uses the two-slot/two-word rules in the WP02 execution contract. WP04 owns the
-current wire layout and pending-host behavior.
+W18 introduced version 4 with one signed 64-bit long value tag and the
+two-slot/two-word validation rules owned by WP02. W19 sets both active
+checkpoint/runtime-semantics versions to 5. It keeps the bounded staged-restore
+design, extends object records with the fixed exception class tags, and
+validates exception class and trace metadata before commit. The long value tag
+and its interpretation are unchanged. Versions 1–4 are rejected without
+migration. WP04 owns the current wire layout and pending-host behavior.
 
 The container and checkpoint protocol below are project policy; the JVMS does
 not define this format. The fixture is a useful core-state case because its
@@ -102,10 +105,11 @@ Generic v1 state rules are:
 V1 rejects active constructor frames, constructor metadata, `uninitializedThis`,
 allocation-site values, incomplete objects, `Object` or `Throwable` heap
 records, Throwable traces, non-running outcomes, and terminal host-policy
-failures (`CallDepthExceeded`, `ObjectLimitExceeded`,
-`NullFieldAccessUnsupported`, `NullThrowUnsupported`, or
+failures (`CallDepthExceeded`, `ObjectLimitExceeded`, or
 `InvalidConstructorState`). `Returned` and uncaught-Throwable outcomes are
-also rejected. Class initialization remains W13's completed precondition;
+also rejected. W19's version-5 codec adds the fixed exception hierarchy and
+validated exception graph records; those records are outside this historical
+v1 subset. Class initialization remains W13's completed precondition;
 class-init state, scheduler, virtual time, host requests, and external
 resources are not represented. Handler/exception state or any record/value
 outside the listed subset is unsupported.

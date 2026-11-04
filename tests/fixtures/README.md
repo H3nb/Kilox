@@ -307,7 +307,7 @@ the reader must observe 99.
 
 The separate `objectReader` / `objectPublisher` roots publish one constructed
 guest object through a volatile guest-reference field and read its payload from
-the shared heap. Their version-4 checkpoint preserves the reference and object
+the shared heap. Their version-5 checkpoint preserves the reference and object
 field before the reader consumes it. Separate `frameLimit` checks cover
 aggregate frame exhaustion and a valid checkpoint with suspended caller PC 5
 and callee PC 0. The finite `helperResult` root checkpoints with three nested
@@ -336,7 +336,7 @@ Compiler and source hashes are also recorded in [`manifest.json`](manifest.json)
 The fixture checks signed overflow, negation, `i2l` sign extension, narrowing,
 comparison, odd-slot and mixed-parameter helper calls, `dup2`/`pop2`, long
 static and instance fields, and a long local and suspended-caller stack value
-through v4 checkpoint restore. It returns 42 from its arithmetic root and
+through v5 checkpoint restore. It returns 42 from its arithmetic root and
 `0x5566778f` from the checkpoint root. It is **not CLDC-preverified**; these
 are bounded VM execution and codec cases, not a full verifier or CLDC
 conformance result.
@@ -358,3 +358,33 @@ image with only the saved long's high bits changed and the reader observes the
 new full value. This is deterministic scheduler evidence, not Java
 `Thread`/`Runnable` or a broader Java memory-model claim. The class is **not
 CLDC-preverified**.
+
+### W19 `GuestExceptionProof.class` (fixed guest exceptions and null faults)
+
+`GuestExceptionProof.java` is an original GPL-3.0-only fixture compiled with
+permitted offline ECJ 3.26.0 (`v20210609-0549`, JAR SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) and
+Microsoft OpenJDK 17.0.20 using `-source 1.4 -target 1.4 -g:none`. The
+1,917-byte class is version 48.0 with SHA-256
+`470a069178bc94e404cb5355ce2503e2cb3ce318023676917dabf359cc6d0773`.
+The committed UTF-8/LF source and compiler input are 4,222 bytes with SHA-256
+`14857c7a158ba726e810716d078e435bc12d309fb0b805c4b4aebfe716ae5280`.
+The compiler command and hashes are in [`manifest.json`](manifest.json). The
+class is **not CLDC-preverified**.
+
+The fixture exercises the fixed exception superclass constructors, alias
+completion, trace capture after a Guest constructor, ordered catches and
+transitive assignability, and a reference join at `Exception`. It checks
+implicit NPE dispatch for null `athrow`, `getfield`, and long-valued
+`putfield`; the last verifies category-2 receiver handling. Its singleton v5
+checkpoint retains a caught NPE's class and fault trace. Scheduler roots cover
+uncaught-context isolation and sharing an NPE graph across restore. A separate
+allocation-cap case checks atomic failure when implicit exception creation
+cannot reserve an object. These are bounded VM execution and checkpoint cases,
+not a full verifier or Java exception-library implementation.
+
+Normative basis: JVMS Second Edition §§3.10 and 4.9.2 and chapter 6
+`athrow`, `getfield`, and `putfield`; official CLDC 1.1 Throwable, Exception,
+RuntimeException, and NullPointerException API contracts. These historical
+sources do not resolve final CLDC text or specification-use terms. The fixture
+does not establish CLDC compatibility, certification, or rights clearance.

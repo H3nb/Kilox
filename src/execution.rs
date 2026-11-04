@@ -20,12 +20,12 @@ const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
-const CHECKPOINT_FORMAT_VERSION: u16 = 4;
-const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 4;
+const CHECKPOINT_FORMAT_VERSION: u16 = 5;
+const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 5;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
 const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
-const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 4;
-const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 4;
+const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 5;
+const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 5;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -269,6 +269,7 @@ enum Op {
     PutStatic(usize),
     Throw,
     AllocateObject(ClassId),
+    Pop,
     Duplicate,
     Duplicate2,
     Pop2,
@@ -280,8 +281,13 @@ enum Op {
 enum ClassId {
     Object,
     Throwable,
+    Exception,
+    RuntimeException,
+    NullPointerException,
     Guest,
 }
+
+type ReferenceMethodShape = (Vec<ValueType>, ReturnType, Vec<Option<ClassId>>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ValueType {
@@ -330,7 +336,7 @@ struct ExceptionHandlerProgram {
     start_pc: usize,
     end_pc: usize,
     handler_index: usize,
-    catch_all: bool,
+    catch_class: Option<ClassId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -610,6 +616,7 @@ impl MethodProgram {
                     Op::New(u16::from_be_bytes([hi, lo]))
                 }
                 0xbf if allow_reference_ops => Op::Throw,
+                0x57 if allow_reference_ops => Op::Pop,
                 0x58 if allow_reference_ops => Op::Pop2,
                 0x59 if allow_reference_ops => Op::Duplicate,
                 0x5c if allow_reference_ops => Op::Duplicate2,
@@ -698,7 +705,7 @@ impl MethodProgram {
                 start_pc,
                 end_pc,
                 handler_index,
-                catch_all: handler.catch_type == 0,
+                catch_class: (handler.catch_type != 0).then_some(ClassId::Throwable),
             });
         }
 
@@ -1007,6 +1014,12 @@ impl MethodProgram {
                     });
                     vec![index + 1]
                 }
+                Op::Pop => {
+                    if pop_type(&mut out.stack, instruction.pc)? == VerificationValue::Long {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    vec![index + 1]
+                }
                 Op::Duplicate => {
                     let value = *out
                         .stack
@@ -1175,10 +1188,12 @@ impl MethodProgram {
                 }
                 Op::Throw => {
                     let thrown = pop_type(&mut out.stack, instruction.pc)?;
-                    if !matches!(
-                        thrown,
-                        VerificationValue::Reference(ClassId::Throwable) | VerificationValue::Null
-                    ) {
+                    if !matches!(thrown, VerificationValue::Null)
+                        && !matches!(
+                            thrown,
+                            VerificationValue::Reference(class) if is_throwable_class(class)
+                        )
+                    {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     has_throw = true;
@@ -1206,17 +1221,21 @@ impl MethodProgram {
             if verification_stack_words(&out.stack) > self.max_stack {
                 return Err(error(instruction.pc, PrepareErrorKind::StackOverflow));
             }
-            let covered_handlers: Vec<usize> = self
+            let covered_handlers: Vec<(usize, ClassId)> = self
                 .exception_handlers
                 .iter()
                 .filter(|handler| {
                     instruction.pc >= handler.start_pc && instruction.pc < handler.end_pc
                 })
-                .map(|handler| handler.handler_index)
+                .map(|handler| {
+                    (
+                        handler.handler_index,
+                        handler.catch_class.unwrap_or(ClassId::Throwable),
+                    )
+                })
                 .collect();
-            let mut exceptional_state = None;
-            if !covered_handlers.is_empty() {
-                if states[index]
+            if !covered_handlers.is_empty()
+                && states[index]
                     .as_ref()
                     .expect("queued state")
                     .locals
@@ -1225,18 +1244,11 @@ impl MethodProgram {
                     .chain(out.locals.iter().flatten())
                     .copied()
                     .any(is_uninitialized)
-                {
-                    return Err(error(
-                        instruction.pc,
-                        PrepareErrorKind::InvalidExceptionHandler,
-                    ));
-                }
-                let mut handler_state = out.clone();
-                handler_state.stack.clear();
-                handler_state
-                    .stack
-                    .push(VerificationValue::Reference(ClassId::Throwable));
-                exceptional_state = Some(handler_state);
+            {
+                return Err(error(
+                    instruction.pc,
+                    PrepareErrorKind::InvalidExceptionHandler,
+                ));
             }
             for successor in successors {
                 if successor >= instructions.len() {
@@ -1244,16 +1256,19 @@ impl MethodProgram {
                 }
                 merge_successor_state(instructions, &mut states, &mut pending, successor, &out)?;
             }
-            if let Some(handler_state) = exceptional_state.as_ref() {
-                for successor in covered_handlers {
-                    merge_successor_state(
-                        instructions,
-                        &mut states,
-                        &mut pending,
-                        successor,
-                        handler_state,
-                    )?;
-                }
+            for (successor, catch_class) in covered_handlers {
+                let mut handler_state = out.clone();
+                handler_state.stack.clear();
+                handler_state
+                    .stack
+                    .push(VerificationValue::Reference(catch_class));
+                merge_successor_state(
+                    instructions,
+                    &mut states,
+                    &mut pending,
+                    successor,
+                    &handler_state,
+                )?;
             }
         }
         if !has_return && !has_throw {
@@ -1399,7 +1414,7 @@ fn assignable_to(value: VerificationValue, target: ValueType) -> bool {
         (VerificationValue::Long, ValueType::Long) => true,
         (VerificationValue::Null, ValueType::Reference(_)) => true,
         (VerificationValue::Reference(source), ValueType::Reference(target)) => {
-            source == target || superclass(source) == Some(target)
+            is_assignable(source, target)
         }
         _ => false,
     }
@@ -1422,15 +1437,8 @@ fn merge_reference(left: VerificationValue, right: VerificationValue) -> Option<
         | (VerificationValue::Reference(class), VerificationValue::Null) => {
             Some(VerificationValue::Reference(class))
         }
-        (VerificationValue::Reference(left), VerificationValue::Reference(right))
-            if superclass(left) == Some(right) =>
-        {
-            Some(VerificationValue::Reference(right))
-        }
-        (VerificationValue::Reference(left), VerificationValue::Reference(right))
-            if superclass(right) == Some(left) =>
-        {
-            Some(VerificationValue::Reference(left))
+        (VerificationValue::Reference(left), VerificationValue::Reference(right)) => {
+            Some(VerificationValue::Reference(common_superclass(left, right)))
         }
         _ => None,
     }
@@ -1440,6 +1448,99 @@ fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
         ClassId::Object => None,
         ClassId::Throwable | ClassId::Guest => Some(ClassId::Object),
+        ClassId::Exception => Some(ClassId::Throwable),
+        ClassId::RuntimeException => Some(ClassId::Exception),
+        ClassId::NullPointerException => Some(ClassId::RuntimeException),
+    }
+}
+
+fn is_assignable(actual: ClassId, expected: ClassId) -> bool {
+    let mut current = Some(actual);
+    while let Some(class) = current {
+        if class == expected {
+            return true;
+        }
+        current = superclass(class);
+    }
+    false
+}
+
+fn common_superclass(left: ClassId, right: ClassId) -> ClassId {
+    let mut candidate = Some(left);
+    while let Some(class) = candidate {
+        if is_assignable(right, class) {
+            return class;
+        }
+        candidate = superclass(class);
+    }
+    ClassId::Object
+}
+
+fn is_throwable_class(class: ClassId) -> bool {
+    is_assignable(class, ClassId::Throwable)
+}
+
+fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
+    match name {
+        b"java/lang/Object" => Some(ClassId::Object),
+        b"java/lang/Throwable" => Some(ClassId::Throwable),
+        b"java/lang/Exception" => Some(ClassId::Exception),
+        b"java/lang/RuntimeException" => Some(ClassId::RuntimeException),
+        b"java/lang/NullPointerException" => Some(ClassId::NullPointerException),
+        name if name == guest_name => Some(ClassId::Guest),
+        _ => None,
+    }
+}
+
+fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> {
+    match class {
+        ClassId::Object => Some(1),
+        ClassId::Throwable => Some(2),
+        ClassId::Exception => root_count.checked_add(2),
+        ClassId::RuntimeException => root_count.checked_add(3),
+        ClassId::NullPointerException => root_count.checked_add(4),
+        ClassId::Guest => None,
+    }
+}
+
+fn bootstrap_super_constructor(owner: ClassId, super_constructor: usize) -> MethodProgram {
+    MethodProgram {
+        instructions: vec![
+            Instruction {
+                pc: 0,
+                op: Op::LoadReference(0),
+            },
+            Instruction {
+                pc: 1,
+                op: Op::Call(super_constructor),
+            },
+            Instruction {
+                pc: 4,
+                op: Op::ReturnVoid,
+            },
+        ],
+        code_len: 5,
+        max_stack: 1,
+        max_locals: 1,
+        parameters: Vec::new(),
+        return_type: ReturnType::Void,
+        owner,
+        constructor: true,
+        name: b"<init>".to_vec(),
+        descriptor: b"()V".to_vec(),
+        exception_handlers: Vec::new(),
+        native_hook: None,
+    }
+}
+
+fn class_name(class: ClassId) -> Option<&'static str> {
+    match class {
+        ClassId::Object => Some("java.lang.Object"),
+        ClassId::Throwable => Some("java.lang.Throwable"),
+        ClassId::Exception => Some("java.lang.Exception"),
+        ClassId::RuntimeException => Some("java.lang.RuntimeException"),
+        ClassId::NullPointerException => Some("java.lang.NullPointerException"),
+        ClassId::Guest => None,
     }
 }
 
@@ -1695,6 +1796,9 @@ impl IntProgram {
     ) -> Result<Self, PrepareError> {
         const OBJECT_NAME: &[u8] = b"java/lang/Object";
         const THROWABLE_NAME: &[u8] = b"java/lang/Throwable";
+        const EXCEPTION_NAME: &[u8] = b"java/lang/Exception";
+        const RUNTIME_EXCEPTION_NAME: &[u8] = b"java/lang/RuntimeException";
+        const NULL_POINTER_EXCEPTION_NAME: &[u8] = b"java/lang/NullPointerException";
         const INIT_NAME: &[u8] = b"<init>";
         const VOID_DESCRIPTOR: &[u8] = b"()V";
         const OBJECT_CONSTRUCTOR_ID: usize = 1;
@@ -1709,6 +1813,9 @@ impl IntProgram {
             || class.minor_version != 0
             || guest_name == OBJECT_NAME
             || guest_name == THROWABLE_NAME
+            || guest_name == EXCEPTION_NAME
+            || guest_name == RUNTIME_EXCEPTION_NAME
+            || guest_name == NULL_POINTER_EXCEPTION_NAME
             || !class.interfaces.is_empty()
             || referenced_class_name(class, class.super_class, 0)? != OBJECT_NAME
         {
@@ -1911,6 +2018,19 @@ impl IntProgram {
             pending_roots.push_back(member_index);
             root_ids.push(method_id);
         }
+        let exception_constructor = compiled.len();
+        compiled.push(Some(bootstrap_super_constructor(
+            ClassId::Exception,
+            THROWABLE_CONSTRUCTOR_ID,
+        )));
+        compiled.push(Some(bootstrap_super_constructor(
+            ClassId::RuntimeException,
+            exception_constructor,
+        )));
+        compiled.push(Some(bootstrap_super_constructor(
+            ClassId::NullPointerException,
+            exception_constructor + 1,
+        )));
         let mut pending = pending_roots;
         let mut guest_method_count = root_members.len();
 
@@ -1950,9 +2070,9 @@ impl IntProgram {
                 });
                 continue;
             }
-            let (parameters, return_type) = if constructor {
+            let (parameters, return_type, catch_classes) = if constructor {
                 check_guest_constructor(class, member)?;
-                (Vec::new(), ReturnType::Void)
+                (Vec::new(), ReturnType::Void, Vec::new())
             } else {
                 check_reference_method(class, member, guest_name)?
             };
@@ -1968,6 +2088,12 @@ impl IntProgram {
             )?;
             method.name = method_name.to_vec();
             method.descriptor = descriptor.to_vec();
+            if method.exception_handlers.len() != catch_classes.len() {
+                return Err(error(0, PrepareErrorKind::InvalidExceptionHandler));
+            }
+            for (handler, catch_class) in method.exception_handlers.iter_mut().zip(catch_classes) {
+                handler.catch_class = catch_class;
+            }
             if constructor
                 && method
                     .instructions
@@ -2000,30 +2126,27 @@ impl IntProgram {
                         };
                     }
                     Op::New(cp_index) => {
-                        instruction.op =
-                            match referenced_class_name(class, cp_index, instruction.pc)? {
-                                OBJECT_NAME => Op::AllocateObject(ClassId::Object),
-                                THROWABLE_NAME => Op::AllocateObject(ClassId::Throwable),
-                                name if name == guest_name => {
-                                    if class.access_flags & ACC_ABSTRACT != 0 {
-                                        return Err(error(
-                                            instruction.pc,
-                                            PrepareErrorKind::UnsupportedMethod(
-                                                "abstract guest allocation unsupported",
-                                            ),
-                                        ));
-                                    }
-                                    Op::AllocateObject(ClassId::Guest)
-                                }
-                                _ => {
-                                    return Err(error(
-                                        instruction.pc,
-                                        PrepareErrorKind::UnsupportedMethod(
-                                            "allocation outside bootstrap/guest subset",
-                                        ),
-                                    ))
-                                }
-                            };
+                        let class_name = referenced_class_name(class, cp_index, instruction.pc)?;
+                        let allocated_class = class_id_for_name(class_name, guest_name)
+                            .ok_or_else(|| {
+                                error(
+                                    instruction.pc,
+                                    PrepareErrorKind::UnsupportedMethod(
+                                        "allocation outside bootstrap/guest subset",
+                                    ),
+                                )
+                            })?;
+                        if allocated_class == ClassId::Guest
+                            && class.access_flags & ACC_ABSTRACT != 0
+                        {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "abstract guest allocation unsupported",
+                                ),
+                            ));
+                        }
+                        instruction.op = Op::AllocateObject(allocated_class);
                     }
                     Op::GetField(cp_index)
                     | Op::PutField(cp_index)
@@ -2121,55 +2244,67 @@ impl IntProgram {
                                 ),
                             ));
                         }
-                        let target_id = match (owner, target_name, descriptor) {
-                            (OBJECT_NAME, INIT_NAME, VOID_DESCRIPTOR) => OBJECT_CONSTRUCTOR_ID,
-                            (THROWABLE_NAME, INIT_NAME, VOID_DESCRIPTOR) => {
-                                THROWABLE_CONSTRUCTOR_ID
-                            }
-                            (owner, INIT_NAME, VOID_DESCRIPTOR) if owner == guest_name => {
-                                let target_index =
-                                    match members_by_signature.get(&(target_name, descriptor)) {
-                                        Some(Some(index)) => *index,
-                                        Some(None) => {
-                                            return Err(error(
-                                                instruction.pc,
-                                                PrepareErrorKind::AmbiguousMethod,
-                                            ))
-                                        }
-                                        None => {
-                                            return Err(error(
-                                                instruction.pc,
-                                                PrepareErrorKind::UnresolvedMethod,
-                                            ))
-                                        }
-                                    };
-                                if let Some(existing) = member_to_id[target_index] {
-                                    existing
-                                } else {
-                                    if guest_method_count >= MAX_METHODS {
-                                        return Err(error(
-                                            instruction.pc,
-                                            PrepareErrorKind::UnsupportedMethod(
-                                                "method count limit",
-                                            ),
-                                        ));
-                                    }
-                                    let id = compiled.len();
-                                    member_to_id[target_index] = Some(id);
-                                    compiled.push(None);
-                                    pending.push_back(target_index);
-                                    guest_method_count += 1;
-                                    id
-                                }
-                            }
-                            _ => {
-                                return Err(error(
+                        if descriptor != VOID_DESCRIPTOR {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "only zero-argument bootstrap constructors are supported",
+                                ),
+                            ));
+                        }
+                        let owner_class =
+                            class_id_for_name(owner, guest_name).ok_or_else(|| {
+                                error(
                                     instruction.pc,
                                     PrepareErrorKind::UnsupportedMethod(
                                         "constructor target outside bounded subset",
                                     ),
-                                ))
+                                )
+                            })?;
+                        let target_id = if owner_class == ClassId::Guest {
+                            let target_index =
+                                match members_by_signature.get(&(target_name, descriptor)) {
+                                    Some(Some(index)) => *index,
+                                    Some(None) => {
+                                        return Err(error(
+                                            instruction.pc,
+                                            PrepareErrorKind::AmbiguousMethod,
+                                        ))
+                                    }
+                                    None => {
+                                        return Err(error(
+                                            instruction.pc,
+                                            PrepareErrorKind::UnresolvedMethod,
+                                        ))
+                                    }
+                                };
+                            if let Some(existing) = member_to_id[target_index] {
+                                existing
+                            } else {
+                                if guest_method_count >= MAX_METHODS {
+                                    return Err(error(
+                                        instruction.pc,
+                                        PrepareErrorKind::UnsupportedMethod("method count limit"),
+                                    ));
+                                }
+                                let id = compiled.len();
+                                member_to_id[target_index] = Some(id);
+                                compiled.push(None);
+                                pending.push_back(target_index);
+                                guest_method_count += 1;
+                                id
                             }
+                        } else {
+                            exception_constructor_id(owner_class, entries.len()).ok_or_else(
+                                || {
+                                    error(
+                                        instruction.pc,
+                                        PrepareErrorKind::UnsupportedMethod(
+                                            "constructor target outside bounded subset",
+                                        ),
+                                    )
+                                },
+                            )?
                         };
                         instruction.op = Op::Call(target_id);
                     }
@@ -2239,7 +2374,7 @@ impl IntProgram {
     }
 
     /// Prepare a scheduler launch plan and bind it to the exact class bytes and
-    /// ordered roots for version-4 scheduler checkpoints.
+    /// ordered roots for version-5 scheduler checkpoints.
     pub fn prepare_scheduler_program_from_bytes(
         class_bytes: &[u8],
         entries: &[(&[u8], &[u8])],
@@ -2300,7 +2435,7 @@ fn check_reference_method(
     class: &ClassFile<'_>,
     member: &Member<'_>,
     guest_name: &[u8],
-) -> Result<(Vec<ValueType>, ReturnType), PrepareError> {
+) -> Result<ReferenceMethodShape, PrepareError> {
     const ACC_STATIC: u16 = 0x0008;
     const ACC_SYNCHRONIZED_NATIVE_ABSTRACT: u16 = 0x0020 | 0x0100 | 0x0400;
     if (member.access_flags & 0x0007).count_ones() > 1 {
@@ -2340,29 +2475,40 @@ fn check_reference_method(
             PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
         ));
     }
+    let mut catch_classes = Vec::new();
+    catch_classes
+        .try_reserve_exact(code.exceptions.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
     for handler in &code.exceptions {
         if handler.catch_type == 0 {
+            catch_classes.push(None);
             continue;
         }
         let catch_name =
             referenced_class_name(class, handler.catch_type, handler.start_pc as usize)?;
-        match catch_name {
-            b"java/lang/Throwable" => {}
-            b"java/lang/Object" => {
-                return Err(error(
-                    handler.start_pc as usize,
-                    PrepareErrorKind::InvalidExceptionHandler,
-                ));
-            }
-            _ => {
-                return Err(error(
-                    handler.start_pc as usize,
-                    PrepareErrorKind::UnsupportedExceptionHandler(
-                        "catch class outside the supported hierarchy",
-                    ),
-                ));
-            }
+        let catch_class = class_id_for_name(catch_name, guest_name).ok_or_else(|| {
+            error(
+                handler.start_pc as usize,
+                PrepareErrorKind::UnsupportedExceptionHandler(
+                    "catch class outside the supported hierarchy",
+                ),
+            )
+        })?;
+        if catch_class == ClassId::Object {
+            return Err(error(
+                handler.start_pc as usize,
+                PrepareErrorKind::InvalidExceptionHandler,
+            ));
         }
+        if !is_throwable_class(catch_class) {
+            return Err(error(
+                handler.start_pc as usize,
+                PrepareErrorKind::UnsupportedExceptionHandler(
+                    "catch class outside the supported hierarchy",
+                ),
+            ));
+        }
+        catch_classes.push(Some(catch_class));
     }
     if !code.attributes.is_empty() {
         return Err(error(
@@ -2370,9 +2516,8 @@ fn check_reference_method(
             PrepareErrorKind::UnsupportedMethod("nested Code attributes unsupported"),
         ));
     }
-    Ok(signature)
+    Ok((signature.0, signature.1, catch_classes))
 }
-
 fn check_native_hook(
     member: &Member<'_>,
     name: &[u8],
@@ -2501,12 +2646,7 @@ fn parse_reference_descriptor_type(
                 + 1;
             let class_name = &signature[*at + 1..semicolon];
             *at = semicolon + 1;
-            match class_name {
-                b"java/lang/Object" => Some(ValueType::Reference(ClassId::Object)),
-                b"java/lang/Throwable" => Some(ValueType::Reference(ClassId::Throwable)),
-                name if name == guest_name => Some(ValueType::Reference(ClassId::Guest)),
-                _ => None,
-            }
+            class_id_for_name(class_name, guest_name).map(ValueType::Reference)
         }
         _ => None,
     }
@@ -2517,8 +2657,8 @@ fn parse_guest_field_descriptor(descriptor: &[u8], guest_name: &[u8]) -> Option<
         b"I" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
         _ if descriptor.first() == Some(&b'L') && descriptor.last() == Some(&b';') => {
-            (descriptor[1..descriptor.len() - 1] == *guest_name)
-                .then_some(ValueType::Reference(ClassId::Guest))
+            class_id_for_name(&descriptor[1..descriptor.len() - 1], guest_name)
+                .map(ValueType::Reference)
         }
         _ => None,
     }
@@ -2960,8 +3100,6 @@ fn default_value(value_type: ValueType) -> Value {
 pub enum ExecutionError {
     CallDepthExceeded,
     ObjectLimitExceeded,
-    NullThrowUnsupported,
-    NullFieldAccessUnsupported,
     InvalidConstructorState,
 }
 
@@ -3541,7 +3679,7 @@ impl IntMachine {
     /// Object references and incomplete constructor chains have no trace view.
     pub fn throwable_trace(&self, id: ObjectId) -> Option<&[ThrowableTraceFrame]> {
         let object = self.objects.get(id.0.checked_sub(1)?)?;
-        if object.class != ClassId::Throwable || !object.construction_complete {
+        if !is_throwable_class(object.class) || !object.construction_complete {
             return None;
         }
         object.throwable_trace.as_deref()
@@ -3551,10 +3689,18 @@ impl IntMachine {
     /// Throwable constructor. No guest message accessor is implemented.
     pub fn throwable_message(&self, id: ObjectId) -> Option<Value> {
         let object = self.objects.get(id.0.checked_sub(1)?)?;
-        if object.class != ClassId::Throwable || !object.construction_complete {
+        if !is_throwable_class(object.class) || !object.construction_complete {
             return None;
         }
         Some(Value::Null)
+    }
+
+    /// Inspect a built-in exception's actual class name without exposing a guest `Class` API.
+    pub fn exception_class_name(&self, id: ObjectId) -> Option<&'static str> {
+        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        is_throwable_class(object.class)
+            .then(|| class_name(object.class))
+            .flatten()
     }
 
     /// Read one admitted static field by its exact class-file signature.
@@ -3592,12 +3738,30 @@ impl IntMachine {
             .collect()
     }
 
+    fn allocate_implicit_null_pointer_exception(
+        &mut self,
+        fault_pc: usize,
+    ) -> Result<ObjectId, ExecutionError> {
+        if self.objects.len() >= MAX_OBJECTS {
+            return Err(ExecutionError::ObjectLimitExceeded);
+        }
+        let trace = self.creation_trace(fault_pc).into_boxed_slice();
+        let id = ObjectId(self.objects.len() + 1);
+        self.objects.push(ObjectRecord {
+            class: ClassId::NullPointerException,
+            construction_complete: true,
+            throwable_trace: Some(trace),
+            fields: Vec::new(),
+        });
+        Ok(id)
+    }
+
     fn dispatch_throw(&mut self, id: ObjectId, mut throwing_pc: usize) -> Step {
         let object = self
             .objects
             .get(id.0 - 1)
             .expect("verified Throwable identity exists");
-        debug_assert_eq!(object.class, ClassId::Throwable);
+        debug_assert!(is_throwable_class(object.class));
         debug_assert!(object.construction_complete);
 
         loop {
@@ -3609,7 +3773,9 @@ impl IntMachine {
                 .find(|handler| {
                     throwing_pc >= handler.start_pc
                         && throwing_pc < handler.end_pc
-                        && (handler.catch_all || object.class == ClassId::Throwable)
+                        && handler
+                            .catch_class
+                            .is_none_or(|catch| is_assignable(object.class, catch))
                 })
                 .map(|handler| handler.handler_index);
             if let Some(handler_index) = handler_index {
@@ -3674,18 +3840,21 @@ impl IntMachine {
             };
             let arguments_start = start + receiver_count;
             let arguments = self.frames[current].stack[arguments_start..].to_vec();
-            let trace_capture = if callee.constructor && callee.owner == ClassId::Throwable {
+            let trace_capture = if callee.constructor && is_throwable_class(callee.owner) {
                 let Some(Value::UninitializedObject(id)) = receiver else {
-                    unreachable!("verified Throwable constructor receiver")
+                    unreachable!("verified exception constructor receiver")
                 };
                 let object = self
                     .objects
                     .get(id.0 - 1)
-                    .expect("Throwable constructor allocation exists");
-                debug_assert_eq!(object.class, ClassId::Throwable);
-                debug_assert!(!object.construction_complete);
-                debug_assert!(object.throwable_trace.is_none());
-                Some((id, self.creation_trace(instruction.pc)))
+                    .expect("exception constructor allocation exists");
+                if object.class == callee.owner {
+                    debug_assert!(!object.construction_complete);
+                    debug_assert!(object.throwable_trace.is_none());
+                    Some((id, self.creation_trace(instruction.pc)))
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -3709,8 +3878,14 @@ impl IntMachine {
                 .expect("verified athrow operand")
             {
                 Value::Null => {
-                    self.outcome = MachineOutcome::Failed(ExecutionError::NullThrowUnsupported);
-                    return Step::Failed(ExecutionError::NullThrowUnsupported);
+                    let id = match self.allocate_implicit_null_pointer_exception(instruction.pc) {
+                        Ok(id) => id,
+                        Err(error) => {
+                            self.outcome = MachineOutcome::Failed(error);
+                            return Step::Failed(error);
+                        }
+                    };
+                    return self.dispatch_throw(id, instruction.pc);
                 }
                 Value::Object(id) => return self.dispatch_throw(id, instruction.pc),
                 Value::Int(_) | Value::Long(_) | Value::UninitializedObject(_) => {
@@ -3719,12 +3894,17 @@ impl IntMachine {
             }
         }
         if matches!(instruction.op, Op::GetField(_) | Op::PutField(_)) {
-            let stack = &self.frames[current].stack;
             let receiver_offset = 1 + usize::from(matches!(instruction.op, Op::PutField(_)));
-            let receiver_index = stack.len() - receiver_offset;
-            if stack[receiver_index] == Value::Null {
-                self.outcome = MachineOutcome::Failed(ExecutionError::NullFieldAccessUnsupported);
-                return Step::Failed(ExecutionError::NullFieldAccessUnsupported);
+            let receiver_index = self.frames[current].stack.len() - receiver_offset;
+            if self.frames[current].stack[receiver_index] == Value::Null {
+                let id = match self.allocate_implicit_null_pointer_exception(instruction.pc) {
+                    Ok(id) => id,
+                    Err(error) => {
+                        self.outcome = MachineOutcome::Failed(error);
+                        return Step::Failed(error);
+                    }
+                };
+                return self.dispatch_throw(id, instruction.pc);
             }
         }
         if matches!(
@@ -3762,13 +3942,12 @@ impl IntMachine {
                 let id = returning
                     .constructor_receiver
                     .expect("constructor frame retains original receiver identity");
-                let returns_to_direct_super = method.owner == ClassId::Object
-                    && self.frames.last().is_some_and(|caller| {
-                        let caller_method = &self.program.methods[caller.method];
-                        caller_method.constructor
-                            && caller.constructor_receiver == Some(id)
-                            && superclass(caller_method.owner) == Some(method.owner)
-                    });
+                let returns_to_direct_super = self.frames.last().is_some_and(|caller| {
+                    let caller_method = &self.program.methods[caller.method];
+                    caller_method.constructor
+                        && caller.constructor_receiver == Some(id)
+                        && superclass(caller_method.owner) == Some(method.owner)
+                });
                 if returns_to_direct_super {
                     let caller = self
                         .frames
@@ -3852,6 +4031,9 @@ impl IntMachine {
                 store_runtime_local(&mut frame.locals, local, value, 2);
             }
             Op::PushNull => frame.stack.push(Value::Null),
+            Op::Pop => {
+                frame.stack.pop().expect("verified category-1 pop");
+            }
             Op::Duplicate => {
                 let value = *frame.stack.last().expect("validated dup");
                 debug_assert!(!matches!(value, Value::Long(_)));
@@ -4273,6 +4455,10 @@ impl SchedulerMachine {
         self.engine.throwable_trace(id)
     }
 
+    pub fn exception_class_name(&self, id: ObjectId) -> Option<&'static str> {
+        self.engine.exception_class_name(id)
+    }
+
     /// Execute exactly one guest instruction from the selected context.
     pub fn step(&mut self) -> SchedulerStep {
         if let Some(failure) = self.failure {
@@ -4384,7 +4570,7 @@ impl SchedulerMachine {
         }
     }
 
-    /// Encode a bounded, version-4 image at the current instruction boundary.
+    /// Encode a bounded, version-5 image at the current instruction boundary.
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
         if self.failure.is_some() {
             return Err(CheckpointError::UnsupportedState);
@@ -4582,13 +4768,7 @@ fn encode_checkpoint(
     }
     payload.u16(machine.objects.len())?;
     for (index, object) in machine.objects.iter().enumerate() {
-        payload.u16(index + 1)?;
-        payload.u8(1)?; // Guest class.
-        payload.u8(u8::from(object.construction_complete))?;
-        payload.u16(object.fields.len())?;
-        for value in &object.fields {
-            encode_value(&mut payload, Some(*value))?;
-        }
+        encode_object_record(&mut payload, index + 1, object)?;
     }
     payload.u16(machine.frames.len())?;
     for frame in &machine.frames {
@@ -4843,25 +5023,8 @@ fn decode_checkpoint(
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for index in 0..object_count {
-        if reader.u16()? != index + 1 || reader.u8()? != 1 || reader.u8()? != 1 {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
-        let mut fields = Vec::new();
-        fields
-            .try_reserve_exact(field_count)
-            .map_err(|_| CheckpointError::AllocationFailed)?;
-        for _ in 0..field_count {
-            fields.push(decode_value(&mut reader, false)?.expect("nonempty field value"));
-        }
-        objects.push(ObjectRecord {
-            class: ClassId::Guest,
-            construction_complete: true,
-            throwable_trace: None,
-            fields,
-        });
+        objects.push(decode_object_record(&mut reader, index + 1)?);
     }
-
     let frame_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
     if frame_count == 0 {
         return Err(CheckpointError::InvalidFrame);
@@ -4978,6 +5141,101 @@ fn decode_value(
     }
 }
 
+fn class_tag(class: ClassId) -> u8 {
+    match class {
+        ClassId::Guest => 1,
+        ClassId::Object => 2,
+        ClassId::Throwable => 3,
+        ClassId::Exception => 4,
+        ClassId::RuntimeException => 5,
+        ClassId::NullPointerException => 6,
+    }
+}
+
+fn class_from_tag(tag: u8) -> Result<ClassId, CheckpointError> {
+    match tag {
+        1 => Ok(ClassId::Guest),
+        2 => Ok(ClassId::Object),
+        3 => Ok(ClassId::Throwable),
+        4 => Ok(ClassId::Exception),
+        5 => Ok(ClassId::RuntimeException),
+        6 => Ok(ClassId::NullPointerException),
+        _ => Err(CheckpointError::InvalidObjectGraph),
+    }
+}
+
+fn encode_object_record(
+    writer: &mut CheckpointWriter,
+    id: usize,
+    object: &ObjectRecord,
+) -> Result<(), CheckpointError> {
+    writer.u16(id)?;
+    writer.u8(class_tag(object.class))?;
+    writer.u8(u8::from(object.construction_complete))?;
+    writer.u16(object.fields.len())?;
+    for value in &object.fields {
+        encode_value(writer, Some(*value))?;
+    }
+    match &object.throwable_trace {
+        None => writer.u8(0),
+        Some(trace) => {
+            writer.u8(1)?;
+            writer.u16(trace.len())?;
+            for frame in trace.iter() {
+                writer.u16(frame.method_id)?;
+                writer.u16(frame.pc)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn decode_object_record(
+    reader: &mut CheckpointReader<'_>,
+    expected_id: usize,
+) -> Result<ObjectRecord, CheckpointError> {
+    if reader.u16()? != expected_id {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
+    let class = class_from_tag(reader.u8()?)?;
+    let construction_complete = match reader.u8()? {
+        0 => false,
+        1 => true,
+        _ => return Err(CheckpointError::InvalidEncoding),
+    };
+    let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
+    let mut fields = Vec::new();
+    fields
+        .try_reserve_exact(field_count)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for _ in 0..field_count {
+        fields.push(decode_value(reader, false)?.expect("nonempty field value"));
+    }
+    let throwable_trace = match reader.u8()? {
+        0 => None,
+        1 => {
+            let trace_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
+            let mut trace = Vec::new();
+            trace
+                .try_reserve_exact(trace_count)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for _ in 0..trace_count {
+                trace.push(ThrowableTraceFrame {
+                    method_id: reader.u16()?,
+                    pc: reader.u16()?,
+                });
+            }
+            Some(trace.into_boxed_slice())
+        }
+        _ => return Err(CheckpointError::InvalidEncoding),
+    };
+    Ok(ObjectRecord {
+        class,
+        construction_complete,
+        throwable_trace,
+        fields,
+    })
+}
 fn encode_scheduler_checkpoint(
     machine: &SchedulerMachine,
     identity: &ProgramIdentity,
@@ -5014,30 +5272,8 @@ fn encode_scheduler_checkpoint(
     }
     payload.u16(machine.engine.objects.len())?;
     for (index, object) in machine.engine.objects.iter().enumerate() {
-        payload.u16(index + 1)?;
-        payload.u8(match object.class {
-            ClassId::Guest => 1,
-            ClassId::Object => 2,
-            ClassId::Throwable => 3,
-        })?;
-        payload.u8(u8::from(object.construction_complete))?;
-        payload.u16(object.fields.len())?;
-        for value in &object.fields {
-            encode_value(&mut payload, Some(*value))?;
-        }
-        match &object.throwable_trace {
-            None => payload.u8(0)?,
-            Some(trace) => {
-                payload.u8(1)?;
-                payload.u16(trace.len())?;
-                for frame in trace.iter() {
-                    payload.u16(frame.method_id)?;
-                    payload.u16(frame.pc)?;
-                }
-            }
-        }
+        encode_object_record(&mut payload, index + 1, object)?;
     }
-
     payload.u16(machine.contexts.len())?;
     for context in &machine.contexts {
         payload.u64(context.id)?;
@@ -5178,54 +5414,8 @@ fn decode_scheduler_checkpoint(
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for index in 0..object_count {
-        if reader.u16()? != index + 1 {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        let class = match reader.u8()? {
-            1 => ClassId::Guest,
-            2 => ClassId::Object,
-            3 => ClassId::Throwable,
-            _ => return Err(CheckpointError::InvalidObjectGraph),
-        };
-        let construction_complete = match reader.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(CheckpointError::InvalidEncoding),
-        };
-        let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
-        let mut fields = Vec::new();
-        fields
-            .try_reserve_exact(field_count)
-            .map_err(|_| CheckpointError::AllocationFailed)?;
-        for _ in 0..field_count {
-            fields.push(decode_value(&mut reader, false)?.expect("nonempty field value"));
-        }
-        let throwable_trace = match reader.u8()? {
-            0 => None,
-            1 => {
-                let trace_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
-                let mut trace = Vec::new();
-                trace
-                    .try_reserve_exact(trace_count)
-                    .map_err(|_| CheckpointError::AllocationFailed)?;
-                for _ in 0..trace_count {
-                    trace.push(ThrowableTraceFrame {
-                        method_id: reader.u16()?,
-                        pc: reader.u16()?,
-                    });
-                }
-                Some(trace.into_boxed_slice())
-            }
-            _ => return Err(CheckpointError::InvalidEncoding),
-        };
-        objects.push(ObjectRecord {
-            class,
-            construction_complete,
-            throwable_trace,
-            fields,
-        });
+        objects.push(decode_object_record(&mut reader, index + 1)?);
     }
-
     let context_count = bounded_count(reader.u16()?, MAX_THREADS)?;
     if !(2..=MAX_THREADS).contains(&context_count) {
         return Err(CheckpointError::InvalidEncoding);
@@ -5371,7 +5561,7 @@ fn validate_checkpoint_state(
         || frames.is_empty()
         || frames.len() > MAX_FRAMES
         || objects.len() > MAX_OBJECTS
-        || program.methods.len() > MAX_METHODS + 2
+        || program.methods.len() > MAX_METHODS + 5
         || program.entry >= program.methods.len()
         || identity.entry_name != program.methods[program.entry].name
         || identity.entry_descriptor != program.methods[program.entry].descriptor
@@ -5380,40 +5570,7 @@ fn validate_checkpoint_state(
         return Err(CheckpointError::UnsupportedState);
     }
 
-    let expected_static_count = program
-        .fields
-        .iter()
-        .filter(|field| field.is_static)
-        .count();
-    let expected_instance_count = program.fields.len() - expected_static_count;
-    if static_fields.len() != expected_static_count {
-        return Err(CheckpointError::InvalidObjectGraph);
-    }
-    for field in program.fields.iter().filter(|field| field.is_static) {
-        let value = *static_fields
-            .get(field.slot)
-            .ok_or(CheckpointError::InvalidObjectGraph)?;
-        validate_typed_value(value, field.value_type, objects)?;
-    }
-
-    for object in objects {
-        if object.class != ClassId::Guest
-            || !object.construction_complete
-            || object.throwable_trace.is_some()
-        {
-            return Err(CheckpointError::UnsupportedState);
-        }
-        if object.fields.len() != expected_instance_count {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
-        for field in program.fields.iter().filter(|field| !field.is_static) {
-            let value = *object
-                .fields
-                .get(field.slot)
-                .ok_or(CheckpointError::InvalidObjectGraph)?;
-            validate_typed_value(value, field.value_type, objects)?;
-        }
-    }
+    validate_object_graph(program, static_fields, objects)?;
 
     let mut requested_by_method = Vec::new();
     requested_by_method
@@ -5631,7 +5788,7 @@ fn validate_scheduler_checkpoint_state(
         || contexts.len() != program.entries.len()
         || contexts.len() > MAX_THREADS
         || objects.len() > MAX_OBJECTS
-        || program.methods.len() > MAX_METHODS + 2
+        || program.methods.len() > MAX_METHODS + 5
         || program.fields.len() > MAX_FIELDS
         || program
             .methods
@@ -5655,58 +5812,7 @@ fn validate_scheduler_checkpoint_state(
         }
     }
 
-    let expected_static_count = program
-        .fields
-        .iter()
-        .filter(|field| field.is_static)
-        .count();
-    let expected_instance_count = program.fields.len() - expected_static_count;
-    if static_fields.len() != expected_static_count {
-        return Err(CheckpointError::InvalidObjectGraph);
-    }
-    for field in program.fields.iter().filter(|field| field.is_static) {
-        let value = *static_fields
-            .get(field.slot)
-            .ok_or(CheckpointError::InvalidObjectGraph)?;
-        validate_scheduler_typed_value(value, field.value_type, objects)?;
-    }
-
-    for object in objects {
-        if !object.construction_complete {
-            return Err(CheckpointError::UnsupportedState);
-        }
-        match object.class {
-            ClassId::Guest => {
-                if object.fields.len() != expected_instance_count
-                    || object.throwable_trace.is_some()
-                {
-                    return Err(CheckpointError::InvalidObjectGraph);
-                }
-                for field in program.fields.iter().filter(|field| !field.is_static) {
-                    let value = *object
-                        .fields
-                        .get(field.slot)
-                        .ok_or(CheckpointError::InvalidObjectGraph)?;
-                    validate_scheduler_typed_value(value, field.value_type, objects)?;
-                }
-            }
-            ClassId::Object => {
-                if !object.fields.is_empty() || object.throwable_trace.is_some() {
-                    return Err(CheckpointError::InvalidObjectGraph);
-                }
-            }
-            ClassId::Throwable => {
-                if !object.fields.is_empty() {
-                    return Err(CheckpointError::InvalidObjectGraph);
-                }
-                let trace = object
-                    .throwable_trace
-                    .as_deref()
-                    .ok_or(CheckpointError::InvalidObjectGraph)?;
-                validate_scheduler_throwable_trace(program, trace)?;
-            }
-        }
-    }
+    validate_object_graph(program, static_fields, objects)?;
 
     let mut max_thread_id = 0u64;
     let mut live_count = 0usize;
@@ -5743,7 +5849,7 @@ fn validate_scheduler_checkpoint_state(
                             .ok_or(CheckpointError::InvalidObjectGraph)?,
                     )
                     .ok_or(CheckpointError::InvalidObjectGraph)?;
-                if object.class != ClassId::Throwable || !object.construction_complete {
+                if !is_throwable_class(object.class) || !object.construction_complete {
                     return Err(CheckpointError::InvalidObjectGraph);
                 }
             }
@@ -5953,11 +6059,12 @@ fn validate_scheduler_checkpoint_state(
     Ok(())
 }
 
-fn validate_scheduler_throwable_trace(
+fn validate_throwable_trace(
     program: &IntProgram,
+    object_class: ClassId,
     trace: &[ThrowableTraceFrame],
 ) -> Result<(), CheckpointError> {
-    if trace.is_empty() || trace.len() > MAX_FRAMES {
+    if !is_throwable_class(object_class) || trace.is_empty() || trace.len() > MAX_FRAMES {
         return Err(CheckpointError::InvalidObjectGraph);
     }
     for (index, frame) in trace.iter().enumerate() {
@@ -5970,68 +6077,88 @@ fn validate_scheduler_throwable_trace(
             .iter()
             .find(|instruction| instruction.pc == frame.pc)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
-        if method.owner != ClassId::Guest || method.constructor {
+        if method.owner != ClassId::Guest {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        let expected_target = trace.get(index + 1).map_or(2usize, |next| next.method_id);
-        if !matches!(instruction.op, Op::Call(target) if target == expected_target) {
-            return Err(CheckpointError::InvalidObjectGraph);
+        if let Some(next) = trace.get(index + 1) {
+            if !matches!(instruction.op, Op::Call(target) if target == next.method_id) {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+        } else {
+            let constructor = exception_constructor_id(object_class, program.entries.len())
+                .ok_or(CheckpointError::InvalidObjectGraph)?;
+            let explicit_construction =
+                matches!(instruction.op, Op::Call(target) if target == constructor);
+            let implicit_null_fault = object_class == ClassId::NullPointerException
+                && matches!(
+                    instruction.op,
+                    Op::Throw | Op::GetField(_) | Op::PutField(_)
+                );
+            if !explicit_construction && !implicit_null_fault {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
         }
     }
-    if !program
-        .entries
-        .iter()
-        .any(|root| *root == trace[0].method_id)
-    {
+    if !program.entries.contains(&trace[0].method_id) {
         return Err(CheckpointError::InvalidObjectGraph);
     }
     Ok(())
 }
-
+fn validate_object_graph(
+    program: &IntProgram,
+    static_fields: &[Value],
+    objects: &[ObjectRecord],
+) -> Result<(), CheckpointError> {
+    let expected_static_count = program
+        .fields
+        .iter()
+        .filter(|field| field.is_static)
+        .count();
+    let expected_instance_count = program.fields.len() - expected_static_count;
+    if static_fields.len() != expected_static_count {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
+    for field in program.fields.iter().filter(|field| field.is_static) {
+        let value = *static_fields
+            .get(field.slot)
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        validate_typed_value(value, field.value_type, objects)?;
+    }
+    for object in objects {
+        if !object.construction_complete {
+            return Err(CheckpointError::UnsupportedState);
+        }
+        if object.class == ClassId::Guest {
+            if object.fields.len() != expected_instance_count || object.throwable_trace.is_some() {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            for field in program.fields.iter().filter(|field| !field.is_static) {
+                let value = *object
+                    .fields
+                    .get(field.slot)
+                    .ok_or(CheckpointError::InvalidObjectGraph)?;
+                validate_typed_value(value, field.value_type, objects)?;
+            }
+        } else if !object.fields.is_empty() {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        if is_throwable_class(object.class) {
+            let trace = object
+                .throwable_trace
+                .as_deref()
+                .ok_or(CheckpointError::InvalidObjectGraph)?;
+            validate_throwable_trace(program, object.class, trace)?;
+        } else if object.throwable_trace.is_some() {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+    }
+    Ok(())
+}
 fn validate_scheduler_reference(
     value: Value,
     objects: &[ObjectRecord],
 ) -> Result<(), CheckpointError> {
-    match value {
-        Value::Int(_) | Value::Long(_) | Value::Null => Ok(()),
-        Value::Object(id) => match objects.get(
-            id.0.checked_sub(1)
-                .ok_or(CheckpointError::InvalidObjectGraph)?,
-        ) {
-            Some(object) if object.construction_complete => Ok(()),
-            _ => Err(CheckpointError::InvalidObjectGraph),
-        },
-        Value::UninitializedObject(_) => Err(CheckpointError::UnsupportedState),
-    }
-}
-
-fn validate_scheduler_typed_value(
-    value: Value,
-    expected: ValueType,
-    objects: &[ObjectRecord],
-) -> Result<(), CheckpointError> {
-    validate_scheduler_reference(value, objects)?;
-    let matches = match (value, expected) {
-        (Value::Int(_), ValueType::Int) => true,
-        (Value::Long(_), ValueType::Long) => true,
-        (Value::Null, ValueType::Reference(_)) => true,
-        (Value::Object(id), ValueType::Reference(class)) => {
-            let actual = objects
-                .get(
-                    id.0.checked_sub(1)
-                        .ok_or(CheckpointError::InvalidObjectGraph)?,
-                )
-                .ok_or(CheckpointError::InvalidObjectGraph)?
-                .class;
-            class_assignable(actual, class)
-        }
-        _ => false,
-    };
-    if matches {
-        Ok(())
-    } else {
-        Err(CheckpointError::InvalidObjectGraph)
-    }
+    validate_heap_reference(value, objects)
 }
 
 fn validate_scheduler_frame_against_shape(
@@ -6086,7 +6213,7 @@ fn validate_scheduler_value_against_fact(
                 )
                 .ok_or(CheckpointError::InvalidObjectGraph)?
                 .class;
-            class_assignable(actual, class)
+            is_assignable(actual, class)
         }
         (_, VerificationValue::Uninitialized { .. } | VerificationValue::UninitializedThis(_)) => {
             return Err(CheckpointError::UnsupportedState)
@@ -6189,7 +6316,7 @@ fn validate_value_against_fact(
                 )
                 .ok_or(CheckpointError::InvalidObjectGraph)?
                 .class;
-            class_assignable(actual, class)
+            is_assignable(actual, class)
         }
         (_, VerificationValue::Uninitialized { .. } | VerificationValue::UninitializedThis(_)) => {
             return Err(CheckpointError::UnsupportedState)
@@ -6221,7 +6348,7 @@ fn validate_typed_value(
                 )
                 .ok_or(CheckpointError::InvalidObjectGraph)?
                 .class;
-            class_assignable(actual, class)
+            is_assignable(actual, class)
         }
         _ => false,
     };
@@ -6239,17 +6366,11 @@ fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(),
             id.0.checked_sub(1)
                 .ok_or(CheckpointError::InvalidObjectGraph)?,
         ) {
-            Some(object) if object.class == ClassId::Guest && object.construction_complete => {
-                Ok(())
-            }
+            Some(object) if object.construction_complete => Ok(()),
             _ => Err(CheckpointError::InvalidObjectGraph),
         },
         Value::UninitializedObject(_) => Err(CheckpointError::UnsupportedState),
     }
-}
-
-fn class_assignable(actual: ClassId, expected: ClassId) -> bool {
-    actual == expected || expected == ClassId::Object
 }
 
 fn reference_identity(value: Value) -> Option<ObjectId> {
@@ -6828,7 +6949,7 @@ mod tests {
                 start_pc: 3,
                 end_pc: 6,
                 handler_index: 6,
-                catch_all: false,
+                catch_class: Some(ClassId::Throwable),
             }],
             native_hook: None,
         };
@@ -6904,7 +7025,7 @@ mod tests {
                 start_pc: 6,
                 end_pc: 7,
                 handler_index: 7,
-                catch_all: false,
+                catch_class: Some(ClassId::Throwable),
             }],
             native_hook: None,
         };
@@ -7416,7 +7537,7 @@ mod tests {
     }
 
     #[test]
-    fn null_guest_field_receiver_fails_without_changing_machine_state() {
+    fn null_guest_field_receivers_dispatch_npe_without_field_mutation() {
         let method = MethodProgram {
             instructions: vec![
                 Instruction {
@@ -7463,19 +7584,16 @@ mod tests {
         });
         assert_eq!(vm.step(), Step::Advanced { next_pc: 1 });
         assert_eq!(vm.operand_stack(), &[Value::Null]);
-        let frames_before = vm.frames().to_vec();
         let statics_before = vm.static_fields.clone();
-        let objects_before = vm.objects.clone();
 
-        assert_eq!(
-            vm.step(),
-            Step::Failed(ExecutionError::NullFieldAccessUnsupported)
-        );
-        assert_eq!(vm.frames(), frames_before);
-        assert_eq!(vm.frame_pc(0), Some(1));
-        assert_eq!(vm.operand_stack(), &[Value::Null]);
+        assert!(matches!(vm.step(), Step::Uncaught(_)));
+        assert_eq!(vm.frames(), &[]);
         assert_eq!(vm.static_fields, statics_before);
-        assert_eq!(vm.objects, objects_before);
+        let exception = vm.uncaught_exception().expect("guest NPE outcome");
+        assert_eq!(
+            vm.exception_class_name(exception),
+            Some("java.lang.NullPointerException")
+        );
 
         let put_method = MethodProgram {
             instructions: vec![
@@ -7524,19 +7642,22 @@ mod tests {
         });
         assert_eq!(put_vm.step(), Step::Advanced { next_pc: 1 });
         assert_eq!(put_vm.step(), Step::Advanced { next_pc: 2 });
-        let frames_before = put_vm.frames().to_vec();
-        let stack_before = put_vm.operand_stack().to_vec();
-        assert_eq!(stack_before, [Value::Null, Value::Int(7)]);
+        assert_eq!(put_vm.operand_stack(), &[Value::Null, Value::Int(7)]);
+        assert!(matches!(put_vm.step(), Step::Uncaught(_)));
+        assert_eq!(put_vm.frames(), &[]);
         assert_eq!(
-            put_vm.step(),
-            Step::Failed(ExecutionError::NullFieldAccessUnsupported)
+            put_vm.objects.len(),
+            1,
+            "only the implicit NPE is allocated"
         );
-        assert_eq!(put_vm.frames(), frames_before);
-        assert_eq!(put_vm.frame_pc(0), Some(2));
-        assert_eq!(put_vm.operand_stack(), stack_before);
-        assert!(put_vm.objects.is_empty());
+        assert_eq!(put_vm.objects[0].class, ClassId::NullPointerException);
+        assert!(put_vm.objects[0].fields.is_empty());
+        let exception = put_vm.uncaught_exception().expect("guest NPE outcome");
+        assert_eq!(
+            put_vm.exception_class_name(exception),
+            Some("java.lang.NullPointerException")
+        );
     }
-
     #[test]
     fn guest_constructor_and_field_admission_reject_unsupported_shapes() {
         let mut no_super = crate::classfile::parse_class(GUEST_STATE_GRAPH).unwrap();

@@ -469,14 +469,14 @@ closure; legacy `IntProgram::prepare` and `prepare_with_calls` remain unchanged
 and continue to reject them. `iflt`, `ifge`, `ifgt`, and `ifle` remain
 unsupported. The fixture uses `ifeq` at `evaluate` PC 11 and `ifne` in
 `<init>` at PC 15. All previously admitted integer, reference, call and W12
-exception instructions remain. The supported field value types are only
-`int` and the guest class reference (including `null`). Receiver or
-stored-value type mismatches fail preparation. The JVM-required null receiver result for
-`getfield`/`putfield` is `NullPointerException`, but that exception class is
-not implemented here. A null receiver therefore produces an explicit terminal
-host-policy `NullFieldAccessUnsupported`, preserving PC, frames, operand
-stack, statics and heap; it is not treated as a guest exception. No host API
-may write guest fields or statics.
+exception instructions remain. The supported field value types at W13 were
+`int` and the guest class reference (including `null`); W18 adds `long`.
+Receiver or stored-value type mismatches fail preparation. W19 implements the
+supported null receiver results as guest `NullPointerException` dispatch at the
+faulting `getfield` or `putfield` instruction. The check precedes operand
+removal and any field write. If the shared object limit prevents creating the
+implicit exception, execution fails with `ObjectLimitExceeded` before changing
+the faulting instruction state. No host API may write guest fields or statics.
 
 Read-only inspection must expose a frame's exact method name, descriptor and
 next bytecode PC, plus static and instance values by exact field name and
@@ -582,8 +582,10 @@ order; this does not assert a broader Java memory-model implementation.
 
 The runtime and snapshot checks use the same local-pair and stack-word rules.
 The W18 version-4 checkpoint stores a long as tag 4 followed by signed `i64`
-big-endian bytes. Version 1–3 images are not migrated. This behavior is
-bounded VM evidence, not a claim of full JVM verification or CLDC conformance.
+big-endian bytes. W19 advances the active core and scheduler checkpoint to
+version 5 with fixed exception class tags and validated exception traces;
+versions 1–4 are rejected without migration. This behavior is bounded VM
+evidence, not a claim of full JVM verification or CLDC conformance.
 
 Normative basis: JVMS Second Edition §§3.3.1, 3.6.1–3.6.2, 4.3.2–4.3.3,
 4.4.5, 4.7.3, 4.9.2–4.9.3 and chapter 6 [`ldc2_w` and long operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html),
@@ -592,3 +594,48 @@ Normative basis: JVMS Second Edition §§3.3.1, 3.6.1–3.6.2, 4.3.2–4.3.3,
 and [`pop2`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html).
 This historical specification crosswalk does not resolve the repository's
 separate CLDC final-text or specification-use questions.
+
+## W19 bounded guest exception classes
+
+The typed reference path has the fixed hierarchy `Object <- Throwable <-
+Exception <- RuntimeException <- NullPointerException`. The existing `Guest`
+class remains a direct `Object` subclass. This is closed metadata for the
+current execution subset, not general class loading or user-defined exception
+subclasses. VM-authored no-argument constructors execute as ordinary guest
+frames and call their immediate superclass constructor; receiver aliases are
+completed together when the outermost constructor returns. Constructor-chain
+frames do not add duplicate trace entries. The first completed explicit
+exception constructor captures one immutable guest call trace. An implicit
+null fault records the faulting method and PC directly. `NullPointerException`
+has the documented no-argument null message; no String constructor or message
+API is admitted.
+
+Known exception descriptors are usable in fields, helper arguments and
+returns. Typed exception handlers resolve the declared catch class, use that
+type for handler-entry verification, and select the first in-range handler in
+class-file order whose class accepts the thrown object's actual class.
+`catch_type = 0` remains catch-all. Assignability and reference joins follow
+the fixed superclass chain. `athrow null`, and null receivers for `getfield`
+or `putfield` (including a category-2 field's receiver position), create an
+NPE and enter this same dispatcher. If an uncaught exception terminates a
+scheduler context, its peers remain runnable; an execution/resource failure
+still freezes the scheduler under the existing global policy.
+
+The typed reference path admits category-1 `pop`, which compiler-generated
+unused catch variables require; it rejects category-2 values. Legacy
+integer-only preparation remains unchanged. Checkpoint v5 records the fixed
+object class tag and validates exception hierarchy, completed graph edges, and
+trace method/PC identities before committing restore. Active constructor
+frames remain ineligible, while a completed trace may retain a guest
+constructor frame that was present when the exception was created.
+
+Normative basis: JVMS Second Edition §§3.10 and 4.9.2, chapter 6
+[`athrow`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html#athrow),
+[`getfield`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc5.html),
+and [`putfield`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html);
+official CLDC 1.1 [`Throwable`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html),
+[`Exception`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Exception.html),
+[`RuntimeException`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/RuntimeException.html),
+and [`NullPointerException`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/NullPointerException.html).
+These historical API and JVM sources do not resolve final CLDC text or
+specification-use terms; no certification or rights clearance is claimed.

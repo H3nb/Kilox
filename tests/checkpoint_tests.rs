@@ -326,7 +326,7 @@ fn object_field_value_offset(image: &[u8], wanted_id: u16, wanted_field: usize) 
     cursor += descriptor_len;
     let class_len = read_u32(image, &mut cursor) as usize;
     cursor += class_len;
-    cursor += 1 + 8; // outcome tag and v4 next request sequence.
+    cursor += 1 + 8; // outcome tag and v5 next request sequence.
     let static_count = read_u16(image, &mut cursor) as usize;
     for _ in 0..static_count {
         skip_value(image, &mut cursor);
@@ -334,7 +334,7 @@ fn object_field_value_offset(image: &[u8], wanted_id: u16, wanted_field: usize) 
     let object_count = read_u16(image, &mut cursor);
     for _ in 0..object_count {
         let id = read_u16(image, &mut cursor);
-        cursor += 2;
+        cursor += 2; // class tag and constructor-completion flag.
         let field_count = read_u16(image, &mut cursor) as usize;
         for field_index in 0..field_count {
             let value_offset = cursor;
@@ -342,6 +342,15 @@ fn object_field_value_offset(image: &[u8], wanted_id: u16, wanted_field: usize) 
             if id == wanted_id && field_index == wanted_field {
                 return value_offset;
             }
+        }
+        match image[cursor] {
+            0 => cursor += 1,
+            1 => {
+                cursor += 1;
+                let trace_len = read_u16(image, &mut cursor) as usize;
+                cursor += trace_len * 4;
+            }
+            _ => panic!("known throwable trace tag"),
         }
     }
     panic!("requested field is present in image")
@@ -437,7 +446,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
         assert_eq!(target.run(10_000), Some(0));
     }
 
-    for old_runtime_version in 1u16..=3 {
+    for old_runtime_version in 1u16..=4 {
         let mut wrong_version = image.clone();
         wrong_version[10..12].copy_from_slice(&old_runtime_version.to_be_bytes());
         write_checksum(&mut wrong_version);
@@ -452,7 +461,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
         assert_eq!(target.run(10_000), Some(0));
     }
 
-    for old_format_version in 1u16..=3 {
+    for old_format_version in 1u16..=4 {
         let mut wrong_format = image.clone();
         wrong_format[8..10].copy_from_slice(&old_format_version.to_be_bytes());
         write_checksum(&mut wrong_format);
@@ -679,6 +688,15 @@ fn frames_offset(image: &[u8]) -> usize {
         let fields = read_u16(image, &mut cursor) as usize;
         for _ in 0..fields {
             skip_value(image, &mut cursor);
+        }
+        match image[cursor] {
+            0 => cursor += 1,
+            1 => {
+                cursor += 1;
+                let trace_len = read_u16(image, &mut cursor) as usize;
+                cursor += trace_len * 4;
+            }
+            _ => panic!("known throwable trace tag"),
         }
     }
     cursor + 2 // frame count precedes the first record.

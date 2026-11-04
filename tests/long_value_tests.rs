@@ -202,7 +202,7 @@ fn long_locals_fields_and_suspended_caller_prefix_survive_checkpoint() {
     let mut restored = single(b"checkpointRoot");
     restored
         .restore_checkpoint(&image)
-        .expect("restore long values with matching v4 semantics");
+        .expect("restore long values with matching v5 semantics");
     assert_eq!(restored.checkpoint().unwrap(), image);
     let source_trace = int_continuation(&mut source);
     let restored_trace = int_continuation(&mut restored);
@@ -327,7 +327,7 @@ fn long_scheduler_process_worker() {
     match role.as_str() {
         "A" => {
             wait_for_long_scheduler_witness(&mut vm);
-            let image = vm.checkpoint().expect("encode v4 scheduler long state");
+            let image = vm.checkpoint().expect("encode v5 scheduler long state");
             let mut file = File::create(&image_path).unwrap();
             file.write_all(&image).unwrap();
             file.sync_all().unwrap();
@@ -440,7 +440,7 @@ fn assert_success(output: &Output, worker: &str) {
 }
 
 fn scheduler_static_offsets(image: &[u8]) -> Vec<usize> {
-    assert_eq!(image.get(8..10), Some(&4u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&5u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     offset += 1;
     let roots = read_u16(image, offset);
@@ -474,7 +474,7 @@ fn new_long_scheduler() -> SchedulerMachine {
 }
 
 fn scheduler_stack_count_offset(image: &[u8], wanted_thread_id: u64) -> usize {
-    assert_eq!(image.get(8..10), Some(&4u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&5u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     offset += 1;
     let root_count = read_u16(image, offset);
@@ -554,7 +554,7 @@ fn alter_saved_long(image: &mut [u8], value: i64) {
 }
 
 fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) -> usize {
-    assert_eq!(image.get(8..10), Some(&4u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&5u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     offset += 1;
     let name_len = read_u16(image, offset);
@@ -582,6 +582,7 @@ fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) 
         for _ in 0..field_count {
             offset = skip_value(image, offset);
         }
+        offset = skip_trace(image, offset);
     }
     let frame_count = read_u16(image, offset);
     offset += 2;
@@ -615,7 +616,7 @@ fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) 
 }
 
 fn singleton_stack_count_offset(image: &[u8], wanted_frame: usize) -> usize {
-    assert_eq!(image.get(8..10), Some(&4u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&5u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     offset += 1;
     let name_len = read_u16(image, offset);
@@ -643,6 +644,7 @@ fn singleton_stack_count_offset(image: &[u8], wanted_frame: usize) -> usize {
         for _ in 0..field_count {
             offset = skip_value(image, offset);
         }
+        offset = skip_trace(image, offset);
     }
     let frame_count = read_u16(image, offset);
     offset += 2;
@@ -686,8 +688,16 @@ fn skip_value(bytes: &[u8], offset: usize) -> usize {
             1 => 5,
             3 => 3,
             4 => 9,
-            _ => panic!("unknown v4 value tag"),
+            _ => panic!("unknown v5 value tag"),
         }
+}
+
+fn skip_trace(bytes: &[u8], offset: usize) -> usize {
+    match bytes[offset] {
+        0 => offset + 1,
+        1 => offset + 3 + read_u16(bytes, offset + 1) * 4,
+        _ => panic!("unknown throwable trace tag"),
+    }
 }
 
 fn rechecksum(image: &mut [u8]) {
