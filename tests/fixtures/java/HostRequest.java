@@ -7,6 +7,10 @@ public final class HostRequest {
         return 5 + hostEcho(7);
     }
 
+    public static int longPrefix() {
+        return (int) (5L + hostEcho(7));
+    }
+
     public static int twice() {
         return hostEcho(7) + hostEcho(7);
     }

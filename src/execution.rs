@@ -20,12 +20,12 @@ const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
-const CHECKPOINT_FORMAT_VERSION: u16 = 2;
-const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 2;
+const CHECKPOINT_FORMAT_VERSION: u16 = 4;
+const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 4;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
 const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
-const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 3;
-const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 3;
+const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 4;
+const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 4;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -55,6 +55,7 @@ pub enum PrepareErrorKind {
     MissingReturn,
     InstructionsAfterReturn,
     InvalidMethodReference,
+    InvalidConstantReference,
     UnresolvedMethod,
     InvalidMethodName,
     InvalidClassAccessFlags,
@@ -233,19 +234,30 @@ impl Comparison {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Op {
     Push(i32),
+    PushLong(i64),
+    LongConstant(u16),
     LoadInt(usize),
     StoreInt(usize),
+    LoadLong(usize),
+    StoreLong(usize),
     LoadReference(usize),
     StoreReference(usize),
     Increment(usize, i32),
     Add,
     Subtract,
+    AddLong,
+    SubtractLong,
+    NegateLong,
+    IntToLong,
+    LongToInt,
+    CompareLong,
     CompareBranch(Comparison, usize),
-    ZeroBranch(bool, usize),
+    ZeroBranch(Comparison, usize),
     ReferenceCompareBranch(Comparison, usize),
     NullBranch(bool, usize),
     Goto(usize),
     ReturnInt,
+    ReturnLong,
     ReturnReference,
     ReturnVoid,
     Invoke(u16),
@@ -258,6 +270,8 @@ enum Op {
     Throw,
     AllocateObject(ClassId),
     Duplicate,
+    Duplicate2,
+    Pop2,
     PushNull,
     Call(usize),
 }
@@ -272,12 +286,25 @@ enum ClassId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ValueType {
     Int,
+    Long,
     Reference(ClassId),
+}
+
+impl ValueType {
+    fn local_slots(self) -> usize {
+        if self == Self::Long {
+            2
+        } else {
+            1
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VerificationValue {
     Int,
+    Long,
+    LongTail,
     Reference(ClassId),
     Null,
     Uninitialized { site: usize, class: ClassId },
@@ -287,6 +314,7 @@ enum VerificationValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReturnType {
     Int,
+    Long,
     Reference(ClassId),
     Void,
 }
@@ -350,6 +378,28 @@ fn error(pc: usize, kind: PrepareErrorKind) -> PrepareError {
     PrepareError { pc, kind }
 }
 
+fn parameter_local_slots(parameters: &[ValueType], has_receiver: bool) -> usize {
+    parameters
+        .iter()
+        .map(|parameter| parameter.local_slots())
+        .sum::<usize>()
+        + usize::from(has_receiver)
+}
+
+fn verification_stack_words(stack: &[VerificationValue]) -> usize {
+    stack
+        .iter()
+        .map(|value| usize::from(*value == VerificationValue::Long) + 1)
+        .sum()
+}
+
+fn runtime_stack_words(stack: &[Value]) -> usize {
+    stack
+        .iter()
+        .map(|value| usize::from(matches!(value, Value::Long(_))) + 1)
+        .sum()
+}
+
 fn operand(bytes: &[u8], at: usize, offset: usize) -> Result<u8, PrepareError> {
     bytes
         .get(offset)
@@ -405,7 +455,7 @@ impl MethodProgram {
                 PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
             ));
         }
-        let local_arguments = parameters.len() + usize::from(constructor);
+        let local_arguments = parameter_local_slots(&parameters, constructor);
         if max_locals < local_arguments {
             return Err(error(0, PrepareErrorKind::InvalidLocal));
         }
@@ -422,6 +472,13 @@ impl MethodProgram {
             pc += 1;
             let op = match opcode {
                 0x02..=0x08 => Op::Push(opcode as i32 - 3),
+                0x09..=0x0a if allow_reference_ops => Op::PushLong(i64::from(opcode - 0x09)),
+                0x14 if allow_reference_ops => {
+                    let hi = operand(bytes, at, pc)?;
+                    let lo = operand(bytes, at, pc + 1)?;
+                    pc += 2;
+                    Op::LongConstant(u16::from_be_bytes([hi, lo]))
+                }
                 0x10 => {
                     let value = operand(bytes, at, pc)? as i8 as i32;
                     pc += 1;
@@ -442,7 +499,17 @@ impl MethodProgram {
                         Op::StoreInt(index)
                     }
                 }
+                0x16 | 0x37 if allow_reference_ops => {
+                    let index = operand(bytes, at, pc)? as usize;
+                    pc += 1;
+                    if opcode == 0x16 {
+                        Op::LoadLong(index)
+                    } else {
+                        Op::StoreLong(index)
+                    }
+                }
                 0x1a..=0x1d => Op::LoadInt((opcode - 0x1a) as usize),
+                0x1e..=0x21 if allow_reference_ops => Op::LoadLong((opcode - 0x1e) as usize),
                 0x19 if allow_reference_ops => {
                     let index = operand(bytes, at, pc)? as usize;
                     pc += 1;
@@ -450,6 +517,7 @@ impl MethodProgram {
                 }
                 0x2a..=0x2d if allow_reference_ops => Op::LoadReference((opcode - 0x2a) as usize),
                 0x3b..=0x3e => Op::StoreInt((opcode - 0x3b) as usize),
+                0x3f..=0x42 if allow_reference_ops => Op::StoreLong((opcode - 0x3f) as usize),
                 0x3a if allow_reference_ops => {
                     let index = operand(bytes, at, pc)? as usize;
                     pc += 1;
@@ -458,15 +526,29 @@ impl MethodProgram {
                 0x4b..=0x4e if allow_reference_ops => Op::StoreReference((opcode - 0x4b) as usize),
                 0x60 => Op::Add,
                 0x64 => Op::Subtract,
+                0x61 if allow_reference_ops => Op::AddLong,
+                0x65 if allow_reference_ops => Op::SubtractLong,
+                0x75 if allow_reference_ops => Op::NegateLong,
+                0x85 if allow_reference_ops => Op::IntToLong,
+                0x88 if allow_reference_ops => Op::LongToInt,
+                0x94 if allow_reference_ops => Op::CompareLong,
                 0x84 => {
                     let index = operand(bytes, at, pc)? as usize;
                     let change = operand(bytes, at, pc + 1)? as i8 as i32;
                     pc += 2;
                     Op::Increment(index, change)
                 }
-                0x99..=0x9a if allow_reference_ops => {
+                0x99..=0x9e if allow_reference_ops => {
+                    let condition = match opcode {
+                        0x99 => Comparison::Equal,
+                        0x9a => Comparison::NotEqual,
+                        0x9b => Comparison::Less,
+                        0x9c => Comparison::GreaterOrEqual,
+                        0x9d => Comparison::Greater,
+                        _ => Comparison::LessOrEqual,
+                    };
                     pc += 2;
-                    Op::ZeroBranch(opcode == 0x99, branch_target(bytes, at)?)
+                    Op::ZeroBranch(condition, branch_target(bytes, at)?)
                 }
                 0x9f..=0xa4 => {
                     let condition = match opcode {
@@ -494,6 +576,7 @@ impl MethodProgram {
                     Op::Goto(branch_target(bytes, at)?)
                 }
                 0xac => Op::ReturnInt,
+                0xad if allow_reference_ops => Op::ReturnLong,
                 0xb0 if allow_reference_ops => Op::ReturnReference,
                 0xb1 if allow_reference_ops => Op::ReturnVoid,
                 0xb2..=0xb5 if allow_reference_ops => {
@@ -527,7 +610,9 @@ impl MethodProgram {
                     Op::New(u16::from_be_bytes([hi, lo]))
                 }
                 0xbf if allow_reference_ops => Op::Throw,
+                0x58 if allow_reference_ops => Op::Pop2,
                 0x59 if allow_reference_ops => Op::Duplicate,
+                0x5c if allow_reference_ops => Op::Duplicate2,
                 0x01 if allow_reference_ops => Op::PushNull,
                 0xc6..=0xc7 if allow_reference_ops => {
                     pc += 2;
@@ -544,6 +629,11 @@ impl MethodProgram {
                     | Op::Increment(i, _)
                     if i >= max_locals
             ) {
+                return Err(error(at, PrepareErrorKind::InvalidLocal));
+            }
+            if matches!(op, Op::LoadLong(i) | Op::StoreLong(i)
+                if i.checked_add(1).is_none_or(|tail| tail >= max_locals))
+            {
                 return Err(error(at, PrepareErrorKind::InvalidLocal));
             }
             instructions.push(Instruction { pc: at, op });
@@ -660,11 +750,17 @@ impl MethodProgram {
             entry.locals[0] = Some(VerificationValue::UninitializedThis(self.owner));
             first_parameter = 1;
         }
-        for (index, parameter) in self.parameters.iter().enumerate() {
-            entry.locals[index + first_parameter] = Some(match parameter {
+        for parameter in &self.parameters {
+            let value = match parameter {
                 ValueType::Int => VerificationValue::Int,
+                ValueType::Long => VerificationValue::Long,
                 ValueType::Reference(class) => VerificationValue::Reference(*class),
-            });
+            };
+            entry.locals[first_parameter] = Some(value);
+            if *parameter == ValueType::Long {
+                entry.locals[first_parameter + 1] = Some(VerificationValue::LongTail);
+            }
+            first_parameter += parameter.local_slots();
         }
 
         let mut states = vec![None::<FrameShape>; instructions.len()];
@@ -680,6 +776,10 @@ impl MethodProgram {
                     out.stack.push(VerificationValue::Int);
                     vec![index + 1]
                 }
+                Op::PushLong(_) => {
+                    out.stack.push(VerificationValue::Long);
+                    vec![index + 1]
+                }
                 Op::PushNull => {
                     out.stack.push(VerificationValue::Null);
                     vec![index + 1]
@@ -692,6 +792,15 @@ impl MethodProgram {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(value);
+                    vec![index + 1]
+                }
+                Op::LoadLong(local) => {
+                    if out.locals[local] != Some(VerificationValue::Long)
+                        || out.locals[local + 1] != Some(VerificationValue::LongTail)
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::UninitializedLocal));
+                    }
+                    out.stack.push(VerificationValue::Long);
                     vec![index + 1]
                 }
                 Op::LoadReference(local) => {
@@ -709,7 +818,14 @@ impl MethodProgram {
                     if value != VerificationValue::Int {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.locals[local] = Some(value);
+                    store_verifier_local(&mut out.locals, local, value, 1);
+                    vec![index + 1]
+                }
+                Op::StoreLong(local) => {
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Long {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    store_verifier_local(&mut out.locals, local, VerificationValue::Long, 2);
                     vec![index + 1]
                 }
                 Op::StoreReference(local) => {
@@ -717,7 +833,7 @@ impl MethodProgram {
                     if !is_reference_value(value) && !is_uninitialized(value) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.locals[local] = Some(value);
+                    store_verifier_local(&mut out.locals, local, value, 1);
                     vec![index + 1]
                 }
                 Op::Increment(local, _) => {
@@ -735,6 +851,45 @@ impl MethodProgram {
                     out.stack.push(VerificationValue::Int);
                     vec![index + 1]
                 }
+                Op::AddLong | Op::SubtractLong => {
+                    let rhs = pop_type(&mut out.stack, instruction.pc)?;
+                    let lhs = pop_type(&mut out.stack, instruction.pc)?;
+                    if lhs != VerificationValue::Long || rhs != VerificationValue::Long {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Long);
+                    vec![index + 1]
+                }
+                Op::NegateLong => {
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Long {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Long);
+                    vec![index + 1]
+                }
+                Op::IntToLong => {
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Long);
+                    vec![index + 1]
+                }
+                Op::LongToInt => {
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Long {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Int);
+                    vec![index + 1]
+                }
+                Op::CompareLong => {
+                    let rhs = pop_type(&mut out.stack, instruction.pc)?;
+                    let lhs = pop_type(&mut out.stack, instruction.pc)?;
+                    if lhs != VerificationValue::Long || rhs != VerificationValue::Long {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Int);
+                    vec![index + 1]
+                }
                 Op::CompareBranch(_, target) => {
                     let rhs = pop_type(&mut out.stack, instruction.pc)?;
                     let lhs = pop_type(&mut out.stack, instruction.pc)?;
@@ -744,12 +899,11 @@ impl MethodProgram {
                     check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
                     vec![target, index + 1]
                 }
-                Op::ZeroBranch(branch_if_zero, target) => {
+                Op::ZeroBranch(_, target) => {
                     let value = pop_type(&mut out.stack, instruction.pc)?;
                     if value != VerificationValue::Int {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    let _ = branch_if_zero;
                     check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
                     vec![target, index + 1]
                 }
@@ -784,10 +938,7 @@ impl MethodProgram {
                             PrepareErrorKind::InvalidFieldReference,
                         ));
                     }
-                    out.stack.push(match field.value_type {
-                        ValueType::Int => VerificationValue::Int,
-                        ValueType::Reference(class) => VerificationValue::Reference(class),
-                    });
+                    out.stack.push(verification_value_type(field.value_type));
                     vec![index + 1]
                 }
                 Op::PutStatic(field_id) => {
@@ -823,10 +974,7 @@ impl MethodProgram {
                     ) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.stack.push(match field.value_type {
-                        ValueType::Int => VerificationValue::Int,
-                        ValueType::Reference(class) => VerificationValue::Reference(class),
-                    });
+                    out.stack.push(verification_value_type(field.value_type));
                     vec![index + 1]
                 }
                 Op::PutField(field_id) => {
@@ -864,7 +1012,48 @@ impl MethodProgram {
                         .stack
                         .last()
                         .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
+                    if value == VerificationValue::Long {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
                     out.stack.push(value);
+                    vec![index + 1]
+                }
+                Op::Duplicate2 => {
+                    let len = out.stack.len();
+                    let top = *out
+                        .stack
+                        .last()
+                        .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
+                    if top == VerificationValue::Long {
+                        out.stack.push(top);
+                    } else {
+                        if len < 2 {
+                            return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
+                        }
+                        if out.stack[len - 2] == VerificationValue::Long {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                        out.stack.extend_from_within(len - 2..len);
+                    }
+                    vec![index + 1]
+                }
+                Op::Pop2 => {
+                    let len = out.stack.len();
+                    let top = *out
+                        .stack
+                        .last()
+                        .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
+                    if top == VerificationValue::Long {
+                        out.stack.pop();
+                    } else {
+                        if len < 2 {
+                            return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
+                        }
+                        if out.stack[len - 2] == VerificationValue::Long {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                        out.stack.truncate(len - 2);
+                    }
                     vec![index + 1]
                 }
                 Op::Call(target) => {
@@ -932,6 +1121,7 @@ impl MethodProgram {
                     }
                     match callee.return_type {
                         ReturnType::Int => out.stack.push(VerificationValue::Int),
+                        ReturnType::Long => out.stack.push(VerificationValue::Long),
                         ReturnType::Reference(class) => {
                             out.stack.push(VerificationValue::Reference(class))
                         }
@@ -944,6 +1134,16 @@ impl MethodProgram {
                         return Err(error(instruction.pc, PrepareErrorKind::InvalidReturnStack));
                     }
                     if out.stack[0] != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    has_return = true;
+                    Vec::new()
+                }
+                Op::ReturnLong => {
+                    if self.return_type != ReturnType::Long || out.stack.len() != 1 {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidReturnStack));
+                    }
+                    if out.stack[0] != VerificationValue::Long {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     has_return = true;
@@ -990,6 +1190,12 @@ impl MethodProgram {
                         PrepareErrorKind::InvalidMethodReference,
                     ));
                 }
+                Op::LongConstant(_) => {
+                    return Err(error(
+                        instruction.pc,
+                        PrepareErrorKind::InvalidConstantReference,
+                    ));
+                }
                 Op::New(_) => {
                     return Err(error(
                         instruction.pc,
@@ -997,7 +1203,7 @@ impl MethodProgram {
                     ));
                 }
             };
-            if out.stack.len() > self.max_stack {
+            if verification_stack_words(&out.stack) > self.max_stack {
                 return Err(error(instruction.pc, PrepareErrorKind::StackOverflow));
             }
             let covered_handlers: Vec<usize> = self
@@ -1137,6 +1343,32 @@ fn pop_type(
         .ok_or_else(|| error(pc, PrepareErrorKind::StackUnderflow))
 }
 
+fn invalidate_verifier_local_word(locals: &mut [Option<VerificationValue>], index: usize) {
+    if index > 0 && locals[index - 1] == Some(VerificationValue::Long) {
+        locals[index - 1] = None;
+    }
+    if locals[index] == Some(VerificationValue::Long) && index + 1 < locals.len() {
+        locals[index + 1] = None;
+    }
+    locals[index] = None;
+}
+
+fn store_verifier_local(
+    locals: &mut [Option<VerificationValue>],
+    index: usize,
+    value: VerificationValue,
+    width: usize,
+) {
+    invalidate_verifier_local_word(locals, index);
+    if width == 2 {
+        invalidate_verifier_local_word(locals, index + 1);
+        locals[index] = Some(VerificationValue::Long);
+        locals[index + 1] = Some(VerificationValue::LongTail);
+    } else {
+        locals[index] = Some(value);
+    }
+}
+
 fn is_reference_value(value: VerificationValue) -> bool {
     matches!(
         value,
@@ -1164,11 +1396,20 @@ fn is_uninitialized(value: VerificationValue) -> bool {
 fn assignable_to(value: VerificationValue, target: ValueType) -> bool {
     match (value, target) {
         (VerificationValue::Int, ValueType::Int) => true,
+        (VerificationValue::Long, ValueType::Long) => true,
         (VerificationValue::Null, ValueType::Reference(_)) => true,
         (VerificationValue::Reference(source), ValueType::Reference(target)) => {
             source == target || superclass(source) == Some(target)
         }
         _ => false,
+    }
+}
+
+fn verification_value_type(value_type: ValueType) -> VerificationValue {
+    match value_type {
+        ValueType::Int => VerificationValue::Int,
+        ValueType::Long => VerificationValue::Long,
+        ValueType::Reference(class) => VerificationValue::Reference(class),
     }
 }
 
@@ -1218,7 +1459,10 @@ fn check_uninitialized_back_edge(
 }
 
 fn is_return(op: Op) -> bool {
-    matches!(op, Op::ReturnInt | Op::ReturnReference | Op::ReturnVoid)
+    matches!(
+        op,
+        Op::ReturnInt | Op::ReturnLong | Op::ReturnReference | Op::ReturnVoid
+    )
 }
 
 impl IntProgram {
@@ -1744,6 +1988,17 @@ impl IntProgram {
             }
             for instruction in &mut method.instructions {
                 match instruction.op {
+                    Op::LongConstant(cp_index) => {
+                        instruction.op = match class.constant_pool.get(cp_index as usize) {
+                            Some(Constant::Long(value)) => Op::PushLong(*value),
+                            _ => {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::InvalidConstantReference,
+                                ))
+                            }
+                        };
+                    }
                     Op::New(cp_index) => {
                         instruction.op =
                             match referenced_class_name(class, cp_index, instruction.pc)? {
@@ -1984,7 +2239,7 @@ impl IntProgram {
     }
 
     /// Prepare a scheduler launch plan and bind it to the exact class bytes and
-    /// ordered roots for version-3 scheduler checkpoints.
+    /// ordered roots for version-4 scheduler checkpoints.
     pub fn prepare_scheduler_program_from_bytes(
         class_bytes: &[u8],
         entries: &[(&[u8], &[u8])],
@@ -2216,6 +2471,7 @@ fn parse_reference_descriptor(
             guest_name,
         )? {
             ValueType::Int => ReturnType::Int,
+            ValueType::Long => ReturnType::Long,
             ValueType::Reference(class) => ReturnType::Reference(class),
         }
     };
@@ -2232,6 +2488,10 @@ fn parse_reference_descriptor_type(
         b'I' => {
             *at += 1;
             Some(ValueType::Int)
+        }
+        b'J' => {
+            *at += 1;
+            Some(ValueType::Long)
         }
         b'L' => {
             let semicolon = signature[*at + 1..end]
@@ -2255,6 +2515,7 @@ fn parse_reference_descriptor_type(
 fn parse_guest_field_descriptor(descriptor: &[u8], guest_name: &[u8]) -> Option<ValueType> {
     match descriptor {
         b"I" => Some(ValueType::Int),
+        b"J" => Some(ValueType::Long),
         _ if descriptor.first() == Some(&b'L') && descriptor.last() == Some(&b';') => {
             (descriptor[1..descriptor.len() - 1] == *guest_name)
                 .then_some(ValueType::Reference(ClassId::Guest))
@@ -2593,6 +2854,9 @@ impl ObjectId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Value {
     Int(i32),
+    /// Signed Java `long`; one logical value occupying two operand-stack or
+    /// local words in the bounded typed reference engine.
+    Long(i64),
     Null,
     Object(ObjectId),
     UninitializedObject(ObjectId),
@@ -2620,7 +2884,9 @@ impl IntFrame {
         let constructor_receiver = if program.constructor {
             Some(match receiver.expect("constructor receiver") {
                 Value::Object(id) | Value::UninitializedObject(id) => id,
-                Value::Int(_) | Value::Null => unreachable!("validated constructor receiver"),
+                Value::Int(_) | Value::Long(_) | Value::Null => {
+                    unreachable!("validated constructor receiver")
+                }
             })
         } else {
             None
@@ -2632,8 +2898,12 @@ impl IntFrame {
             locals[0] = Some(receiver);
             next = 1;
         }
-        for (index, value) in arguments.iter().copied().enumerate() {
-            locals[index + next] = Some(value);
+        for (parameter, value) in program.parameters.iter().zip(arguments.iter().copied()) {
+            locals[next] = Some(value);
+            if *parameter == ValueType::Long {
+                locals[next + 1] = None;
+            }
+            next += parameter.local_slots();
         }
         Self {
             method,
@@ -2657,9 +2927,31 @@ impl IntFrame {
     }
 }
 
+fn invalidate_runtime_local_word(locals: &mut [Option<Value>], index: usize) {
+    if index > 0 && matches!(locals[index - 1], Some(Value::Long(_))) {
+        locals[index - 1] = None;
+    }
+    if matches!(locals[index], Some(Value::Long(_))) && index + 1 < locals.len() {
+        locals[index + 1] = None;
+    }
+    locals[index] = None;
+}
+
+fn store_runtime_local(locals: &mut [Option<Value>], index: usize, value: Value, width: usize) {
+    invalidate_runtime_local_word(locals, index);
+    if width == 2 {
+        invalidate_runtime_local_word(locals, index + 1);
+        locals[index] = Some(value);
+        locals[index + 1] = None;
+    } else {
+        locals[index] = Some(value);
+    }
+}
+
 fn default_value(value_type: ValueType) -> Value {
     match value_type {
         ValueType::Int => Value::Int(0),
+        ValueType::Long => Value::Long(0),
         ValueType::Reference(_) => Value::Null,
     }
 }
@@ -3068,7 +3360,7 @@ impl IntMachine {
             return Err(HostEventError::NoPendingRequest);
         };
         if frame.method != pending.caller_method
-            || frame.stack.len() >= self.program.methods[frame.method].max_stack
+            || runtime_stack_words(&frame.stack) >= self.program.methods[frame.method].max_stack
         {
             return Err(HostEventError::NoPendingRequest);
         }
@@ -3421,7 +3713,7 @@ impl IntMachine {
                     return Step::Failed(ExecutionError::NullThrowUnsupported);
                 }
                 Value::Object(id) => return self.dispatch_throw(id, instruction.pc),
-                Value::Int(_) | Value::UninitializedObject(_) => {
+                Value::Int(_) | Value::Long(_) | Value::UninitializedObject(_) => {
                     unreachable!("verified athrow operand")
                 }
             }
@@ -3435,7 +3727,10 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::NullFieldAccessUnsupported);
             }
         }
-        if matches!(instruction.op, Op::ReturnInt | Op::ReturnReference) {
+        if matches!(
+            instruction.op,
+            Op::ReturnInt | Op::ReturnLong | Op::ReturnReference
+        ) {
             let value = self.frames[current]
                 .stack
                 .pop()
@@ -3523,7 +3818,9 @@ impl IntMachine {
                 },
             });
             frame.position += 1;
-            debug_assert!(frame.stack.len() <= self.program.methods[frame.method].max_stack);
+            debug_assert!(
+                runtime_stack_words(&frame.stack) <= self.program.methods[frame.method].max_stack
+            );
             return Step::Advanced { next_pc: self.pc() };
         }
 
@@ -3531,16 +3828,58 @@ impl IntMachine {
         frame.position += 1;
         match instruction.op {
             Op::Push(value) => frame.stack.push(Value::Int(value)),
+            Op::PushLong(value) => frame.stack.push(Value::Long(value)),
+            Op::LongConstant(_) => unreachable!("constant pool operand was resolved at prepare"),
             Op::LoadInt(local) | Op::LoadReference(local) => frame
                 .stack
                 .push(frame.locals[local].expect("validated local read")),
+            Op::LoadLong(local) => {
+                let Some(Value::Long(value)) = frame.locals[local] else {
+                    unreachable!("validated long local start")
+                };
+                debug_assert_eq!(frame.locals[local + 1], None);
+                frame.stack.push(Value::Long(value));
+            }
             Op::StoreInt(local) | Op::StoreReference(local) => {
-                frame.locals[local] = Some(frame.stack.pop().expect("validated store"))
+                let value = frame.stack.pop().expect("validated store");
+                store_runtime_local(&mut frame.locals, local, value, 1);
+            }
+            Op::StoreLong(local) => {
+                let Some(Value::Long(_)) = frame.stack.last().copied() else {
+                    unreachable!("validated long store")
+                };
+                let value = frame.stack.pop().expect("validated long store");
+                store_runtime_local(&mut frame.locals, local, value, 2);
             }
             Op::PushNull => frame.stack.push(Value::Null),
             Op::Duplicate => {
                 let value = *frame.stack.last().expect("validated dup");
+                debug_assert!(!matches!(value, Value::Long(_)));
                 frame.stack.push(value);
+            }
+            Op::Duplicate2 => {
+                let len = frame.stack.len();
+                if matches!(frame.stack.last(), Some(Value::Long(_))) {
+                    let value = *frame.stack.last().expect("validated dup2");
+                    frame.stack.push(value);
+                } else {
+                    let first = frame.stack[len - 2];
+                    let second = frame.stack[len - 1];
+                    debug_assert!(
+                        !matches!(first, Value::Long(_)) && !matches!(second, Value::Long(_))
+                    );
+                    frame.stack.push(first);
+                    frame.stack.push(second);
+                }
+            }
+            Op::Pop2 => {
+                let len = frame.stack.len();
+                if matches!(frame.stack.last(), Some(Value::Long(_))) {
+                    frame.stack.pop();
+                } else {
+                    debug_assert!(!matches!(frame.stack[len - 2], Value::Long(_)));
+                    frame.stack.truncate(len - 2);
+                }
             }
             Op::Increment(local, amount) => {
                 let Some(Value::Int(value)) = frame.locals[local] else {
@@ -3566,11 +3905,56 @@ impl IntMachine {
                 };
                 frame.stack.push(Value::Int(lhs.wrapping_sub(rhs)));
             }
-            Op::ZeroBranch(branch_if_zero, target) => {
+            Op::AddLong | Op::SubtractLong => {
+                let Some(Value::Long(rhs)) = frame.stack.pop() else {
+                    unreachable!("validated long RHS")
+                };
+                let Some(Value::Long(lhs)) = frame.stack.pop() else {
+                    unreachable!("validated long LHS")
+                };
+                let value = if instruction.op == Op::AddLong {
+                    lhs.wrapping_add(rhs)
+                } else {
+                    lhs.wrapping_sub(rhs)
+                };
+                frame.stack.push(Value::Long(value));
+            }
+            Op::NegateLong => {
+                let Some(Value::Long(value)) = frame.stack.pop() else {
+                    unreachable!("validated long negation")
+                };
+                frame.stack.push(Value::Long(value.wrapping_neg()));
+            }
+            Op::IntToLong => {
+                let Some(Value::Int(value)) = frame.stack.pop() else {
+                    unreachable!("validated i2l")
+                };
+                frame.stack.push(Value::Long(i64::from(value)));
+            }
+            Op::LongToInt => {
+                let Some(Value::Long(value)) = frame.stack.pop() else {
+                    unreachable!("validated l2i")
+                };
+                frame.stack.push(Value::Int(value as i32));
+            }
+            Op::CompareLong => {
+                let Some(Value::Long(rhs)) = frame.stack.pop() else {
+                    unreachable!("validated lcmp RHS")
+                };
+                let Some(Value::Long(lhs)) = frame.stack.pop() else {
+                    unreachable!("validated lcmp LHS")
+                };
+                frame.stack.push(Value::Int(match lhs.cmp(&rhs) {
+                    std::cmp::Ordering::Less => -1,
+                    std::cmp::Ordering::Equal => 0,
+                    std::cmp::Ordering::Greater => 1,
+                }));
+            }
+            Op::ZeroBranch(condition, target) => {
                 let Some(Value::Int(value)) = frame.stack.pop() else {
                     unreachable!("validated unary integer branch")
                 };
-                if (value == 0) == branch_if_zero {
+                if condition.test(value, 0) {
                     frame.position = target;
                 }
             }
@@ -3630,6 +4014,7 @@ impl IntMachine {
             }
             Op::Goto(target) => frame.position = target,
             Op::ReturnInt
+            | Op::ReturnLong
             | Op::ReturnReference
             | Op::ReturnVoid
             | Op::Call(_)
@@ -3641,7 +4026,9 @@ impl IntMachine {
                 unreachable!("handled or rejected before execution")
             }
         }
-        debug_assert!(frame.stack.len() <= self.program.methods[frame.method].max_stack);
+        debug_assert!(
+            runtime_stack_words(&frame.stack) <= self.program.methods[frame.method].max_stack
+        );
         Step::Advanced { next_pc: self.pc() }
     }
 
@@ -3997,7 +4384,7 @@ impl SchedulerMachine {
         }
     }
 
-    /// Encode a bounded, version-3 image at the current instruction boundary.
+    /// Encode a bounded, version-4 image at the current instruction boundary.
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
         if self.failure.is_some() {
             return Err(CheckpointError::UnsupportedState);
@@ -4150,6 +4537,10 @@ impl CheckpointWriter {
     fn i32(&mut self, value: i32) -> Result<(), CheckpointError> {
         self.push(&value.to_be_bytes())
     }
+
+    fn i64(&mut self, value: i64) -> Result<(), CheckpointError> {
+        self.push(&value.to_be_bytes())
+    }
 }
 
 fn encode_checkpoint(
@@ -4248,6 +4639,10 @@ fn encode_value(
             writer.u8(1)?;
             writer.i32(value)
         }
+        Some(Value::Long(value)) => {
+            writer.u8(4)?;
+            writer.i64(value)
+        }
         Some(Value::Null) => writer.u8(2),
         Some(Value::Object(id)) => {
             writer.u8(3)?;
@@ -4304,6 +4699,12 @@ impl<'a> CheckpointReader<'a> {
     fn i32(&mut self) -> Result<i32, CheckpointError> {
         Ok(i32::from_be_bytes(
             self.take(4)?.try_into().expect("four bytes"),
+        ))
+    }
+
+    fn i64(&mut self) -> Result<i64, CheckpointError> {
+        Ok(i64::from_be_bytes(
+            self.take(8)?.try_into().expect("eight bytes"),
         ))
     }
 
@@ -4497,15 +4898,15 @@ fn decode_checkpoint(
             locals.push(decode_value(&mut reader, true)?);
         }
         let stack_count = bounded_count(reader.u16()?, MAX_STACK)?;
-        if stack_count > method.max_stack {
-            return Err(CheckpointError::InvalidFrame);
-        }
         let mut stack = Vec::new();
         stack
             .try_reserve_exact(stack_count)
             .map_err(|_| CheckpointError::AllocationFailed)?;
         for _ in 0..stack_count {
             stack.push(decode_value(&mut reader, false)?.expect("nonempty stack value"));
+        }
+        if runtime_stack_words(&stack) > method.max_stack {
+            return Err(CheckpointError::InvalidFrame);
         }
         frames.push(IntFrame {
             method: method_id,
@@ -4572,6 +4973,7 @@ fn decode_value(
         1 => Ok(Some(Value::Int(reader.i32()?))),
         2 => Ok(Some(Value::Null)),
         3 => Ok(Some(Value::Object(ObjectId(reader.u16()?)))),
+        4 => Ok(Some(Value::Long(reader.i64()?))),
         _ => Err(CheckpointError::InvalidEncoding),
     }
 }
@@ -4879,15 +5281,15 @@ fn decode_scheduler_checkpoint(
                 locals.push(decode_value(&mut reader, true)?);
             }
             let stack_count = bounded_count(reader.u16()?, MAX_STACK)?;
-            if stack_count > method.max_stack {
-                return Err(CheckpointError::InvalidFrame);
-            }
             let mut stack = Vec::new();
             stack
                 .try_reserve_exact(stack_count)
                 .map_err(|_| CheckpointError::AllocationFailed)?;
             for _ in 0..stack_count {
                 stack.push(decode_value(&mut reader, false)?.expect("nonempty stack value"));
+            }
+            if runtime_stack_words(&stack) > method.max_stack {
+                return Err(CheckpointError::InvalidFrame);
             }
             frames.push(IntFrame {
                 method: method_id,
@@ -5033,7 +5435,7 @@ fn validate_checkpoint_state(
             || frame.constructor_super_initialized
             || frame.position >= method.instructions.len()
             || frame.locals.len() != method.max_locals
-            || frame.stack.len() > method.max_stack
+            || runtime_stack_words(&frame.stack) > method.max_stack
         {
             return Err(CheckpointError::UnsupportedState);
         }
@@ -5370,7 +5772,7 @@ fn validate_scheduler_checkpoint_state(
                 || frame.constructor_super_initialized
                 || frame.position >= method.instructions.len()
                 || frame.locals.len() != method.max_locals
-                || frame.stack.len() > method.max_stack
+                || runtime_stack_words(&frame.stack) > method.max_stack
             {
                 return Err(CheckpointError::UnsupportedState);
             }
@@ -5591,7 +5993,7 @@ fn validate_scheduler_reference(
     objects: &[ObjectRecord],
 ) -> Result<(), CheckpointError> {
     match value {
-        Value::Int(_) | Value::Null => Ok(()),
+        Value::Int(_) | Value::Long(_) | Value::Null => Ok(()),
         Value::Object(id) => match objects.get(
             id.0.checked_sub(1)
                 .ok_or(CheckpointError::InvalidObjectGraph)?,
@@ -5611,6 +6013,7 @@ fn validate_scheduler_typed_value(
     validate_scheduler_reference(value, objects)?;
     let matches = match (value, expected) {
         (Value::Int(_), ValueType::Int) => true,
+        (Value::Long(_), ValueType::Long) => true,
         (Value::Null, ValueType::Reference(_)) => true,
         (Value::Object(id), ValueType::Reference(class)) => {
             let actual = objects
@@ -5637,27 +6040,29 @@ fn validate_scheduler_frame_against_shape(
     objects: &[ObjectRecord],
     check_stack: bool,
 ) -> Result<(), CheckpointError> {
-    if (check_stack && frame.stack.len() != shape.stack.len())
-        || frame.locals.len() != shape.locals.len()
+    if check_stack
+        && (frame.stack.len() != shape.stack.len()
+            || runtime_stack_words(&frame.stack) != verification_stack_words(&shape.stack))
     {
         return Err(CheckpointError::InvalidFrame);
     }
+    validate_long_local_pairs(frame, shape)?;
     if check_stack {
         for (actual, expected) in frame.stack.iter().zip(&shape.stack) {
             validate_scheduler_value_against_fact(*actual, *expected, objects)?;
         }
     }
     for (actual, expected) in frame.locals.iter().zip(&shape.locals) {
-        match expected {
-            Some(expected) => {
-                let actual = actual.ok_or(CheckpointError::InvalidFrame)?;
-                validate_scheduler_value_against_fact(actual, *expected, objects)?;
+        match (actual, expected) {
+            (None, Some(VerificationValue::LongTail)) => {}
+            (None, Some(_)) | (Some(_), Some(VerificationValue::LongTail)) => {
+                return Err(CheckpointError::InvalidFrame)
             }
-            None => {
-                if let Some(actual) = actual {
-                    validate_scheduler_reference(*actual, objects)?;
-                }
+            (Some(actual), Some(expected)) => {
+                validate_scheduler_value_against_fact(*actual, *expected, objects)?;
             }
+            (Some(actual), None) => validate_scheduler_reference(*actual, objects)?,
+            (None, None) => {}
         }
     }
     Ok(())
@@ -5671,6 +6076,7 @@ fn validate_scheduler_value_against_fact(
     validate_scheduler_reference(value, objects)?;
     let matches = match (value, expected) {
         (Value::Int(_), VerificationValue::Int) => true,
+        (Value::Long(_), VerificationValue::Long) => true,
         (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
         (Value::Object(id), VerificationValue::Reference(class)) => {
             let actual = objects
@@ -5700,27 +6106,66 @@ fn validate_frame_against_shape(
     objects: &[ObjectRecord],
     check_stack: bool,
 ) -> Result<(), CheckpointError> {
-    if (check_stack && frame.stack.len() != shape.stack.len())
-        || frame.locals.len() != shape.locals.len()
+    if check_stack
+        && (frame.stack.len() != shape.stack.len()
+            || runtime_stack_words(&frame.stack) != verification_stack_words(&shape.stack))
     {
         return Err(CheckpointError::InvalidFrame);
     }
+    validate_long_local_pairs(frame, shape)?;
     if check_stack {
         for (actual, expected) in frame.stack.iter().zip(&shape.stack) {
             validate_value_against_fact(*actual, *expected, objects)?;
         }
     }
     for (actual, expected) in frame.locals.iter().zip(&shape.locals) {
-        match expected {
-            Some(expected) => {
-                let actual = actual.ok_or(CheckpointError::InvalidFrame)?;
-                validate_value_against_fact(actual, *expected, objects)?;
+        match (actual, expected) {
+            (None, Some(VerificationValue::LongTail)) => {}
+            (None, Some(_)) | (Some(_), Some(VerificationValue::LongTail)) => {
+                return Err(CheckpointError::InvalidFrame)
             }
-            None => {
-                if let Some(actual) = actual {
-                    validate_heap_reference(*actual, objects)?;
+            (Some(actual), Some(expected)) => {
+                validate_value_against_fact(*actual, *expected, objects)?;
+            }
+            (Some(actual), None) => validate_heap_reference(*actual, objects)?,
+            (None, None) => {}
+        }
+    }
+    Ok(())
+}
+
+fn validate_long_local_pairs(frame: &IntFrame, shape: &FrameShape) -> Result<(), CheckpointError> {
+    if frame.locals.len() != shape.locals.len() {
+        return Err(CheckpointError::InvalidFrame);
+    }
+    for index in 0..frame.locals.len() {
+        match (frame.locals[index], shape.locals[index]) {
+            (Some(Value::Long(_)), Some(VerificationValue::Long)) => {
+                if frame.locals.get(index + 1) != Some(&None)
+                    || shape.locals.get(index + 1) != Some(&Some(VerificationValue::LongTail))
+                {
+                    return Err(CheckpointError::InvalidFrame);
                 }
             }
+            (Some(Value::Long(_)), None) => {
+                if frame.locals.get(index + 1) != Some(&None)
+                    || shape.locals.get(index + 1) != Some(&None)
+                {
+                    return Err(CheckpointError::InvalidFrame);
+                }
+            }
+            (None, Some(VerificationValue::LongTail)) => {
+                if index == 0
+                    || !matches!(frame.locals[index - 1], Some(Value::Long(_)))
+                    || shape.locals[index - 1] != Some(VerificationValue::Long)
+                {
+                    return Err(CheckpointError::InvalidFrame);
+                }
+            }
+            (Some(Value::Long(_)), _)
+            | (Some(_), Some(VerificationValue::Long | VerificationValue::LongTail))
+            | (None, Some(_)) => return Err(CheckpointError::InvalidFrame),
+            (None, None) | (Some(_), None) | (Some(_), Some(_)) => {}
         }
     }
     Ok(())
@@ -5734,6 +6179,7 @@ fn validate_value_against_fact(
     validate_heap_reference(value, objects)?;
     let matches = match (value, expected) {
         (Value::Int(_), VerificationValue::Int) => true,
+        (Value::Long(_), VerificationValue::Long) => true,
         (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
         (Value::Object(id), VerificationValue::Reference(class)) => {
             let actual = objects
@@ -5765,6 +6211,7 @@ fn validate_typed_value(
     validate_heap_reference(value, objects)?;
     let matches = match (value, expected) {
         (Value::Int(_), ValueType::Int) => true,
+        (Value::Long(_), ValueType::Long) => true,
         (Value::Null, ValueType::Reference(_)) => true,
         (Value::Object(id), ValueType::Reference(class)) => {
             let actual = objects
@@ -5787,7 +6234,7 @@ fn validate_typed_value(
 
 fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(), CheckpointError> {
     match value {
-        Value::Int(_) | Value::Null => Ok(()),
+        Value::Int(_) | Value::Long(_) | Value::Null => Ok(()),
         Value::Object(id) => match objects.get(
             id.0.checked_sub(1)
                 .ok_or(CheckpointError::InvalidObjectGraph)?,
@@ -5809,7 +6256,7 @@ fn reference_identity(value: Value) -> Option<ObjectId> {
     match value {
         Value::Null => None,
         Value::Object(id) => Some(id),
-        Value::UninitializedObject(_) | Value::Int(_) => {
+        Value::UninitializedObject(_) | Value::Int(_) | Value::Long(_) => {
             unreachable!("verified reference comparison operands")
         }
     }
@@ -7394,7 +7841,7 @@ mod tests {
     }
 
     #[test]
-    fn unary_integer_branch_is_enabled_only_for_reference_programs() {
+    fn integer_zero_branch_forms_are_enabled_only_for_reference_programs() {
         let bytes = [0x03, 0x99, 0x00, 0x05, 0x04, 0xac, 0x03, 0xac];
         let code = Code {
             max_stack: 1,
@@ -7459,17 +7906,17 @@ mod tests {
             .unwrap_err(),
             error(1, PrepareErrorKind::InvalidBranchTarget)
         );
-        let unsupported = [0x03, 0x9b, 0x00, 0x03, 0x04, 0xac];
-        let bad_code = Code {
-            max_stack: 1,
-            max_locals: 0,
-            instructions: &unsupported,
-            exceptions: Vec::new(),
-            attributes: Vec::new(),
-        };
-        assert_eq!(
-            MethodProgram::decode_typed(
-                &bad_code,
+        for opcode in 0x99..=0x9e {
+            let bytes = [0x03, opcode, 0x00, 0x03, 0x04, 0xac];
+            let branch_code = Code {
+                max_stack: 1,
+                max_locals: 0,
+                instructions: &bytes,
+                exceptions: Vec::new(),
+                attributes: Vec::new(),
+            };
+            let method = MethodProgram::decode_typed(
+                &branch_code,
                 Vec::new(),
                 ReturnType::Int,
                 ClassId::Guest,
@@ -7477,8 +7924,45 @@ mod tests {
                 true,
                 true,
             )
-            .unwrap_err(),
-            error(1, PrepareErrorKind::UnsupportedOpcode(0x9b))
+            .unwrap();
+            method.validate(std::slice::from_ref(&method), &[]).unwrap();
+            assert_eq!(
+                MethodProgram::decode(&branch_code, 0, false).unwrap_err(),
+                error(1, PrepareErrorKind::UnsupportedOpcode(opcode))
+            );
+        }
+
+        let signed_less = [
+            0x10, 0xff, 0x9b, 0x00, 0x07, 0x04, 0xa7, 0x00, 0x04, 0x03, 0xac,
+        ];
+        let code = Code {
+            max_stack: 1,
+            max_locals: 0,
+            instructions: &signed_less,
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let method = MethodProgram::decode_typed(
+            &code,
+            Vec::new(),
+            ReturnType::Int,
+            ClassId::Guest,
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+        method.validate(std::slice::from_ref(&method), &[]).unwrap();
+        assert_eq!(
+            IntMachine::new(IntProgram {
+                methods: vec![method],
+                entry: 0,
+                entries: vec![0],
+                fields: Vec::new(),
+                checkpoint_identity: None,
+            })
+            .run(10),
+            Some(0)
         );
     }
 
@@ -7850,6 +8334,111 @@ mod tests {
             .complete_host_request(restored_request.token, 7)
             .unwrap();
         assert_eq!(target.run(10), Some(12));
+    }
+
+    #[test]
+    fn pending_echo_checkpoint_preserves_long_caller_prefix() {
+        let mut source = IntMachine::new(prepare_host_request(b"longPrefix"));
+        let mut source_provider = test_provider(55, 56);
+        source.bind_host(&mut source_provider).unwrap();
+        assert_eq!(source.run(100), None);
+        let source_request = source.pending_host_request().unwrap();
+        assert_eq!(source_request.operation, HostOperation::Echo);
+        assert_eq!(source.operand_stack(), &[Value::Long(5)]);
+        let image = source
+            .checkpoint()
+            .expect("pending echo with a long caller prefix is eligible");
+
+        let mut target = IntMachine::new(prepare_host_request(b"longPrefix"));
+        let mut target_provider = test_provider(57, 58);
+        let restored_request = target
+            .restore_checkpoint_with_provider(&image, &mut target_provider)
+            .unwrap()
+            .expect("restore reissues host request with refreshed identity");
+        assert_ne!(restored_request.token, source_request.token);
+        assert_eq!(target.operand_stack(), &[Value::Long(5)]);
+        target
+            .complete_host_request(restored_request.token, 7)
+            .unwrap();
+        assert_eq!(target.run(10), Some(12));
+    }
+
+    fn verify_long_test_code(
+        instructions: &[u8],
+        max_stack: u16,
+        max_locals: u16,
+        parameters: Vec<ValueType>,
+        return_type: ReturnType,
+    ) -> Result<(), PrepareError> {
+        let code = Code {
+            max_stack,
+            max_locals,
+            instructions,
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let method = MethodProgram::decode_typed(
+            &code,
+            parameters,
+            return_type,
+            ClassId::Guest,
+            false,
+            false,
+            true,
+        )?;
+        method.validate(&[], &[])
+    }
+
+    #[test]
+    fn long_verifier_rejects_category_mismatch_and_local_pair_damage() {
+        assert_eq!(
+            verify_long_test_code(&[0x0a, 0x59, 0x88, 0xac], 2, 0, Vec::new(), ReturnType::Int)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::TypeMismatch,
+            "dup cannot copy a category-2 value"
+        );
+
+        let category_join = [
+            0x03, 0x99, 0x00, 0x07, // ifeq selects the int path at pc 8
+            0x09, 0xa7, 0x00, 0x04, // long path jumps to the shared return
+            0x03, 0xac,
+        ];
+        assert_eq!(
+            verify_long_test_code(&category_join, 2, 0, Vec::new(), ReturnType::Int)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::TypeMismatch,
+            "control-flow joins cannot merge an int and a long"
+        );
+
+        assert_eq!(
+            verify_long_test_code(
+                &[0x20, 0xad],
+                2,
+                4,
+                vec![ValueType::Int, ValueType::Long],
+                ReturnType::Long,
+            )
+            .unwrap_err()
+            .kind,
+            PrepareErrorKind::UninitializedLocal,
+            "the upper local word cannot be loaded as a long head"
+        );
+
+        assert_eq!(
+            verify_long_test_code(
+                &[0x09, 0x3f, 0x04, 0x3c, 0x1e, 0xad],
+                2,
+                2,
+                Vec::new(),
+                ReturnType::Long,
+            )
+            .unwrap_err()
+            .kind,
+            PrepareErrorKind::UninitializedLocal,
+            "writing into a long tail invalidates its pair"
+        );
     }
 
     #[test]

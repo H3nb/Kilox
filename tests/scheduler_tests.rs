@@ -106,7 +106,7 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
     assert_eq!(vm.thread_frame_pc(1, 0), Some(0));
     assert_eq!(vm.static_field(b"published", b"I"), Some(Value::Int(1)));
     assert_eq!(vm.static_field(b"result", b"I"), Some(Value::Int(41)));
-    let image = vm.checkpoint().expect("version-3 whole scheduler image");
+    let image = vm.checkpoint().expect("version-4 whole scheduler image");
     let mut restored = prepare();
     restored
         .restore_checkpoint(&image)
@@ -612,6 +612,19 @@ fn scheduler_restore_rejects_hostile_images_without_changing_target() {
         .copy_from_slice(&65u16.to_be_bytes());
     rechecksum(&mut too_many_frames);
 
+    let mut old_format_v2 = valid.clone();
+    old_format_v2[8..10].copy_from_slice(&2u16.to_be_bytes());
+    rechecksum(&mut old_format_v2);
+    let mut old_format_v3 = valid.clone();
+    old_format_v3[8..10].copy_from_slice(&3u16.to_be_bytes());
+    rechecksum(&mut old_format_v3);
+    let mut old_runtime_v2 = valid.clone();
+    old_runtime_v2[10..12].copy_from_slice(&2u16.to_be_bytes());
+    rechecksum(&mut old_runtime_v2);
+    let mut old_runtime_v3 = valid.clone();
+    old_runtime_v3[10..12].copy_from_slice(&3u16.to_be_bytes());
+    rechecksum(&mut old_runtime_v3);
+
     let cases = [
         (corrupt_checksum, CheckpointError::ChecksumMismatch),
         (truncated, CheckpointError::InvalidLength),
@@ -623,6 +636,10 @@ fn scheduler_restore_rejects_hostile_images_without_changing_target() {
         (dangling_throwable, CheckpointError::InvalidObjectGraph),
         (too_many_threads, CheckpointError::InputTooLarge),
         (too_many_frames, CheckpointError::InputTooLarge),
+        (old_format_v2, CheckpointError::UnsupportedFormatVersion),
+        (old_format_v3, CheckpointError::UnsupportedFormatVersion),
+        (old_runtime_v2, CheckpointError::UnsupportedRuntimeVersion),
+        (old_runtime_v3, CheckpointError::UnsupportedRuntimeVersion),
     ];
 
     let mut target = prepare();
@@ -781,7 +798,7 @@ fn assert_success(output: &Output, worker: &str) {
 }
 
 fn alter_saved_result_and_rechecksum(image: &mut [u8], value: i32) {
-    assert_eq!(image.get(8..10), Some(&3u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&4u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     assert_eq!(image[offset], 2); // Scheduler preparation mode.
     offset += 1;
@@ -977,6 +994,7 @@ fn skip_value(bytes: &[u8], offset: usize) -> usize {
             0 | 2 => 1,
             1 => 5,
             3 => 3,
+            4 => 9,
             _ => panic!("unknown value encoding"),
         }
 }

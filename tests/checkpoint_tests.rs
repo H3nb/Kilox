@@ -326,7 +326,7 @@ fn object_field_value_offset(image: &[u8], wanted_id: u16, wanted_field: usize) 
     cursor += descriptor_len;
     let class_len = read_u32(image, &mut cursor) as usize;
     cursor += class_len;
-    cursor += 1 + 8; // outcome tag and v2 next request sequence.
+    cursor += 1 + 8; // outcome tag and v4 next request sequence.
     let static_count = read_u16(image, &mut cursor) as usize;
     for _ in 0..static_count {
         skip_value(image, &mut cursor);
@@ -366,6 +366,7 @@ fn skip_value(bytes: &[u8], cursor: &mut usize) {
         0 | 2 => 0,
         1 => 4,
         3 => 2,
+        4 => 8,
         _ => panic!("known value tag"),
     };
 }
@@ -436,23 +437,27 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
         assert_eq!(target.run(10_000), Some(0));
     }
 
-    let mut wrong_version = image.clone();
-    wrong_version[10..12].copy_from_slice(&1u16.to_be_bytes());
-    write_checksum(&mut wrong_version);
-    let mut target = prepare_guest();
-    stop_before_finish_field_read(&mut target);
-    let before = target.fork_detached();
-    assert_eq!(
-        target.restore_checkpoint(&wrong_version),
-        Err(CheckpointError::UnsupportedRuntimeVersion)
-    );
-    assert_eq!(target, before);
-    assert_eq!(target.run(10_000), Some(0));
+    for old_runtime_version in 1u16..=3 {
+        let mut wrong_version = image.clone();
+        wrong_version[10..12].copy_from_slice(&old_runtime_version.to_be_bytes());
+        write_checksum(&mut wrong_version);
+        let mut target = prepare_guest();
+        stop_before_finish_field_read(&mut target);
+        let before = target.fork_detached();
+        assert_eq!(
+            target.restore_checkpoint(&wrong_version),
+            Err(CheckpointError::UnsupportedRuntimeVersion)
+        );
+        assert_eq!(target, before);
+        assert_eq!(target.run(10_000), Some(0));
+    }
 
-    let mut wrong_format = image.clone();
-    wrong_format[8..10].copy_from_slice(&1u16.to_be_bytes());
-    write_checksum(&mut wrong_format);
-    assert_atomic_failure(wrong_format, CheckpointError::UnsupportedFormatVersion);
+    for old_format_version in 1u16..=3 {
+        let mut wrong_format = image.clone();
+        wrong_format[8..10].copy_from_slice(&old_format_version.to_be_bytes());
+        write_checksum(&mut wrong_format);
+        assert_atomic_failure(wrong_format, CheckpointError::UnsupportedFormatVersion);
+    }
 
     let mut wrong_mode = image.clone();
     wrong_mode[20] = 2;

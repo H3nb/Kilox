@@ -1,10 +1,10 @@
 # WP03 bounded checkpoint-feasibility contract
 
 > **Historical format note:** This document records W14's version 1 core-state
-> format and evidence. W15 replaces the active wire format with version 2 to
-> carry one pending synthetic host request; v1 images are intentionally
-> rejected. The current format and host lifecycle are owned by the
-> [WP04 contract](wp04-host-feasibility-contract.md).
+> format and evidence. W15 introduced version 2 for one pending synthetic host
+> request; W18 advances the active core and scheduler formats to version 4 for
+> category-2 long values. Older images are intentionally rejected. The current
+> format and host lifecycle are owned by the [WP04 contract](wp04-host-feasibility-contract.md).
 
 **Status:** local bounded implementation and feasibility evidence. This
 increment adds one versioned codec, staged restore, and an independent-process
@@ -14,6 +14,13 @@ acceptance, or specification-use clearance. It reuses the admitted W13
 execution, or host APIs. The fixture's compiler and class provenance remain in the
 [fixture manifest](../tests/fixtures/manifest.json), and its executable
 boundary remains in the [WP02 contract](wp02-execution-contract.md).
+
+W18 updates the active core and scheduler checkpoint/runtime-semantics
+versions to 4. Both retain the existing staged, bounded restore design and
+reject older version-1 through version-3 images without migration. The version-4 value codec
+adds a long tag carrying one signed 64-bit value; local and stack validation
+uses the two-slot/two-word rules in the WP02 execution contract. WP04 owns the
+current wire layout and pending-host behavior.
 
 The container and checkpoint protocol below are project policy; the JVMS does
 not define this format. The fixture is a useful core-state case because its

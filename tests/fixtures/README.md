@@ -257,10 +257,10 @@ semantics. It is a raw 48.0 class fixture, **not CLDC-preverified**.
 permitted offline ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) using
 `-source 1.4 -target 1.4 -g:none`. The compiler is not redistributed. The
-class is version 48.0, 353 bytes, and has SHA-256
-`8cd875de1b3e2d6d534f0500c085ef71d6838d00268d36d1835115de6c69e9c3`. Its
-committed UTF-8/LF source is 423 bytes with SHA-256
-`8489aa85acf61fb62f568e350f694f96798d5053757bd17161e144023f73e8dd`.
+class is version 48.0, 413 bytes, and has SHA-256
+`3dfcc87efd19eb8ce792cb4e335a9c267fb58226194e0c0baa6015c3335487e8`. Its
+committed UTF-8/LF source is 508 bytes with SHA-256
+`c03d6cbf8996484e5da36e7519c5f0beae3e41696fa76cc3feda08734d2746f7`.
 The exact command and artifact metadata are in [`manifest.json`](manifest.json).
 
 Rebuild the source-generated fixture with the already-authorized compiler:
@@ -271,12 +271,14 @@ java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none \
 ```
 
 The fixture declares the synthetic `hostEcho(I)I` and
-`unsupportedResource(I)I` native boundaries. `evaluate()I` exercises a
-nonempty operand-stack prefix and returns 12 under the controlled echo result;
+`unsupportedResource(I)I` native boundaries. `evaluate()I` exercises an
+integer operand-stack prefix and returns 12 under the controlled echo result;
 `twice()I` makes equal requests with distinct logical sequence values; and
 `evaluateUnsupported()I` demonstrates the explicit active-resource checkpoint
-refusal. These are project test bindings, not Java ME APIs and not claims about
-real host services. The A/B/C process proof and callback limits are in the
+refusal. W18's `longPrefix()I` leaves a category-2 `5L` beneath the pending
+`hostEcho(7)` call, checkpoints it, and resumes with return value 12 under a
+fresh host identity. These are project test bindings, not Java ME APIs and not
+claims about real host services. The A/B/C process proof and callback limits are in the
 [WP04 host contract](../../docs/wp04-host-feasibility-contract.md).
 
 The fixture is **not CLDC-preverified**. This experiment does not establish
@@ -305,7 +307,7 @@ the reader must observe 99.
 
 The separate `objectReader` / `objectPublisher` roots publish one constructed
 guest object through a volatile guest-reference field and read its payload from
-the shared heap. Their version-3 checkpoint preserves the reference and object
+the shared heap. Their version-4 checkpoint preserves the reference and object
 field before the reader consumes it. Separate `frameLimit` checks cover
 aggregate frame exhaustion and a valid checkpoint with suspended caller PC 5
 and callee PC 0. The finite `helperResult` root checkpoints with three nested
@@ -319,3 +321,40 @@ This is a private launch-plan backend experiment, not Java `Thread` or
 instruction order; the CLDC memory-model crosswalk and specification-use terms
 remain unresolved. No CLDC verification, MIDP runtime, certification, or
 compatibility claim follows.
+
+### W18 `LongValueProof.class` (bounded category-2 execution)
+
+`LongValueProof.java` is an original GPL-3.0-only fixture compiled with the
+permitted offline ECJ 3.26.0 (`v20210609-0549`, JAR SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) using
+`-source 1.4 -target 1.4 -g:none`. The 1,187-byte class is version 48.0 with
+SHA-256 `7902054c49df1933f3c465cdbbbe23b45fec25be297e43cac734b33d92f9c1fe`.
+The committed UTF-8/LF source is 2,311 bytes with SHA-256
+`1ed9a130a3f046e965c0fb6389431f88e9425bc8b6d23fc0e919428e2b18d2c7`.
+Compiler and source hashes are also recorded in [`manifest.json`](manifest.json).
+
+The fixture checks signed overflow, negation, `i2l` sign extension, narrowing,
+comparison, odd-slot and mixed-parameter helper calls, `dup2`/`pop2`, long
+static and instance fields, and a long local and suspended-caller stack value
+through v4 checkpoint restore. It returns 42 from its arithmetic root and
+`0x5566778f` from the checkpoint root. It is **not CLDC-preverified**; these
+are bounded VM execution and codec cases, not a full verifier or CLDC
+conformance result.
+
+### W18 `LongSchedulerProof.class` (long scheduler checkpoint)
+
+`LongSchedulerProof.java` is an original GPL-3.0-only fixture compiled with
+permitted offline ECJ 3.26.0 (`v20210609-0549`, JAR SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) using
+`-source 1.4 -target 1.4 -g:none`. The 412-byte class is version 48.0 with
+SHA-256 `1bcf87ab7b05137909458657605c1528f7065a6dfa102aa6da882a2e2e5701e5`.
+The committed UTF-8/LF source is 817 bytes with SHA-256
+`05f492c1d5096067a6897ad3c3840f176e5c6df58062bdf854be1fcbd5011f5e`.
+
+Its ordered `reader`, `publisher`, and `busy` roots share `volatile long`
+publication state. Fresh-process A saves a partial-quantum publisher state;
+after A exits, B reproduces the same continuation. C restores a valid-checksum
+image with only the saved long's high bits changed and the reader observes the
+new full value. This is deterministic scheduler evidence, not Java
+`Thread`/`Runnable` or a broader Java memory-model claim. The class is **not
+CLDC-preverified**.

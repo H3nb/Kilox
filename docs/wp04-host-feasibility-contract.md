@@ -1,8 +1,8 @@
 # WP04 synthetic host-request feasibility contract
 
-**Status:** W15 local synthetic host-request implementation contract and
-feasibility experiment. It builds on the W13 execution subset and extends the
-W14 checkpoint format to v2; it is not an accepted G3H gate result and does not
+**Status:** W15 local synthetic host-request contract, extended by W18's
+category-2 values and version-4 checkpoint codec. It builds on the W13
+execution subset and is not an accepted G3H gate result and does not
 establish CLDC/MIDP acceptance, specification-use clearance, or production
 host-resource recovery. The [WP03 checkpoint contract](wp03-checkpoint-contract.md)
 records the historical v1 format; the [WP02 execution contract](wp02-execution-contract.md)
@@ -53,7 +53,7 @@ unsupported. The guest class is already initialized under W13's explicit
 precondition; this experiment adds no `<clinit>` or class-initialization
 semantics. Legacy integer preparers retain their existing exclusions and do
 not dispatch these hooks. A program without either synthetic declaration
-remains runnable and checkpointable in the current v2 no-host path without
+remains runnable and checkpointable in the current v4 no-host path without
 host identities. A host-capable program must be bound before reaching the
 synthetic native call; without a binding, the call reports a host-policy
 precondition failure before changing its PC or stack.
@@ -222,7 +222,7 @@ that logical request with a new token. A fork carrying `unsupportedResource`
 remains unavailable: it cannot rebind or checkpoint that active operation and
 can only be inspected or discarded. The explicit operation never copies or
 shares the original callback token. W14's no-host execution and core-state
-eligibility remain available to unbound machines under the current v2 wire
+eligibility remain available to unbound machines under the current v4 wire
 format.
 
 ## Checkpoint identity and eligibility
@@ -262,6 +262,23 @@ requests, unknown operation tags, and any state outside W14's admitted
 execution/heap subset are refused. Recomputed checksums do not excuse invalid
 code identity, request kind, arguments, frame/PC, stack prefix, or result
 descriptor.
+
+### W18 long-value and checkpoint version update
+
+W18 sets both core and scheduler format/runtime-semantics header versions to
+4. It retains the 1 MiB bound, checksum coverage, preparation identity, host
+request record, and staged validate-before-commit behavior. A version-4 value
+tag 4 stores a signed `i64` in big-endian order; existing tags retain their
+meaning. The long local-pair and operand-stack word rules are owned by
+[WP02](wp02-execution-contract.md). Version-1 through version-3 images are
+rejected without migration.
+
+The synthetic native method signatures remain exactly `(I)I`. An `int`
+pending result is absent while suspended, and a valid caller stack prefix may
+now include a `long`. The original `HostRequest.longPrefix()I` fixture leaves
+`5L` below `hostEcho(7)` at the pending call, checkpoints that state, restores
+under a fresh host identity, and returns 12. This protects pending-result
+prefix width and binding renewal; it does not add a long-valued native hook.
 
 Restore builds and validates a candidate before commit. The target must be
 `Running` and have no pending host request. In particular, applying a valid

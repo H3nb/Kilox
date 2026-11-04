@@ -550,3 +550,45 @@ not a full CLDC library implementation.
 These historical sources do not close the unresolved CLDC preverification,
 final-clause or implementation-use questions; this draft does not claim
 CLDC/MIDP acceptance or rights clearance.
+
+## W18 bounded category-2 long values
+
+The current typed reference-program path admits signed `long` values in `J`
+fields and same-class static-helper parameters and returns. `Value::Long(i64)`
+is one indivisible operand-stack value. It occupies two words for `max_stack`
+accounting and two local slots; a long may start at an odd local index. A
+write to either slot invalidates any old long pair it overlaps. A long load
+requires a coherent head/tail pair, and control-flow joins preserve a complete
+pair or make the affected slots unusable. Unusable locals may retain legitimate
+stale values, but a saved long must still have a coherent empty tail.
+
+The admitted opcodes are `lconst_0`, `lconst_1`, `ldc2_w` for
+`CONSTANT_Long` only, `lload`/`lload_0`–`lload_3`, `lstore`/`lstore_0`–
+`lstore_3`, `lreturn`, `ladd`, `lsub`, `lneg`, `i2l`, `l2i`, and `lcmp`.
+`dup2` and `pop2` accept the JVMS category shapes: one long or two
+category-1 values. `dup` and `pop` reject category-2 values. The six integer
+zero-branch opcodes are admitted in this typed path because compilers emit
+them after `lcmp`. Long arithmetic wraps as signed 64-bit Java arithmetic;
+`l2i` retains the low 32 bits with Java narrowing semantics.
+
+Other long opcodes, `double`/`float`, arrays, `wide`, and long-valued native
+hooks remain unsupported. The legacy integer-only preparation APIs retain
+their prior opcode and descriptor exclusions. No native signature changes:
+the existing synthetic host hooks remain exactly `(I)I`. The scheduler
+reference-preparation mode admits `ACC_VOLATILE` for the supported field
+types, including long; singleton field-flag admission remains unchanged.
+Volatile reads and writes follow the scheduler's one executor instruction
+order; this does not assert a broader Java memory-model implementation.
+
+The runtime and snapshot checks use the same local-pair and stack-word rules.
+The W18 version-4 checkpoint stores a long as tag 4 followed by signed `i64`
+big-endian bytes. Version 1–3 images are not migrated. This behavior is
+bounded VM evidence, not a claim of full JVM verification or CLDC conformance.
+
+Normative basis: JVMS Second Edition §§3.3.1, 3.6.1–3.6.2, 4.3.2–4.3.3,
+4.4.5, 4.7.3, 4.9.2–4.9.3 and chapter 6 [`ldc2_w` and long operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html),
+[`i2l`/`l2i`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html),
+[`dup2`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc3.html),
+and [`pop2`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html).
+This historical specification crosswalk does not resolve the repository's
+separate CLDC final-text or specification-use questions.
