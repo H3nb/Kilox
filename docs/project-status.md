@@ -48,7 +48,14 @@ time or interrupt APIs, and does not pass G4 or clear #30. Earlier bounded
 preserved; so do the ignored evidence archives. The scheduler writer is finished
 and source is frozen. The coordinator owns the next increment and integration.
 
-Next, resolve the class/guest-error prerequisites for real monitor and Thread
-behavior from the applicable primary contracts. The current one-guest-class,
-int/reference-only engine must not approximate missing APIs. Public runtime
-acceptance still depends on the open standards/use basis.
+Next local increment (W18): implement category-2 long values, a specified
+prerequisite of Thread.sleep(long) and timed Object.wait. The parser already
+reads long constants; execution, local/operand widths, calls/fields and restore
+must agree before those APIs can exist. This independent type dependency can
+proceed while class/guest-error prerequisites are resolved. The long-value
+contributor owns source, fixtures, focused tests and the owning contract update
+on codex/wp02-long-values, based on this reviewed W17 state; the coordinator
+integrates. Preserve single-thread host and scheduler behavior and version
+snapshot changes explicitly. Work remains local and unpushed. Do not invent
+Thread APIs, category-1 long substitutes or public runtime acceptance from this
+increment. Public acceptance still depends on the open standards/use basis.
