@@ -293,6 +293,15 @@ has neither fields nor trace; exception records have no fields and require a
 valid creation trace. Both core and scheduler preparation modes use this object
 record codec; their surrounding execution/host state remains distinct.
 
+In scheduler mode, the object table is followed by `monitor_count:u16` and
+that many records: `object_id:u16`, `owner_thread:u64`, `reentry_count:u32`,
+`entry_count:u16`, then the queued thread IDs as `u64`. Only owned monitors
+with positive counts are encoded; unowned monitors have no record. Each
+context additionally carries `blocked_tag:u8` after its terminal-outcome
+payload: tag 0 has no payload, and tag 1 carries the pending monitor's object
+ID as `u16`. Its frame table follows. Queue and blocked-cause validation is
+part of the restore transaction, not an inferred replay of guest history.
+
 The synthetic native method signatures remain exactly `(I)I`. An `int`
 pending result is absent while suspended, and a valid caller stack prefix may
 now include a `long`. The original `HostRequest.longPrefix()I` fixture leaves

@@ -26,39 +26,42 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 ## Local experimental branch (unpublished)
 
 The current reviewed increment is
-`d2feca1797b8da2fd0091c0aa2360d43e3d31779`. It adds the closed bootstrap hierarchy
-`Object <- Throwable <- Exception <- RuntimeException <- NullPointerException`,
-stepped no-argument constructors, transitive reference joins and typed catch
-dispatch. Null `athrow`, `getfield` and `putfield` now dispatch real guest NPEs;
-failure to reserve an exception object remains an atomic execution/resource
-failure. The existing Guest class still extends Object. This is not general
-class loading or a complete exception library. The
-[execution contract](wp02-execution-contract.md) owns the exact scope.
+`88869c7f81d4c591d39f1706ae98de761cbe4d1d`. It adds explicit object monitors to
+the launch-plan scheduler: ownership, checked reentry, contended entry with
+unchanged PC/operand, FIFO wake/retry, and checkpointable quiescence. Null entry
+and non-owner exit dispatch guest NPE and `IllegalMonitorStateException`.
+Guest handlers execute exceptional cleanup. Termination while still owning an
+explicit monitor is refused atomically as an unsupported execution transition;
+no automatic release or retention rule is invented. The
+[execution contract](wp02-execution-contract.md) and
+[WP05 contract](wp05-concurrency-contract.md) own the exact scope.
 
-Core and scheduler images use incompatible v5 format/runtime tokens and one
-object/trace codec. Restore validates class tags, typed graph edges and creation
-traces before commit. Constructor frames remain checkpoint-ineligible; completed
-traces may retain historical Guest constructor frames. Versions 1–4 are rejected
-without migration. Long values and the synthetic host lifecycle remain exercised.
+Core and scheduler images use incompatible v6 format/runtime tokens. Scheduler
+images include monitor ownership/counts/queues and per-context blocked causes;
+restore validates their identity and consistency before commit. Versions 1–5
+are rejected without migration. Constructor frames remain checkpoint-ineligible;
+constructor execution, long values and the core host lifecycle remain exercised.
 
-Author/coordinator fmt, locked Clippy and 106 unit/integration tests plus one
-compile-fail doctest passed on Windows MSVC/Rust 1.99.1. Independent review found
-no source blocker. All 15 fixture class hashes and recorded normalized source
-hashes match the [manifest](../tests/fixtures/manifest.json); the new exception
-fixture independently rebuilt byte for byte. Original controls also restored
-full VM state at every eligible boundary, including constructor-origin traces,
-and rejected broad handler types and category-2 `pop`.
+Author/coordinator fmt, locked Clippy and 113 unit/integration tests plus one
+compile-fail doctest passed on Windows MSVC/Rust 1.99.1. Independent source review
+found no blocker. All 16 fixture class hashes and recorded normalized source
+hashes match the [manifest](../tests/fixtures/manifest.json); the new monitor
+fixture independently rebuilt byte for byte. Independent controls restored
+full VM state at eligible boundaries through guest cleanup and invalid exit.
+Multi-waiter FIFO regression coverage remains limited; the release loop was
+inspected for queue-order preservation.
 
-An external supervisor reaped producer A before launching fresh consumer B.
-Their continuation reports match and return 41 from a saved NPE graph. C changed
-only a saved int to -17 with a valid checksum and returned -17. Four valid-checksum
-class/trace/version mutations were rejected without changing a nonvirgin target,
-which still continued to 41. This is bounded recovery evidence, not a passed
-CLDC/MIDP gate. Historical evidence remains pinned to its tested source versions.
+An external supervisor reaped A before starting B. Their continuation reports
+match from a 1,119-byte image with owner 1/reentry 2, blocked context 2, selected
+context 1/quantum 18 and Ready order [3]. Both owner and contender return 41.
+C changed only a saved int to -17 with a valid checksum; both consumed -17.
+Five valid-checksum owner/queue/blocked-PC corruptions preserved a held/blocked
+target on rejection, then it completed normally. This is bounded recovery
+evidence, not a passed CLDC/MIDP gate; older evidence stays pinned to its source.
 
 This branch is unpushed, with no GitHub CI for the local implementation. General
-class loading/initialization, virtual/interface calls, Thread/Runnable, monitors,
-timers and MIDP remain unimplemented. The next bounded work is monitor ownership
-and blocked-context transitions under the [WP05 proposal](wp05-concurrency-contract.md).
-Public runtime acceptance still needs the open standards/use basis in #30; no
-missing Java API may be approximated by a successful stub.
+class loading/initialization, virtual/interface calls, Thread/Runnable,
+synchronized methods, wait/notify, timers and MIDP remain unimplemented. The
+next foundation is a bounded class environment and instance dispatch needed by
+real Thread/Runnable APIs. Public acceptance still needs the open standards/use
+basis in #30; no missing Java API may be approximated by a successful stub.

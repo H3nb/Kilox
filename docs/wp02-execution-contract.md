@@ -660,9 +660,10 @@ remain unsupported.
 
 Null monitor operands dispatch a guest NPE; non-owner `monitorexit` dispatches
 a guest `IllegalMonitorStateException`, both through the fixed exception
-hierarchy. Explicit monitor cleanup occurs only when guest handler bytecode
-runs. The historical JVMS does not specify the disposition of explicit
-monitors when a guest context terminates, so this slice makes a bounded project
+hierarchy. During exception unwinding, guest handlers must execute the explicit
+monitor cleanup; ordinary `monitorexit` also releases monitors on normal paths.
+The reviewed historical JVMS clauses do not establish a general disposition of
+explicit monitors at thread termination, so this slice makes a bounded project
 choice: a root return or genuinely uncaught exception while holding a monitor
 fails globally as `UnsupportedMonitorTermination` before changing the
 instruction, frames, heap, statics, monitor table, or peer state. A caught

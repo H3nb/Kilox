@@ -286,8 +286,8 @@ structured locking; guest `monitorexit` ownership is still checked. This choice
 must be revisited if the exact CLDC verifier/preverification contract imposes
 a stronger rule. Guest exception handlers must run the guest's monitor cleanup
 code; only the implicit monitor of an `ACC_SYNCHRONIZED` method is released by
-method completion itself. The historical JVMS leaves explicit-monitor
-disposition at thread termination unspecified. W20 therefore makes an explicit
+method completion itself. The reviewed historical JVMS clauses do not establish
+a general explicit-monitor disposition at thread termination. W20 makes an explicit
 bounded project choice: if a root return or genuinely uncaught guest exception
 would end a context while it owns an explicit monitor, the VM fails globally
 with `UnsupportedMonitorTermination` before committing that instruction or
@@ -460,8 +460,10 @@ The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
 execution and version-6 process checkpoint/restore, including explicit held
 and contended monitors. It rejects wait/notify, synchronized methods, Java
-Thread/Runnable API references, native hooks, class initialization, active
-constructors, and unsupported value/exception forms. It does not implement
+Thread/Runnable API references, native hooks, class initialization, and
+unsupported value/exception forms. Constructor execution is supported, but
+active constructor frames and incomplete allocations remain checkpoint-ineligible.
+It does not implement
 `Thread`, `Runnable`, priorities other than the fixed test
 priority, start-once behavior, wait/wakeup, sleep, interrupt, or any MIDP
 lifecycle API. It does not pass G4.
