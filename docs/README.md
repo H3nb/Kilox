@@ -21,11 +21,11 @@ Start with [AGENTS.md](../AGENTS.md), the relevant source/tests and [current sta
 
 | Scope | Evidence / document | Authority |
 | --- | --- | --- |
-| Existing bounded integer/static-call behavior | [WP02 execution contract](wp02-execution-contract.md) | Actual **partial** implementation contract; compare with source |
+| Existing bounded execution, typed values and closed class bundles | [WP02 execution contract](wp02-execution-contract.md) | Actual **partial** implementation contract; compare with source |
 | Method lookup optimization | [WP02 evidence](wp02-method-lookup-evidence.md) | Experiment-specific evidence |
 | Reference/exception prerequisites | [WP02 reference/exception research](wp02-reference-exception-research.md) | Research, **not** accepted runtime capability |
-| Virtual concurrency, monitors and restore | [WP05 concurrency contract](wp05-concurrency-contract.md) | **Proposal**, not implemented or a passed gate |
-| Local core checkpoint experiment | [Contract](wp03-checkpoint-contract.md), [evidence](wp03-checkpoint-evidence.md) | Unpublished bounded v1 experiment |
+| Virtual concurrency, monitors, closed-bundle scheduler and restore | [WP05 concurrency contract](wp05-concurrency-contract.md) | Bounded private scheduler experiment; no Java Thread API or passed G4 gate |
+| Local core checkpoint experiment | [Contract](wp03-checkpoint-contract.md), [evidence](wp03-checkpoint-evidence.md) | Unpublished bounded versioned experiment |
 | Local host request and v2 checkpoint experiment | [Contract](wp04-host-feasibility-contract.md), [evidence](wp04-host-evidence.md) | Unpublished bounded experiment |
 | Fixture provenance and bounded tests | [Fixture README](../tests/fixtures/README.md) and related fixture notes | Test evidence, not Java certification |
 

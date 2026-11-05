@@ -1,8 +1,8 @@
 # WP04 synthetic host-request feasibility contract
 
 **Status:** W15 local synthetic host-request contract, extended by W18's
-category-2 values, W19's fixed guest exception hierarchy, and W20's version-6
-core/scheduler checkpoint semantics. It builds on the W13
+category-2 values, W19's fixed guest exception hierarchy, W20's monitor state,
+and W21's version-7 class-bundle checkpoint identity. It builds on the W13
 execution subset and is not an accepted G3H gate result and does not
 establish CLDC/MIDP acceptance, specification-use clearance, or production
 host-resource recovery. The [WP03 checkpoint contract](wp03-checkpoint-contract.md)
@@ -54,7 +54,7 @@ unsupported. The guest class is already initialized under W13's explicit
 precondition; this experiment adds no `<clinit>` or class-initialization
 semantics. Legacy integer preparers retain their existing exclusions and do
 not dispatch these hooks. A program without either synthetic declaration
-remains runnable and checkpointable in the current v6 no-host path without
+remains runnable and checkpointable in the current v7 no-host path without
 host identities. A host-capable program must be bound before reaching the
 synthetic native call; without a binding, the call reports a host-policy
 precondition failure before changing its PC or stack.
@@ -223,7 +223,7 @@ that logical request with a new token. A fork carrying `unsupportedResource`
 remains unavailable: it cannot rebind or checkpoint that active operation and
 can only be inspected or discarded. The explicit operation never copies or
 shares the original callback token. W14's no-host execution and core-state
-eligibility remain available to unbound machines under the current v6 wire
+eligibility remain available to unbound machines under the current v7 wire
 format.
 
 ## Checkpoint identity and eligibility
@@ -265,33 +265,30 @@ multiple requests, unknown operation tags and states outside this extended
 subset are refused. Recomputed checksums do not excuse invalid code identity,
 request kind, arguments, frame/PC, stack prefix or result descriptor.
 
-### Current value, object and scheduler codec (v6)
+### Current value, object and scheduler codec (v7)
 
 W18 introduced format/runtime-semantics version 4 with value tag 4 storing one
 signed `i64` in big-endian order. W19 set both active headers to version 5;
-W20 sets the current core and scheduler headers to version 6, retaining the
-1 MiB bound, checksum coverage, preparation identity, host
-request record, and staged validate-before-commit behavior. Value tags retain
-their meaning. Object class tags 1 through 7 identify Guest, Object, Throwable,
-Exception, RuntimeException, NullPointerException, and
-IllegalMonitorStateException; exception trace records are validated against
-the prepared call graph before commit. The fixed class hierarchy and trace
-rules are owned by [WP02](wp02-execution-contract.md). The scheduler payload
-also stores each active monitor's object ID, owner thread, reentry count, and
-FIFO entry IDs, plus a blocked-on-monitor cause per context. Restore requires
-queue membership to match a live context stopped at that monitor's
-`monitorenter` with its reference operand intact. Versions 1–5 are rejected
-without migration.
+W20 set them to version 6 for monitor metadata and explicit monitor state.
+W21 sets both current headers to version 7, retaining the 1 MiB bound,
+checksum coverage, host request record, and staged validate-before-commit
+behavior. The preparation identity now contains its mode, ordered qualified
+roots `(class, name, descriptor)`, and every exact class file in canonical
+internal-name order. Dynamic class tags use `u16`: tags 1 through 6 identify
+Object, Throwable, Exception, RuntimeException, NullPointerException, and
+IllegalMonitorStateException; tags `0x0100` through `0x013f` identify bundle
+classes in that canonical order. Versions 1–6 are rejected without migration.
 
-Each v6 object record contains `id:u16`, `class_tag:u8`,
-`construction_complete:u8`, `field_count:u16`, the tagged field values, then
-`trace_tag:u8`. Trace tag 0 has no payload; tag 1 carries `frame_count:u16`
-and that many `method_id:u16, pc:u16` pairs in caller-to-creator order. Integer
-fields retain the existing big-endian encoding. Eligible objects are complete.
-Guest records have exactly their declared instance fields and no trace; Object
-has neither fields nor trace; exception records have no fields and require a
-valid creation trace. Both core and scheduler preparation modes use this object
-record codec; their surrounding execution/host state remains distinct.
+Each v7 object record contains `id:u16`, `class_tag:u16`,
+`construction_complete:u8`, `field_count:u16`, the tagged values in the
+actual-class declaring-owner layout, then `trace_tag:u8`. Trace tag 0 has no
+payload; tag 1 carries `frame_count:u16` and that many `method_id:u16, pc:u16`
+pairs in caller-to-creator order. Eligible objects are complete. Throwable
+subclasses retain their dynamic class, inherited and hidden fields, and a
+validated creation trace. Non-Throwable objects have no trace. The execution
+boundary and validation rules are owned by [WP02](wp02-execution-contract.md).
+Both core and scheduler modes use this object codec; their surrounding state
+remains distinct.
 
 In scheduler mode, the object table is followed by `monitor_count:u16` and
 that many records: `object_id:u16`, `owner_thread:u64`, `reentry_count:u32`,

@@ -9,7 +9,7 @@ proof only**. The relevant technical baseline is the
 Version-specific CLDC `StackMap` verification, linking and resolution are
 **not** implemented; see [N01 evidence grades](specification-map.md).
 
-The first sections below describe the **legacy single-method** `IntProgram::prepare` path. W7's invocation-aware `prepare_with_calls` and its additional supported opcode, frame, and admission rules are specified separately in the final section. Statements below that exclude invocation apply only to the legacy path.
+The first sections below describe the **legacy single-method** `IntProgram::prepare` path. W7's invocation-aware `prepare_with_calls` and its additional supported opcode, frame, and admission rules are specified in a later section. Statements below that exclude invocation apply only to the legacy path.
 
 ## Entry and supported method shape
 
@@ -583,11 +583,12 @@ order; this does not assert a broader Java memory-model implementation.
 The runtime and snapshot checks use the same local-pair and stack-word rules.
 The W18 version-4 checkpoint stores a long as tag 4 followed by signed `i64`
 big-endian bytes. W19 advanced the active checkpoint to version 5 with fixed
-exception class tags and validated exception traces; W20 advances the current
-core and scheduler formats to version 6 for `IllegalMonitorStateException`
-metadata and scheduler monitor state. Versions 1–5 are rejected without
-migration. This behavior is bounded VM evidence, not a claim of full JVM
-verification or CLDC conformance.
+exception class tags and validated exception traces; W20 advanced the core and
+scheduler formats to version 6 for `IllegalMonitorStateException` metadata and
+scheduler monitor state. W21 advances both formats to version 7 for closed
+bundle identity, dynamic class tags, and instance invocation receivers.
+Versions 1–6 are rejected without migration. This behavior is bounded VM
+evidence, not a claim of full JVM verification or CLDC conformance.
 
 Normative basis: JVMS Second Edition §§3.3.1, 3.6.1–3.6.2, 4.3.2–4.3.3,
 4.4.5, 4.7.3, 4.9.2–4.9.3 and chapter 6 [`ldc2_w` and long operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html),
@@ -627,8 +628,8 @@ still freezes the scheduler under the existing global policy.
 
 The typed reference path admits category-1 `pop`, which compiler-generated
 unused catch variables require; it rejects category-2 values. Legacy
-integer-only preparation remains unchanged. Checkpoint v6 records the fixed
-object class tag and validates exception hierarchy, completed graph edges, and
+integer-only preparation remains unchanged. Checkpoint v7 records dynamic
+object class tags and validates exception hierarchy, completed graph edges, and
 trace method/PC identities before committing restore. Active constructor
 frames remain ineligible, while a completed trace may retain a guest
 constructor frame that was present when the exception was created.
@@ -671,12 +672,60 @@ exception may run cleanup handlers, and an inner helper may return while its
 caller still owns a monitor. `u32` reentry overflow and the bounded entry-queue
 resource limit are structured global execution failures, not guest errors.
 
-Version-6 scheduler images preserve monitor owner/count/entry order and the
+Version-7 scheduler images preserve monitor owner/count/entry order and the
 matching per-context blocked cause. Restore validates the monitor/object
 identity, live owner, unique queue membership, blocked frame at its pending
 `monitorenter`, and intact reference operand before commit. If every live
 context is blocked and there is no Ready entry, the scheduler reports a
 checkpointable `Quiescent` state rather than completion or a spin. Images from
-versions 1–5 are incompatible. JVMS Second Edition chapter 6 defines the
+versions 1–6 are incompatible. JVMS Second Edition chapter 6 defines the
 explicit monitor instructions; these project queue and terminal policies do
 not resolve final CLDC text, the CLDC memory-model crosswalk, or use rights.
+
+## W21 bounded closed class bundle
+
+The new byte-based bundle preparers accept one to 64 exact version-48.0 class
+files, bounded to 512 KiB total, with one static `()I` root for the singleton
+machine or two to 64 ordered static `()I` roots for the scheduler. Class bytes
+are canonicalized by internal class name. The complete class set and each
+qualified root `(class, name, descriptor)` bind the v7 image. This is one
+caller-supplied closed environment, not a JAR reader, filesystem loader,
+general resolver, or class-initialization implementation. Missing or
+unsupported reachable dependencies fail preparation; `<clinit>` remains
+excluded.
+
+This path admits public guest classes, superclass chains, public abstract
+interfaces, supported inherited and hidden instance/static fields, stepped
+no-argument constructors, cross-class static calls, virtual calls, private
+same-class calls, superclass calls, and interface calls through
+`invokeinterface`. Method and field resolution preserve their declaring owner.
+Virtual dispatch uses the completed receiver's actual class; interface calls
+also check that actual class at runtime. A reference join uses its common
+superclass; where that fact cannot establish interface compatibility, the
+runtime checks actual class compatibility before an interface-typed call,
+field store, or return. This bounded typed analysis is not a CLDC verifier.
+
+The initial access subset is public guest members and private members declared
+in the caller class. Protected and package access, interface default/static
+methods, interface fields, `ConstantValue`, arrays, reflection, `Class`,
+general linkage errors and their timing, `<clinit>`, native hooks, and other
+unsupported forms remain excluded. A non-implementing interface receiver or
+unavailable/abstract call target stops atomically with an explicit execution
+failure; no Java linkage error is fabricated. Legacy one-class preparers keep
+their existing admission boundaries.
+
+Objects store their actual class and the full declaring-owner field layout;
+hidden fields and same-named static fields remain distinct. The one heap,
+static store, interpreter, and scheduler serve every class and root. Instance
+frames retain an immutable invocation receiver independently of local slot 0.
+This identity supports constructor alias completion, ordinary instance-call
+validation, Throwable creation traces, and v7 restore validation even when
+guest bytecode overwrites local 0. Checkpoints bind every exact class file and
+ordered qualified roots, and validate dynamic object layout, typed references,
+instance frames and caller prefixes before commit.
+
+Fixtures and bounded execution/snapshot tests are recorded in
+[`tests/fixtures/README.md`](../tests/fixtures/README.md). These observations
+do not establish CLDC preverification, a general class loader, runtime class
+initialization, `Thread`/`Runnable` APIs, MIDP, certification, final CLDC text,
+or specification-use rights.

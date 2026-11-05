@@ -4,29 +4,32 @@
 > and evidence. W15 introduced version 2 for one pending synthetic host request;
 > W18 advanced the core and scheduler formats to version 4 for category-2 long
 > values. W19 advanced both active formats to version 5 for the fixed guest
-> exception hierarchy and exception graph metadata. W20 advances the current
+> exception hierarchy and exception graph metadata. W20 advanced the current
 > core and scheduler formats to version 6 for `IllegalMonitorStateException`
-> metadata and explicit monitor state. Versions 1–5 are rejected
-> without migration. Current wire details and host lifecycle are owned by the
+> metadata and explicit monitor state. W21 advances both formats to version 7
+> for closed class-bundle identity and dynamic object classes. Versions 1–6
+> are rejected without migration. Current wire details and host lifecycle are owned by the
 > [WP04 contract](wp04-host-feasibility-contract.md).
 
-**Status:** local bounded implementation and feasibility evidence. This
-increment adds one versioned codec, staged restore, and an independent-process
-test for the declared subset. It does not claim accepted G3 completion, runtime
-acceptance, or specification-use clearance. It reuses the admitted W13
-`GuestStateGraph` program and `IntMachine`; it does not broaden class loading,
-execution, or host APIs. The fixture's compiler and class provenance remain in the
-[fixture manifest](../tests/fixtures/manifest.json), and its executable
-boundary remains in the [WP02 contract](wp02-execution-contract.md).
+**Status:** local bounded implementation and feasibility evidence. W21
+extends the versioned codec and staged restore to the closed class-bundle
+execution subset. It does not claim accepted G3 completion, runtime acceptance,
+or specification-use clearance. The bundle uses one prepared environment and
+`IntMachine`; it does not add general class loading or new host APIs. Fixture
+compiler and class provenance remain in the
+[fixture manifest](../tests/fixtures/manifest.json), and executable limits are
+owned by the [WP02 contract](wp02-execution-contract.md).
 
 W18 introduced version 4 with one signed 64-bit long value tag and the
 two-slot/two-word validation rules owned by WP02. W19 set both active
 checkpoint/runtime-semantics versions to 5, extending object records with the
-fixed exception class tags and validated trace metadata. W20 sets the active
+fixed exception class tags and validated trace metadata. W20 set the active
 core and scheduler versions to 6; the scheduler payload also carries bounded
-monitor ownership and blocked-entry state. The long value tag and its
-interpretation are unchanged. Versions 1–5 are rejected without migration.
-WP04 owns the current wire layout and pending-host behavior.
+monitor ownership and blocked-entry state. W21 sets both formats to version 7
+for the canonical class bundle, ordered `(class, name, descriptor)` launch
+roots, dynamic class IDs, and immutable instance-frame receivers. The long
+value and monitor fields retain their meaning. Versions 1–6 are rejected
+without migration. WP04 owns the current wire layout and pending-host behavior.
 
 The container and checkpoint protocol below are project policy; the JVMS does
 not define this format. The fixture is a useful core-state case because its

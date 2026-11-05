@@ -1,8 +1,9 @@
 # WP05 virtual concurrency contract and prerequisites
 
-**Status:** W16 design contract with bounded unpublished W17–W20 local
-execution/checkpoint experiments. W20 adds explicit object monitor execution
-to the launch-plan scheduler; it does not establish G4 acceptance, Java ME
+**Status:** W16 design contract with bounded unpublished W17–W21 local
+execution/checkpoint experiments. W20 adds explicit object monitor execution;
+W21 adds one closed class bundle and dynamic instance calls to the launch-plan
+scheduler. These do not establish G4 acceptance, Java ME
 thread support, or capability on public `main`. The final CLDC crosswalk and
 implementation-use rights remain unresolved.
 
@@ -100,13 +101,15 @@ driver keeps guest scheduling state visible to checkpoints and avoids hidden
 OS-thread stacks.
 
 The backend needs one multi-root preparation, not several single-root programs
-merged or cloned after preparation. It accepts ordered `(name, ()I)` static
-entry tuples. Duplicate tuples are rejected; each tuple must resolve to exactly
-one declared static method with that descriptor, and every root is validated.
+merged or cloned after preparation. It accepts ordered `(class, name,
+descriptor)` static `()I` entry tuples from the prepared closed bundle.
+Duplicate qualified tuples are rejected; each tuple must resolve to exactly
+one public static method with that descriptor, and every root is validated.
+Same-named methods in distinct owners remain distinct roots.
 If any root or reachable helper is missing, ambiguous, or unsupported,
 preparation rejects the whole launch before execution. The preparer computes
-and validates the union of the roots' supported same-class static call
-closures. It assigns one shared deterministic method table; each method has
+and validates the union of the roots' supported class-bundle call closures.
+It assigns one shared deterministic method table; each method has
 one program method ID across all roots and helper calls. Launch order is
 separate from the shared code table, while the complete ordered root tuple
 list is bound into program and snapshot identity.
@@ -360,11 +363,14 @@ interpretation changes.
 W18 advanced the scheduler image from version 3 to version 4 because `long`
 became a category-2 value in fields, locals, operand stacks, and helper
 continuations. W19 advanced the active image to version 5 for fixed exception
-class tags and validated exception traces. W20 advances active core and
+class tags and validated exception traces. W20 advanced active core and
 scheduler images to version 6 for `IllegalMonitorStateException` metadata and
-explicit monitor ownership, reentry, entry order, and blocked causes. Long
-value tag 4 and its signed big-endian `i64` encoding are unchanged. Versions
-1–5 are rejected without migration.
+explicit monitor ownership, reentry, entry order, and blocked causes. W21
+advances core and scheduler images to version 7 for exact closed-bundle
+identity, qualified roots, dynamic object classes, and instance invocation
+receivers. Long value tag 4 and its signed big-endian `i64` encoding and
+monitor records retain their meanings. Versions 1–6 are rejected without
+migration.
 
 A complete threaded image preserves shared statics and heap IDs, including
 VM-owned special object state such as the bounded Throwable null-message value
@@ -436,29 +442,29 @@ log, never inferred from the new process's wall clock.
 | Exact CLDC 1.1 / 1.1.1 and MIDP threading crosswalk plus reviewed use terms | Any compatibility or implementation-rights claim | The API pages and inherited JVMS clauses do not settle final JSR amendments or rights. |
 | Per-thread call stacks, outcomes, shared VM state, inspection and budgeted scheduler | Any concurrent guest execution | W17 supplies a private multi-root backend before Java Thread APIs; it proves only that scheduler subset. |
 | Generic admission and ordered access for supported volatile fields | Busy-wait visibility in the first fixture | Scheduler preparation admits `ACC_VOLATILE` generically for supported field types. The global instruction order supplies this slice's access order; no broader memory-model claim follows. |
-| Class hierarchy/linkage, `invokevirtual`, `invokeinterface`, `Runnable`, `Thread` objects and exact `Thread.start()` / `run()V` behavior | Real CLDC `Thread`/`Runnable` support | Current preparation admits one guest class and static helper calls; no Thread class/API or dynamic dispatch exists. Do not replace these signatures with test intrinsics. |
+| Class hierarchy/linkage beyond the bounded closed bundle, `Runnable`, `Thread` objects and exact `Thread.start()` / `run()V` behavior | Real CLDC `Thread`/`Runnable` support | W21 admits supplied public classes, selected inherited fields, `invokevirtual`, and public abstract `invokeinterface` targets; no Thread class/API, loader, or CLDC linkage timing is implemented. Do not replace these signatures with test intrinsics. |
 | Thread/Object exception identities beyond the fixed monitor errors (`IllegalThreadStateException`, `InterruptedException`, remaining null/runtime failures) | Observable API errors from start, wait, interrupt or monitor operations | W20 adds monitor NPE and `IllegalMonitorStateException`; host execution failures remain distinct. Add only identities needed by admitted behavior. |
 | Implicit synchronized-method entry/exit, `Class` objects and initialization locks for static synchronization | Synchronized methods, wait/notify, joins and concurrent class initialization | W20 owns explicit monitorenter/exit state only. Class initialization is a completed precondition; no `Class` objects exist. |
 | Timer input, deadlines and wake ordering | `sleep(long)`, timed `wait` and real-time mapping | W18 adds signed category-2 long values; timers remain unimplemented. Virtual-time evidence is not elapsed-real-time compatibility. |
 | Per-thread host pending records and activation-safe multi-request delivery | Any host/native call reachable by multiple guest threads | W15 stores one pending request. First backend rejects host hooks in its multi-entry program. |
-| Versioned whole-scheduler snapshots and atomic restore | G4 checkpoint claims | W20 adds a bounded v6 monitor/blocked-state codec; time, wait-set, Thread and host multi-request state remain outside it. |
+| Versioned whole-scheduler snapshots and atomic restore | G4 checkpoint claims | W21 adds a bounded v7 closed-bundle, dynamic-class, monitor/blocked-state codec; time, wait-set, Thread and host multi-request state remain outside it. |
 
 The current implementation is a **scheduler-backend feasibility slice**,
 not Java `Thread` support. Its private launch plan selects two to 64 unique
-static `()I` entry tuples from one multi-root-prepared same-class program. One
+static `()I` entry tuples from one multi-root-prepared closed class bundle. One
 atomic launch transition creates every logical context and root frame before
 guest execution. At the first checkpointable state, the first ordered entry is
 `Running` and selected with a full 32-instruction quantum; the others are
 `Ready` in launch order. No intermediate state with runnable work but no
 selected thread is checkpointable. Each context has the same project baseline
 priority, a stable logical ID and an independent terminal result; all share the
-prepared program's heap, statics and method table. The complete launch plan is
+prepared bundle's heap, statics and method table. The complete launch plan is
 part of program and snapshot identity. It is a harness/backend contract, not a
 Java-defined constructor or fake `Thread.start()` implementation.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
-execution and version-6 process checkpoint/restore, including explicit held
+execution and version-7 process checkpoint/restore, including explicit held
 and contended monitors. It rejects wait/notify, synchronized methods, Java
 Thread/Runnable API references, native hooks, class initialization, and
 unsupported value/exception forms. Constructor execution is supported, but
