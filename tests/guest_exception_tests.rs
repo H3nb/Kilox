@@ -156,8 +156,8 @@ fn checkpoint_round_trip_preserves_implicit_npe_class_and_trace_atomically() {
     };
     let trace = source.throwable_trace(saved).unwrap().to_vec();
     let before = source.frames().to_vec();
-    let image = source.checkpoint().expect("v6 singleton image");
-    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 6);
+    let image = source.checkpoint().expect("v7 singleton image");
+    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 7);
 
     let mut target = prepare(b"checkpointCaughtNpe");
     assert!(matches!(target.step(), Step::Advanced { .. }));
@@ -166,7 +166,7 @@ fn checkpoint_round_trip_preserves_implicit_npe_class_and_trace_atomically() {
 
     let (class_tag, trace_method) = object_metadata_offsets(&image);
     let mut wrong_class = image.clone();
-    wrong_class[class_tag] = 1; // Guest cannot carry exception trace metadata.
+    wrong_class[class_tag..class_tag + 2].copy_from_slice(&0x0100u16.to_be_bytes());
     rechecksum(&mut wrong_class);
     assert_eq!(
         target.restore_checkpoint(&wrong_class),
@@ -197,7 +197,7 @@ fn checkpoint_round_trip_preserves_implicit_npe_class_and_trace_atomically() {
     let mut restored = prepare(b"checkpointCaughtNpe");
     restored
         .restore_checkpoint(&image)
-        .expect("restore v6 image");
+        .expect("restore v7 image");
     assert_eq!(restored.frames(), before);
     let Value::Object(restored_id) = restored
         .static_field(b"saved", b"Ljava/lang/Throwable;")
@@ -254,7 +254,7 @@ fn null_exception_resource_failure_preserves_faulting_state() {
 }
 
 #[test]
-fn scheduler_uncaught_npe_does_not_stop_peers_and_v6_keeps_shared_graph() {
+fn scheduler_uncaught_npe_does_not_stop_peers_and_v7_keeps_shared_graph() {
     let roots: &[(&[u8], &[u8])] = &[
         (b"schedulerReader", b"()I"),
         (b"schedulerThrower", b"()I"),
@@ -299,8 +299,8 @@ fn scheduler_uncaught_npe_does_not_stop_peers_and_v6_keeps_shared_graph() {
 
     let image = source
         .checkpoint()
-        .expect("scheduler v6 image with both NPEs");
-    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 6);
+        .expect("scheduler v7 image with both NPEs");
+    assert_eq!(u16::from_be_bytes([image[8], image[9]]), 7);
     let program = IntProgram::prepare_scheduler_program_from_bytes(GUEST_EXCEPTION, roots).unwrap();
     let mut restored = SchedulerMachine::new(program).unwrap();
     restored.restore_checkpoint(&image).unwrap();
@@ -364,13 +364,7 @@ fn skip_value(bytes: &[u8], offset: &mut usize) {
 
 fn object_metadata_offsets(image: &[u8]) -> (usize, usize) {
     let mut offset = 20;
-    offset += 1;
-    let name_len = read_u16(image, offset);
-    offset += 2 + name_len;
-    let descriptor_len = read_u16(image, offset);
-    offset += 2 + descriptor_len;
-    let class_len = read_u32(image, offset);
-    offset += 4 + class_len;
+    skip_program_identity(image, &mut offset);
     assert_eq!(image[offset], 0); // Running, no pending host request.
     offset += 1 + 8;
     let static_count = read_u16(image, offset);
@@ -382,7 +376,7 @@ fn object_metadata_offsets(image: &[u8]) -> (usize, usize) {
     offset += 2;
     assert_eq!(read_u16(image, offset), 1);
     let class_tag = offset + 2;
-    offset += 2 + 1 + 1;
+    offset += 2 + 2 + 1;
     let fields = read_u16(image, offset);
     offset += 2;
     for _ in 0..fields {
@@ -393,6 +387,24 @@ fn object_metadata_offsets(image: &[u8]) -> (usize, usize) {
     assert!(read_u16(image, offset) > 0);
     offset += 2;
     (class_tag, offset)
+}
+
+fn skip_program_identity(image: &[u8], offset: &mut usize) {
+    *offset += 1;
+    let root_count = read_u16(image, *offset);
+    *offset += 2;
+    for _ in 0..root_count {
+        for _ in 0..3 {
+            let length = read_u16(image, *offset);
+            *offset += 2 + length;
+        }
+    }
+    let class_count = read_u16(image, *offset);
+    *offset += 2;
+    for _ in 0..class_count {
+        let length = read_u32(image, *offset);
+        *offset += 4 + length;
+    }
 }
 
 fn rechecksum(image: &mut [u8]) {

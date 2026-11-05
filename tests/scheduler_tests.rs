@@ -106,7 +106,7 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
     assert_eq!(vm.thread_frame_pc(1, 0), Some(0));
     assert_eq!(vm.static_field(b"published", b"I"), Some(Value::Int(1)));
     assert_eq!(vm.static_field(b"result", b"I"), Some(Value::Int(41)));
-    let image = vm.checkpoint().expect("version-6 whole scheduler image");
+    let image = vm.checkpoint().expect("version-7 whole scheduler image");
     let mut restored = prepare();
     restored
         .restore_checkpoint(&image)
@@ -829,21 +829,11 @@ fn assert_success(output: &Output, worker: &str) {
 }
 
 fn alter_saved_result_and_rechecksum(image: &mut [u8], value: i32) {
-    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
     let mut offset = 20usize;
     assert_eq!(image[offset], 2); // Scheduler preparation mode.
     offset += 1;
-    let root_count = u16::from_be_bytes(image[offset..offset + 2].try_into().unwrap()) as usize;
-    offset += 2;
-    for _ in 0..root_count {
-        let name_len = u16::from_be_bytes(image[offset..offset + 2].try_into().unwrap()) as usize;
-        offset += 2 + name_len;
-        let descriptor_len =
-            u16::from_be_bytes(image[offset..offset + 2].try_into().unwrap()) as usize;
-        offset += 2 + descriptor_len;
-    }
-    let class_len = u32::from_be_bytes(image[offset..offset + 4].try_into().unwrap()) as usize;
-    offset += 4 + class_len;
+    offset = skip_identity_fields(image, offset);
     offset += 8 + 1 + 8; // selected ID, remaining quantum, next thread ID.
     let ready_count = u16::from_be_bytes(image[offset..offset + 2].try_into().unwrap()) as usize;
     offset += 2 + ready_count * 8;
@@ -860,16 +850,7 @@ fn alter_saved_result_and_rechecksum(image: &mut [u8], value: i32) {
 fn scheduler_static_value_offsets(image: &[u8]) -> Vec<usize> {
     let mut offset = 20usize;
     offset += 1; // preparation mode.
-    let root_count = read_u16(image, offset);
-    offset += 2;
-    for _ in 0..root_count {
-        let name_len = read_u16(image, offset);
-        offset += 2 + name_len;
-        let descriptor_len = read_u16(image, offset);
-        offset += 2 + descriptor_len;
-    }
-    let class_len = read_u32(image, offset);
-    offset += 4 + class_len;
+    offset = skip_identity_fields(image, offset);
     offset += 8 + 1 + 8; // selected ID, remaining quantum, next thread ID.
     let ready_count = read_u16(image, offset);
     offset += 2 + ready_count * 8;
@@ -898,16 +879,9 @@ fn scheduler_offsets(image: &[u8]) -> SchedulerOffsets {
     let mut offset = 20usize;
     offset += 1; // preparation mode.
     let root_count = read_u16(image, offset);
-    offset += 2;
-    let first_root_name = offset + 2;
-    for _ in 0..root_count {
-        let name_len = read_u16(image, offset);
-        offset += 2 + name_len;
-        let descriptor_len = read_u16(image, offset);
-        offset += 2 + descriptor_len;
-    }
-    let class_len = read_u32(image, offset);
-    offset += 4 + class_len;
+    let first_root_name = offset + 2 + read_u16(image, offset + 2);
+    offset = skip_identity_fields(image, offset);
+    assert!(root_count > 0);
     let selected = offset;
     offset += 8 + 1 + 8;
     let ready_count = offset;
@@ -928,7 +902,7 @@ fn scheduler_offsets(image: &[u8]) -> SchedulerOffsets {
     offset += 2;
     let mut uncaught_object = usize::MAX;
     for _ in 0..object_count {
-        offset += 2 + 1 + 1;
+        offset += 2 + 2 + 1;
         let field_count = read_u16(image, offset);
         offset += 2;
         for _ in 0..field_count {
@@ -993,6 +967,11 @@ fn scheduler_offsets(image: &[u8]) -> SchedulerOffsets {
                 1 => offset += 3,
                 _ => panic!("unknown call-site encoding"),
             }
+            match image[offset] {
+                0 => offset += 1,
+                1 => offset += 3,
+                _ => panic!("unknown invocation-receiver encoding"),
+            }
             let locals = read_u16(image, offset);
             offset += 2;
             for _ in 0..locals {
@@ -1030,6 +1009,24 @@ fn read_u32(bytes: &[u8], offset: usize) -> usize {
 
 fn read_u64(bytes: &[u8], offset: usize) -> u64 {
     u64::from_be_bytes(bytes[offset..offset + 8].try_into().unwrap())
+}
+
+fn skip_identity_fields(image: &[u8], mut offset: usize) -> usize {
+    let root_count = read_u16(image, offset);
+    offset += 2;
+    for _ in 0..root_count {
+        for _ in 0..3 {
+            let length = read_u16(image, offset);
+            offset += 2 + length;
+        }
+    }
+    let class_count = read_u16(image, offset);
+    offset += 2;
+    for _ in 0..class_count {
+        let length = read_u32(image, offset);
+        offset += 4 + length;
+    }
+    offset
 }
 
 fn skip_value(bytes: &[u8], offset: usize) -> usize {

@@ -16,16 +16,17 @@ const MAX_FRAMES: usize = 64;
 const MAX_METHODS: usize = 64;
 const MAX_OBJECTS: usize = 64;
 const MAX_THREADS: usize = 64;
+const MAX_CLASSES: usize = 64;
 const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
 const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
-const CHECKPOINT_FORMAT_VERSION: u16 = 6;
-const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 6;
+const CHECKPOINT_FORMAT_VERSION: u16 = 7;
+const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
 const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
-const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 6;
-const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 6;
+const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 7;
+const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -202,10 +203,11 @@ pub enum HostTerminalOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ProgramIdentity {
     preparation_mode: u8,
+    entry_class: Vec<u8>,
     entry_name: Vec<u8>,
     entry_descriptor: Vec<u8>,
-    launch_entries: Vec<(Vec<u8>, Vec<u8>)>,
-    class_file: Vec<u8>,
+    launch_entries: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)>,
+    class_files: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +264,8 @@ enum Op {
     ReturnVoid,
     Invoke(u16),
     InvokeSpecial(u16),
+    InvokeVirtual(u16),
+    InvokeInterface { index: u16, count: u8, reserved: u8 },
     New(u16),
     GetField(usize),
     PutField(usize),
@@ -277,9 +281,10 @@ enum Op {
     Pop2,
     PushNull,
     Call(usize),
+    CallInstance(usize),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ClassId {
     Object,
     Throwable,
@@ -287,7 +292,292 @@ enum ClassId {
     RuntimeException,
     NullPointerException,
     IllegalMonitorStateException,
-    Guest,
+    User(u16),
+}
+
+const BOOTSTRAP_CLASS_COUNT: usize = 6;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClassInfo {
+    id: ClassId,
+    name: Vec<u8>,
+    access_flags: u16,
+    superclass: Option<ClassId>,
+    interfaces: Vec<ClassId>,
+    is_interface: bool,
+    is_abstract: bool,
+    instance_field_count: usize,
+    instance_layout: Vec<usize>,
+    declared_fields: Vec<usize>,
+    methods: Vec<MethodDeclaration>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MethodDeclaration {
+    name: Vec<u8>,
+    descriptor: Vec<u8>,
+    access_flags: u16,
+    program_method: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClassEnvironment {
+    bootstrap: Vec<ClassInfo>,
+    users: Vec<ClassInfo>,
+    by_name: BTreeMap<Vec<u8>, ClassId>,
+}
+
+impl ClassEnvironment {
+    fn bootstrap() -> Self {
+        let names = [
+            (ClassId::Object, b"java/lang/Object".as_slice(), None),
+            (
+                ClassId::Throwable,
+                b"java/lang/Throwable".as_slice(),
+                Some(ClassId::Object),
+            ),
+            (
+                ClassId::Exception,
+                b"java/lang/Exception".as_slice(),
+                Some(ClassId::Throwable),
+            ),
+            (
+                ClassId::RuntimeException,
+                b"java/lang/RuntimeException".as_slice(),
+                Some(ClassId::Exception),
+            ),
+            (
+                ClassId::NullPointerException,
+                b"java/lang/NullPointerException".as_slice(),
+                Some(ClassId::RuntimeException),
+            ),
+            (
+                ClassId::IllegalMonitorStateException,
+                b"java/lang/IllegalMonitorStateException".as_slice(),
+                Some(ClassId::RuntimeException),
+            ),
+        ];
+        let mut bootstrap = Vec::with_capacity(BOOTSTRAP_CLASS_COUNT);
+        let mut by_name = BTreeMap::new();
+        for (id, name, superclass) in names {
+            bootstrap.push(ClassInfo {
+                id,
+                name: name.to_vec(),
+                access_flags: 0x0001,
+                superclass,
+                interfaces: Vec::new(),
+                is_interface: false,
+                is_abstract: false,
+                instance_field_count: 0,
+                instance_layout: Vec::new(),
+                declared_fields: Vec::new(),
+                methods: Vec::new(),
+            });
+            by_name.insert(name.to_vec(), id);
+        }
+        Self {
+            bootstrap,
+            users: Vec::new(),
+            by_name,
+        }
+    }
+
+    fn one_user_class(name: &[u8]) -> Self {
+        let mut environment = Self::bootstrap();
+        environment.users.push(ClassInfo {
+            id: ClassId::User(0),
+            name: name.to_vec(),
+            access_flags: 0x0001,
+            superclass: Some(ClassId::Object),
+            interfaces: Vec::new(),
+            is_interface: false,
+            is_abstract: false,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
+        });
+        environment.by_name.insert(name.to_vec(), ClassId::User(0));
+        environment
+    }
+
+    #[cfg(test)]
+    fn test_environment() -> Self {
+        Self::one_user_class(b"TestGuest")
+    }
+
+    fn class(&self, id: ClassId) -> Option<&ClassInfo> {
+        match id {
+            ClassId::User(index) => self.users.get(usize::from(index)),
+            _ => self.bootstrap.iter().find(|class| class.id == id),
+        }
+    }
+
+    fn class_mut(&mut self, id: ClassId) -> Option<&mut ClassInfo> {
+        match id {
+            ClassId::User(index) => self.users.get_mut(usize::from(index)),
+            _ => self.bootstrap.iter_mut().find(|class| class.id == id),
+        }
+    }
+
+    fn id_for_name(&self, name: &[u8]) -> Option<ClassId> {
+        self.by_name.get(name).copied()
+    }
+
+    fn is_assignable(&self, actual: ClassId, expected: ClassId) -> bool {
+        if actual == expected
+            || expected == ClassId::Object
+                && self.class(actual).is_some_and(|info| info.is_interface)
+        {
+            return true;
+        }
+        let mut pending = vec![actual];
+        let mut visited = Vec::new();
+        while let Some(class) = pending.pop() {
+            if class == expected {
+                return true;
+            }
+            if visited.contains(&class) {
+                continue;
+            }
+            visited.push(class);
+            let Some(info) = self.class(class) else {
+                continue;
+            };
+            pending.extend(info.interfaces.iter().copied());
+            if let Some(superclass) = info.superclass {
+                pending.push(superclass);
+            }
+        }
+        false
+    }
+
+    fn common_superclass(&self, left: ClassId, right: ClassId) -> ClassId {
+        let mut current = Some(left);
+        while let Some(class) = current {
+            if self.is_class_assignable(right, class) {
+                return class;
+            }
+            current = self.class(class).and_then(|info| info.superclass);
+        }
+        ClassId::Object
+    }
+
+    fn is_class_assignable(&self, actual: ClassId, expected: ClassId) -> bool {
+        let mut current = Some(actual);
+        while let Some(class) = current {
+            if class == expected {
+                return true;
+            }
+            current = self.class(class).and_then(|info| info.superclass);
+        }
+        false
+    }
+
+    fn is_throwable(&self, class: ClassId) -> bool {
+        self.is_assignable(class, ClassId::Throwable)
+    }
+
+    fn class_name(&self, id: ClassId) -> Option<&[u8]> {
+        self.class(id).map(|info| info.name.as_slice())
+    }
+
+    fn declared_method(
+        &self,
+        owner: ClassId,
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<&MethodDeclaration> {
+        self.class(owner)?
+            .methods
+            .iter()
+            .find(|method| method.name == name && method.descriptor == descriptor)
+    }
+
+    fn resolve_field(
+        &self,
+        fields: &[FieldProgram],
+        owner: ClassId,
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<usize> {
+        let info = self.class(owner)?;
+        if let Some(field) = info.declared_fields.iter().find(|field_id| {
+            fields
+                .get(**field_id)
+                .is_some_and(|field| field.name == name && field.descriptor == descriptor)
+        }) {
+            return Some(*field);
+        }
+        for interface in &info.interfaces {
+            if let Some(field) = self.resolve_field(fields, *interface, name, descriptor) {
+                return Some(field);
+            }
+        }
+        info.superclass
+            .and_then(|parent| self.resolve_field(fields, parent, name, descriptor))
+    }
+}
+
+fn resolve_symbolic_method(
+    environment: &ClassEnvironment,
+    owner: ClassId,
+    name: &[u8],
+    descriptor: &[u8],
+) -> Option<(ClassId, usize)> {
+    fn visit(
+        environment: &ClassEnvironment,
+        class: ClassId,
+        name: &[u8],
+        descriptor: &[u8],
+        visited: &mut Vec<ClassId>,
+    ) -> Option<(ClassId, usize)> {
+        if visited.contains(&class) {
+            return None;
+        }
+        visited.push(class);
+        let info = environment.class(class)?;
+        if let Some(index) = info
+            .methods
+            .iter()
+            .position(|method| method.name == name && method.descriptor == descriptor)
+        {
+            return Some((class, index));
+        }
+        if let Some(parent) = info.superclass {
+            if let Some(found) = visit(environment, parent, name, descriptor, visited) {
+                return Some(found);
+            }
+        }
+        for interface in &info.interfaces {
+            if let Some(found) = visit(environment, *interface, name, descriptor, visited) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    visit(environment, owner, name, descriptor, &mut Vec::new())
+}
+
+fn select_class_implementation(
+    environment: &ClassEnvironment,
+    receiver_class: ClassId,
+    name: &[u8],
+    descriptor: &[u8],
+) -> Option<(ClassId, usize)> {
+    let mut current = Some(receiver_class);
+    while let Some(class) = current {
+        let info = environment.class(class)?;
+        if let Some(index) = info.methods.iter().position(|method| {
+            method.name == name
+                && method.descriptor == descriptor
+                && method.access_flags & (0x0008 | 0x0002 | 0x0400) == 0
+        }) {
+            return Some((class, index));
+        }
+        current = info.superclass;
+    }
+    None
 }
 
 type ReferenceMethodShape = (Vec<ValueType>, ReturnType, Vec<Option<ClassId>>);
@@ -351,6 +641,8 @@ struct MethodProgram {
     parameters: Vec<ValueType>,
     return_type: ReturnType,
     owner: ClassId,
+    access_flags: u16,
+    is_static: bool,
     constructor: bool,
     name: Vec<u8>,
     descriptor: Vec<u8>,
@@ -358,11 +650,31 @@ struct MethodProgram {
     native_hook: Option<HostOperation>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CallKind {
+    Virtual,
+    Interface,
+    Special,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CallSiteProgram {
+    owner: ClassId,
+    kind: CallKind,
+    name: Vec<u8>,
+    descriptor: Vec<u8>,
+    parameters: Vec<ValueType>,
+    return_type: ReturnType,
+    targets: Vec<(ClassId, usize)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FieldProgram {
+    owner: ClassId,
     name: Vec<u8>,
     descriptor: Vec<u8>,
     value_type: ValueType,
+    access_flags: u16,
     is_static: bool,
     slot: usize,
 }
@@ -373,6 +685,8 @@ pub struct IntProgram {
     entry: usize,
     entries: Vec<usize>,
     fields: Vec<FieldProgram>,
+    call_sites: Vec<CallSiteProgram>,
+    class_environment: ClassEnvironment,
     checkpoint_identity: Option<ProgramIdentity>,
 }
 
@@ -440,7 +754,7 @@ impl MethodProgram {
             code,
             vec![ValueType::Int; arguments],
             ReturnType::Int,
-            ClassId::Guest,
+            ClassId::User(0),
             false,
             allow_calls,
             false,
@@ -467,6 +781,7 @@ impl MethodProgram {
                 references: allow_reference_ops,
                 monitors: false,
             },
+            !constructor,
         )
     }
 
@@ -477,6 +792,7 @@ impl MethodProgram {
         owner: ClassId,
         constructor: bool,
         admission: OpcodeAdmission,
+        is_static: bool,
     ) -> Result<Self, PrepareError> {
         let OpcodeAdmission {
             calls: allow_calls,
@@ -498,7 +814,7 @@ impl MethodProgram {
                 PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
             ));
         }
-        let local_arguments = parameter_local_slots(&parameters, constructor);
+        let local_arguments = parameter_local_slots(&parameters, !is_static);
         if max_locals < local_arguments {
             return Err(error(0, PrepareErrorKind::InvalidLocal));
         }
@@ -646,6 +962,24 @@ impl MethodProgram {
                     pc += 2;
                     Op::InvokeSpecial(u16::from_be_bytes([hi, lo]))
                 }
+                0xb6 if allow_reference_ops => {
+                    let hi = operand(bytes, at, pc)?;
+                    let lo = operand(bytes, at, pc + 1)?;
+                    pc += 2;
+                    Op::InvokeVirtual(u16::from_be_bytes([hi, lo]))
+                }
+                0xb9 if allow_reference_ops => {
+                    let hi = operand(bytes, at, pc)?;
+                    let lo = operand(bytes, at, pc + 1)?;
+                    let count = operand(bytes, at, pc + 2)?;
+                    let reserved = operand(bytes, at, pc + 3)?;
+                    pc += 4;
+                    Op::InvokeInterface {
+                        index: u16::from_be_bytes([hi, lo]),
+                        count,
+                        reserved,
+                    }
+                }
                 0xbb if allow_reference_ops => {
                     let hi = operand(bytes, at, pc)?;
                     let lo = operand(bytes, at, pc + 1)?;
@@ -760,6 +1094,8 @@ impl MethodProgram {
             parameters,
             return_type,
             owner,
+            access_flags: if is_static { 0x0009 } else { 0x0001 },
+            is_static,
             constructor,
             name: Vec::new(),
             descriptor: Vec::new(),
@@ -768,32 +1104,69 @@ impl MethodProgram {
         })
     }
 
+    #[cfg(test)]
     fn validate(
         &self,
         methods: &[MethodProgram],
         fields: &[FieldProgram],
     ) -> Result<(), PrepareError> {
-        self.validate_at_positions(methods, fields, &[]).map(|_| ())
+        self.validate_with_environment(methods, fields, &ClassEnvironment::test_environment(), &[])
+            .map(|_| ())
+    }
+
+    fn validate_with_environment(
+        &self,
+        methods: &[MethodProgram],
+        fields: &[FieldProgram],
+        environment: &ClassEnvironment,
+        call_sites: &[CallSiteProgram],
+    ) -> Result<Vec<FrameShape>, PrepareError> {
+        self.validate_at_positions_with_environment(methods, fields, &[], environment, call_sites)
     }
 
     /// Validate the method with the same data-flow analysis used at prepare
     /// time, returning only requested instruction-entry facts. Checkpoint
     /// validation uses this to avoid retaining dense verifier state per method.
+    #[cfg(test)]
     fn validate_at_positions(
         &self,
         methods: &[MethodProgram],
         fields: &[FieldProgram],
         requested_positions: &[usize],
     ) -> Result<Vec<FrameShape>, PrepareError> {
+        self.validate_at_positions_with_environment(
+            methods,
+            fields,
+            requested_positions,
+            &ClassEnvironment::test_environment(),
+            &[],
+        )
+    }
+
+    fn validate_at_positions_with_environment(
+        &self,
+        methods: &[MethodProgram],
+        fields: &[FieldProgram],
+        requested_positions: &[usize],
+        environment: &ClassEnvironment,
+        call_sites: &[CallSiteProgram],
+    ) -> Result<Vec<FrameShape>, PrepareError> {
         let instructions = &self.instructions;
         let mut entry = FrameShape {
             stack: Vec::new(),
             locals: vec![None; self.max_locals],
-            constructor_super_initialized: self.constructor && self.owner == ClassId::Object,
+            constructor_super_initialized: self.constructor
+                && environment
+                    .class(self.owner)
+                    .is_some_and(|class| class.superclass.is_none()),
         };
         let mut first_parameter = 0;
-        if self.constructor {
-            entry.locals[0] = Some(VerificationValue::UninitializedThis(self.owner));
+        if !self.is_static {
+            entry.locals[0] = Some(if self.constructor {
+                VerificationValue::UninitializedThis(self.owner)
+            } else {
+                VerificationValue::Reference(self.owner)
+            });
             first_parameter = 1;
         }
         for parameter in &self.parameters {
@@ -998,7 +1371,7 @@ impl MethodProgram {
                         ));
                     }
                     let value = pop_type(&mut out.stack, instruction.pc)?;
-                    if !assignable_to(value, field.value_type) {
+                    if !assignable_to(value, field.value_type, environment) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     vec![index + 1]
@@ -1014,10 +1387,10 @@ impl MethodProgram {
                         ));
                     }
                     let receiver = pop_type(&mut out.stack, instruction.pc)?;
-                    if !matches!(
-                        receiver,
-                        VerificationValue::Reference(ClassId::Guest) | VerificationValue::Null
-                    ) {
+                    if !matches!(receiver, VerificationValue::Null)
+                        && !matches!(receiver, VerificationValue::Reference(class)
+                            if environment.is_assignable(class, field.owner))
+                    {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(verification_value_type(field.value_type));
@@ -1034,14 +1407,14 @@ impl MethodProgram {
                         ));
                     }
                     let value = pop_type(&mut out.stack, instruction.pc)?;
-                    if !assignable_to(value, field.value_type) {
+                    if !assignable_to(value, field.value_type, environment) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     let receiver = pop_type(&mut out.stack, instruction.pc)?;
-                    if !matches!(
-                        receiver,
-                        VerificationValue::Reference(ClassId::Guest) | VerificationValue::Null
-                    ) {
+                    if !matches!(receiver, VerificationValue::Null)
+                        && !matches!(receiver, VerificationValue::Reference(class)
+                            if environment.is_assignable(class, field.owner))
+                    {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     vec![index + 1]
@@ -1119,6 +1492,12 @@ impl MethodProgram {
                 }
                 Op::Call(target) => {
                     let callee = &methods[target];
+                    if !callee.is_static && !callee.constructor {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
                     let parameter_count = callee.parameters.len();
                     let receiver_count = usize::from(callee.constructor);
                     let needed = parameter_count + receiver_count;
@@ -1129,7 +1508,7 @@ impl MethodProgram {
                     for (value, parameter) in
                         out.stack[argument_start..].iter().zip(&callee.parameters)
                     {
-                        if !assignable_to(*value, *parameter) {
+                        if !assignable_to(*value, *parameter, environment) {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                         }
                     }
@@ -1144,7 +1523,8 @@ impl MethodProgram {
                                 Some((token, VerificationValue::Reference(class)))
                             }
                             VerificationValue::UninitializedThis(class)
-                                if superclass(class) == Some(callee.owner) =>
+                                if environment.class(class).and_then(|info| info.superclass)
+                                    == Some(callee.owner) =>
                             {
                                 Some((
                                     VerificationValue::UninitializedThis(class),
@@ -1162,7 +1542,10 @@ impl MethodProgram {
                     if self.constructor
                         && out.stack.get(base).is_some_and(|receiver| {
                             matches!(receiver, VerificationValue::UninitializedThis(class)
-                                if superclass(*class) == Some(callee.owner))
+                                if environment
+                                    .class(*class)
+                                    .and_then(|info| info.superclass)
+                                    == Some(callee.owner))
                         })
                     {
                         out.constructor_super_initialized = true;
@@ -1181,6 +1564,46 @@ impl MethodProgram {
                         }
                     }
                     match callee.return_type {
+                        ReturnType::Int => out.stack.push(VerificationValue::Int),
+                        ReturnType::Long => out.stack.push(VerificationValue::Long),
+                        ReturnType::Reference(class) => {
+                            out.stack.push(VerificationValue::Reference(class))
+                        }
+                        ReturnType::Void => {}
+                    }
+                    vec![index + 1]
+                }
+                Op::CallInstance(site_id) => {
+                    let call_site = call_sites.get(site_id).ok_or_else(|| {
+                        error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
+                    })?;
+                    let needed = call_site.parameters.len() + 1;
+                    if call_site.targets.is_empty() {
+                        return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
+                    }
+                    let base =
+                        out.stack.len().checked_sub(needed).ok_or_else(|| {
+                            error(instruction.pc, PrepareErrorKind::StackUnderflow)
+                        })?;
+                    let receiver = out.stack[base];
+                    if !is_initialized_reference(receiver)
+                        || !assignable_to(
+                            receiver,
+                            ValueType::Reference(call_site.owner),
+                            environment,
+                        )
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    for (value, parameter) in
+                        out.stack[base + 1..].iter().zip(&call_site.parameters)
+                    {
+                        if !assignable_to(*value, *parameter, environment) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    out.stack.truncate(base);
+                    match call_site.return_type {
                         ReturnType::Int => out.stack.push(VerificationValue::Int),
                         ReturnType::Long => out.stack.push(VerificationValue::Long),
                         ReturnType::Reference(class) => {
@@ -1218,7 +1641,7 @@ impl MethodProgram {
                     let ReturnType::Reference(class) = self.return_type else {
                         unreachable!();
                     };
-                    if !assignable_to(out.stack[0], ValueType::Reference(class)) {
+                    if !assignable_to(out.stack[0], ValueType::Reference(class), environment) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     has_return = true;
@@ -1239,7 +1662,8 @@ impl MethodProgram {
                     if !matches!(thrown, VerificationValue::Null)
                         && !matches!(
                             thrown,
-                            VerificationValue::Reference(class) if is_throwable_class(class)
+                            VerificationValue::Reference(class)
+                                if environment.is_throwable(class)
                         )
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
@@ -1247,7 +1671,10 @@ impl MethodProgram {
                     has_throw = true;
                     Vec::new()
                 }
-                Op::Invoke(_) | Op::InvokeSpecial(_) => {
+                Op::Invoke(_)
+                | Op::InvokeSpecial(_)
+                | Op::InvokeVirtual(_)
+                | Op::InvokeInterface { .. } => {
                     return Err(error(
                         instruction.pc,
                         PrepareErrorKind::InvalidMethodReference,
@@ -1302,7 +1729,14 @@ impl MethodProgram {
                 if successor >= instructions.len() {
                     return Err(error(instruction.pc, PrepareErrorKind::MissingReturn));
                 }
-                merge_successor_state(instructions, &mut states, &mut pending, successor, &out)?;
+                merge_successor_state(
+                    instructions,
+                    &mut states,
+                    &mut pending,
+                    successor,
+                    &out,
+                    environment,
+                )?;
             }
             for (successor, catch_class) in covered_handlers {
                 let mut handler_state = out.clone();
@@ -1316,6 +1750,7 @@ impl MethodProgram {
                     &mut pending,
                     successor,
                     &handler_state,
+                    environment,
                 )?;
             }
         }
@@ -1353,6 +1788,7 @@ fn merge_successor_state(
     pending: &mut VecDeque<usize>,
     successor: usize,
     incoming: &FrameShape,
+    environment: &ClassEnvironment,
 ) -> Result<(), PrepareError> {
     let pc = instructions[successor].pc;
     match &mut states[successor] {
@@ -1366,7 +1802,7 @@ fn merge_successor_state(
             }
             let mut changed = false;
             for (current, incoming) in existing.stack.iter_mut().zip(&incoming.stack) {
-                let merged = merge_reference(*current, *incoming)
+                let merged = merge_reference(*current, *incoming, environment)
                     .ok_or_else(|| error(pc, PrepareErrorKind::TypeMismatch))?;
                 if *current != merged {
                     *current = merged;
@@ -1375,7 +1811,7 @@ fn merge_successor_state(
             }
             for (current, incoming) in existing.locals.iter_mut().zip(&incoming.locals) {
                 let merged = match (*current, *incoming) {
-                    (Some(left), Some(right)) => merge_reference(left, right),
+                    (Some(left), Some(right)) => merge_reference(left, right, environment),
                     _ => None,
                 };
                 if *current != merged {
@@ -1456,13 +1892,20 @@ fn is_uninitialized(value: VerificationValue) -> bool {
     )
 }
 
-fn assignable_to(value: VerificationValue, target: ValueType) -> bool {
+fn assignable_to(
+    value: VerificationValue,
+    target: ValueType,
+    environment: &ClassEnvironment,
+) -> bool {
     match (value, target) {
         (VerificationValue::Int, ValueType::Int) => true,
         (VerificationValue::Long, ValueType::Long) => true,
         (VerificationValue::Null, ValueType::Reference(_)) => true,
         (VerificationValue::Reference(source), ValueType::Reference(target)) => {
-            is_assignable(source, target)
+            environment.is_assignable(source, target)
+                || environment
+                    .class(target)
+                    .is_some_and(|class| class.is_interface)
         }
         _ => false,
     }
@@ -1476,7 +1919,11 @@ fn verification_value_type(value_type: ValueType) -> VerificationValue {
     }
 }
 
-fn merge_reference(left: VerificationValue, right: VerificationValue) -> Option<VerificationValue> {
+fn merge_reference(
+    left: VerificationValue,
+    right: VerificationValue,
+    environment: &ClassEnvironment,
+) -> Option<VerificationValue> {
     if left == right {
         return Some(left);
     }
@@ -1485,9 +1932,9 @@ fn merge_reference(left: VerificationValue, right: VerificationValue) -> Option<
         | (VerificationValue::Reference(class), VerificationValue::Null) => {
             Some(VerificationValue::Reference(class))
         }
-        (VerificationValue::Reference(left), VerificationValue::Reference(right)) => {
-            Some(VerificationValue::Reference(common_superclass(left, right)))
-        }
+        (VerificationValue::Reference(left), VerificationValue::Reference(right)) => Some(
+            VerificationValue::Reference(environment.common_superclass(left, right)),
+        ),
         _ => None,
     }
 }
@@ -1495,7 +1942,7 @@ fn merge_reference(left: VerificationValue, right: VerificationValue) -> Option<
 fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
         ClassId::Object => None,
-        ClassId::Throwable | ClassId::Guest => Some(ClassId::Object),
+        ClassId::Throwable | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Exception => Some(ClassId::Throwable),
         ClassId::RuntimeException => Some(ClassId::Exception),
         ClassId::NullPointerException | ClassId::IllegalMonitorStateException => {
@@ -1515,17 +1962,6 @@ fn is_assignable(actual: ClassId, expected: ClassId) -> bool {
     false
 }
 
-fn common_superclass(left: ClassId, right: ClassId) -> ClassId {
-    let mut candidate = Some(left);
-    while let Some(class) = candidate {
-        if is_assignable(right, class) {
-            return class;
-        }
-        candidate = superclass(class);
-    }
-    ClassId::Object
-}
-
 fn is_throwable_class(class: ClassId) -> bool {
     is_assignable(class, ClassId::Throwable)
 }
@@ -1538,7 +1974,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/RuntimeException" => Some(ClassId::RuntimeException),
         b"java/lang/NullPointerException" => Some(ClassId::NullPointerException),
         b"java/lang/IllegalMonitorStateException" => Some(ClassId::IllegalMonitorStateException),
-        name if name == guest_name => Some(ClassId::Guest),
+        name if name == guest_name => Some(ClassId::User(0)),
         _ => None,
     }
 }
@@ -1551,7 +1987,32 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         ClassId::RuntimeException => root_count.checked_add(3),
         ClassId::NullPointerException => root_count.checked_add(4),
         ClassId::IllegalMonitorStateException => root_count.checked_add(5),
-        ClassId::Guest => None,
+        ClassId::User(_) => None,
+    }
+}
+
+fn register_bootstrap_constructors(environment: &mut ClassEnvironment, root_count: usize) {
+    for class in [
+        ClassId::Object,
+        ClassId::Throwable,
+        ClassId::Exception,
+        ClassId::RuntimeException,
+        ClassId::NullPointerException,
+        ClassId::IllegalMonitorStateException,
+    ] {
+        let Some(program_method) = exception_constructor_id(class, root_count) else {
+            continue;
+        };
+        environment
+            .class_mut(class)
+            .expect("bootstrap class exists")
+            .methods
+            .push(MethodDeclaration {
+                name: b"<init>".to_vec(),
+                descriptor: b"()V".to_vec(),
+                access_flags: 0x0001,
+                program_method: Some(program_method),
+            });
     }
 }
 
@@ -1577,6 +2038,8 @@ fn bootstrap_super_constructor(owner: ClassId, super_constructor: usize) -> Meth
         parameters: Vec::new(),
         return_type: ReturnType::Void,
         owner,
+        access_flags: 0x0001,
+        is_static: false,
         constructor: true,
         name: b"<init>".to_vec(),
         descriptor: b"()V".to_vec(),
@@ -1593,7 +2056,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::RuntimeException => Some("java.lang.RuntimeException"),
         ClassId::NullPointerException => Some("java.lang.NullPointerException"),
         ClassId::IllegalMonitorStateException => Some("java.lang.IllegalMonitorStateException"),
-        ClassId::Guest => None,
+        ClassId::User(_) => None,
     }
 }
 
@@ -1620,6 +2083,118 @@ fn is_return(op: Op) -> bool {
 }
 
 impl IntProgram {
+    /// Prepare one static `()I` root from a closed set of exact class files.
+    /// Class inputs are canonically ordered by internal name for image identity.
+    pub fn prepare_class_bundle_from_bytes(
+        class_files: &[&[u8]],
+        entry_class: &[u8],
+        entry_name: &[u8],
+        entry_descriptor: &[u8],
+    ) -> Result<Self, ReferenceProgramError> {
+        let roots = [(entry_class, entry_name, entry_descriptor)];
+        Self::prepare_class_bundle_inner(class_files, &roots, false)
+    }
+
+    /// Prepare ordered static `()I` roots from one shared closed class bundle.
+    pub fn prepare_scheduler_bundle_from_bytes(
+        class_files: &[&[u8]],
+        entries: &[(&[u8], &[u8], &[u8])],
+    ) -> Result<Self, ReferenceProgramError> {
+        Self::prepare_class_bundle_inner(class_files, entries, true)
+    }
+
+    fn prepare_class_bundle_inner(
+        class_bytes: &[&[u8]],
+        roots: &[(&[u8], &[u8], &[u8])],
+        scheduler: bool,
+    ) -> Result<Self, ReferenceProgramError> {
+        if class_bytes.is_empty()
+            || class_bytes.len() > MAX_CLASSES
+            || roots.is_empty()
+            || scheduler && !(2..=MAX_THREADS).contains(&roots.len())
+            || !scheduler && roots.len() != 1
+            || roots.iter().any(|(class, name, descriptor)| {
+                class.len() > usize::from(u16::MAX)
+                    || name.len() > usize::from(u16::MAX)
+                    || descriptor.len() > usize::from(u16::MAX)
+            })
+        {
+            return Err(ReferenceProgramError::InputTooLarge);
+        }
+        let total_source_bytes = class_bytes
+            .iter()
+            .try_fold(0usize, |total, bytes| total.checked_add(bytes.len()));
+        if total_source_bytes.is_none_or(|total| total > MAX_CHECKPOINT_CLASS_BYTES) {
+            return Err(ReferenceProgramError::InputTooLarge);
+        }
+        let mut parsed = Vec::new();
+        parsed
+            .try_reserve_exact(class_bytes.len())
+            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        for bytes in class_bytes {
+            let class = parse_class(bytes).map_err(ReferenceProgramError::ClassFile)?;
+            let name = class
+                .class_name_bytes()
+                .ok_or_else(|| {
+                    ReferenceProgramError::Prepare(error(
+                        0,
+                        PrepareErrorKind::InvalidClassReference,
+                    ))
+                })?
+                .to_vec();
+            parsed.push((name, *bytes, class));
+        }
+        parsed.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut classes = Vec::new();
+        let mut canonical_bytes = Vec::new();
+        classes
+            .try_reserve_exact(parsed.len())
+            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        canonical_bytes
+            .try_reserve_exact(parsed.len())
+            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        for (_, bytes, class) in parsed {
+            let mut owned = Vec::new();
+            owned
+                .try_reserve_exact(bytes.len())
+                .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+            owned.extend_from_slice(bytes);
+            canonical_bytes.push(owned);
+            classes.push(class);
+        }
+        let mut program = Self::prepare_class_bundle_from_parsed(&classes, roots, scheduler)
+            .map_err(ReferenceProgramError::Prepare)?;
+        let mut launch_entries = Vec::new();
+        launch_entries
+            .try_reserve_exact(roots.len())
+            .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        for (class, name, descriptor) in roots {
+            launch_entries.push((class.to_vec(), name.to_vec(), descriptor.to_vec()));
+        }
+        let (entry_class, entry_name, entry_descriptor) = launch_entries[0].clone();
+        program.checkpoint_identity = Some(ProgramIdentity {
+            preparation_mode: if scheduler {
+                CHECKPOINT_SCHEDULER_PREPARATION_MODE
+            } else {
+                CHECKPOINT_REFERENCE_PREPARATION_MODE
+            },
+            entry_class,
+            entry_name,
+            entry_descriptor,
+            launch_entries,
+            class_files: canonical_bytes,
+        });
+        Ok(program)
+    }
+
+    fn prepare_class_bundle_from_parsed(
+        class_files: &[ClassFile<'_>],
+        roots: &[(&[u8], &[u8], &[u8])],
+        scheduler: bool,
+    ) -> Result<Self, PrepareError> {
+        prepare_bundle_program(class_files, roots, scheduler)
+    }
+
     /// Prepare exactly one static int-return method with either zero or one
     /// int parameter. This checks only the explicitly supported opcode subset.
     pub fn prepare(class: &ClassFile<'_>, name: &[u8]) -> Result<Self, PrepareError> {
@@ -1651,12 +2226,19 @@ impl IntProgram {
     // invokestatic, so its callers and tests do not silently gain new semantics.
     fn verify(code: &Code<'_>, arguments: usize) -> Result<Self, PrepareError> {
         let method = MethodProgram::decode(code, arguments, false)?;
-        method.validate(std::slice::from_ref(&method), &[])?;
+        method.validate_with_environment(
+            std::slice::from_ref(&method),
+            &[],
+            &ClassEnvironment::bootstrap(),
+            &[],
+        )?;
         Ok(Self {
             methods: vec![method],
             entry: 0,
             entries: vec![0],
             fields: Vec::new(),
+            call_sites: Vec::new(),
+            class_environment: ClassEnvironment::bootstrap(),
             checkpoint_identity: None,
         })
     }
@@ -1804,13 +2386,15 @@ impl IntProgram {
             .map(|method| method.expect("queued methods decoded"))
             .collect();
         for method in &methods {
-            method.validate(&methods, &[])?;
+            method.validate_with_environment(&methods, &[], &ClassEnvironment::bootstrap(), &[])?;
         }
         Ok(Self {
             methods,
             entry: 0,
             entries: vec![0],
             fields: Vec::new(),
+            call_sites: Vec::new(),
+            class_environment: ClassEnvironment::bootstrap(),
             checkpoint_identity: None,
         })
     }
@@ -1963,9 +2547,11 @@ impl IntProgram {
             };
             let field_id = fields.len();
             fields.push(FieldProgram {
+                owner: ClassId::User(0),
                 name: name.to_vec(),
                 descriptor: descriptor.to_vec(),
                 value_type,
+                access_flags: member.access_flags,
                 is_static,
                 slot,
             });
@@ -2020,6 +2606,8 @@ impl IntProgram {
             parameters: Vec::new(),
             return_type: ReturnType::Void,
             owner: ClassId::Object,
+            access_flags: 0x0001,
+            is_static: false,
             constructor: true,
             name: INIT_NAME.to_vec(),
             descriptor: VOID_DESCRIPTOR.to_vec(),
@@ -2047,6 +2635,8 @@ impl IntProgram {
             parameters: Vec::new(),
             return_type: ReturnType::Void,
             owner: ClassId::Throwable,
+            access_flags: 0x0001,
+            is_static: false,
             constructor: true,
             name: INIT_NAME.to_vec(),
             descriptor: VOID_DESCRIPTOR.to_vec(),
@@ -2121,7 +2711,9 @@ impl IntProgram {
                     max_locals: 1,
                     parameters: vec![ValueType::Int],
                     return_type: ReturnType::Int,
-                    owner: ClassId::Guest,
+                    owner: ClassId::User(0),
+                    access_flags: member.access_flags,
+                    is_static: true,
                     constructor: false,
                     name: method_name.to_vec(),
                     descriptor: descriptor.to_vec(),
@@ -2141,13 +2733,14 @@ impl IntProgram {
                 code,
                 parameters,
                 return_type,
-                ClassId::Guest,
+                ClassId::User(0),
                 constructor,
                 OpcodeAdmission {
                     calls: true,
                     references: true,
                     monitors: scheduler,
                 },
+                !constructor,
             )?;
             method.name = method_name.to_vec();
             method.descriptor = descriptor.to_vec();
@@ -2199,7 +2792,7 @@ impl IntProgram {
                                     ),
                                 )
                             })?;
-                        if allocated_class == ClassId::Guest
+                        if allocated_class == ClassId::User(0)
                             && class.access_flags & ACC_ABSTRACT != 0
                         {
                             return Err(error(
@@ -2324,7 +2917,7 @@ impl IntProgram {
                                     ),
                                 )
                             })?;
-                        let target_id = if owner_class == ClassId::Guest {
+                        let target_id = if owner_class == ClassId::User(0) {
                             let target_index =
                                 match members_by_signature.get(&(target_name, descriptor)) {
                                     Some(Some(index)) => *index,
@@ -2381,9 +2974,37 @@ impl IntProgram {
             .into_iter()
             .map(|method| method.expect("all bootstrap and reachable methods are present"))
             .collect();
+        let mut class_environment = ClassEnvironment::one_user_class(guest_name);
+        register_bootstrap_constructors(&mut class_environment, entries.len());
+        {
+            let guest = class_environment
+                .class_mut(ClassId::User(0))
+                .expect("single guest class exists");
+            guest.declared_fields = (0..fields.len()).collect();
+            guest.instance_layout = fields
+                .iter()
+                .enumerate()
+                .filter_map(|(field_id, field)| (!field.is_static).then_some(field_id))
+                .collect();
+            guest.instance_field_count = guest.instance_layout.len();
+            for (member_index, member) in class.methods.iter().enumerate() {
+                let (Some(name), Some(descriptor)) = (
+                    class.utf8_bytes(member.name_index),
+                    class.utf8_bytes(member.descriptor_index),
+                ) else {
+                    return Err(error(0, PrepareErrorKind::InvalidMethodReference));
+                };
+                guest.methods.push(MethodDeclaration {
+                    name: name.to_vec(),
+                    descriptor: descriptor.to_vec(),
+                    access_flags: member.access_flags,
+                    program_method: member_to_id[member_index],
+                });
+            }
+        }
         for method in &methods {
             if method.native_hook.is_none() {
-                method.validate(&methods, &fields)?;
+                method.validate_with_environment(&methods, &fields, &class_environment, &[])?;
             }
         }
         Ok(Self {
@@ -2391,6 +3012,8 @@ impl IntProgram {
             entry: 0,
             entries: root_ids,
             fields,
+            call_sites: Vec::new(),
+            class_environment,
             checkpoint_identity: None,
         })
     }
@@ -2426,12 +3049,19 @@ impl IntProgram {
             .try_reserve_exact(class_bytes.len())
             .map_err(|_| ReferenceProgramError::AllocationFailed)?;
         owned_class.extend_from_slice(class_bytes);
+        let entry_class = class
+            .class_name_bytes()
+            .ok_or_else(|| {
+                ReferenceProgramError::Prepare(error(0, PrepareErrorKind::InvalidClassReference))
+            })?
+            .to_vec();
         program.checkpoint_identity = Some(ProgramIdentity {
             preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
+            entry_class: entry_class.clone(),
             entry_name: owned_name,
             entry_descriptor: owned_descriptor,
-            launch_entries: vec![(entry_name.to_vec(), entry_descriptor.to_vec())],
-            class_file: owned_class,
+            launch_entries: vec![(entry_class, entry_name.to_vec(), entry_descriptor.to_vec())],
+            class_files: vec![owned_class],
         });
         Ok(program)
     }
@@ -2457,6 +3087,9 @@ impl IntProgram {
         launch_entries
             .try_reserve_exact(entries.len())
             .map_err(|_| ReferenceProgramError::AllocationFailed)?;
+        let class_name = class.class_name_bytes().ok_or_else(|| {
+            ReferenceProgramError::Prepare(error(0, PrepareErrorKind::InvalidClassReference))
+        })?;
         for (name, descriptor) in entries {
             let mut owned_name = Vec::new();
             owned_name
@@ -2468,9 +3101,9 @@ impl IntProgram {
                 .try_reserve_exact(descriptor.len())
                 .map_err(|_| ReferenceProgramError::AllocationFailed)?;
             owned_descriptor.extend_from_slice(descriptor);
-            launch_entries.push((owned_name, owned_descriptor));
+            launch_entries.push((class_name.to_vec(), owned_name, owned_descriptor));
         }
-        let (entry_name, entry_descriptor) = launch_entries
+        let (_, entry_name, entry_descriptor) = launch_entries
             .first()
             .expect("root count validated")
             .clone();
@@ -2481,10 +3114,11 @@ impl IntProgram {
         owned_class.extend_from_slice(class_bytes);
         program.checkpoint_identity = Some(ProgramIdentity {
             preparation_mode: CHECKPOINT_SCHEDULER_PREPARATION_MODE,
+            entry_class: class_name.to_vec(),
             entry_name,
             entry_descriptor,
             launch_entries,
-            class_file: owned_class,
+            class_files: vec![owned_class],
         });
         Ok(program)
     }
@@ -2684,6 +3318,91 @@ fn parse_reference_descriptor(
         }
     };
     (return_at == signature.len()).then_some((parameters, return_type))
+}
+
+fn parse_reference_descriptor_in(
+    signature: &[u8],
+    environment: &ClassEnvironment,
+) -> Option<(Vec<ValueType>, ReturnType)> {
+    if signature.first() != Some(&b'(') {
+        return None;
+    }
+    let close = signature.iter().position(|byte| *byte == b')')?;
+    let mut parameters = Vec::new();
+    let mut at = 1usize;
+    while at < close {
+        parameters.push(parse_reference_descriptor_type_in(
+            signature,
+            &mut at,
+            close,
+            environment,
+        )?);
+        if parameters.len() > 3 {
+            return None;
+        }
+    }
+    if at != close {
+        return None;
+    }
+    let mut return_at = close + 1;
+    let return_type = if signature.get(return_at) == Some(&b'V') {
+        return_at += 1;
+        ReturnType::Void
+    } else {
+        match parse_reference_descriptor_type_in(
+            signature,
+            &mut return_at,
+            signature.len(),
+            environment,
+        )? {
+            ValueType::Int => ReturnType::Int,
+            ValueType::Long => ReturnType::Long,
+            ValueType::Reference(class) => ReturnType::Reference(class),
+        }
+    };
+    (return_at == signature.len()).then_some((parameters, return_type))
+}
+
+fn parse_reference_descriptor_type_in(
+    signature: &[u8],
+    at: &mut usize,
+    end: usize,
+    environment: &ClassEnvironment,
+) -> Option<ValueType> {
+    match *signature.get(*at)? {
+        b'I' => {
+            *at += 1;
+            Some(ValueType::Int)
+        }
+        b'J' => {
+            *at += 1;
+            Some(ValueType::Long)
+        }
+        b'L' => {
+            let semicolon = signature[*at + 1..end]
+                .iter()
+                .position(|byte| *byte == b';')?
+                + *at
+                + 1;
+            let class_name = &signature[*at + 1..semicolon];
+            *at = semicolon + 1;
+            environment
+                .id_for_name(class_name)
+                .map(ValueType::Reference)
+        }
+        _ => None,
+    }
+}
+
+fn parse_field_descriptor(descriptor: &[u8], environment: &ClassEnvironment) -> Option<ValueType> {
+    match descriptor {
+        b"I" => Some(ValueType::Int),
+        b"J" => Some(ValueType::Long),
+        _ if descriptor.first() == Some(&b'L') && descriptor.last() == Some(&b';') => environment
+            .id_for_name(&descriptor[1..descriptor.len() - 1])
+            .map(ValueType::Reference),
+        _ => None,
+    }
 }
 
 fn parse_reference_descriptor_type(
@@ -3001,6 +3720,1254 @@ fn check_class_admission(class: &ClassFile<'_>) -> Result<(), PrepareError> {
     Ok(())
 }
 
+fn build_class_environment(
+    class_files: &[ClassFile<'_>],
+) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
+    const ACC_PUBLIC: u16 = 0x0001;
+    const ACC_PRIVATE: u16 = 0x0002;
+    const ACC_PROTECTED: u16 = 0x0004;
+    const ACC_STATIC: u16 = 0x0008;
+    const ACC_FINAL: u16 = 0x0010;
+    const ACC_VOLATILE: u16 = 0x0040;
+    const ACC_INTERFACE: u16 = 0x0200;
+    const ACC_ABSTRACT: u16 = 0x0400;
+    const CLASS_FLAGS: u16 = ACC_PUBLIC | ACC_FINAL | 0x0020 | ACC_INTERFACE | ACC_ABSTRACT;
+
+    if class_files.is_empty() || class_files.len() > MAX_CLASSES {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedMethod("class bundle count limit"),
+        ));
+    }
+
+    let mut environment = ClassEnvironment::bootstrap();
+    environment
+        .users
+        .try_reserve_exact(class_files.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+    let mut names = Vec::new();
+    names
+        .try_reserve_exact(class_files.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+
+    for (index, class) in class_files.iter().enumerate() {
+        let name = class
+            .class_name_bytes()
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+        if class.major_version != 48 || class.minor_version != 0 {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("class bundle requires version 48.0"),
+            ));
+        }
+        if class.access_flags & !CLASS_FLAGS != 0
+            || class.access_flags & ACC_PUBLIC == 0
+            || class.access_flags & ACC_FINAL != 0 && class.access_flags & ACC_ABSTRACT != 0
+        {
+            return Err(error(0, PrepareErrorKind::InvalidClassAccessFlags));
+        }
+        if name.is_empty()
+            || name.contains(&b'.')
+            || name.contains(&b';')
+            || name.contains(&b'[')
+            || name.starts_with(b"/")
+            || name.ends_with(b"/")
+            || name.windows(2).any(|part| part == b"//")
+        {
+            return Err(error(0, PrepareErrorKind::InvalidClassReference));
+        }
+        if environment.by_name.contains_key(name) || names.iter().any(|other| other == name) {
+            return Err(error(0, PrepareErrorKind::InvalidClassReference));
+        }
+        let id = ClassId::User(u16::try_from(index).map_err(|_| {
+            error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("class bundle count limit"),
+            )
+        })?);
+        let is_interface = class.access_flags & ACC_INTERFACE != 0;
+        if is_interface && class.access_flags & ACC_ABSTRACT == 0 {
+            return Err(error(0, PrepareErrorKind::InvalidClassAccessFlags));
+        }
+        environment.by_name.insert(name.to_vec(), id);
+        names.push(name.to_vec());
+        environment.users.push(ClassInfo {
+            id,
+            name: name.to_vec(),
+            access_flags: class.access_flags,
+            superclass: None,
+            interfaces: Vec::new(),
+            is_interface,
+            is_abstract: class.access_flags & ACC_ABSTRACT != 0,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
+        });
+    }
+
+    for (index, class) in class_files.iter().enumerate() {
+        let id = ClassId::User(index as u16);
+        let is_interface = environment.class(id).expect("inserted class").is_interface;
+        let superclass = if class.super_class == 0 {
+            None
+        } else {
+            let name = referenced_class_name(class, class.super_class, 0)?;
+            let parent = environment
+                .id_for_name(name)
+                .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+            if is_interface {
+                if parent != ClassId::Object {
+                    return Err(error(0, PrepareErrorKind::InvalidClassReference));
+                }
+                None
+            } else {
+                if environment.class(parent).is_none_or(|parent| {
+                    parent.is_interface || parent.access_flags & ACC_FINAL != 0
+                }) {
+                    return Err(error(0, PrepareErrorKind::InvalidClassReference));
+                }
+                Some(parent)
+            }
+        };
+        if !is_interface && superclass.is_none() {
+            return Err(error(0, PrepareErrorKind::InvalidClassReference));
+        }
+        let mut interfaces = Vec::new();
+        interfaces
+            .try_reserve_exact(class.interfaces.len())
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        for interface_index in &class.interfaces {
+            let name = referenced_class_name(class, *interface_index, 0)?;
+            let interface = environment
+                .id_for_name(name)
+                .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+            if !environment
+                .class(interface)
+                .is_some_and(|info| info.is_interface)
+            {
+                return Err(error(0, PrepareErrorKind::InvalidClassReference));
+            }
+            interfaces.push(interface);
+        }
+        let info = environment.class_mut(id).expect("inserted class");
+        info.superclass = superclass;
+        info.interfaces = interfaces;
+    }
+
+    validate_bundle_hierarchy(&environment)?;
+
+    let mut fields = Vec::new();
+    let mut static_slot = 0usize;
+    for (class_index, class) in class_files.iter().enumerate() {
+        let owner = ClassId::User(class_index as u16);
+        if class.fields.len() > MAX_FIELDS.saturating_sub(fields.len()) {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("field count limit"),
+            ));
+        }
+        for member in &class.fields {
+            let name = class
+                .utf8_bytes(member.name_index)
+                .ok_or_else(|| error(0, PrepareErrorKind::InvalidFieldName))?;
+            validate_field_name(name, 0)?;
+            let descriptor = class
+                .utf8_bytes(member.descriptor_index)
+                .ok_or_else(|| error(0, PrepareErrorKind::InvalidFieldReference))?;
+            let value_type = parse_field_descriptor(descriptor, &environment).ok_or_else(|| {
+                error(
+                    0,
+                    PrepareErrorKind::UnsupportedMethod("field descriptor outside bundle subset"),
+                )
+            })?;
+            if (member.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED)).count_ones() != 1
+            {
+                return Err(error(0, PrepareErrorKind::InvalidFieldAccessFlags));
+            }
+            let allowed =
+                ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED | ACC_STATIC | ACC_FINAL | ACC_VOLATILE;
+            if member.access_flags & !allowed != 0 || member.access_flags & ACC_PROTECTED != 0 {
+                return Err(error(0, PrepareErrorKind::InvalidFieldAccessFlags));
+            }
+            if environment
+                .class(owner)
+                .is_some_and(|info| info.is_interface)
+            {
+                return Err(error(
+                    0,
+                    PrepareErrorKind::UnsupportedMethod("interface fields unsupported"),
+                ));
+            }
+            if member.attributes.iter().any(|attribute| {
+                class.utf8_bytes(attribute.name_index) == Some(b"ConstantValue".as_slice())
+            }) {
+                return Err(error(
+                    0,
+                    PrepareErrorKind::UnsupportedMethod("ConstantValue unsupported"),
+                ));
+            }
+            if fields.iter().any(|field: &FieldProgram| {
+                field.owner == owner && field.name == name && field.descriptor == descriptor
+            }) {
+                return Err(error(0, PrepareErrorKind::DuplicateField));
+            }
+            let field_id = fields.len();
+            let is_static = member.access_flags & ACC_STATIC != 0;
+            let slot = if is_static {
+                let slot = static_slot;
+                static_slot += 1;
+                slot
+            } else {
+                0
+            };
+            fields.push(FieldProgram {
+                owner,
+                name: name.to_vec(),
+                descriptor: descriptor.to_vec(),
+                value_type,
+                access_flags: member.access_flags,
+                is_static,
+                slot,
+            });
+            environment
+                .class_mut(owner)
+                .expect("known owner")
+                .declared_fields
+                .push(field_id);
+        }
+    }
+
+    let mut declared_method_count = 0usize;
+    for (class_index, class) in class_files.iter().enumerate() {
+        let owner = ClassId::User(class_index as u16);
+        let owner_is_interface = environment.class(owner).expect("known owner").is_interface;
+        if class.methods.len() > MAX_METHODS.saturating_sub(declared_method_count) {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("declared method count limit"),
+            ));
+        }
+        declared_method_count += class.methods.len();
+        if class
+            .methods
+            .iter()
+            .any(|member| class.utf8_bytes(member.name_index) == Some(b"<clinit>".as_slice()))
+        {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("class initialization unsupported"),
+            ));
+        }
+        let mut declarations = Vec::new();
+        declarations
+            .try_reserve_exact(class.methods.len())
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        for member in &class.methods {
+            let name = class
+                .utf8_bytes(member.name_index)
+                .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
+            let descriptor = class
+                .utf8_bytes(member.descriptor_index)
+                .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
+            let name_kind = method_name_kind(name, 0)?;
+            let is_constructor = name_kind == MethodNameKind::Constructor;
+            if name_kind == MethodNameKind::ClassInitializer {
+                return Err(error(
+                    0,
+                    PrepareErrorKind::UnsupportedMethod("class initialization unsupported"),
+                ));
+            }
+            if is_constructor {
+                if owner_is_interface
+                    || descriptor != b"()V"
+                    || member.access_flags != ACC_PUBLIC
+                    || member.code.is_none()
+                {
+                    return Err(error(
+                        0,
+                        PrepareErrorKind::UnsupportedMethod(
+                            "only public concrete <init>()V is supported",
+                        ),
+                    ));
+                }
+            } else {
+                let signature = parse_reference_descriptor_in(descriptor, &environment)
+                    .ok_or_else(|| {
+                        error(
+                            0,
+                            PrepareErrorKind::UnsupportedMethod("descriptor outside bundle subset"),
+                        )
+                    })?;
+                let _ = signature;
+                const VISIBILITY: u16 = ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED;
+                const ALLOWED: u16 = VISIBILITY | ACC_STATIC | ACC_FINAL | ACC_ABSTRACT;
+                if member.access_flags & !ALLOWED != 0
+                    || (member.access_flags & VISIBILITY).count_ones() != 1
+                    || member.access_flags & ACC_PROTECTED != 0
+                {
+                    return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
+                }
+                let is_abstract = member.access_flags & ACC_ABSTRACT != 0;
+                if owner_is_interface {
+                    if member.access_flags != (ACC_PUBLIC | ACC_ABSTRACT) || member.code.is_some() {
+                        return Err(error(
+                            0,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "interfaces admit only public abstract methods",
+                            ),
+                        ));
+                    }
+                } else if is_abstract {
+                    if member.access_flags != (ACC_PUBLIC | ACC_ABSTRACT)
+                        || class.access_flags & ACC_ABSTRACT == 0
+                        || member.code.is_some()
+                    {
+                        return Err(error(
+                            0,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "abstract methods require a public abstract class declaration",
+                            ),
+                        ));
+                    }
+                } else if member.code.is_none() {
+                    return Err(error(
+                        0,
+                        PrepareErrorKind::UnsupportedMethod("missing Code"),
+                    ));
+                }
+            }
+            if declarations.iter().any(|method: &MethodDeclaration| {
+                method.name == name && method.descriptor == descriptor
+            }) {
+                return Err(error(0, PrepareErrorKind::AmbiguousMethod));
+            }
+            declarations.push(MethodDeclaration {
+                name: name.to_vec(),
+                descriptor: descriptor.to_vec(),
+                access_flags: member.access_flags,
+                program_method: None,
+            });
+        }
+        environment.class_mut(owner).expect("known owner").methods = declarations;
+    }
+
+    let mut pending = environment
+        .users
+        .iter()
+        .map(|info| info.id)
+        .collect::<Vec<_>>();
+    let mut completed = Vec::new();
+    completed
+        .try_reserve_exact(pending.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+    while !pending.is_empty() {
+        let before = pending.len();
+        let mut index = 0;
+        while index < pending.len() {
+            let id = pending[index];
+            let info = environment.class(id).expect("known class");
+            let parent_ready = info.superclass.is_none_or(|parent| {
+                !matches!(parent, ClassId::User(_)) || completed.contains(&parent)
+            });
+            if !parent_ready {
+                index += 1;
+                continue;
+            }
+            let mut layout = info
+                .superclass
+                .and_then(|parent| environment.class(parent))
+                .map_or_else(Vec::new, |parent| parent.instance_layout.clone());
+            let own_fields = info.declared_fields.clone();
+            for field_id in own_fields {
+                if fields[field_id].is_static {
+                    continue;
+                }
+                fields[field_id].slot = layout.len();
+                layout.push(field_id);
+            }
+            let class = environment.class_mut(id).expect("known class");
+            class.instance_field_count = layout.len();
+            class.instance_layout = layout;
+            completed.push(id);
+            pending.remove(index);
+        }
+        if pending.len() == before {
+            return Err(error(0, PrepareErrorKind::InvalidClassReference));
+        }
+    }
+    Ok((environment, fields))
+}
+
+fn prepare_bundle_program(
+    class_files: &[ClassFile<'_>],
+    roots: &[(&[u8], &[u8], &[u8])],
+    scheduler: bool,
+) -> Result<IntProgram, PrepareError> {
+    const ACC_PUBLIC: u16 = 0x0001;
+    const ACC_PRIVATE: u16 = 0x0002;
+    const ACC_STATIC: u16 = 0x0008;
+    const ACC_SYNCHRONIZED: u16 = 0x0020;
+    const ACC_NATIVE: u16 = 0x0100;
+    const ACC_ABSTRACT: u16 = 0x0400;
+
+    if roots.is_empty() || class_files.is_empty() {
+        return Err(error(0, PrepareErrorKind::MethodNotFound));
+    }
+    let (mut environment, fields) = build_class_environment(class_files)?;
+    for class in &environment.users {
+        if class.is_interface
+            && (!class.declared_fields.is_empty()
+                || !class
+                    .methods
+                    .iter()
+                    .all(|m| m.access_flags == ACC_PUBLIC | ACC_ABSTRACT))
+        {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod(
+                    "interface members outside abstract-method subset",
+                ),
+            ));
+        }
+    }
+
+    let mut root_members = Vec::new();
+    let mut root_ids = Vec::new();
+    let mut seen_roots = BTreeMap::new();
+    root_members
+        .try_reserve_exact(roots.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+    for (class_name, name, descriptor) in roots {
+        if *descriptor != b"()I"
+            || method_name_kind(name, 0)? != MethodNameKind::Ordinary
+            || seen_roots
+                .insert(
+                    (class_name.to_vec(), name.to_vec(), descriptor.to_vec()),
+                    (),
+                )
+                .is_some()
+        {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod(
+                    "root must be a unique public static ()I method",
+                ),
+            ));
+        }
+        let owner = environment
+            .id_for_name(class_name)
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+        let info = environment
+            .class(owner)
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+        let member_index = info
+            .methods
+            .iter()
+            .position(|method| method.name == *name && method.descriptor == *descriptor)
+            .ok_or_else(|| error(0, PrepareErrorKind::MethodNotFound))?;
+        let declaration = &info.methods[member_index];
+        if declaration.access_flags
+            & (ACC_PUBLIC | ACC_STATIC | ACC_ABSTRACT | ACC_SYNCHRONIZED | ACC_NATIVE)
+            != ACC_PUBLIC | ACC_STATIC
+            || info.is_interface
+        {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod(
+                    "root must be public, static, concrete, and unsynchronized",
+                ),
+            ));
+        }
+        root_members.push((owner, member_index));
+    }
+
+    let object_constructor = MethodProgram {
+        instructions: vec![Instruction {
+            pc: 0,
+            op: Op::ReturnVoid,
+        }],
+        code_len: 1,
+        max_stack: 0,
+        max_locals: 1,
+        parameters: Vec::new(),
+        return_type: ReturnType::Void,
+        owner: ClassId::Object,
+        access_flags: ACC_PUBLIC,
+        is_static: false,
+        constructor: true,
+        name: b"<init>".to_vec(),
+        descriptor: b"()V".to_vec(),
+        exception_handlers: Vec::new(),
+        native_hook: None,
+    };
+    let throwable_constructor = MethodProgram {
+        instructions: vec![
+            Instruction {
+                pc: 0,
+                op: Op::LoadReference(0),
+            },
+            Instruction {
+                pc: 1,
+                op: Op::Call(1),
+            },
+            Instruction {
+                pc: 4,
+                op: Op::ReturnVoid,
+            },
+        ],
+        code_len: 5,
+        max_stack: 1,
+        max_locals: 1,
+        parameters: Vec::new(),
+        return_type: ReturnType::Void,
+        owner: ClassId::Throwable,
+        access_flags: ACC_PUBLIC,
+        is_static: false,
+        constructor: true,
+        name: b"<init>".to_vec(),
+        descriptor: b"()V".to_vec(),
+        exception_handlers: Vec::new(),
+        native_hook: None,
+    };
+    let mut methods = vec![None, Some(object_constructor), Some(throwable_constructor)];
+    let mut method_ids = BTreeMap::<(ClassId, usize), usize>::new();
+    let mut pending = VecDeque::new();
+    for (position, (owner, member_index)) in root_members.iter().copied().enumerate() {
+        let method_id = if position == 0 {
+            0
+        } else {
+            methods.push(None);
+            methods.len() - 1
+        };
+        method_ids.insert((owner, member_index), method_id);
+        pending.push_back((owner, member_index));
+        root_ids.push(method_id);
+    }
+    register_bootstrap_constructors(&mut environment, roots.len());
+    methods.push(Some(bootstrap_super_constructor(ClassId::Exception, 2)));
+    methods.push(Some(bootstrap_super_constructor(
+        ClassId::RuntimeException,
+        roots.len() + 2,
+    )));
+    methods.push(Some(bootstrap_super_constructor(
+        ClassId::NullPointerException,
+        roots.len() + 3,
+    )));
+    methods.push(Some(bootstrap_super_constructor(
+        ClassId::IllegalMonitorStateException,
+        roots.len() + 3,
+    )));
+
+    for ((owner, member_index), method_id) in &method_ids {
+        let declaration = environment
+            .class_mut(*owner)
+            .and_then(|class| class.methods.get_mut(*member_index))
+            .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
+        declaration.program_method = Some(*method_id);
+    }
+
+    let mut call_sites = Vec::new();
+    let mut user_method_count = root_members.len();
+    while let Some((owner, member_index)) = pending.pop_front() {
+        let method_id = *method_ids
+            .get(&(owner, member_index))
+            .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
+        let class_index = match owner {
+            ClassId::User(index) => usize::from(index),
+            _ => unreachable!(),
+        };
+        let class = &class_files[class_index];
+        let member = &class.methods[member_index];
+        let declaration = &environment.class(owner).expect("known owner").methods[member_index];
+        let is_constructor = declaration.name == b"<init>";
+        let is_static = declaration.access_flags & ACC_STATIC != 0;
+        if declaration.access_flags & (ACC_SYNCHRONIZED | ACC_NATIVE) != 0 {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod(
+                    "synchronized and native methods are unsupported",
+                ),
+            ));
+        }
+        let (parameters, return_type, catch_classes) = bundle_method_shape(
+            class,
+            member,
+            &environment,
+            owner,
+            is_static,
+            is_constructor,
+        )?;
+        let mut method = MethodProgram::decode_typed_with_admission(
+            member.code.as_ref().expect("checked Code"),
+            parameters,
+            return_type,
+            owner,
+            is_constructor,
+            OpcodeAdmission {
+                calls: true,
+                references: true,
+                monitors: false,
+            },
+            is_static,
+        )?;
+        method.access_flags = declaration.access_flags;
+        method.name = declaration.name.clone();
+        method.descriptor = declaration.descriptor.clone();
+        if method.exception_handlers.len() != catch_classes.len() {
+            return Err(error(0, PrepareErrorKind::InvalidExceptionHandler));
+        }
+        for (handler, catch_class) in method.exception_handlers.iter_mut().zip(catch_classes) {
+            handler.catch_class = catch_class;
+        }
+
+        for instruction in &mut method.instructions {
+            match instruction.op {
+                Op::LongConstant(cp) => {
+                    instruction.op = match class.constant_pool.get(cp as usize) {
+                        Some(Constant::Long(value)) => Op::PushLong(*value),
+                        _ => {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::InvalidConstantReference,
+                            ))
+                        }
+                    };
+                }
+                Op::New(cp) => {
+                    let name = referenced_class_name(class, cp, instruction.pc)?;
+                    let allocated = environment.id_for_name(name).ok_or_else(|| {
+                        error(instruction.pc, PrepareErrorKind::InvalidClassReference)
+                    })?;
+                    let info = environment.class(allocated).expect("resolved class");
+                    if info.is_interface || info.is_abstract {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidClassReference,
+                        ));
+                    }
+                    instruction.op = Op::AllocateObject(allocated);
+                }
+                Op::GetField(cp) | Op::PutField(cp) | Op::GetStatic(cp) | Op::PutStatic(cp) => {
+                    let (field_owner_name, name, descriptor) =
+                        field_reference(class, cp as u16, instruction.pc)?;
+                    let field_owner =
+                        environment.id_for_name(field_owner_name).ok_or_else(|| {
+                            error(instruction.pc, PrepareErrorKind::InvalidFieldReference)
+                        })?;
+                    let field_id = environment
+                        .resolve_field(&fields, field_owner, name, descriptor)
+                        .ok_or_else(|| error(instruction.pc, PrepareErrorKind::UnresolvedField))?;
+                    let field = &fields[field_id];
+                    let is_static = matches!(instruction.op, Op::GetStatic(_) | Op::PutStatic(_));
+                    if field.is_static != is_static
+                        || field.access_flags & ACC_PRIVATE != 0 && field.owner != owner
+                    {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidFieldReference,
+                        ));
+                    }
+                    instruction.op = match instruction.op {
+                        Op::GetField(_) => Op::GetField(field_id),
+                        Op::PutField(_) => Op::PutField(field_id),
+                        Op::GetStatic(_) => Op::GetStatic(field_id),
+                        Op::PutStatic(_) => Op::PutStatic(field_id),
+                        _ => unreachable!(),
+                    };
+                }
+                Op::Invoke(cp) => {
+                    let (target_owner, name, descriptor) =
+                        method_reference(class, cp, instruction.pc)?;
+                    let symbolic_owner =
+                        environment.id_for_name(target_owner).ok_or_else(|| {
+                            error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
+                        })?;
+                    let (declaring_owner, target_index) =
+                        resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
+                            .ok_or_else(|| {
+                                error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
+                            })?;
+                    let target = &environment
+                        .class(declaring_owner)
+                        .expect("declaring class")
+                        .methods[target_index];
+                    if target.access_flags & ACC_STATIC == 0
+                        || target.access_flags & ACC_PRIVATE != 0 && declaring_owner != owner
+                    {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
+                    let target_id = match target.program_method {
+                        Some(id) => id,
+                        None => {
+                            let mut queue = BundleMethodQueue {
+                                class_files,
+                                environment: &mut environment,
+                                methods: &mut methods,
+                                queued: &mut pending,
+                                method_ids: &mut method_ids,
+                                user_method_count: &mut user_method_count,
+                            };
+                            enqueue_bundle_method(
+                                declaring_owner,
+                                target_index,
+                                &mut queue,
+                                instruction.pc,
+                            )
+                        }?,
+                    };
+                    instruction.op = Op::Call(target_id);
+                }
+                Op::InvokeSpecial(cp) => {
+                    let BundleMethodReference {
+                        owner: target_owner_name,
+                        name,
+                        descriptor,
+                        interface: interface_ref,
+                    } = bundle_method_reference(class, cp, instruction.pc)?;
+                    if interface_ref {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
+                    let symbolic_owner =
+                        environment.id_for_name(target_owner_name).ok_or_else(|| {
+                            error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
+                        })?;
+                    if name == b"<init>" {
+                        if descriptor != b"()V" {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::InvalidConstructor,
+                            ));
+                        }
+                        let target = if let Some(id) = environment
+                            .declared_method(symbolic_owner, name, descriptor)
+                            .and_then(|method| method.program_method)
+                        {
+                            id
+                        } else if let Some(id) =
+                            exception_constructor_id(symbolic_owner, roots.len())
+                        {
+                            id
+                        } else if let Some(member_index) =
+                            environment.class(symbolic_owner).and_then(|info| {
+                                info.methods.iter().position(|method| {
+                                    method.name == name && method.descriptor == descriptor
+                                })
+                            })
+                        {
+                            {
+                                let mut queue = BundleMethodQueue {
+                                    class_files,
+                                    environment: &mut environment,
+                                    methods: &mut methods,
+                                    queued: &mut pending,
+                                    method_ids: &mut method_ids,
+                                    user_method_count: &mut user_method_count,
+                                };
+                                enqueue_bundle_method(
+                                    symbolic_owner,
+                                    member_index,
+                                    &mut queue,
+                                    instruction.pc,
+                                )
+                            }?
+                        } else {
+                            return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
+                        };
+                        instruction.op = Op::Call(target);
+                    } else {
+                        let (target_owner, target_index) = if symbolic_owner == owner {
+                            let index = environment
+                                .class(owner)
+                                .and_then(|info| {
+                                    info.methods.iter().position(|method| {
+                                        method.name == name
+                                            && method.descriptor == descriptor
+                                            && method.access_flags & ACC_PRIVATE != 0
+                                    })
+                                })
+                                .ok_or_else(|| {
+                                    error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
+                                })?;
+                            (owner, index)
+                        } else {
+                            if !environment.is_class_assignable(owner, symbolic_owner) {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::InvalidMethodReference,
+                                ));
+                            }
+                            let direct_super = environment
+                                .class(owner)
+                                .and_then(|info| info.superclass)
+                                .ok_or_else(|| {
+                                    error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
+                                })?;
+                            let lookup_start = if environment
+                                .class(owner)
+                                .is_some_and(|info| info.access_flags & 0x0020 != 0)
+                            {
+                                direct_super
+                            } else {
+                                symbolic_owner
+                            };
+                            let (declaring, index) = resolve_symbolic_method(
+                                &environment,
+                                lookup_start,
+                                name,
+                                descriptor,
+                            )
+                            .ok_or_else(|| {
+                                error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
+                            })?;
+                            if environment.class(declaring).expect("method owner").methods[index]
+                                .access_flags
+                                & ACC_STATIC
+                                != 0
+                            {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::InvalidMethodReference,
+                                ));
+                            }
+                            (declaring, index)
+                        };
+                        let target_id = environment
+                            .class(target_owner)
+                            .expect("method owner")
+                            .methods[target_index]
+                            .program_method
+                            .map_or_else(
+                                || {
+                                    let mut queue = BundleMethodQueue {
+                                        class_files,
+                                        environment: &mut environment,
+                                        methods: &mut methods,
+                                        queued: &mut pending,
+                                        method_ids: &mut method_ids,
+                                        user_method_count: &mut user_method_count,
+                                    };
+                                    enqueue_bundle_method(
+                                        target_owner,
+                                        target_index,
+                                        &mut queue,
+                                        instruction.pc,
+                                    )
+                                },
+                                Ok,
+                            )?;
+                        let (parameters, return_type) =
+                            parse_reference_descriptor_in(descriptor, &environment).ok_or_else(
+                                || error(instruction.pc, PrepareErrorKind::InvalidMethodReference),
+                            )?;
+                        call_sites.push(CallSiteProgram {
+                            owner: symbolic_owner,
+                            kind: CallKind::Special,
+                            name: name.to_vec(),
+                            descriptor: descriptor.to_vec(),
+                            parameters,
+                            return_type,
+                            targets: vec![(owner, target_id)],
+                        });
+                        instruction.op = Op::CallInstance(call_sites.len() - 1);
+                    }
+                }
+                Op::InvokeVirtual(cp) | Op::InvokeInterface { index: cp, .. } => {
+                    let is_interface_instruction =
+                        matches!(instruction.op, Op::InvokeInterface { .. });
+                    let BundleMethodReference {
+                        owner: target_owner_name,
+                        name,
+                        descriptor,
+                        interface: interface_ref,
+                    } = bundle_method_reference(class, cp, instruction.pc)?;
+                    if is_interface_instruction != interface_ref {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
+                    let symbolic_owner =
+                        environment.id_for_name(target_owner_name).ok_or_else(|| {
+                            error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
+                        })?;
+                    let owner_is_interface = environment
+                        .class(symbolic_owner)
+                        .is_some_and(|info| info.is_interface);
+                    if owner_is_interface != is_interface_instruction {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
+                    let resolved =
+                        resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
+                            .ok_or_else(|| {
+                                error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
+                            })?;
+                    let declaration = &environment
+                        .class(resolved.0)
+                        .expect("resolved owner")
+                        .methods[resolved.1];
+                    if declaration.access_flags & (ACC_STATIC | ACC_PRIVATE) != 0 {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
+                    let (parameters, return_type) =
+                        parse_reference_descriptor_in(descriptor, &environment).ok_or_else(
+                            || error(instruction.pc, PrepareErrorKind::InvalidMethodReference),
+                        )?;
+                    if let Op::InvokeInterface {
+                        count, reserved, ..
+                    } = instruction.op
+                    {
+                        let words = parameters
+                            .iter()
+                            .map(|parameter| parameter.local_slots())
+                            .sum::<usize>()
+                            + 1;
+                        if reserved != 0 || usize::from(count) != words {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::InvalidMethodReference,
+                            ));
+                        }
+                    }
+                    let mut targets = Vec::new();
+                    let receiver_classes = environment
+                        .users
+                        .iter()
+                        .map(|info| info.id)
+                        .collect::<Vec<_>>();
+                    for receiver_class in receiver_classes {
+                        let receiver = environment
+                            .class(receiver_class)
+                            .expect("bundle receiver class");
+                        if receiver.is_interface
+                            || receiver.is_abstract
+                            || !environment.is_assignable(receiver_class, symbolic_owner)
+                        {
+                            continue;
+                        }
+                        let Some((implementation_owner, implementation_index)) =
+                            select_class_implementation(
+                                &environment,
+                                receiver_class,
+                                name,
+                                descriptor,
+                            )
+                        else {
+                            continue;
+                        };
+                        let implementation = &environment
+                            .class(implementation_owner)
+                            .expect("implementation owner")
+                            .methods[implementation_index];
+                        let implementation_flags = implementation.access_flags;
+                        let existing_target = implementation.program_method;
+                        if implementation_flags & ACC_PUBLIC == 0
+                            || implementation_flags & ACC_STATIC != 0
+                        {
+                            continue;
+                        }
+                        let target_id = match existing_target {
+                            Some(id) => id,
+                            None => {
+                                let mut queue = BundleMethodQueue {
+                                    class_files,
+                                    environment: &mut environment,
+                                    methods: &mut methods,
+                                    queued: &mut pending,
+                                    method_ids: &mut method_ids,
+                                    user_method_count: &mut user_method_count,
+                                };
+                                enqueue_bundle_method(
+                                    implementation_owner,
+                                    implementation_index,
+                                    &mut queue,
+                                    instruction.pc,
+                                )
+                            }?,
+                        };
+                        targets.push((receiver_class, target_id));
+                    }
+                    if targets.is_empty() {
+                        return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
+                    }
+                    let site_id = call_sites.len();
+                    call_sites.push(CallSiteProgram {
+                        owner: symbolic_owner,
+                        kind: if is_interface_instruction {
+                            CallKind::Interface
+                        } else {
+                            CallKind::Virtual
+                        },
+                        name: name.to_vec(),
+                        descriptor: descriptor.to_vec(),
+                        parameters,
+                        return_type,
+                        targets,
+                    });
+                    instruction.op = Op::CallInstance(site_id);
+                }
+                _ => {}
+            }
+        }
+        methods[method_id] = Some(method);
+    }
+
+    let methods = methods
+        .into_iter()
+        .map(|method| method.ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod)))
+        .collect::<Result<Vec<_>, _>>()?;
+    for method in &methods {
+        method.validate_with_environment(&methods, &fields, &environment, &call_sites)?;
+    }
+    let _ = scheduler;
+    Ok(IntProgram {
+        methods,
+        entry: root_ids[0],
+        entries: root_ids,
+        fields,
+        call_sites,
+        class_environment: environment,
+        checkpoint_identity: None,
+    })
+}
+
+struct BundleMethodReference<'bytes> {
+    owner: &'bytes [u8],
+    name: &'bytes [u8],
+    descriptor: &'bytes [u8],
+    interface: bool,
+}
+
+fn bundle_method_reference<'bytes>(
+    class: &ClassFile<'bytes>,
+    cp_index: u16,
+    pc: usize,
+) -> Result<BundleMethodReference<'bytes>, PrepareError> {
+    let (class_index, name_and_type_index, interface_ref) =
+        match class.constant_pool.get(cp_index as usize) {
+            Some(Constant::Methodref {
+                class_index,
+                name_and_type_index,
+            }) => (*class_index, *name_and_type_index, false),
+            Some(Constant::InterfaceMethodref {
+                class_index,
+                name_and_type_index,
+            }) => (*class_index, *name_and_type_index, true),
+            _ => return Err(error(pc, PrepareErrorKind::InvalidMethodReference)),
+        };
+    let owner = referenced_class_name(class, class_index, pc)?;
+    let Some(Constant::NameAndType {
+        name_index,
+        descriptor_index,
+    }) = class.constant_pool.get(name_and_type_index as usize)
+    else {
+        return Err(error(pc, PrepareErrorKind::InvalidMethodReference));
+    };
+    let name = class
+        .utf8_bytes(*name_index)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    let descriptor = class
+        .utf8_bytes(*descriptor_index)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    Ok(BundleMethodReference {
+        owner,
+        name,
+        descriptor,
+        interface: interface_ref,
+    })
+}
+
+fn validate_bundle_hierarchy(environment: &ClassEnvironment) -> Result<(), PrepareError> {
+    for info in &environment.users {
+        let mut class = Some(info.id);
+        let mut seen = Vec::new();
+        while let Some(id) = class {
+            if seen.contains(&id) {
+                return Err(error(0, PrepareErrorKind::InvalidClassReference));
+            }
+            seen.push(id);
+            class = environment.class(id).and_then(|class| class.superclass);
+        }
+        let mut stack = info.interfaces.clone();
+        let mut visited = Vec::new();
+        while let Some(interface) = stack.pop() {
+            if interface == info.id {
+                return Err(error(0, PrepareErrorKind::InvalidClassReference));
+            }
+            if visited.contains(&interface) {
+                continue;
+            }
+            visited.push(interface);
+            if let Some(class) = environment.class(interface) {
+                stack.extend(class.interfaces.iter().copied());
+            }
+            if let Some(parent) = environment
+                .class(interface)
+                .and_then(|class| class.superclass)
+            {
+                stack.extend(
+                    environment
+                        .class(parent)
+                        .map_or(&[][..], |class| class.interfaces.as_slice())
+                        .iter()
+                        .copied(),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn bundle_method_shape(
+    class: &ClassFile<'_>,
+    member: &Member<'_>,
+    environment: &ClassEnvironment,
+    owner: ClassId,
+    is_static: bool,
+    constructor: bool,
+) -> Result<ReferenceMethodShape, PrepareError> {
+    let descriptor = class
+        .utf8_bytes(member.descriptor_index)
+        .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
+    let (parameters, return_type) = if constructor {
+        if descriptor != b"()V" {
+            return Err(error(0, PrepareErrorKind::InvalidConstructor));
+        }
+        (Vec::new(), ReturnType::Void)
+    } else {
+        parse_reference_descriptor_in(descriptor, environment).ok_or_else(|| {
+            error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("descriptor outside bundle subset"),
+            )
+        })?
+    };
+    let code = member
+        .code
+        .as_ref()
+        .ok_or_else(|| error(0, PrepareErrorKind::UnsupportedMethod("missing Code")))?;
+    if code.exceptions.len() > MAX_EXCEPTION_HANDLERS || !code.attributes.is_empty() {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedExceptionHandler("handler or Code attribute limit"),
+        ));
+    }
+    let mut catch_classes = Vec::new();
+    catch_classes
+        .try_reserve_exact(code.exceptions.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+    for handler in &code.exceptions {
+        if handler.catch_type == 0 {
+            catch_classes.push(None);
+            continue;
+        }
+        let name = referenced_class_name(class, handler.catch_type, handler.start_pc as usize)?;
+        let catch = environment.id_for_name(name).ok_or_else(|| {
+            error(
+                handler.start_pc as usize,
+                PrepareErrorKind::UnsupportedExceptionHandler(
+                    "catch class outside the closed bundle",
+                ),
+            )
+        })?;
+        if catch == ClassId::Object {
+            return Err(error(
+                handler.start_pc as usize,
+                PrepareErrorKind::InvalidExceptionHandler,
+            ));
+        }
+        if !environment.is_throwable(catch) {
+            return Err(error(
+                handler.start_pc as usize,
+                PrepareErrorKind::UnsupportedExceptionHandler(
+                    "catch class is not assignable to Throwable",
+                ),
+            ));
+        }
+        catch_classes.push(Some(catch));
+    }
+    let _ = (owner, is_static);
+    Ok((parameters, return_type, catch_classes))
+}
+
+struct BundleMethodQueue<'a, 'bytes> {
+    class_files: &'a [ClassFile<'bytes>],
+    environment: &'a mut ClassEnvironment,
+    methods: &'a mut Vec<Option<MethodProgram>>,
+    queued: &'a mut VecDeque<(ClassId, usize)>,
+    method_ids: &'a mut BTreeMap<(ClassId, usize), usize>,
+    user_method_count: &'a mut usize,
+}
+
+fn enqueue_bundle_method(
+    owner: ClassId,
+    member_index: usize,
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    if let Some(id) = queue.method_ids.get(&(owner, member_index)) {
+        return Ok(*id);
+    }
+    if *queue.user_method_count >= MAX_METHODS {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("reachable method count limit"),
+        ));
+    }
+    let class_index = match owner {
+        ClassId::User(index) => usize::from(index),
+        _ => return Err(error(pc, PrepareErrorKind::UnresolvedMethod)),
+    };
+    let member = queue
+        .class_files
+        .get(class_index)
+        .and_then(|class| class.methods.get(member_index))
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+    if (member.code.is_none() && member.access_flags & 0x0100 == 0)
+        || member.access_flags & 0x0400 != 0
+    {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("abstract target has no executable body"),
+        ));
+    }
+    let method_id = queue.methods.len();
+    queue
+        .methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    queue
+        .queued
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    queue.methods.push(None);
+    queue.queued.push_back((owner, member_index));
+    queue.method_ids.insert((owner, member_index), method_id);
+    if let Some(declaration) = queue
+        .environment
+        .class_mut(owner)
+        .and_then(|class| class.methods.get_mut(member_index))
+    {
+        declaration.program_method = Some(method_id);
+    } else {
+        return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
+    }
+    *queue.user_method_count += 1;
+    Ok(method_id)
+}
+
 fn supported_method_arguments(
     class: &ClassFile<'_>,
     member: &Member<'_>,
@@ -3070,7 +5037,7 @@ pub struct IntFrame {
     method: usize,
     position: usize,
     call_site_pc: Option<usize>,
-    constructor_receiver: Option<ObjectId>,
+    invocation_receiver: Option<ObjectId>,
     constructor_super_initialized: bool,
     stack: Vec<Value>,
     locals: Vec<Option<Value>>,
@@ -3084,16 +5051,12 @@ impl IntFrame {
         arguments: &[Value],
         call_site_pc: Option<usize>,
     ) -> Self {
-        let constructor_receiver = if program.constructor {
-            Some(match receiver.expect("constructor receiver") {
-                Value::Object(id) | Value::UninitializedObject(id) => id,
-                Value::Int(_) | Value::Long(_) | Value::Null => {
-                    unreachable!("validated constructor receiver")
-                }
-            })
-        } else {
-            None
-        };
+        let invocation_receiver = receiver.map(|receiver| match receiver {
+            Value::Object(id) | Value::UninitializedObject(id) => id,
+            Value::Int(_) | Value::Long(_) | Value::Null => {
+                unreachable!("validated instance receiver")
+            }
+        });
         let constructor_super_initialized = program.constructor && program.owner == ClassId::Object;
         let mut locals = vec![None; program.max_locals];
         let mut next = 0;
@@ -3112,7 +5075,7 @@ impl IntFrame {
             method,
             position: 0,
             call_site_pc,
-            constructor_receiver,
+            invocation_receiver,
             constructor_super_initialized,
             stack: Vec::new(),
             locals,
@@ -3122,6 +5085,13 @@ impl IntFrame {
     pub fn method_id(&self) -> usize {
         self.method
     }
+
+    pub fn invocation_receiver(&self) -> Option<ObjectId> {
+        self.invocation_receiver
+    }
+
+    /// Immutable receiver identity for this instance activation, even if guest
+    /// code overwrites local slot zero after entry.
     pub fn operand_stack(&self) -> &[Value] {
         &self.stack
     }
@@ -3159,6 +5129,22 @@ fn default_value(value_type: ValueType) -> Value {
     }
 }
 
+fn runtime_value_assignable(
+    value: Value,
+    target: ValueType,
+    environment: &ClassEnvironment,
+    objects: &[ObjectRecord],
+) -> bool {
+    match (value, target) {
+        (Value::Int(_), ValueType::Int) | (Value::Long(_), ValueType::Long) => true,
+        (Value::Null, ValueType::Reference(_)) => true,
+        (Value::Object(id), ValueType::Reference(expected)) => objects
+            .get(id.0.saturating_sub(1))
+            .is_some_and(|object| environment.is_assignable(object.class, expected)),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionError {
     CallDepthExceeded,
@@ -3169,6 +5155,7 @@ pub enum ExecutionError {
     InvalidMonitorState,
     UnsupportedMonitorTermination,
     SchedulerContextRequired,
+    UnsupportedClassOperation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3473,6 +5460,21 @@ impl IntMachine {
         let frame = self.frames.get(depth)?;
         let method = &self.program.methods[frame.method];
         Some((&method.name, &method.descriptor))
+    }
+    pub fn frame_owner_name(&self, depth: usize) -> Option<&[u8]> {
+        let frame = self.frames.get(depth)?;
+        self.program
+            .class_environment
+            .class_name(self.program.methods.get(frame.method)?.owner)
+    }
+    pub fn method_owner_name(&self, method_id: usize) -> Option<&[u8]> {
+        self.program
+            .class_environment
+            .class_name(self.program.methods.get(method_id)?.owner)
+    }
+    pub fn object_class_name(&self, id: ObjectId) -> Option<&[u8]> {
+        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        self.program.class_environment.class_name(object.class)
     }
     pub fn pc(&self) -> usize {
         self.frame_pc(self.frames.len().saturating_sub(1))
@@ -3790,7 +5792,9 @@ impl IntMachine {
     /// Object references and incomplete constructor chains have no trace view.
     pub fn throwable_trace(&self, id: ObjectId) -> Option<&[ThrowableTraceFrame]> {
         let object = self.objects.get(id.0.checked_sub(1)?)?;
-        if !is_throwable_class(object.class) || !object.construction_complete {
+        if !self.program.class_environment.is_throwable(object.class)
+            || !object.construction_complete
+        {
             return None;
         }
         object.throwable_trace.as_deref()
@@ -3800,7 +5804,9 @@ impl IntMachine {
     /// Throwable constructor. No guest message accessor is implemented.
     pub fn throwable_message(&self, id: ObjectId) -> Option<Value> {
         let object = self.objects.get(id.0.checked_sub(1)?)?;
-        if !is_throwable_class(object.class) || !object.construction_complete {
+        if !self.program.class_environment.is_throwable(object.class)
+            || !object.construction_complete
+        {
             return None;
         }
         Some(Value::Null)
@@ -3809,7 +5815,9 @@ impl IntMachine {
     /// Inspect a built-in exception's actual class name without exposing a guest `Class` API.
     pub fn exception_class_name(&self, id: ObjectId) -> Option<&'static str> {
         let object = self.objects.get(id.0.checked_sub(1)?)?;
-        is_throwable_class(object.class)
+        self.program
+            .class_environment
+            .is_throwable(object.class)
             .then(|| class_name(object.class))
             .flatten()
     }
@@ -3822,16 +5830,70 @@ impl IntMachine {
         self.static_fields.get(field.slot).copied()
     }
 
+    pub fn static_field_for_class(
+        &self,
+        class_name: &[u8],
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<Value> {
+        let owner = self.program.class_environment.id_for_name(class_name)?;
+        let field_id = self.program.class_environment.resolve_field(
+            &self.program.fields,
+            owner,
+            name,
+            descriptor,
+        )?;
+        let field = &self.program.fields[field_id];
+        field
+            .is_static
+            .then(|| self.static_fields.get(field.slot).copied())
+            .flatten()
+    }
+
     /// Read one admitted instance field from a machine-owned guest object.
     pub fn instance_field(&self, id: ObjectId, name: &[u8], descriptor: &[u8]) -> Option<Value> {
         let object = self.objects.get(id.0.checked_sub(1)?)?;
-        if object.class != ClassId::Guest {
+        let mut current = Some(object.class);
+        let field = loop {
+            let class = current?;
+            let info = self.program.class_environment.class(class)?;
+            if let Some(field_id) = info.declared_fields.iter().find(|field_id| {
+                let field = &self.program.fields[**field_id];
+                !field.is_static && field.name == name && field.descriptor == descriptor
+            }) {
+                break &self.program.fields[*field_id];
+            }
+            current = info.superclass;
+        };
+        object.fields.get(field.slot).copied()
+    }
+
+    pub fn instance_field_for_class(
+        &self,
+        id: ObjectId,
+        class_name: &[u8],
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<Value> {
+        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        let owner = self.program.class_environment.id_for_name(class_name)?;
+        if !self
+            .program
+            .class_environment
+            .is_assignable(object.class, owner)
+        {
             return None;
         }
-        let field = self.program.fields.iter().find(|field| {
-            !field.is_static && field.name == name && field.descriptor == descriptor
-        })?;
-        object.fields.get(field.slot).copied()
+        let field_id = self.program.class_environment.resolve_field(
+            &self.program.fields,
+            owner,
+            name,
+            descriptor,
+        )?;
+        let field = &self.program.fields[field_id];
+        (!field.is_static)
+            .then(|| object.fields.get(field.slot).copied())
+            .flatten()
     }
 
     fn creation_trace(&self, current_pc: usize) -> Vec<ThrowableTraceFrame> {
@@ -3888,9 +5950,11 @@ impl IntMachine {
                 .find(|handler| {
                     throwing_pc >= handler.start_pc
                         && throwing_pc < handler.end_pc
-                        && handler
-                            .catch_class
-                            .is_none_or(|catch| is_assignable(thrown_class, catch))
+                        && handler.catch_class.is_none_or(|catch| {
+                            self.program
+                                .class_environment
+                                .is_assignable(thrown_class, catch)
+                        })
                 })
                 .map(|handler| handler.handler_index)
             {
@@ -3910,7 +5974,7 @@ impl IntMachine {
             .objects
             .get(id.0 - 1)
             .expect("verified Throwable identity exists");
-        debug_assert!(is_throwable_class(object.class));
+        debug_assert!(self.program.class_environment.is_throwable(object.class));
         debug_assert!(object.construction_complete);
         let thrown_class = object.class;
         if let Some((frame_index, handler_index)) =
@@ -4075,6 +6139,11 @@ impl IntMachine {
             .as_ref()
             .is_some_and(|context| context.owns_monitor);
         if let Op::Call(target) = instruction.op {
+            let callee = &self.program.methods[target];
+            if !callee.is_static && !callee.constructor {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
             if let Some(operation) = self.program.methods[target].native_hook {
                 return self.begin_host_call(current, target, operation, instruction.pc);
             }
@@ -4096,9 +6165,46 @@ impl IntMachine {
             } else {
                 None
             };
+            if let Some(Value::UninitializedObject(id)) = receiver {
+                let valid_receiver =
+                    self.objects
+                        .get(id.0.saturating_sub(1))
+                        .is_some_and(|object| {
+                            !object.construction_complete
+                                && self
+                                    .program
+                                    .class_environment
+                                    .is_assignable(object.class, callee.owner)
+                        });
+                if !valid_receiver {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                }
+            } else if receiver.is_some() {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
             let arguments_start = start + receiver_count;
             let arguments = self.frames[current].stack[arguments_start..].to_vec();
-            let trace_capture = if callee.constructor && is_throwable_class(callee.owner) {
+            if arguments
+                .iter()
+                .zip(&callee.parameters)
+                .any(|(value, expected)| {
+                    !runtime_value_assignable(
+                        *value,
+                        *expected,
+                        &self.program.class_environment,
+                        &self.objects,
+                    )
+                })
+            {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
+            let trace_capture = if callee.constructor
+                && self.program.class_environment.is_throwable(callee.owner)
+            {
                 let Some(Value::UninitializedObject(id)) = receiver else {
                     unreachable!("verified exception constructor receiver")
                 };
@@ -4123,6 +6229,92 @@ impl IntMachine {
             if let Some((id, trace)) = trace_capture {
                 self.objects[id.0 - 1].throwable_trace = Some(trace.into_boxed_slice());
             }
+            self.frames[current].position += 1;
+            self.frames[current].stack.truncate(start);
+            self.frames.push(callee_frame);
+            return Step::Advanced { next_pc: self.pc() };
+        }
+        if let Op::CallInstance(site_id) = instruction.op {
+            let Some(site) = self.program.call_sites.get(site_id).cloned() else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            };
+            let needed = site.parameters.len() + 1;
+            let start = self.frames[current]
+                .stack
+                .len()
+                .checked_sub(needed)
+                .expect("verified instance call stack");
+            let receiver = self.frames[current].stack[start];
+            let Value::Object(receiver_id) = receiver else {
+                if receiver == Value::Null {
+                    return self.throw_implicit_exception(
+                        ClassId::NullPointerException,
+                        instruction.pc,
+                        owns_monitor,
+                    );
+                }
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            };
+            let Some(object) = self.objects.get(receiver_id.0.saturating_sub(1)) else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            };
+            if !self
+                .program
+                .class_environment
+                .is_assignable(object.class, site.owner)
+            {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
+            let target = match site.kind {
+                CallKind::Special => site.targets.first().map(|(_, method)| *method),
+                CallKind::Virtual | CallKind::Interface => site
+                    .targets
+                    .iter()
+                    .find(|(class, _)| *class == object.class)
+                    .map(|(_, method)| *method),
+            };
+            let Some(target) = target else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            };
+            let callee = &self.program.methods[target];
+            let arguments = &self.frames[current].stack[start + 1..];
+            if callee.is_static
+                || callee.constructor
+                || callee.name != site.name
+                || callee.descriptor != site.descriptor
+                || arguments.len() != callee.parameters.len()
+                || arguments
+                    .iter()
+                    .zip(&callee.parameters)
+                    .any(|(value, expected)| {
+                        !runtime_value_assignable(
+                            *value,
+                            *expected,
+                            &self.program.class_environment,
+                            &self.objects,
+                        )
+                    })
+            {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
+            if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
+                self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
+                return Step::Failed(ExecutionError::CallDepthExceeded);
+            }
+            let argument_values = arguments.to_vec();
+            let callee_frame = IntFrame::new(
+                target,
+                callee,
+                Some(receiver),
+                &argument_values,
+                Some(instruction.pc),
+            );
             self.frames[current].position += 1;
             self.frames[current].stack.truncate(start);
             self.frames.push(callee_frame);
@@ -4159,6 +6351,83 @@ impl IntMachine {
                 );
             }
         }
+        if let Op::GetField(field_id) | Op::PutField(field_id) = instruction.op {
+            let field = &self.program.fields[field_id];
+            let receiver_offset = usize::from(matches!(instruction.op, Op::PutField(_))) + 1;
+            let receiver_index = self.frames[current].stack.len() - receiver_offset;
+            let receiver_id = match self.frames[current].stack[receiver_index] {
+                Value::Object(id) => id,
+                _ => {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                }
+            };
+            let valid_receiver = self
+                .objects
+                .get(receiver_id.0.saturating_sub(1))
+                .is_some_and(|object| {
+                    self.program
+                        .class_environment
+                        .is_assignable(object.class, field.owner)
+                });
+            if !valid_receiver {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
+            if matches!(instruction.op, Op::PutField(_)) {
+                let value = *self.frames[current]
+                    .stack
+                    .last()
+                    .expect("verified field value");
+                if !runtime_value_assignable(
+                    value,
+                    field.value_type,
+                    &self.program.class_environment,
+                    &self.objects,
+                ) {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                }
+            }
+        }
+        if let Op::PutStatic(field_id) = instruction.op {
+            let field = &self.program.fields[field_id];
+            let value = *self.frames[current]
+                .stack
+                .last()
+                .expect("verified static value");
+            if !runtime_value_assignable(
+                value,
+                field.value_type,
+                &self.program.class_environment,
+                &self.objects,
+            ) {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
+        }
+        if instruction.op == Op::ReturnReference {
+            let method = &self.program.methods[method_id];
+            let ReturnType::Reference(expected) = method.return_type else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            };
+            let value = *self.frames[current]
+                .stack
+                .last()
+                .expect("verified reference return");
+            if !runtime_value_assignable(
+                value,
+                ValueType::Reference(expected),
+                &self.program.class_environment,
+                &self.objects,
+            ) {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
+        }
         if matches!(
             instruction.op,
             Op::ReturnInt | Op::ReturnLong | Op::ReturnReference
@@ -4192,7 +6461,11 @@ impl IntMachine {
             let active = &self.frames[current];
             let method = &self.program.methods[active.method];
             if method.constructor
-                && method.owner != ClassId::Object
+                && self
+                    .program
+                    .class_environment
+                    .class(method.owner)
+                    .is_some_and(|info| info.superclass.is_some())
                 && !active.constructor_super_initialized
             {
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
@@ -4202,13 +6475,18 @@ impl IntMachine {
             let method = &self.program.methods[returning.method];
             if method.constructor {
                 let id = returning
-                    .constructor_receiver
+                    .invocation_receiver
                     .expect("constructor frame retains original receiver identity");
                 let returns_to_direct_super = self.frames.last().is_some_and(|caller| {
                     let caller_method = &self.program.methods[caller.method];
                     caller_method.constructor
-                        && caller.constructor_receiver == Some(id)
-                        && superclass(caller_method.owner) == Some(method.owner)
+                        && caller.invocation_receiver == Some(id)
+                        && self
+                            .program
+                            .class_environment
+                            .class(caller_method.owner)
+                            .and_then(|class| class.superclass)
+                            == Some(method.owner)
                 });
                 if returns_to_direct_super {
                     let caller = self
@@ -4239,6 +6517,19 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::ObjectLimitExceeded);
             }
             let id = ObjectId(self.objects.len() + 1);
+            let Some(class_info) = self.program.class_environment.class(class) else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            };
+            let mut object_fields = Vec::with_capacity(class_info.instance_layout.len());
+            for field_id in &class_info.instance_layout {
+                let Some(field) = self.program.fields.get(*field_id) else {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                };
+                object_fields.push(default_value(field.value_type));
+            }
             // `new` commits heap allocation, stack push and PC advancement as
             // one transition after the object budget preflight.
             let frame = &mut self.frames[current];
@@ -4247,16 +6538,7 @@ impl IntMachine {
                 class,
                 construction_complete: false,
                 throwable_trace: None,
-                fields: if class == ClassId::Guest {
-                    self.program
-                        .fields
-                        .iter()
-                        .filter(|field| !field.is_static)
-                        .map(|field| default_value(field.value_type))
-                        .collect()
-                } else {
-                    Vec::new()
-                },
+                fields: object_fields,
             });
             frame.position += 1;
             debug_assert!(
@@ -4462,8 +6744,11 @@ impl IntMachine {
             | Op::ReturnReference
             | Op::ReturnVoid
             | Op::Call(_)
+            | Op::CallInstance(_)
             | Op::Invoke(_)
             | Op::InvokeSpecial(_)
+            | Op::InvokeVirtual(_)
+            | Op::InvokeInterface { .. }
             | Op::New(_)
             | Op::MonitorEnter
             | Op::MonitorExit
@@ -4574,7 +6859,8 @@ impl SchedulerMachine {
                 };
                 !method.parameters.is_empty()
                     || method.return_type != ReturnType::Int
-                    || method.owner != ClassId::Guest
+                    || !matches!(method.owner, ClassId::User(_))
+                    || method.access_flags & 0x0009 != 0x0009
                     || method.constructor
                     || method.native_hook.is_some()
             })
@@ -4672,6 +6958,40 @@ impl SchedulerMachine {
 
     pub fn thread_root_method(&self, thread_id: u64) -> Option<usize> {
         Some(self.context(thread_id)?.root_method)
+    }
+
+    pub fn method_owner_name(&self, method_id: usize) -> Option<&[u8]> {
+        self.engine.method_owner_name(method_id)
+    }
+
+    pub fn thread_frame_owner_name(&self, thread_id: u64, depth: usize) -> Option<&[u8]> {
+        let frame = self.context(thread_id)?.frames.get(depth)?;
+        self.engine.method_owner_name(frame.method)
+    }
+
+    pub fn object_class_name(&self, id: ObjectId) -> Option<&[u8]> {
+        self.engine.object_class_name(id)
+    }
+
+    pub fn static_field_for_class(
+        &self,
+        class_name: &[u8],
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<Value> {
+        self.engine
+            .static_field_for_class(class_name, name, descriptor)
+    }
+
+    pub fn instance_field_for_class(
+        &self,
+        id: ObjectId,
+        class_name: &[u8],
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<Value> {
+        self.engine
+            .instance_field_for_class(id, class_name, name, descriptor)
     }
 
     pub fn thread_frame_pc(&self, thread_id: u64, depth: usize) -> Option<usize> {
@@ -5112,23 +7432,104 @@ impl CheckpointWriter {
     }
 }
 
+fn checkpoint_identity_within_limits(identity: &ProgramIdentity) -> bool {
+    identity.launch_entries.len() <= MAX_THREADS
+        && !identity.launch_entries.is_empty()
+        && !identity.class_files.is_empty()
+        && identity.class_files.len() <= MAX_CLASSES
+        && identity
+            .class_files
+            .iter()
+            .try_fold(0usize, |total, bytes| total.checked_add(bytes.len()))
+            .is_some_and(|total| total <= MAX_CHECKPOINT_CLASS_BYTES)
+        && identity
+            .launch_entries
+            .iter()
+            .all(|(class, name, descriptor)| {
+                class.len() <= usize::from(u16::MAX)
+                    && name.len() <= usize::from(u16::MAX)
+                    && descriptor.len() <= usize::from(u16::MAX)
+            })
+}
+
+fn encode_program_identity(
+    writer: &mut CheckpointWriter,
+    identity: &ProgramIdentity,
+) -> Result<(), CheckpointError> {
+    if !checkpoint_identity_within_limits(identity) {
+        return Err(CheckpointError::InputTooLarge);
+    }
+    writer.u8(identity.preparation_mode)?;
+    writer.u16(identity.launch_entries.len())?;
+    for (class, name, descriptor) in &identity.launch_entries {
+        writer.u16(class.len())?;
+        writer.push(class)?;
+        writer.u16(name.len())?;
+        writer.push(name)?;
+        writer.u16(descriptor.len())?;
+        writer.push(descriptor)?;
+    }
+    writer.u16(identity.class_files.len())?;
+    for class_file in &identity.class_files {
+        writer.u32(class_file.len())?;
+        writer.push(class_file)?;
+    }
+    Ok(())
+}
+
+fn verify_program_identity(
+    reader: &mut CheckpointReader<'_>,
+    identity: &ProgramIdentity,
+) -> Result<(), CheckpointError> {
+    if reader.u8()? != identity.preparation_mode {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    let root_count = bounded_count(reader.u16()?, MAX_THREADS)?;
+    if root_count != identity.launch_entries.len() {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    for (class, name, descriptor) in &identity.launch_entries {
+        let class_len = reader.u16()?;
+        if reader.take(class_len)? != class {
+            return Err(CheckpointError::ProgramMismatch);
+        }
+        let name_len = reader.u16()?;
+        if reader.take(name_len)? != name {
+            return Err(CheckpointError::ProgramMismatch);
+        }
+        let descriptor_len = reader.u16()?;
+        if reader.take(descriptor_len)? != descriptor {
+            return Err(CheckpointError::ProgramMismatch);
+        }
+    }
+    let class_count = bounded_count(reader.u16()?, MAX_CLASSES)?;
+    if class_count != identity.class_files.len() {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    for class_file in &identity.class_files {
+        let class_len = reader.u32()?;
+        if class_len > MAX_CHECKPOINT_CLASS_BYTES {
+            return Err(CheckpointError::InputTooLarge);
+        }
+        if reader.take(class_len)? != class_file {
+            return Err(CheckpointError::ProgramMismatch);
+        }
+    }
+    Ok(())
+}
+
 fn encode_checkpoint(
     machine: &IntMachine,
     identity: &ProgramIdentity,
 ) -> Result<Vec<u8>, CheckpointError> {
     if identity.preparation_mode != CHECKPOINT_REFERENCE_PREPARATION_MODE
-        || identity.class_file.len() > MAX_CHECKPOINT_CLASS_BYTES
+        || !checkpoint_identity_within_limits(identity)
+        || identity.launch_entries.len() != 1
     {
         return Err(CheckpointError::UnsupportedState);
     }
     let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
-    payload.u8(identity.preparation_mode)?;
-    payload.u16(identity.entry_name.len())?;
-    payload.push(&identity.entry_name)?;
-    payload.u16(identity.entry_descriptor.len())?;
-    payload.push(&identity.entry_descriptor)?;
-    payload.u32(identity.class_file.len())?;
-    payload.push(&identity.class_file)?;
+    encode_program_identity(&mut payload, identity)?;
     let pending = match machine.outcome {
         MachineOutcome::Running if machine.pending_host_call.is_none() => None,
         MachineOutcome::AwaitingHost => machine.pending_host_call,
@@ -5168,6 +7569,13 @@ fn encode_checkpoint(
             Some(pc) => {
                 payload.u8(1)?;
                 payload.u16(pc)?;
+            }
+        }
+        match frame.invocation_receiver {
+            None => payload.u8(0)?,
+            Some(id) => {
+                payload.u8(1)?;
+                payload.u16(id.0)?;
             }
         }
         payload.u16(frame.locals.len())?;
@@ -5349,24 +7757,7 @@ fn decode_checkpoint(
     }
 
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
-    if reader.u8()? != identity.preparation_mode {
-        return Err(CheckpointError::ProgramMismatch);
-    }
-    let entry_name_len = reader.u16()?;
-    if reader.take(entry_name_len)? != identity.entry_name {
-        return Err(CheckpointError::ProgramMismatch);
-    }
-    let descriptor_len = reader.u16()?;
-    if reader.take(descriptor_len)? != identity.entry_descriptor {
-        return Err(CheckpointError::ProgramMismatch);
-    }
-    let class_len = reader.u32()?;
-    if class_len > MAX_CHECKPOINT_CLASS_BYTES {
-        return Err(CheckpointError::InputTooLarge);
-    }
-    if reader.take(class_len)? != identity.class_file {
-        return Err(CheckpointError::ProgramMismatch);
-    }
+    verify_program_identity(&mut reader, identity)?;
     let outcome_tag = reader.u8()?;
     let next_request_sequence = reader.u64()?;
     if next_request_sequence == 0 {
@@ -5408,7 +7799,11 @@ fn decode_checkpoint(
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for index in 0..object_count {
-        objects.push(decode_object_record(&mut reader, index + 1)?);
+        objects.push(decode_object_record(
+            &mut reader,
+            index + 1,
+            &program.class_environment,
+        )?);
     }
     let frame_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
     if frame_count == 0 {
@@ -5432,6 +7827,11 @@ fn decode_checkpoint(
         let call_site_pc = match reader.u8()? {
             0 => None,
             1 => Some(reader.u16()?),
+            _ => return Err(CheckpointError::InvalidEncoding),
+        };
+        let invocation_receiver = match reader.u8()? {
+            0 => None,
+            1 => Some(ObjectId(reader.u16()?)),
             _ => return Err(CheckpointError::InvalidEncoding),
         };
         let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
@@ -5460,7 +7860,7 @@ fn decode_checkpoint(
             method: method_id,
             position,
             call_site_pc,
-            constructor_receiver: None,
+            invocation_receiver,
             constructor_super_initialized: false,
             stack,
             locals,
@@ -5526,27 +7926,33 @@ fn decode_value(
     }
 }
 
-fn class_tag(class: ClassId) -> u8 {
+fn class_tag(class: ClassId) -> u16 {
     match class {
-        ClassId::Guest => 1,
-        ClassId::Object => 2,
-        ClassId::Throwable => 3,
-        ClassId::Exception => 4,
-        ClassId::RuntimeException => 5,
-        ClassId::NullPointerException => 6,
-        ClassId::IllegalMonitorStateException => 7,
+        ClassId::User(index) => 0x0100 + index,
+        ClassId::Object => 1,
+        ClassId::Throwable => 2,
+        ClassId::Exception => 3,
+        ClassId::RuntimeException => 4,
+        ClassId::NullPointerException => 5,
+        ClassId::IllegalMonitorStateException => 6,
     }
 }
 
-fn class_from_tag(tag: u8) -> Result<ClassId, CheckpointError> {
+fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId, CheckpointError> {
     match tag {
-        1 => Ok(ClassId::Guest),
-        2 => Ok(ClassId::Object),
-        3 => Ok(ClassId::Throwable),
-        4 => Ok(ClassId::Exception),
-        5 => Ok(ClassId::RuntimeException),
-        6 => Ok(ClassId::NullPointerException),
-        7 => Ok(ClassId::IllegalMonitorStateException),
+        1 => Ok(ClassId::Object),
+        2 => Ok(ClassId::Throwable),
+        3 => Ok(ClassId::Exception),
+        4 => Ok(ClassId::RuntimeException),
+        5 => Ok(ClassId::NullPointerException),
+        6 => Ok(ClassId::IllegalMonitorStateException),
+        0x0100..=0x013f => {
+            let id = ClassId::User((tag - 0x0100) as u16);
+            environment
+                .class(id)
+                .map(|_| id)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
 }
@@ -5557,7 +7963,7 @@ fn encode_object_record(
     object: &ObjectRecord,
 ) -> Result<(), CheckpointError> {
     writer.u16(id)?;
-    writer.u8(class_tag(object.class))?;
+    writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
     writer.u16(object.fields.len())?;
     for value in &object.fields {
@@ -5580,11 +7986,12 @@ fn encode_object_record(
 fn decode_object_record(
     reader: &mut CheckpointReader<'_>,
     expected_id: usize,
+    environment: &ClassEnvironment,
 ) -> Result<ObjectRecord, CheckpointError> {
     if reader.u16()? != expected_id {
         return Err(CheckpointError::InvalidObjectGraph);
     }
-    let class = class_from_tag(reader.u8()?)?;
+    let class = class_from_tag(reader.u16()?, environment)?;
     let construction_complete = match reader.u8()? {
         0 => false,
         1 => true,
@@ -5628,22 +8035,13 @@ fn encode_scheduler_checkpoint(
     identity: &ProgramIdentity,
 ) -> Result<Vec<u8>, CheckpointError> {
     if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
-        || identity.class_file.len() > MAX_CHECKPOINT_CLASS_BYTES
+        || !checkpoint_identity_within_limits(identity)
         || !(2..=MAX_THREADS).contains(&identity.launch_entries.len())
     {
         return Err(CheckpointError::UnsupportedState);
     }
     let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
-    payload.u8(identity.preparation_mode)?;
-    payload.u16(identity.launch_entries.len())?;
-    for (name, descriptor) in &identity.launch_entries {
-        payload.u16(name.len())?;
-        payload.push(name)?;
-        payload.u16(descriptor.len())?;
-        payload.push(descriptor)?;
-    }
-    payload.u32(identity.class_file.len())?;
-    payload.push(&identity.class_file)?;
+    encode_program_identity(&mut payload, identity)?;
     payload.u64(machine.selected.unwrap_or(0))?;
     payload.u8(machine.remaining_quantum)?;
     payload.u64(machine.next_thread_id)?;
@@ -5726,6 +8124,13 @@ fn encode_scheduler_checkpoint(
                     payload.u16(pc)?;
                 }
             }
+            match frame.invocation_receiver {
+                None => payload.u8(0)?,
+                Some(id) => {
+                    payload.u8(1)?;
+                    payload.u16(id.0)?;
+                }
+            }
             payload.u16(frame.locals.len())?;
             for value in &frame.locals {
                 encode_value(&mut payload, *value)?;
@@ -5778,30 +8183,7 @@ fn decode_scheduler_checkpoint(
     }
 
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
-    if reader.u8()? != CHECKPOINT_SCHEDULER_PREPARATION_MODE {
-        return Err(CheckpointError::ProgramMismatch);
-    }
-    let root_count = bounded_count(reader.u16()?, MAX_THREADS)?;
-    if root_count != identity.launch_entries.len() {
-        return Err(CheckpointError::ProgramMismatch);
-    }
-    for (name, descriptor) in &identity.launch_entries {
-        let name_len = reader.u16()?;
-        if reader.take(name_len)? != name {
-            return Err(CheckpointError::ProgramMismatch);
-        }
-        let descriptor_len = reader.u16()?;
-        if reader.take(descriptor_len)? != descriptor {
-            return Err(CheckpointError::ProgramMismatch);
-        }
-    }
-    let class_len = reader.u32()?;
-    if class_len > MAX_CHECKPOINT_CLASS_BYTES {
-        return Err(CheckpointError::InputTooLarge);
-    }
-    if reader.take(class_len)? != identity.class_file {
-        return Err(CheckpointError::ProgramMismatch);
-    }
+    verify_program_identity(&mut reader, identity)?;
 
     let selected = match reader.u64()? {
         0 => None,
@@ -5834,7 +8216,11 @@ fn decode_scheduler_checkpoint(
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for index in 0..object_count {
-        objects.push(decode_object_record(&mut reader, index + 1)?);
+        objects.push(decode_object_record(
+            &mut reader,
+            index + 1,
+            &program.class_environment,
+        )?);
     }
     let monitor_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
     let mut monitors = Vec::new();
@@ -5924,6 +8310,11 @@ fn decode_scheduler_checkpoint(
                 1 => Some(reader.u16()?),
                 _ => return Err(CheckpointError::InvalidEncoding),
             };
+            let invocation_receiver = match reader.u8()? {
+                0 => None,
+                1 => Some(ObjectId(reader.u16()?)),
+                _ => return Err(CheckpointError::InvalidEncoding),
+            };
             let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
             if local_count != method.max_locals {
                 return Err(CheckpointError::InvalidFrame);
@@ -5950,7 +8341,7 @@ fn decode_scheduler_checkpoint(
                 method: method_id,
                 position,
                 call_site_pc,
-                constructor_receiver: None,
+                invocation_receiver,
                 constructor_super_initialized: false,
                 stack,
                 locals,
@@ -6023,7 +8414,7 @@ fn validate_checkpoint_state(
     if !outcome_matches_pending
         || next_request_sequence == 0
         || identity.preparation_mode != CHECKPOINT_REFERENCE_PREPARATION_MODE
-        || identity.class_file.len() > MAX_CHECKPOINT_CLASS_BYTES
+        || !checkpoint_identity_within_limits(identity)
         || identity.entry_descriptor != b"()I"
         || frames.is_empty()
         || frames.len() > MAX_FRAMES
@@ -6031,6 +8422,11 @@ fn validate_checkpoint_state(
         || program.methods.len() > MAX_METHODS + 6
         || program.entry >= program.methods.len()
         || identity.entry_name != program.methods[program.entry].name
+        || program
+            .class_environment
+            .class_name(program.methods[program.entry].owner)
+            != Some(identity.entry_class.as_slice())
+        || !program.methods[program.entry].is_static
         || identity.entry_descriptor != program.methods[program.entry].descriptor
         || program.methods[program.entry].return_type != ReturnType::Int
     {
@@ -6052,10 +8448,9 @@ fn validate_checkpoint_state(
             .methods
             .get(frame.method)
             .ok_or(CheckpointError::InvalidFrame)?;
-        if method.owner != ClassId::Guest
+        if !matches!(method.owner, ClassId::User(_))
             || method.constructor
             || method.native_hook.is_some()
-            || frame.constructor_receiver.is_some()
             || frame.constructor_super_initialized
             || frame.position >= method.instructions.len()
             || frame.locals.len() != method.max_locals
@@ -6064,12 +8459,16 @@ fn validate_checkpoint_state(
             return Err(CheckpointError::UnsupportedState);
         }
         if frame_index == 0 {
-            if frame.method != program.entry || frame.call_site_pc.is_some() {
+            if frame.method != program.entry
+                || frame.call_site_pc.is_some()
+                || frame.invocation_receiver.is_some()
+            {
                 return Err(CheckpointError::InvalidFrame);
             }
         } else if frame.call_site_pc.is_none() {
             return Err(CheckpointError::InvalidFrame);
         }
+        validate_frame_invocation_receiver(frame, method, program, objects)?;
         for value in frame.locals.iter().flatten().copied() {
             validate_heap_reference(value, objects)?;
         }
@@ -6094,9 +8493,11 @@ fn validate_checkpoint_state(
             .binary_search_by_key(&call_pc, |instruction| instruction.pc)
             .map_err(|_| CheckpointError::InvalidFrame)?;
         if parent.position != call_position + 1
-            || !matches!(
-                parent_method.instructions[call_position].op,
-                Op::Call(target) if target == child.method
+            || !checkpoint_call_matches(
+                &program.methods[parent.method].instructions[call_position].op,
+                child,
+                program,
+                objects,
             )
         {
             return Err(CheckpointError::InvalidFrame);
@@ -6158,7 +8559,13 @@ fn validate_checkpoint_state(
             .map_err(|_| CheckpointError::AllocationFailed)?;
         positions.extend(requests.iter().map(|(position, _)| *position));
         let shapes = method
-            .validate_at_positions(&program.methods, &program.fields, &positions)
+            .validate_at_positions_with_environment(
+                &program.methods,
+                &program.fields,
+                &positions,
+                &program.class_environment,
+                &program.call_sites,
+            )
             .map_err(|error| {
                 if error.kind == PrepareErrorKind::AllocationFailed {
                     CheckpointError::AllocationFailed
@@ -6172,6 +8579,7 @@ fn validate_checkpoint_state(
                     validate_frame_against_shape(
                         &frames[frame_index],
                         shape,
+                        program,
                         objects,
                         frame_index + 1 == frames.len() && pending_host_call.is_none(),
                     )?;
@@ -6180,23 +8588,25 @@ fn validate_checkpoint_state(
                     let parent_index = child_index - 1;
                     let parent = &frames[parent_index];
                     let instruction = &program.methods[parent.method].instructions[*position];
-                    let Op::Call(target) = instruction.op else {
-                        return Err(CheckpointError::InvalidFrame);
-                    };
-                    if target != frames[child_index].method {
+                    if !checkpoint_call_matches(
+                        &instruction.op,
+                        &frames[child_index],
+                        program,
+                        objects,
+                    ) {
                         return Err(CheckpointError::InvalidFrame);
                     }
-                    let callee = &program.methods[target];
+                    let callee = &program.methods[frames[child_index].method];
                     let prefix_len = shape
                         .stack
                         .len()
-                        .checked_sub(callee.parameters.len())
+                        .checked_sub(callee.parameters.len() + usize::from(!callee.is_static))
                         .ok_or(CheckpointError::InvalidFrame)?;
                     if parent.stack.len() != prefix_len {
                         return Err(CheckpointError::InvalidFrame);
                     }
                     for (actual, expected) in parent.stack.iter().zip(&shape.stack[..prefix_len]) {
-                        validate_value_against_fact(*actual, *expected, objects)?;
+                        validate_value_against_fact(*actual, *expected, program, objects)?;
                     }
                 }
                 RequestedFact::PendingHost => {
@@ -6219,7 +8629,7 @@ fn validate_checkpoint_state(
                         return Err(CheckpointError::InvalidFrame);
                     }
                     for (actual, expected) in frame.stack.iter().zip(&shape.stack[..prefix_len]) {
-                        validate_value_against_fact(*actual, *expected, objects)?;
+                        validate_value_against_fact(*actual, *expected, program, objects)?;
                     }
                 }
             }
@@ -6250,7 +8660,7 @@ fn validate_scheduler_checkpoint_state(
         next_thread_id,
     } = state;
     if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
-        || identity.class_file.len() > MAX_CHECKPOINT_CLASS_BYTES
+        || !checkpoint_identity_within_limits(identity)
         || !(2..=MAX_THREADS).contains(&identity.launch_entries.len())
         || program.entries.len() != identity.launch_entries.len()
         || contexts.len() != program.entries.len()
@@ -6266,17 +8676,22 @@ fn validate_scheduler_checkpoint_state(
     {
         return Err(CheckpointError::UnsupportedState);
     }
-    for (name, descriptor, method_id) in identity
+    for (class_name, name, descriptor, method_id) in identity
         .launch_entries
         .iter()
         .zip(program.entries.iter().copied())
-        .map(|((name, descriptor), method)| (name, descriptor, method))
+        .map(|((class_name, name, descriptor), method)| (class_name, name, descriptor, method))
     {
         let method = program
             .methods
             .get(method_id)
             .ok_or(CheckpointError::ProgramMismatch)?;
-        if method.name != *name || method.descriptor != *descriptor {
+        if method.name != *name
+            || method.descriptor != *descriptor
+            || program.class_environment.class_name(method.owner) != Some(class_name.as_slice())
+            || !method.is_static
+            || method.constructor
+        {
             return Err(CheckpointError::ProgramMismatch);
         }
     }
@@ -6319,7 +8734,9 @@ fn validate_scheduler_checkpoint_state(
                             .ok_or(CheckpointError::InvalidObjectGraph)?,
                     )
                     .ok_or(CheckpointError::InvalidObjectGraph)?;
-                if !is_throwable_class(object.class) || !object.construction_complete {
+                if !program.class_environment.is_throwable(object.class)
+                    || !object.construction_complete
+                {
                     return Err(CheckpointError::InvalidObjectGraph);
                 }
             }
@@ -6344,10 +8761,9 @@ fn validate_scheduler_checkpoint_state(
                 .methods
                 .get(frame.method)
                 .ok_or(CheckpointError::InvalidFrame)?;
-            if method.owner != ClassId::Guest
+            if !matches!(method.owner, ClassId::User(_))
                 || method.constructor
                 || method.native_hook.is_some()
-                || frame.constructor_receiver.is_some()
                 || frame.constructor_super_initialized
                 || frame.position >= method.instructions.len()
                 || frame.locals.len() != method.max_locals
@@ -6356,12 +8772,16 @@ fn validate_scheduler_checkpoint_state(
                 return Err(CheckpointError::UnsupportedState);
             }
             if depth == 0 {
-                if frame.method != context.root_method || frame.call_site_pc.is_some() {
+                if frame.method != context.root_method
+                    || frame.call_site_pc.is_some()
+                    || frame.invocation_receiver.is_some()
+                {
                     return Err(CheckpointError::InvalidFrame);
                 }
             } else if frame.call_site_pc.is_none() {
                 return Err(CheckpointError::InvalidFrame);
             }
+            validate_frame_invocation_receiver(frame, method, program, objects)?;
             for value in frame.locals.iter().flatten().copied() {
                 validate_scheduler_reference(value, objects)?;
             }
@@ -6507,9 +8927,11 @@ fn validate_scheduler_checkpoint_state(
                 .binary_search_by_key(&call_pc, |instruction| instruction.pc)
                 .map_err(|_| CheckpointError::InvalidFrame)?;
             if parent.position != call_position + 1
-                || !matches!(
-                    parent_method.instructions[call_position].op,
-                    Op::Call(target) if target == child.method
+                || !checkpoint_call_matches(
+                    &parent_method.instructions[call_position].op,
+                    child,
+                    program,
+                    objects,
                 )
             {
                 return Err(CheckpointError::InvalidFrame);
@@ -6539,7 +8961,13 @@ fn validate_scheduler_checkpoint_state(
             .map_err(|_| CheckpointError::AllocationFailed)?;
         positions.extend(requests.iter().map(|(position, _)| *position));
         let shapes = method
-            .validate_at_positions(&program.methods, &program.fields, &positions)
+            .validate_at_positions_with_environment(
+                &program.methods,
+                &program.fields,
+                &positions,
+                &program.class_environment,
+                &program.call_sites,
+            )
             .map_err(|error| {
                 if error.kind == PrepareErrorKind::AllocationFailed {
                     CheckpointError::AllocationFailed
@@ -6554,7 +8982,13 @@ fn validate_scheduler_checkpoint_state(
                     if frame.position != *position {
                         return Err(CheckpointError::InvalidFrame);
                     }
-                    validate_scheduler_frame_against_shape(frame, shape, objects, check_stack)?;
+                    validate_scheduler_frame_against_shape(
+                        frame,
+                        shape,
+                        program,
+                        objects,
+                        check_stack,
+                    )?;
                 }
                 SchedulerRequestedFact::Caller { parent, child } => {
                     let caller = flat_frames[parent];
@@ -6566,23 +9000,24 @@ fn validate_scheduler_checkpoint_state(
                         .instructions
                         .get(*position)
                         .ok_or(CheckpointError::InvalidFrame)?;
-                    let Op::Call(target) = instruction.op else {
-                        return Err(CheckpointError::InvalidFrame);
-                    };
-                    if target != callee.method {
+                    if !checkpoint_call_matches(&instruction.op, callee, program, objects) {
                         return Err(CheckpointError::InvalidFrame);
                     }
-                    let callee_method = &program.methods[target];
+                    let callee_method = &program.methods[callee.method];
                     let prefix_len = shape
                         .stack
                         .len()
-                        .checked_sub(callee_method.parameters.len())
+                        .checked_sub(
+                            callee_method.parameters.len() + usize::from(!callee_method.is_static),
+                        )
                         .ok_or(CheckpointError::InvalidFrame)?;
                     if caller.stack.len() != prefix_len {
                         return Err(CheckpointError::InvalidFrame);
                     }
                     for (actual, expected) in caller.stack.iter().zip(&shape.stack[..prefix_len]) {
-                        validate_scheduler_value_against_fact(*actual, *expected, objects)?;
+                        validate_scheduler_value_against_fact(
+                            *actual, *expected, program, objects,
+                        )?;
                     }
                 }
             }
@@ -6596,7 +9031,10 @@ fn validate_throwable_trace(
     object_class: ClassId,
     trace: &[ThrowableTraceFrame],
 ) -> Result<(), CheckpointError> {
-    if !is_throwable_class(object_class) || trace.is_empty() || trace.len() > MAX_FRAMES {
+    if !program.class_environment.is_throwable(object_class)
+        || trace.is_empty()
+        || trace.len() > MAX_FRAMES
+    {
         return Err(CheckpointError::InvalidObjectGraph);
     }
     for (index, frame) in trace.iter().enumerate() {
@@ -6609,24 +9047,37 @@ fn validate_throwable_trace(
             .iter()
             .find(|instruction| instruction.pc == frame.pc)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
-        if method.owner != ClassId::Guest {
+        if !matches!(method.owner, ClassId::User(_)) {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if let Some(next) = trace.get(index + 1) {
-            if !matches!(instruction.op, Op::Call(target) if target == next.method_id) {
+            let links_to_next = match instruction.op {
+                Op::Call(target) => target == next.method_id,
+                Op::CallInstance(site) => program.call_sites.get(site).is_some_and(|call| {
+                    call.targets
+                        .iter()
+                        .any(|(_, target)| *target == next.method_id)
+                }),
+                _ => false,
+            };
+            if !links_to_next {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
         } else {
-            let constructor = exception_constructor_id(object_class, program.entries.len())
-                .ok_or(CheckpointError::InvalidObjectGraph)?;
-            let explicit_construction =
-                matches!(instruction.op, Op::Call(target) if target == constructor);
+            let explicit_construction = match instruction.op {
+                Op::Call(target) => program
+                    .methods
+                    .get(target)
+                    .is_some_and(|callee| callee.constructor && callee.owner == object_class),
+                _ => false,
+            };
             let implicit_null_fault = object_class == ClassId::NullPointerException
                 && matches!(
                     instruction.op,
                     Op::Throw
                         | Op::GetField(_)
                         | Op::PutField(_)
+                        | Op::CallInstance(_)
                         | Op::MonitorEnter
                         | Op::MonitorExit
                 );
@@ -6652,7 +9103,6 @@ fn validate_object_graph(
         .iter()
         .filter(|field| field.is_static)
         .count();
-    let expected_instance_count = program.fields.len() - expected_static_count;
     if static_fields.len() != expected_static_count {
         return Err(CheckpointError::InvalidObjectGraph);
     }
@@ -6660,27 +9110,34 @@ fn validate_object_graph(
         let value = *static_fields
             .get(field.slot)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
-        validate_typed_value(value, field.value_type, objects)?;
+        validate_typed_value(value, field.value_type, program, objects)?;
     }
     for object in objects {
         if !object.construction_complete {
             return Err(CheckpointError::UnsupportedState);
         }
-        if object.class == ClassId::Guest {
-            if object.fields.len() != expected_instance_count || object.throwable_trace.is_some() {
-                return Err(CheckpointError::InvalidObjectGraph);
-            }
-            for field in program.fields.iter().filter(|field| !field.is_static) {
-                let value = *object
-                    .fields
-                    .get(field.slot)
-                    .ok_or(CheckpointError::InvalidObjectGraph)?;
-                validate_typed_value(value, field.value_type, objects)?;
-            }
-        } else if !object.fields.is_empty() {
+        let class = program
+            .class_environment
+            .class(object.class)
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if class.is_interface
+            || class.is_abstract
+            || object.fields.len() != class.instance_layout.len()
+        {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        if is_throwable_class(object.class) {
+        for field_id in &class.instance_layout {
+            let field = program
+                .fields
+                .get(*field_id)
+                .ok_or(CheckpointError::InvalidObjectGraph)?;
+            let value = *object
+                .fields
+                .get(field.slot)
+                .ok_or(CheckpointError::InvalidObjectGraph)?;
+            validate_typed_value(value, field.value_type, program, objects)?;
+        }
+        if program.class_environment.is_throwable(object.class) {
             let trace = object
                 .throwable_trace
                 .as_deref()
@@ -6702,6 +9159,7 @@ fn validate_scheduler_reference(
 fn validate_scheduler_frame_against_shape(
     frame: &IntFrame,
     shape: &FrameShape,
+    program: &IntProgram,
     objects: &[ObjectRecord],
     check_stack: bool,
 ) -> Result<(), CheckpointError> {
@@ -6714,7 +9172,7 @@ fn validate_scheduler_frame_against_shape(
     validate_long_local_pairs(frame, shape)?;
     if check_stack {
         for (actual, expected) in frame.stack.iter().zip(&shape.stack) {
-            validate_scheduler_value_against_fact(*actual, *expected, objects)?;
+            validate_scheduler_value_against_fact(*actual, *expected, program, objects)?;
         }
     }
     for (actual, expected) in frame.locals.iter().zip(&shape.locals) {
@@ -6724,7 +9182,7 @@ fn validate_scheduler_frame_against_shape(
                 return Err(CheckpointError::InvalidFrame)
             }
             (Some(actual), Some(expected)) => {
-                validate_scheduler_value_against_fact(*actual, *expected, objects)?;
+                validate_scheduler_value_against_fact(*actual, *expected, program, objects)?;
             }
             (Some(actual), None) => validate_scheduler_reference(*actual, objects)?,
             (None, None) => {}
@@ -6736,6 +9194,7 @@ fn validate_scheduler_frame_against_shape(
 fn validate_scheduler_value_against_fact(
     value: Value,
     expected: VerificationValue,
+    program: &IntProgram,
     objects: &[ObjectRecord],
 ) -> Result<(), CheckpointError> {
     validate_scheduler_reference(value, objects)?;
@@ -6751,7 +9210,7 @@ fn validate_scheduler_value_against_fact(
                 )
                 .ok_or(CheckpointError::InvalidObjectGraph)?
                 .class;
-            is_assignable(actual, class)
+            program.class_environment.is_assignable(actual, class)
         }
         (_, VerificationValue::Uninitialized { .. } | VerificationValue::UninitializedThis(_)) => {
             return Err(CheckpointError::UnsupportedState)
@@ -6768,6 +9227,7 @@ fn validate_scheduler_value_against_fact(
 fn validate_frame_against_shape(
     frame: &IntFrame,
     shape: &FrameShape,
+    program: &IntProgram,
     objects: &[ObjectRecord],
     check_stack: bool,
 ) -> Result<(), CheckpointError> {
@@ -6780,7 +9240,7 @@ fn validate_frame_against_shape(
     validate_long_local_pairs(frame, shape)?;
     if check_stack {
         for (actual, expected) in frame.stack.iter().zip(&shape.stack) {
-            validate_value_against_fact(*actual, *expected, objects)?;
+            validate_value_against_fact(*actual, *expected, program, objects)?;
         }
     }
     for (actual, expected) in frame.locals.iter().zip(&shape.locals) {
@@ -6790,7 +9250,7 @@ fn validate_frame_against_shape(
                 return Err(CheckpointError::InvalidFrame)
             }
             (Some(actual), Some(expected)) => {
-                validate_value_against_fact(*actual, *expected, objects)?;
+                validate_value_against_fact(*actual, *expected, program, objects)?;
             }
             (Some(actual), None) => validate_heap_reference(*actual, objects)?,
             (None, None) => {}
@@ -6839,6 +9299,7 @@ fn validate_long_local_pairs(frame: &IntFrame, shape: &FrameShape) -> Result<(),
 fn validate_value_against_fact(
     value: Value,
     expected: VerificationValue,
+    program: &IntProgram,
     objects: &[ObjectRecord],
 ) -> Result<(), CheckpointError> {
     validate_heap_reference(value, objects)?;
@@ -6854,7 +9315,7 @@ fn validate_value_against_fact(
                 )
                 .ok_or(CheckpointError::InvalidObjectGraph)?
                 .class;
-            is_assignable(actual, class)
+            program.class_environment.is_assignable(actual, class)
         }
         (_, VerificationValue::Uninitialized { .. } | VerificationValue::UninitializedThis(_)) => {
             return Err(CheckpointError::UnsupportedState)
@@ -6871,6 +9332,7 @@ fn validate_value_against_fact(
 fn validate_typed_value(
     value: Value,
     expected: ValueType,
+    program: &IntProgram,
     objects: &[ObjectRecord],
 ) -> Result<(), CheckpointError> {
     validate_heap_reference(value, objects)?;
@@ -6886,7 +9348,7 @@ fn validate_typed_value(
                 )
                 .ok_or(CheckpointError::InvalidObjectGraph)?
                 .class;
-            is_assignable(actual, class)
+            program.class_environment.is_assignable(actual, class)
         }
         _ => false,
     };
@@ -6908,6 +9370,77 @@ fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(),
             _ => Err(CheckpointError::InvalidObjectGraph),
         },
         Value::UninitializedObject(_) => Err(CheckpointError::UnsupportedState),
+    }
+}
+
+fn validate_frame_invocation_receiver(
+    frame: &IntFrame,
+    method: &MethodProgram,
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+) -> Result<(), CheckpointError> {
+    if method.is_static {
+        if frame.invocation_receiver.is_none() {
+            return Ok(());
+        }
+        return Err(CheckpointError::InvalidFrame);
+    }
+    let id = frame
+        .invocation_receiver
+        .ok_or(CheckpointError::InvalidFrame)?;
+    let object = objects
+        .get(
+            id.0.checked_sub(1)
+                .ok_or(CheckpointError::InvalidObjectGraph)?,
+        )
+        .ok_or(CheckpointError::InvalidObjectGraph)?;
+    if object.construction_complete
+        && program
+            .class_environment
+            .is_assignable(object.class, method.owner)
+    {
+        Ok(())
+    } else {
+        Err(CheckpointError::InvalidFrame)
+    }
+}
+
+fn checkpoint_call_matches(
+    operation: &Op,
+    child: &IntFrame,
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+) -> bool {
+    match operation {
+        Op::Call(target) => *target == child.method && child.invocation_receiver.is_none(),
+        Op::CallInstance(site_id) => {
+            let Some(receiver_id) = child.invocation_receiver else {
+                return false;
+            };
+            let Some(object) = objects.get(receiver_id.0.saturating_sub(1)) else {
+                return false;
+            };
+            let Some(site) = program.call_sites.get(*site_id) else {
+                return false;
+            };
+            if !program
+                .class_environment
+                .is_assignable(object.class, site.owner)
+            {
+                return false;
+            }
+            match site.kind {
+                CallKind::Special => site
+                    .targets
+                    .first()
+                    .is_some_and(|(_, target)| *target == child.method),
+                CallKind::Virtual | CallKind::Interface => site
+                    .targets
+                    .iter()
+                    .any(|(class, target)| *class == object.class && *target == child.method),
+            }
+        }
+        _ => false,
     }
 }
 
@@ -7318,7 +9851,7 @@ mod tests {
         assert_eq!(vm.step(), Step::Advanced { next_pc: 9 }); // aload_0
         assert_eq!(vm.step(), Step::Advanced { next_pc: 0 }); // invokestatic enters echo
         let echo = &program.methods[vm.frames[1].method];
-        assert_eq!(echo.owner, ClassId::Guest);
+        assert_eq!(echo.owner, ClassId::User(0));
         assert_eq!(echo.parameters, [ValueType::Reference(ClassId::Object)]);
         assert_eq!(echo.return_type, ReturnType::Reference(ClassId::Object));
         assert_eq!(vm.frames[1].locals[0], Some(Value::Object(id)));
@@ -7480,7 +10013,9 @@ mod tests {
             max_locals: 3,
             parameters: vec![ValueType::Reference(ClassId::Throwable)],
             return_type: ReturnType::Int,
-            owner: ClassId::Guest,
+            owner: ClassId::User(0),
+            access_flags: 0x0009,
+            is_static: true,
             constructor: false,
             name: Vec::new(),
             descriptor: Vec::new(),
@@ -7556,7 +10091,9 @@ mod tests {
             max_locals: 2,
             parameters: Vec::new(),
             return_type: ReturnType::Int,
-            owner: ClassId::Guest,
+            owner: ClassId::User(0),
+            access_flags: 0x0009,
+            is_static: true,
             constructor: false,
             name: Vec::new(),
             descriptor: Vec::new(),
@@ -7816,7 +10353,7 @@ mod tests {
         for (pc, op) in [
             Op::Push(0),
             Op::StoreInt(1),
-            Op::AllocateObject(ClassId::Guest),
+            Op::AllocateObject(ClassId::User(0)),
             Op::Duplicate,
             Op::Call(2),
             Op::StoreReference(0),
@@ -7843,7 +10380,9 @@ mod tests {
                 max_locals: 2,
                 parameters: Vec::new(),
                 return_type: ReturnType::Int,
-                owner: ClassId::Guest,
+                owner: ClassId::User(0),
+                access_flags: 0x0009,
+                is_static: true,
                 constructor: false,
                 name: b"evaluate".to_vec(),
                 descriptor: b"()I".to_vec(),
@@ -7861,6 +10400,8 @@ mod tests {
                 parameters: Vec::new(),
                 return_type: ReturnType::Void,
                 owner: ClassId::Object,
+                access_flags: 0x0001,
+                is_static: false,
                 constructor: true,
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
@@ -7887,7 +10428,9 @@ mod tests {
                 max_locals: 1,
                 parameters: Vec::new(),
                 return_type: ReturnType::Void,
-                owner: ClassId::Guest,
+                owner: ClassId::User(0),
+                access_flags: 0x0001,
+                is_static: false,
                 constructor: true,
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
@@ -7903,6 +10446,8 @@ mod tests {
             entry: 0,
             entries: vec![0],
             fields: Vec::new(),
+            call_sites: Vec::new(),
+            class_environment: ClassEnvironment::test_environment(),
             checkpoint_identity: None,
         });
 
@@ -7931,7 +10476,7 @@ mod tests {
                 instructions: vec![
                     Instruction {
                         pc: 0,
-                        op: Op::AllocateObject(ClassId::Guest),
+                        op: Op::AllocateObject(ClassId::User(0)),
                     },
                     Instruction {
                         pc: 1,
@@ -7947,7 +10492,7 @@ mod tests {
                     },
                     Instruction {
                         pc: 4,
-                        op: Op::AllocateObject(ClassId::Guest),
+                        op: Op::AllocateObject(ClassId::User(0)),
                     },
                     Instruction {
                         pc: 5,
@@ -7987,7 +10532,9 @@ mod tests {
                 max_locals: 0,
                 parameters: Vec::new(),
                 return_type: ReturnType::Int,
-                owner: ClassId::Guest,
+                owner: ClassId::User(0),
+                access_flags: 0x0009,
+                is_static: true,
                 constructor: false,
                 name: b"evaluate".to_vec(),
                 descriptor: b"()I".to_vec(),
@@ -8005,6 +10552,8 @@ mod tests {
                 parameters: Vec::new(),
                 return_type: ReturnType::Void,
                 owner: ClassId::Object,
+                access_flags: 0x0001,
+                is_static: false,
                 constructor: true,
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
@@ -8039,7 +10588,9 @@ mod tests {
                 max_locals: 1,
                 parameters: Vec::new(),
                 return_type: ReturnType::Void,
-                owner: ClassId::Guest,
+                owner: ClassId::User(0),
+                access_flags: 0x0001,
+                is_static: false,
                 constructor: true,
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
@@ -8048,9 +10599,11 @@ mod tests {
             },
         ];
         let fields = vec![FieldProgram {
+            owner: ClassId::User(0),
             name: b"other".to_vec(),
             descriptor: b"LGuestStateGraph;".to_vec(),
-            value_type: ValueType::Reference(ClassId::Guest),
+            value_type: ValueType::Reference(ClassId::User(0)),
+            access_flags: 0x0002,
             is_static: true,
             slot: 0,
         }];
@@ -8062,6 +10615,8 @@ mod tests {
             entry: 0,
             entries: vec![0],
             fields,
+            call_sites: Vec::new(),
+            class_environment: ClassEnvironment::test_environment(),
             checkpoint_identity: None,
         };
         let mut vm = IntMachine::new(program);
@@ -8097,7 +10652,9 @@ mod tests {
             max_locals: 0,
             parameters: Vec::new(),
             return_type: ReturnType::Int,
-            owner: ClassId::Guest,
+            owner: ClassId::User(0),
+            access_flags: 0x0009,
+            is_static: true,
             constructor: false,
             name: b"evaluate".to_vec(),
             descriptor: b"()I".to_vec(),
@@ -8105,9 +10662,11 @@ mod tests {
             native_hook: None,
         };
         let fields = vec![FieldProgram {
+            owner: ClassId::User(0),
             name: b"payload".to_vec(),
             descriptor: b"I".to_vec(),
             value_type: ValueType::Int,
+            access_flags: 0x0002,
             is_static: false,
             slot: 0,
         }];
@@ -8119,6 +10678,8 @@ mod tests {
             entry: 0,
             entries: vec![0],
             fields,
+            call_sites: Vec::new(),
+            class_environment: ClassEnvironment::test_environment(),
             checkpoint_identity: None,
         });
         assert_eq!(vm.step(), Step::Advanced { next_pc: 1 });
@@ -8162,7 +10723,9 @@ mod tests {
             max_locals: 0,
             parameters: Vec::new(),
             return_type: ReturnType::Int,
-            owner: ClassId::Guest,
+            owner: ClassId::User(0),
+            access_flags: 0x0009,
+            is_static: true,
             constructor: false,
             name: b"evaluate".to_vec(),
             descriptor: b"()I".to_vec(),
@@ -8177,6 +10740,8 @@ mod tests {
             entry: 0,
             entries: vec![0],
             fields: vm.program.fields.clone(),
+            call_sites: Vec::new(),
+            class_environment: ClassEnvironment::test_environment(),
             checkpoint_identity: None,
         });
         assert_eq!(put_vm.step(), Step::Advanced { next_pc: 1 });
@@ -8266,7 +10831,9 @@ mod tests {
             max_locals: 1,
             parameters: Vec::new(),
             return_type: ReturnType::Void,
-            owner: ClassId::Guest,
+            owner: ClassId::User(0),
+            access_flags: 0x0001,
+            is_static: false,
             constructor: true,
             name: b"<init>".to_vec(),
             descriptor: b"()V".to_vec(),
@@ -8274,9 +10841,11 @@ mod tests {
             native_hook: None,
         };
         let instance_field = [FieldProgram {
+            owner: ClassId::User(0),
             name: b"payload".to_vec(),
             descriptor: b"I".to_vec(),
             value_type: ValueType::Int,
+            access_flags: 0x0002,
             is_static: false,
             slot: 0,
         }];
@@ -8307,7 +10876,9 @@ mod tests {
             max_locals: 1,
             parameters: Vec::new(),
             return_type: ReturnType::Void,
-            owner: ClassId::Guest,
+            owner: ClassId::User(0),
+            access_flags: 0x0001,
+            is_static: false,
             constructor: true,
             name: b"<init>".to_vec(),
             descriptor: b"()V".to_vec(),
@@ -8315,9 +10886,11 @@ mod tests {
             native_hook: None,
         };
         let static_reference_field = [FieldProgram {
+            owner: ClassId::User(0),
             name: b"root".to_vec(),
             descriptor: b"LGuestStateGraph;".to_vec(),
-            value_type: ValueType::Reference(ClassId::Guest),
+            value_type: ValueType::Reference(ClassId::User(0)),
+            access_flags: 0x0002,
             is_static: true,
             slot: 0,
         }];
@@ -8333,13 +10906,13 @@ mod tests {
     }
 
     #[test]
-    fn helper_exception_does_not_complete_or_promote_guest_constructor_receiver() {
+    fn helper_exception_does_not_complete_or_promote_guest_invocation_receiver() {
         let methods = vec![
             MethodProgram {
                 instructions: vec![
                     Instruction {
                         pc: 0,
-                        op: Op::AllocateObject(ClassId::Guest),
+                        op: Op::AllocateObject(ClassId::User(0)),
                     },
                     Instruction {
                         pc: 1,
@@ -8367,7 +10940,9 @@ mod tests {
                 max_locals: 1,
                 parameters: Vec::new(),
                 return_type: ReturnType::Int,
-                owner: ClassId::Guest,
+                owner: ClassId::User(0),
+                access_flags: 0x0009,
+                is_static: true,
                 constructor: false,
                 name: b"evaluate".to_vec(),
                 descriptor: b"()I".to_vec(),
@@ -8385,6 +10960,8 @@ mod tests {
                 parameters: Vec::new(),
                 return_type: ReturnType::Void,
                 owner: ClassId::Object,
+                access_flags: 0x0001,
+                is_static: false,
                 constructor: true,
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
@@ -8415,7 +10992,9 @@ mod tests {
                 max_locals: 1,
                 parameters: Vec::new(),
                 return_type: ReturnType::Void,
-                owner: ClassId::Guest,
+                owner: ClassId::User(0),
+                access_flags: 0x0001,
+                is_static: false,
                 constructor: true,
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
@@ -8446,7 +11025,9 @@ mod tests {
                 max_locals: 0,
                 parameters: Vec::new(),
                 return_type: ReturnType::Void,
-                owner: ClassId::Guest,
+                owner: ClassId::User(0),
+                access_flags: 0x0009,
+                is_static: true,
                 constructor: false,
                 name: b"raise".to_vec(),
                 descriptor: b"()V".to_vec(),
@@ -8474,6 +11055,8 @@ mod tests {
                 parameters: Vec::new(),
                 return_type: ReturnType::Void,
                 owner: ClassId::Throwable,
+                access_flags: 0x0001,
+                is_static: false,
                 constructor: true,
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
@@ -8489,6 +11072,8 @@ mod tests {
             entry: 0,
             entries: vec![0],
             fields: Vec::new(),
+            call_sites: Vec::new(),
+            class_environment: ClassEnvironment::test_environment(),
             checkpoint_identity: None,
         });
 
@@ -8514,7 +11099,7 @@ mod tests {
             &code,
             Vec::new(),
             ReturnType::Int,
-            ClassId::Guest,
+            ClassId::User(0),
             false,
             false,
             false,
@@ -8526,7 +11111,7 @@ mod tests {
             &code,
             Vec::new(),
             ReturnType::Int,
-            ClassId::Guest,
+            ClassId::User(0),
             false,
             true,
             true,
@@ -8539,6 +11124,8 @@ mod tests {
                 entry: 0,
                 entries: vec![0],
                 fields: Vec::new(),
+                call_sites: Vec::new(),
+                class_environment: ClassEnvironment::test_environment(),
                 checkpoint_identity: None,
             })
             .run(10),
@@ -8558,7 +11145,7 @@ mod tests {
                 &bad_code,
                 Vec::new(),
                 ReturnType::Int,
-                ClassId::Guest,
+                ClassId::User(0),
                 false,
                 true,
                 true,
@@ -8579,7 +11166,7 @@ mod tests {
                 &branch_code,
                 Vec::new(),
                 ReturnType::Int,
-                ClassId::Guest,
+                ClassId::User(0),
                 false,
                 true,
                 true,
@@ -8606,7 +11193,7 @@ mod tests {
             &code,
             Vec::new(),
             ReturnType::Int,
-            ClassId::Guest,
+            ClassId::User(0),
             false,
             false,
             true,
@@ -8619,6 +11206,8 @@ mod tests {
                 entry: 0,
                 entries: vec![0],
                 fields: Vec::new(),
+                call_sites: Vec::new(),
+                class_environment: ClassEnvironment::test_environment(),
                 checkpoint_identity: None,
             })
             .run(10),
@@ -9041,7 +11630,7 @@ mod tests {
             &code,
             parameters,
             return_type,
-            ClassId::Guest,
+            ClassId::User(0),
             false,
             false,
             true,
@@ -9477,13 +12066,7 @@ mod tests {
 
     fn set_pending_argument(image: &mut [u8], value: i32) {
         let mut cursor = 20;
-        cursor += 1;
-        let name_len = read_test_u16(image, &mut cursor);
-        cursor += name_len;
-        let descriptor_len = read_test_u16(image, &mut cursor);
-        cursor += descriptor_len;
-        let class_len = read_test_u32(image, &mut cursor);
-        cursor += class_len;
+        skip_test_identity(image, &mut cursor);
         assert_eq!(image[cursor], 1, "pending outcome");
         cursor += 1 + 8;
         assert_eq!(image[cursor], 1, "hostEcho operation");
@@ -9495,16 +12078,26 @@ mod tests {
 
     fn pending_call_site_offset(image: &[u8]) -> usize {
         let mut cursor = 20;
-        cursor += 1;
-        let name_len = read_test_u16(image, &mut cursor);
-        cursor += name_len;
-        let descriptor_len = read_test_u16(image, &mut cursor);
-        cursor += descriptor_len;
-        let class_len = read_test_u32(image, &mut cursor);
-        cursor += class_len;
+        skip_test_identity(image, &mut cursor);
         assert_eq!(image[cursor], 1);
         cursor += 1 + 8 + 1 + 8 + 4;
         cursor
+    }
+
+    fn skip_test_identity(image: &[u8], cursor: &mut usize) {
+        *cursor += 1;
+        let root_count = read_test_u16(image, cursor);
+        for _ in 0..root_count {
+            for _ in 0..3 {
+                let len = read_test_u16(image, cursor);
+                *cursor += len;
+            }
+        }
+        let class_count = read_test_u16(image, cursor);
+        for _ in 0..class_count {
+            let len = read_test_u32(image, cursor);
+            *cursor += len;
+        }
     }
 
     fn read_test_u16(bytes: &[u8], cursor: &mut usize) -> usize {
@@ -9532,7 +12125,7 @@ mod tests {
             .map(|field| default_value(field.value_type))
             .collect();
         machine.engine.objects.push(ObjectRecord {
-            class: ClassId::Guest,
+            class: ClassId::User(0),
             construction_complete: true,
             throwable_trace: None,
             fields,

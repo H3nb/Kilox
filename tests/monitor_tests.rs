@@ -118,10 +118,14 @@ fn first_monitor_entry_offset(image: &[u8]) -> usize {
     cursor += 1;
     let root_count = read_u16(image, &mut cursor);
     for _ in 0..root_count {
-        cursor += read_u16(image, &mut cursor);
-        cursor += read_u16(image, &mut cursor);
+        for _ in 0..3 {
+            cursor += read_u16(image, &mut cursor);
+        }
     }
-    cursor += read_u32(image, &mut cursor);
+    let class_count = read_u16(image, &mut cursor);
+    for _ in 0..class_count {
+        cursor += read_u32(image, &mut cursor);
+    }
     cursor += 8 + 1 + 8;
     let ready_count = read_u16(image, &mut cursor);
     cursor += ready_count * 8;
@@ -131,7 +135,7 @@ fn first_monitor_entry_offset(image: &[u8]) -> usize {
     }
     let object_count = read_u16(image, &mut cursor);
     for _ in 0..object_count {
-        cursor += 2 + 1 + 1;
+        cursor += 2 + 2 + 1;
         let field_count = read_u16(image, &mut cursor);
         for _ in 0..field_count {
             skip_value(image, &mut cursor);

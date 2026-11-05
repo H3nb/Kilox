@@ -307,7 +307,7 @@ the reader must observe 99.
 
 The separate `objectReader` / `objectPublisher` roots publish one constructed
 guest object through a volatile guest-reference field and read its payload from
-the shared heap. Their version-6 checkpoint preserves the reference and object
+the shared heap. Their version-7 checkpoint preserves the reference and object
 field before the reader consumes it. Separate `frameLimit` checks cover
 aggregate frame exhaustion and a valid checkpoint with suspended caller PC 5
 and callee PC 0. The finite `helperResult` root checkpoints with three nested
@@ -336,7 +336,7 @@ Compiler and source hashes are also recorded in [`manifest.json`](manifest.json)
 The fixture checks signed overflow, negation, `i2l` sign extension, narrowing,
 comparison, odd-slot and mixed-parameter helper calls, `dup2`/`pop2`, long
 static and instance fields, and a long local and suspended-caller stack value
-through v6 checkpoint restore. It returns 42 from its arithmetic root and
+through v7 checkpoint restore. It returns 42 from its arithmetic root and
 `0x5566778f` from the checkpoint root. It is **not CLDC-preverified**; these
 are bounded VM execution and codec cases, not a full verifier or CLDC
 conformance result.
@@ -376,7 +376,7 @@ The fixture exercises the fixed exception superclass constructors, alias
 completion, trace capture after a Guest constructor, ordered catches and
 transitive assignability, and a reference join at `Exception`. It checks
 implicit NPE dispatch for null `athrow`, `getfield`, and long-valued
-`putfield`; the last verifies category-2 receiver handling. Its singleton v6
+`putfield`; the last verifies category-2 receiver handling. Its singleton v7
 checkpoint retains a caught NPE's class and fault trace. Scheduler roots cover
 uncaught-context isolation and sharing an NPE graph across restore. A separate
 allocation-cap case checks atomic failure when implicit exception creation
@@ -402,7 +402,7 @@ The compiler ran on Microsoft OpenJDK 17.0.20. The command and hashes are in
 [`manifest.json`](manifest.json). The class is **not CLDC-preverified**.
 
 The test roots contend for a shared reentrant monitor, retain a blocked
-`monitorenter` through v6 checkpoint/restore, then retry after release and
+`monitorenter` through v7 checkpoint/restore, then retry after release and
 observe the published payload. Separate roots exercise catch-all monitor
 cleanup before an uncaught NPE, NPE dispatch and graph restore for null
 `monitorenter`, and a two-monitor deadlock whose all-blocked scheduler state
@@ -414,3 +414,27 @@ instructions; the CLDC 1.1 NPE API defines the null-fault class. The terminal
 disposition for explicitly owned monitors remains
 outside this experiment's claim. No CLDC compatibility, certification, or
 rights clearance follows.
+
+### W21 closed class bundle (bounded class environment)
+
+`BundleAction.java`, `BundleBase.java`, `BundleMiddle.java`, `BundleLeft.java`,
+`BundleRight.java`, `BundleFault.java`, `BundleRoot.java`, and
+`BundleBackground.java` are original GPL-3.0-only sources. ECJ 3.26.0
+(`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) ran on
+Microsoft OpenJDK 17.0.20 with `-source 1.4 -target 1.4 -g:none`. The compiler
+consumed the committed UTF-8/LF source bytes. The exact command, normalized
+source hashes, source lengths, class lengths, class hashes, and expected
+observations for all eight class files are recorded in [`manifest.json`](manifest.json).
+
+The bundle exercises inherited and hidden fields, per-declaring-class static
+slots, constructor chains, virtual dispatch, private and direct-super calls,
+abstract interface declarations and `invokeinterface`, merged interface
+references, mixed long and void calls, a guest `RuntimeException` subclass,
+null invocation faults, and owner-qualified scheduler roots with the same
+method name and descriptor. A checkpoint is taken during a nested instance
+call with a saved caller prefix and immutable invocation receiver. These are
+bounded local execution and v7 checkpoint observations, not a class loader,
+class initialization, full verifier, CLDC-preverified bytecode, MIDP runtime,
+or compatibility result. The class files are original compiler outputs and
+are not preverified.

@@ -58,7 +58,13 @@ fn stop_before_finish_field_read(machine: &mut IntMachine) {
             assert_eq!(machine.operand_stack().len(), 1);
             return;
         }
-        assert!(matches!(machine.step(), Step::Advanced { .. }));
+        let step = machine.step();
+        assert!(
+            matches!(step, Step::Advanced { .. }),
+            "unexpected step {step:?} at {:?} pc {:?}",
+            machine.frame_method_signature(machine.frames().len() - 1),
+            machine.frame_pc(machine.frames().len() - 1),
+        );
     }
     panic!("fixture did not reach its selected safe point");
 }
@@ -320,14 +326,8 @@ fn alter_child_payload_and_rechecksum(image: &mut [u8], payload: i32) {
 
 fn object_field_value_offset(image: &[u8], wanted_id: u16, wanted_field: usize) -> usize {
     let mut cursor = 20;
-    cursor += 1;
-    let name_len = read_u16(image, &mut cursor) as usize;
-    cursor += name_len;
-    let descriptor_len = read_u16(image, &mut cursor) as usize;
-    cursor += descriptor_len;
-    let class_len = read_u32(image, &mut cursor) as usize;
-    cursor += class_len;
-    cursor += 1 + 8; // outcome tag and v6 next request sequence.
+    skip_identity(image, &mut cursor);
+    cursor += 1 + 8; // outcome tag and next request sequence.
     let static_count = read_u16(image, &mut cursor) as usize;
     for _ in 0..static_count {
         skip_value(image, &mut cursor);
@@ -335,7 +335,7 @@ fn object_field_value_offset(image: &[u8], wanted_id: u16, wanted_field: usize) 
     let object_count = read_u16(image, &mut cursor);
     for _ in 0..object_count {
         let id = read_u16(image, &mut cursor);
-        cursor += 2; // class tag and constructor-completion flag.
+        cursor += 3; // class ID and constructor-completion flag.
         let field_count = read_u16(image, &mut cursor) as usize;
         for field_index in 0..field_count {
             let value_offset = cursor;
@@ -462,7 +462,7 @@ fn restore_rejects_invalid_images_atomically_and_unbound_models() {
         assert_eq!(target.run(10_000), Some(0));
     }
 
-    for old_format_version in 1u16..=5 {
+    for old_format_version in 1u16..=6 {
         let mut wrong_format = image.clone();
         wrong_format[8..10].copy_from_slice(&old_format_version.to_be_bytes());
         write_checksum(&mut wrong_format);
@@ -648,22 +648,22 @@ fn assert_atomic_failure(image: Vec<u8>, expected: CheckpointError) {
 fn class_file_bytes_offset(image: &[u8]) -> usize {
     let mut cursor = 20;
     cursor += 1;
-    let name_len = read_u16(image, &mut cursor) as usize;
-    cursor += name_len;
-    let descriptor_len = read_u16(image, &mut cursor) as usize;
-    cursor += descriptor_len;
+    let root_count = read_u16(image, &mut cursor);
+    for _ in 0..root_count {
+        for _ in 0..3 {
+            let len = read_u16(image, &mut cursor) as usize;
+            cursor += len;
+        }
+    }
+    let class_count = read_u16(image, &mut cursor);
+    assert!(class_count > 0);
     cursor + 4
 }
 
 fn first_static_object_id_offset(image: &[u8]) -> usize {
     let mut cursor = 20;
-    cursor += 1;
-    let name_len = read_u16(image, &mut cursor) as usize;
-    cursor += name_len;
-    let descriptor_len = read_u16(image, &mut cursor) as usize;
-    cursor += descriptor_len;
-    let class_len = read_u32(image, &mut cursor) as usize;
-    cursor += class_len + 1 + 8;
+    skip_identity(image, &mut cursor);
+    cursor += 1 + 8;
     let static_count = read_u16(image, &mut cursor) as usize;
     assert!(static_count > 0);
     assert_eq!(image[cursor], 3);
@@ -672,20 +672,15 @@ fn first_static_object_id_offset(image: &[u8]) -> usize {
 
 fn frames_offset(image: &[u8]) -> usize {
     let mut cursor = 20;
-    cursor += 1;
-    let name_len = read_u16(image, &mut cursor) as usize;
-    cursor += name_len;
-    let descriptor_len = read_u16(image, &mut cursor) as usize;
-    cursor += descriptor_len;
-    let class_len = read_u32(image, &mut cursor) as usize;
-    cursor += class_len + 1 + 8;
+    skip_identity(image, &mut cursor);
+    cursor += 1 + 8;
     let static_count = read_u16(image, &mut cursor) as usize;
     for _ in 0..static_count {
         skip_value(image, &mut cursor);
     }
     let object_count = read_u16(image, &mut cursor) as usize;
     for _ in 0..object_count {
-        cursor += 2 + 1 + 1;
+        cursor += 2 + 2 + 1;
         let fields = read_u16(image, &mut cursor) as usize;
         for _ in 0..fields {
             skip_value(image, &mut cursor);
@@ -701,4 +696,20 @@ fn frames_offset(image: &[u8]) -> usize {
         }
     }
     cursor + 2 // frame count precedes the first record.
+}
+
+fn skip_identity(image: &[u8], cursor: &mut usize) {
+    *cursor += 1;
+    let root_count = read_u16(image, cursor);
+    for _ in 0..root_count {
+        for _ in 0..3 {
+            let len = read_u16(image, cursor) as usize;
+            *cursor += len;
+        }
+    }
+    let class_count = read_u16(image, cursor);
+    for _ in 0..class_count {
+        let len = read_u32(image, cursor) as usize;
+        *cursor += len;
+    }
 }

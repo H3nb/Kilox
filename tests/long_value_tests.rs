@@ -202,7 +202,7 @@ fn long_locals_fields_and_suspended_caller_prefix_survive_checkpoint() {
     let mut restored = single(b"checkpointRoot");
     restored
         .restore_checkpoint(&image)
-        .expect("restore long values with matching v6 semantics");
+        .expect("restore long values with matching v7 semantics");
     assert_eq!(restored.checkpoint().unwrap(), image);
     let source_trace = int_continuation(&mut source);
     let restored_trace = int_continuation(&mut restored);
@@ -327,7 +327,7 @@ fn long_scheduler_process_worker() {
     match role.as_str() {
         "A" => {
             wait_for_long_scheduler_witness(&mut vm);
-            let image = vm.checkpoint().expect("encode v6 scheduler long state");
+            let image = vm.checkpoint().expect("encode v7 scheduler long state");
             let mut file = File::create(&image_path).unwrap();
             file.write_all(&image).unwrap();
             file.sync_all().unwrap();
@@ -443,19 +443,9 @@ fn assert_success(output: &Output, worker: &str) {
 }
 
 fn scheduler_static_offsets(image: &[u8]) -> Vec<usize> {
-    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
     let mut offset = 20usize;
-    offset += 1;
-    let roots = read_u16(image, offset);
-    offset += 2;
-    for _ in 0..roots {
-        let name_len = read_u16(image, offset);
-        offset += 2 + name_len;
-        let descriptor_len = read_u16(image, offset);
-        offset += 2 + descriptor_len;
-    }
-    let class_len = read_u32(image, offset);
-    offset += 4 + class_len;
+    offset = skip_program_identity(image, offset);
     offset += 8 + 1 + 8;
     let ready_count = read_u16(image, offset);
     offset += 2 + ready_count * 8;
@@ -477,19 +467,9 @@ fn new_long_scheduler() -> SchedulerMachine {
 }
 
 fn scheduler_stack_count_offset(image: &[u8], wanted_thread_id: u64) -> usize {
-    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
     let mut offset = 20usize;
-    offset += 1;
-    let root_count = read_u16(image, offset);
-    offset += 2;
-    for _ in 0..root_count {
-        let name_len = read_u16(image, offset);
-        offset += 2 + name_len;
-        let descriptor_len = read_u16(image, offset);
-        offset += 2 + descriptor_len;
-    }
-    let class_len = read_u32(image, offset);
-    offset += 4 + class_len;
+    offset = skip_program_identity(image, offset);
     offset += 8 + 1 + 8;
     let ready_count = read_u16(image, offset);
     offset += 2 + ready_count * 8;
@@ -536,6 +516,11 @@ fn scheduler_stack_count_offset(image: &[u8], wanted_thread_id: u64) -> usize {
             } else {
                 offset += 1;
             }
+            if image[offset] == 1 {
+                offset += 1 + 2;
+            } else {
+                offset += 1;
+            }
             let local_count = read_u16(image, offset);
             offset += 2;
             for _ in 0..local_count {
@@ -569,15 +554,9 @@ fn alter_saved_long(image: &mut [u8], value: i64) {
 }
 
 fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) -> usize {
-    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
     let mut offset = 20usize;
-    offset += 1;
-    let name_len = read_u16(image, offset);
-    offset += 2 + name_len;
-    let descriptor_len = read_u16(image, offset);
-    offset += 2 + descriptor_len;
-    let class_len = read_u32(image, offset);
-    offset += 4 + class_len;
+    offset = skip_program_identity(image, offset);
     let pending = image[offset];
     offset += 1 + 8;
     if pending == 1 {
@@ -591,7 +570,7 @@ fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) 
     let object_count = read_u16(image, offset);
     offset += 2;
     for _ in 0..object_count {
-        offset += 2 + 1 + 1;
+        offset += 2 + 2 + 1;
         let field_count = read_u16(image, offset);
         offset += 2;
         for _ in 0..field_count {
@@ -604,6 +583,11 @@ fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) 
     assert!(frame_index < frame_count);
     for index in 0..frame_count {
         offset += 2 + 2;
+        if image[offset] == 1 {
+            offset += 1 + 2;
+        } else {
+            offset += 1;
+        }
         if image[offset] == 1 {
             offset += 1 + 2;
         } else {
@@ -631,15 +615,9 @@ fn singleton_local_offset(image: &[u8], frame_index: usize, local_index: usize) 
 }
 
 fn singleton_stack_count_offset(image: &[u8], wanted_frame: usize) -> usize {
-    assert_eq!(image.get(8..10), Some(&6u16.to_be_bytes()[..]));
+    assert_eq!(image.get(8..10), Some(&7u16.to_be_bytes()[..]));
     let mut offset = 20usize;
-    offset += 1;
-    let name_len = read_u16(image, offset);
-    offset += 2 + name_len;
-    let descriptor_len = read_u16(image, offset);
-    offset += 2 + descriptor_len;
-    let class_len = read_u32(image, offset);
-    offset += 4 + class_len;
+    offset = skip_program_identity(image, offset);
     let pending = image[offset];
     offset += 1 + 8;
     if pending == 1 {
@@ -653,7 +631,7 @@ fn singleton_stack_count_offset(image: &[u8], wanted_frame: usize) -> usize {
     let object_count = read_u16(image, offset);
     offset += 2;
     for _ in 0..object_count {
-        offset += 2 + 1 + 1;
+        offset += 2 + 2 + 1;
         let field_count = read_u16(image, offset);
         offset += 2;
         for _ in 0..field_count {
@@ -666,6 +644,11 @@ fn singleton_stack_count_offset(image: &[u8], wanted_frame: usize) -> usize {
     assert!(wanted_frame < frame_count);
     for frame_index in 0..frame_count {
         offset += 2 + 2;
+        if image[offset] == 1 {
+            offset += 1 + 2;
+        } else {
+            offset += 1;
+        }
         if image[offset] == 1 {
             offset += 1 + 2;
         } else {
@@ -696,6 +679,25 @@ fn read_u32(bytes: &[u8], offset: usize) -> usize {
     u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
 }
 
+fn skip_program_identity(bytes: &[u8], mut offset: usize) -> usize {
+    offset += 1;
+    let roots = read_u16(bytes, offset);
+    offset += 2;
+    for _ in 0..roots {
+        for _ in 0..3 {
+            let length = read_u16(bytes, offset);
+            offset += 2 + length;
+        }
+    }
+    let classes = read_u16(bytes, offset);
+    offset += 2;
+    for _ in 0..classes {
+        let length = read_u32(bytes, offset);
+        offset += 4 + length;
+    }
+    offset
+}
+
 fn skip_value(bytes: &[u8], offset: usize) -> usize {
     offset
         + match bytes[offset] {
@@ -703,7 +705,7 @@ fn skip_value(bytes: &[u8], offset: usize) -> usize {
             1 => 5,
             3 => 3,
             4 => 9,
-            _ => panic!("unknown v6 value tag"),
+            _ => panic!("unknown v7 value tag"),
         }
 }
 
