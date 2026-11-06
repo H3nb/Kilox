@@ -687,6 +687,15 @@ fn scheduler_restore_rejects_hostile_images_without_changing_target() {
         assert_eq!(target.checkpoint().unwrap(), before);
         assert!(matches!(target.step(), SchedulerStep::Advanced { .. }));
     }
+
+    for runtime in [7u16, 8] {
+        let mut legacy = valid.clone();
+        legacy[10..12].copy_from_slice(&runtime.to_be_bytes());
+        rechecksum(&mut legacy);
+        let mut restored = prepare();
+        restored.restore_checkpoint(&legacy).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), valid);
+    }
 }
 
 fn stop_at_checkpoint_witness(vm: &mut SchedulerMachine) {
