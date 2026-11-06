@@ -1,6 +1,6 @@
 # Current project status
 
-**Last examined:** 2026-11-06, `main` at `bee1ea98fcffb332797afeef45d77416e03df87e`. Check live GitHub branches, PRs, Issues and CI before resuming.
+**Last examined:** 2026-11-06, `main` at `ed2ff1e72a9065933ac8a2c8b1b4b4aeb6274d14`. Check live GitHub branches, PRs, Issues and CI before resuming.
 
 ## Implemented on main
 
@@ -8,8 +8,9 @@
 - **Partial G2 execution proof:** validated limited integer opcodes, locals, branches and stepping; nested/recursive **same-class** `invokestatic`, descriptor-aware lookup and VM-owned frames ([PR #3](https://github.com/H3nb/J2ME-VM/pull/3), [#16](https://github.com/H3nb/J2ME-VM/pull/16), [#23](https://github.com/H3nb/J2ME-VM/pull/23)). [PR #29](https://github.com/H3nb/J2ME-VM/pull/29) bounded repeated method lookup work.
 - **Original fixtures and bounded research:** independently authored test inputs and provenance ([PR #11](https://github.com/H3nb/J2ME-VM/pull/11), [#20](https://github.com/H3nb/J2ME-VM/pull/20)); reference/exception prerequisites remain *research*, not executable support ([PR #31](https://github.com/H3nb/J2ME-VM/pull/31)).
 - **WP05 concurrency contract:** a **proposal only**, referencing separate unpublished local experiments, with no concurrent runtime implementation on public `main` ([PR #34](https://github.com/H3nb/J2ME-VM/pull/34), [contract](wp05-concurrency-contract.md)).
+- **Host-independent package and raster primitives:** bounded ZIP entry reads with payload validation and an owned ARGB raster with clipping and overlap-safe copies ([PR #36](https://github.com/H3nb/J2ME-VM/pull/36), [#37](https://github.com/H3nb/J2ME-VM/pull/37)).
 
-The last examined [post-merge main CI](https://github.com/H3nb/J2ME-VM/actions/runs/41849876427) passed for `bee1ea9`. CI supports only the exercised Rust proof, not Java ME conformance.
+The last examined [post-merge main CI](https://github.com/H3nb/J2ME-VM/actions/runs/42138912676) passed for `ed2ff1e`.
 
 ## Not implemented or proven
 
@@ -25,31 +26,28 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `593eaae7efc3f607cc09f27c8bd777443a0aeccd` adds one
-closed bundle of version-48 class files with qualified entry points, virtual and
-interface dispatch, inherited field layouts and guest exception subclasses.
-Separate symbolic and declaring owners preserve receiver and field identity.
-The scheduler still supports explicit object monitors and checkpointable
-quiescence. The [execution contract](wp02-execution-contract.md) and
-[concurrency contract](wp05-concurrency-contract.md) define the boundaries.
+The local experiment at `0475c09bdcfc22d21508581e6f564c63442cfb54` can prepare
+explicit qualified roots from JAR bytes and run the closed version-48 class
+bundle. It validates entry paths against internal class names and checks the
+combined class budget before inflating each entry. The underlying bundle
+supports virtual and interface dispatch, inherited field layouts and guest
+exception subclasses. The scheduler retains explicit object monitors and
+checkpointable quiescence. See the [execution contract](wp02-execution-contract.md)
+and [concurrency contract](wp05-concurrency-contract.md).
 
-Version-7 images bind all class bytes and ordered roots. In an independent
-multi-class probe, a fresh process resumed a 4,555-byte image after the
-producer exited and produced the identical trace and two return values (57
-and 7). The saved frame retained a `BundleLeft` invocation receiver after
-bytecode wrote a `BundleBase` reference into local 0. A valid-checksum operand
-edit changed the first return value to -1. A wrong receiver and an unknown
-class tag were rejected atomically with the original continuation still
-available. Versions 1–6 are incompatible.
+Version-7 images bind all class bytes and ordered roots. After the producer
+exited, a fresh process resumed its 4,555-byte image using a differently
+ordered stored JAR with the same class bytes as the producer's DEFLATE JAR.
+Both traces and results matched (57 and 7). A changed class payload, invalid
+receiver, and unknown class tag each caused restore rejection and preserved
+the target's continuation. Versions 1–6 are incompatible.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 118 unit/integration
-tests and one compile-fail doctest passed. All 24 recorded fixture class hashes
-and available normalized source hashes match the
-[manifest](../tests/fixtures/manifest.json). The eight bundle fixtures rebuilt
-byte for byte. Independent controls exercised ordinary and malformed linkage
-and checkpoint continuations at 252 eligible step boundaries.
+On Windows MSVC, formatting, locked Clippy, locked build, 131 unit/integration
+tests and one compile-fail doctest passed. The package tests reuse an original
+archive fixture with [recorded provenance](../tests/fixtures/README.md).
 
 This branch is unpublished and has no GitHub CI. General class loading,
 class initialization, arrays, the CLDC class library, Thread/Runnable,
-wait/notify and MIDP remain open. Public acceptance still requires the
-standards/use basis in issue #30.
+wait/notify and MIDP remain open. Manifest/JAD selection and guest resource
+access remain outside the explicit-root package path. Public acceptance still
+requires the standards/use basis in issue #30.
