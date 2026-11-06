@@ -7887,6 +7887,14 @@ impl SchedulerMachine {
     /// Decode and validate the whole candidate before replacing any scheduler
     /// state. An invalid image leaves the target timeline unchanged.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
+        self.restore_checkpoint_with_time(image, None)
+    }
+
+    pub(crate) fn restore_checkpoint_with_time(
+        &mut self,
+        image: &[u8],
+        now_nanos: Option<u64>,
+    ) -> Result<(), CheckpointError> {
         let identity = self
             .engine
             .program
@@ -7909,6 +7917,16 @@ impl SchedulerMachine {
                 next_timer_sequence: candidate.next_timer_sequence,
             },
         )?;
+
+        if let Some(now) = now_nanos {
+            for context in &candidate.contexts {
+                if let Some(SchedulerBlock::Timer { deadline, .. }) = context.blocked {
+                    if deadline.saturating_sub(now) > i32::MAX as u64 {
+                        return Err(CheckpointError::InvalidEncoding);
+                    }
+                }
+            }
+        }
 
         self.engine.static_fields = candidate.static_fields;
         self.engine.objects = candidate.objects;

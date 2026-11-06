@@ -312,7 +312,7 @@ impl<'a> HeadlessSession<'a> {
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), SessionError> {
         let candidate = decode_image(image, &self.package_digest, &self.archive)?;
         self.scheduler
-            .restore_checkpoint(candidate.scheduler)
+            .restore_checkpoint_with_time(candidate.scheduler, Some(candidate.timeline.now_nanos()))
             .map_err(SessionError::CoreCheckpoint)?;
         self.surface = candidate.surface;
         self.records = candidate.records;

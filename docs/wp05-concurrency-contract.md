@@ -522,7 +522,9 @@ next activation ID. A blocked timer context uses block tag 2 followed by
 a u64 deadline and u64 sequence. Restore checks unique active sequences
 below the next sequence and validates the frame immediately after a timer
 call, with its prepared zero result. The outer session image supplies the
-clock. This slice does not implement CLDC `Thread` or `Object` timer APIs.
+clock. Session restore also checks that any future timer is within the
+maximum positive delay of that clock. The CLDC `Thread` and `Object`
+timer APIs remain separate.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
