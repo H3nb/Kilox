@@ -27,7 +27,8 @@ const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
 const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
 const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 7;
-const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
+const SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION: u16 = 7;
+const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 8;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -5434,6 +5435,16 @@ pub enum SchedulerRunStop {
     ExecutionFailed(SchedulerFailure),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulerActivationError {
+    InvalidRoot,
+    RootStillActive,
+    ExecutionFailed,
+    FrameLimit,
+    IdExhausted,
+    AllocationFailed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SchedulerContext {
     id: u64,
@@ -7031,8 +7042,68 @@ impl SchedulerMachine {
         self.contexts.len()
     }
 
+    /// Returns the current activation ID for the prepared root slot.
     pub fn thread_id_at(&self, launch_index: usize) -> Option<u64> {
         self.contexts.get(launch_index).map(|context| context.id)
+    }
+
+    /// Activates a completed root again on the same heap and static store.
+    /// The new activation receives a fresh ID and replaces the old outcome.
+    pub fn reactivate_root(
+        &mut self,
+        launch_index: usize,
+    ) -> Result<u64, SchedulerActivationError> {
+        if self.failure.is_some() {
+            return Err(SchedulerActivationError::ExecutionFailed);
+        }
+        let context = self
+            .contexts
+            .get(launch_index)
+            .ok_or(SchedulerActivationError::InvalidRoot)?;
+        if context.terminal.is_none() {
+            return Err(SchedulerActivationError::RootStillActive);
+        }
+        if self
+            .contexts
+            .iter()
+            .map(|context| context.frames.len())
+            .sum::<usize>()
+            >= MAX_FRAMES
+        {
+            return Err(SchedulerActivationError::FrameLimit);
+        }
+        let id = self.next_thread_id;
+        let next_id = id
+            .checked_add(1)
+            .ok_or(SchedulerActivationError::IdExhausted)?;
+        let root_method = context.root_method;
+        let mut frames = Vec::new();
+        frames
+            .try_reserve_exact(1)
+            .map_err(|_| SchedulerActivationError::AllocationFailed)?;
+        self.ready
+            .try_reserve(1)
+            .map_err(|_| SchedulerActivationError::AllocationFailed)?;
+        frames.push(IntFrame::new(
+            root_method,
+            &self.engine.program.methods[root_method],
+            None,
+            &[],
+            None,
+        ));
+        self.contexts[launch_index] = SchedulerContext {
+            id,
+            root_method,
+            frames,
+            blocked_on_monitor: None,
+            terminal: None,
+        };
+        self.next_thread_id = next_id;
+        self.ready.push_back(id);
+        if self.selected.is_none() {
+            self.select_next();
+        }
+        Ok(id)
     }
 
     pub fn thread_state(&self, thread_id: u64) -> Option<SchedulerThreadState> {
@@ -7340,7 +7411,7 @@ impl SchedulerMachine {
         }
     }
 
-    /// Encode a bounded, version-7 image at the current instruction boundary.
+    /// Encode a bounded scheduler image at the current instruction boundary.
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
         if self.failure.is_some() {
             return Err(CheckpointError::UnsupportedState);
@@ -8266,7 +8337,11 @@ fn decode_scheduler_checkpoint(
         return Err(CheckpointError::UnsupportedFormatVersion);
     }
     let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
-    if runtime_version != SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION {
+    if !matches!(
+        runtime_version,
+        SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+    ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
     let payload_len = u32::from_be_bytes(image[12..16].try_into().expect("header slice")) as usize;
@@ -8367,8 +8442,13 @@ fn decode_scheduler_checkpoint(
         .try_reserve_exact(context_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     let mut aggregate_frames = 0usize;
-    for _ in 0..context_count {
+    for index in 0..context_count {
         let id = reader.u64()?;
+        if runtime_version == SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION
+            && id != (index + 1) as u64
+        {
+            return Err(CheckpointError::InvalidEncoding);
+        }
         let root_method = reader.u16()?;
         let terminal = match reader.u8()? {
             0 => None,
@@ -8810,7 +8890,7 @@ fn validate_scheduler_checkpoint_state(
 
     for (launch_index, context) in contexts.iter().enumerate() {
         if context.id == 0
-            || context.id != u64::try_from(launch_index + 1).unwrap_or(u64::MAX)
+            || context.id <= contexts.len() as u64 && context.id != (launch_index + 1) as u64
             || context.root_method != program.entries[launch_index]
             || context_ids.insert(context.id, ()).is_some()
         {

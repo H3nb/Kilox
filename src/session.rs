@@ -14,8 +14,8 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::execution::{
-    CheckpointError, IntProgram, PackageProgramError, PrepareError, SchedulerMachine,
-    SchedulerRunStop, SchedulerStep, MAX_CHECKPOINT_BYTES,
+    CheckpointError, IntProgram, PackageProgramError, PrepareError, SchedulerActivationError,
+    SchedulerMachine, SchedulerRunStop, SchedulerStep, MAX_CHECKPOINT_BYTES,
 };
 use crate::surface::{pixel_count, Surface, SurfaceError, MAX_PIXELS};
 
@@ -113,6 +113,21 @@ impl<'a> HeadlessSession<'a> {
 
     pub fn timeline_mut(&mut self) -> &mut SessionTimeline {
         &mut self.timeline
+    }
+
+    /// Dispatches the earliest due input to a host-selected prepared root.
+    /// An activation error leaves the input queued. The host can inspect the
+    /// key with `ready_input` before selecting a root.
+    pub fn dispatch_ready_input(
+        &mut self,
+        launch_index: usize,
+    ) -> Result<Option<(TimedInput, u64)>, SchedulerActivationError> {
+        let Some(input) = self.timeline.ready_input() else {
+            return Ok(None);
+        };
+        let id = self.scheduler.reactivate_root(launch_index)?;
+        self.timeline.pop_ready();
+        Ok(Some((input, id)))
     }
 
     /// Loads committed records into this session. An empty slot leaves the

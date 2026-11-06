@@ -462,9 +462,23 @@ prepared bundle's heap, statics and method table. The complete launch plan is
 part of program and snapshot identity. It is a harness/backend contract, not a
 Java-defined constructor or fake `Thread.start()` implementation.
 
+The host may reactivate a completed prepared root in its existing launch
+slot. Each reactivation receives a fresh nonwrapping ID and replaces the
+slot's previous terminal outcome. The root runs with a fresh frame on the
+same heap and static store. If another context is running, the new activation
+joins the ready queue at the tail. Otherwise it becomes selected with a full
+quantum. Active roots and activation requests that exceed the frame or ID
+limits leave the scheduler unchanged.
+
+Scheduler image format 7 now emits runtime token 8. The slot still binds its
+original prepared method. Its current activation ID can exceed the initial
+launch ID range, and the image retains the next ID, ready order, and frames.
+Runtime-token-7 images remain readable with their original fixed launch IDs.
+The singleton core image keeps its existing token.
+
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
-execution and version-7 process checkpoint/restore, including explicit held
+execution and versioned process checkpoint/restore, including explicit held
 and contended monitors. It rejects wait/notify, synchronized methods, Java
 Thread/Runnable API references, native hooks, class initialization, and
 unsupported value/exception forms. Constructor execution is supported, but

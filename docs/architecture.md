@@ -117,7 +117,7 @@ magic | format_version | VM_semantics_version | fixture/runtime hashes
 `HeadlessSession` owns the scheduler, one offscreen surface, isolated records,
 and an input timeline. It borrows one immutable JAR for host-side resource
 reads. The session image binds the exact package through SHA-256 and stores
-the bounded v7 scheduler image with the other session state. Repackaging
+the bounded scheduler image with the other session state. Repackaging
 changes the session identity.
 
 The image uses big-endian integers. After the eight-byte `J2MSES\0\0` magic
@@ -259,7 +259,11 @@ up to 128 raw key transitions at the current time or later. Polling removes
 one due transition in timestamp order, preserving enqueue order for ties.
 Already-due input stays queued until the host consumes it. Scheduler steps
 and instruction budgets leave the clock and queue alone. This synchronous
-boundary supports recorded input and host-side replay. Guest LCDUI dispatch,
+boundary supports recorded input and host-side replay. The host can inspect a
+due input and dispatch it to a completed prepared root. Dispatch consumes the
+input only after the scheduler accepts the activation. The activated root
+runs on the existing heap and static store. Host code chooses the root from
+the input; the prepared entry signature stays `()I`. Guest LCDUI dispatch,
 timed thread operations, and asynchronous callback fencing remain separate.
 
 Rewind first uses measured full checkpoints and, if selected, recorded events.

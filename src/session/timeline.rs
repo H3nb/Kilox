@@ -74,11 +74,17 @@ impl SessionTimeline {
         Ok(())
     }
 
+    /// Observes the earliest due input without removing it.
+    pub fn ready_input(&self) -> Option<TimedInput> {
+        self.pending
+            .front()
+            .copied()
+            .filter(|input| input.at_nanos <= self.now_nanos)
+    }
+
     /// Takes the earliest due input, leaving future input queued.
     pub fn pop_ready(&mut self) -> Option<TimedInput> {
-        if self.pending.front()?.at_nanos > self.now_nanos {
-            return None;
-        }
+        self.ready_input()?;
         self.pending.pop_front()
     }
 

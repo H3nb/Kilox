@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::{
-    execution::{CheckpointError, SchedulerRunStop, SchedulerTerminalOutcome},
+    execution::{
+        CheckpointError, SchedulerActivationError, SchedulerRunStop, SchedulerStep,
+        SchedulerTerminalOutcome, SchedulerThreadState,
+    },
     session::{
         HeadlessSession, KeyInput, RecordError, RecordSlot, RecordSlotError, SessionError,
         SessionRecords, TimedInput, TimelineError,
@@ -17,6 +20,82 @@ const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
     (b"BundleRoot", b"process", b"()I"),
     (b"BundleBackground", b"process", b"()I"),
 ];
+
+#[test]
+fn ready_input_reactivates_guest_root_on_the_same_heap_and_survives_restore() {
+    let roots = [
+        (
+            b"BundleRoot".as_slice(),
+            b"interfaceJoin".as_slice(),
+            b"()I".as_slice(),
+        ),
+        ROOTS[1],
+    ];
+    let mut source = HeadlessSession::new(JAR, &roots, Surface::new(1, 1, 0).unwrap()).unwrap();
+    let event = TimedInput {
+        at_nanos: 10,
+        key: KeyInput::Pressed(-3),
+    };
+    source.timeline_mut().enqueue(event).unwrap();
+    assert_eq!(source.dispatch_ready_input(0), Ok(None));
+    source.timeline_mut().advance(10).unwrap();
+    let before = source.checkpoint().unwrap();
+    assert_eq!(
+        source.dispatch_ready_input(2),
+        Err(SchedulerActivationError::InvalidRoot)
+    );
+    assert_eq!(
+        source.dispatch_ready_input(0),
+        Err(SchedulerActivationError::RootStillActive)
+    );
+    assert_eq!(source.checkpoint().unwrap(), before);
+    for _ in 0..2_000 {
+        if source.scheduler().thread_terminal_outcome(1).is_some() {
+            break;
+        }
+        assert!(matches!(
+            source.step(),
+            SchedulerStep::Advanced { .. } | SchedulerStep::Returned { .. }
+        ));
+    }
+    assert_eq!(
+        source.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(29))
+    );
+    assert_eq!(source.dispatch_ready_input(0), Ok(Some((event, 3))));
+    assert_eq!(source.scheduler().selected_thread_id(), Some(2));
+    assert_eq!(
+        source.scheduler().thread_state(3),
+        Some(SchedulerThreadState::Ready)
+    );
+    assert_eq!(source.scheduler().thread_state(1), None);
+    assert_eq!(source.timeline().ready_input(), None);
+
+    let image = source.checkpoint().unwrap();
+    let mut target = HeadlessSession::new(JAR, &roots, Surface::new(1, 1, 0).unwrap()).unwrap();
+    target.restore_checkpoint(&image).unwrap();
+    assert_eq!(target.checkpoint().unwrap(), image);
+    assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::Returned(7))
+    );
+    // The second invocation takes the other branch after seeing the first one's static reference.
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(3),
+        Some(SchedulerTerminalOutcome::Returned(17))
+    );
+
+    target.timeline_mut().enqueue(event).unwrap();
+    assert_eq!(target.dispatch_ready_input(0), Ok(Some((event, 4))));
+    assert_eq!(target.scheduler().selected_thread_id(), Some(4));
+    assert_eq!(target.scheduler().thread_count(), 2);
+    assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(4),
+        Some(SchedulerTerminalOutcome::Returned(17))
+    );
+}
 
 #[test]
 fn package_scheduler_pixels_and_records_continue_from_one_image() {
