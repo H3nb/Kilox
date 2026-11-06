@@ -289,9 +289,10 @@ dispatcher supplies the signed key code as the callback's integer argument.
 Guest LCDUI registration remains separate.
 
 `HeadlessSession::pause` stops execution, clock advances, input delivery,
-callback activation, and host response delivery between instructions. Input
-can still be queued. The host resumes explicitly and retries any blocked
-response. `drive` accepts elapsed nanoseconds and a baseline instruction
+callback activation, and host response delivery. The embedding calls it
+between `step`, `run`, or `drive` invocations. Input can still be queued.
+The host resumes explicitly and retries any blocked response. `drive`
+accepts elapsed nanoseconds and a baseline instruction
 budget supplied by the embedding. It scales both by the configured 1–1600%
 rate and retains each fractional remainder. It respects the 65,536-step
 execution cap. A paused drive discards its supplied elapsed time and budget.

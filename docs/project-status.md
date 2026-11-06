@@ -26,7 +26,7 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `ceeac2e8d4e7273ef183e2601ae0377d99c71740` runs
+The local experiment at `69aa05d76eb8320b63fdb74e408e7d569b412d30` runs
 explicit roots or a concrete class's no-argument constructor from a JAR in
 an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
@@ -77,6 +77,13 @@ cover binding rotation, rejection of stale or duplicate tokens, and an
 invalid request sequence rejected before identity reservation. The earlier
 timer image also continued with its original ordering.
 
+The host can pause the session or drive it at a configurable rate with
+explicit elapsed time and instruction budgets. A two-process probe paused
+at virtual time 6 ns. The producer resumed at 200%, and a fresh process
+restored while paused at 50% and resumed explicitly. Both reached 10 ns
+with byte-identical final guest state. Checked tests also cover fractional
+budgets, time overflow, and input and host response retention during pause.
+
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
 callback, and saved a 3,736-byte image. A fresh process recovered the same
@@ -96,7 +103,7 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 154 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 156 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
