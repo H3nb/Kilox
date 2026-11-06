@@ -26,14 +26,15 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `457a3916ff1f39f8e5c9b610d138fcc23a4e7c8f` runs
+The local experiment at `ee217a4b5de8feb2fa94ee99098768c25bf06d42` runs
 explicit roots or a concrete class's no-argument constructor from a JAR in
 an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
 input timeline. It can dispatch a due key to a prepared public instance
 callback, passing the signed code into guest bytecode. The callback has a
 fresh activation ID and uses the existing guest receiver. The host can
-also prepare callbacks that are unreachable from the launch roots. Prepared
+prepare callbacks that are unreachable from the launch roots and start
+them in independent contexts alongside the fixed slots. Prepared
 guest code can call project-owned services to read and write integer
 records, set raster pixels, read host-opened package streams, and suspend
 its context on a virtual timer or pure host request. See the
@@ -81,6 +82,14 @@ while failing another request, and preserved a monitor owner and queued
 peer while the owner awaited completion. Both pairs ended with identical
 guest images. A saved token-13 image resumed after upgrade to token 14.
 
+A token-15 image preserved two independent callbacks on the same receiver,
+one waiting for a timer and one waiting for a host result. A fresh process
+matched the producer's step trace and final image. Changing the saved
+host argument changed its field from 23 to 7 while the timer still wrote
+10. Retiring both contexts preserved the fixed constructor slot and the
+next activation ID. Checked tests cover the 64-context bound and reject
+reordered independent IDs before reserving callback authority.
+
 The host can pause the session or drive it at a configurable rate with
 explicit elapsed time and instruction budgets. A two-process probe paused
 at virtual time 6 ns. The producer resumed at 200%, and a fresh process
@@ -107,7 +116,7 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 158 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 160 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
