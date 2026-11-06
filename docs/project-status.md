@@ -26,23 +26,24 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `2bb6bf3b68708df075f1d92858836ad3388545fd` runs
+The local experiment at `2dd07f08d0564eba701f36c933e243e991aa5b2d` runs
 explicit roots from a JAR in an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
 input timeline. It can dispatch a due key to a prepared public instance
 callback, passing the signed code into guest bytecode. The callback has a
-fresh activation ID and uses the existing guest receiver. See the
+fresh activation ID and uses the existing guest receiver. Prepared guest
+code can call the project-owned synchronous service probe to read and
+write integer records and set raster pixels. See the
 [session image contract](architecture.md#experimental-headless-session-image),
 [execution contract](wp02-execution-contract.md), and
-[concurrency contract](wp05-concurrency-contract.md).
+[host boundary](wp04-host-feasibility-contract.md#synchronous-session-owned-services).
 
 The v3 session image binds the exact JAR through SHA-256 and captures the
 scheduler, raster, records, clock, and queued input. A fresh process restored
-a 743-byte image and continued an active instance callback with the same
-trace, receiver field value (-5), and void outcome. Editing a queued key
-changed the receiver field to 24. The original fixture also exercised a
-no-argument void callback, and the runtime restored an older image with an
-active static root under scheduler token 8.
+a 1,060-byte image taken after a guest record write and before its read.
+It continued the callback with the same trace and pixel value (41).
+Editing the saved record to -17 changed the guest's subsequent pixel
+write. A rejected pixel call preserves its operands, PC, and session data.
 
 A separate [host record slot](architecture.md#isolated-host-record-slot)
 persists records across ordinary restart without restoring VM or raster
@@ -52,7 +53,7 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 141 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 143 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
