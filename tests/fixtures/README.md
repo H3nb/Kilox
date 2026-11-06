@@ -141,6 +141,28 @@ The class SHA-256 is
 The 1,029-byte JAR SHA-256 is
 `75fc46df25c506eb2cc882bcfcc1dea4ad687af641011129567c0c1b3dd19f99`.
 
+`callback-sequence.jar` combines the original GPL-3.0-only
+`CallbackSequenceProof` with the recorded `SessionClock` declaration. An
+explicit enter, suspend, enter, close sequence updates one receiver's
+integer field to 18. Each enter adds 1 before a timer and 2 after it. Suspend
+adds 4 and close adds 8.
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -d target/callback-sequence-classes tests/fixtures/java/CallbackSequenceProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java
+```
+
+Package the following two class paths in order with Python 3.14.4
+`ZipFile.writestr(ZipInfo(name), payload)` using its default stored
+compression and timestamps. The first class is version 48.0 without
+preverification. The second uses the previously recorded class hash.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `java/CallbackSequenceProof.java` (UTF-8, LF) | `244a2c385c5e1e47d187d1ed42c986261f18fc0afd898a2f0744de7214470d9a` |
+| `CallbackSequenceProof.class` | `978e8093aa64182e749526a5e735b76ef2706803fc0f84f7399c85dc8a3c44fc` |
+| `org/j2mevm/probe/SessionClock.class` | `d4da592acdf71a81a423b245b98daf5daddf0ad33a506ad6069a4ed1a23fa45d` |
+| `callback-sequence.jar` (854 bytes) | `b8837e568c7eff936ebd7ad2152b757152ec8412683787e4b752ea510c9ac4f6` |
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed

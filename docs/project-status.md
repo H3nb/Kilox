@@ -97,6 +97,14 @@ restored while paused at 50% and resumed explicitly. Both reached 10 ns
 with byte-identical final guest state. Checked tests also cover fractional
 budgets, time overflow, and input and host response retention during pause.
 
+An original callback fixture reused the constructor's receiver for an
+explicit enter, suspend, enter and close sequence. A second activation on
+the same slot was rejected while the first callback waited for a timer.
+After a fresh-process restore, a paused session resumed at 200% and
+completed the same sequence as the producer at normal speed. Both reached
+12 ns, kept one object and wrote identical 870-byte final images. The
+callbacks are public fixture methods selected by the host.
+
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
 callback, and saved a 3,736-byte image. A fresh process recovered the same
