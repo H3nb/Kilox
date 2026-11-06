@@ -26,7 +26,7 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `5ba9c1f6f92277b66ebcd3f4aa40bc099b0ed569` runs
+The local experiment at `44c380db18a123a6871004c28db6643fdfbdfce1` runs
 explicit roots or a concrete class's no-argument constructor from a JAR in
 an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
@@ -35,7 +35,8 @@ callback, passing the signed code into guest bytecode. The callback has a
 fresh activation ID and uses the existing guest receiver. The host can
 also prepare callbacks that are unreachable from the launch roots. Prepared
 guest code can call the project-owned synchronous service probe to read and
-write integer records and set raster pixels. See the
+write integer records, set raster pixels, and read bytes from host-opened
+package streams. See the
 [session image contract](architecture.md#experimental-headless-session-image),
 [scheduler contract](wp05-concurrency-contract.md), and
 [host boundary](wp04-host-feasibility-contract.md#synchronous-session-owned-services).
@@ -46,12 +47,20 @@ constructor-launch API, and observed an inherited callback update the
 resulting object. Profile-specific suite selection and JAD reconciliation
 remain open.
 
-The v3 session image binds the exact JAR through SHA-256 and captures the
+The session image binds the exact JAR through SHA-256 and captures the
 scheduler, raster, records, clock, and queued input. A fresh process restored
 a 1,060-byte image taken after a guest record write and before its read.
 It continued the callback with the same trace and pixel value (41).
 Editing the saved record to -17 changed the guest's subsequent pixel
 write. A rejected pixel call preserves its operands, PC, and session data.
+
+Version 4 also saves the open stream cursors and the next stream ID. An
+847-byte image taken after the first guest read resumed in a fresh process
+with the same trace, second byte (17), and EOF. A third process restored
+the image with the saved cursor rewound to zero. Its next reads yielded
+255 and 17. Restore rejected a cursor beyond the entry length without
+changing the active session. A previously captured version 3 image also
+resumed with its original trace.
 
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
@@ -72,12 +81,12 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 150 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 151 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
 This branch is unpublished and has no GitHub CI. General class loading,
 class initialization, arrays, the CLDC class library, Thread/Runnable,
-and wait/notify remain open. Manifest/JAD selection, guest resource access,
+and wait/notify remain open. Manifest/JAD selection, guest resource lookup,
 MIDlet lifecycle, guest LCDUI input dispatch, and guest RMS operations are
 pending. Public acceptance still requires the standards/use basis in issue #30.
