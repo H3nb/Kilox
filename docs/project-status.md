@@ -26,16 +26,17 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `2dd07f08d0564eba701f36c933e243e991aa5b2d` runs
+The local experiment at `4f37ccbb27b493e4ffb044d89fe8eb5a7b6b3a72` runs
 explicit roots from a JAR in an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
 input timeline. It can dispatch a due key to a prepared public instance
 callback, passing the signed code into guest bytecode. The callback has a
-fresh activation ID and uses the existing guest receiver. Prepared guest
-code can call the project-owned synchronous service probe to read and
+fresh activation ID and uses the existing guest receiver. The host can
+also prepare callbacks that are unreachable from the launch roots. Prepared
+guest code can call the project-owned synchronous service probe to read and
 write integer records and set raster pixels. See the
 [session image contract](architecture.md#experimental-headless-session-image),
-[execution contract](wp02-execution-contract.md), and
+[scheduler contract](wp05-concurrency-contract.md), and
 [host boundary](wp04-host-feasibility-contract.md#synchronous-session-owned-services).
 
 The v3 session image binds the exact JAR through SHA-256 and captures the
@@ -45,6 +46,16 @@ It continued the callback with the same trace and pixel value (41).
 Editing the saved record to -17 changed the guest's subsequent pixel
 write. A rejected pixel call preserves its operands, PC, and session data.
 
+A three-process probe of explicit callback preparation used the original
+`session-archive.jar`. Boot left an inherited field at 10. The host then
+invoked its previously unreachable setter and saved a 3,795-byte image
+one instruction into the callback. A fresh process replayed the same PCs,
+returned void, and observed the field at -17. A third process prepared
+the same inherited method through a different receiver class, rejected
+the image before mutation, and booted normally. The updated runtime also
+restored the earlier token-9 guest service image with the original trace
+and pixel value.
+
 A separate [host record slot](architecture.md#isolated-host-record-slot)
 persists records across ordinary restart without restoring VM or raster
 state. On Windows, an independent four-process probe rejected a competing
@@ -53,7 +64,7 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 143 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 144 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
