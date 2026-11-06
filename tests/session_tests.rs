@@ -2,7 +2,8 @@
 use j2me_vm::{
     execution::{CheckpointError, SchedulerRunStop, SchedulerTerminalOutcome},
     session::{
-        HeadlessSession, RecordError, RecordSlot, RecordSlotError, SessionError, SessionRecords,
+        HeadlessSession, KeyInput, RecordError, RecordSlot, RecordSlotError, SessionError,
+        SessionRecords, TimedInput, TimelineError,
     },
     surface::{Point, Rect, Surface, SurfaceError},
 };
@@ -76,13 +77,21 @@ fn package_scheduler_pixels_and_records_continue_from_one_image() {
 }
 
 #[test]
-fn rejected_candidates_preserve_scheduler_surface_and_records() {
+fn rejected_candidates_preserve_the_active_session() {
     let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(3, 2, 17).unwrap()).unwrap();
     source.records_mut().put("save", 2, b"b").unwrap();
     source.records_mut().put("save", 1, b"a").unwrap();
+    source
+        .timeline_mut()
+        .enqueue(TimedInput {
+            at_nanos: 7,
+            key: KeyInput::Pressed(-3),
+        })
+        .unwrap();
     let image = nested_checkpoint(&mut source);
     let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(2, 1, 99).unwrap()).unwrap();
     target.records_mut().put("save", 2, b"target").unwrap();
+    target.timeline_mut().advance(23).unwrap();
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     let before = target.checkpoint().unwrap();
 
@@ -95,9 +104,19 @@ fn rejected_candidates_preserve_scheduler_surface_and_records() {
     );
     assert_eq!(target.checkpoint().unwrap(), before);
 
-    let mut duplicate_record = image.clone();
     let scheduler_len = u32::from_be_bytes(image[42..46].try_into().unwrap()) as usize;
-    let records = 54 + scheduler_len + 6 * 4;
+    let timeline = 54 + scheduler_len + 6 * 4;
+    let mut invalid_input = image.clone();
+    invalid_input[timeline + 10 + 8] = 0;
+    refresh_crc(&mut invalid_input);
+    assert_eq!(
+        target.restore_checkpoint(&invalid_input),
+        Err(SessionError::Timeline(TimelineError::InvalidImage))
+    );
+    assert_eq!(target.checkpoint().unwrap(), before);
+
+    let mut duplicate_record = image.clone();
+    let records = timeline + 10 + 13;
     let first_record_len = 1 + "save".len() + 4 + 4 + b"a".len();
     let second_id = records + 2 + first_record_len + 1 + "save".len();
     duplicate_record[second_id..second_id + 4].copy_from_slice(&1u32.to_be_bytes());
@@ -141,15 +160,80 @@ fn version_one_image_restores_with_no_records() {
     let source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 17).unwrap()).unwrap();
     let mut legacy = source.checkpoint().unwrap();
     legacy[8..10].copy_from_slice(&1u16.to_be_bytes());
-    let record_count = legacy.len() - 6;
-    assert_eq!(&legacy[record_count..record_count + 2], &[0, 0]);
-    legacy.drain(record_count..record_count + 2);
+    let runtime_state = legacy.len() - 16;
+    assert_eq!(&legacy[runtime_state..runtime_state + 12], &[0; 12]);
+    legacy.drain(runtime_state..runtime_state + 12);
     refresh_crc(&mut legacy);
 
     let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(2, 1, 99).unwrap()).unwrap();
     target.records_mut().put("save", 1, b"later").unwrap();
+    target.timeline_mut().advance(20).unwrap();
     target.restore_checkpoint(&legacy).unwrap();
     assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
+}
+
+#[test]
+fn queued_input_and_time_continue_from_a_session_checkpoint() {
+    let earlier = TimedInput {
+        at_nanos: 10,
+        key: KeyInput::Pressed(-3),
+    };
+    let tied = TimedInput {
+        at_nanos: 10,
+        key: KeyInput::Released(-3),
+    };
+    let later = TimedInput {
+        at_nanos: 20,
+        key: KeyInput::Pressed(i32::MIN),
+    };
+    let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    for input in [later, earlier, tied] {
+        source.timeline_mut().enqueue(input).unwrap();
+    }
+    assert_eq!(source.timeline_mut().pop_ready(), None);
+    source.timeline_mut().advance(15).unwrap();
+    let image = nested_checkpoint(&mut source);
+
+    let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    target.timeline_mut().advance(9).unwrap();
+    target.restore_checkpoint(&image).unwrap();
+    assert_eq!(target.checkpoint().unwrap(), image);
+    assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
+    let timeline = target.timeline_mut();
+    assert_eq!(timeline.now_nanos(), 15);
+    assert_eq!(timeline.enqueue(earlier), Err(TimelineError::InThePast));
+    assert_eq!(timeline.pop_ready(), Some(earlier));
+    assert_eq!(timeline.pop_ready(), Some(tied));
+    assert_eq!(timeline.pop_ready(), None);
+    assert_eq!(timeline.advance(u64::MAX), Err(TimelineError::TimeLimit));
+    assert_eq!(timeline.now_nanos(), 15);
+    timeline.advance(5).unwrap();
+    assert_eq!(timeline.pop_ready(), Some(later));
+    assert_eq!(timeline.pop_ready(), None);
+}
+
+#[test]
+fn input_queue_refuses_overflow_and_reuses_consumed_capacity() {
+    let mut timeline = j2me_vm::session::SessionTimeline::default();
+    for code in 0..128 {
+        timeline
+            .enqueue(TimedInput {
+                at_nanos: 0,
+                key: KeyInput::Pressed(code),
+            })
+            .unwrap();
+    }
+    let extra = TimedInput {
+        at_nanos: 0,
+        key: KeyInput::Released(127),
+    };
+    assert_eq!(timeline.enqueue(extra), Err(TimelineError::QueueFull));
+    assert_eq!(timeline.pop_ready().unwrap().key, KeyInput::Pressed(0));
+    timeline.enqueue(extra).unwrap();
+    for code in 1..128 {
+        assert_eq!(timeline.pop_ready().unwrap().key, KeyInput::Pressed(code));
+    }
+    assert_eq!(timeline.pop_ready(), Some(extra));
 }
 
 #[test]

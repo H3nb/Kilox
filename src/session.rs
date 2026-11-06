@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Experimental session state for a closed package, scheduler, raster and records.
+//! Experimental session state for a closed package and deterministic host boundary.
 
 mod record_slot;
 mod records;
+mod timeline;
 pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
+pub use timeline::{KeyInput, SessionTimeline, TimedInput, TimelineError};
 
 use std::borrow::Cow;
 
@@ -19,7 +21,8 @@ use crate::surface::{pixel_count, Surface, SurfaceError, MAX_PIXELS};
 
 const MAGIC: &[u8; 8] = b"J2MSES\0\0";
 const LEGACY_VERSION: u16 = 1;
-const VERSION: u16 = 2;
+const RECORDS_VERSION: u16 = 2;
+const VERSION: u16 = 3;
 const HEADER_BYTES: usize = 54;
 const WORD_BYTES: usize = 4;
 const CHECKSUM_BYTES: usize = 4;
@@ -27,6 +30,7 @@ const MAX_IMAGE_BYTES: usize = HEADER_BYTES
     + MAX_CHECKPOINT_BYTES
     + MAX_PIXELS * WORD_BYTES
     + records::MAX_WIRE_BYTES
+    + timeline::MAX_WIRE_BYTES
     + CHECKSUM_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +41,7 @@ pub enum SessionError {
     CoreCheckpoint(CheckpointError),
     Surface(SurfaceError),
     Records(RecordError),
+    Timeline(TimelineError),
     InvalidImage,
     UnsupportedVersion,
     ChecksumMismatch,
@@ -44,7 +49,7 @@ pub enum SessionError {
     AllocationFailed,
 }
 
-/// An isolated scheduler, mutable surface and records backed by one immutable JAR.
+/// An isolated scheduler, raster, records and input timeline backed by one JAR.
 ///
 /// Package reads and raster operations are available to the embedding host.
 /// The scheduler runs the explicitly selected roots in their supplied order.
@@ -54,6 +59,7 @@ pub struct HeadlessSession<'a> {
     scheduler: SchedulerMachine,
     surface: Surface,
     records: SessionRecords,
+    timeline: SessionTimeline,
 }
 
 impl<'a> HeadlessSession<'a> {
@@ -72,6 +78,7 @@ impl<'a> HeadlessSession<'a> {
             scheduler,
             surface,
             records: SessionRecords::default(),
+            timeline: SessionTimeline::default(),
         })
     }
 
@@ -100,6 +107,14 @@ impl<'a> HeadlessSession<'a> {
         &mut self.records
     }
 
+    pub fn timeline(&self) -> &SessionTimeline {
+        &self.timeline
+    }
+
+    pub fn timeline_mut(&mut self) -> &mut SessionTimeline {
+        &mut self.timeline
+    }
+
     /// Loads committed records into this session. An empty slot leaves the
     /// collection as-is and returns false.
     pub fn load_records_from(&mut self, slot: &RecordSlot) -> Result<bool, RecordSlotError> {
@@ -123,7 +138,7 @@ impl<'a> HeadlessSession<'a> {
         self.scheduler.run(budget)
     }
 
-    /// Captures scheduler, pixel and record state bound to the exact package bytes.
+    /// Captures the session state bound to the exact package bytes.
     pub fn checkpoint(&self) -> Result<Vec<u8>, SessionError> {
         let scheduler = self
             .scheduler
@@ -135,6 +150,7 @@ impl<'a> HeadlessSession<'a> {
             + scheduler.len()
             + pixels.len() * WORD_BYTES
             + self.records.wire_len()
+            + self.timeline.wire_len()
             + CHECKSUM_BYTES;
         let mut image = Vec::new();
         image
@@ -150,13 +166,14 @@ impl<'a> HeadlessSession<'a> {
         for pixel in pixels {
             image.extend_from_slice(&pixel.to_be_bytes());
         }
+        self.timeline.encode_into(&mut image);
         self.records.encode_into(&mut image);
         image.extend_from_slice(&rawzip::crc32(&image).to_be_bytes());
         Ok(image)
     }
 
-    /// Stages the surface and records before restoring the scheduler.
-    /// A failure preserves all three components.
+    /// Stages all session-owned state before restoring the scheduler.
+    /// A failure preserves the current session.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), SessionError> {
         let candidate = decode_image(image, &self.package_digest)?;
         self.scheduler
@@ -164,6 +181,7 @@ impl<'a> HeadlessSession<'a> {
             .map_err(SessionError::CoreCheckpoint)?;
         self.surface = candidate.surface;
         self.records = candidate.records;
+        self.timeline = candidate.timeline;
         Ok(())
     }
 }
@@ -172,6 +190,7 @@ struct Candidate<'a> {
     scheduler: &'a [u8],
     surface: Surface,
     records: SessionRecords,
+    timeline: SessionTimeline,
 }
 
 fn decode_image<'a>(
@@ -191,7 +210,7 @@ fn decode_image<'a>(
         return Err(SessionError::InvalidImage);
     }
     let version = u16::from_be_bytes([header[8], header[9]]);
-    if !matches!(version, LEGACY_VERSION | VERSION) {
+    if !matches!(version, LEGACY_VERSION | RECORDS_VERSION | VERSION) {
         return Err(SessionError::UnsupportedVersion);
     }
     if rawzip::crc32(body) != u32::from_be_bytes(*checksum) {
@@ -208,12 +227,17 @@ fn decode_image<'a>(
     let width = read_word(&header[46..50]);
     let height = read_word(&header[50..54]);
     let count = pixel_count(width, height).map_err(SessionError::Surface)?;
-    let (scheduler, surface_and_records) = payload
+    let (scheduler, session_payload) = payload
         .split_at_checked(scheduler_len)
         .ok_or(SessionError::InvalidImage)?;
-    let (pixels, records) = surface_and_records
+    let (pixels, runtime_state) = session_payload
         .split_at_checked(count * WORD_BYTES)
         .ok_or(SessionError::InvalidImage)?;
+    let (timeline, records) = if version == VERSION {
+        SessionTimeline::decode(runtime_state).map_err(SessionError::Timeline)?
+    } else {
+        (SessionTimeline::default(), runtime_state)
+    };
     let records = if version == LEGACY_VERSION {
         if !records.is_empty() {
             return Err(SessionError::InvalidImage);
@@ -240,6 +264,7 @@ fn decode_image<'a>(
         scheduler,
         surface,
         records,
+        timeline,
     })
 }
 

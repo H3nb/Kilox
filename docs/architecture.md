@@ -114,31 +114,36 @@ magic | format_version | VM_semantics_version | fixture/runtime hashes
 
 ### Experimental headless session image
 
-`HeadlessSession` owns the scheduler, one offscreen surface, and an isolated
-record collection. It borrows one immutable JAR for host-side resource reads.
-The session image stores the package SHA-256, the bounded v7 scheduler image,
-surface dimensions and pixels, and all records. Exact package identity protects
-resource reads after restore. Repackaging changes the session identity.
+`HeadlessSession` owns the scheduler, one offscreen surface, isolated records,
+and an input timeline. It borrows one immutable JAR for host-side resource
+reads. The session image binds the exact package through SHA-256 and stores
+the bounded v7 scheduler image with the other session state. Repackaging
+changes the session identity.
 
 The image uses big-endian integers. After the eight-byte `J2MSES\0\0` magic
 and u16 format version come 32 digest bytes, a u32 scheduler image length,
 and u32 width and height. The scheduler image and row-major u32 pixels follow.
-Version 2 adds a u16 record count, then records ordered by namespace bytes
-and numeric ID. Each record stores a u8 namespace length, UTF-8 namespace,
-u32 record ID, u32 payload length, and payload. Version 1 images end after
-the pixels and restore an empty record collection. A final u32 CRC-32 covers
-all preceding bytes. The size limit is 1 MiB of core data, 4 MiB of pixels,
-280,834 bytes for the record section, and 58 envelope bytes. CRC-32 detects
-corruption. The package digest checks identity.
+Version 3 places the timeline after the pixels and before the records. It
+stores the u64 clock value, a u16 input count, and each queued input's u64
+timestamp, u8 press/release tag (1 or 2), and i32 key code. The record section
+starts with a u16 count, followed by records ordered by namespace bytes and
+numeric ID. Each record has a u8 namespace length, UTF-8 namespace, u32 ID,
+u32 payload length, and payload.
+
+Version 2 restores its record section and starts with an empty timeline at
+time zero. Version 1 also starts with an empty record collection. A final
+u32 CRC-32 covers all preceding bytes. The size limit is 1 MiB of core data,
+4 MiB of pixels, 280,834 bytes for records, 1,674 bytes for the timeline,
+and 58 envelope bytes.
 
 Each namespace has 1–64 UTF-8 bytes and excludes NUL. IDs are nonzero and
 assigned by the host caller. A session may contain at most 256 records,
 256 KiB of total payloads, and 64 KiB per record. Empty payloads are valid.
-Restore verifies identity and stages the surface and record collection before
-the scheduler validates its own candidate. After scheduler restore succeeds,
-the surface and records are replaced by infallible moves. A failed restore
-preserves all three components. External persistence uses the separate
-record-slot operations below.
+Restore verifies identity and stages the surface, records, and timeline
+before the scheduler validates its own candidate. After scheduler restore
+succeeds, the staged state replaces the prior values by infallible moves.
+A failed restore preserves the session. External persistence uses the
+separate record-slot operations below.
 
 ## 6. Proposed interface (behavioral, not committed API)
 
@@ -247,6 +252,15 @@ this boundary; replay consumes recorded virtual-time/event decisions. Do not
 let interpreter/JIT speed silently define guest elapsed time. A budgeted
 scheduler still needs CLDC priority, monitor and memory-visibility semantics;
 deterministic scheduling alone is not proof of conformance.
+
+The headless session clock advances only by an explicit host-supplied
+nanosecond delta. Its horizon is `i64::MAX` nanoseconds. The host can enqueue
+up to 128 raw key transitions at the current time or later. Polling removes
+one due transition in timestamp order, preserving enqueue order for ties.
+Already-due input stays queued until the host consumes it. Scheduler steps
+and instruction budgets leave the clock and queue alone. This synchronous
+boundary supports recorded input and host-side replay. Guest LCDUI dispatch,
+timed thread operations, and asynchronous callback fencing remain separate.
 
 Rewind first uses measured full checkpoints and, if selected, recorded events.
 Incremental snapshots/copy-on-write are deferred; admitting them requires a
