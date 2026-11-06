@@ -134,6 +134,7 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
                 pc,
                 ..
             } => continuation.push((thread_id, method_id, pc)),
+            SchedulerStep::ReturnedVoid { .. } => panic!("integer root returned void"),
             SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
                 panic!("integer scheduler fixture entered a monitor wait")
             }
@@ -160,6 +161,7 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
                 pc,
                 ..
             } => restored_continuation.push((thread_id, method_id, pc)),
+            SchedulerStep::ReturnedVoid { .. } => panic!("restored integer root returned void"),
             SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
                 panic!("restored integer fixture entered a monitor wait")
             }
@@ -401,6 +403,7 @@ fn scheduler_steps_until_complete(vm: &mut SchedulerMachine) -> Vec<SchedulerSte
             SchedulerStep::Advanced { .. }
             | SchedulerStep::Returned { .. }
             | SchedulerStep::Uncaught { .. } => steps.push(step),
+            SchedulerStep::ReturnedVoid { .. } => panic!("nested-helper root returned void"),
             SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
                 panic!("nested-helper fixture entered a monitor wait")
             }
@@ -486,6 +489,7 @@ fn assert_scheduler_failure_atomic(
                 panic!("failure occurred without the observed failing transition: {failure:?}")
             }
             SchedulerStep::Complete => panic!("resource context completed unexpectedly"),
+            SchedulerStep::ReturnedVoid { .. } => panic!("resource root returned void"),
             SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
                 panic!("resource context entered a monitor wait unexpectedly")
             }
@@ -740,6 +744,7 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
                 pc,
                 value,
             } => (thread_id, method_id, pc, format!("returned:{value}")),
+            SchedulerStep::ReturnedVoid { .. } => panic!("integer witness returned void"),
             SchedulerStep::Uncaught {
                 thread_id,
                 method_id,
@@ -780,6 +785,7 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
             SchedulerTerminalOutcome::Uncaught(object) => {
                 writeln!(report, "thread{thread_id}=uncaught:{}", object.logical_id()).unwrap()
             }
+            SchedulerTerminalOutcome::ReturnedVoid => panic!("integer witness returned void"),
         }
     }
     let Value::Int(published) = vm.static_field(b"published", b"I").unwrap() else {

@@ -63,6 +63,7 @@ fn reach_reentrant_contender_block(vm: &mut SchedulerMachine) {
             | SchedulerStep::Returned { .. }
             | SchedulerStep::Uncaught { .. }
             | SchedulerStep::MonitorBlocked { .. } => {}
+            SchedulerStep::ReturnedVoid { .. } => panic!("monitor root returned void"),
             SchedulerStep::Complete | SchedulerStep::Quiescent => {
                 panic!("monitor witness stopped before the blocked checkpoint")
             }
@@ -271,7 +272,9 @@ fn all_contexts_blocked_on_monitors_is_checkpointable_quiescence() {
             } => blocked.push((thread_id, object)),
             SchedulerStep::Quiescent => break,
             SchedulerStep::Advanced { .. } => {}
-            SchedulerStep::Returned { .. } | SchedulerStep::Uncaught { .. } => {
+            SchedulerStep::Returned { .. }
+            | SchedulerStep::ReturnedVoid { .. }
+            | SchedulerStep::Uncaught { .. } => {
                 panic!("deadlock witness terminated before both contexts blocked")
             }
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {

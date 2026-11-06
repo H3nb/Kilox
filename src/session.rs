@@ -14,8 +14,9 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::execution::{
-    CheckpointError, IntProgram, PackageProgramError, PrepareError, SchedulerActivationError,
-    SchedulerMachine, SchedulerRunStop, SchedulerStep, MAX_CHECKPOINT_BYTES,
+    CheckpointError, IntProgram, ObjectId, PackageProgramError, PrepareError,
+    SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
+    MAX_CHECKPOINT_BYTES,
 };
 use crate::surface::{pixel_count, Surface, SurfaceError, MAX_PIXELS};
 
@@ -126,6 +127,39 @@ impl<'a> HeadlessSession<'a> {
             return Ok(None);
         };
         let id = self.scheduler.reactivate_root(launch_index)?;
+        self.timeline.pop_ready();
+        Ok(Some((input, id)))
+    }
+
+    /// Starts a prepared instance callback on a completed scheduler slot.
+    pub fn activate_callback(
+        &mut self,
+        launch_index: usize,
+        receiver: ObjectId,
+        name: &[u8],
+        argument: Option<i32>,
+    ) -> Result<u64, SchedulerActivationError> {
+        self.scheduler
+            .activate_callback(launch_index, receiver, name, argument)
+    }
+
+    /// Passes the due key code to the host-selected press or release method.
+    /// An activation error preserves the queued input.
+    pub fn dispatch_ready_input_to_callback(
+        &mut self,
+        launch_index: usize,
+        receiver: ObjectId,
+        pressed: &[u8],
+        released: &[u8],
+    ) -> Result<Option<(TimedInput, u64)>, SchedulerActivationError> {
+        let Some(input) = self.timeline.ready_input() else {
+            return Ok(None);
+        };
+        let (name, code) = match input.key {
+            KeyInput::Pressed(code) => (pressed, code),
+            KeyInput::Released(code) => (released, code),
+        };
+        let id = self.activate_callback(launch_index, receiver, name, Some(code))?;
         self.timeline.pop_ready();
         Ok(Some((input, id)))
     }

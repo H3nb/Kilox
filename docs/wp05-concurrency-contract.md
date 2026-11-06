@@ -470,11 +470,21 @@ joins the ready queue at the tail. Otherwise it becomes selected with a full
 quantum. Active roots and activation requests that exceed the frame or ID
 limits leave the scheduler unchanged.
 
-Scheduler image format 7 now emits runtime token 8. The slot still binds its
-original prepared method. Its current activation ID can exceed the initial
-launch ID range, and the image retains the next ID, ready order, and frames.
-Runtime-token-7 images remain readable with their original fixed launch IDs.
-The singleton core image keeps its existing token.
+The host can also activate an already-prepared public instance method
+with descriptor `()V` or `(I)V` on a completed object from the current
+heap. The receiver's class selects the prepared implementation. The new
+root frame retains that receiver and the optional integer argument. A
+successful void return has its own step and terminal outcome. Subsequent
+static reactivation uses the slot's original launch method. This is a host
+call mechanism for the closed prepared bundle.
+
+Scheduler image format 7 emits runtime token 9. It saves the current root
+method, activation ID, ready order, and frames, including a callback's live
+receiver. Terminal tag 3 represents a void return. Restore checks that a
+live callback frame selects the prepared implementation for its receiver.
+Runtime tokens 7 and 8 remain readable for their original static roots.
+Token 7 also requires the original fixed launch IDs. The singleton core
+image keeps its existing token.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded

@@ -2,7 +2,7 @@
 use j2me_vm::{
     execution::{
         CheckpointError, SchedulerActivationError, SchedulerRunStop, SchedulerStep,
-        SchedulerTerminalOutcome, SchedulerThreadState,
+        SchedulerTerminalOutcome, SchedulerThreadState, Value,
     },
     session::{
         HeadlessSession, KeyInput, RecordError, RecordSlot, RecordSlotError, SessionError,
@@ -93,6 +93,77 @@ fn ready_input_reactivates_guest_root_on_the_same_heap_and_survives_restore() {
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
         target.scheduler().thread_terminal_outcome(4),
+        Some(SchedulerTerminalOutcome::Returned(17))
+    );
+}
+
+#[test]
+fn key_callback_mutates_the_restored_guest_receiver() {
+    let roots = [
+        (
+            b"BundleRoot".as_slice(),
+            b"interfaceJoin".as_slice(),
+            b"()I".as_slice(),
+        ),
+        ROOTS[1],
+    ];
+    let surface = || Surface::new(1, 1, 0).unwrap();
+    let mut source = HeadlessSession::new(JAR, &roots, surface()).unwrap();
+    assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
+    let Some(Value::Object(receiver)) =
+        source
+            .scheduler()
+            .static_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
+    else {
+        panic!("launch should publish a receiver");
+    };
+    let input = TimedInput {
+        at_nanos: 0,
+        key: KeyInput::Pressed(-12),
+    };
+    source.timeline_mut().enqueue(input).unwrap();
+    let before = source.checkpoint().unwrap();
+    assert_eq!(
+        source.dispatch_ready_input_to_callback(0, receiver, b"setBaseValue", b"mark"),
+        Err(SchedulerActivationError::UnpreparedCallback)
+    );
+    assert_eq!(source.checkpoint().unwrap(), before);
+    assert_eq!(
+        source.dispatch_ready_input_to_callback(0, receiver, b"mark", b"missing"),
+        Ok(Some((input, 3)))
+    );
+    let image = source.checkpoint().unwrap();
+
+    let mut target = HeadlessSession::new(JAR, &roots, surface()).unwrap();
+    target.restore_checkpoint(&image).unwrap();
+    let frames = target.scheduler().thread_frames(3).unwrap();
+    assert_eq!(frames[0].invocation_receiver(), Some(receiver));
+    assert_eq!(frames[0].locals()[1], Some(Value::Int(-12)));
+    assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(3),
+        Some(SchedulerTerminalOutcome::ReturnedVoid)
+    );
+    assert_eq!(
+        target
+            .scheduler()
+            .instance_field_for_class(receiver, b"BundleLeft", b"item", b"I"),
+        Some(Value::Int(-12))
+    );
+
+    let mut completed = HeadlessSession::new(JAR, &roots, surface()).unwrap();
+    completed
+        .restore_checkpoint(&target.checkpoint().unwrap())
+        .unwrap();
+    assert_eq!(
+        completed.scheduler().thread_terminal_outcome(3),
+        Some(SchedulerTerminalOutcome::ReturnedVoid)
+    );
+    completed.timeline_mut().enqueue(input).unwrap();
+    assert_eq!(completed.dispatch_ready_input(0), Ok(Some((input, 4))));
+    assert_eq!(completed.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        completed.scheduler().thread_terminal_outcome(4),
         Some(SchedulerTerminalOutcome::Returned(17))
     );
 }

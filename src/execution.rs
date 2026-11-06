@@ -28,7 +28,8 @@ const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
 const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
 const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 7;
 const SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION: u16 = 7;
-const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 8;
+const SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION: u16 = 8;
+const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 9;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -5373,6 +5374,7 @@ pub enum Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerTerminalOutcome {
     Returned(i32),
+    ReturnedVoid,
     Uncaught(ObjectId),
 }
 
@@ -5406,6 +5408,11 @@ pub enum SchedulerStep {
         pc: usize,
         value: i32,
     },
+    ReturnedVoid {
+        thread_id: u64,
+        method_id: usize,
+        pc: usize,
+    },
     Uncaught {
         thread_id: u64,
         method_id: usize,
@@ -5438,6 +5445,8 @@ pub enum SchedulerRunStop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerActivationError {
     InvalidRoot,
+    InvalidReceiver,
+    UnpreparedCallback,
     RootStillActive,
     ExecutionFailed,
     FrameLimit,
@@ -7053,6 +7062,54 @@ impl SchedulerMachine {
         &mut self,
         launch_index: usize,
     ) -> Result<u64, SchedulerActivationError> {
+        let method = self
+            .engine
+            .program
+            .entries
+            .get(launch_index)
+            .copied()
+            .ok_or(SchedulerActivationError::InvalidRoot)?;
+        self.activate_frame(launch_index, method, None, &[])
+    }
+
+    /// Activates an already prepared public instance method on a live object.
+    /// An absent argument selects `()V`; an integer argument selects `(I)V`.
+    pub fn activate_callback(
+        &mut self,
+        launch_index: usize,
+        receiver: ObjectId,
+        name: &[u8],
+        argument: Option<i32>,
+    ) -> Result<u64, SchedulerActivationError> {
+        let object = receiver
+            .0
+            .checked_sub(1)
+            .and_then(|index| self.engine.objects.get(index))
+            .filter(|object| object.construction_complete)
+            .ok_or(SchedulerActivationError::InvalidReceiver)?;
+        let descriptor = if argument.is_some() {
+            b"(I)V".as_slice()
+        } else {
+            b"()V"
+        };
+        let method = prepared_callback(&self.engine.program, object.class, name, descriptor)
+            .ok_or(SchedulerActivationError::UnpreparedCallback)?;
+        let argument = argument.map(Value::Int);
+        self.activate_frame(
+            launch_index,
+            method,
+            Some(Value::Object(receiver)),
+            argument.as_slice(),
+        )
+    }
+
+    fn activate_frame(
+        &mut self,
+        launch_index: usize,
+        root_method: usize,
+        receiver: Option<Value>,
+        arguments: &[Value],
+    ) -> Result<u64, SchedulerActivationError> {
         if self.failure.is_some() {
             return Err(SchedulerActivationError::ExecutionFailed);
         }
@@ -7076,7 +7133,6 @@ impl SchedulerMachine {
         let next_id = id
             .checked_add(1)
             .ok_or(SchedulerActivationError::IdExhausted)?;
-        let root_method = context.root_method;
         let mut frames = Vec::new();
         frames
             .try_reserve_exact(1)
@@ -7087,8 +7143,8 @@ impl SchedulerMachine {
         frames.push(IntFrame::new(
             root_method,
             &self.engine.program.methods[root_method],
-            None,
-            &[],
+            receiver,
+            arguments,
             None,
         ));
         self.contexts[launch_index] = SchedulerContext {
@@ -7308,6 +7364,17 @@ impl SchedulerMachine {
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
 
         match result {
+            // A prepared void callback completes when its root frame returns.
+            Step::Advanced { .. } if self.contexts[context_index].frames.is_empty() => {
+                self.contexts[context_index].terminal =
+                    Some(SchedulerTerminalOutcome::ReturnedVoid);
+                self.finish_selected(thread_id);
+                SchedulerStep::ReturnedVoid {
+                    thread_id,
+                    method_id,
+                    pc,
+                }
+            }
             Step::Advanced { .. } => {
                 self.engine.outcome = MachineOutcome::Running;
                 self.wake_released_monitors();
@@ -7385,6 +7452,7 @@ impl SchedulerMachine {
             match self.step() {
                 SchedulerStep::Advanced { .. }
                 | SchedulerStep::Returned { .. }
+                | SchedulerStep::ReturnedVoid { .. }
                 | SchedulerStep::Uncaught { .. }
                 | SchedulerStep::MonitorBlocked { .. } => {}
                 SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
@@ -8266,6 +8334,7 @@ fn encode_scheduler_checkpoint(
                 payload.u8(2)?;
                 payload.u16(object.0)?;
             }
+            Some(SchedulerTerminalOutcome::ReturnedVoid) => payload.u8(3)?,
         }
         match context.blocked_on_monitor {
             None => payload.u8(0)?,
@@ -8340,6 +8409,7 @@ fn decode_scheduler_checkpoint(
     if !matches!(
         runtime_version,
         SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
@@ -8450,10 +8520,18 @@ fn decode_scheduler_checkpoint(
             return Err(CheckpointError::InvalidEncoding);
         }
         let root_method = reader.u16()?;
+        if runtime_version < SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+            && program.entries.get(index) != Some(&root_method)
+        {
+            return Err(CheckpointError::InvalidEncoding);
+        }
         let terminal = match reader.u8()? {
             0 => None,
             1 => Some(SchedulerTerminalOutcome::Returned(reader.i32()?)),
             2 => Some(SchedulerTerminalOutcome::Uncaught(ObjectId(reader.u16()?))),
+            3 if runtime_version == SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION => {
+                Some(SchedulerTerminalOutcome::ReturnedVoid)
+            }
             _ => return Err(CheckpointError::InvalidEncoding),
         };
         let blocked_on_monitor = match reader.u8()? {
@@ -8891,13 +8969,25 @@ fn validate_scheduler_checkpoint_state(
     for (launch_index, context) in contexts.iter().enumerate() {
         if context.id == 0
             || context.id <= contexts.len() as u64 && context.id != (launch_index + 1) as u64
-            || context.root_method != program.entries[launch_index]
             || context_ids.insert(context.id, ()).is_some()
         {
             return Err(CheckpointError::InvalidEncoding);
         }
+        let root = program
+            .methods
+            .get(context.root_method)
+            .ok_or(CheckpointError::InvalidFrame)?;
+        let callback = context.root_method != program.entries[launch_index];
+        if callback && (context.id <= contexts.len() as u64 || !is_prepared_callback(root)) {
+            return Err(CheckpointError::InvalidFrame);
+        }
         max_thread_id = max_thread_id.max(context.id);
         if let Some(outcome) = context.terminal {
+            if matches!(outcome, SchedulerTerminalOutcome::ReturnedVoid) && !callback
+                || matches!(outcome, SchedulerTerminalOutcome::Returned(_)) && callback
+            {
+                return Err(CheckpointError::InvalidFrame);
+            }
             if !context.frames.is_empty() || context.blocked_on_monitor.is_some() {
                 return Err(CheckpointError::InvalidFrame);
             }
@@ -8948,11 +9038,21 @@ fn validate_scheduler_checkpoint_state(
                 return Err(CheckpointError::UnsupportedState);
             }
             if depth == 0 {
-                if frame.method != context.root_method
-                    || frame.call_site_pc.is_some()
-                    || frame.invocation_receiver.is_some()
-                {
+                if frame.method != context.root_method || frame.call_site_pc.is_some() {
                     return Err(CheckpointError::InvalidFrame);
+                }
+                if callback {
+                    let class = frame
+                        .invocation_receiver
+                        .and_then(|id| id.0.checked_sub(1))
+                        .and_then(|index| objects.get(index))
+                        .map(|object| object.class)
+                        .ok_or(CheckpointError::InvalidFrame)?;
+                    if prepared_callback(program, class, &root.name, &root.descriptor)
+                        != Some(frame.method)
+                    {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
                 }
             } else if frame.call_site_pc.is_none() {
                 return Err(CheckpointError::InvalidFrame);
@@ -9547,6 +9647,28 @@ fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(),
         },
         Value::UninitializedObject(_) => Err(CheckpointError::UnsupportedState),
     }
+}
+
+fn is_prepared_callback(method: &MethodProgram) -> bool {
+    matches!(method.owner, ClassId::User(_))
+        && !method.is_static
+        && method.access_flags & 0x0001 != 0
+        && !method.constructor
+        && method.native_hook.is_none()
+        && matches!(method.descriptor.as_slice(), b"()V" | b"(I)V")
+}
+
+fn prepared_callback(
+    program: &IntProgram,
+    receiver_class: ClassId,
+    name: &[u8],
+    descriptor: &[u8],
+) -> Option<usize> {
+    let environment = &program.class_environment;
+    let (declaring, index) =
+        select_class_implementation(environment, receiver_class, name, descriptor)?;
+    let method = environment.class(declaring)?.methods[index].program_method?;
+    is_prepared_callback(program.methods.get(method)?).then_some(method)
 }
 
 fn validate_frame_invocation_receiver(

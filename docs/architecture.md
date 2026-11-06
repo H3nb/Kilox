@@ -262,9 +262,12 @@ and instruction budgets leave the clock and queue alone. This synchronous
 boundary supports recorded input and host-side replay. The host can inspect a
 due input and dispatch it to a completed prepared root. Dispatch consumes the
 input only after the scheduler accepts the activation. The activated root
-runs on the existing heap and static store. Host code chooses the root from
-the input; the prepared entry signature stays `()I`. Guest LCDUI dispatch,
-timed thread operations, and asynchronous callback fencing remain separate.
+runs on the existing heap and static store. The host can also select a
+prepared public instance callback on a completed object from that heap.
+For key input, the host supplies press and release method names and the
+dispatcher supplies the signed key code as the callback's integer argument.
+Guest LCDUI registration, timed thread operations, and asynchronous
+callback fencing remain separate.
 
 Rewind first uses measured full checkpoints and, if selected, recorded events.
 Incremental snapshots/copy-on-write are deferred; admitting them requires a

@@ -381,6 +381,7 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
                 pc,
                 value,
             } => writeln!(report, "step={thread_id},{method_id},{pc},returned:{value}").unwrap(),
+            SchedulerStep::ReturnedVoid { .. } => panic!("long-value root returned void"),
             SchedulerStep::Uncaught {
                 thread_id,
                 method_id,
@@ -409,6 +410,7 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
             SchedulerTerminalOutcome::Uncaught(object) => {
                 writeln!(report, "thread{thread_id}=uncaught:{}", object.logical_id()).unwrap()
             }
+            SchedulerTerminalOutcome::ReturnedVoid => panic!("long-value root returned void"),
         }
     }
     writeln!(
