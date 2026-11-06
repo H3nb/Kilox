@@ -14,11 +14,11 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::execution::{
-    CheckpointError, IntProgram, ObjectId, PackageProgramError, PrepareError,
-    SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
-    MAX_CHECKPOINT_BYTES,
+    CheckpointError, ExecutionError, IntProgram, ObjectId, PackageProgramError, PrepareError,
+    SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep, SessionService,
+    SessionServiceHandler, MAX_CHECKPOINT_BYTES,
 };
-use crate::surface::{pixel_count, Surface, SurfaceError, MAX_PIXELS};
+use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 
 const MAGIC: &[u8; 8] = b"J2MSES\0\0";
 const LEGACY_VERSION: u16 = 1;
@@ -70,7 +70,7 @@ impl<'a> HeadlessSession<'a> {
         surface: Surface,
     ) -> Result<Self, SessionError> {
         let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
-        let program = IntProgram::prepare_scheduler_bundle_from_archive(&archive, roots)
+        let program = IntProgram::prepare_session_bundle_from_archive(&archive, roots)
             .map_err(SessionError::Program)?;
         let scheduler = SchedulerMachine::new(program).map_err(SessionError::Scheduler)?;
         Ok(Self {
@@ -180,11 +180,19 @@ impl<'a> HeadlessSession<'a> {
     }
 
     pub fn step(&mut self) -> SchedulerStep {
-        self.scheduler.step()
+        let mut services = ServiceState {
+            surface: &mut self.surface,
+            records: &mut self.records,
+        };
+        self.scheduler.step_with_session(Some(&mut services))
     }
 
     pub fn run(&mut self, budget: usize) -> SchedulerRunStop {
-        self.scheduler.run(budget)
+        let mut services = ServiceState {
+            surface: &mut self.surface,
+            records: &mut self.records,
+        };
+        self.scheduler.run_with_session(budget, &mut services)
     }
 
     /// Captures the session state bound to the exact package bytes.
@@ -232,6 +240,49 @@ impl<'a> HeadlessSession<'a> {
         self.records = candidate.records;
         self.timeline = candidate.timeline;
         Ok(())
+    }
+}
+
+struct ServiceState<'a> {
+    surface: &'a mut Surface,
+    records: &'a mut SessionRecords,
+}
+
+impl SessionServiceHandler for ServiceState<'_> {
+    fn call(&mut self, service: SessionService, args: [i32; 3]) -> Result<i32, ExecutionError> {
+        const STORE: &str = "guest-int";
+        let rejected = ExecutionError::SessionServiceRejected;
+        match service {
+            SessionService::SetPixel => {
+                let [x, y, color] = args;
+                let (width, height) = self.surface.dimensions();
+                if !(0..width as i32).contains(&x) || !(0..height as i32).contains(&y) {
+                    return Err(rejected);
+                }
+                self.surface.fill(
+                    Rect {
+                        origin: Point { x, y },
+                        width: 1,
+                        height: 1,
+                    },
+                    color as u32,
+                );
+                Ok(0)
+            }
+            SessionService::PutRecordInt => {
+                let id = u32::try_from(args[0]).map_err(|_| rejected)?;
+                self.records
+                    .put(STORE, id, &args[1].to_be_bytes())
+                    .map_err(|_| rejected)?;
+                Ok(0)
+            }
+            SessionService::GetRecordInt => {
+                let id = u32::try_from(args[0]).map_err(|_| rejected)?;
+                let value = self.records.get(STORE, id).ok_or(rejected)?;
+                let bytes = value.try_into().map_err(|_| rejected)?;
+                Ok(i32::from_be_bytes(bytes))
+            }
+        }
     }
 }
 

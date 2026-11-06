@@ -34,6 +34,47 @@ const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BundleMode {
+    Singleton,
+    Scheduler,
+    Session,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionService {
+    SetPixel,
+    PutRecordInt,
+    GetRecordInt,
+}
+
+impl SessionService {
+    fn resolve(class: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        if class != b"org/j2mevm/probe/SessionServices" {
+            return None;
+        }
+        match (name, descriptor) {
+            (b"setPixel", b"(III)I") => Some(Self::SetPixel),
+            (b"putRecordInt", b"(II)I") => Some(Self::PutRecordInt),
+            (b"getRecordInt", b"(I)I") => Some(Self::GetRecordInt),
+            _ => None,
+        }
+    }
+
+    fn argument_count(self) -> usize {
+        match self {
+            Self::SetPixel => 3,
+            Self::PutRecordInt => 2,
+            Self::GetRecordInt => 1,
+        }
+    }
+}
+
+pub(crate) trait SessionServiceHandler {
+    fn call(&mut self, service: SessionService, arguments: [i32; 3])
+        -> Result<i32, ExecutionError>;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrepareError {
     pub pc: usize,
@@ -290,6 +331,7 @@ enum Op {
     Pop2,
     PushNull,
     Call(usize),
+    SessionCall(SessionService),
     CallInstance(usize),
 }
 
@@ -1500,6 +1542,15 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::SessionCall(service) => {
+                    for _ in 0..service.argument_count() {
+                        if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    out.stack.push(VerificationValue::Int);
+                    vec![index + 1]
+                }
                 Op::Call(target) => {
                     let callee = &methods[target];
                     if !callee.is_static && !callee.constructor {
@@ -2105,7 +2156,7 @@ impl IntProgram {
         Self::prepare_class_bundle_inner(
             class_files.iter().map(|bytes| (*bytes, None)),
             &roots,
-            false,
+            BundleMode::Singleton,
         )
     }
 
@@ -2117,7 +2168,7 @@ impl IntProgram {
         Self::prepare_class_bundle_inner(
             class_files.iter().map(|bytes| (*bytes, None)),
             entries,
-            true,
+            BundleMode::Scheduler,
         )
     }
 
@@ -2135,7 +2186,7 @@ impl IntProgram {
         Self::prepare_jar_bundle_inner(
             &archive,
             &[(entry_class, entry_name, entry_descriptor)],
-            false,
+            BundleMode::Singleton,
         )
     }
 
@@ -2145,20 +2196,20 @@ impl IntProgram {
         entries: &[(&[u8], &[u8], &[u8])],
     ) -> Result<Self, PackageProgramError> {
         let archive = PackageArchive::open(jar).map_err(PackageProgramError::Archive)?;
-        Self::prepare_scheduler_bundle_from_archive(&archive, entries)
+        Self::prepare_jar_bundle_inner(&archive, entries, BundleMode::Scheduler)
     }
 
-    pub(crate) fn prepare_scheduler_bundle_from_archive(
+    pub(crate) fn prepare_session_bundle_from_archive(
         archive: &PackageArchive<'_>,
         entries: &[(&[u8], &[u8], &[u8])],
     ) -> Result<Self, PackageProgramError> {
-        Self::prepare_jar_bundle_inner(archive, entries, true)
+        Self::prepare_jar_bundle_inner(archive, entries, BundleMode::Session)
     }
 
     fn prepare_jar_bundle_inner(
         archive: &PackageArchive<'_>,
         roots: &[(&[u8], &[u8], &[u8])],
-        scheduler: bool,
+        mode: BundleMode,
     ) -> Result<Self, PackageProgramError> {
         let mut class_inputs = Vec::new();
         let mut remaining = MAX_CHECKPOINT_CLASS_BYTES;
@@ -2183,7 +2234,7 @@ impl IntProgram {
                 .iter()
                 .map(|(bytes, name)| (bytes.as_ref(), Some(*name))),
             roots,
-            scheduler,
+            mode,
         )
         .map_err(PackageProgramError::Program)
     }
@@ -2191,8 +2242,9 @@ impl IntProgram {
     fn prepare_class_bundle_inner<'a>(
         class_bytes: impl ExactSizeIterator<Item = (&'a [u8], Option<&'a [u8]>)> + Clone,
         roots: &[(&[u8], &[u8], &[u8])],
-        scheduler: bool,
+        mode: BundleMode,
     ) -> Result<Self, ReferenceProgramError> {
+        let scheduler = mode != BundleMode::Singleton;
         if class_bytes.len() == 0
             || class_bytes.len() > MAX_CLASSES
             || roots.is_empty()
@@ -2247,7 +2299,7 @@ impl IntProgram {
             canonical_bytes.push(owned);
             classes.push(class);
         }
-        let mut program = Self::prepare_class_bundle_from_parsed(&classes, roots, scheduler)
+        let mut program = prepare_bundle_program(&classes, roots, mode == BundleMode::Session)
             .map_err(ReferenceProgramError::Prepare)?;
         let mut launch_entries = Vec::new();
         launch_entries
@@ -2270,14 +2322,6 @@ impl IntProgram {
             class_files: canonical_bytes,
         });
         Ok(program)
-    }
-
-    fn prepare_class_bundle_from_parsed(
-        class_files: &[ClassFile<'_>],
-        roots: &[(&[u8], &[u8], &[u8])],
-        scheduler: bool,
-    ) -> Result<Self, PrepareError> {
-        prepare_bundle_program(class_files, roots, scheduler)
     }
 
     /// Prepare exactly one static int-return method with either zero or one
@@ -3807,6 +3851,7 @@ fn check_class_admission(class: &ClassFile<'_>) -> Result<(), PrepareError> {
 
 fn build_class_environment(
     class_files: &[ClassFile<'_>],
+    allow_session_services: bool,
 ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
@@ -3814,6 +3859,7 @@ fn build_class_environment(
     const ACC_STATIC: u16 = 0x0008;
     const ACC_FINAL: u16 = 0x0010;
     const ACC_VOLATILE: u16 = 0x0040;
+    const ACC_NATIVE: u16 = 0x0100;
     const ACC_INTERFACE: u16 = 0x0200;
     const ACC_ABSTRACT: u16 = 0x0400;
     const CLASS_FLAGS: u16 = ACC_PUBLIC | ACC_FINAL | 0x0020 | ACC_INTERFACE | ACC_ABSTRACT;
@@ -4076,6 +4122,20 @@ fn build_class_environment(
                         ),
                     ));
                 }
+            } else if allow_session_services && member.access_flags & ACC_NATIVE != 0 {
+                let owner_name = environment.class_name(owner).expect("known bundle owner");
+                if owner_is_interface
+                    || member.access_flags != (ACC_PUBLIC | ACC_STATIC | ACC_NATIVE)
+                    || member.code.is_some()
+                    || SessionService::resolve(owner_name, name, descriptor).is_none()
+                {
+                    return Err(error(
+                        0,
+                        PrepareErrorKind::UnsupportedNativeMethod(
+                            "native declaration outside session services",
+                        ),
+                    ));
+                }
             } else {
                 let signature = parse_reference_descriptor_in(descriptor, &environment)
                     .ok_or_else(|| {
@@ -4207,7 +4267,7 @@ fn build_class_environment(
 fn prepare_bundle_program(
     class_files: &[ClassFile<'_>],
     roots: &[(&[u8], &[u8], &[u8])],
-    scheduler: bool,
+    allow_session_services: bool,
 ) -> Result<IntProgram, PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
@@ -4220,7 +4280,7 @@ fn prepare_bundle_program(
     if roots.is_empty() || class_files.is_empty() {
         return Err(error(0, PrepareErrorKind::MethodNotFound));
     }
-    let (mut environment, fields) = build_class_environment(class_files)?;
+    let (mut environment, fields) = build_class_environment(class_files, allow_session_services)?;
     for class in &environment.users {
         if class.is_interface
             && (!class.declared_fields.is_empty()
@@ -4508,6 +4568,17 @@ fn prepare_bundle_program(
                             instruction.pc,
                             PrepareErrorKind::InvalidMethodReference,
                         ));
+                    }
+                    if target.access_flags & ACC_NATIVE != 0 {
+                        let owner_name = environment
+                            .class_name(declaring_owner)
+                            .expect("known native owner");
+                        let service = SessionService::resolve(owner_name, name, descriptor)
+                            .ok_or_else(|| {
+                                error(instruction.pc, PrepareErrorKind::InvalidNativeMethod)
+                            })?;
+                        instruction.op = Op::SessionCall(service);
+                        continue;
                     }
                     let target_id = match target.program_method {
                         Some(id) => id,
@@ -4831,7 +4902,6 @@ fn prepare_bundle_program(
     for method in &methods {
         method.validate_with_environment(&methods, &fields, &environment, &call_sites)?;
     }
-    let _ = scheduler;
     Ok(IntProgram {
         methods,
         entry: root_ids[0],
@@ -5256,6 +5326,8 @@ pub enum ExecutionError {
     UnsupportedMonitorTermination,
     SchedulerContextRequired,
     UnsupportedClassOperation,
+    SessionServiceUnavailable,
+    SessionServiceRejected,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5301,11 +5373,12 @@ struct MonitorRecord {
     entry_queue: VecDeque<u64>,
 }
 
-struct SchedulerInstructionContext<'a> {
+struct SchedulerInstructionContext<'a, 'services> {
     thread_id: u64,
     thread_count: usize,
     owns_monitor: bool,
     monitors: &'a mut [Option<MonitorRecord>],
+    session_services: Option<&'services mut dyn SessionServiceHandler>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -6118,7 +6191,7 @@ impl IntMachine {
         &mut self,
         frame_index: usize,
         instruction: Instruction,
-        context: &mut SchedulerInstructionContext<'_>,
+        context: &mut SchedulerInstructionContext<'_, '_>,
     ) -> Step {
         let Some(value) = self.frames[frame_index].stack.last().copied() else {
             unreachable!("verified monitor operand")
@@ -6232,7 +6305,7 @@ impl IntMachine {
     fn step_with_scheduler_context(
         &mut self,
         reserved_frames: usize,
-        mut scheduler: Option<&mut SchedulerInstructionContext<'_>>,
+        mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
     ) -> Step {
         match self.outcome {
             MachineOutcome::Running => {}
@@ -6351,6 +6424,36 @@ impl IntMachine {
             self.frames[current].stack.truncate(start);
             self.frames.push(callee_frame);
             return Step::Advanced { next_pc: self.pc() };
+        }
+        if let Op::SessionCall(service) = instruction.op {
+            let Some(handler) = scheduler
+                .as_mut()
+                .and_then(|context| context.session_services.as_deref_mut())
+            else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
+                return Step::Failed(ExecutionError::SessionServiceUnavailable);
+            };
+            let frame = &mut self.frames[current];
+            let start = frame.stack.len() - service.argument_count();
+            let mut arguments = [0; 3];
+            for (argument, value) in arguments.iter_mut().zip(&frame.stack[start..]) {
+                let Value::Int(value) = value else {
+                    unreachable!("validated session service argument");
+                };
+                *argument = *value;
+            }
+            match handler.call(service, arguments) {
+                Ok(value) => {
+                    frame.stack.truncate(start);
+                    frame.stack.push(Value::Int(value));
+                    frame.position += 1;
+                    return Step::Advanced { next_pc: self.pc() };
+                }
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
         }
         if let Op::CallInstance(site_id) = instruction.op {
             let Some(site) = self.program.call_sites.get(site_id).cloned() else {
@@ -6860,6 +6963,7 @@ impl IntMachine {
             | Op::ReturnReference
             | Op::ReturnVoid
             | Op::Call(_)
+            | Op::SessionCall(_)
             | Op::CallInstance(_)
             | Op::Invoke(_)
             | Op::InvokeSpecial(_)
@@ -7313,6 +7417,13 @@ impl SchedulerMachine {
 
     /// Execute exactly one guest instruction from the selected context.
     pub fn step(&mut self) -> SchedulerStep {
+        self.step_with_session(None)
+    }
+
+    pub(crate) fn step_with_session(
+        &mut self,
+        services: Option<&mut dyn SessionServiceHandler>,
+    ) -> SchedulerStep {
         if let Some(failure) = self.failure {
             return SchedulerStep::AlreadyFailed(failure);
         }
@@ -7357,6 +7468,7 @@ impl SchedulerMachine {
                 thread_count: self.contexts.len(),
                 owns_monitor,
                 monitors: &mut self.monitors,
+                session_services: services,
             };
             self.engine
                 .step_with_scheduler_context(reserved_frames, Some(&mut scheduler_context))
@@ -7448,8 +7560,26 @@ impl SchedulerMachine {
 
     /// Run at most the requested number of guest instructions.
     pub fn run(&mut self, budget: usize) -> SchedulerRunStop {
+        self.run_with(budget, Self::step)
+    }
+
+    pub(crate) fn run_with_session(
+        &mut self,
+        budget: usize,
+        services: &mut dyn SessionServiceHandler,
+    ) -> SchedulerRunStop {
+        self.run_with(budget, |machine| {
+            machine.step_with_session(Some(&mut *services))
+        })
+    }
+
+    fn run_with(
+        &mut self,
+        budget: usize,
+        mut step: impl FnMut(&mut Self) -> SchedulerStep,
+    ) -> SchedulerRunStop {
         for _ in 0..budget.min(MAX_RUN_STEPS) {
-            match self.step() {
+            match step(self) {
                 SchedulerStep::Advanced { .. }
                 | SchedulerStep::Returned { .. }
                 | SchedulerStep::ReturnedVoid { .. }

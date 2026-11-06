@@ -38,6 +38,28 @@ Its ordered roots resume at a nested call, return 47 and 7, and keep the
 surface words seeded by the resource. Tests also change the resource and
 regenerate its ZIP CRC to exercise exact package identity.
 
+`service-archive.jar` contains two original GPL-3.0-only class fixtures for
+the project-owned synchronous service probe. Both are class version 48.0
+without preverification. ECJ 3.26.0 compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`.
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/service-fixture-classes tests/fixtures/java/SessionServiceProof.java tests/fixtures/java/org/j2mevm/probe/SessionServices.java
+python tests/fixtures/generate_service_archive.py target/service-fixture-classes
+```
+
+| Original fixture | Source SHA-256 (UTF-8, LF) | Class SHA-256 |
+| --- | --- | --- |
+| `SessionServiceProof` | `53d869f4c335199eb873e7f74d72dee47fd9a6f436030d9c59c826c7fbfae90f` | `fb3d9e625b353f1090712011d11230433e8b8926af33755353aa95d51bbb3848` |
+| `org/j2mevm/probe/SessionServices` | `92f828018ead7c4abb8fcefa58ba98e91c9e992cd4e3dd454953490871bbf343` | `d1eb5206fac2141ea8a78d3df82fd6a8231ca0830990bbf422c56816981fb1b6` |
+
+The 849-byte JAR SHA-256 is
+`e1d916fc176887dd3b347cf0523617bd5d8b172e0b02111a20c423aab37ab721`.
+The boot root returns 7 after writing record 1 and pixel (1, 0). A key
+callback writes its argument to the record and then reads it to set the
+pixel. The invalid-pixel root attempts a negative coordinate and must fail
+before mutating its operands or session data.
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed
