@@ -554,8 +554,8 @@ This appends a fresh activation to the ready queue without replacing a
 fixed launch slot. The context uses the existing guest receiver and heap.
 Up to 64 contexts can coexist, including fixed and terminal contexts.
 The host can retire a finished independent context after inspecting its
-outcome. Retiring it frees capacity and leaves its ID spent. A pause
-defers both operations until the session resumes.
+outcome. Retiring it frees capacity and leaves its ID spent. Both operations
+return `Paused` during a pause. The host can retry them after resuming.
 
 Runtime token 15 is used while any independent context is retained. Its
 context list starts with the fixed launch slots and continues with the
