@@ -4026,10 +4026,13 @@ fn build_class_environment(
         let name = class
             .class_name_bytes()
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
-        if class.major_version != 48 || class.minor_version != 0 {
+        if !matches!(
+            (class.major_version, class.minor_version),
+            (45, 3) | (48, 0)
+        ) {
             return Err(error(
                 0,
-                PrepareErrorKind::UnsupportedMethod("class bundle requires version 48.0"),
+                PrepareErrorKind::UnsupportedMethod("class bundle requires version 45.3 or 48.0"),
             ));
         }
         if class.access_flags & !CLASS_FLAGS != 0

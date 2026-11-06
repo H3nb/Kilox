@@ -685,8 +685,8 @@ not resolve final CLDC text, the CLDC memory-model crosswalk, or use rights.
 
 ## W21 bounded closed class bundle
 
-The new byte-based bundle preparers accept one to 64 exact version-48.0 class
-files, bounded to 512 KiB total, with one static `()I` root for the singleton
+The byte-based bundle preparers accept one to 64 class files with exact
+versions 45.3 or 48.0, bounded to 512 KiB total, with one static `()I` root for the singleton
 machine or two to 64 ordered static `()I` roots for the scheduler. Class bytes
 are canonicalized by internal class name. The complete class set and each
 qualified root `(class, name, descriptor)` bind the v7 image. This is one
@@ -694,6 +694,13 @@ caller-supplied closed environment, not a JAR reader, filesystem loader,
 general resolver, or class-initialization implementation. Missing or
 unsupported reachable dependencies fail preparation; `<clinit>` remains
 excluded.
+
+Version 45.3 is a local fixture admission choice under the existing
+class-file layout ([JVMS Second Edition §4.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)).
+It exercises the same bounded preparation and execution paths as 48.0.
+Prepared methods with nested `Code` attributes still fail admission, including
+methods with a legacy `StackMap`. This leaves CLDC preverification and broader
+version acceptance open.
 
 This path admits public guest classes, superclass chains, public abstract
 interfaces, supported inherited and hidden instance/static fields, stepped

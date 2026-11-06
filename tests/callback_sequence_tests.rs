@@ -1,20 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::{
-    execution::{ObjectId, SchedulerRunStop, Value},
+    classfile::parse_class,
+    execution::{
+        IntProgram, ObjectId, PrepareError, PrepareErrorKind, ReferenceProgramError,
+        SchedulerActivationError, SchedulerRunStop, Value,
+    },
     session::{CallbackEntry, HeadlessSession},
     surface::Surface,
 };
 
 const JAR: &[u8] = include_bytes!("fixtures/callback-sequence.jar");
+const LEGACY_JAR: &[u8] = include_bytes!("fixtures/callback-sequence-45_3.jar");
 const CLASS: &[u8] = b"CallbackSequenceProof";
 
-fn open() -> HeadlessSession<'static> {
+fn open(jar: &[u8]) -> HeadlessSession<'_> {
     let callbacks = [b"enter".as_slice(), b"suspend", b"close"].map(|name| CallbackEntry {
         receiver_class: CLASS,
         name,
         descriptor: b"()V",
     });
-    HeadlessSession::new_for_class(JAR, CLASS, &callbacks, Surface::new(1, 1, 0).unwrap()).unwrap()
+    HeadlessSession::new_for_class(jar, CLASS, &callbacks, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
 fn trace(session: &HeadlessSession<'_>, receiver: ObjectId) -> i32 {
@@ -29,9 +34,13 @@ fn trace(session: &HeadlessSession<'_>, receiver: ObjectId) -> i32 {
 
 #[test]
 fn no_argument_callbacks_keep_one_receiver_across_pause_and_restore() {
-    use j2me_vm::execution::SchedulerActivationError;
+    for jar in [JAR, LEGACY_JAR] {
+        check_callback_sequence(jar);
+    }
+}
 
-    let mut source = open();
+fn check_callback_sequence(jar: &[u8]) {
+    let mut source = open(jar);
     assert_eq!(source.run(100), SchedulerRunStop::Complete);
     let receiver = source.scheduler().launch_receiver().unwrap();
     assert_eq!(source.activate_callback(0, receiver, b"enter", None), Ok(2));
@@ -44,7 +53,7 @@ fn no_argument_callbacks_keep_one_receiver_across_pause_and_restore() {
 
     source.pause();
     let image = source.checkpoint().unwrap();
-    let mut target = open();
+    let mut target = open(jar);
     target.pause();
     target.set_speed_percent(200).unwrap();
     target.restore_checkpoint(&image).unwrap();
@@ -73,4 +82,35 @@ fn no_argument_callbacks_keep_one_receiver_across_pause_and_restore() {
     assert_eq!(target.run(100), SchedulerRunStop::Complete);
     assert_eq!(trace(&target, receiver), 123124);
     assert_eq!(target.scheduler().object_count(), 1);
+}
+
+#[test]
+fn legacy_class_with_stack_map_is_parsed_but_not_prepared() {
+    let bytes = include_bytes!("fixtures/compiled/BundleBackground45_3StackMap.class");
+    let class = parse_class(bytes).unwrap();
+    assert_eq!((class.major_version, class.minor_version), (45, 3));
+    let method = class
+        .methods
+        .iter()
+        .find(|method| class.utf8_bytes(method.name_index) == Some(b"process"))
+        .unwrap();
+    assert!(method
+        .code
+        .as_ref()
+        .unwrap()
+        .attributes
+        .iter()
+        .any(|attr| class.utf8_bytes(attr.name_index) == Some(b"StackMap")));
+    assert!(matches!(
+        IntProgram::prepare_class_bundle_from_bytes(
+            &[bytes],
+            b"BundleBackground",
+            b"process",
+            b"()I"
+        ),
+        Err(ReferenceProgramError::Prepare(PrepareError {
+            kind: PrepareErrorKind::UnsupportedExceptionHandler(_),
+            ..
+        }))
+    ));
 }

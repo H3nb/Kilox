@@ -164,6 +164,24 @@ preverification. The second uses the previously recorded class hash.
 | `org/j2mevm/probe/SessionClock.class` | `d4da592acdf71a81a423b245b98daf5daddf0ad33a506ad6069a4ed1a23fa45d` |
 | `callback-sequence.jar` (865 bytes) | `0cef8b40e4f4d66645801e5fad72cc3c68ac5b9d4b23fb9980260ce39d2cb35f` |
 
+`callback-sequence-45_3.jar` uses the same sources and packaging. Rebuild
+with `-1.3` in place of `-source 1.4 -target 1.4`. Both classes are
+version 45.3 without legacy `StackMap` attributes.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `CallbackSequenceProof.class` | `7ba53a24db5744fe8d759ef778d3619ee15f96bc6c4626fa80d540cbd9fb7ca4` |
+| `org/j2mevm/probe/SessionClock.class` | `04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb` |
+| `callback-sequence-45_3.jar` (865 bytes) | `0cc25cfbacecb4a09ce27a747204a80a0fa205c94e3ba7a5356b70da882f520c` |
+
+The 224-byte `compiled/BundleBackground45_3StackMap.class` is a separate
+negative fixture built from the original `java/BundleBackground.java` using
+ECJ 3.26.0 with `-source 1.3 -target cldc1.1 -g:none`. Copy the generated
+`BundleBackground.class` to the fixture path. Its `process` method has a
+legacy `StackMap`. Structural parsing succeeds and execution preparation
+rejects the nested attribute. The class SHA-256 is
+`0228f46e951cb37740cc28fdd0955eb5e010eef071b8d7f5a15091d549eb5657`.
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed

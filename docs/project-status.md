@@ -104,7 +104,10 @@ After a fresh-process restore, a paused session resumed at 200% and
 completed the same sequence as the producer at normal speed. Both reached
 12 ns, kept one object and wrote identical 881-byte final images. The
 callbacks are public fixture methods selected by the host. The fixture
-uses the local `imul` instruction to record callback order as 123124.
+uses the local `imul` instruction to record callback order as 123124. The
+same fresh-process result was verified with a separately compiled version
+45.3 JAR. A 45.3 branch fixture with a legacy `StackMap` still fails
+execution preparation after structural parsing.
 
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
