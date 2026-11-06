@@ -26,7 +26,7 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `44c380db18a123a6871004c28db6643fdfbdfce1` runs
+The local experiment at `16ac9cb702d01cff4b0504c26902af1d6f3ab32b` runs
 explicit roots or a concrete class's no-argument constructor from a JAR in
 an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
@@ -34,9 +34,9 @@ input timeline. It can dispatch a due key to a prepared public instance
 callback, passing the signed code into guest bytecode. The callback has a
 fresh activation ID and uses the existing guest receiver. The host can
 also prepare callbacks that are unreachable from the launch roots. Prepared
-guest code can call the project-owned synchronous service probe to read and
-write integer records, set raster pixels, and read bytes from host-opened
-package streams. See the
+guest code can call project-owned services to read and write integer
+records, set raster pixels, read host-opened package streams, and suspend
+its context on a virtual timer. See the
 [session image contract](architecture.md#experimental-headless-session-image),
 [scheduler contract](wp05-concurrency-contract.md), and
 [host boundary](wp04-host-feasibility-contract.md#synchronous-session-owned-services).
@@ -62,6 +62,13 @@ the image with the saved cursor rewound to zero. Its next reads yielded
 changing the active session. A previously captured version 3 image also
 resumed with its original trace.
 
+Three processes exercised an image with three pending timers and a
+completed peer. A fresh process reproduced the step trace and completed
+contexts in order 2, 1, 3. Editing context 1's saved deadline moved it
+ahead of context 2. Checked tests also cover equal deadlines registered
+in reverse slot order, rejection of duplicate registration sequences,
+and rejection of a deadline beyond the clock horizon.
+
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
 callback, and saved a 3,736-byte image. A fresh process recovered the same
@@ -81,7 +88,7 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 151 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 153 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
