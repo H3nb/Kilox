@@ -184,6 +184,16 @@ fn finished_independent_callbacks_hold_capacity_until_retired() {
     target.retire_callback(2).unwrap();
     assert_eq!(target.scheduler().thread_state(2), None);
     assert_eq!(target.spawn_callback(receiver, b"delayed", Some(0)), Ok(65));
+    assert_eq!(
+        target.activate_callback(0, receiver, b"delayed", Some(0)),
+        Ok(66)
+    );
+    let mixed = target.checkpoint().unwrap();
+    let mut restored = open_independent();
+    restored.restore_checkpoint(&mixed).unwrap();
+    assert_eq!(restored.scheduler().thread_id_at(0), Some(66));
+    assert_eq!(restored.scheduler().selected_thread_id(), Some(65));
+    assert_eq!(restored.checkpoint().unwrap(), mixed);
 }
 
 #[test]
