@@ -67,14 +67,14 @@ fn pause_freezes_guest_time_and_delivery_and_survives_restore() {
         at_nanos: 6,
         key: KeyInput::Pressed(8),
     };
-    source.timeline_mut().enqueue(input).unwrap();
+    source.enqueue_input(input).unwrap();
     let image = source.checkpoint().unwrap();
     source.pause();
     assert_eq!(source.step(), SchedulerStep::Paused);
     assert_eq!(source.run(200), SchedulerRunStop::Paused);
     assert_eq!(source.drive(100, 200), Ok(SchedulerRunStop::Paused));
-    assert_eq!(source.timeline_mut().advance(1), Err(TimelineError::Paused));
-    assert_eq!(source.timeline_mut().pop_ready(), None);
+    assert_eq!(source.advance_time(1), Err(TimelineError::Paused));
+    assert_eq!(source.pop_ready_input(), None);
     assert_eq!(
         source.dispatch_ready_input(3),
         Err(SchedulerActivationError::Paused)
@@ -92,12 +92,12 @@ fn pause_freezes_guest_time_and_delivery_and_survives_restore() {
     target.resume();
     assert_eq!(target.drive(8, 200), Ok(SchedulerRunStop::Complete));
     assert_eq!(target.timeline().now_nanos(), 10);
-    assert_eq!(target.timeline_mut().pop_ready(), Some(input));
+    assert_eq!(target.pop_ready_input(), Some(input));
 
     source.resume();
     assert_eq!(source.drive(2, 200), Ok(SchedulerRunStop::Complete));
     assert_eq!(source.timeline().now_nanos(), 10);
-    assert_eq!(source.timeline_mut().pop_ready(), Some(input));
+    assert_eq!(source.pop_ready_input(), Some(input));
     assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
 }
 
@@ -120,7 +120,7 @@ fn timers_preserve_peer_progress_and_wake_order_after_restore() {
     let mut target = session();
     target.restore_checkpoint(&image).unwrap();
     assert_eq!(target.checkpoint().unwrap(), image);
-    target.timeline_mut().advance(4).unwrap();
+    target.advance_time(4).unwrap();
     let before = target.checkpoint().unwrap();
     for invalid in [
         replace_early_timer(&image, 5, 1),
@@ -137,10 +137,10 @@ fn timers_preserve_peer_progress_and_wake_order_after_restore() {
 
     assert_eq!(target.run(200), SchedulerRunStop::Quiescent);
     assert_eq!(target.scheduler().thread_terminal_outcome(2), None);
-    target.timeline_mut().advance(1).unwrap();
+    target.advance_time(1).unwrap();
     assert_eq!(return_order(&mut target), [(2, 20)]);
     assert_eq!(target.scheduler().next_timer_deadline(), Some(10));
-    target.timeline_mut().advance(5).unwrap();
+    target.advance_time(5).unwrap();
     assert_eq!(return_order(&mut target), [(1, 10), (3, 30)]);
     assert_eq!(target.scheduler().next_timer_deadline(), None);
 
@@ -150,21 +150,21 @@ fn timers_preserve_peer_progress_and_wake_order_after_restore() {
             at_nanos: 10,
             key: KeyInput::Pressed(0),
         };
-        target.timeline_mut().enqueue(input).unwrap();
+        target.enqueue_input(input).unwrap();
         assert_eq!(target.dispatch_ready_input(slot), Ok(Some((input, id))));
     }
     assert_eq!(target.run(200), SchedulerRunStop::Quiescent);
     let reversed = target.checkpoint().unwrap();
     let mut restored = session();
     restored.restore_checkpoint(&reversed).unwrap();
-    restored.timeline_mut().advance(10).unwrap();
+    restored.advance_time(10).unwrap();
     assert_eq!(return_order(&mut restored), [(5, 30), (6, 10)]);
 }
 
 #[test]
 fn delay_outside_clock_horizon_does_not_register_a_timer() {
     let mut source = session();
-    source.timeline_mut().advance(i64::MAX as u64).unwrap();
+    source.advance_time(i64::MAX as u64).unwrap();
     assert!(matches!(source.step(), SchedulerStep::Advanced { .. }));
     let pc = source.scheduler().thread_frame_pc(1, 0);
     let frames = source.scheduler().thread_frames(1).unwrap().to_vec();

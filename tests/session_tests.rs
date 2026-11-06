@@ -226,9 +226,9 @@ fn ready_input_reactivates_guest_root_on_the_same_heap_and_survives_restore() {
         at_nanos: 10,
         key: KeyInput::Pressed(-3),
     };
-    source.timeline_mut().enqueue(event).unwrap();
+    source.enqueue_input(event).unwrap();
     assert_eq!(source.dispatch_ready_input(0), Ok(None));
-    source.timeline_mut().advance(10).unwrap();
+    source.advance_time(10).unwrap();
     let before = source.checkpoint().unwrap();
     assert_eq!(
         source.dispatch_ready_input(2),
@@ -276,7 +276,7 @@ fn ready_input_reactivates_guest_root_on_the_same_heap_and_survives_restore() {
         Some(SchedulerTerminalOutcome::Returned(17))
     );
 
-    target.timeline_mut().enqueue(event).unwrap();
+    target.enqueue_input(event).unwrap();
     assert_eq!(target.dispatch_ready_input(0), Ok(Some((event, 4))));
     assert_eq!(target.scheduler().selected_thread_id(), Some(4));
     assert_eq!(target.scheduler().thread_count(), 2);
@@ -311,7 +311,7 @@ fn key_callback_mutates_the_restored_guest_receiver() {
         at_nanos: 0,
         key: KeyInput::Pressed(-12),
     };
-    source.timeline_mut().enqueue(input).unwrap();
+    source.enqueue_input(input).unwrap();
     let before = source.checkpoint().unwrap();
     assert_eq!(
         source.dispatch_ready_input_to_callback(0, receiver, b"setBaseValue", b"mark"),
@@ -349,7 +349,7 @@ fn key_callback_mutates_the_restored_guest_receiver() {
         completed.scheduler().thread_terminal_outcome(3),
         Some(SchedulerTerminalOutcome::ReturnedVoid)
     );
-    completed.timeline_mut().enqueue(input).unwrap();
+    completed.enqueue_input(input).unwrap();
     assert_eq!(completed.dispatch_ready_input(0), Ok(Some((input, 4))));
     assert_eq!(completed.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
@@ -422,8 +422,7 @@ fn rejected_candidates_preserve_the_active_session() {
     source.records_mut().put("save", 2, b"b").unwrap();
     source.records_mut().put("save", 1, b"a").unwrap();
     source
-        .timeline_mut()
-        .enqueue(TimedInput {
+        .enqueue_input(TimedInput {
             at_nanos: 7,
             key: KeyInput::Pressed(-3),
         })
@@ -431,7 +430,7 @@ fn rejected_candidates_preserve_the_active_session() {
     let image = nested_checkpoint(&mut source);
     let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(2, 1, 99).unwrap()).unwrap();
     target.records_mut().put("save", 2, b"target").unwrap();
-    target.timeline_mut().advance(23).unwrap();
+    target.advance_time(23).unwrap();
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     let before = target.checkpoint().unwrap();
 
@@ -513,10 +512,9 @@ fn legacy_images_restore_their_records_with_an_empty_timeline() {
 
         let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(2, 1, 99).unwrap()).unwrap();
         target.records_mut().put("save", 1, b"later").unwrap();
-        target.timeline_mut().advance(20).unwrap();
+        target.advance_time(20).unwrap();
         target
-            .timeline_mut()
-            .enqueue(TimedInput {
+            .enqueue_input(TimedInput {
                 at_nanos: 20,
                 key: KeyInput::Pressed(9),
             })
@@ -548,28 +546,27 @@ fn queued_input_and_time_continue_from_a_session_checkpoint() {
     };
     let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
     for input in [later, earlier, tied] {
-        source.timeline_mut().enqueue(input).unwrap();
+        source.enqueue_input(input).unwrap();
     }
-    assert_eq!(source.timeline_mut().pop_ready(), None);
-    source.timeline_mut().advance(15).unwrap();
+    assert_eq!(source.pop_ready_input(), None);
+    source.advance_time(15).unwrap();
     let image = nested_checkpoint(&mut source);
 
     let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
-    target.timeline_mut().advance(9).unwrap();
+    target.advance_time(9).unwrap();
     target.restore_checkpoint(&image).unwrap();
     assert_eq!(target.checkpoint().unwrap(), image);
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
-    let timeline = target.timeline_mut();
-    assert_eq!(timeline.now_nanos(), 15);
-    assert_eq!(timeline.enqueue(earlier), Err(TimelineError::InThePast));
-    assert_eq!(timeline.pop_ready(), Some(earlier));
-    assert_eq!(timeline.pop_ready(), Some(tied));
-    assert_eq!(timeline.pop_ready(), None);
-    assert_eq!(timeline.advance(u64::MAX), Err(TimelineError::TimeLimit));
-    assert_eq!(timeline.now_nanos(), 15);
-    timeline.advance(5).unwrap();
-    assert_eq!(timeline.pop_ready(), Some(later));
-    assert_eq!(timeline.pop_ready(), None);
+    assert_eq!(target.timeline().now_nanos(), 15);
+    assert_eq!(target.enqueue_input(earlier), Err(TimelineError::InThePast));
+    assert_eq!(target.pop_ready_input(), Some(earlier));
+    assert_eq!(target.pop_ready_input(), Some(tied));
+    assert_eq!(target.pop_ready_input(), None);
+    assert_eq!(target.advance_time(u64::MAX), Err(TimelineError::TimeLimit));
+    assert_eq!(target.timeline().now_nanos(), 15);
+    target.advance_time(5).unwrap();
+    assert_eq!(target.pop_ready_input(), Some(later));
+    assert_eq!(target.pop_ready_input(), None);
 }
 
 #[test]

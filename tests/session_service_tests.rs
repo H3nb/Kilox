@@ -33,7 +33,7 @@ fn guest_service_effects_continue_with_callback_after_restore() {
         at_nanos: 0,
         key: KeyInput::Pressed(41),
     };
-    source.timeline_mut().enqueue(input).unwrap();
+    source.enqueue_input(input).unwrap();
     assert_eq!(
         source.dispatch_ready_input_to_callback(0, receiver, b"key", b"key"),
         Ok(Some((input, 3)))

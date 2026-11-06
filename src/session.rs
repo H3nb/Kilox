@@ -74,6 +74,7 @@ pub struct HeadlessSession<'a> {
     timeline: SessionTimeline,
     streams: ResourceStreams<'a>,
     pacing: Pacing,
+    paused: bool,
 }
 
 impl<'a> HeadlessSession<'a> {
@@ -139,6 +140,7 @@ impl<'a> HeadlessSession<'a> {
             timeline: SessionTimeline::default(),
             streams: ResourceStreams::default(),
             pacing: Pacing::default(),
+            paused: false,
         })
     }
 
@@ -207,21 +209,37 @@ impl<'a> HeadlessSession<'a> {
         &self.timeline
     }
 
-    pub fn timeline_mut(&mut self) -> &mut SessionTimeline {
-        &mut self.timeline
+    /// Advances guest time by an explicit, unscaled delta.
+    pub fn advance_time(&mut self, delta_nanos: u64) -> Result<(), TimelineError> {
+        if self.paused {
+            return Err(TimelineError::Paused);
+        }
+        self.timeline.advance(delta_nanos)
+    }
+
+    pub fn enqueue_input(&mut self, input: TimedInput) -> Result<(), TimelineError> {
+        self.timeline.enqueue(input)
+    }
+
+    /// Takes one due input, leaving it queued while paused.
+    pub fn pop_ready_input(&mut self) -> Option<TimedInput> {
+        if self.paused {
+            return None;
+        }
+        self.timeline.pop_ready()
     }
 
     /// Stops guest steps, clock advancement, and event delivery until resumed.
     pub fn pause(&mut self) {
-        self.timeline.set_paused(true);
+        self.paused = true;
     }
 
     pub fn resume(&mut self) {
-        self.timeline.set_paused(false);
+        self.paused = false;
     }
 
     pub fn is_paused(&self) -> bool {
-        self.timeline.is_paused()
+        self.paused
     }
 
     pub fn speed_percent(&self) -> u16 {
@@ -424,9 +442,7 @@ impl<'a> HeadlessSession<'a> {
             .map_err(SessionError::CoreCheckpoint)?;
         self.surface = candidate.surface;
         self.records = candidate.records;
-        let paused = self.is_paused();
         self.timeline = candidate.timeline;
-        self.timeline.set_paused(paused);
         self.streams = candidate.streams;
         self.pacing.reset_fraction();
         Ok(())

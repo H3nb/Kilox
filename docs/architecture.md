@@ -284,6 +284,9 @@ due input and dispatch it to a completed prepared root. Dispatch consumes the
 input only after the scheduler accepts the activation. The activated root
 runs on the existing heap and static store. The host can also select a
 prepared public instance callback on a completed object from that heap.
+For key input, the host supplies press and release method names and the
+dispatcher supplies the signed key code as the callback's integer argument.
+Guest LCDUI registration remains separate.
 
 `HeadlessSession::pause` stops execution, clock advances, input delivery,
 callback activation, and host response delivery between instructions. Input
@@ -296,10 +299,8 @@ The host supplies a fresh elapsed-time baseline after resuming. Pause and
 speed are controls on the running host session. Restore keeps those controls
 and resets their fractional credit while restoring the saved guest clock.
 The checkpoint format is unchanged.
-For key input, the host supplies press and release method names and the
-dispatcher supplies the signed key code as the callback's integer argument.
-Guest LCDUI registration, timed thread operations, and asynchronous
-callback fencing remain separate.
+The host inspects the timeline through `timeline()` and uses session
+methods to advance time, queue input, or take one due event.
 
 Rewind first uses measured full checkpoints and, if selected, recorded events.
 Incremental snapshots/copy-on-write are deferred; admitting them requires a
