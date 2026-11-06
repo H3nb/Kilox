@@ -29,6 +29,15 @@ DEFLATE text must match the generator's original payload. The streamed
 headers exercise data descriptors. Tests derive malformed variants in
 memory from this same archive.
 
+`session-archive.jar` packages the eight original W21 class fixtures with
+a stored four-byte ARGB seed `80 44 22 11`. All payloads are GPL-3.0-only.
+Rebuild with `python tests/fixtures/generate_session_archive.py` using the
+same recorded Python and zlib versions. The 3,268-byte archive SHA-256 is
+`01aeeaa361ee0dfbe5fc3f13f57bbd3583cd30330439907de0f7d6d9ff788c15`.
+Its ordered roots resume at a nested call, return 47 and 7, and keep the
+surface words seeded by the resource. Tests also change the resource and
+regenerate its ZIP CRC to exercise exact package identity.
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed

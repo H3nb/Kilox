@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-const MAX_PIXELS: u64 = 1024 * 1024;
+pub(crate) const MAX_PIXELS: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Point {
@@ -134,9 +134,9 @@ impl Surface {
     }
 }
 
-fn pixel_count(width: u32, height: u32) -> Result<usize, SurfaceError> {
+pub(crate) fn pixel_count(width: u32, height: u32) -> Result<usize, SurfaceError> {
     let count = u64::from(width) * u64::from(height);
-    if count == 0 || count > MAX_PIXELS {
+    if count == 0 || count > MAX_PIXELS as u64 {
         return Err(SurfaceError::InvalidDimensions);
     }
     usize::try_from(count).map_err(|_| SurfaceError::InvalidDimensions)

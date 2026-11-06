@@ -75,7 +75,8 @@ rectangles and copies pixels between surfaces or within one surface. An
 overlapping copy reads the original source values. The stored dimensions
 and exact row-major words are sufficient to reconstruct a surface without
 host resources. LCDUI drawing state, image identity, aggregate session limits,
-presentation, and checkpoint encoding belong to the future runtime integration.
+and presentation belong to the future runtime integration. The experimental
+headless session captures the surface alongside the scheduler.
 
 ### Interpreter hypothesis
 
@@ -110,6 +111,26 @@ magic | format_version | VM_semantics_version | fixture/runtime hashes
 - No active unmanaged host I/O may silently survive; define what is replayed, recreated, cancelled, or declared unsnapshotable.
 - Time and input nondeterminism must be virtualized or recorded to make continuation comparable. Rewind adds rolling checkpoints or event replay; memory/latency tradeoffs must be measured later.
 - Security: Treat JARs and snapshots as untrusted. Enforce length, nesting, allocation, instruction and resource limits; fuzz parsers once present.
+
+### Experimental headless session image
+
+`HeadlessSession` owns the scheduler and one offscreen surface. It borrows
+one immutable JAR for host-side resource reads. The v1 session image stores
+the package SHA-256, the bounded v7 scheduler image and the surface dimensions
+and pixels. Exact package identity protects resource reads after restore.
+Repackaging an otherwise equivalent JAR changes the session identity.
+
+The image uses big-endian integers. After the eight-byte `J2MSES\0\0` magic
+and u16 format version come 32 digest bytes, a u32 scheduler image length,
+and u32 width and height. The scheduler image and row-major u32 pixels follow.
+A final u32 CRC-32 covers all preceding bytes. The maximum image size is the
+1 MiB core limit plus 4 MiB of pixels and 58 envelope bytes. CRC-32 detects
+corruption. The package digest checks identity and provides no signature.
+
+Restore verifies identity and stages a complete surface before asking the
+scheduler to validate and replace its state. Once scheduler restore succeeds,
+replacing the surface cannot fail. Host windows, external storage, timers,
+MIDlet lifecycle and guest graphics are outside this session experiment.
 
 ## 6. Proposed interface (behavioral, not committed API)
 

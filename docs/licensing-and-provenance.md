@@ -62,7 +62,7 @@ The standard library has neither a ZIP reader nor a DEFLATE decoder. The
 package-byte reader uses [rawzip 0.5.2](https://docs.rs/rawzip/0.5.2/rawzip/)
 for ZIP records and CRC-32 and
 [miniz_oxide 0.9.1](https://docs.rs/miniz_oxide/0.9.1/miniz_oxide/) for
-bounded raw DEFLATE. Default features are disabled for both. The locked graph
+bounded raw DEFLATE. Default features are disabled for both. The archive graph
 has one transitive dependency, [adler2 2.0.1](https://docs.rs/adler2/2.0.1/adler2/),
 and no dependency build scripts or native libraries.
 
@@ -79,6 +79,17 @@ for those package names on that date. Review advisories, features and notices
 again on upgrades. PKWARE APPNOTE 6.3.10 §1.4 permits use of ordinary ZIP
 format information for compatible products. This scope uses classic ZIP
 records, stored entries and DEFLATE. The APPNOTE text is not bundled.
+
+The headless session uses [RustCrypto sha2 0.11.1](https://docs.rs/sha2/0.11.1/sha2/)
+without default features because the standard library has no SHA-256 digest.
+The lockfile adds `cfg-if`, `cpufeatures`, `digest`, `block-buffer`,
+`crypto-common`, `hybrid-array`, `typenum`, and target-specific `libc`.
+All nine crates offer MIT or Apache-2.0 terms. Preserve each upstream MIT
+notice when redistributing under that grant. The highest declared MSRV in
+this graph is 1.88. CPU feature detection and hardware acceleration are in
+the dependencies. The target-specific `libc` build script detects compiler
+and platform capabilities. The GitHub Advisory Database check on 2026-11-06
+reported two historical sha2 advisories, both affecting only 0.9.7.
 
 ## Release gate
 

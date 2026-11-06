@@ -21,7 +21,7 @@ const MAX_CLASSES: usize = 64;
 const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
-const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 const CHECKPOINT_FORMAT_VERSION: u16 = 7;
 const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
@@ -2129,7 +2129,12 @@ impl IntProgram {
         entry_name: &[u8],
         entry_descriptor: &[u8],
     ) -> Result<Self, PackageProgramError> {
-        Self::prepare_jar_bundle_inner(jar, &[(entry_class, entry_name, entry_descriptor)], false)
+        let archive = PackageArchive::open(jar).map_err(PackageProgramError::Archive)?;
+        Self::prepare_jar_bundle_inner(
+            &archive,
+            &[(entry_class, entry_name, entry_descriptor)],
+            false,
+        )
     }
 
     /// Prepare ordered, explicitly named roots sharing one JAR class bundle.
@@ -2137,15 +2142,22 @@ impl IntProgram {
         jar: &[u8],
         entries: &[(&[u8], &[u8], &[u8])],
     ) -> Result<Self, PackageProgramError> {
-        Self::prepare_jar_bundle_inner(jar, entries, true)
+        let archive = PackageArchive::open(jar).map_err(PackageProgramError::Archive)?;
+        Self::prepare_scheduler_bundle_from_archive(&archive, entries)
+    }
+
+    pub(crate) fn prepare_scheduler_bundle_from_archive(
+        archive: &PackageArchive<'_>,
+        entries: &[(&[u8], &[u8], &[u8])],
+    ) -> Result<Self, PackageProgramError> {
+        Self::prepare_jar_bundle_inner(archive, entries, true)
     }
 
     fn prepare_jar_bundle_inner(
-        jar: &[u8],
+        archive: &PackageArchive<'_>,
         roots: &[(&[u8], &[u8], &[u8])],
         scheduler: bool,
     ) -> Result<Self, PackageProgramError> {
-        let archive = PackageArchive::open(jar).map_err(PackageProgramError::Archive)?;
         let mut class_inputs = Vec::new();
         let mut remaining = MAX_CHECKPOINT_CLASS_BYTES;
         for path in archive.names() {
@@ -7328,7 +7340,7 @@ impl SchedulerMachine {
         }
     }
 
-    /// Encode a bounded, version-6 image at the current instruction boundary.
+    /// Encode a bounded, version-7 image at the current instruction boundary.
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
         if self.failure.is_some() {
             return Err(CheckpointError::UnsupportedState);
