@@ -26,28 +26,26 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `0475c09bdcfc22d21508581e6f564c63442cfb54` can prepare
-explicit qualified roots from JAR bytes and run the closed version-48 class
-bundle. It validates entry paths against internal class names and checks the
-combined class budget before inflating each entry. The underlying bundle
-supports virtual and interface dispatch, inherited field layouts and guest
-exception subclasses. The scheduler retains explicit object monitors and
-checkpointable quiescence. See the [execution contract](wp02-execution-contract.md)
-and [concurrency contract](wp05-concurrency-contract.md).
+The local experiment at `821a45f7aa44c94706b66525cb2cf07411c264fe` adds an
+isolated headless session around the closed version-48 scheduler. It runs
+explicit roots from a JAR and exposes package resources and an owned
+offscreen surface to the host. See the [session image contract](architecture.md#experimental-headless-session-image),
+[execution contract](wp02-execution-contract.md), and
+[concurrency contract](wp05-concurrency-contract.md).
 
-Version-7 images bind all class bytes and ordered roots. After the producer
-exited, a fresh process resumed its 4,555-byte image using a differently
-ordered stored JAR with the same class bytes as the producer's DEFLATE JAR.
-Both traces and results matched (57 and 7). A changed class payload, invalid
-receiver, and unknown class tag each caused restore rejection and preserved
-the target's continuation. Versions 1–6 are incompatible.
+The v1 session image binds the exact JAR through SHA-256 and captures its v7
+scheduler and raster state. A fresh process restored a 3,840-byte image and
+reproduced the producer's scheduler trace, return values (47 and 7), and blit
+output. Changing one saved pixel changed the blit output while preserving the
+trace. The tests reject changed package contents and malformed surface or core
+state while preserving both components of the target session.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 131 unit/integration
-tests and one compile-fail doctest passed. The package tests reuse an original
-archive fixture with [recorded provenance](../tests/fixtures/README.md).
+On Windows MSVC, formatting, locked Clippy, locked build, 133 unit/integration
+tests and one compile-fail doctest passed. The original session JAR rebuilt
+with its [recorded digest](../tests/fixtures/README.md).
 
 This branch is unpublished and has no GitHub CI. General class loading,
 class initialization, arrays, the CLDC class library, Thread/Runnable,
-wait/notify and MIDP remain open. Manifest/JAD selection and guest resource
-access remain outside the explicit-root package path. Public acceptance still
-requires the standards/use basis in issue #30.
+and wait/notify remain open. Manifest/JAD selection, guest resource access,
+MIDlet lifecycle, input, LCDUI, and session-managed RMS are pending. Public
+acceptance still requires the standards/use basis in issue #30.
