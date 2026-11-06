@@ -26,7 +26,7 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `16ac9cb702d01cff4b0504c26902af1d6f3ab32b` runs
+The local experiment at `bd7ab14bec716a7cdafbdbb1c18183e219ddde95` runs
 explicit roots or a concrete class's no-argument constructor from a JAR in
 an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
@@ -67,7 +67,7 @@ completed peer. A fresh process reproduced the step trace and completed
 contexts in order 2, 1, 3. Editing context 1's saved deadline moved it
 ahead of context 2. Checked tests also cover equal deadlines registered
 in reverse slot order, rejection of duplicate registration sequences,
-and rejection of a deadline beyond the clock horizon.
+and rejection of deadlines beyond the allowed delay or clock horizon.
 
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
