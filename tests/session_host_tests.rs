@@ -106,6 +106,15 @@ fn independent_callbacks_restore_a_timer_and_a_host_wait_on_the_same_receiver() 
         .restore_checkpoint_with_provider(&image, &mut ids)
         .unwrap();
     assert_eq!(target.checkpoint().unwrap(), image);
+    let swapped = swap_independent_context_ids(&image);
+    assert_eq!(
+        target.restore_checkpoint_with_provider(&swapped, &mut ids),
+        Err(SessionError::CoreCheckpoint(
+            CheckpointError::InvalidEncoding
+        ))
+    );
+    assert_eq!(ids.reservations, 1);
+    assert_eq!(target.checkpoint().unwrap(), image);
     assert_eq!(target.scheduler().launch_receiver(), Some(receiver));
     let (thread, request) = target.scheduler().pending_host_requests().next().unwrap();
     assert_eq!(thread, 3);
@@ -555,4 +564,24 @@ fn refresh_checksums(image: &mut [u8]) {
     image[CORE + 16..CORE + 20].copy_from_slice(&core_checksum.to_be_bytes());
     let (body, checksum) = image.split_last_chunk_mut::<4>().unwrap();
     *checksum = rawzip::crc32(body).to_be_bytes();
+}
+
+fn swap_independent_context_ids(image: &[u8]) -> Vec<u8> {
+    let mut changed = image.to_vec();
+    let timer = [&[2u8][..], &10u64.to_be_bytes(), &1u64.to_be_bytes()].concat();
+    let host = [&[3u8][..], &1u64.to_be_bytes(), &23i32.to_be_bytes()].concat();
+    for (record, old, new) in [(timer, 2u64, 3u64), (host, 3, 2)] {
+        let [block]: [usize; 1] = image
+            .windows(record.len())
+            .enumerate()
+            .filter_map(|(offset, bytes)| (bytes == record).then_some(offset))
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("one block record");
+        let id = block - (8 + 2 + 1);
+        assert_eq!(&image[id..id + 8], &old.to_be_bytes());
+        changed[id..id + 8].copy_from_slice(&new.to_be_bytes());
+    }
+    refresh_checksums(&mut changed);
+    changed
 }
