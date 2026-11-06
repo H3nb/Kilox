@@ -445,7 +445,7 @@ log, never inferred from the new process's wall clock.
 | Class hierarchy/linkage beyond the bounded closed bundle, `Runnable`, `Thread` objects and exact `Thread.start()` / `run()V` behavior | Real CLDC `Thread`/`Runnable` support | W21 admits supplied public classes, selected inherited fields, `invokevirtual`, and public abstract `invokeinterface` targets; no Thread class/API, loader, or CLDC linkage timing is implemented. Do not replace these signatures with test intrinsics. |
 | Thread/Object exception identities beyond the fixed monitor errors (`IllegalThreadStateException`, `InterruptedException`, remaining null/runtime failures) | Observable API errors from start, wait, interrupt or monitor operations | W20 adds monitor NPE and `IllegalMonitorStateException`; host execution failures remain distinct. Add only identities needed by admitted behavior. |
 | Implicit synchronized-method entry/exit, `Class` objects and initialization locks for static synchronization | Synchronized methods, wait/notify, joins and concurrent class initialization | W20 owns explicit monitorenter/exit state only. Class initialization is a completed precondition; no `Class` objects exist. |
-| Timer input, deadlines and wake ordering | `sleep(long)`, timed `wait` and real-time mapping | W18 adds signed category-2 long values; timers remain unimplemented. Virtual-time evidence is not elapsed-real-time compatibility. |
+| Timer input, deadlines and wake ordering | `sleep(long)`, timed `wait` and real-time mapping | The local session probe suspends a context on a virtual deadline and restores timer order. CLDC time conversions and real-time mapping remain open. |
 | Per-thread host pending records and activation-safe multi-request delivery | Any host/native call reachable by multiple guest threads | W15 stores one pending request. First backend rejects host hooks in its multi-entry program. |
 | Versioned whole-scheduler snapshots and atomic restore | G4 checkpoint claims | W21 adds a bounded v7 closed-bundle, dynamic-class, monitor/blocked-state codec; time, wait-set, Thread and host multi-request state remain outside it. |
 
@@ -506,6 +506,23 @@ first completed heap object. Token 9 applies to static launch plans without
 explicit callbacks. Tokens 7 and 8 remain readable for their original static
 roots. Token 7 also requires the original fixed launch IDs. The singleton
 core image keeps its existing token.
+
+The session timer probe registers positive delays against the existing
+virtual clock. The call instruction prepares the zero return value and
+advances the frame before blocking its context. At the start of a session
+step, due timers join the tail of the ready queue in deadline order, with
+ties resolved by registration sequence. The selected context keeps its
+remaining quantum. An idle scheduler reports quiescence until the host
+advances time and drives another step. Due timers can still be pending
+in an image taken after a clock advance and before a step.
+
+Scheduler runtime token 12 identifies bundles with reachable timer calls.
+It includes the callback list and the next u64 timer sequence after the
+next activation ID. A blocked timer context uses block tag 2 followed by
+a u64 deadline and u64 sequence. Restore checks unique active sequences
+below the next sequence and validates the frame immediately after a timer
+call, with its prepared zero result. The outer session image supplies the
+clock. This slice does not implement CLDC `Thread` or `Object` timer APIs.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded

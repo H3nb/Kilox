@@ -18,8 +18,9 @@ use sha2::{Digest, Sha256};
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::execution::{
     CheckpointError, ExecutionError, IntProgram, ObjectId, PackageProgramError, PrepareError,
-    SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep, SessionService,
-    SessionServiceHandler, MAX_CHECKPOINT_BYTES,
+    SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
+    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_CHECKPOINT_BYTES,
+    MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 use resource_streams::ResourceStreams;
@@ -248,6 +249,7 @@ impl<'a> HeadlessSession<'a> {
             surface: &mut self.surface,
             records: &mut self.records,
             streams: &mut self.streams,
+            now_nanos: self.timeline.now_nanos(),
         };
         self.scheduler.step_with_session(Some(&mut services))
     }
@@ -257,6 +259,7 @@ impl<'a> HeadlessSession<'a> {
             surface: &mut self.surface,
             records: &mut self.records,
             streams: &mut self.streams,
+            now_nanos: self.timeline.now_nanos(),
         };
         self.scheduler.run_with_session(budget, &mut services)
     }
@@ -323,10 +326,19 @@ struct ServiceState<'a, 'jar> {
     surface: &'a mut Surface,
     records: &'a mut SessionRecords,
     streams: &'a mut ResourceStreams<'jar>,
+    now_nanos: u64,
 }
 
 impl SessionServiceHandler for ServiceState<'_, '_> {
-    fn call(&mut self, service: SessionService, args: [i32; 3]) -> Result<i32, ExecutionError> {
+    fn now_nanos(&self) -> u64 {
+        self.now_nanos
+    }
+
+    fn call(
+        &mut self,
+        service: SessionService,
+        args: [i32; 3],
+    ) -> Result<SessionCallOutcome, ExecutionError> {
         const STORE: &str = "guest-int";
         let rejected = ExecutionError::SessionServiceRejected;
         match service {
@@ -367,7 +379,20 @@ impl SessionServiceHandler for ServiceState<'_, '_> {
                 .close(args[0])
                 .map(|()| 0)
                 .map_err(|_| rejected),
+            SessionService::DelayNanos => {
+                let delta = u64::try_from(args[0]).map_err(|_| rejected)?;
+                if delta == 0 {
+                    return Ok(SessionCallOutcome::Returned(0));
+                }
+                let deadline = self
+                    .now_nanos
+                    .checked_add(delta)
+                    .filter(|time| *time <= MAX_VIRTUAL_NANOS)
+                    .ok_or(rejected)?;
+                return Ok(SessionCallOutcome::DelayUntil(deadline));
+            }
         }
+        .map(SessionCallOutcome::Returned)
     }
 }
 

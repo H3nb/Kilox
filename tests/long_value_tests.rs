@@ -393,8 +393,10 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
                 object.logical_id()
             )
             .unwrap(),
-            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
-                panic!("long scheduler fixture entered a monitor wait")
+            SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::Quiescent => {
+                panic!("long scheduler fixture blocked unexpectedly")
             }
             SchedulerStep::Complete => break,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::VecDeque;
 
-const MAX_TIME_NANOS: u64 = i64::MAX as u64;
+use crate::execution::MAX_VIRTUAL_NANOS;
 const MAX_PENDING: usize = 128;
 const HEADER_BYTES: usize = 8 + 2;
 const EVENT_BYTES: usize = 8 + 1 + 4;
@@ -48,7 +48,7 @@ impl SessionTimeline {
         self.now_nanos = self
             .now_nanos
             .checked_add(delta_nanos)
-            .filter(|time| *time <= MAX_TIME_NANOS)
+            .filter(|time| *time <= MAX_VIRTUAL_NANOS)
             .ok_or(TimelineError::TimeLimit)?;
         Ok(())
     }
@@ -58,7 +58,7 @@ impl SessionTimeline {
         if input.at_nanos < self.now_nanos {
             return Err(TimelineError::InThePast);
         }
-        if input.at_nanos > MAX_TIME_NANOS {
+        if input.at_nanos > MAX_VIRTUAL_NANOS {
             return Err(TimelineError::TimeLimit);
         }
         if self.pending.len() == MAX_PENDING {
@@ -117,7 +117,7 @@ impl SessionTimeline {
         let count = usize::from(u16::from_be_bytes(
             count.try_into().expect("fixed event count"),
         ));
-        if now_nanos > MAX_TIME_NANOS || count > MAX_PENDING {
+        if now_nanos > MAX_VIRTUAL_NANOS || count > MAX_PENDING {
             return Err(TimelineError::InvalidImage);
         }
         let (events, rest) = bytes
@@ -132,7 +132,7 @@ impl SessionTimeline {
                 .split_first_chunk::<8>()
                 .expect("fixed event timestamp");
             let at_nanos = u64::from_be_bytes(*at);
-            if at_nanos > MAX_TIME_NANOS
+            if at_nanos > MAX_VIRTUAL_NANOS
                 || pending.back().is_some_and(|last| last.at_nanos > at_nanos)
             {
                 return Err(TimelineError::InvalidImage);

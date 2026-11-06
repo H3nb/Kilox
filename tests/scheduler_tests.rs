@@ -135,8 +135,10 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
                 ..
             } => continuation.push((thread_id, method_id, pc)),
             SchedulerStep::ReturnedVoid { .. } => panic!("integer root returned void"),
-            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
-                panic!("integer scheduler fixture entered a monitor wait")
+            SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::Quiescent => {
+                panic!("integer scheduler fixture blocked unexpectedly")
             }
             SchedulerStep::Complete => break,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
@@ -162,8 +164,10 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
                 ..
             } => restored_continuation.push((thread_id, method_id, pc)),
             SchedulerStep::ReturnedVoid { .. } => panic!("restored integer root returned void"),
-            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
-                panic!("restored integer fixture entered a monitor wait")
+            SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::Quiescent => {
+                panic!("restored integer fixture blocked unexpectedly")
             }
             SchedulerStep::Complete => break,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
@@ -404,8 +408,10 @@ fn scheduler_steps_until_complete(vm: &mut SchedulerMachine) -> Vec<SchedulerSte
             | SchedulerStep::Returned { .. }
             | SchedulerStep::Uncaught { .. } => steps.push(step),
             SchedulerStep::ReturnedVoid { .. } => panic!("nested-helper root returned void"),
-            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
-                panic!("nested-helper fixture entered a monitor wait")
+            SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::Quiescent => {
+                panic!("nested-helper fixture blocked unexpectedly")
             }
             SchedulerStep::Complete => return steps,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
@@ -490,8 +496,10 @@ fn assert_scheduler_failure_atomic(
             }
             SchedulerStep::Complete => panic!("resource context completed unexpectedly"),
             SchedulerStep::ReturnedVoid { .. } => panic!("resource root returned void"),
-            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
-                panic!("resource context entered a monitor wait unexpectedly")
+            SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::Quiescent => {
+                panic!("resource context blocked unexpectedly")
             }
         }
     }
@@ -765,8 +773,10 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
                 pc,
                 format!("uncaught:{}", object.logical_id()),
             ),
-            SchedulerStep::MonitorBlocked { .. } | SchedulerStep::Quiescent => {
-                panic!("integer scheduler witness entered a monitor wait")
+            SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::Quiescent => {
+                panic!("integer scheduler witness blocked unexpectedly")
             }
             SchedulerStep::Complete => break,
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {

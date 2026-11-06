@@ -78,6 +78,24 @@ python tests/fixtures/generate_resource_streams.py target/resource-stream-fixtur
 The 832-byte JAR SHA-256 is
 `fca1c7cc69e0c3a81d38707fc61701d4ce9dcdbe1e0cd818666070c5a987bc33`.
 
+`session-timers.jar` contains two original GPL-3.0-only classes compiled with
+the same ECJ version and class format as the service probe. The delayed
+roots return 10, 20, and 30, while the zero-delay peer returns 40 before
+virtual time advances. Rebuild with the recorded Python and zlib versions.
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/session-timer-fixture-classes tests/fixtures/java/SessionTimerProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java
+python tests/fixtures/generate_session_timers.py target/session-timer-fixture-classes
+```
+
+| Original fixture | Source SHA-256 (UTF-8, LF) | Class SHA-256 |
+| --- | --- | --- |
+| `SessionTimerProof` | `ab63844edd0c7f881bb8856115eefe3033a7348614b9e07bebd85bfd8164302d` | `df65648dbd8aeb62af5a2b5ac7af2b4e5d51703ea9fb4292b694a4d28f36fd63` |
+| `org/j2mevm/probe/SessionClock` | `0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf` | `d4da592acdf71a81a423b245b98daf5daddf0ad33a506ad6069a4ed1a23fa45d` |
+
+The 686-byte JAR SHA-256 is
+`ddedd247840aae1db975eb5448e3d49504ea5c4c061002ca44aca993ad99c7e5`.
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed

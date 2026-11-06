@@ -33,6 +33,8 @@ const SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION: u16 = 8;
 const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 9;
 const SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION: u16 = 10;
 const SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION: u16 = 11;
+const SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION: u16 = 12;
+pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -60,18 +62,21 @@ pub(crate) enum SessionService {
     GetRecordInt,
     ReadResourceByte,
     CloseResource,
+    DelayNanos,
 }
 
 impl SessionService {
     fn resolve(class: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         const SERVICES: &[u8] = b"org/j2mevm/probe/SessionServices";
         const STREAMS: &[u8] = b"org/j2mevm/probe/PackageStreams";
+        const CLOCK: &[u8] = b"org/j2mevm/probe/SessionClock";
         match (class, name, descriptor) {
             (SERVICES, b"setPixel", b"(III)I") => Some(Self::SetPixel),
             (SERVICES, b"putRecordInt", b"(II)I") => Some(Self::PutRecordInt),
             (SERVICES, b"getRecordInt", b"(I)I") => Some(Self::GetRecordInt),
             (STREAMS, b"readByte", b"(I)I") => Some(Self::ReadResourceByte),
             (STREAMS, b"close", b"(I)I") => Some(Self::CloseResource),
+            (CLOCK, b"delayNanos", b"(I)I") => Some(Self::DelayNanos),
             _ => None,
         }
     }
@@ -80,14 +85,26 @@ impl SessionService {
         match self {
             Self::SetPixel => 3,
             Self::PutRecordInt => 2,
-            Self::GetRecordInt | Self::ReadResourceByte | Self::CloseResource => 1,
+            Self::GetRecordInt
+            | Self::ReadResourceByte
+            | Self::CloseResource
+            | Self::DelayNanos => 1,
         }
     }
 }
 
 pub(crate) trait SessionServiceHandler {
-    fn call(&mut self, service: SessionService, arguments: [i32; 3])
-        -> Result<i32, ExecutionError>;
+    fn now_nanos(&self) -> u64;
+    fn call(
+        &mut self,
+        service: SessionService,
+        arguments: [i32; 3],
+    ) -> Result<SessionCallOutcome, ExecutionError>;
+}
+
+pub(crate) enum SessionCallOutcome {
+    Returned(i32),
+    DelayUntil(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5517,6 +5534,7 @@ struct SchedulerInstructionContext<'a, 'services> {
     thread_count: usize,
     owns_monitor: bool,
     monitors: &'a mut [Option<MonitorRecord>],
+    next_timer_sequence: &'a mut u64,
     session_services: Option<&'services mut dyn SessionServiceHandler>,
 }
 
@@ -5570,6 +5588,10 @@ pub enum Step {
     },
     /// Internal scheduler result: monitorenter remains at its original PC.
     MonitorBlocked(ObjectId),
+    TimerBlocked {
+        deadline: u64,
+        sequence: u64,
+    },
     HostRequested(HostRequest),
     AwaitingHost,
     HostPrecondition(HostPreconditionFailure),
@@ -5596,6 +5618,9 @@ pub enum SchedulerThreadState {
     Running,
     /// Waiting in this object's entry queue; the context will retry monitorenter.
     BlockedOnMonitor(ObjectId),
+    WaitingForTimer {
+        deadline: u64,
+    },
     Terminated(SchedulerTerminalOutcome),
 }
 
@@ -5638,9 +5663,15 @@ pub enum SchedulerStep {
         pc: usize,
         object: ObjectId,
     },
+    TimerBlocked {
+        thread_id: u64,
+        method_id: usize,
+        pc: usize,
+        deadline: u64,
+    },
     ExecutionFailed(SchedulerFailure),
     AlreadyFailed(SchedulerFailure),
-    /// No context is runnable; live contexts are blocked on explicit monitors.
+    /// No context is runnable; live contexts are blocked on monitors or timers.
     Quiescent,
     Complete,
 }
@@ -5648,7 +5679,7 @@ pub enum SchedulerStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerRunStop {
     BudgetExhausted,
-    /// No context is runnable; live contexts are blocked on explicit monitors.
+    /// No context is runnable; live contexts are blocked on monitors or timers.
     Quiescent,
     Complete,
     ExecutionFailed(SchedulerFailure),
@@ -5671,8 +5702,14 @@ struct SchedulerContext {
     id: u64,
     root_method: usize,
     frames: Vec<IntFrame>,
-    blocked_on_monitor: Option<ObjectId>,
+    blocked: Option<SchedulerBlock>,
     terminal: Option<SchedulerTerminalOutcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SchedulerBlock {
+    Monitor(ObjectId),
+    Timer { deadline: u64, sequence: u64 },
 }
 
 /// Deterministic equal-priority scheduler for a single shared program and
@@ -5686,6 +5723,7 @@ pub struct SchedulerMachine {
     selected: Option<u64>,
     remaining_quantum: u8,
     next_thread_id: u64,
+    next_timer_sequence: u64,
     failure: Option<SchedulerFailure>,
 }
 
@@ -6599,10 +6637,11 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
         if let Op::SessionCall(service) = instruction.op {
-            let Some(handler) = scheduler
-                .as_mut()
-                .and_then(|context| context.session_services.as_deref_mut())
-            else {
+            let Some(context) = scheduler.as_mut() else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
+                return Step::Failed(ExecutionError::SessionServiceUnavailable);
+            };
+            let Some(handler) = context.session_services.as_deref_mut() else {
                 self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
                 return Step::Failed(ExecutionError::SessionServiceUnavailable);
             };
@@ -6615,18 +6654,27 @@ impl IntMachine {
                 };
                 *argument = *value;
             }
-            match handler.call(service, arguments) {
-                Ok(value) => {
-                    frame.stack.truncate(start);
-                    frame.stack.push(Value::Int(value));
-                    frame.position += 1;
-                    return Step::Advanced { next_pc: self.pc() };
+            let (value, blocked) = match handler.call(service, arguments) {
+                Ok(SessionCallOutcome::Returned(value)) => (value, None),
+                Ok(SessionCallOutcome::DelayUntil(deadline)) => {
+                    let sequence = *context.next_timer_sequence;
+                    let Some(next) = sequence.checked_add(1) else {
+                        self.outcome =
+                            MachineOutcome::Failed(ExecutionError::SessionServiceRejected);
+                        return Step::Failed(ExecutionError::SessionServiceRejected);
+                    };
+                    *context.next_timer_sequence = next;
+                    (0, Some(Step::TimerBlocked { deadline, sequence }))
                 }
                 Err(reason) => {
                     self.outcome = MachineOutcome::Failed(reason);
                     return Step::Failed(reason);
                 }
-            }
+            };
+            frame.stack.truncate(start);
+            frame.stack.push(Value::Int(value));
+            frame.position += 1;
+            return blocked.unwrap_or_else(|| Step::Advanced { next_pc: self.pc() });
         }
         if let Op::CallInstance(site_id) = instruction.op {
             let Some(site) = self.program.call_sites.get(site_id).cloned() else {
@@ -7160,6 +7208,7 @@ impl IntMachine {
                 | Step::AlreadyFailed(_)
                 | Step::Uncaught(_)
                 | Step::MonitorBlocked(_)
+                | Step::TimerBlocked { .. }
                 | Step::AlreadyUncaught(_) => return None,
                 Step::Advanced { .. } => {}
             }
@@ -7282,7 +7331,7 @@ impl SchedulerMachine {
                 id,
                 root_method,
                 frames,
-                blocked_on_monitor: None,
+                blocked: None,
                 terminal: None,
             });
             if index > 0 {
@@ -7301,6 +7350,7 @@ impl SchedulerMachine {
             selected: Some(1),
             remaining_quantum: SCHEDULER_QUANTUM,
             next_thread_id,
+            next_timer_sequence: 1,
             failure: None,
         })
     }
@@ -7420,7 +7470,7 @@ impl SchedulerMachine {
             id,
             root_method,
             frames,
-            blocked_on_monitor: None,
+            blocked: None,
             terminal: None,
         };
         self.next_thread_id = next_id;
@@ -7437,10 +7487,16 @@ impl SchedulerMachine {
             Some(SchedulerThreadState::Terminated(outcome))
         } else if self.selected == Some(thread_id) {
             Some(SchedulerThreadState::Running)
-        } else if let Some(object) = context.blocked_on_monitor {
-            Some(SchedulerThreadState::BlockedOnMonitor(object))
         } else {
-            Some(SchedulerThreadState::Ready)
+            Some(match context.blocked {
+                Some(SchedulerBlock::Monitor(object)) => {
+                    SchedulerThreadState::BlockedOnMonitor(object)
+                }
+                Some(SchedulerBlock::Timer { deadline, .. }) => {
+                    SchedulerThreadState::WaitingForTimer { deadline }
+                }
+                None => SchedulerThreadState::Ready,
+            })
         }
     }
 
@@ -7519,6 +7575,17 @@ impl SchedulerMachine {
         self.remaining_quantum
     }
 
+    /// Earliest registered deadline, including due timers awaiting the next step.
+    pub fn next_timer_deadline(&self) -> Option<u64> {
+        self.contexts
+            .iter()
+            .filter_map(|context| match context.blocked {
+                Some(SchedulerBlock::Timer { deadline, .. }) => Some(deadline),
+                _ => None,
+            })
+            .min()
+    }
+
     pub fn ready_order(&self) -> impl Iterator<Item = u64> + '_ {
         self.ready.iter().copied()
     }
@@ -7592,6 +7659,9 @@ impl SchedulerMachine {
         if let Some(failure) = self.failure {
             return SchedulerStep::AlreadyFailed(failure);
         }
+        if let Some(handler) = &services {
+            self.wake_due_timers(handler.now_nanos());
+        }
         let Some(thread_id) = self.selected else {
             return if self
                 .contexts
@@ -7633,6 +7703,7 @@ impl SchedulerMachine {
                 thread_count: self.contexts.len(),
                 owns_monitor,
                 monitors: &mut self.monitors,
+                next_timer_sequence: &mut self.next_timer_sequence,
                 session_services: services,
             };
             self.engine
@@ -7664,15 +7735,24 @@ impl SchedulerMachine {
             }
             Step::MonitorBlocked(object) => {
                 self.engine.outcome = MachineOutcome::Running;
-                self.contexts[context_index].blocked_on_monitor = Some(object);
-                self.selected = None;
-                self.remaining_quantum = 0;
-                self.select_next();
+                self.contexts[context_index].blocked = Some(SchedulerBlock::Monitor(object));
+                self.finish_selected(thread_id);
                 SchedulerStep::MonitorBlocked {
                     thread_id,
                     method_id,
                     pc,
                     object,
+                }
+            }
+            Step::TimerBlocked { deadline, sequence } => {
+                self.contexts[context_index].blocked =
+                    Some(SchedulerBlock::Timer { deadline, sequence });
+                self.finish_selected(thread_id);
+                SchedulerStep::TimerBlocked {
+                    thread_id,
+                    method_id,
+                    pc,
+                    deadline,
                 }
             }
             Step::Returned(value) => {
@@ -7749,6 +7829,7 @@ impl SchedulerMachine {
                 | SchedulerStep::Returned { .. }
                 | SchedulerStep::ReturnedVoid { .. }
                 | SchedulerStep::Uncaught { .. }
+                | SchedulerStep::TimerBlocked { .. }
                 | SchedulerStep::MonitorBlocked { .. } => {}
                 SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                     return SchedulerRunStop::ExecutionFailed(failure)
@@ -7797,6 +7878,7 @@ impl SchedulerMachine {
                 selected: self.selected,
                 remaining_quantum: self.remaining_quantum,
                 next_thread_id: self.next_thread_id,
+                next_timer_sequence: self.next_timer_sequence,
             },
         )?;
         encode_scheduler_checkpoint(self, identity)
@@ -7824,6 +7906,7 @@ impl SchedulerMachine {
                 selected: candidate.selected,
                 remaining_quantum: candidate.remaining_quantum,
                 next_thread_id: candidate.next_thread_id,
+                next_timer_sequence: candidate.next_timer_sequence,
             },
         )?;
 
@@ -7835,6 +7918,7 @@ impl SchedulerMachine {
         self.selected = candidate.selected;
         self.remaining_quantum = candidate.remaining_quantum;
         self.next_thread_id = candidate.next_thread_id;
+        self.next_timer_sequence = candidate.next_timer_sequence;
         self.failure = None;
         self.engine.frames.clear();
         self.engine.outcome = MachineOutcome::Running;
@@ -7898,10 +7982,32 @@ impl SchedulerMachine {
                     .context_index(thread_id)
                     .expect("monitor entry queue identifies a launch context");
                 let context = &mut self.contexts[context_index];
-                debug_assert_eq!(context.blocked_on_monitor, Some(object));
-                context.blocked_on_monitor = None;
+                debug_assert_eq!(context.blocked, Some(SchedulerBlock::Monitor(object)));
+                context.blocked = None;
                 self.ready.push_back(thread_id);
             }
+        }
+    }
+
+    fn wake_due_timers(&mut self, now: u64) {
+        while let Some((_, _, index)) = self
+            .contexts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, context)| match context.blocked {
+                Some(SchedulerBlock::Timer { deadline, sequence }) if deadline <= now => {
+                    Some((deadline, sequence, index))
+                }
+                _ => None,
+            })
+            .min()
+        {
+            let context = &mut self.contexts[index];
+            context.blocked = None;
+            self.ready.push_back(context.id);
+        }
+        if self.selected.is_none() && !self.ready.is_empty() {
+            self.select_next();
         }
     }
 }
@@ -8244,6 +8350,7 @@ struct SchedulerCheckpointCandidate {
     selected: Option<u64>,
     remaining_quantum: u8,
     next_thread_id: u64,
+    next_timer_sequence: u64,
 }
 
 struct CheckpointState<'a> {
@@ -8264,6 +8371,7 @@ struct SchedulerCheckpointState<'a> {
     selected: Option<u64>,
     remaining_quantum: u8,
     next_thread_id: u64,
+    next_timer_sequence: u64,
 }
 
 fn decode_checkpoint(
@@ -8569,7 +8677,14 @@ fn decode_object_record(
     })
 }
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if program.launch_constructor().is_some() {
+    if program.methods.iter().any(|method| {
+        method
+            .instructions
+            .iter()
+            .any(|instruction| instruction.op == Op::SessionCall(SessionService::DelayNanos))
+    }) {
+        SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
+    } else if program.launch_constructor().is_some() {
         SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION
     } else if !identity.callback_entries.is_empty() {
         SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
@@ -8596,6 +8711,9 @@ fn encode_scheduler_checkpoint(
     payload.u64(machine.selected.unwrap_or(0))?;
     payload.u8(machine.remaining_quantum)?;
     payload.u64(machine.next_thread_id)?;
+    if runtime_version == SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION {
+        payload.u64(machine.next_timer_sequence)?;
+    }
 
     payload.u16(machine.ready.len())?;
     for thread_id in &machine.ready {
@@ -8652,11 +8770,16 @@ fn encode_scheduler_checkpoint(
             }
             Some(SchedulerTerminalOutcome::ReturnedVoid) => payload.u8(3)?,
         }
-        match context.blocked_on_monitor {
+        match context.blocked {
             None => payload.u8(0)?,
-            Some(object) => {
+            Some(SchedulerBlock::Monitor(object)) => {
                 payload.u8(1)?;
                 payload.u16(object.0)?;
+            }
+            Some(SchedulerBlock::Timer { deadline, sequence }) => {
+                payload.u8(2)?;
+                payload.u64(deadline)?;
+                payload.u64(sequence)?;
             }
         }
         payload.u16(context.frames.len())?;
@@ -8729,6 +8852,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
             | SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -8764,11 +8888,19 @@ fn decode_scheduler_checkpoint(
     };
     let remaining_quantum = reader.u8()?;
     let next_thread_id = reader.u64()?;
+    let next_timer_sequence = if runtime_version == SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION {
+        reader.u64()?
+    } else {
+        1
+    };
 
     let ready_count = bounded_count(reader.u16()?, MAX_THREADS)?;
+    if ready_count > program.entries.len() {
+        return Err(CheckpointError::InvalidEncoding);
+    }
     let mut ready = VecDeque::new();
     ready
-        .try_reserve(ready_count)
+        .try_reserve_exact(program.entries.len())
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for _ in 0..ready_count {
         ready.push_back(reader.u64()?);
@@ -8866,9 +8998,15 @@ fn decode_scheduler_checkpoint(
             }
             _ => return Err(CheckpointError::InvalidEncoding),
         };
-        let blocked_on_monitor = match reader.u8()? {
+        let blocked = match reader.u8()? {
             0 => None,
-            1 => Some(ObjectId(reader.u16()?)),
+            1 => Some(SchedulerBlock::Monitor(ObjectId(reader.u16()?))),
+            2 if runtime_version == SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION => {
+                Some(SchedulerBlock::Timer {
+                    deadline: reader.u64()?,
+                    sequence: reader.u64()?,
+                })
+            }
             _ => return Err(CheckpointError::InvalidEncoding),
         };
         let frame_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
@@ -8937,7 +9075,7 @@ fn decode_scheduler_checkpoint(
             id,
             root_method,
             frames,
-            blocked_on_monitor,
+            blocked,
             terminal,
         });
     }
@@ -8951,6 +9089,7 @@ fn decode_scheduler_checkpoint(
         selected,
         remaining_quantum,
         next_thread_id,
+        next_timer_sequence,
     })
 }
 
@@ -9244,6 +9383,7 @@ fn validate_scheduler_checkpoint_state(
         selected,
         remaining_quantum,
         next_thread_id,
+        next_timer_sequence,
     } = state;
     let launch_constructor = program.launch_constructor();
     if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
@@ -9336,7 +9476,7 @@ fn validate_scheduler_checkpoint_state(
             {
                 return Err(CheckpointError::InvalidFrame);
             }
-            if !context.frames.is_empty() || context.blocked_on_monitor.is_some() {
+            if !context.frames.is_empty() || context.blocked.is_some() {
                 return Err(CheckpointError::InvalidFrame);
             }
             if let SchedulerTerminalOutcome::Uncaught(object_id) = outcome {
@@ -9361,7 +9501,7 @@ fn validate_scheduler_checkpoint_state(
         if context.frames.is_empty() {
             return Err(CheckpointError::InvalidFrame);
         }
-        if context.blocked_on_monitor.is_some() {
+        if context.blocked.is_some() {
             blocked_count += 1;
         }
         live_count += 1;
@@ -9416,7 +9556,7 @@ fn validate_scheduler_checkpoint_state(
         }
     }
 
-    if next_thread_id <= max_thread_id || next_thread_id == 0 {
+    if next_thread_id <= max_thread_id || next_timer_sequence == 0 {
         return Err(CheckpointError::InvalidEncoding);
     }
     if let Some(selected_id) = selected {
@@ -9427,7 +9567,7 @@ fn validate_scheduler_checkpoint_state(
             .iter()
             .find(|context| context.id == selected_id)
             .ok_or(CheckpointError::InvalidEncoding)?;
-        if selected_context.terminal.is_some() || selected_context.blocked_on_monitor.is_some() {
+        if selected_context.terminal.is_some() || selected_context.blocked.is_some() {
             return Err(CheckpointError::InvalidEncoding);
         }
     } else if remaining_quantum != 0 {
@@ -9441,7 +9581,7 @@ fn validate_scheduler_checkpoint_state(
             .find(|context| context.id == *thread_id)
             .ok_or(CheckpointError::InvalidEncoding)?;
         if context.terminal.is_some()
-            || context.blocked_on_monitor.is_some()
+            || context.blocked.is_some()
             || Some(*thread_id) == selected
             || ready_ids.insert(*thread_id, ()).is_some()
         {
@@ -9486,29 +9626,46 @@ fn validate_scheduler_checkpoint_state(
                 .iter()
                 .find(|context| context.id == *thread_id)
                 .ok_or(CheckpointError::InvalidEncoding)?;
-            if context.terminal.is_some() || context.blocked_on_monitor != Some(object_id) {
+            if context.terminal.is_some()
+                || context.blocked != Some(SchedulerBlock::Monitor(object_id))
+            {
                 return Err(CheckpointError::InvalidEncoding);
             }
         }
     }
+    let mut timer_sequences = BTreeMap::new();
     for context in contexts {
-        if let Some(object_id) = context.blocked_on_monitor {
-            if queued_contexts.get(&context.id) != Some(&object_id) {
-                return Err(CheckpointError::InvalidEncoding);
+        let Some(blocked) = context.blocked else {
+            continue;
+        };
+        let frame = context.frames.last().ok_or(CheckpointError::InvalidFrame)?;
+        let method = &program.methods[frame.method];
+        match blocked {
+            SchedulerBlock::Monitor(object_id) => {
+                if queued_contexts.get(&context.id) != Some(&object_id) {
+                    return Err(CheckpointError::InvalidEncoding);
+                }
+                if method.instructions[frame.position].op != Op::MonitorEnter
+                    || frame.stack.last() != Some(&Value::Object(object_id))
+                {
+                    return Err(CheckpointError::InvalidFrame);
+                }
             }
-            let frame = context.frames.last().ok_or(CheckpointError::InvalidFrame)?;
-            let method = program
-                .methods
-                .get(frame.method)
-                .ok_or(CheckpointError::InvalidFrame)?;
-            let instruction = method
-                .instructions
-                .get(frame.position)
-                .ok_or(CheckpointError::InvalidFrame)?;
-            if instruction.op != Op::MonitorEnter
-                || frame.stack.last() != Some(&Value::Object(object_id))
-            {
-                return Err(CheckpointError::InvalidFrame);
+            SchedulerBlock::Timer { deadline, sequence } => {
+                if !(1..=MAX_VIRTUAL_NANOS).contains(&deadline)
+                    || sequence == 0
+                    || sequence >= next_timer_sequence
+                    || timer_sequences.insert(sequence, ()).is_some()
+                {
+                    return Err(CheckpointError::InvalidEncoding);
+                }
+                if frame.position == 0
+                    || method.instructions[frame.position - 1].op
+                        != Op::SessionCall(SessionService::DelayNanos)
+                    || frame.stack.last() != Some(&Value::Int(0))
+                {
+                    return Err(CheckpointError::InvalidFrame);
+                }
             }
         }
     }

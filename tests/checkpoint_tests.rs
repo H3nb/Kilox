@@ -193,7 +193,9 @@ fn continue_and_report(machine: &mut IntMachine, expected: Option<i32>) -> Strin
         let step = machine.step();
         let step_name = match step {
             Step::Advanced { .. } => "advanced".to_owned(),
-            Step::MonitorBlocked(_) => panic!("singleton executor admitted a monitor opcode"),
+            Step::MonitorBlocked(_) | Step::TimerBlocked { .. } => {
+                panic!("singleton executor blocked")
+            }
             Step::HostRequested(request) => {
                 panic!("unexpected host request {:?}", request.operation)
             }
