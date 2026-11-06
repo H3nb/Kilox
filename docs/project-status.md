@@ -26,26 +26,28 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `821a45f7aa44c94706b66525cb2cf07411c264fe` adds an
-isolated headless session around the closed version-48 scheduler. It runs
-explicit roots from a JAR and exposes package resources and an owned
-offscreen surface to the host. See the [session image contract](architecture.md#experimental-headless-session-image),
+The local experiment at `ffb66324a913ad2fcd13120fd70377ca9e1e4cab` runs
+explicit roots from a JAR in an isolated headless session. The host can read
+package resources and use the session-owned offscreen surface and bounded
+record collection. See the [session image contract](architecture.md#experimental-headless-session-image),
 [execution contract](wp02-execution-contract.md), and
 [concurrency contract](wp05-concurrency-contract.md).
 
-The v1 session image binds the exact JAR through SHA-256 and captures its v7
-scheduler and raster state. A fresh process restored a 3,840-byte image and
-reproduced the producer's scheduler trace, return values (47 and 7), and blit
-output. Changing one saved pixel changed the blit output while preserving the
-trace. The tests reject changed package contents and malformed surface or core
-state while preserving both components of the target session.
+The v2 session image binds the exact JAR through SHA-256 and captures the v7
+scheduler, raster and records. A fresh process restored a 3,882-byte image
+and reproduced the producer's scheduler trace, return values (47 and 7),
+and raster output based on a saved record. A changed record altered that
+output while preserving the trace. The original v1 image also restored,
+with an empty record collection. Failed restore tests preserve all three
+components for malformed data and a changed package.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 133 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 135 unit/integration
 tests and one compile-fail doctest passed. The original session JAR rebuilt
 with its [recorded digest](../tests/fixtures/README.md).
 
 This branch is unpublished and has no GitHub CI. General class loading,
 class initialization, arrays, the CLDC class library, Thread/Runnable,
 and wait/notify remain open. Manifest/JAD selection, guest resource access,
-MIDlet lifecycle, input, LCDUI, and session-managed RMS are pending. Public
-acceptance still requires the standards/use basis in issue #30.
+MIDlet lifecycle, input, LCDUI, guest RMS operations, and ordinary RMS
+persistence are pending. Public acceptance still requires the standards/use
+basis in issue #30.
