@@ -126,8 +126,8 @@ magic | format_version | VM_semantics_version | fixture/runtime hashes
 ### Experimental headless session image
 
 `HeadlessSession` owns the scheduler, one offscreen surface, isolated records,
-and an input timeline. It borrows one immutable JAR for host-side resource
-reads. The session image binds the exact package through SHA-256 and stores
+an input timeline, and open package streams. It borrows one immutable JAR
+for resource reads. The session image binds the exact package through SHA-256 and stores
 the bounded scheduler image with the other session state. Repackaging
 changes the session identity.
 
@@ -141,16 +141,25 @@ starts with a u16 count, followed by records ordered by namespace bytes and
 numeric ID. Each record has a u8 namespace length, UTF-8 namespace, u32 ID,
 u32 payload length, and payload.
 
+Version 4 inserts the stream table between the timeline and records. It
+stores the next u32 stream ID and a u16 count. Each entry has a u32 ID,
+u32 position, u16 name length, and that many UTF-8 name bytes. The entries
+are ordered by ID. Restore rereads and verifies each named ZIP entry and
+checks that the position is within the expanded payload. Stream contents
+come from the exact JAR, so the image carries no payload copies or native
+handles. A session that has never issued a stream ID writes version 3.
+
 Version 2 restores its record section and starts with an empty timeline at
-time zero. Version 1 also starts with an empty record collection. A final
+time zero. Version 1 also starts with an empty record collection. Versions
+1 through 3 restore with no open streams and the next ID set to one. A final
 u32 CRC-32 covers all preceding bytes. The size limit is 1 MiB of core data,
 4 MiB of pixels, 280,834 bytes for records, 1,674 bytes for the timeline,
-and 58 envelope bytes.
+16,550 bytes for stream metadata, and 58 envelope bytes.
 
 Each namespace has 1–64 UTF-8 bytes and excludes NUL. IDs are nonzero and
 assigned by the host caller. A session may contain at most 256 records,
 256 KiB of total payloads, and 64 KiB per record. Empty payloads are valid.
-Restore verifies identity and stages the surface, records, and timeline
+Restore verifies identity and stages the surface, records, timeline, and streams
 before the scheduler validates its own candidate. After scheduler restore
 succeeds, the staged state replaces the prior values by infallible moves.
 A failed restore preserves the session. External persistence uses the

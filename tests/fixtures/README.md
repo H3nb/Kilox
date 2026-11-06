@@ -60,6 +60,24 @@ callback writes its argument to the record and then reads it to set the
 pixel. The invalid-pixel root attempts a negative coordinate and must fail
 before mutating its operands or session data.
 
+`resource-streams.jar` uses two original GPL-3.0-only classes compiled with
+the same ECJ version and class format as the service probe. Its deflated
+two-byte payload contains `ff 11`. The guest callback reads 255, 17, and
+-1, then closes the stream. Rebuild with the recorded Python and zlib versions.
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/resource-stream-fixture-classes tests/fixtures/java/ResourceStreamProof.java tests/fixtures/java/org/j2mevm/probe/PackageStreams.java
+python tests/fixtures/generate_resource_streams.py target/resource-stream-fixture-classes
+```
+
+| Original fixture | Source SHA-256 (UTF-8, LF) | Class SHA-256 |
+| --- | --- | --- |
+| `ResourceStreamProof` | `86f9d5fe83ae884b0f3fb7aad6fd71a34fcfb57c4c0e8ba724ed0c05b806bddf` | `9b453e915bc935d48e876f18ac5e2ec9bb891d453ff5a505863990e893b4f380` |
+| `org/j2mevm/probe/PackageStreams` | `45cadd5c41cf8cc1ad385790e472629197fcf60ab78d02d197eee553d4d1884b` | `e538966797c67b661b6b9db42b202923e30504591b6d5fb1792e67d4bd6fba6d` |
+
+The 832-byte JAR SHA-256 is
+`fca1c7cc69e0c3a81d38707fc61701d4ce9dcdbe1e0cd818666070c5a987bc33`.
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed

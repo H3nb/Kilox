@@ -58,17 +58,20 @@ pub(crate) enum SessionService {
     SetPixel,
     PutRecordInt,
     GetRecordInt,
+    ReadResourceByte,
+    CloseResource,
 }
 
 impl SessionService {
     fn resolve(class: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
-        if class != b"org/j2mevm/probe/SessionServices" {
-            return None;
-        }
-        match (name, descriptor) {
-            (b"setPixel", b"(III)I") => Some(Self::SetPixel),
-            (b"putRecordInt", b"(II)I") => Some(Self::PutRecordInt),
-            (b"getRecordInt", b"(I)I") => Some(Self::GetRecordInt),
+        const SERVICES: &[u8] = b"org/j2mevm/probe/SessionServices";
+        const STREAMS: &[u8] = b"org/j2mevm/probe/PackageStreams";
+        match (class, name, descriptor) {
+            (SERVICES, b"setPixel", b"(III)I") => Some(Self::SetPixel),
+            (SERVICES, b"putRecordInt", b"(II)I") => Some(Self::PutRecordInt),
+            (SERVICES, b"getRecordInt", b"(I)I") => Some(Self::GetRecordInt),
+            (STREAMS, b"readByte", b"(I)I") => Some(Self::ReadResourceByte),
+            (STREAMS, b"close", b"(I)I") => Some(Self::CloseResource),
             _ => None,
         }
     }
@@ -77,7 +80,7 @@ impl SessionService {
         match self {
             Self::SetPixel => 3,
             Self::PutRecordInt => 2,
-            Self::GetRecordInt => 1,
+            Self::GetRecordInt | Self::ReadResourceByte | Self::CloseResource => 1,
         }
     }
 }

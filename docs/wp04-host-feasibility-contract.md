@@ -428,8 +428,9 @@ readiness and gate evidence remain in the status and validation documents.
 
 ## Synchronous session-owned services
 
-The experimental headless session recognizes three exact public static native
-declarations on `org/j2mevm/probe/SessionServices` with no Code attribute.
+The experimental headless session recognizes the exact public static native
+declarations below on `org/j2mevm/probe/SessionServices` and
+`org/j2mevm/probe/PackageStreams` with no Code attribute.
 Preparation lowers each reachable invocation to a typed, single-instruction
 session call. The raw core and scheduler preparers retain their prior
 admission rules. The package and qualified roots bind the prepared calls
@@ -440,13 +441,22 @@ through their exact class bytes.
 | `setPixel(III)I` | Replaces one in-bounds ARGB pixel and returns zero |
 | `putRecordInt(II)I` | Writes a four-byte big-endian integer at a positive ID in the session's `guest-int` namespace and returns zero |
 | `getRecordInt(I)I` | Reads a four-byte record from that namespace as a signed integer |
+| `PackageStreams.readByte(I)I` | Returns the next unsigned byte of an open stream, or -1 at end of entry |
+| `PackageStreams.close(I)I` | Closes the specified open stream and returns zero |
 
-The handler borrows the session's raster and records for one scheduler step.
+The host opens streams by exact entry name and passes their positive integer
+IDs to guest code. The session supports 16 open streams with a combined
+4 MiB expanded byte budget. Each cursor advances independently. Closing
+releases the stream's byte budget. IDs increase within a timeline and are
+never recycled there. An embedding host must discard cached stream IDs
+when it replaces the current timeline with a checkpoint.
+
+The handler borrows the session's raster, records, and streams for one scheduler step.
 On success, the VM replaces the arguments with the returned integer and
 advances the caller PC. A rejected service leaves those operands, the PC,
 and session data intact and reports a scheduler failure. The service path
 uses synchronous in-memory state. Its effects become part of the existing
 session checkpoint, while the record slot requires an explicit host save.
 The session probe namespace has its own contract. CLDC native library
-binding, MIDP LCDUI and RMS, and concurrent pending host requests remain
+binding, guest resource lookup by name, MIDP LCDUI and RMS, and concurrent pending host requests remain
 separate.

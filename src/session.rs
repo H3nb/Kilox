@@ -3,10 +3,12 @@
 
 mod record_slot;
 mod records;
+mod resource_streams;
 mod timeline;
 pub use crate::execution::CallbackEntry;
 pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
+pub use resource_streams::ResourceStreamError;
 pub use timeline::{KeyInput, SessionTimeline, TimedInput, TimelineError};
 
 use std::borrow::Cow;
@@ -20,11 +22,13 @@ use crate::execution::{
     SessionServiceHandler, MAX_CHECKPOINT_BYTES,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
+use resource_streams::ResourceStreams;
 
 const MAGIC: &[u8; 8] = b"J2MSES\0\0";
 const LEGACY_VERSION: u16 = 1;
 const RECORDS_VERSION: u16 = 2;
-const VERSION: u16 = 3;
+const TIMELINE_VERSION: u16 = 3;
+const STREAMS_VERSION: u16 = 4;
 const HEADER_BYTES: usize = 54;
 const WORD_BYTES: usize = 4;
 const CHECKSUM_BYTES: usize = 4;
@@ -33,6 +37,7 @@ const MAX_IMAGE_BYTES: usize = HEADER_BYTES
     + MAX_PIXELS * WORD_BYTES
     + records::MAX_WIRE_BYTES
     + timeline::MAX_WIRE_BYTES
+    + resource_streams::MAX_WIRE_BYTES
     + CHECKSUM_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +49,7 @@ pub enum SessionError {
     Surface(SurfaceError),
     Records(RecordError),
     Timeline(TimelineError),
+    ResourceStream(ResourceStreamError),
     InvalidImage,
     UnsupportedVersion,
     ChecksumMismatch,
@@ -62,6 +68,7 @@ pub struct HeadlessSession<'a> {
     surface: Surface,
     records: SessionRecords,
     timeline: SessionTimeline,
+    streams: ResourceStreams<'a>,
 }
 
 impl<'a> HeadlessSession<'a> {
@@ -125,12 +132,24 @@ impl<'a> HeadlessSession<'a> {
             surface,
             records: SessionRecords::default(),
             timeline: SessionTimeline::default(),
+            streams: ResourceStreams::default(),
         })
     }
 
     /// Reads a package entry with the archive's bounds and integrity checks.
     pub fn resource(&self, name: &str) -> Result<Option<Cow<'a, [u8]>>, ArchiveError> {
         self.archive.read(name)
+    }
+
+    /// Opens a verified JAR entry for guest reads in this session. The returned
+    /// positive integer identifies a cursor in the current session timeline.
+    pub fn open_resource_stream(&mut self, name: &str) -> Result<i32, ResourceStreamError> {
+        self.streams.open(&self.archive, name)
+    }
+
+    /// Releases an open stream and its share of the expanded byte budget.
+    pub fn close_resource_stream(&mut self, handle: i32) -> Result<(), ResourceStreamError> {
+        self.streams.close(handle)
     }
 
     pub fn scheduler(&self) -> &SchedulerMachine {
@@ -228,6 +247,7 @@ impl<'a> HeadlessSession<'a> {
         let mut services = ServiceState {
             surface: &mut self.surface,
             records: &mut self.records,
+            streams: &mut self.streams,
         };
         self.scheduler.step_with_session(Some(&mut services))
     }
@@ -236,6 +256,7 @@ impl<'a> HeadlessSession<'a> {
         let mut services = ServiceState {
             surface: &mut self.surface,
             records: &mut self.records,
+            streams: &mut self.streams,
         };
         self.scheduler.run_with_session(budget, &mut services)
     }
@@ -248,18 +269,24 @@ impl<'a> HeadlessSession<'a> {
             .map_err(SessionError::CoreCheckpoint)?;
         let (width, height) = self.surface.dimensions();
         let pixels = self.surface.pixels();
+        let (version, streams_len) = if self.streams.was_used() {
+            (STREAMS_VERSION, self.streams.wire_len())
+        } else {
+            (TIMELINE_VERSION, 0)
+        };
         let size = HEADER_BYTES
             + scheduler.len()
             + pixels.len() * WORD_BYTES
             + self.records.wire_len()
             + self.timeline.wire_len()
+            + streams_len
             + CHECKSUM_BYTES;
         let mut image = Vec::new();
         image
             .try_reserve_exact(size)
             .map_err(|_| SessionError::AllocationFailed)?;
         image.extend_from_slice(MAGIC);
-        image.extend_from_slice(&VERSION.to_be_bytes());
+        image.extend_from_slice(&version.to_be_bytes());
         image.extend_from_slice(&self.package_digest);
         image.extend_from_slice(&(scheduler.len() as u32).to_be_bytes());
         image.extend_from_slice(&width.to_be_bytes());
@@ -269,6 +296,9 @@ impl<'a> HeadlessSession<'a> {
             image.extend_from_slice(&pixel.to_be_bytes());
         }
         self.timeline.encode_into(&mut image);
+        if version == STREAMS_VERSION {
+            self.streams.encode_into(&mut image);
+        }
         self.records.encode_into(&mut image);
         image.extend_from_slice(&rawzip::crc32(&image).to_be_bytes());
         Ok(image)
@@ -277,23 +307,25 @@ impl<'a> HeadlessSession<'a> {
     /// Stages all session-owned state before restoring the scheduler.
     /// A failure preserves the current session.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), SessionError> {
-        let candidate = decode_image(image, &self.package_digest)?;
+        let candidate = decode_image(image, &self.package_digest, &self.archive)?;
         self.scheduler
             .restore_checkpoint(candidate.scheduler)
             .map_err(SessionError::CoreCheckpoint)?;
         self.surface = candidate.surface;
         self.records = candidate.records;
         self.timeline = candidate.timeline;
+        self.streams = candidate.streams;
         Ok(())
     }
 }
 
-struct ServiceState<'a> {
+struct ServiceState<'a, 'jar> {
     surface: &'a mut Surface,
     records: &'a mut SessionRecords,
+    streams: &'a mut ResourceStreams<'jar>,
 }
 
-impl SessionServiceHandler for ServiceState<'_> {
+impl SessionServiceHandler for ServiceState<'_, '_> {
     fn call(&mut self, service: SessionService, args: [i32; 3]) -> Result<i32, ExecutionError> {
         const STORE: &str = "guest-int";
         let rejected = ExecutionError::SessionServiceRejected;
@@ -327,21 +359,31 @@ impl SessionServiceHandler for ServiceState<'_> {
                 let bytes = value.try_into().map_err(|_| rejected)?;
                 Ok(i32::from_be_bytes(bytes))
             }
+            SessionService::ReadResourceByte => {
+                self.streams.read_byte(args[0]).map_err(|_| rejected)
+            }
+            SessionService::CloseResource => self
+                .streams
+                .close(args[0])
+                .map(|()| 0)
+                .map_err(|_| rejected),
         }
     }
 }
 
-struct Candidate<'a> {
-    scheduler: &'a [u8],
+struct Candidate<'image, 'jar> {
+    scheduler: &'image [u8],
     surface: Surface,
     records: SessionRecords,
     timeline: SessionTimeline,
+    streams: ResourceStreams<'jar>,
 }
 
-fn decode_image<'a>(
-    image: &'a [u8],
+fn decode_image<'image, 'jar>(
+    image: &'image [u8],
     package_digest: &[u8; 32],
-) -> Result<Candidate<'a>, SessionError> {
+    archive: &PackageArchive<'jar>,
+) -> Result<Candidate<'image, 'jar>, SessionError> {
     if image.len() > MAX_IMAGE_BYTES {
         return Err(SessionError::InvalidImage);
     }
@@ -355,7 +397,10 @@ fn decode_image<'a>(
         return Err(SessionError::InvalidImage);
     }
     let version = u16::from_be_bytes([header[8], header[9]]);
-    if !matches!(version, LEGACY_VERSION | RECORDS_VERSION | VERSION) {
+    if !matches!(
+        version,
+        LEGACY_VERSION | RECORDS_VERSION | TIMELINE_VERSION | STREAMS_VERSION
+    ) {
         return Err(SessionError::UnsupportedVersion);
     }
     if rawzip::crc32(body) != u32::from_be_bytes(*checksum) {
@@ -378,10 +423,15 @@ fn decode_image<'a>(
     let (pixels, runtime_state) = session_payload
         .split_at_checked(count * WORD_BYTES)
         .ok_or(SessionError::InvalidImage)?;
-    let (timeline, records) = if version == VERSION {
+    let (timeline, rest) = if version >= TIMELINE_VERSION {
         SessionTimeline::decode(runtime_state).map_err(SessionError::Timeline)?
     } else {
         (SessionTimeline::default(), runtime_state)
+    };
+    let (streams, records) = if version == STREAMS_VERSION {
+        ResourceStreams::decode(rest, archive).map_err(SessionError::ResourceStream)?
+    } else {
+        (ResourceStreams::default(), rest)
     };
     let records = if version == LEGACY_VERSION {
         if !records.is_empty() {
@@ -410,6 +460,7 @@ fn decode_image<'a>(
         surface,
         records,
         timeline,
+        streams,
     })
 }
 
