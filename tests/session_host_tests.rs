@@ -10,6 +10,7 @@ use j2me_vm::{
 };
 
 const JAR: &[u8] = include_bytes!("fixtures/session-host.jar");
+const GUARDS: &[u8] = include_bytes!("fixtures/session-host-guards.jar");
 const CLASS: &[u8] = b"SessionHostProof";
 const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
     (CLASS, b"first", b"()I"),
@@ -285,6 +286,102 @@ fn host_termination_consumes_only_its_request_and_round_trips() {
         .next()
         .unwrap();
     assert_eq!((thread, next.token.sequence()), (4, 3));
+}
+
+#[test]
+fn host_termination_preserves_a_held_monitor_and_unfinished_construction() {
+    let surface = || Surface::new(1, 1, 0).unwrap();
+    let class = b"LockedHostProof";
+    let roots: &[(&[u8], &[u8], &[u8])] = &[(class, b"locked", b"()I"), (class, b"peer", b"()I")];
+    let mut source = HeadlessSession::new(GUARDS, roots, surface()).unwrap();
+    source
+        .bind_host(&mut Ids {
+            owner: 1,
+            activation: 2,
+            reservations: 0,
+        })
+        .unwrap();
+    assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+    let Some(Value::Object(lock)) = source.scheduler().thread_frames(1).unwrap()[0].locals()[0]
+    else {
+        panic!("missing lock");
+    };
+    assert_eq!(source.scheduler().monitor_owner(lock), Some(1));
+    assert_eq!(
+        source.scheduler().thread_state(2),
+        Some(SchedulerThreadState::BlockedOnMonitor(lock))
+    );
+    let image = source.checkpoint().unwrap();
+
+    let mut target = HeadlessSession::new(GUARDS, roots, surface()).unwrap();
+    target
+        .restore_checkpoint_with_provider(
+            &image,
+            &mut Ids {
+                owner: 3,
+                activation: 4,
+                reservations: 0,
+            },
+        )
+        .unwrap();
+    let (_, request) = target.scheduler().pending_host_requests().next().unwrap();
+    assert_eq!(
+        target.cancel_host_request(request.token),
+        Err(HostEventError::ActiveMonitor)
+    );
+    assert_eq!(
+        target.fail_host_request(request.token, 17),
+        Err(HostEventError::ActiveMonitor)
+    );
+    assert_eq!(target.checkpoint().unwrap(), image);
+    target.complete_host_request(request.token, 9).unwrap();
+    assert_eq!(target.run(200), SchedulerRunStop::Complete);
+    assert_eq!(target.scheduler().monitor_owner(lock), None);
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(9))
+    );
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::Returned(40))
+    );
+
+    let class = b"ConstructingHostProof";
+    let mut constructing = HeadlessSession::new_for_class(GUARDS, class, &[], surface()).unwrap();
+    constructing
+        .bind_host(&mut Ids {
+            owner: 5,
+            activation: 6,
+            reservations: 0,
+        })
+        .unwrap();
+    assert_eq!(constructing.run(200), SchedulerRunStop::Quiescent);
+    let (_, request) = constructing
+        .scheduler()
+        .pending_host_requests()
+        .next()
+        .unwrap();
+    let frames = constructing.scheduler().thread_frames(1).unwrap().to_vec();
+    assert_eq!(
+        constructing.cancel_host_request(request.token),
+        Err(HostEventError::UnfinishedConstruction)
+    );
+    assert_eq!(
+        constructing.scheduler().thread_frames(1),
+        Some(frames.as_slice())
+    );
+    assert_eq!(constructing.scheduler().launch_receiver(), None);
+    constructing
+        .complete_host_request(request.token, 11)
+        .unwrap();
+    assert_eq!(constructing.run(200), SchedulerRunStop::Complete);
+    let receiver = constructing.scheduler().launch_receiver().unwrap();
+    assert_eq!(
+        constructing
+            .scheduler()
+            .instance_field_for_class(receiver, class, b"value", b"I"),
+        Some(Value::Int(11))
+    );
 }
 
 fn duplicate_second_request_sequence(image: &[u8]) -> Vec<u8> {

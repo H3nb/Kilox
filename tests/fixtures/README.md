@@ -102,7 +102,7 @@ waits for 7 above a `long` operand and returns 23. The second waits for -3
 and returns 17. The peer returns 40 before either request completes.
 
 ```text
-java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/session-host-fixture-classes tests/fixtures/java/SessionHostProof.java tests/fixtures/java/org/j2mevm/probe/SessionHost.java
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -d target/session-host-fixture-classes tests/fixtures/java/SessionHostProof.java tests/fixtures/java/LockedHostProof.java tests/fixtures/java/ConstructingHostProof.java tests/fixtures/java/org/j2mevm/probe/SessionHost.java
 python tests/fixtures/generate_session_host.py target/session-host-fixture-classes
 ```
 
@@ -110,9 +110,19 @@ python tests/fixtures/generate_session_host.py target/session-host-fixture-class
 | --- | --- | --- |
 | `SessionHostProof` | `b9d227470174f2116c1b99d1410f782b0de976276824bda71f66407dc2c374f0` | `f224966d07a85971ccec1ff11075bdc196e9206f893f446e0b659c53e1366d19` |
 | `org/j2mevm/probe/SessionHost` | `c553e068cd75a7e86895d6f021bc4f52df34bd0c151558d48af70dead841d398` | `53f11b0b3e40f9985c0ae048ccfb4fa5d1b1be96383fba931b4268d4295f7eb0` |
+| `LockedHostProof` | `f0aff516deabba7fe93977659db1d70649db22b31f03acde01e9f41d551ee48e` | `11124131842f9aa1e59badf987c9e1740c7127bd4bf1944f71cbe2449e33af6f` |
+| `ConstructingHostProof` | `5e196986c3895a9d2b342201f79e213fb51ad8c64cf067089fe22f17ca93b2d8` | `a41da2462db803a506339e70f2c06ade3ddb5cc76ae6bbd3afd1cde1b2128469` |
 
 The 667-byte JAR SHA-256 is
 `8010000f8c16de77bf94b1259faf369c5b0ba091ce730d5559c461f67c623b93`.
+
+`session-host-guards.jar` packages the two guard fixtures with the same
+`SessionHost` declaration. An ordinary host completion returns 9 and
+releases the contended monitor, allowing the peer to return 40. The
+constructor completes with an instance field of 11. Termination while
+either request is suspended must preserve its frame and state. The
+1,039-byte JAR SHA-256 is
+`0c165f6174f883d839aa4246a081b6dcac7a4b95038323cb60f8467193f58537`.
 
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 

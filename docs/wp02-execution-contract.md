@@ -708,6 +708,12 @@ superclass; where that fact cannot establish interface compatibility, the
 runtime checks actual class compatibility before an interface-typed call,
 field store, or return. This bounded typed analysis is not a CLDC verifier.
 
+The scheduler bundle and headless JAR entry points share the W20 explicit
+monitor instructions and queue rules. A host request can suspend a monitor
+owner, so competing contexts stay blocked until ordinary guest execution
+releases the monitor. The singleton bundle entry point excludes these
+instructions.
+
 The initial access subset is public guest members and private members declared
 in the caller class. Protected and package access, interface default/static
 methods, interface fields, `ConstantValue`, arrays, reflection, `Class`,

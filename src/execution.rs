@@ -4639,7 +4639,7 @@ fn prepare_bundle_program(
             OpcodeAdmission {
                 calls: true,
                 references: true,
-                monitors: false,
+                monitors: mode != BundleMode::Singleton,
             },
             is_static,
         )?;
