@@ -2,10 +2,10 @@
 use j2me_vm::{
     execution::{
         CheckpointError, HostEventError, HostIdentity, HostIdentityError, HostIdentityProvider,
-        HostPreconditionFailure, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
-        SchedulerThreadState, Value,
+        HostPreconditionFailure, HostTerminalOutcome, SchedulerRunStop, SchedulerStep,
+        SchedulerTerminalOutcome, SchedulerThreadState, Value,
     },
-    session::{HeadlessSession, SessionError},
+    session::{HeadlessSession, KeyInput, SessionError, TimedInput},
     surface::Surface,
 };
 
@@ -34,9 +34,12 @@ impl HostIdentityProvider for Ids {
     }
 }
 
+fn open() -> HeadlessSession<'static> {
+    HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
 #[test]
 fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently() {
-    let open = || HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
     let mut session = open();
     for _ in 0..20 {
         let before = session.checkpoint().unwrap();
@@ -79,7 +82,7 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
         [(1, 1, 7), (2, 2, -3)]
     );
     let image = session.checkpoint().unwrap();
-    assert_eq!(&image[64..66], &13u16.to_be_bytes());
+    assert_eq!(&image[64..66], &14u16.to_be_bytes());
 
     let mut fresh = open();
     let before = fresh.checkpoint().unwrap();
@@ -184,6 +187,104 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
         session.scheduler().thread_terminal_outcome(1),
         Some(SchedulerTerminalOutcome::Returned(23))
     );
+}
+
+#[test]
+fn host_termination_consumes_only_its_request_and_round_trips() {
+    let mut source = open();
+    let mut ids = Ids {
+        owner: 1,
+        activation: 2,
+        reservations: 0,
+    };
+    source.bind_host(&mut ids).unwrap();
+    assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+    let [(_, first), (_, second)] = source
+        .scheduler()
+        .pending_host_requests()
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    source.cancel_host_request(first.token).unwrap();
+    assert_eq!(
+        source.complete_host_request(first.token, first.argument),
+        Err(HostEventError::NoPendingRequest)
+    );
+    assert_eq!(
+        source.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::HostTerminated(
+            HostTerminalOutcome::Cancelled
+        ))
+    );
+    assert!(source.scheduler().thread_frames(1).unwrap().is_empty());
+    assert_eq!(
+        source
+            .scheduler()
+            .pending_host_requests()
+            .collect::<Vec<_>>(),
+        [(2, second)]
+    );
+    let image = source.checkpoint().unwrap();
+
+    let mut target = open();
+    let mut target_ids = Ids {
+        owner: 3,
+        activation: 4,
+        reservations: 0,
+    };
+    target
+        .restore_checkpoint_with_provider(&image, &mut target_ids)
+        .unwrap();
+    assert_eq!(target.checkpoint().unwrap(), image);
+    assert_eq!(
+        target.fail_host_request(second.token, 17),
+        Err(HostEventError::StaleToken)
+    );
+    let (_, second) = target.scheduler().pending_host_requests().next().unwrap();
+    target.pause();
+    assert_eq!(
+        target.fail_host_request(second.token, 17),
+        Err(HostEventError::Paused)
+    );
+    assert_eq!(target.checkpoint().unwrap(), image);
+    target.resume();
+    target.fail_host_request(second.token, 17).unwrap();
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::HostTerminated(
+            HostTerminalOutcome::Failed(17)
+        ))
+    );
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(3),
+        Some(SchedulerTerminalOutcome::Returned(40))
+    );
+    assert_eq!(target.run(200), SchedulerRunStop::Complete);
+
+    let terminal = target.checkpoint().unwrap();
+    let mut restarted = open();
+    restarted.restore_checkpoint(&terminal).unwrap();
+    assert_eq!(restarted.checkpoint().unwrap(), terminal);
+    restarted
+        .bind_host(&mut Ids {
+            owner: 5,
+            activation: 6,
+            reservations: 0,
+        })
+        .unwrap();
+    let event = TimedInput {
+        at_nanos: 0,
+        key: KeyInput::Pressed(0),
+    };
+    restarted.enqueue_input(event).unwrap();
+    assert_eq!(restarted.dispatch_ready_input(0), Ok(Some((event, 4))));
+    assert_eq!(restarted.run(200), SchedulerRunStop::Quiescent);
+    let (thread, next) = restarted
+        .scheduler()
+        .pending_host_requests()
+        .next()
+        .unwrap();
+    assert_eq!((thread, next.token.sequence()), (4, 3));
 }
 
 fn duplicate_second_request_sequence(image: &[u8]) -> Vec<u8> {

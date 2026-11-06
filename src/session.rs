@@ -20,9 +20,10 @@ use sha2::{Digest, Sha256};
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::execution::{
     CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
-    HostToken, IntProgram, ObjectId, PackageProgramError, PrepareError, SchedulerActivationError,
-    SchedulerMachine, SchedulerRunStop, SchedulerStep, SessionCallOutcome, SessionService,
-    SessionServiceHandler, MAX_CHECKPOINT_BYTES, MAX_VIRTUAL_NANOS,
+    HostTerminalOutcome, HostToken, IntProgram, ObjectId, PackageProgramError, PrepareError,
+    SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
+    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_CHECKPOINT_BYTES,
+    MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 use pacing::Pacing;
@@ -187,6 +188,27 @@ impl<'a> HeadlessSession<'a> {
             return Err(HostEventError::Paused);
         }
         self.scheduler.complete_host_request(token, result)
+    }
+
+    /// Terminates the context that owns this pending request.
+    pub fn cancel_host_request(&mut self, token: HostToken) -> Result<(), HostEventError> {
+        self.terminate_host_request(token, HostTerminalOutcome::Cancelled)
+    }
+
+    /// Records a host failure and terminates the context waiting for the request.
+    pub fn fail_host_request(&mut self, token: HostToken, code: u16) -> Result<(), HostEventError> {
+        self.terminate_host_request(token, HostTerminalOutcome::Failed(code))
+    }
+
+    fn terminate_host_request(
+        &mut self,
+        token: HostToken,
+        outcome: HostTerminalOutcome,
+    ) -> Result<(), HostEventError> {
+        if self.is_paused() {
+            return Err(HostEventError::Paused);
+        }
+        self.scheduler.terminate_host_request(token, outcome)
     }
 
     pub fn surface(&self) -> &Surface {

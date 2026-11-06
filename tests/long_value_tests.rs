@@ -416,6 +416,9 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
                 writeln!(report, "thread{thread_id}=uncaught:{}", object.logical_id()).unwrap()
             }
             SchedulerTerminalOutcome::ReturnedVoid => panic!("long-value root returned void"),
+            SchedulerTerminalOutcome::HostTerminated(_) => {
+                panic!("raw scheduler root received a host outcome")
+            }
         }
     }
     writeln!(

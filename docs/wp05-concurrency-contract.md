@@ -541,6 +541,14 @@ with its consumed argument and absent result. Binding identities stay
 outside the checkpoint. Failed restore preserves the previous binding and
 requests.
 
+New images for those bundles use runtime token 14. They retain token 13's
+pending-call layout and add terminal tags 4 for host cancellation and 5
+for host failure, followed by a u16 failure code. Token 13 remains readable.
+Termination requires a pending request and discards only that context's
+continuation. A context holding a monitor or carrying unfinished
+construction can still accept ordinary completion, while termination is
+refused. Session-owned resources follow their own lifetime rules.
+
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
 execution and versioned process checkpoint/restore, including explicit held

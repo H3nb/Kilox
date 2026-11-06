@@ -820,6 +820,9 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
                 writeln!(report, "thread{thread_id}=uncaught:{}", object.logical_id()).unwrap()
             }
             SchedulerTerminalOutcome::ReturnedVoid => panic!("integer witness returned void"),
+            SchedulerTerminalOutcome::HostTerminated(_) => {
+                panic!("raw scheduler root received a host outcome")
+            }
         }
     }
     let Value::Int(published) = vm.static_field(b"published", b"I").unwrap() else {

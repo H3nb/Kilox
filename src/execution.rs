@@ -35,6 +35,7 @@ const SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION: u16 = 10;
 const SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION: u16 = 12;
 const SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION: u16 = 13;
+const SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION: u16 = 14;
 pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
@@ -281,6 +282,8 @@ pub enum HostEventError {
     AllocationFailed,
     MachineNotRunning,
     Paused,
+    ActiveMonitor,
+    UnfinishedConstruction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5668,6 +5671,7 @@ pub enum SchedulerTerminalOutcome {
     Returned(i32),
     ReturnedVoid,
     Uncaught(ObjectId),
+    HostTerminated(HostTerminalOutcome),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7452,20 +7456,8 @@ impl SchedulerMachine {
         token: HostToken,
         result: i32,
     ) -> Result<(), HostEventError> {
-        if self.failure.is_some() {
-            return Err(HostEventError::MachineNotRunning);
-        }
-        let (context, pending) = self
-            .contexts
-            .iter_mut()
-            .find_map(|context| {
-                let Some(SchedulerBlock::Host(pending)) = context.blocked else {
-                    return None;
-                };
-                (pending.sequence == token.sequence).then_some((context, pending))
-            })
-            .ok_or(HostEventError::NoPendingRequest)?;
-        self.engine.validate_host_token(token, pending)?;
+        let (index, pending) = self.host_request_context(token)?;
+        let context = &mut self.contexts[index];
         push_host_result(
             context.frames.last_mut(),
             &self.engine.program,
@@ -7478,6 +7470,63 @@ impl SchedulerMachine {
             self.select_next();
         }
         Ok(())
+    }
+
+    fn host_request_context(
+        &self,
+        token: HostToken,
+    ) -> Result<(usize, PendingHostCall), HostEventError> {
+        if self.failure.is_some() {
+            return Err(HostEventError::MachineNotRunning);
+        }
+        let (index, pending) = self
+            .contexts
+            .iter()
+            .enumerate()
+            .find_map(|(index, context)| {
+                let Some(SchedulerBlock::Host(pending)) = context.blocked else {
+                    return None;
+                };
+                (pending.sequence == token.sequence).then_some((index, pending))
+            })
+            .ok_or(HostEventError::NoPendingRequest)?;
+        self.engine.validate_host_token(token, pending)?;
+        Ok((index, pending))
+    }
+
+    pub(crate) fn terminate_host_request(
+        &mut self,
+        token: HostToken,
+        outcome: HostTerminalOutcome,
+    ) -> Result<(), HostEventError> {
+        let (index, _) = self.host_request_context(token)?;
+        let context = &self.contexts[index];
+        if self.owns_monitor(context.id) {
+            return Err(HostEventError::ActiveMonitor);
+        }
+        if context.frames.iter().any(|frame| {
+            self.engine.program.methods[frame.method].constructor
+                || frame
+                    .locals
+                    .iter()
+                    .flatten()
+                    .chain(&frame.stack)
+                    .any(|value| matches!(value, Value::UninitializedObject(_)))
+        }) {
+            return Err(HostEventError::UnfinishedConstruction);
+        }
+        let context = &mut self.contexts[index];
+        context.frames.clear();
+        context.blocked = None;
+        context.terminal = Some(SchedulerTerminalOutcome::HostTerminated(outcome));
+        Ok(())
+    }
+
+    fn owns_monitor(&self, thread_id: u64) -> bool {
+        self.monitors
+            .iter()
+            .flatten()
+            .any(|monitor| monitor.owner_thread == Some(thread_id) && monitor.reentry_count > 0)
     }
 
     /// Returns the application object after its launch constructor completes.
@@ -7812,10 +7861,7 @@ impl SchedulerMachine {
             .filter(|context| context.id != thread_id && context.terminal.is_none())
             .map(|context| context.frames.len())
             .sum();
-        let owns_monitor =
-            self.monitors.iter().flatten().any(|monitor| {
-                monitor.owner_thread == Some(thread_id) && monitor.reentry_count > 0
-            });
+        let owns_monitor = self.owns_monitor(thread_id);
 
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
@@ -8864,7 +8910,7 @@ fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -
             .any(|instruction| instruction.op == Op::SessionCall(service))
     };
     if uses(SessionService::HostEcho) {
-        SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
+        SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION
     } else if uses(SessionService::DelayNanos) {
         SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
     } else if program.launch_constructor().is_some() {
@@ -8897,7 +8943,7 @@ fn encode_scheduler_checkpoint(
     if runtime_version >= SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION {
         payload.u64(machine.next_timer_sequence)?;
     }
-    if runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION {
+    if runtime_version >= SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION {
         payload.u64(machine.engine.next_request_sequence)?;
     }
 
@@ -8955,6 +9001,13 @@ fn encode_scheduler_checkpoint(
                 payload.u16(object.0)?;
             }
             Some(SchedulerTerminalOutcome::ReturnedVoid) => payload.u8(3)?,
+            Some(SchedulerTerminalOutcome::HostTerminated(HostTerminalOutcome::Cancelled)) => {
+                payload.u8(4)?
+            }
+            Some(SchedulerTerminalOutcome::HostTerminated(HostTerminalOutcome::Failed(code))) => {
+                payload.u8(5)?;
+                payload.u16(usize::from(code))?;
+            }
         }
         match context.blocked {
             None => payload.u8(0)?,
@@ -9048,6 +9101,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -9063,7 +9117,10 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
+    let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
+        && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
+        && !legacy_host
         && (runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
             || expected_runtime >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION)
     {
@@ -9088,7 +9145,7 @@ fn decode_scheduler_checkpoint(
     } else {
         1
     };
-    let next_request_sequence = if runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION {
+    let next_request_sequence = if runtime_version >= SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION {
         reader.u64()?
     } else {
         1
@@ -9196,6 +9253,15 @@ fn decode_scheduler_checkpoint(
             3 if runtime_version >= SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION => {
                 Some(SchedulerTerminalOutcome::ReturnedVoid)
             }
+            4 if runtime_version == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION => Some(
+                SchedulerTerminalOutcome::HostTerminated(HostTerminalOutcome::Cancelled),
+            ),
+            5 if runtime_version == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION => {
+                let code = reader.u16()? as u16;
+                Some(SchedulerTerminalOutcome::HostTerminated(
+                    HostTerminalOutcome::Failed(code),
+                ))
+            }
             _ => return Err(CheckpointError::InvalidEncoding),
         };
         let blocked = match reader.u8()? {
@@ -9207,7 +9273,7 @@ fn decode_scheduler_checkpoint(
                     sequence: reader.u64()?,
                 })
             }
-            3 if runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION => {
+            3 if runtime_version >= SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION => {
                 Some(SchedulerBlock::Host(PendingHostCall {
                     operation: HostOperation::Echo,
                     sequence: reader.u64()?,
@@ -9689,6 +9755,11 @@ fn validate_scheduler_checkpoint_state(
             return Err(CheckpointError::InvalidFrame);
         }
         if let Some(outcome) = context.terminal {
+            if matches!(outcome, SchedulerTerminalOutcome::HostTerminated(_))
+                && next_request_sequence < 2
+            {
+                return Err(CheckpointError::InvalidEncoding);
+            }
             let void_root = root.constructor || callback;
             if matches!(outcome, SchedulerTerminalOutcome::ReturnedVoid) && !void_root
                 || matches!(outcome, SchedulerTerminalOutcome::Returned(_)) && void_root

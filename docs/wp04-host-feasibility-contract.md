@@ -481,5 +481,12 @@ runnable. Session restore validates the whole candidate before reserving
 fresh authority. A bound target must rotate its activation, and an unbound
 target needs a provider if the candidate contains requests. The embedding
 pulls reissued requests after success. A pure pending call can be displaced
-by restore because its operation has no external effect. Cancellation and
-host failures for individual scheduler requests remain open.
+by restore because its operation has no external effect.
+
+The embedding can cancel a pending call or report a u16 host failure code.
+Either event consumes the matching token, clears that context's frames,
+and retains a distinct terminal outcome. Other contexts and shared session
+state remain available. A paused session, an owned monitor, or unfinished
+construction rejects the event before mutation. The embedding can still
+deliver an ordinary completion once the session is resumed. These events
+do not synthesize a guest exception or claim to cancel external effects.
