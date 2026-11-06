@@ -66,7 +66,8 @@ fn reach_reentrant_contender_block(vm: &mut SchedulerMachine) {
             SchedulerStep::ReturnedVoid { .. } => panic!("monitor root returned void"),
             SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
-            | SchedulerStep::HostPrecondition(_) => {
+            | SchedulerStep::HostPrecondition(_)
+            | SchedulerStep::Paused => {
                 panic!("monitor fixture invoked a session service")
             }
             SchedulerStep::Complete | SchedulerStep::Quiescent => {
@@ -288,7 +289,8 @@ fn all_contexts_blocked_on_monitors_is_checkpointable_quiescence() {
             SchedulerStep::Complete => panic!("live deadlock witness reported completion"),
             SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
-            | SchedulerStep::HostPrecondition(_) => {
+            | SchedulerStep::HostPrecondition(_)
+            | SchedulerStep::Paused => {
                 panic!("monitor fixture invoked a session service")
             }
         }

@@ -397,6 +397,7 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
             | SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
             | SchedulerStep::HostPrecondition(_)
+            | SchedulerStep::Paused
             | SchedulerStep::Quiescent => {
                 panic!("long scheduler fixture blocked unexpectedly")
             }

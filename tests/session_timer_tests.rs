@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::{
     execution::{
-        CheckpointError, ExecutionError, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
-        SchedulerThreadState,
+        CheckpointError, ExecutionError, SchedulerActivationError, SchedulerRunStop, SchedulerStep,
+        SchedulerTerminalOutcome, SchedulerThreadState,
     },
-    session::{HeadlessSession, KeyInput, SessionError, TimedInput},
+    session::{HeadlessSession, KeyInput, SessionError, SpeedError, TimedInput, TimelineError},
     surface::Surface,
 };
 
@@ -19,6 +19,86 @@ const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
 
 fn session() -> HeadlessSession<'static> {
     HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
+#[test]
+fn pacing_scales_time_and_instruction_budget_with_fractional_credit() {
+    let mut normal = session();
+    let mut fast = session();
+    fast.set_speed_percent(200).unwrap();
+    assert_eq!(fast.drive(2, 2), normal.drive(4, 4));
+    assert_eq!(fast.checkpoint().unwrap(), normal.checkpoint().unwrap());
+
+    let mut normal = session();
+    let mut slow = session();
+    assert_eq!(slow.set_speed_percent(0), Err(SpeedError::OutOfRange));
+    slow.set_speed_percent(50).unwrap();
+    let before = slow.checkpoint().unwrap();
+    assert_eq!(slow.drive(1, 1), Ok(SchedulerRunStop::BudgetExhausted));
+    assert_eq!(slow.checkpoint().unwrap(), before);
+    assert_eq!(slow.drive(u64::MAX, 1), Err(TimelineError::TimeLimit));
+    assert_eq!(slow.checkpoint().unwrap(), before);
+    assert_eq!(slow.drive(1, 1), normal.drive(1, 1));
+    assert_eq!(slow.checkpoint().unwrap(), normal.checkpoint().unwrap());
+
+    let image = slow.checkpoint().unwrap();
+    assert_eq!(slow.drive(1, 1), Ok(SchedulerRunStop::BudgetExhausted));
+    slow.restore_checkpoint(&image).unwrap();
+    assert_eq!(slow.drive(1, 1), Ok(SchedulerRunStop::BudgetExhausted));
+    assert_eq!(slow.checkpoint().unwrap(), image);
+}
+
+#[test]
+fn pause_freezes_guest_time_and_delivery_and_survives_restore() {
+    let mut source = session();
+    assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+    source.set_speed_percent(200).unwrap();
+    assert_eq!(source.drive(2, 100), Ok(SchedulerRunStop::Quiescent));
+    assert_eq!(source.timeline().now_nanos(), 4);
+    assert_eq!(source.scheduler().thread_terminal_outcome(2), None);
+    assert_eq!(source.drive(1, 100), Ok(SchedulerRunStop::Quiescent));
+    assert_eq!(source.timeline().now_nanos(), 6);
+    assert_eq!(
+        source.scheduler().thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::Returned(20))
+    );
+
+    let input = TimedInput {
+        at_nanos: 6,
+        key: KeyInput::Pressed(8),
+    };
+    source.timeline_mut().enqueue(input).unwrap();
+    let image = source.checkpoint().unwrap();
+    source.pause();
+    assert_eq!(source.step(), SchedulerStep::Paused);
+    assert_eq!(source.run(200), SchedulerRunStop::Paused);
+    assert_eq!(source.drive(100, 200), Ok(SchedulerRunStop::Paused));
+    assert_eq!(source.timeline_mut().advance(1), Err(TimelineError::Paused));
+    assert_eq!(source.timeline_mut().pop_ready(), None);
+    assert_eq!(
+        source.dispatch_ready_input(3),
+        Err(SchedulerActivationError::Paused)
+    );
+    assert_eq!(source.checkpoint().unwrap(), image);
+
+    let mut target = session();
+    target.pause();
+    target.set_speed_percent(50).unwrap();
+    target.restore_checkpoint(&image).unwrap();
+    assert!(target.is_paused());
+    assert_eq!(target.speed_percent(), 50);
+    assert_eq!(target.drive(100, 200), Ok(SchedulerRunStop::Paused));
+    assert_eq!(target.checkpoint().unwrap(), image);
+    target.resume();
+    assert_eq!(target.drive(8, 200), Ok(SchedulerRunStop::Complete));
+    assert_eq!(target.timeline().now_nanos(), 10);
+    assert_eq!(target.timeline_mut().pop_ready(), Some(input));
+
+    source.resume();
+    assert_eq!(source.drive(2, 200), Ok(SchedulerRunStop::Complete));
+    assert_eq!(source.timeline().now_nanos(), 10);
+    assert_eq!(source.timeline_mut().pop_ready(), Some(input));
+    assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
 }
 
 #[test]

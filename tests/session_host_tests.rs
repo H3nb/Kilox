@@ -152,6 +152,13 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
     assert_eq!(session.checkpoint().unwrap(), image);
 
     let second = requests[1].1;
+    session.pause();
+    assert_eq!(
+        session.complete_host_request(second.token, second.argument),
+        Err(HostEventError::Paused)
+    );
+    assert_eq!(session.checkpoint().unwrap(), image);
+    session.resume();
     session
         .complete_host_request(second.token, second.argument)
         .unwrap();

@@ -26,6 +26,7 @@ pub enum TimelineError {
     QueueFull,
     AllocationFailed,
     InvalidImage,
+    Paused,
 }
 
 /// Explicit virtual time and pending host input for an isolated session.
@@ -36,15 +37,27 @@ pub enum TimelineError {
 pub struct SessionTimeline {
     now_nanos: u64,
     pending: VecDeque<TimedInput>,
+    paused: bool,
 }
 
 impl SessionTimeline {
+    pub(super) fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub(super) fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     pub fn now_nanos(&self) -> u64 {
         self.now_nanos
     }
 
     /// Advances the clock up to the signed 64-bit nanosecond horizon.
     pub fn advance(&mut self, delta_nanos: u64) -> Result<(), TimelineError> {
+        if self.paused {
+            return Err(TimelineError::Paused);
+        }
         self.now_nanos = self
             .now_nanos
             .checked_add(delta_nanos)
@@ -84,6 +97,9 @@ impl SessionTimeline {
 
     /// Takes the earliest due input, leaving future input queued.
     pub fn pop_ready(&mut self) -> Option<TimedInput> {
+        if self.paused {
+            return None;
+        }
         self.ready_input()?;
         self.pending.pop_front()
     }
@@ -145,6 +161,13 @@ impl SessionTimeline {
             };
             pending.push_back(TimedInput { at_nanos, key });
         }
-        Ok((Self { now_nanos, pending }, rest))
+        Ok((
+            Self {
+                now_nanos,
+                pending,
+                paused: false,
+            },
+            rest,
+        ))
     }
 }

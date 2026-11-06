@@ -12,7 +12,7 @@ const MAX_CODE: usize = 4096;
 const MAX_STACK: usize = 64;
 const MAX_LOCALS: usize = 64;
 // Host policy: one run call cannot monopolize the caller indefinitely.
-const MAX_RUN_STEPS: usize = 65_536;
+pub(crate) const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 64;
 const MAX_METHODS: usize = 64;
 const MAX_OBJECTS: usize = 64;
@@ -280,6 +280,7 @@ pub enum HostEventError {
     MismatchedEchoResult,
     AllocationFailed,
     MachineNotRunning,
+    Paused,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5740,6 +5741,7 @@ pub enum SchedulerStep {
         request: HostRequest,
     },
     HostPrecondition(SchedulerHostPrecondition),
+    Paused,
     ExecutionFailed(SchedulerFailure),
     AlreadyFailed(SchedulerFailure),
     /// No context is runnable; live contexts are blocked on monitors, timers or host requests.
@@ -5755,6 +5757,7 @@ pub enum SchedulerRunStop {
     Complete,
     ExecutionFailed(SchedulerFailure),
     HostPrecondition(SchedulerHostPrecondition),
+    Paused,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5767,6 +5770,7 @@ pub enum SchedulerActivationError {
     FrameLimit,
     IdExhausted,
     AllocationFailed,
+    Paused,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7973,6 +7977,7 @@ impl SchedulerMachine {
                 SchedulerStep::HostPrecondition(reason) => {
                     return SchedulerRunStop::HostPrecondition(reason)
                 }
+                SchedulerStep::Paused => return SchedulerRunStop::Paused,
                 SchedulerStep::Quiescent => return SchedulerRunStop::Quiescent,
                 SchedulerStep::Complete => return SchedulerRunStop::Complete,
             }

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Experimental session state for a closed package and deterministic host boundary.
 
+mod pacing;
 mod record_slot;
 mod records;
 mod resource_streams;
 mod timeline;
 pub use crate::execution::CallbackEntry;
+pub use pacing::SpeedError;
 pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
 pub use resource_streams::ResourceStreamError;
@@ -23,6 +25,7 @@ use crate::execution::{
     SessionServiceHandler, MAX_CHECKPOINT_BYTES, MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
+use pacing::Pacing;
 use resource_streams::ResourceStreams;
 
 const MAGIC: &[u8; 8] = b"J2MSES\0\0";
@@ -70,6 +73,7 @@ pub struct HeadlessSession<'a> {
     records: SessionRecords,
     timeline: SessionTimeline,
     streams: ResourceStreams<'a>,
+    pacing: Pacing,
 }
 
 impl<'a> HeadlessSession<'a> {
@@ -134,6 +138,7 @@ impl<'a> HeadlessSession<'a> {
             records: SessionRecords::default(),
             timeline: SessionTimeline::default(),
             streams: ResourceStreams::default(),
+            pacing: Pacing::default(),
         })
     }
 
@@ -176,6 +181,9 @@ impl<'a> HeadlessSession<'a> {
         token: HostToken,
         result: i32,
     ) -> Result<(), HostEventError> {
+        if self.is_paused() {
+            return Err(HostEventError::Paused);
+        }
         self.scheduler.complete_host_request(token, result)
     }
 
@@ -203,6 +211,47 @@ impl<'a> HeadlessSession<'a> {
         &mut self.timeline
     }
 
+    /// Stops guest steps, clock advancement, and event delivery until resumed.
+    pub fn pause(&mut self) {
+        self.timeline.set_paused(true);
+    }
+
+    pub fn resume(&mut self) {
+        self.timeline.set_paused(false);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.timeline.is_paused()
+    }
+
+    pub fn speed_percent(&self) -> u16 {
+        self.pacing.percent()
+    }
+
+    /// Sets the rate for `drive` from 1% to 1600%. Manual steps and budgets
+    /// remain explicit. Changing the rate retains earned fractional credit.
+    pub fn set_speed_percent(&mut self, percent: u16) -> Result<(), SpeedError> {
+        self.pacing.set_percent(percent)
+    }
+
+    /// Advances by a caller-supplied elapsed time and runs a scaled budget.
+    /// Time and instructions scale together, carrying fractional remainders.
+    /// Paused calls discard their supplied elapsed time and budget.
+    pub fn drive(
+        &mut self,
+        elapsed_nanos: u64,
+        budget: usize,
+    ) -> Result<SchedulerRunStop, TimelineError> {
+        if self.is_paused() {
+            return Ok(SchedulerRunStop::Paused);
+        }
+        let mut pacing = self.pacing;
+        let (delta, budget) = pacing.scale(elapsed_nanos, budget)?;
+        self.timeline.advance(delta)?;
+        self.pacing = pacing;
+        Ok(self.run(budget))
+    }
+
     /// Dispatches the earliest due input to a host-selected prepared root.
     /// An activation error leaves the input queued. The host can inspect the
     /// key with `ready_input` before selecting a root.
@@ -210,6 +259,9 @@ impl<'a> HeadlessSession<'a> {
         &mut self,
         launch_index: usize,
     ) -> Result<Option<(TimedInput, u64)>, SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
         let Some(input) = self.timeline.ready_input() else {
             return Ok(None);
         };
@@ -226,6 +278,9 @@ impl<'a> HeadlessSession<'a> {
         name: &[u8],
         argument: Option<i32>,
     ) -> Result<u64, SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
         self.scheduler
             .activate_callback(launch_index, receiver, name, argument)
     }
@@ -239,6 +294,9 @@ impl<'a> HeadlessSession<'a> {
         pressed: &[u8],
         released: &[u8],
     ) -> Result<Option<(TimedInput, u64)>, SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
         let Some(input) = self.timeline.ready_input() else {
             return Ok(None);
         };
@@ -267,6 +325,9 @@ impl<'a> HeadlessSession<'a> {
     }
 
     pub fn step(&mut self) -> SchedulerStep {
+        if self.is_paused() {
+            return SchedulerStep::Paused;
+        }
         let mut services = ServiceState {
             surface: &mut self.surface,
             records: &mut self.records,
@@ -277,6 +338,9 @@ impl<'a> HeadlessSession<'a> {
     }
 
     pub fn run(&mut self, budget: usize) -> SchedulerRunStop {
+        if self.is_paused() {
+            return SchedulerRunStop::Paused;
+        }
         let mut services = ServiceState {
             surface: &mut self.surface,
             records: &mut self.records,
@@ -360,8 +424,11 @@ impl<'a> HeadlessSession<'a> {
             .map_err(SessionError::CoreCheckpoint)?;
         self.surface = candidate.surface;
         self.records = candidate.records;
+        let paused = self.is_paused();
         self.timeline = candidate.timeline;
+        self.timeline.set_paused(paused);
         self.streams = candidate.streams;
+        self.pacing.reset_fraction();
         Ok(())
     }
 }
