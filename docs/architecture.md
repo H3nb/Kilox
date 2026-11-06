@@ -137,9 +137,8 @@ assigned by the host caller. A session may contain at most 256 records,
 Restore verifies identity and stages the surface and record collection before
 the scheduler validates its own candidate. After scheduler restore succeeds,
 the surface and records are replaced by infallible moves. A failed restore
-preserves all three components. The collection has no file or shared-store
-effects. Guest RMS operations and ordinary persistence across application
-restarts require their own runtime policy and evidence.
+preserves all three components. External persistence uses the separate
+record-slot operations below.
 
 ## 6. Proposed interface (behavioral, not committed API)
 
@@ -257,12 +256,34 @@ effects. New input after rewind creates a new timeline; discard incompatible
 future events and reject old completions. Bound history and explain eviction.
 
 RMS persistence must survive ordinary application restart, while rewind must
-keep guest memory and managed storage mutually consistent. Before RMS support,
-specify how session storage versions/checkpoints, durable commits, crashes,
-shared stores and concurrent writers interact. Isolated session storage with
-versioned checkpoints is the initial candidate. Do not silently overwrite
-external changes or claim shared/live resources can rewind. Select and test
-the policy before G6 rather than treating storage as an ordinary host file.
+keep guest memory and managed storage mutually consistent.
+
+### Isolated host record slot
+
+The host provides an existing private directory and holds one `RecordSlot`
+lease from startup load through the last save. The lease locks
+`.records.lock` for cooperating callers. A second opener receives `Busy`.
+The host owns the directory and lease. Sessions serialize record values
+only. Shared stores and access by unrelated writers are outside this policy.
+[Rust file locking](https://doc.rust-lang.org/std/fs/struct.File.html#method.try_lock)
+
+Explicit load replaces the session's records after validation. A missing
+file leaves the current collection intact. Save rejects invalid or
+foreign-package committed data. It writes `.records.pending`, syncs the
+file and replaces `records.bin` by renaming within the directory. Rename is
+the commit point. Startup reads only `records.bin`; a later save clears
+any staged file left by an interrupted process. The contract covers
+ordinary process restart on a local filesystem supporting file locking and
+same-directory replacement. Power-loss durability remains unverified.
+[Rust file synchronization](https://doc.rust-lang.org/std/fs/struct.File.html#method.sync_all)
+[Rust rename](https://doc.rust-lang.org/std/fs/fn.rename.html)
+
+The record file stores eight-byte magic `J2MREC\0\0`, big-endian u16
+version 1, the exact JAR's 32-byte SHA-256, the canonical record section
+from the session format, and a final big-endian u32 CRC-32. Its size limit
+is 280,880 bytes. Loading it preserves scheduler and raster state. Restoring
+a checkpoint changes in-memory records only. The host can explicitly save
+that timeline while it holds the lease. Guest RMS semantics remain open.
 
 ## 12. Inspection and future execution engines
 

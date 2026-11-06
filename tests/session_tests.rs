@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::{
     execution::{CheckpointError, SchedulerRunStop, SchedulerTerminalOutcome},
-    session::{HeadlessSession, RecordError, SessionError, SessionRecords},
+    session::{
+        HeadlessSession, RecordError, RecordSlot, RecordSlotError, SessionError, SessionRecords,
+    },
     surface::{Point, Rect, Surface, SurfaceError},
 };
 use rawzip::ZipArchive;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 const JAR: &[u8] = include_bytes!("fixtures/session-archive.jar");
 const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
@@ -178,6 +183,116 @@ fn record_quotas_preserve_values_and_allow_reusing_space() {
     );
     records.put("save", 256, b"replace").unwrap();
     assert_eq!(records.get("save", 256), Some(b"replace".as_slice()));
+}
+
+#[test]
+fn committed_records_survive_reopen_without_restoring_other_state() {
+    let directory = RecordTestDirectory::new();
+    let mut slot = RecordSlot::open(&directory.0).unwrap();
+    assert!(matches!(
+        RecordSlot::open(&directory.0),
+        Err(RecordSlotError::Busy)
+    ));
+    let mut original = HeadlessSession::new(JAR, ROOTS, Surface::new(3, 2, 17).unwrap()).unwrap();
+    assert!(!original.load_records_from(&slot).unwrap());
+    original.records_mut().put("save", 1, b"old").unwrap();
+    original.save_records_to(&mut slot).unwrap();
+    let old_image = nested_checkpoint(&mut original);
+    original.records_mut().put("save", 1, b"committed").unwrap();
+    original.save_records_to(&mut slot).unwrap();
+    let committed_path = directory.0.join("records.bin");
+    let committed = fs::read(&committed_path).unwrap();
+    original.restore_checkpoint(&old_image).unwrap();
+    assert_eq!(original.records().get("save", 1), Some(b"old".as_slice()));
+    assert_eq!(fs::read(&committed_path).unwrap(), committed);
+    drop(slot);
+
+    let mut slot = RecordSlot::open(&directory.0).unwrap();
+    let mut fresh = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 99).unwrap()).unwrap();
+    let core = fresh.scheduler().checkpoint().unwrap();
+    let staged_path = directory.0.join(".records.pending");
+    fs::write(&staged_path, b"incomplete preparation").unwrap();
+    assert!(fresh.load_records_from(&slot).unwrap());
+    assert_eq!(
+        fresh.records().get("save", 1),
+        Some(b"committed".as_slice())
+    );
+    assert_eq!(fresh.surface().pixels(), &[99]);
+    assert_eq!(fresh.scheduler().checkpoint().unwrap(), core);
+    fresh.records_mut().put("save", 1, b"retried").unwrap();
+    fresh.save_records_to(&mut slot).unwrap();
+    assert!(!staged_path.exists());
+    assert!(fresh.load_records_from(&slot).unwrap());
+    assert_eq!(fresh.records().get("save", 1), Some(b"retried".as_slice()));
+}
+
+#[test]
+fn invalid_record_slot_operations_preserve_committed_and_live_data() {
+    let directory = RecordTestDirectory::new();
+    let mut slot = RecordSlot::open(&directory.0).unwrap();
+    let mut original = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    original.records_mut().put("save", 1, b"stored").unwrap();
+    original.save_records_to(&mut slot).unwrap();
+    let committed_path = directory.0.join("records.bin");
+    let committed = fs::read(&committed_path).unwrap();
+
+    let blocked_stage = directory.0.join(".records.pending");
+    fs::create_dir(&blocked_stage).unwrap();
+    original.records_mut().put("save", 1, b"changed").unwrap();
+    assert!(matches!(
+        original.save_records_to(&mut slot),
+        Err(RecordSlotError::Io(_))
+    ));
+    assert_eq!(fs::read(&committed_path).unwrap(), committed);
+
+    let changed_jar = changed_color();
+    let mut foreign =
+        HeadlessSession::new(&changed_jar, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    assert!(matches!(
+        foreign.load_records_from(&slot),
+        Err(RecordSlotError::PackageMismatch)
+    ));
+    assert!(matches!(
+        foreign.save_records_to(&mut slot),
+        Err(RecordSlotError::PackageMismatch)
+    ));
+    assert_eq!(fs::read(&committed_path).unwrap(), committed);
+
+    let mut corrupt = committed;
+    *corrupt.last_mut().unwrap() ^= 1;
+    fs::write(&committed_path, &corrupt).unwrap();
+    let before = original.checkpoint().unwrap();
+    assert!(matches!(
+        original.load_records_from(&slot),
+        Err(RecordSlotError::ChecksumMismatch)
+    ));
+    assert!(matches!(
+        original.save_records_to(&mut slot),
+        Err(RecordSlotError::ChecksumMismatch)
+    ));
+    assert_eq!(original.checkpoint().unwrap(), before);
+    assert_eq!(fs::read(committed_path).unwrap(), corrupt);
+}
+
+struct RecordTestDirectory(PathBuf);
+
+impl RecordTestDirectory {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "j2me-record-slot-{}-{sequence}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for RecordTestDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn nested_checkpoint(session: &mut HeadlessSession<'_>) -> Vec<u8> {

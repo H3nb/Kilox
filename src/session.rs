@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Experimental session state for a closed package, scheduler, raster and records.
 
+mod record_slot;
 mod records;
+pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
 
 use std::borrow::Cow;
@@ -96,6 +98,21 @@ impl<'a> HeadlessSession<'a> {
 
     pub fn records_mut(&mut self) -> &mut SessionRecords {
         &mut self.records
+    }
+
+    /// Loads committed records into this session. An empty slot leaves the
+    /// collection as-is and returns false.
+    pub fn load_records_from(&mut self, slot: &RecordSlot) -> Result<bool, RecordSlotError> {
+        let Some(records) = slot.load(&self.package_digest)? else {
+            return Ok(false);
+        };
+        self.records = records;
+        Ok(true)
+    }
+
+    /// Commits the current records independently of scheduler and pixel state.
+    pub fn save_records_to(&self, slot: &mut RecordSlot) -> Result<(), RecordSlotError> {
+        slot.save(&self.package_digest, &self.records)
     }
 
     pub fn step(&mut self) -> SchedulerStep {
