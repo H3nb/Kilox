@@ -156,20 +156,40 @@ fn rejected_candidates_preserve_the_active_session() {
 }
 
 #[test]
-fn version_one_image_restores_with_no_records() {
-    let source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 17).unwrap()).unwrap();
-    let mut legacy = source.checkpoint().unwrap();
-    legacy[8..10].copy_from_slice(&1u16.to_be_bytes());
-    let runtime_state = legacy.len() - 16;
-    assert_eq!(&legacy[runtime_state..runtime_state + 12], &[0; 12]);
-    legacy.drain(runtime_state..runtime_state + 12);
-    refresh_crc(&mut legacy);
+fn legacy_images_restore_their_records_with_an_empty_timeline() {
+    let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 17).unwrap()).unwrap();
+    source.records_mut().put("save", 1, b"earlier").unwrap();
+    let current = source.checkpoint().unwrap();
+    let scheduler_len = u32::from_be_bytes(current[42..46].try_into().unwrap()) as usize;
+    let timeline = 54 + scheduler_len + 4;
+    for (version, end, expected) in [
+        (1u16, current.len() - 4, None),
+        (2, timeline + 10, Some(b"earlier".as_slice())),
+    ] {
+        let mut legacy = current.clone();
+        legacy[8..10].copy_from_slice(&version.to_be_bytes());
+        legacy.drain(timeline..end);
+        refresh_crc(&mut legacy);
 
-    let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(2, 1, 99).unwrap()).unwrap();
-    target.records_mut().put("save", 1, b"later").unwrap();
-    target.timeline_mut().advance(20).unwrap();
-    target.restore_checkpoint(&legacy).unwrap();
-    assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
+        let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(2, 1, 99).unwrap()).unwrap();
+        target.records_mut().put("save", 1, b"later").unwrap();
+        target.timeline_mut().advance(20).unwrap();
+        target
+            .timeline_mut()
+            .enqueue(TimedInput {
+                at_nanos: 20,
+                key: KeyInput::Pressed(9),
+            })
+            .unwrap();
+        target.restore_checkpoint(&legacy).unwrap();
+        assert_eq!(
+            target.scheduler().checkpoint().unwrap(),
+            source.scheduler().checkpoint().unwrap()
+        );
+        assert_eq!(target.surface(), source.surface());
+        assert_eq!(target.records().get("save", 1), expected);
+        assert_eq!(target.timeline(), source.timeline());
+    }
 }
 
 #[test]
