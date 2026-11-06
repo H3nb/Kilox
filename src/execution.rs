@@ -12447,6 +12447,38 @@ mod tests {
     }
 
     #[test]
+    fn inferred_integer_branch_frames_match_the_original_legacy_fixture() {
+        let bytes = include_bytes!("../tests/fixtures/compiled/BundleBackground45_3StackMap.class");
+        let class = crate::classfile::parse_class(bytes).unwrap();
+        let code = class
+            .methods
+            .iter()
+            .find(|method| class.utf8_bytes(method.name_index) == Some(b"process"))
+            .and_then(|method| method.code.as_ref())
+            .unwrap();
+        let map = code
+            .attributes
+            .iter()
+            .find(|attr| class.utf8_bytes(attr.name_index) == Some(b"StackMap"))
+            .unwrap();
+        // This fixture has two records, each with one integer local and an empty stack.
+        assert_eq!(map.info, [0, 2, 0, 5, 0, 1, 1, 0, 0, 0, 8, 0, 1, 1, 0, 0]);
+        let method = MethodProgram::decode(code, 0, false).unwrap();
+        let positions = [5, 8].map(|pc| {
+            method
+                .instructions
+                .iter()
+                .position(|instruction| instruction.pc == pc)
+                .unwrap()
+        });
+        let frames = method.validate_at_positions(&[], &[], &positions).unwrap();
+        for frame in frames {
+            assert_eq!(frame.locals, [Some(VerificationValue::Int)]);
+            assert!(frame.stack.is_empty());
+        }
+    }
+
+    #[test]
     fn checkpoint_reuses_current_verifier_facts_without_argument_history() {
         let program =
             IntProgram::prepare_reference_program_from_bytes(CHECKPOINT_STATE, b"evaluate", b"()I")
