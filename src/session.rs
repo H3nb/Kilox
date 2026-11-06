@@ -325,6 +325,28 @@ impl<'a> HeadlessSession<'a> {
             .activate_callback(launch_index, receiver, name, argument)
     }
 
+    /// Starts a prepared callback in its own scheduler context on the shared heap.
+    /// A finished independent context retains its outcome until retired.
+    pub fn spawn_callback(
+        &mut self,
+        receiver: ObjectId,
+        name: &[u8],
+        argument: Option<i32>,
+    ) -> Result<u64, SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
+        self.scheduler.spawn_callback(receiver, name, argument)
+    }
+
+    /// Removes a finished independent context. Its activation ID remains spent.
+    pub fn retire_callback(&mut self, thread_id: u64) -> Result<(), SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
+        self.scheduler.retire_callback(thread_id)
+    }
+
     /// Passes the due key code to the host-selected press or release method.
     /// An activation error preserves the queued input.
     pub fn dispatch_ready_input_to_callback(

@@ -36,6 +36,7 @@ const SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION: u16 = 12;
 const SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION: u16 = 13;
 const SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION: u16 = 14;
+const SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION: u16 = 15;
 pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
@@ -5775,6 +5776,9 @@ pub enum SchedulerActivationError {
     IdExhausted,
     AllocationFailed,
     Paused,
+    ContextLimit,
+    InvalidContext,
+    ContextStillActive,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7369,13 +7373,13 @@ impl SchedulerMachine {
             .map(Value::UninitializedObject);
         let mut contexts = Vec::new();
         contexts
-            .try_reserve_exact(engine.program.entries.len())
+            .try_reserve_exact(MAX_THREADS)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         let mut ready = VecDeque::new();
         ready
             // At most one queue entry can exist per launch context. Reserve
             // the full bound so waking an entry queue cannot fail halfway.
-            .try_reserve_exact(engine.program.entries.len())
+            .try_reserve_exact(MAX_THREADS)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         let mut monitors = Vec::new();
         monitors
@@ -7539,7 +7543,9 @@ impl SchedulerMachine {
 
     /// Returns the current activation ID for the prepared root slot.
     pub fn thread_id_at(&self, launch_index: usize) -> Option<u64> {
-        self.contexts.get(launch_index).map(|context| context.id)
+        self.contexts[..self.engine.program.entries.len()]
+            .get(launch_index)
+            .map(|context| context.id)
     }
 
     /// Activates a completed root again on the same heap and static store.
@@ -7570,19 +7576,7 @@ impl SchedulerMachine {
         name: &[u8],
         argument: Option<i32>,
     ) -> Result<u64, SchedulerActivationError> {
-        let object = receiver
-            .0
-            .checked_sub(1)
-            .and_then(|index| self.engine.objects.get(index))
-            .filter(|object| object.construction_complete)
-            .ok_or(SchedulerActivationError::InvalidReceiver)?;
-        let descriptor = if argument.is_some() {
-            b"(I)V".as_slice()
-        } else {
-            b"()V"
-        };
-        let method = prepared_callback(&self.engine.program, object.class, name, descriptor)
-            .ok_or(SchedulerActivationError::UnpreparedCallback)?;
+        let method = self.callback_method(receiver, name, argument.is_some())?;
         let argument = argument.map(Value::Int);
         self.activate_frame(
             launch_index,
@@ -7590,6 +7584,61 @@ impl SchedulerMachine {
             Some(Value::Object(receiver)),
             argument.as_slice(),
         )
+    }
+
+    pub(crate) fn spawn_callback(
+        &mut self,
+        receiver: ObjectId,
+        name: &[u8],
+        argument: Option<i32>,
+    ) -> Result<u64, SchedulerActivationError> {
+        if self.failure.is_some() {
+            return Err(SchedulerActivationError::ExecutionFailed);
+        }
+        if self.contexts.len() == MAX_THREADS {
+            return Err(SchedulerActivationError::ContextLimit);
+        }
+        let method = self.callback_method(receiver, name, argument.is_some())?;
+        let argument = argument.map(Value::Int);
+        let context =
+            self.prepare_activation(method, Some(Value::Object(receiver)), argument.as_slice())?;
+        let id = context.id;
+        self.contexts.push(context);
+        self.enqueue_activation(id);
+        Ok(id)
+    }
+
+    pub(crate) fn retire_callback(&mut self, id: u64) -> Result<(), SchedulerActivationError> {
+        let index = self
+            .context_index(id)
+            .filter(|&index| index >= self.engine.program.entries.len())
+            .ok_or(SchedulerActivationError::InvalidContext)?;
+        if self.contexts[index].terminal.is_none() {
+            return Err(SchedulerActivationError::ContextStillActive);
+        }
+        self.contexts.remove(index);
+        Ok(())
+    }
+
+    fn callback_method(
+        &self,
+        receiver: ObjectId,
+        name: &[u8],
+        has_argument: bool,
+    ) -> Result<usize, SchedulerActivationError> {
+        let object = receiver
+            .0
+            .checked_sub(1)
+            .and_then(|index| self.engine.objects.get(index))
+            .filter(|object| object.construction_complete)
+            .ok_or(SchedulerActivationError::InvalidReceiver)?;
+        let descriptor = if has_argument {
+            b"(I)V".as_slice()
+        } else {
+            b"()V"
+        };
+        prepared_callback(&self.engine.program, object.class, name, descriptor)
+            .ok_or(SchedulerActivationError::UnpreparedCallback)
     }
 
     fn activate_frame(
@@ -7602,13 +7651,25 @@ impl SchedulerMachine {
         if self.failure.is_some() {
             return Err(SchedulerActivationError::ExecutionFailed);
         }
-        let context = self
-            .contexts
+        let context = self.contexts[..self.engine.program.entries.len()]
             .get(launch_index)
             .ok_or(SchedulerActivationError::InvalidRoot)?;
         if context.terminal.is_none() {
             return Err(SchedulerActivationError::RootStillActive);
         }
+        let context = self.prepare_activation(root_method, receiver, arguments)?;
+        let id = context.id;
+        self.contexts[launch_index] = context;
+        self.enqueue_activation(id);
+        Ok(id)
+    }
+
+    fn prepare_activation(
+        &self,
+        root_method: usize,
+        receiver: Option<Value>,
+        arguments: &[Value],
+    ) -> Result<SchedulerContext, SchedulerActivationError> {
         if self
             .contexts
             .iter()
@@ -7618,16 +7679,12 @@ impl SchedulerMachine {
         {
             return Err(SchedulerActivationError::FrameLimit);
         }
-        let id = self.next_thread_id;
-        let next_id = id
+        self.next_thread_id
             .checked_add(1)
             .ok_or(SchedulerActivationError::IdExhausted)?;
         let mut frames = Vec::new();
         frames
             .try_reserve_exact(1)
-            .map_err(|_| SchedulerActivationError::AllocationFailed)?;
-        self.ready
-            .try_reserve(1)
             .map_err(|_| SchedulerActivationError::AllocationFailed)?;
         frames.push(IntFrame::new(
             root_method,
@@ -7636,19 +7693,21 @@ impl SchedulerMachine {
             arguments,
             None,
         ));
-        self.contexts[launch_index] = SchedulerContext {
-            id,
+        Ok(SchedulerContext {
+            id: self.next_thread_id,
             root_method,
             frames,
             blocked: None,
             terminal: None,
-        };
-        self.next_thread_id = next_id;
+        })
+    }
+
+    fn enqueue_activation(&mut self, id: u64) {
+        self.next_thread_id += 1;
         self.ready.push_back(id);
         if self.selected.is_none() {
             self.select_next();
         }
-        Ok(id)
     }
 
     pub fn thread_state(&self, thread_id: u64) -> Option<SchedulerThreadState> {
@@ -8901,17 +8960,18 @@ fn decode_object_record(
         fields,
     })
 }
+fn uses_session_service(program: &IntProgram, service: SessionService) -> bool {
+    program
+        .methods
+        .iter()
+        .flat_map(|method| &method.instructions)
+        .any(|instruction| instruction.op == Op::SessionCall(service))
+}
+
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    let uses = |service| {
-        program
-            .methods
-            .iter()
-            .flat_map(|method| &method.instructions)
-            .any(|instruction| instruction.op == Op::SessionCall(service))
-    };
-    if uses(SessionService::HostEcho) {
+    if uses_session_service(program, SessionService::HostEcho) {
         SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION
-    } else if uses(SessionService::DelayNanos) {
+    } else if uses_session_service(program, SessionService::DelayNanos) {
         SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
     } else if program.launch_constructor().is_some() {
         SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION
@@ -8933,7 +8993,11 @@ fn encode_scheduler_checkpoint(
     }
     let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
-    let runtime_version = scheduler_runtime_version(&machine.engine.program, identity);
+    let runtime_version = if machine.contexts.len() > machine.engine.program.entries.len() {
+        SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
+    } else {
+        scheduler_runtime_version(&machine.engine.program, identity)
+    };
     if runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION {
         encode_method_entries(&mut payload, &identity.callback_entries)?;
     }
@@ -9102,6 +9166,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -9117,10 +9182,12 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
+    let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
         && !legacy_host
+        && !dynamic
         && (runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
             || expected_runtime >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION)
     {
@@ -9152,12 +9219,12 @@ fn decode_scheduler_checkpoint(
     };
 
     let ready_count = bounded_count(reader.u16()?, MAX_THREADS)?;
-    if ready_count > program.entries.len() {
+    if !dynamic && ready_count > program.entries.len() {
         return Err(CheckpointError::InvalidEncoding);
     }
     let mut ready = VecDeque::new();
     ready
-        .try_reserve_exact(program.entries.len())
+        .try_reserve_exact(MAX_THREADS)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for _ in 0..ready_count {
         ready.push_back(reader.u64()?);
@@ -9225,12 +9292,13 @@ fn decode_scheduler_checkpoint(
         });
     }
     let context_count = bounded_count(reader.u16()?, MAX_THREADS)?;
-    if context_count != program.entries.len() {
+    let fixed_count = program.entries.len();
+    if context_count < fixed_count || (context_count > fixed_count) != dynamic {
         return Err(CheckpointError::InvalidEncoding);
     }
     let mut contexts = Vec::new();
     contexts
-        .try_reserve_exact(context_count)
+        .try_reserve_exact(MAX_THREADS)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     let mut aggregate_frames = 0usize;
     for index in 0..context_count {
@@ -9253,10 +9321,10 @@ fn decode_scheduler_checkpoint(
             3 if runtime_version >= SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION => {
                 Some(SchedulerTerminalOutcome::ReturnedVoid)
             }
-            4 if runtime_version == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION => Some(
+            4 if runtime_version >= SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION => Some(
                 SchedulerTerminalOutcome::HostTerminated(HostTerminalOutcome::Cancelled),
             ),
-            5 if runtime_version == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION => {
+            5 if runtime_version >= SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION => {
                 let code = reader.u16()? as u16;
                 Some(SchedulerTerminalOutcome::HostTerminated(
                     HostTerminalOutcome::Failed(code),
@@ -9676,7 +9744,7 @@ fn validate_scheduler_checkpoint_state(
         || launch_constructor.is_none()
             && !(2..=MAX_THREADS).contains(&identity.launch_entries.len())
         || program.entries.len() != identity.launch_entries.len()
-        || contexts.len() != program.entries.len()
+        || contexts.len() < program.entries.len()
         || contexts.len() > MAX_THREADS
         || objects.len() > MAX_OBJECTS
         || monitors.len() != MAX_OBJECTS
@@ -9733,19 +9801,28 @@ fn validate_scheduler_checkpoint_state(
         .try_reserve_exact(contexts.len())
         .map_err(|_| CheckpointError::AllocationFailed)?;
 
+    let fixed_count = program.entries.len() as u64;
+    let mut previous_dynamic_id = fixed_count;
     for (launch_index, context) in contexts.iter().enumerate() {
+        let fixed_root = program.entries.get(launch_index);
         if context.id == 0
-            || context.id <= contexts.len() as u64 && context.id != (launch_index + 1) as u64
+            || context.id <= fixed_count && context.id != (launch_index + 1) as u64
             || context_ids.insert(context.id, ()).is_some()
         {
             return Err(CheckpointError::InvalidEncoding);
+        }
+        if fixed_root.is_none() {
+            if context.id <= previous_dynamic_id {
+                return Err(CheckpointError::InvalidEncoding);
+            }
+            previous_dynamic_id = context.id;
         }
         let root = program
             .methods
             .get(context.root_method)
             .ok_or(CheckpointError::InvalidFrame)?;
-        let callback = context.root_method != program.entries[launch_index];
-        if callback && (context.id <= contexts.len() as u64 || !is_prepared_callback(root)) {
+        let callback = fixed_root != Some(&context.root_method);
+        if callback && (context.id <= fixed_count || !is_prepared_callback(root)) {
             return Err(CheckpointError::InvalidFrame);
         }
         max_thread_id = max_thread_id.max(context.id);
@@ -9846,7 +9923,12 @@ fn validate_scheduler_checkpoint_state(
         }
     }
 
-    if next_thread_id <= max_thread_id || next_timer_sequence == 0 || next_request_sequence == 0 {
+    if next_thread_id <= max_thread_id
+        || next_timer_sequence == 0
+        || next_request_sequence == 0
+        || next_timer_sequence != 1 && !uses_session_service(program, SessionService::DelayNanos)
+        || next_request_sequence != 1 && !uses_session_service(program, SessionService::HostEcho)
+    {
         return Err(CheckpointError::InvalidEncoding);
     }
     if let Some(selected_id) = selected {

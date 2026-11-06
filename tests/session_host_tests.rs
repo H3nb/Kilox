@@ -2,15 +2,17 @@
 use j2me_vm::{
     execution::{
         CheckpointError, HostEventError, HostIdentity, HostIdentityError, HostIdentityProvider,
-        HostPreconditionFailure, HostTerminalOutcome, SchedulerRunStop, SchedulerStep,
-        SchedulerTerminalOutcome, SchedulerThreadState, Value,
+        HostPreconditionFailure, HostTerminalOutcome, SchedulerActivationError, SchedulerRunStop,
+        SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState, Value,
     },
-    session::{HeadlessSession, KeyInput, SessionError, TimedInput},
+    session::{CallbackEntry, HeadlessSession, KeyInput, SessionError, TimedInput},
     surface::Surface,
 };
 
 const JAR: &[u8] = include_bytes!("fixtures/session-host.jar");
 const GUARDS: &[u8] = include_bytes!("fixtures/session-host-guards.jar");
+const INDEPENDENT: &[u8] = include_bytes!("fixtures/independent-callbacks.jar");
+const CALLBACK_CLASS: &[u8] = b"IndependentCallbackProof";
 const CLASS: &[u8] = b"SessionHostProof";
 const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
     (CLASS, b"first", b"()I"),
@@ -37,6 +39,142 @@ impl HostIdentityProvider for Ids {
 
 fn open() -> HeadlessSession<'static> {
     HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
+fn open_independent() -> HeadlessSession<'static> {
+    let delayed = CallbackEntry {
+        receiver_class: CALLBACK_CLASS,
+        name: b"delayed",
+        descriptor: b"(I)V",
+    };
+    let echo = CallbackEntry {
+        name: b"echo",
+        ..delayed
+    };
+    HeadlessSession::new_for_class(
+        INDEPENDENT,
+        CALLBACK_CLASS,
+        &[delayed, echo],
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn independent_callbacks_restore_a_timer_and_a_host_wait_on_the_same_receiver() {
+    let mut source = open_independent();
+    assert_eq!(source.run(200), SchedulerRunStop::Complete);
+    let receiver = source.scheduler().launch_receiver().unwrap();
+    source
+        .bind_host(&mut Ids {
+            owner: 1,
+            activation: 2,
+            reservations: 0,
+        })
+        .unwrap();
+    assert_eq!(source.spawn_callback(receiver, b"delayed", Some(10)), Ok(2));
+    assert_eq!(source.spawn_callback(receiver, b"echo", Some(23)), Ok(3));
+    assert_eq!(source.scheduler().thread_id_at(0), Some(1));
+    assert_eq!(source.scheduler().thread_id_at(1), None);
+    assert_eq!(
+        source.activate_callback(1, receiver, b"echo", Some(23)),
+        Err(SchedulerActivationError::InvalidRoot)
+    );
+    assert_eq!(
+        source.retire_callback(2),
+        Err(SchedulerActivationError::ContextStillActive)
+    );
+    assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+    assert_eq!(
+        source.scheduler().thread_state(2),
+        Some(SchedulerThreadState::WaitingForTimer { deadline: 10 })
+    );
+    assert_eq!(
+        source.scheduler().thread_state(3),
+        Some(SchedulerThreadState::WaitingForHost)
+    );
+    let image = source.checkpoint().unwrap();
+    assert_eq!(&image[64..66], &15u16.to_be_bytes());
+
+    let mut target = open_independent();
+    let mut ids = Ids {
+        owner: 3,
+        activation: 4,
+        reservations: 0,
+    };
+    target
+        .restore_checkpoint_with_provider(&image, &mut ids)
+        .unwrap();
+    assert_eq!(target.checkpoint().unwrap(), image);
+    assert_eq!(target.scheduler().launch_receiver(), Some(receiver));
+    let (thread, request) = target.scheduler().pending_host_requests().next().unwrap();
+    assert_eq!(thread, 3);
+    target.complete_host_request(request.token, 23).unwrap();
+    assert_eq!(target.run(200), SchedulerRunStop::Quiescent);
+    let field = |session: &HeadlessSession<'_>, name: &[u8]| {
+        session
+            .scheduler()
+            .instance_field_for_class(receiver, CALLBACK_CLASS, name, b"I")
+    };
+    assert_eq!(field(&target, b"hostValue"), Some(Value::Int(23)));
+    assert_eq!(field(&target, b"timerValue"), Some(Value::Int(0)));
+    target.advance_time(10).unwrap();
+    assert_eq!(target.run(200), SchedulerRunStop::Complete);
+    assert_eq!(field(&target, b"timerValue"), Some(Value::Int(10)));
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::ReturnedVoid)
+    );
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(3),
+        Some(SchedulerTerminalOutcome::ReturnedVoid)
+    );
+    assert_eq!(
+        target.retire_callback(1),
+        Err(SchedulerActivationError::InvalidContext)
+    );
+    target.retire_callback(2).unwrap();
+    target.retire_callback(3).unwrap();
+    let retired = target.checkpoint().unwrap();
+    assert_eq!(&retired[64..66], &14u16.to_be_bytes());
+    let mut restarted = open_independent();
+    restarted.restore_checkpoint(&retired).unwrap();
+    assert_eq!(restarted.scheduler().thread_count(), 1);
+    assert_eq!(
+        restarted.spawn_callback(receiver, b"delayed", Some(0)),
+        Ok(4)
+    );
+}
+
+#[test]
+fn finished_independent_callbacks_hold_capacity_until_retired() {
+    let mut session = open_independent();
+    assert_eq!(session.run(200), SchedulerRunStop::Complete);
+    let receiver = session.scheduler().launch_receiver().unwrap();
+    for id in 2..=64 {
+        assert_eq!(
+            session.spawn_callback(receiver, b"delayed", Some(0)),
+            Ok(id)
+        );
+    }
+    assert_eq!(session.scheduler().thread_count(), 64);
+    let image = session.checkpoint().unwrap();
+    let mut target = open_independent();
+    target.restore_checkpoint(&image).unwrap();
+    assert_eq!(target.checkpoint().unwrap(), image);
+    assert_eq!(
+        target.spawn_callback(receiver, b"delayed", Some(0)),
+        Err(SchedulerActivationError::ContextLimit)
+    );
+    assert_eq!(target.checkpoint().unwrap(), image);
+    assert_eq!(target.run(2_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        target.spawn_callback(receiver, b"delayed", Some(0)),
+        Err(SchedulerActivationError::ContextLimit)
+    );
+    target.retire_callback(2).unwrap();
+    assert_eq!(target.scheduler().thread_state(2), None);
+    assert_eq!(target.spawn_callback(receiver, b"delayed", Some(0)), Ok(65));
 }
 
 #[test]

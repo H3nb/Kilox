@@ -124,6 +124,23 @@ either request is suspended must preserve its frame and state. The
 1,039-byte JAR SHA-256 is
 `0c165f6174f883d839aa4246a081b6dcac7a4b95038323cb60f8467193f58537`.
 
+`independent-callbacks.jar` combines an original GPL-3.0-only class with
+the previously recorded `SessionClock` and `SessionHost` declarations.
+Two callbacks share the constructed receiver. One saves 23 after an Echo
+completion and the other saves 10 when the virtual clock reaches 10 ns.
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -d target/independent-callback-fixture-classes tests/fixtures/java/IndependentCallbackProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java tests/fixtures/java/org/j2mevm/probe/SessionHost.java
+python tests/fixtures/generate_independent_callbacks.py target/independent-callback-fixture-classes
+```
+
+The `IndependentCallbackProof` source SHA-256 (UTF-8, LF) is
+`da8343e4561963e8fb3ddebfd4efd266dea9fa7cca8248da43e8ba4f09cc7a8d`.
+The class SHA-256 is
+`d3e4908234b8b606a0ca5919d5b6a0eb82638f885ecbf21f694808ac17229e03`.
+The 1,029-byte JAR SHA-256 is
+`75fc46df25c506eb2cc882bcfcc1dea4ad687af641011129567c0c1b3dd19f99`.
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed

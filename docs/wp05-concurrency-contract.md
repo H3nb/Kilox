@@ -549,6 +549,22 @@ continuation. A context holding a monitor or carrying unfinished
 construction can still accept ordinary completion, while termination is
 refused. Session-owned resources follow their own lifetime rules.
 
+The host may also start a prepared callback in an independent context.
+This appends a fresh activation to the ready queue without replacing a
+fixed launch slot. The context uses the existing guest receiver and heap.
+Up to 64 contexts can coexist, including fixed and terminal contexts.
+The host can retire a finished independent context after inspecting its
+outcome. Retiring it frees capacity and leaves its ID spent. A pause
+defers both operations until the session resumes.
+
+Runtime token 15 is used while any independent context is retained. Its
+context list starts with the fixed launch slots and continues with the
+independent contexts in increasing activation ID order. It uses the same
+timer, request, and terminal records as token 14. Restore validates each
+independent root as a prepared callback and checks the receiver in any
+live frame. After the last independent context is retired, the earlier
+bundle-specific token can encode the remaining state and next activation ID.
+
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
 execution and versioned process checkpoint/restore, including explicit held
