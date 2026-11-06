@@ -26,7 +26,11 @@ public class BundleLeft extends BundleBase implements BundleAction {
     }
 
     public int privateAndSuper(int value) {
-        return scale(value) + super.value();
+        try {
+            return scale(value) + super.value();
+        } catch (Throwable failure) {
+            return -1;
+        }
     }
 
     private int scale(int value) {

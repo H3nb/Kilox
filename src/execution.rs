@@ -267,8 +267,8 @@ enum Op {
     InvokeVirtual(u16),
     InvokeInterface { index: u16, count: u8, reserved: u8 },
     New(u16),
-    GetField(usize),
-    PutField(usize),
+    GetField(usize, ClassId),
+    PutField(usize, ClassId),
     GetStatic(usize),
     PutStatic(usize),
     MonitorEnter,
@@ -509,11 +509,7 @@ impl ClassEnvironment {
         }) {
             return Some(*field);
         }
-        for interface in &info.interfaces {
-            if let Some(field) = self.resolve_field(fields, *interface, name, descriptor) {
-                return Some(field);
-            }
-        }
+        // The closed bundle admits no interface fields.
         info.superclass
             .and_then(|parent| self.resolve_field(fields, parent, name, descriptor))
     }
@@ -571,7 +567,7 @@ fn select_class_implementation(
         if let Some(index) = info.methods.iter().position(|method| {
             method.name == name
                 && method.descriptor == descriptor
-                && method.access_flags & (0x0008 | 0x0002 | 0x0400) == 0
+                && method.access_flags & (0x0008 | 0x0002) == 0
         }) {
             return Some((class, index));
         }
@@ -946,8 +942,8 @@ impl MethodProgram {
                     match opcode {
                         0xb2 => Op::GetStatic(index as usize),
                         0xb3 => Op::PutStatic(index as usize),
-                        0xb4 => Op::GetField(index as usize),
-                        _ => Op::PutField(index as usize),
+                        0xb4 => Op::GetField(index as usize, owner),
+                        _ => Op::PutField(index as usize, owner),
                     }
                 }
                 0xb8 if allow_calls => {
@@ -1041,20 +1037,18 @@ impl MethodProgram {
             if start_pc >= end_pc || end_pc > bytes.len() {
                 return Err(error(start_pc, PrepareErrorKind::InvalidExceptionHandler));
             }
-            let start_index = pc_to_index
+            pc_to_index
                 .get(start_pc)
                 .copied()
                 .flatten()
                 .ok_or_else(|| error(start_pc, PrepareErrorKind::InvalidExceptionHandler))?;
-            let end_index = if end_pc == bytes.len() {
-                instructions.len()
-            } else {
+            if end_pc != bytes.len() {
                 pc_to_index
                     .get(end_pc)
                     .copied()
                     .flatten()
-                    .ok_or_else(|| error(end_pc, PrepareErrorKind::InvalidExceptionHandler))?
-            };
+                    .ok_or_else(|| error(end_pc, PrepareErrorKind::InvalidExceptionHandler))?;
+            }
             let handler_index = pc_to_index
                 .get(handler_pc)
                 .copied()
@@ -1062,17 +1056,6 @@ impl MethodProgram {
                 .ok_or_else(|| error(handler_pc, PrepareErrorKind::InvalidExceptionHandler))?;
             if max_stack == 0 {
                 return Err(error(handler_pc, PrepareErrorKind::StackOverflow));
-            }
-            if instructions[start_index..end_index]
-                .iter()
-                .any(|instruction| matches!(instruction.op, Op::InvokeSpecial(_)))
-            {
-                return Err(error(
-                    start_pc,
-                    PrepareErrorKind::UnsupportedExceptionHandler(
-                        "protected constructor invocation unsupported",
-                    ),
-                ));
             }
             exception_handlers.push(ExceptionHandlerProgram {
                 start_pc,
@@ -1121,6 +1104,24 @@ impl MethodProgram {
         environment: &ClassEnvironment,
         call_sites: &[CallSiteProgram],
     ) -> Result<Vec<FrameShape>, PrepareError> {
+        for handler in &self.exception_handlers {
+            let start = self
+                .instructions
+                .partition_point(|instruction| instruction.pc < handler.start_pc);
+            let end = self
+                .instructions
+                .partition_point(|instruction| instruction.pc < handler.end_pc);
+            if self.instructions[start..end].iter().any(|instruction| {
+                matches!(instruction.op, Op::Call(id) if methods.get(id).is_some_and(|method| method.constructor))
+            }) {
+                return Err(error(
+                    handler.start_pc,
+                    PrepareErrorKind::UnsupportedExceptionHandler(
+                        "protected constructor invocation unsupported",
+                    ),
+                ));
+            }
+        }
         self.validate_at_positions_with_environment(methods, fields, &[], environment, call_sites)
     }
 
@@ -1376,7 +1377,7 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::GetField(field_id) => {
+                Op::GetField(field_id, symbolic_owner) => {
                     let field = fields.get(field_id).ok_or_else(|| {
                         error(instruction.pc, PrepareErrorKind::InvalidFieldReference)
                     })?;
@@ -1389,14 +1390,14 @@ impl MethodProgram {
                     let receiver = pop_type(&mut out.stack, instruction.pc)?;
                     if !matches!(receiver, VerificationValue::Null)
                         && !matches!(receiver, VerificationValue::Reference(class)
-                            if environment.is_assignable(class, field.owner))
+                            if environment.is_assignable(class, symbolic_owner))
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(verification_value_type(field.value_type));
                     vec![index + 1]
                 }
-                Op::PutField(field_id) => {
+                Op::PutField(field_id, symbolic_owner) => {
                     let field = fields.get(field_id).ok_or_else(|| {
                         error(instruction.pc, PrepareErrorKind::InvalidFieldReference)
                     })?;
@@ -1413,7 +1414,7 @@ impl MethodProgram {
                     let receiver = pop_type(&mut out.stack, instruction.pc)?;
                     if !matches!(receiver, VerificationValue::Null)
                         && !matches!(receiver, VerificationValue::Reference(class)
-                            if environment.is_assignable(class, field.owner))
+                            if environment.is_assignable(class, symbolic_owner))
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
@@ -2804,8 +2805,8 @@ impl IntProgram {
                         }
                         instruction.op = Op::AllocateObject(allocated_class);
                     }
-                    Op::GetField(cp_index)
-                    | Op::PutField(cp_index)
+                    Op::GetField(cp_index, _)
+                    | Op::PutField(cp_index, _)
                     | Op::GetStatic(cp_index)
                     | Op::PutStatic(cp_index) => {
                         let at = instruction.pc;
@@ -2826,8 +2827,8 @@ impl IntProgram {
                             return Err(error(at, PrepareErrorKind::InvalidFieldReference));
                         }
                         instruction.op = match instruction.op {
-                            Op::GetField(_) => Op::GetField(field_id),
-                            Op::PutField(_) => Op::PutField(field_id),
+                            Op::GetField(..) => Op::GetField(field_id, field.owner),
+                            Op::PutField(..) => Op::PutField(field_id, field.owner),
                             Op::GetStatic(_) => Op::GetStatic(field_id),
                             Op::PutStatic(_) => Op::PutStatic(field_id),
                             _ => unreachable!(),
@@ -4051,6 +4052,26 @@ fn build_class_environment(
         }
         environment.class_mut(owner).expect("known owner").methods = declarations;
     }
+    for class in &environment.users {
+        for method in &class.methods {
+            if method.name == b"<init>" || method.access_flags & (ACC_PRIVATE | ACC_STATIC) != 0 {
+                continue;
+            }
+            let mut parent = class.superclass;
+            while let Some(id) = parent {
+                if environment
+                    .declared_method(id, &method.name, &method.descriptor)
+                    .is_some_and(|base| {
+                        base.access_flags & (ACC_PUBLIC | ACC_FINAL | ACC_STATIC)
+                            == ACC_PUBLIC | ACC_FINAL
+                    })
+                {
+                    return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
+                }
+                parent = environment.class(id).and_then(|info| info.superclass);
+            }
+        }
+    }
 
     let mut pending = environment
         .users
@@ -4107,6 +4128,7 @@ fn prepare_bundle_program(
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
     const ACC_STATIC: u16 = 0x0008;
+    const ACC_SUPER: u16 = 0x0020;
     const ACC_SYNCHRONIZED: u16 = 0x0020;
     const ACC_NATIVE: u16 = 0x0100;
     const ACC_ABSTRACT: u16 = 0x0400;
@@ -4348,7 +4370,10 @@ fn prepare_bundle_program(
                     }
                     instruction.op = Op::AllocateObject(allocated);
                 }
-                Op::GetField(cp) | Op::PutField(cp) | Op::GetStatic(cp) | Op::PutStatic(cp) => {
+                Op::GetField(cp, _)
+                | Op::PutField(cp, _)
+                | Op::GetStatic(cp)
+                | Op::PutStatic(cp) => {
                     let (field_owner_name, name, descriptor) =
                         field_reference(class, cp as u16, instruction.pc)?;
                     let field_owner =
@@ -4369,8 +4394,8 @@ fn prepare_bundle_program(
                         ));
                     }
                     instruction.op = match instruction.op {
-                        Op::GetField(_) => Op::GetField(field_id),
-                        Op::PutField(_) => Op::PutField(field_id),
+                        Op::GetField(..) => Op::GetField(field_id, field_owner),
+                        Op::PutField(..) => Op::PutField(field_id, field_owner),
                         Op::GetStatic(_) => Op::GetStatic(field_id),
                         Op::PutStatic(_) => Op::PutStatic(field_id),
                         _ => unreachable!(),
@@ -4438,6 +4463,13 @@ fn prepare_bundle_program(
                         environment.id_for_name(target_owner_name).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
                         })?;
+                    let symbolic_class = environment.class(symbolic_owner).expect("symbolic owner");
+                    if symbolic_class.is_interface {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
                     if name == b"<init>" {
                         if descriptor != b"()V" {
                             return Err(error(
@@ -4482,61 +4514,45 @@ fn prepare_bundle_program(
                         };
                         instruction.op = Op::Call(target);
                     } else {
-                        let (target_owner, target_index) = if symbolic_owner == owner {
-                            let index = environment
-                                .class(owner)
-                                .and_then(|info| {
-                                    info.methods.iter().position(|method| {
-                                        method.name == name
-                                            && method.descriptor == descriptor
-                                            && method.access_flags & ACC_PRIVATE != 0
-                                    })
-                                })
-                                .ok_or_else(|| {
-                                    error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
-                                })?;
-                            (owner, index)
+                        let invalid_reference =
+                            || error(instruction.pc, PrepareErrorKind::InvalidMethodReference);
+                        let unresolved =
+                            || error(instruction.pc, PrepareErrorKind::UnresolvedMethod);
+                        if !environment.is_class_assignable(owner, symbolic_owner) {
+                            return Err(invalid_reference());
+                        }
+                        let (resolved_owner, resolved_index) =
+                            resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
+                                .ok_or_else(unresolved)?;
+                        let declaration = &environment
+                            .class(resolved_owner)
+                            .expect("resolved owner")
+                            .methods[resolved_index];
+                        let required_access = if resolved_owner == owner {
+                            ACC_PRIVATE
                         } else {
-                            if !environment.is_class_assignable(owner, symbolic_owner) {
-                                return Err(error(
-                                    instruction.pc,
-                                    PrepareErrorKind::InvalidMethodReference,
-                                ));
-                            }
-                            let direct_super = environment
-                                .class(owner)
-                                .and_then(|info| info.superclass)
-                                .ok_or_else(|| {
-                                    error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
-                                })?;
-                            let lookup_start = if environment
-                                .class(owner)
-                                .is_some_and(|info| info.access_flags & 0x0020 != 0)
-                            {
-                                direct_super
-                            } else {
-                                symbolic_owner
-                            };
-                            let (declaring, index) = resolve_symbolic_method(
+                            ACC_PUBLIC
+                        };
+                        if !environment.is_class_assignable(owner, resolved_owner)
+                            || declaration.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_STATIC)
+                                != required_access
+                        {
+                            return Err(invalid_reference());
+                        }
+                        let caller = environment.class(owner).expect("caller");
+                        let (target_owner, target_index) = if resolved_owner != owner
+                            && caller.access_flags & ACC_SUPER != 0
+                        {
+                            let direct_super = caller.superclass.ok_or_else(invalid_reference)?;
+                            select_class_implementation(
                                 &environment,
-                                lookup_start,
+                                direct_super,
                                 name,
                                 descriptor,
                             )
-                            .ok_or_else(|| {
-                                error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
-                            })?;
-                            if environment.class(declaring).expect("method owner").methods[index]
-                                .access_flags
-                                & ACC_STATIC
-                                != 0
-                            {
-                                return Err(error(
-                                    instruction.pc,
-                                    PrepareErrorKind::InvalidMethodReference,
-                                ));
-                            }
-                            (declaring, index)
+                            .ok_or_else(unresolved)?
+                        } else {
+                            (resolved_owner, resolved_index)
                         };
                         let target_id = environment
                             .class(target_owner)
@@ -4567,7 +4583,7 @@ fn prepare_bundle_program(
                                 || error(instruction.pc, PrepareErrorKind::InvalidMethodReference),
                             )?;
                         call_sites.push(CallSiteProgram {
-                            owner: symbolic_owner,
+                            owner,
                             kind: CallKind::Special,
                             name: name.to_vec(),
                             descriptor: descriptor.to_vec(),
@@ -4674,7 +4690,7 @@ fn prepare_bundle_program(
                         let implementation_flags = implementation.access_flags;
                         let existing_target = implementation.program_method;
                         if implementation_flags & ACC_PUBLIC == 0
-                            || implementation_flags & ACC_STATIC != 0
+                            || implementation_flags & ACC_ABSTRACT != 0
                         {
                             continue;
                         }
@@ -6340,8 +6356,10 @@ impl IntMachine {
                 }
             }
         }
-        if matches!(instruction.op, Op::GetField(_) | Op::PutField(_)) {
-            let receiver_offset = 1 + usize::from(matches!(instruction.op, Op::PutField(_)));
+        if let Op::GetField(field_id, symbolic_owner) | Op::PutField(field_id, symbolic_owner) =
+            instruction.op
+        {
+            let receiver_offset = 1 + usize::from(matches!(instruction.op, Op::PutField(..)));
             let receiver_index = self.frames[current].stack.len() - receiver_offset;
             if self.frames[current].stack[receiver_index] == Value::Null {
                 return self.throw_implicit_exception(
@@ -6350,11 +6368,7 @@ impl IntMachine {
                     owns_monitor,
                 );
             }
-        }
-        if let Op::GetField(field_id) | Op::PutField(field_id) = instruction.op {
             let field = &self.program.fields[field_id];
-            let receiver_offset = usize::from(matches!(instruction.op, Op::PutField(_))) + 1;
-            let receiver_index = self.frames[current].stack.len() - receiver_offset;
             let receiver_id = match self.frames[current].stack[receiver_index] {
                 Value::Object(id) => id,
                 _ => {
@@ -6369,13 +6383,13 @@ impl IntMachine {
                 .is_some_and(|object| {
                     self.program
                         .class_environment
-                        .is_assignable(object.class, field.owner)
+                        .is_assignable(object.class, symbolic_owner)
                 });
             if !valid_receiver {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
-            if matches!(instruction.op, Op::PutField(_)) {
+            if matches!(instruction.op, Op::PutField(..)) {
                 let value = *self.frames[current]
                     .stack
                     .last()
@@ -6722,7 +6736,7 @@ impl IntMachine {
                 let field = &self.program.fields[field_id];
                 self.static_fields[field.slot] = frame.stack.pop().expect("verified field value");
             }
-            Op::GetField(field_id) => {
+            Op::GetField(field_id, _) => {
                 let Some(Value::Object(id)) = frame.stack.pop() else {
                     unreachable!("verified non-null field receiver")
                 };
@@ -6730,7 +6744,7 @@ impl IntMachine {
                 let value = self.objects[id.0 - 1].fields[field.slot];
                 frame.stack.push(value);
             }
-            Op::PutField(field_id) => {
+            Op::PutField(field_id, _) => {
                 let value = frame.stack.pop().expect("verified field value");
                 let Some(Value::Object(id)) = frame.stack.pop() else {
                     unreachable!("verified non-null field receiver")
@@ -9075,8 +9089,8 @@ fn validate_throwable_trace(
                 && matches!(
                     instruction.op,
                     Op::Throw
-                        | Op::GetField(_)
-                        | Op::PutField(_)
+                        | Op::GetField(..)
+                        | Op::PutField(..)
                         | Op::CallInstance(_)
                         | Op::MonitorEnter
                         | Op::MonitorExit
@@ -10640,7 +10654,7 @@ mod tests {
                 },
                 Instruction {
                     pc: 1,
-                    op: Op::GetField(0),
+                    op: Op::GetField(0, ClassId::User(0)),
                 },
                 Instruction {
                     pc: 2,
@@ -10707,7 +10721,7 @@ mod tests {
                 },
                 Instruction {
                     pc: 2,
-                    op: Op::PutField(0),
+                    op: Op::PutField(0, ClassId::User(0)),
                 },
                 Instruction {
                     pc: 3,
@@ -10811,7 +10825,7 @@ mod tests {
                 },
                 Instruction {
                     pc: 1,
-                    op: Op::GetField(0),
+                    op: Op::GetField(0, ClassId::User(0)),
                 },
                 Instruction {
                     pc: 2,

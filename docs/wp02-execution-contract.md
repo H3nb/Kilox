@@ -698,7 +698,10 @@ This path admits public guest classes, superclass chains, public abstract
 interfaces, supported inherited and hidden instance/static fields, stepped
 no-argument constructors, cross-class static calls, virtual calls, private
 same-class calls, superclass calls, and interface calls through
-`invokeinterface`. Method and field resolution preserve their declaring owner.
+`invokeinterface`. Instance field access checks the receiver against the
+symbolic owner and uses the declaring owner's field slot. Superclass calls
+resolve the symbolic method before applying `ACC_SUPER` selection, following
+JVMS Second Edition §4.8.2 and chapter 6 (`invokespecial`).
 Virtual dispatch uses the completed receiver's actual class; interface calls
 also check that actual class at runtime. A reference join uses its common
 superclass; where that fact cannot establish interface compatibility, the
@@ -712,7 +715,9 @@ general linkage errors and their timing, `<clinit>`, native hooks, and other
 unsupported forms remain excluded. A non-implementing interface receiver or
 unavailable/abstract call target stops atomically with an explicit execution
 failure; no Java linkage error is fabricated. Legacy one-class preparers keep
-their existing admission boundaries.
+their existing admission boundaries. Ordinary private and superclass calls may
+appear in protected ranges. Constructor invocations in those ranges remain
+outside the admitted subset.
 
 Objects store their actual class and the full declaring-owner field layout;
 hidden fields and same-named static fields remain distinct. The one heap,
