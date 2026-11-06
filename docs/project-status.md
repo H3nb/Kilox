@@ -26,8 +26,9 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `4f37ccbb27b493e4ffb044d89fe8eb5a7b6b3a72` runs
-explicit roots from a JAR in an isolated headless session. The host can read
+The local experiment at `8c47972b135745535bb09a98bc96f77cd2c176b8` runs
+explicit roots or a concrete class's no-argument constructor from a JAR in
+an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
 input timeline. It can dispatch a due key to a prepared public instance
 callback, passing the signed code into guest bytecode. The callback has a
@@ -46,15 +47,16 @@ It continued the callback with the same trace and pixel value (41).
 Editing the saved record to -17 changed the guest's subsequent pixel
 write. A rejected pixel call preserves its operands, PC, and session data.
 
-A three-process probe of explicit callback preparation used the original
-`session-archive.jar`. Boot left an inherited field at 10. The host then
-invoked its previously unreachable setter and saved a 3,795-byte image
-one instruction into the callback. A fresh process replayed the same PCs,
-returned void, and observed the field at -17. A third process prepared
-the same inherited method through a different receiver class, rejected
-the image before mutation, and booted normally. The updated runtime also
-restored the earlier token-9 guest service image with the original trace
-and pixel value.
+A three-process probe launched one object from the original
+`session-archive.jar` through its constructor, activated an inherited
+callback, and saved a 3,736-byte image. A fresh process recovered the same
+receiver and continued at the saved callback PC. Both runs finished with
+one object, one constructor invocation, and an inherited field value of
+-17. A third process rejected an image whose launch object named a different
+class with the same field layout and valid checksums, then completed its
+original constructor. Checkpointing begins only after successful construction.
+The updated runtime also restored the earlier token-10 static-launch image
+with its original callback trace.
 
 A separate [host record slot](architecture.md#isolated-host-record-slot)
 persists records across ordinary restart without restoring VM or raster
@@ -64,7 +66,7 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 144 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 145 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
