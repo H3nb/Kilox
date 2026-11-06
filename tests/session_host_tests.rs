@@ -100,9 +100,13 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
         activation: 2,
         reservations: 0,
     };
+    let mut legacy = image.clone();
+    legacy[64..66].copy_from_slice(&13u16.to_be_bytes());
+    refresh_checksums(&mut legacy);
     fresh
-        .restore_checkpoint_with_provider(&image, &mut fresh_ids)
+        .restore_checkpoint_with_provider(&legacy, &mut fresh_ids)
         .unwrap();
+    assert_eq!(fresh.checkpoint().unwrap(), image);
     let (_, request) = fresh.scheduler().pending_host_requests().next().unwrap();
     assert_eq!(
         fresh.complete_host_request(old[0].1.token, 7),
@@ -402,10 +406,15 @@ fn duplicate_second_request_sequence(image: &[u8]) -> Vec<u8> {
         .try_into()
         .expect("one request record for the second root");
     invalid[at..at + 8].copy_from_slice(&1u64.to_be_bytes());
-    let core_checksum =
-        rawzip::crc32(&[&invalid[CORE..CORE + 16], &invalid[CORE + 20..end]].concat());
-    invalid[CORE + 16..CORE + 20].copy_from_slice(&core_checksum.to_be_bytes());
-    let (body, checksum) = invalid.split_last_chunk_mut::<4>().unwrap();
-    *checksum = rawzip::crc32(body).to_be_bytes();
+    refresh_checksums(&mut invalid);
     invalid
+}
+
+fn refresh_checksums(image: &mut [u8]) {
+    const CORE: usize = 54;
+    let end = CORE + u32::from_be_bytes(image[42..46].try_into().unwrap()) as usize;
+    let core_checksum = rawzip::crc32(&[&image[CORE..CORE + 16], &image[CORE + 20..end]].concat());
+    image[CORE + 16..CORE + 20].copy_from_slice(&core_checksum.to_be_bytes());
+    let (body, checksum) = image.split_last_chunk_mut::<4>().unwrap();
+    *checksum = rawzip::crc32(body).to_be_bytes();
 }
