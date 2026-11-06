@@ -22,6 +22,75 @@ const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
 ];
 
 #[test]
+fn class_launch_constructs_once_and_recovers_the_receiver_during_a_callback() {
+    let callback = CallbackEntry {
+        receiver_class: b"BundleLeft",
+        name: b"setBaseValue",
+        descriptor: b"(I)V",
+    };
+    let open = |class: &[u8]| {
+        HeadlessSession::new_for_class(JAR, class, &[callback], Surface::new(1, 1, 0).unwrap())
+    };
+    assert!(matches!(open(b"BundleBase"), Err(SessionError::Program(_))));
+    let mut source = open(b"BundleLeft").unwrap();
+    assert_eq!(source.scheduler().thread_count(), 1);
+    assert_eq!(source.scheduler().launch_receiver(), None);
+    assert_eq!(
+        source.checkpoint(),
+        Err(SessionError::CoreCheckpoint(
+            CheckpointError::UnsupportedState
+        ))
+    );
+    assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        source.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::ReturnedVoid)
+    );
+    let receiver = source.scheduler().launch_receiver().unwrap();
+    assert_eq!(
+        source
+            .scheduler()
+            .instance_field_for_class(receiver, b"BundleBase", b"item", b"I"),
+        Some(Value::Int(10))
+    );
+    assert_eq!(
+        source
+            .scheduler()
+            .static_field_for_class(b"BundleLeft", b"count", b"I"),
+        Some(Value::Int(1))
+    );
+    assert_eq!(
+        source.activate_callback(0, receiver, callback.name, Some(-17)),
+        Ok(2)
+    );
+    let active = source.checkpoint().unwrap();
+
+    let mut target = open(b"BundleLeft").unwrap();
+    assert_eq!(target.scheduler().launch_receiver(), None);
+    target.restore_checkpoint(&active).unwrap();
+    assert_eq!(target.scheduler().launch_receiver(), Some(receiver));
+    assert_eq!(target.checkpoint().unwrap(), active);
+    assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::ReturnedVoid)
+    );
+    assert_eq!(
+        target
+            .scheduler()
+            .instance_field_for_class(receiver, b"BundleBase", b"item", b"I"),
+        Some(Value::Int(-17))
+    );
+    assert_eq!(
+        target
+            .scheduler()
+            .static_field_for_class(b"BundleLeft", b"count", b"I"),
+        Some(Value::Int(1))
+    );
+    assert_eq!(target.scheduler().object_count(), 1);
+}
+
+#[test]
 fn explicit_callbacks_prepare_an_inherited_method_and_bind_the_checkpoint() {
     let roots: &[(&[u8], &[u8], &[u8])] = &[(b"BundleRoot", b"interfaceJoin", b"()I"), ROOTS[1]];
     let setter = CallbackEntry {

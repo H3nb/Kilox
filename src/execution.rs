@@ -32,6 +32,7 @@ const SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION: u16 = 7;
 const SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION: u16 = 8;
 const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 9;
 const SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION: u16 = 10;
+const SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -41,6 +42,7 @@ enum BundleMode {
     Singleton,
     Scheduler,
     Session,
+    ConstructorSession,
 }
 
 /// A host callback resolved against the named concrete receiver class.
@@ -2261,6 +2263,19 @@ impl IntProgram {
         Self::prepare_jar_bundle_inner(archive, entries, callbacks, BundleMode::Session)
     }
 
+    pub(crate) fn prepare_constructor_bundle_from_archive(
+        archive: &PackageArchive<'_>,
+        receiver_class: &[u8],
+        callbacks: &[CallbackEntry<'_>],
+    ) -> Result<Self, PackageProgramError> {
+        Self::prepare_jar_bundle_inner(
+            archive,
+            &[(receiver_class, b"<init>", b"()V")],
+            callbacks,
+            BundleMode::ConstructorSession,
+        )
+    }
+
     fn prepare_jar_bundle_inner(
         archive: &PackageArchive<'_>,
         roots: &[(&[u8], &[u8], &[u8])],
@@ -2303,11 +2318,13 @@ impl IntProgram {
         mode: BundleMode,
     ) -> Result<Self, ReferenceProgramError> {
         let scheduler = mode != BundleMode::Singleton;
+        let root_count = match mode {
+            BundleMode::Singleton | BundleMode::ConstructorSession => 1..=1,
+            BundleMode::Scheduler | BundleMode::Session => 2..=MAX_THREADS,
+        };
         if class_bytes.len() == 0
             || class_bytes.len() > MAX_CLASSES
-            || roots.is_empty()
-            || scheduler && !(2..=MAX_THREADS).contains(&roots.len())
-            || !scheduler && roots.len() != 1
+            || !root_count.contains(&roots.len())
             || callbacks.len() > MAX_CALLBACK_ENTRIES
             || callbacks.iter().any(|callback| {
                 callback.receiver_class.len() > usize::from(u16::MAX)
@@ -2371,13 +2388,8 @@ impl IntProgram {
                 PrepareErrorKind::UnsupportedMethod("duplicate callback entry"),
             )));
         }
-        let mut program = prepare_bundle_program(
-            &classes,
-            roots,
-            &callback_order,
-            mode == BundleMode::Session,
-        )
-        .map_err(ReferenceProgramError::Prepare)?;
+        let mut program = prepare_bundle_program(&classes, roots, &callback_order, mode)
+            .map_err(ReferenceProgramError::Prepare)?;
         let mut launch_entries = Vec::new();
         launch_entries
             .try_reserve_exact(roots.len())
@@ -2409,6 +2421,13 @@ impl IntProgram {
             class_files: canonical_bytes,
         });
         Ok(program)
+    }
+
+    fn launch_constructor(&self) -> Option<&MethodProgram> {
+        let [entry] = self.entries.as_slice() else {
+            return None;
+        };
+        self.methods.get(*entry).filter(|method| method.constructor)
     }
 
     /// Prepare exactly one static int-return method with either zero or one
@@ -4357,7 +4376,7 @@ fn prepare_bundle_program(
     class_files: &[ClassFile<'_>],
     roots: &[(&[u8], &[u8], &[u8])],
     callbacks: &[CallbackEntry<'_>],
-    allow_session_services: bool,
+    mode: BundleMode,
 ) -> Result<IntProgram, PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
@@ -4370,6 +4389,9 @@ fn prepare_bundle_program(
     if roots.is_empty() || class_files.is_empty() {
         return Err(error(0, PrepareErrorKind::MethodNotFound));
     }
+    let constructor_launch = mode == BundleMode::ConstructorSession;
+    let allow_session_services =
+        matches!(mode, BundleMode::Session | BundleMode::ConstructorSession);
     let (mut environment, fields) = build_class_environment(class_files, allow_session_services)?;
     for class in &environment.users {
         if class.is_interface
@@ -4395,14 +4417,12 @@ fn prepare_bundle_program(
         .try_reserve_exact(roots.len())
         .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
     for (class_name, name, descriptor) in roots {
-        if *descriptor != b"()I"
-            || method_name_kind(name, 0)? != MethodNameKind::Ordinary
-            || seen_roots
-                .insert(
-                    (class_name.to_vec(), name.to_vec(), descriptor.to_vec()),
-                    (),
-                )
-                .is_some()
+        if !constructor_launch
+            && (*descriptor != b"()I"
+                || method_name_kind(name, 0)? != MethodNameKind::Ordinary
+                || seen_roots
+                    .insert((*class_name, *name, *descriptor), ())
+                    .is_some())
         {
             return Err(error(
                 0,
@@ -4417,22 +4437,36 @@ fn prepare_bundle_program(
         let info = environment
             .class(owner)
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+        if constructor_launch
+            && (!matches!(owner, ClassId::User(_))
+                || info.is_abstract
+                || info.is_interface
+                || environment.is_throwable(owner))
+        {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("launch requires a concrete application class"),
+            ));
+        }
         let member_index = info
             .methods
             .iter()
             .position(|method| method.name == *name && method.descriptor == *descriptor)
             .ok_or_else(|| error(0, PrepareErrorKind::MethodNotFound))?;
         let declaration = &info.methods[member_index];
+        let required_access = if constructor_launch {
+            ACC_PUBLIC
+        } else {
+            ACC_PUBLIC | ACC_STATIC
+        };
         if declaration.access_flags
             & (ACC_PUBLIC | ACC_STATIC | ACC_ABSTRACT | ACC_SYNCHRONIZED | ACC_NATIVE)
-            != ACC_PUBLIC | ACC_STATIC
+            != required_access
             || info.is_interface
         {
             return Err(error(
                 0,
-                PrepareErrorKind::UnsupportedMethod(
-                    "root must be public, static, concrete, and unsynchronized",
-                ),
+                PrepareErrorKind::UnsupportedMethod("launch method has unsupported access flags"),
             ));
         }
         root_members.push((owner, member_index));
@@ -5710,12 +5744,6 @@ impl IntMachine {
     }
 
     fn create(program: IntProgram, arguments: &[Value]) -> Self {
-        let static_fields = program
-            .fields
-            .iter()
-            .filter(|field| field.is_static)
-            .map(|field| default_value(field.value_type))
-            .collect();
         let frame = IntFrame::new(
             program.entry,
             &program.methods[program.entry],
@@ -5723,9 +5751,21 @@ impl IntMachine {
             arguments,
             None,
         );
+        let mut machine = Self::without_frames(program);
+        machine.frames.push(frame);
+        machine
+    }
+
+    fn without_frames(program: IntProgram) -> Self {
+        let static_fields = program
+            .fields
+            .iter()
+            .filter(|field| field.is_static)
+            .map(|field| default_value(field.value_type))
+            .collect();
         Self {
             program,
-            frames: vec![frame],
+            frames: Vec::new(),
             objects: Vec::new(),
             static_fields,
             outcome: MachineOutcome::Running,
@@ -5733,6 +5773,34 @@ impl IntMachine {
             next_request_sequence: 1,
             host_binding: HostBindingState::Unbound,
         }
+    }
+
+    fn allocate_object(&mut self, class: ClassId) -> Result<ObjectId, ExecutionError> {
+        if self.objects.len() >= MAX_OBJECTS {
+            return Err(ExecutionError::ObjectLimitExceeded);
+        }
+        let info = self
+            .program
+            .class_environment
+            .class(class)
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let mut fields = Vec::with_capacity(info.instance_layout.len());
+        for field_id in &info.instance_layout {
+            let field = self
+                .program
+                .fields
+                .get(*field_id)
+                .ok_or(ExecutionError::UnsupportedClassOperation)?;
+            fields.push(default_value(field.value_type));
+        }
+        let id = ObjectId(self.objects.len() + 1);
+        self.objects.push(ObjectRecord {
+            class,
+            construction_complete: false,
+            throwable_trace: None,
+            fields,
+        });
+        Ok(id)
     }
 
     pub fn frames(&self) -> &[IntFrame] {
@@ -6833,34 +6901,15 @@ impl IntMachine {
         }
 
         if let Op::AllocateObject(class) = instruction.op {
-            if self.objects.len() >= MAX_OBJECTS {
-                self.outcome = MachineOutcome::Failed(ExecutionError::ObjectLimitExceeded);
-                return Step::Failed(ExecutionError::ObjectLimitExceeded);
-            }
-            let id = ObjectId(self.objects.len() + 1);
-            let Some(class_info) = self.program.class_environment.class(class) else {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            let id = match self.allocate_object(class) {
+                Ok(id) => id,
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
             };
-            let mut object_fields = Vec::with_capacity(class_info.instance_layout.len());
-            for field_id in &class_info.instance_layout {
-                let Some(field) = self.program.fields.get(*field_id) else {
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
-                };
-                object_fields.push(default_value(field.value_type));
-            }
-            // `new` commits heap allocation, stack push and PC advancement as
-            // one transition after the object budget preflight.
             let frame = &mut self.frames[current];
             frame.stack.push(Value::UninitializedObject(id));
-            self.objects.push(ObjectRecord {
-                class,
-                construction_complete: false,
-                throwable_trace: None,
-                fields: object_fields,
-            });
             frame.position += 1;
             debug_assert!(
                 runtime_stack_words(&frame.stack) <= self.program.methods[frame.method].max_stack
@@ -7174,18 +7223,20 @@ impl SchedulerMachine {
     /// Create every launch context and root frame before any guest instruction
     /// can execute. The input must come from the multi-root reference preparer.
     pub fn new(program: IntProgram) -> Result<Self, PrepareError> {
-        if !(2..=MAX_THREADS).contains(&program.entries.len())
-            || program.entries.iter().any(|method_id| {
-                let Some(method) = program.methods.get(*method_id) else {
-                    return true;
-                };
-                !method.parameters.is_empty()
-                    || method.return_type != ReturnType::Int
-                    || !matches!(method.owner, ClassId::User(_))
-                    || method.access_flags & 0x0009 != 0x0009
-                    || method.constructor
-                    || method.native_hook.is_some()
-            })
+        let constructor_class = program.launch_constructor().map(|method| method.owner);
+        if constructor_class.is_none()
+            && (!(2..=MAX_THREADS).contains(&program.entries.len())
+                || program.entries.iter().any(|method_id| {
+                    let Some(method) = program.methods.get(*method_id) else {
+                        return true;
+                    };
+                    !method.parameters.is_empty()
+                        || method.return_type != ReturnType::Int
+                        || !matches!(method.owner, ClassId::User(_))
+                        || method.access_flags & 0x0009 != 0x0009
+                        || method.constructor
+                        || method.native_hook.is_some()
+                }))
         {
             return Err(error(
                 0,
@@ -7193,7 +7244,12 @@ impl SchedulerMachine {
             ));
         }
 
-        let mut engine = IntMachine::create(program, &[]);
+        let mut engine = IntMachine::without_frames(program);
+        let receiver = constructor_class
+            .map(|class| engine.allocate_object(class))
+            .transpose()
+            .map_err(|_| error(0, PrepareErrorKind::InvalidClassReference))?
+            .map(Value::UninitializedObject);
         let mut contexts = Vec::new();
         contexts
             .try_reserve_exact(engine.program.entries.len())
@@ -7209,20 +7265,14 @@ impl SchedulerMachine {
             .try_reserve_exact(MAX_OBJECTS)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         monitors.resize_with(MAX_OBJECTS, || None);
-        let mut first_frames = std::mem::take(&mut engine.frames);
-
         for (index, root_method) in engine.program.entries.iter().copied().enumerate() {
-            let frames = if index == 0 {
-                std::mem::take(&mut first_frames)
-            } else {
-                vec![IntFrame::new(
-                    root_method,
-                    &engine.program.methods[root_method],
-                    None,
-                    &[],
-                    None,
-                )]
-            };
+            let frames = vec![IntFrame::new(
+                root_method,
+                &engine.program.methods[root_method],
+                receiver,
+                &[],
+                None,
+            )];
             let id = u64::try_from(index + 1)
                 .map_err(|_| error(0, PrepareErrorKind::UnsupportedMethod("thread ID limit")))?;
             contexts.push(SchedulerContext {
@@ -7236,7 +7286,6 @@ impl SchedulerMachine {
                 ready.push_back(id);
             }
         }
-        engine.outcome = MachineOutcome::Running;
         let next_thread_id = u64::try_from(engine.program.entries.len())
             .unwrap_or(u64::MAX)
             .saturating_add(1);
@@ -7257,6 +7306,14 @@ impl SchedulerMachine {
         self.contexts.len()
     }
 
+    /// Returns the application object after its launch constructor completes.
+    pub fn launch_receiver(&self) -> Option<ObjectId> {
+        let owner = self.engine.program.launch_constructor()?.owner;
+        // Constructor launch reserves the first heap object before executing guest code.
+        let object = self.engine.objects.first()?;
+        (object.class == owner && object.construction_complete).then_some(ObjectId(1))
+    }
+
     /// Returns the current activation ID for the prepared root slot.
     pub fn thread_id_at(&self, launch_index: usize) -> Option<u64> {
         self.contexts.get(launch_index).map(|context| context.id)
@@ -7275,6 +7332,9 @@ impl SchedulerMachine {
             .get(launch_index)
             .copied()
             .ok_or(SchedulerActivationError::InvalidRoot)?;
+        if self.engine.program.methods[method].constructor {
+            return Err(SchedulerActivationError::InvalidRoot);
+        }
         self.activate_frame(launch_index, method, None, &[])
     }
 
@@ -7578,7 +7638,7 @@ impl SchedulerMachine {
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
 
         match result {
-            // A prepared void callback completes when its root frame returns.
+            // A void activation completes when its root frame returns.
             Step::Advanced { .. } if self.contexts[context_index].frames.is_empty() => {
                 self.contexts[context_index].terminal =
                     Some(SchedulerTerminalOutcome::ReturnedVoid);
@@ -8505,24 +8565,31 @@ fn decode_object_record(
         fields,
     })
 }
+fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
+    if program.launch_constructor().is_some() {
+        SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION
+    } else if !identity.callback_entries.is_empty() {
+        SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
+    } else {
+        SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+    }
+}
+
 fn encode_scheduler_checkpoint(
     machine: &SchedulerMachine,
     identity: &ProgramIdentity,
 ) -> Result<Vec<u8>, CheckpointError> {
     if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
         || !checkpoint_identity_within_limits(identity)
-        || !(2..=MAX_THREADS).contains(&identity.launch_entries.len())
     {
         return Err(CheckpointError::UnsupportedState);
     }
     let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
-    let runtime_version = if identity.callback_entries.is_empty() {
-        SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
-    } else {
+    let runtime_version = scheduler_runtime_version(&machine.engine.program, identity);
+    if runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION {
         encode_method_entries(&mut payload, &identity.callback_entries)?;
-        SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
-    };
+    }
     payload.u64(machine.selected.unwrap_or(0))?;
     payload.u8(machine.remaining_quantum)?;
     payload.u64(machine.next_thread_id)?;
@@ -8658,6 +8725,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
             | SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -8672,12 +8740,14 @@ fn decode_scheduler_checkpoint(
 
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
-    let explicit_callbacks =
-        runtime_version == SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION;
-    if explicit_callbacks == identity.callback_entries.is_empty() {
+    let expected_runtime = scheduler_runtime_version(program, identity);
+    if runtime_version != expected_runtime
+        && (runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
+            || expected_runtime >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION)
+    {
         return Err(CheckpointError::ProgramMismatch);
     }
-    if explicit_callbacks {
+    if runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION {
         verify_method_entries(
             &mut reader,
             &identity.callback_entries,
@@ -8763,7 +8833,7 @@ fn decode_scheduler_checkpoint(
         });
     }
     let context_count = bounded_count(reader.u16()?, MAX_THREADS)?;
-    if !(2..=MAX_THREADS).contains(&context_count) {
+    if context_count != program.entries.len() {
         return Err(CheckpointError::InvalidEncoding);
     }
     let mut contexts = Vec::new();
@@ -9172,9 +9242,11 @@ fn validate_scheduler_checkpoint_state(
         remaining_quantum,
         next_thread_id,
     } = state;
+    let launch_constructor = program.launch_constructor();
     if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
         || !checkpoint_identity_within_limits(identity)
-        || !(2..=MAX_THREADS).contains(&identity.launch_entries.len())
+        || launch_constructor.is_none()
+            && !(2..=MAX_THREADS).contains(&identity.launch_entries.len())
         || program.entries.len() != identity.launch_entries.len()
         || contexts.len() != program.entries.len()
         || contexts.len() > MAX_THREADS
@@ -9202,14 +9274,22 @@ fn validate_scheduler_checkpoint_state(
         if method.name != *name
             || method.descriptor != *descriptor
             || program.class_environment.class_name(method.owner) != Some(class_name.as_slice())
-            || !method.is_static
-            || method.constructor
+            || method.is_static == launch_constructor.is_some()
+            || method.constructor != launch_constructor.is_some()
         {
             return Err(CheckpointError::ProgramMismatch);
         }
     }
 
     validate_object_graph(program, static_fields, objects)?;
+    if let Some(constructor) = launch_constructor {
+        if objects
+            .first()
+            .is_none_or(|object| object.class != constructor.owner)
+        {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+    }
 
     let mut max_thread_id = 0u64;
     let mut live_count = 0usize;
@@ -9241,9 +9321,15 @@ fn validate_scheduler_checkpoint_state(
             return Err(CheckpointError::InvalidFrame);
         }
         max_thread_id = max_thread_id.max(context.id);
+        if root.constructor
+            && (context.id != 1 || context.terminal != Some(SchedulerTerminalOutcome::ReturnedVoid))
+        {
+            return Err(CheckpointError::InvalidFrame);
+        }
         if let Some(outcome) = context.terminal {
-            if matches!(outcome, SchedulerTerminalOutcome::ReturnedVoid) && !callback
-                || matches!(outcome, SchedulerTerminalOutcome::Returned(_)) && callback
+            let void_root = root.constructor || callback;
+            if matches!(outcome, SchedulerTerminalOutcome::ReturnedVoid) && !void_root
+                || matches!(outcome, SchedulerTerminalOutcome::Returned(_)) && void_root
             {
                 return Err(CheckpointError::InvalidFrame);
             }

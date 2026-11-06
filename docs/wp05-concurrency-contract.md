@@ -486,12 +486,23 @@ extends the prepared method table without launching any callback. Activation
 still uses the actual receiver and the prepared table, including methods
 reached from the static roots.
 
+The headless session can instead launch a single concrete guest class through
+its public no-argument constructor. The scheduler reserves the first heap
+object and runs the constructor and its superclass calls under the normal
+instruction budget. The host obtains that receiver after construction returns
+and can activate prepared callbacks in the same slot. Constructor launch runs
+once per session. Checkpointing starts after successful construction, and a
+restore recovers the launch receiver from the first heap object.
+
 Scheduler image format 7 saves the current root method, activation ID, ready
 order, and frames, including a callback's live receiver. Terminal tag 3
 represents a void return. Restore checks that a live callback frame selects
 the prepared implementation for its receiver. A session with explicit
 callbacks uses runtime token 10 and binds the exact list of entries sorted
-by receiver class, name and descriptor. Token 9 applies to bundles without
+by receiver class, name and descriptor. Token 11 identifies a constructor
+launch and always carries the callback list, which may be empty. Restore
+requires the launch class to match both the prepared constructor and the
+first completed heap object. Token 9 applies to static launch plans without
 explicit callbacks. Tokens 7 and 8 remain readable for their original static
 roots. Token 7 also requires the original fixed launch IDs. The singleton
 core image keeps its existing token.

@@ -87,6 +87,36 @@ impl<'a> HeadlessSession<'a> {
         let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
         let program = IntProgram::prepare_session_bundle_from_archive(&archive, roots, callbacks)
             .map_err(SessionError::Program)?;
+        Self::from_archive(jar, archive, program, surface)
+    }
+
+    /// Start a session at the named class's public no-argument constructor.
+    ///
+    /// The constructor runs under the scheduler budget. The launch receiver
+    /// is available after it returns successfully. Checkpointing requires
+    /// completed construction. Callbacks are prepared as in `new_with_callbacks`.
+    pub fn new_for_class(
+        jar: &'a [u8],
+        receiver_class: &[u8],
+        callbacks: &[CallbackEntry<'_>],
+        surface: Surface,
+    ) -> Result<Self, SessionError> {
+        let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
+        let program = IntProgram::prepare_constructor_bundle_from_archive(
+            &archive,
+            receiver_class,
+            callbacks,
+        )
+        .map_err(SessionError::Program)?;
+        Self::from_archive(jar, archive, program, surface)
+    }
+
+    fn from_archive(
+        jar: &[u8],
+        archive: PackageArchive<'a>,
+        program: IntProgram,
+        surface: Surface,
+    ) -> Result<Self, SessionError> {
         let scheduler = SchedulerMachine::new(program).map_err(SessionError::Scheduler)?;
         Ok(Self {
             archive,
