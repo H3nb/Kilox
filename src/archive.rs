@@ -206,9 +206,20 @@ impl<'a> PackageArchive<'a> {
     /// Reads exactly one file and checks its length and CRC before returning it.
     /// Stored entries borrow the input. DEFLATE entries own a bounded buffer.
     pub fn read(&self, name: &str) -> Result<Option<Cow<'a, [u8]>>, ArchiveError> {
+        self.read_bounded(name, MAX_ENTRY_BYTES)
+    }
+
+    pub(crate) fn read_bounded(
+        &self,
+        name: &str,
+        limit: usize,
+    ) -> Result<Option<Cow<'a, [u8]>>, ArchiveError> {
         let Some(entry) = self.entries.get(name).filter(|_| !name.ends_with('/')) else {
             return Ok(None);
         };
+        if entry.expanded_size > limit {
+            return Err(ArchiveError::LimitExceeded);
+        }
         let input = &self.bytes[entry.data.clone()];
         let data = if entry.method == CompressionMethod::STORE {
             Cow::Borrowed(input)

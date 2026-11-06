@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{
-    CheckpointError, IntMachine, IntProgram, ReferenceProgramError, SchedulerMachine,
-    SchedulerRunStop, SchedulerTerminalOutcome, Value,
+use j2me_vm::{
+    archive::ArchiveError,
+    execution::{
+        CheckpointError, IntMachine, IntProgram, PackageProgramError, PrepareErrorKind,
+        ReferenceProgramError, SchedulerMachine, SchedulerRunStop, SchedulerTerminalOutcome, Value,
+    },
 };
+
+const PACKAGE: &[u8] = include_bytes!("fixtures/package-archive.zip");
 
 const BUNDLE: &[&[u8]] = &[
     include_bytes!("fixtures/compiled/BundleAction.class"),
@@ -26,6 +31,75 @@ fn run(name: &[u8], expected: i32) -> IntMachine {
     let mut machine = prepare(name);
     assert_eq!(machine.run(20_000), Some(expected), "{name:?}");
     machine
+}
+
+#[test]
+fn jar_and_exact_class_bytes_share_a_checkpoint_identity() {
+    let mut source = IntMachine::new(
+        IntProgram::prepare_class_bundle_from_jar(PACKAGE, b"MinimalClass", b"answer", b"()I")
+            .unwrap(),
+    );
+    source.step();
+    let image = source.checkpoint().unwrap();
+    let class = include_bytes!("fixtures/compiled/MinimalClass.class");
+    let mut restored = IntMachine::new(
+        IntProgram::prepare_class_bundle_from_bytes(&[class], b"MinimalClass", b"answer", b"()I")
+            .unwrap(),
+    );
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(source, restored);
+    assert_eq!(restored.run(20), Some(42));
+}
+
+#[test]
+fn jar_rejects_class_paths_that_disagree_with_the_class_file() {
+    let mut changed = PACKAGE.to_vec();
+    let name = b"MinimalClass.class";
+    for offset in package_name_offsets(name) {
+        changed[offset..offset + name.len()].copy_from_slice(b"MinimaXClass.class");
+    }
+    let error =
+        IntProgram::prepare_class_bundle_from_jar(&changed, b"MinimalClass", b"answer", b"()I")
+            .unwrap_err();
+    assert!(matches!(
+        error,
+        PackageProgramError::Program(ReferenceProgramError::Prepare(error))
+            if error.kind == PrepareErrorKind::InvalidClassReference
+    ));
+}
+
+#[test]
+fn jar_checks_remaining_class_budget_before_inflating_an_entry() {
+    let mut changed = PACKAGE.to_vec();
+    let name = b"data/readme.txt";
+    let [local, central] = package_name_offsets(name);
+    for offset in [local, central] {
+        changed[offset..offset + name.len()].copy_from_slice(b"data/test.class");
+    }
+    let descriptor = PACKAGE
+        .windows(4)
+        .enumerate()
+        .filter(|(_, window)| *window == b"PK\x07\x08")
+        .nth(2)
+        .unwrap()
+        .0;
+    let length = (512u32 * 1024).to_le_bytes();
+    changed[central - 22..central - 18].copy_from_slice(&length);
+    changed[descriptor + 12..descriptor + 16].copy_from_slice(&length);
+    assert_eq!(
+        IntProgram::prepare_class_bundle_from_jar(&changed, b"MinimalClass", b"answer", b"()I"),
+        Err(PackageProgramError::Archive(ArchiveError::LimitExceeded))
+    );
+}
+
+fn package_name_offsets(name: &[u8]) -> [usize; 2] {
+    PACKAGE
+        .windows(name.len())
+        .enumerate()
+        .filter_map(|(offset, bytes)| (bytes == name).then_some(offset))
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap()
 }
 
 #[test]

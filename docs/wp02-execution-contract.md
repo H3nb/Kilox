@@ -734,3 +734,18 @@ Fixtures and bounded execution/snapshot tests are recorded in
 do not establish CLDC preverification, a general class loader, runtime class
 initialization, `Thread`/`Runnable` APIs, MIDP, certification, final CLDC text,
 or specification-use rights.
+
+### Explicit roots from package bytes
+
+The JAR entry points apply the bounded [package reader](architecture.md#package-bytes)
+to caller-owned bytes and select every exact `.class` file. Each path stem
+must byte-match the class file's slash-separated internal name. The existing
+64-class and 512 KiB combined source limits apply before each class payload
+is read. Preparation then uses the same validation and canonicalization as
+the exact-class-byte entry points.
+
+A v7 image binds the canonical class bytes and ordered qualified roots.
+Different ZIP compression and entry order therefore preserve execution
+identity. Other package entries are outside that identity because this mode
+only exposes class execution. Resource access, manifest and JAD selection,
+and MIDlet lifecycle require separate runtime integration.

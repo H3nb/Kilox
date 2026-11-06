@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::archive::{ArchiveError, PackageArchive};
 use crate::classfile::{parse_class, ClassFile, Code, Constant, Member, ParseError};
 
 const MAX_CODE: usize = 4096;
@@ -81,6 +82,12 @@ pub enum ReferenceProgramError {
     AllocationFailed,
     ClassFile(ParseError),
     Prepare(PrepareError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackageProgramError {
+    Archive(ArchiveError),
+    Program(ReferenceProgramError),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2093,7 +2100,11 @@ impl IntProgram {
         entry_descriptor: &[u8],
     ) -> Result<Self, ReferenceProgramError> {
         let roots = [(entry_class, entry_name, entry_descriptor)];
-        Self::prepare_class_bundle_inner(class_files, &roots, false)
+        Self::prepare_class_bundle_inner(
+            class_files.iter().map(|bytes| (*bytes, None)),
+            &roots,
+            false,
+        )
     }
 
     /// Prepare ordered static `()I` roots from one shared closed class bundle.
@@ -2101,15 +2112,74 @@ impl IntProgram {
         class_files: &[&[u8]],
         entries: &[(&[u8], &[u8], &[u8])],
     ) -> Result<Self, ReferenceProgramError> {
-        Self::prepare_class_bundle_inner(class_files, entries, true)
+        Self::prepare_class_bundle_inner(
+            class_files.iter().map(|bytes| (*bytes, None)),
+            entries,
+            true,
+        )
     }
 
-    fn prepare_class_bundle_inner(
-        class_bytes: &[&[u8]],
+    /// Prepare an explicitly named root from the JAR's closed class bundle.
+    ///
+    /// Class paths must match their declared internal names byte for byte.
+    /// Execution and checkpoint identity use the class bytes and qualified root.
+    pub fn prepare_class_bundle_from_jar(
+        jar: &[u8],
+        entry_class: &[u8],
+        entry_name: &[u8],
+        entry_descriptor: &[u8],
+    ) -> Result<Self, PackageProgramError> {
+        Self::prepare_jar_bundle_inner(jar, &[(entry_class, entry_name, entry_descriptor)], false)
+    }
+
+    /// Prepare ordered, explicitly named roots sharing one JAR class bundle.
+    pub fn prepare_scheduler_bundle_from_jar(
+        jar: &[u8],
+        entries: &[(&[u8], &[u8], &[u8])],
+    ) -> Result<Self, PackageProgramError> {
+        Self::prepare_jar_bundle_inner(jar, entries, true)
+    }
+
+    fn prepare_jar_bundle_inner(
+        jar: &[u8],
+        roots: &[(&[u8], &[u8], &[u8])],
+        scheduler: bool,
+    ) -> Result<Self, PackageProgramError> {
+        let archive = PackageArchive::open(jar).map_err(PackageProgramError::Archive)?;
+        let mut class_inputs = Vec::new();
+        let mut remaining = MAX_CHECKPOINT_CLASS_BYTES;
+        for path in archive.names() {
+            let Some(name) = path.strip_suffix(".class") else {
+                continue;
+            };
+            if class_inputs.len() == MAX_CLASSES {
+                return Err(PackageProgramError::Program(
+                    ReferenceProgramError::InputTooLarge,
+                ));
+            }
+            let bytes = archive
+                .read_bounded(path, remaining)
+                .map_err(PackageProgramError::Archive)?
+                .ok_or(PackageProgramError::Archive(ArchiveError::Malformed))?;
+            remaining -= bytes.len();
+            class_inputs.push((bytes, name.as_bytes()));
+        }
+        Self::prepare_class_bundle_inner(
+            class_inputs
+                .iter()
+                .map(|(bytes, name)| (bytes.as_ref(), Some(*name))),
+            roots,
+            scheduler,
+        )
+        .map_err(PackageProgramError::Program)
+    }
+
+    fn prepare_class_bundle_inner<'a>(
+        class_bytes: impl ExactSizeIterator<Item = (&'a [u8], Option<&'a [u8]>)> + Clone,
         roots: &[(&[u8], &[u8], &[u8])],
         scheduler: bool,
     ) -> Result<Self, ReferenceProgramError> {
-        if class_bytes.is_empty()
+        if class_bytes.len() == 0
             || class_bytes.len() > MAX_CLASSES
             || roots.is_empty()
             || scheduler && !(2..=MAX_THREADS).contains(&roots.len())
@@ -2123,8 +2193,8 @@ impl IntProgram {
             return Err(ReferenceProgramError::InputTooLarge);
         }
         let total_source_bytes = class_bytes
-            .iter()
-            .try_fold(0usize, |total, bytes| total.checked_add(bytes.len()));
+            .clone()
+            .try_fold(0usize, |total, (bytes, _)| total.checked_add(bytes.len()));
         if total_source_bytes.is_none_or(|total| total > MAX_CHECKPOINT_CLASS_BYTES) {
             return Err(ReferenceProgramError::InputTooLarge);
         }
@@ -2132,20 +2202,20 @@ impl IntProgram {
         parsed
             .try_reserve_exact(class_bytes.len())
             .map_err(|_| ReferenceProgramError::AllocationFailed)?;
-        for bytes in class_bytes {
+        for (bytes, expected_name) in class_bytes {
             let class = parse_class(bytes).map_err(ReferenceProgramError::ClassFile)?;
-            let name = class
-                .class_name_bytes()
-                .ok_or_else(|| {
-                    ReferenceProgramError::Prepare(error(
-                        0,
-                        PrepareErrorKind::InvalidClassReference,
-                    ))
-                })?
-                .to_vec();
-            parsed.push((name, *bytes, class));
+            let name = class.class_name_bytes().ok_or_else(|| {
+                ReferenceProgramError::Prepare(error(0, PrepareErrorKind::InvalidClassReference))
+            })?;
+            if expected_name.is_some_and(|expected| expected != name) {
+                return Err(ReferenceProgramError::Prepare(error(
+                    0,
+                    PrepareErrorKind::InvalidClassReference,
+                )));
+            }
+            parsed.push((name, bytes, class));
         }
-        parsed.sort_by(|left, right| left.0.cmp(&right.0));
+        parsed.sort_by(|left, right| left.0.cmp(right.0));
         let mut classes = Vec::new();
         let mut canonical_bytes = Vec::new();
         classes
