@@ -91,6 +91,35 @@ fn class_launch_constructs_once_and_recovers_the_receiver_during_a_callback() {
 }
 
 #[test]
+fn class_launch_without_callbacks_restores_its_completed_constructor() {
+    let surface = || Surface::new(1, 1, 0).unwrap();
+    let open = || HeadlessSession::new_for_class(JAR, b"BundleLeft", &[], surface()).unwrap();
+    let mut source = open();
+    assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
+    let image = source.checkpoint().unwrap();
+
+    let mut target = open();
+    let static_launch = HeadlessSession::new(JAR, ROOTS, surface()).unwrap();
+    assert_eq!(
+        target.restore_checkpoint(&static_launch.checkpoint().unwrap()),
+        Err(SessionError::CoreCheckpoint(
+            CheckpointError::ProgramMismatch
+        ))
+    );
+    assert_eq!(target.scheduler().launch_receiver(), None);
+    target.restore_checkpoint(&image).unwrap();
+    assert_eq!(target.checkpoint().unwrap(), image);
+    assert_eq!(
+        target.scheduler().launch_receiver(),
+        source.scheduler().launch_receiver()
+    );
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::ReturnedVoid)
+    );
+}
+
+#[test]
 fn explicit_callbacks_prepare_an_inherited_method_and_bind_the_checkpoint() {
     let roots: &[(&[u8], &[u8], &[u8])] = &[(b"BundleRoot", b"interfaceJoin", b"()I"), ROOTS[1]];
     let setter = CallbackEntry {
