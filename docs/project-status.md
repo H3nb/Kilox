@@ -1,6 +1,6 @@
 # Current project status
 
-**Last examined:** 2026-11-06, `main` at `7b8fb3c8c5183838fb1a8d6108af79de746fac2b`. Check live GitHub branches, PRs, Issues and CI before resuming.
+**Last examined:** 2026-11-06, `main` at `d9a878a58eb227dc5589555dcc00c1272be72925`. Check live GitHub branches, PRs, Issues and CI before resuming.
 
 ## Implemented on main
 
@@ -8,9 +8,9 @@
 - **Partial G2 execution proof:** validated limited integer opcodes, locals, branches and stepping; nested/recursive **same-class** `invokestatic`, descriptor-aware lookup and VM-owned frames ([PR #3](https://github.com/H3nb/J2ME-VM/pull/3), [#16](https://github.com/H3nb/J2ME-VM/pull/16), [#23](https://github.com/H3nb/J2ME-VM/pull/23)). [PR #29](https://github.com/H3nb/J2ME-VM/pull/29) bounded repeated method lookup work.
 - **Original fixtures and bounded research:** independently authored test inputs and provenance ([PR #11](https://github.com/H3nb/J2ME-VM/pull/11), [#20](https://github.com/H3nb/J2ME-VM/pull/20)); reference/exception prerequisites remain *research*, not executable support ([PR #31](https://github.com/H3nb/J2ME-VM/pull/31)).
 - **WP05 concurrency contract:** a **proposal only**, referencing separate unpublished local experiments, with no concurrent runtime implementation on public `main` ([PR #34](https://github.com/H3nb/J2ME-VM/pull/34), [contract](wp05-concurrency-contract.md)).
-- **Host-independent package and raster primitives:** bounded ZIP entry reads with payload validation, main JAR manifest attributes, and an owned ARGB raster with clipping and overlap-safe copies ([PR #36](https://github.com/H3nb/J2ME-VM/pull/36), [#37](https://github.com/H3nb/J2ME-VM/pull/37), [#38](https://github.com/H3nb/J2ME-VM/pull/38)).
+- **Host-independent package and raster primitives:** bounded ZIP entry reads with payload validation and stored-entry alignment support, main JAR manifest attributes, and an owned ARGB raster with clipping and overlap-safe copies ([PR #36](https://github.com/H3nb/J2ME-VM/pull/36), [#37](https://github.com/H3nb/J2ME-VM/pull/37), [#38](https://github.com/H3nb/J2ME-VM/pull/38), [#39](https://github.com/H3nb/J2ME-VM/pull/39)).
 
-The last examined [post-merge main CI](https://github.com/H3nb/J2ME-VM/actions/runs/42150523115) passed for `7b8fb3c`.
+The last examined [post-merge main CI](https://github.com/H3nb/J2ME-VM/actions/runs/42151718467) passed for `d9a878a`.
 
 ## Not implemented or proven
 
@@ -26,7 +26,7 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `12121226a214f8a720eb28d838d1bb10a1b81719` runs
+The local experiment at `5ba9c1f6f92277b66ebcd3f4aa40bc099b0ed569` runs
 explicit roots or a concrete class's no-argument constructor from a JAR in
 an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
@@ -41,9 +41,10 @@ write integer records and set raster pixels. See the
 [host boundary](wp04-host-feasibility-contract.md#synchronous-session-owned-services).
 
 An original host probe read a project-defined class attribute from a fixture
-manifest, passed it to the existing constructor-launch API, and observed an
-inherited callback update the resulting object. Profile-specific suite
-selection and JAD reconciliation remain open.
+manifest with two bytes of ZIP alignment padding, passed it to the
+constructor-launch API, and observed an inherited callback update the
+resulting object. Profile-specific suite selection and JAD reconciliation
+remain open.
 
 The v3 session image binds the exact JAR through SHA-256 and captures the
 scheduler, raster, records, clock, and queued input. A fresh process restored
@@ -71,7 +72,7 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 149 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 150 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
