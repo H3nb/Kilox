@@ -537,8 +537,9 @@ sequence. Block tag 3 carries the u64 request sequence, i32 argument, and
 u16 caller method, call-site PC, and continuation PC. The token implies
 the pure Echo operation. Each record belongs to its context. Restore
 checks the call-site instruction and the verifier facts for the frame
-with its consumed argument and absent result. Binding identities stay in
-the embedding. Failed restore preserves the previous binding and requests.
+with its consumed argument and absent result. Binding identities stay
+outside the checkpoint. Failed restore preserves the previous binding and
+requests.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded

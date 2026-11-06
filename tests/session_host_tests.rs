@@ -18,13 +18,14 @@ const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
 ];
 
 struct Ids {
+    owner: u8,
     activation: u8,
     reservations: usize,
 }
 
 impl HostIdentityProvider for Ids {
     fn reserve_owner(&mut self) -> Result<HostIdentity, HostIdentityError> {
-        Ok(HostIdentity::new([1; 16]))
+        Ok(HostIdentity::new([self.owner; 16]))
     }
 
     fn reserve_activation(&mut self, _: HostIdentity) -> Result<HostIdentity, HostIdentityError> {
@@ -56,6 +57,7 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
     assert_eq!(stopped.reason, HostPreconditionFailure::ActivationRequired);
 
     let mut ids = Ids {
+        owner: 1,
         activation: 2,
         reservations: 0,
     };
@@ -88,6 +90,27 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
         ))
     );
     assert_eq!(fresh.checkpoint().unwrap(), before);
+
+    let mut fresh_ids = Ids {
+        owner: 9,
+        activation: 2,
+        reservations: 0,
+    };
+    fresh
+        .restore_checkpoint_with_provider(&image, &mut fresh_ids)
+        .unwrap();
+    let (_, request) = fresh.scheduler().pending_host_requests().next().unwrap();
+    assert_eq!(
+        fresh.complete_host_request(old[0].1.token, 7),
+        Err(HostEventError::StaleToken)
+    );
+    fresh.retire_host().unwrap();
+    assert!(fresh.scheduler().pending_host_requests().next().is_none());
+    assert_eq!(
+        fresh.complete_host_request(request.token, 7),
+        Err(HostEventError::NoCallbackAuthority)
+    );
+    assert_eq!(fresh.checkpoint().unwrap(), image);
 
     ids.activation = 3;
     let invalid = duplicate_second_request_sequence(&image);
