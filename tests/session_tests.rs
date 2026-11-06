@@ -5,8 +5,8 @@ use j2me_vm::{
         SchedulerTerminalOutcome, SchedulerThreadState, Value,
     },
     session::{
-        HeadlessSession, KeyInput, RecordError, RecordSlot, RecordSlotError, SessionError,
-        SessionRecords, TimedInput, TimelineError,
+        CallbackEntry, HeadlessSession, KeyInput, RecordError, RecordSlot, RecordSlotError,
+        SessionError, SessionRecords, TimedInput, TimelineError,
     },
     surface::{Point, Rect, Surface, SurfaceError},
 };
@@ -20,6 +20,98 @@ const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
     (b"BundleRoot", b"process", b"()I"),
     (b"BundleBackground", b"process", b"()I"),
 ];
+
+#[test]
+fn explicit_callbacks_prepare_an_inherited_method_and_bind_the_checkpoint() {
+    let roots: &[(&[u8], &[u8], &[u8])] = &[(b"BundleRoot", b"interfaceJoin", b"()I"), ROOTS[1]];
+    let setter = CallbackEntry {
+        receiver_class: b"BundleLeft",
+        name: b"setBaseValue",
+        descriptor: b"(I)V",
+    };
+    let mark = CallbackEntry {
+        name: b"mark",
+        ..setter
+    };
+    let right = CallbackEntry {
+        receiver_class: b"BundleRight",
+        ..setter
+    };
+    let open = |callbacks: &[CallbackEntry<'_>]| {
+        HeadlessSession::new_with_callbacks(JAR, roots, callbacks, Surface::new(1, 1, 0).unwrap())
+    };
+    assert!(matches!(
+        open(&[setter, setter]),
+        Err(SessionError::Program(_))
+    ));
+    let mut source = open(&[setter, mark]).unwrap();
+    let mut legacy = open(&[]).unwrap();
+    assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(legacy.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(source.scheduler().thread_count(), 2);
+    let Some(Value::Object(receiver)) =
+        source
+            .scheduler()
+            .static_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
+    else {
+        panic!("launch should publish a receiver");
+    };
+    let base_value = |session: &HeadlessSession<'_>| {
+        session
+            .scheduler()
+            .instance_field_for_class(receiver, b"BundleBase", b"item", b"I")
+    };
+    assert_eq!(base_value(&source), Some(Value::Int(10)));
+    assert_eq!(
+        legacy.activate_callback(0, receiver, setter.name, Some(-17)),
+        Err(SchedulerActivationError::UnpreparedCallback)
+    );
+    assert_eq!(
+        source.activate_callback(0, receiver, setter.name, Some(-17)),
+        Ok(3)
+    );
+    let image = source.checkpoint().unwrap();
+
+    // The same inherited body can be selected from two receiver classes. The
+    // exact list still binds restore, even when both lists prepare that body.
+    for mut other in [open(&[right, mark]).unwrap(), legacy] {
+        let before = other.checkpoint().unwrap();
+        assert_eq!(
+            other.restore_checkpoint(&image),
+            Err(SessionError::CoreCheckpoint(
+                CheckpointError::ProgramMismatch
+            ))
+        );
+        assert_eq!(other.checkpoint().unwrap(), before);
+    }
+
+    let mut target = open(&[mark, setter]).unwrap();
+    let legacy_image = open(&[]).unwrap().checkpoint().unwrap();
+    assert_eq!(
+        target.restore_checkpoint(&legacy_image),
+        Err(SessionError::CoreCheckpoint(
+            CheckpointError::ProgramMismatch
+        ))
+    );
+    target.restore_checkpoint(&image).unwrap();
+    assert_eq!(target.checkpoint().unwrap(), image);
+    assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        target.scheduler().thread_terminal_outcome(3),
+        Some(SchedulerTerminalOutcome::ReturnedVoid)
+    );
+    assert_eq!(base_value(&target), Some(Value::Int(-17)));
+
+    let mut completed = open(&[setter, mark]).unwrap();
+    completed
+        .restore_checkpoint(&target.checkpoint().unwrap())
+        .unwrap();
+    assert_eq!(
+        completed.scheduler().thread_terminal_outcome(3),
+        Some(SchedulerTerminalOutcome::ReturnedVoid)
+    );
+    assert_eq!(base_value(&completed), Some(Value::Int(-17)));
+}
 
 #[test]
 fn ready_input_reactivates_guest_root_on_the_same_heap_and_survives_restore() {

@@ -4,6 +4,7 @@
 mod record_slot;
 mod records;
 mod timeline;
+pub use crate::execution::CallbackEntry;
 pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
 pub use timeline::{KeyInput, SessionTimeline, TimedInput, TimelineError};
@@ -69,8 +70,22 @@ impl<'a> HeadlessSession<'a> {
         roots: &[(&[u8], &[u8], &[u8])],
         surface: Surface,
     ) -> Result<Self, SessionError> {
+        Self::new_with_callbacks(jar, roots, &[], surface)
+    }
+
+    /// Prepare additional public instance methods for later host activation.
+    ///
+    /// Each entry resolves on its concrete receiver class, including inherited
+    /// methods. The order of entries has no effect. Only `roots` run at launch.
+    /// Restore requires the same callback entries as the producer session.
+    pub fn new_with_callbacks(
+        jar: &'a [u8],
+        roots: &[(&[u8], &[u8], &[u8])],
+        callbacks: &[CallbackEntry<'_>],
+        surface: Surface,
+    ) -> Result<Self, SessionError> {
         let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
-        let program = IntProgram::prepare_session_bundle_from_archive(&archive, roots)
+        let program = IntProgram::prepare_session_bundle_from_archive(&archive, roots, callbacks)
             .map_err(SessionError::Program)?;
         let scheduler = SchedulerMachine::new(program).map_err(SessionError::Scheduler)?;
         Ok(Self {

@@ -478,13 +478,23 @@ successful void return has its own step and terminal outcome. Subsequent
 static reactivation uses the slot's original launch method. This is a host
 call mechanism for the closed prepared bundle.
 
-Scheduler image format 7 emits runtime token 9. It saves the current root
-method, activation ID, ready order, and frames, including a callback's live
-receiver. Terminal tag 3 represents a void return. Restore checks that a
-live callback frame selects the prepared implementation for its receiver.
-Runtime tokens 7 and 8 remain readable for their original static roots.
-Token 7 also requires the original fixed launch IDs. The singleton core
-image keeps its existing token.
+When opening a headless session, the host may specify up to 64 unique
+callback entries by concrete receiver class, name and descriptor. The
+selected public, concrete, unsynchronized method may be inherited. It and
+its reachable code undergo the same preparation as the static roots. This
+extends the prepared method table without launching any callback. Activation
+still uses the actual receiver and the prepared table, including methods
+reached from the static roots.
+
+Scheduler image format 7 saves the current root method, activation ID, ready
+order, and frames, including a callback's live receiver. Terminal tag 3
+represents a void return. Restore checks that a live callback frame selects
+the prepared implementation for its receiver. A session with explicit
+callbacks uses runtime token 10 and binds the exact list of entries sorted
+by receiver class, name and descriptor. Token 9 applies to bundles without
+explicit callbacks. Tokens 7 and 8 remain readable for their original static
+roots. Token 7 also requires the original fixed launch IDs. The singleton
+core image keeps its existing token.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded

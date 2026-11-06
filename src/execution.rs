@@ -17,6 +17,7 @@ const MAX_FRAMES: usize = 64;
 const MAX_METHODS: usize = 64;
 const MAX_OBJECTS: usize = 64;
 const MAX_THREADS: usize = 64;
+const MAX_CALLBACK_ENTRIES: usize = 64;
 const MAX_CLASSES: usize = 64;
 const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
@@ -30,6 +31,7 @@ const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 7;
 const SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION: u16 = 7;
 const SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION: u16 = 8;
 const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 9;
+const SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION: u16 = 10;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
@@ -39,6 +41,14 @@ enum BundleMode {
     Singleton,
     Scheduler,
     Session,
+}
+
+/// A host callback resolved against the named concrete receiver class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CallbackEntry<'a> {
+    pub receiver_class: &'a [u8],
+    pub name: &'a [u8],
+    pub descriptor: &'a [u8],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,13 +260,16 @@ pub enum HostTerminalOutcome {
     Cancelled,
 }
 
+type QualifiedMethod = (Vec<u8>, Vec<u8>, Vec<u8>);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ProgramIdentity {
     preparation_mode: u8,
     entry_class: Vec<u8>,
     entry_name: Vec<u8>,
     entry_descriptor: Vec<u8>,
-    launch_entries: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)>,
+    launch_entries: Vec<QualifiedMethod>,
+    callback_entries: Vec<QualifiedMethod>,
     class_files: Vec<Vec<u8>>,
 }
 
@@ -625,6 +638,44 @@ fn select_class_implementation(
         current = info.superclass;
     }
     None
+}
+
+fn callback_member(
+    environment: &ClassEnvironment,
+    callback: &CallbackEntry<'_>,
+) -> Result<(ClassId, usize), PrepareError> {
+    let receiver = environment
+        .id_for_name(callback.receiver_class)
+        .and_then(|id| environment.class(id))
+        .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+    if !matches!(receiver.id, ClassId::User(_)) || receiver.is_interface || receiver.is_abstract {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedMethod("callback receiver must be a concrete guest class"),
+        ));
+    }
+    if !matches!(callback.descriptor, b"()V" | b"(I)V")
+        || method_name_kind(callback.name, 0)? != MethodNameKind::Ordinary
+    {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedMethod("callback must have descriptor ()V or (I)V"),
+        ));
+    }
+    let (owner, index) =
+        select_class_implementation(environment, receiver.id, callback.name, callback.descriptor)
+            .ok_or_else(|| error(0, PrepareErrorKind::MethodNotFound))?;
+    let declaration = &environment.class(owner).expect("selected owner").methods[index];
+    // Selection already excludes static and private declarations.
+    if declaration.access_flags & (0x0001 | 0x0020 | 0x0100 | 0x0400) != 0x0001 {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedMethod(
+                "callback must be public, concrete and unsynchronized",
+            ),
+        ));
+    }
+    Ok((owner, index))
 }
 
 type ReferenceMethodShape = (Vec<ValueType>, ReturnType, Vec<Option<ClassId>>);
@@ -2156,6 +2207,7 @@ impl IntProgram {
         Self::prepare_class_bundle_inner(
             class_files.iter().map(|bytes| (*bytes, None)),
             &roots,
+            &[],
             BundleMode::Singleton,
         )
     }
@@ -2168,6 +2220,7 @@ impl IntProgram {
         Self::prepare_class_bundle_inner(
             class_files.iter().map(|bytes| (*bytes, None)),
             entries,
+            &[],
             BundleMode::Scheduler,
         )
     }
@@ -2186,6 +2239,7 @@ impl IntProgram {
         Self::prepare_jar_bundle_inner(
             &archive,
             &[(entry_class, entry_name, entry_descriptor)],
+            &[],
             BundleMode::Singleton,
         )
     }
@@ -2196,19 +2250,21 @@ impl IntProgram {
         entries: &[(&[u8], &[u8], &[u8])],
     ) -> Result<Self, PackageProgramError> {
         let archive = PackageArchive::open(jar).map_err(PackageProgramError::Archive)?;
-        Self::prepare_jar_bundle_inner(&archive, entries, BundleMode::Scheduler)
+        Self::prepare_jar_bundle_inner(&archive, entries, &[], BundleMode::Scheduler)
     }
 
     pub(crate) fn prepare_session_bundle_from_archive(
         archive: &PackageArchive<'_>,
         entries: &[(&[u8], &[u8], &[u8])],
+        callbacks: &[CallbackEntry<'_>],
     ) -> Result<Self, PackageProgramError> {
-        Self::prepare_jar_bundle_inner(archive, entries, BundleMode::Session)
+        Self::prepare_jar_bundle_inner(archive, entries, callbacks, BundleMode::Session)
     }
 
     fn prepare_jar_bundle_inner(
         archive: &PackageArchive<'_>,
         roots: &[(&[u8], &[u8], &[u8])],
+        callbacks: &[CallbackEntry<'_>],
         mode: BundleMode,
     ) -> Result<Self, PackageProgramError> {
         let mut class_inputs = Vec::new();
@@ -2234,6 +2290,7 @@ impl IntProgram {
                 .iter()
                 .map(|(bytes, name)| (bytes.as_ref(), Some(*name))),
             roots,
+            callbacks,
             mode,
         )
         .map_err(PackageProgramError::Program)
@@ -2242,6 +2299,7 @@ impl IntProgram {
     fn prepare_class_bundle_inner<'a>(
         class_bytes: impl ExactSizeIterator<Item = (&'a [u8], Option<&'a [u8]>)> + Clone,
         roots: &[(&[u8], &[u8], &[u8])],
+        callbacks: &[CallbackEntry<'_>],
         mode: BundleMode,
     ) -> Result<Self, ReferenceProgramError> {
         let scheduler = mode != BundleMode::Singleton;
@@ -2250,6 +2308,12 @@ impl IntProgram {
             || roots.is_empty()
             || scheduler && !(2..=MAX_THREADS).contains(&roots.len())
             || !scheduler && roots.len() != 1
+            || callbacks.len() > MAX_CALLBACK_ENTRIES
+            || callbacks.iter().any(|callback| {
+                callback.receiver_class.len() > usize::from(u16::MAX)
+                    || callback.name.len() > usize::from(u16::MAX)
+                    || callback.descriptor.len() > usize::from(u16::MAX)
+            })
             || roots.iter().any(|(class, name, descriptor)| {
                 class.len() > usize::from(u16::MAX)
                     || name.len() > usize::from(u16::MAX)
@@ -2299,8 +2363,21 @@ impl IntProgram {
             canonical_bytes.push(owned);
             classes.push(class);
         }
-        let mut program = prepare_bundle_program(&classes, roots, mode == BundleMode::Session)
-            .map_err(ReferenceProgramError::Prepare)?;
+        let mut callback_order = callbacks.to_vec();
+        callback_order.sort_unstable();
+        if callback_order.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(ReferenceProgramError::Prepare(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("duplicate callback entry"),
+            )));
+        }
+        let mut program = prepare_bundle_program(
+            &classes,
+            roots,
+            &callback_order,
+            mode == BundleMode::Session,
+        )
+        .map_err(ReferenceProgramError::Prepare)?;
         let mut launch_entries = Vec::new();
         launch_entries
             .try_reserve_exact(roots.len())
@@ -2319,6 +2396,16 @@ impl IntProgram {
             entry_name,
             entry_descriptor,
             launch_entries,
+            callback_entries: callback_order
+                .iter()
+                .map(|callback| {
+                    (
+                        callback.receiver_class.to_vec(),
+                        callback.name.to_vec(),
+                        callback.descriptor.to_vec(),
+                    )
+                })
+                .collect(),
             class_files: canonical_bytes,
         });
         Ok(program)
@@ -3190,6 +3277,7 @@ impl IntProgram {
             entry_name: owned_name,
             entry_descriptor: owned_descriptor,
             launch_entries: vec![(entry_class, entry_name.to_vec(), entry_descriptor.to_vec())],
+            callback_entries: Vec::new(),
             class_files: vec![owned_class],
         });
         Ok(program)
@@ -3247,6 +3335,7 @@ impl IntProgram {
             entry_name,
             entry_descriptor,
             launch_entries,
+            callback_entries: Vec::new(),
             class_files: vec![owned_class],
         });
         Ok(program)
@@ -4267,6 +4356,7 @@ fn build_class_environment(
 fn prepare_bundle_program(
     class_files: &[ClassFile<'_>],
     roots: &[(&[u8], &[u8], &[u8])],
+    callbacks: &[CallbackEntry<'_>],
     allow_session_services: bool,
 ) -> Result<IntProgram, PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
@@ -4435,6 +4525,18 @@ fn prepare_bundle_program(
 
     let mut call_sites = Vec::new();
     let mut user_method_count = root_members.len();
+    let mut queue = BundleMethodQueue {
+        class_files,
+        environment: &mut environment,
+        methods: &mut methods,
+        queued: &mut pending,
+        method_ids: &mut method_ids,
+        user_method_count: &mut user_method_count,
+    };
+    for callback in callbacks {
+        let (owner, member_index) = callback_member(queue.environment, callback)?;
+        enqueue_bundle_method(owner, member_index, &mut queue, 0)?;
+    }
     while let Some((owner, member_index)) = pending.pop_front() {
         let method_id = *method_ids
             .get(&(owner, member_index))
@@ -7825,15 +7927,7 @@ fn encode_program_identity(
         return Err(CheckpointError::InputTooLarge);
     }
     writer.u8(identity.preparation_mode)?;
-    writer.u16(identity.launch_entries.len())?;
-    for (class, name, descriptor) in &identity.launch_entries {
-        writer.u16(class.len())?;
-        writer.push(class)?;
-        writer.u16(name.len())?;
-        writer.push(name)?;
-        writer.u16(descriptor.len())?;
-        writer.push(descriptor)?;
-    }
+    encode_method_entries(writer, &identity.launch_entries)?;
     writer.u16(identity.class_files.len())?;
     for class_file in &identity.class_files {
         writer.u32(class_file.len())?;
@@ -7849,24 +7943,7 @@ fn verify_program_identity(
     if reader.u8()? != identity.preparation_mode {
         return Err(CheckpointError::ProgramMismatch);
     }
-    let root_count = bounded_count(reader.u16()?, MAX_THREADS)?;
-    if root_count != identity.launch_entries.len() {
-        return Err(CheckpointError::ProgramMismatch);
-    }
-    for (class, name, descriptor) in &identity.launch_entries {
-        let class_len = reader.u16()?;
-        if reader.take(class_len)? != class {
-            return Err(CheckpointError::ProgramMismatch);
-        }
-        let name_len = reader.u16()?;
-        if reader.take(name_len)? != name {
-            return Err(CheckpointError::ProgramMismatch);
-        }
-        let descriptor_len = reader.u16()?;
-        if reader.take(descriptor_len)? != descriptor {
-            return Err(CheckpointError::ProgramMismatch);
-        }
-    }
+    verify_method_entries(reader, &identity.launch_entries, MAX_THREADS)?;
     let class_count = bounded_count(reader.u16()?, MAX_CLASSES)?;
     if class_count != identity.class_files.len() {
         return Err(CheckpointError::ProgramMismatch);
@@ -7878,6 +7955,39 @@ fn verify_program_identity(
         }
         if reader.take(class_len)? != class_file {
             return Err(CheckpointError::ProgramMismatch);
+        }
+    }
+    Ok(())
+}
+
+fn encode_method_entries(
+    writer: &mut CheckpointWriter,
+    entries: &[QualifiedMethod],
+) -> Result<(), CheckpointError> {
+    writer.u16(entries.len())?;
+    for (class, name, descriptor) in entries {
+        for part in [class, name, descriptor] {
+            writer.u16(part.len())?;
+            writer.push(part)?;
+        }
+    }
+    Ok(())
+}
+
+fn verify_method_entries(
+    reader: &mut CheckpointReader<'_>,
+    entries: &[QualifiedMethod],
+    max_entries: usize,
+) -> Result<(), CheckpointError> {
+    if bounded_count(reader.u16()?, max_entries)? != entries.len() {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    for (class, name, descriptor) in entries {
+        for part in [class, name, descriptor] {
+            let len = reader.u16()?;
+            if reader.take(len)? != part {
+                return Err(CheckpointError::ProgramMismatch);
+            }
         }
     }
     Ok(())
@@ -8407,6 +8517,12 @@ fn encode_scheduler_checkpoint(
     }
     let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
+    let runtime_version = if identity.callback_entries.is_empty() {
+        SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+    } else {
+        encode_method_entries(&mut payload, &identity.callback_entries)?;
+        SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
+    };
     payload.u64(machine.selected.unwrap_or(0))?;
     payload.u8(machine.remaining_quantum)?;
     payload.u64(machine.next_thread_id)?;
@@ -8511,7 +8627,7 @@ fn encode_scheduler_checkpoint(
     let mut image = CheckpointWriter::new(MAX_CHECKPOINT_BYTES);
     image.push(CHECKPOINT_MAGIC)?;
     image.push(&SCHEDULER_CHECKPOINT_FORMAT_VERSION.to_be_bytes())?;
-    image.push(&SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION.to_be_bytes())?;
+    image.push(&runtime_version.to_be_bytes())?;
     image.u32(payload.bytes.len())?;
     image.push(&[0, 0, 0, 0])?;
     image.push(&payload.bytes)?;
@@ -8541,6 +8657,7 @@ fn decode_scheduler_checkpoint(
         SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+            | SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -8555,6 +8672,18 @@ fn decode_scheduler_checkpoint(
 
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
+    let explicit_callbacks =
+        runtime_version == SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION;
+    if explicit_callbacks == identity.callback_entries.is_empty() {
+        return Err(CheckpointError::ProgramMismatch);
+    }
+    if explicit_callbacks {
+        verify_method_entries(
+            &mut reader,
+            &identity.callback_entries,
+            MAX_CALLBACK_ENTRIES,
+        )?;
+    }
 
     let selected = match reader.u64()? {
         0 => None,
@@ -8659,7 +8788,7 @@ fn decode_scheduler_checkpoint(
             0 => None,
             1 => Some(SchedulerTerminalOutcome::Returned(reader.i32()?)),
             2 => Some(SchedulerTerminalOutcome::Uncaught(ObjectId(reader.u16()?))),
-            3 if runtime_version == SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION => {
+            3 if runtime_version >= SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION => {
                 Some(SchedulerTerminalOutcome::ReturnedVoid)
             }
             _ => return Err(CheckpointError::InvalidEncoding),
