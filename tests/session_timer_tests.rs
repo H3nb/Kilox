@@ -49,6 +49,35 @@ fn pacing_scales_time_and_instruction_budget_with_fractional_credit() {
 }
 
 #[test]
+fn changing_speed_while_paused_preserves_a_runnable_frame_and_pacing_credit() {
+    let mut normal = session();
+    let mut controlled = session();
+    controlled.set_speed_percent(50).unwrap();
+    assert_eq!(
+        controlled.drive(3, 3),
+        Ok(SchedulerRunStop::BudgetExhausted)
+    );
+    assert_eq!(normal.drive(1, 1), Ok(SchedulerRunStop::BudgetExhausted));
+    let suspended = controlled.checkpoint().unwrap();
+    assert_eq!(suspended, normal.checkpoint().unwrap());
+
+    controlled.pause();
+    controlled.set_speed_percent(150).unwrap();
+    assert_eq!(controlled.drive(7, 7), Ok(SchedulerRunStop::Paused));
+    assert_eq!(controlled.step(), SchedulerStep::Paused);
+    assert_eq!(controlled.checkpoint().unwrap(), suspended);
+
+    controlled.resume();
+    // One elapsed unit at 150% combines with the half unit earned at 50%.
+    assert_eq!(controlled.drive(1, 1), normal.drive(2, 2));
+    assert_eq!(controlled.timeline().now_nanos(), 3);
+    assert_eq!(
+        controlled.checkpoint().unwrap(),
+        normal.checkpoint().unwrap()
+    );
+}
+
+#[test]
 fn pause_freezes_guest_time_and_delivery_and_survives_restore() {
     let mut source = session();
     assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
