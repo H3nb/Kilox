@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Experimental session state for a closed package, scheduler and offscreen surface.
+//! Experimental session state for a closed package, scheduler, raster and records.
+
+mod records;
+pub use records::{RecordError, SessionRecords};
 
 use std::borrow::Cow;
 
@@ -13,12 +16,16 @@ use crate::execution::{
 use crate::surface::{pixel_count, Surface, SurfaceError, MAX_PIXELS};
 
 const MAGIC: &[u8; 8] = b"J2MSES\0\0";
-const VERSION: u16 = 1;
+const LEGACY_VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const HEADER_BYTES: usize = 54;
 const WORD_BYTES: usize = 4;
 const CHECKSUM_BYTES: usize = 4;
-const MAX_IMAGE_BYTES: usize =
-    HEADER_BYTES + MAX_CHECKPOINT_BYTES + MAX_PIXELS * WORD_BYTES + CHECKSUM_BYTES;
+const MAX_IMAGE_BYTES: usize = HEADER_BYTES
+    + MAX_CHECKPOINT_BYTES
+    + MAX_PIXELS * WORD_BYTES
+    + records::MAX_WIRE_BYTES
+    + CHECKSUM_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionError {
@@ -27,6 +34,7 @@ pub enum SessionError {
     Scheduler(PrepareError),
     CoreCheckpoint(CheckpointError),
     Surface(SurfaceError),
+    Records(RecordError),
     InvalidImage,
     UnsupportedVersion,
     ChecksumMismatch,
@@ -34,7 +42,7 @@ pub enum SessionError {
     AllocationFailed,
 }
 
-/// An isolated scheduler and mutable offscreen surface backed by one immutable JAR.
+/// An isolated scheduler, mutable surface and records backed by one immutable JAR.
 ///
 /// Package reads and raster operations are available to the embedding host.
 /// The scheduler runs the explicitly selected roots in their supplied order.
@@ -43,6 +51,7 @@ pub struct HeadlessSession<'a> {
     package_digest: [u8; 32],
     scheduler: SchedulerMachine,
     surface: Surface,
+    records: SessionRecords,
 }
 
 impl<'a> HeadlessSession<'a> {
@@ -60,6 +69,7 @@ impl<'a> HeadlessSession<'a> {
             package_digest: Sha256::digest(jar).into(),
             scheduler,
             surface,
+            records: SessionRecords::default(),
         })
     }
 
@@ -80,6 +90,14 @@ impl<'a> HeadlessSession<'a> {
         &mut self.surface
     }
 
+    pub fn records(&self) -> &SessionRecords {
+        &self.records
+    }
+
+    pub fn records_mut(&mut self) -> &mut SessionRecords {
+        &mut self.records
+    }
+
     pub fn step(&mut self) -> SchedulerStep {
         self.scheduler.step()
     }
@@ -88,7 +106,7 @@ impl<'a> HeadlessSession<'a> {
         self.scheduler.run(budget)
     }
 
-    /// Captures scheduler and pixel state and binds it to the exact package bytes.
+    /// Captures scheduler, pixel and record state bound to the exact package bytes.
     pub fn checkpoint(&self) -> Result<Vec<u8>, SessionError> {
         let scheduler = self
             .scheduler
@@ -96,7 +114,11 @@ impl<'a> HeadlessSession<'a> {
             .map_err(SessionError::CoreCheckpoint)?;
         let (width, height) = self.surface.dimensions();
         let pixels = self.surface.pixels();
-        let size = HEADER_BYTES + scheduler.len() + pixels.len() * WORD_BYTES + CHECKSUM_BYTES;
+        let size = HEADER_BYTES
+            + scheduler.len()
+            + pixels.len() * WORD_BYTES
+            + self.records.wire_len()
+            + CHECKSUM_BYTES;
         let mut image = Vec::new();
         image
             .try_reserve_exact(size)
@@ -111,26 +133,34 @@ impl<'a> HeadlessSession<'a> {
         for pixel in pixels {
             image.extend_from_slice(&pixel.to_be_bytes());
         }
+        self.records.encode_into(&mut image);
         image.extend_from_slice(&rawzip::crc32(&image).to_be_bytes());
         Ok(image)
     }
 
-    /// Stages the complete surface before asking the scheduler to restore.
-    /// A failure preserves both the current scheduler and the current surface.
+    /// Stages the surface and records before restoring the scheduler.
+    /// A failure preserves all three components.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), SessionError> {
-        let (scheduler, surface) = decode_image(image, &self.package_digest)?;
+        let candidate = decode_image(image, &self.package_digest)?;
         self.scheduler
-            .restore_checkpoint(scheduler)
+            .restore_checkpoint(candidate.scheduler)
             .map_err(SessionError::CoreCheckpoint)?;
-        self.surface = surface;
+        self.surface = candidate.surface;
+        self.records = candidate.records;
         Ok(())
     }
+}
+
+struct Candidate<'a> {
+    scheduler: &'a [u8],
+    surface: Surface,
+    records: SessionRecords,
 }
 
 fn decode_image<'a>(
     image: &'a [u8],
     package_digest: &[u8; 32],
-) -> Result<(&'a [u8], Surface), SessionError> {
+) -> Result<Candidate<'a>, SessionError> {
     if image.len() > MAX_IMAGE_BYTES {
         return Err(SessionError::InvalidImage);
     }
@@ -143,7 +173,8 @@ fn decode_image<'a>(
     if &header[..8] != MAGIC {
         return Err(SessionError::InvalidImage);
     }
-    if header[8..10] != VERSION.to_be_bytes() {
+    let version = u16::from_be_bytes([header[8], header[9]]);
+    if !matches!(version, LEGACY_VERSION | VERSION) {
         return Err(SessionError::UnsupportedVersion);
     }
     if rawzip::crc32(body) != u32::from_be_bytes(*checksum) {
@@ -160,12 +191,20 @@ fn decode_image<'a>(
     let width = read_word(&header[46..50]);
     let height = read_word(&header[50..54]);
     let count = pixel_count(width, height).map_err(SessionError::Surface)?;
-    let (scheduler, pixels) = payload
+    let (scheduler, surface_and_records) = payload
         .split_at_checked(scheduler_len)
         .ok_or(SessionError::InvalidImage)?;
-    if pixels.len() != count * WORD_BYTES {
-        return Err(SessionError::InvalidImage);
-    }
+    let (pixels, records) = surface_and_records
+        .split_at_checked(count * WORD_BYTES)
+        .ok_or(SessionError::InvalidImage)?;
+    let records = if version == LEGACY_VERSION {
+        if !records.is_empty() {
+            return Err(SessionError::InvalidImage);
+        }
+        SessionRecords::default()
+    } else {
+        SessionRecords::decode(records).map_err(SessionError::Records)?
+    };
     let mut words = Vec::new();
     words
         .try_reserve_exact(count)
@@ -180,7 +219,11 @@ fn decode_image<'a>(
     );
     let surface = Surface::from_pixels(width, height, words.into_boxed_slice())
         .map_err(SessionError::Surface)?;
-    Ok((scheduler, surface))
+    Ok(Candidate {
+        scheduler,
+        surface,
+        records,
+    })
 }
 
 fn read_word(bytes: &[u8]) -> u32 {

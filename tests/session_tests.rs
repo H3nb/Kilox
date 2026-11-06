@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::{
     execution::{CheckpointError, SchedulerRunStop, SchedulerTerminalOutcome},
-    session::{HeadlessSession, SessionError},
+    session::{HeadlessSession, RecordError, SessionError, SessionRecords},
     surface::{Point, Rect, Surface, SurfaceError},
 };
 use rawzip::ZipArchive;
@@ -13,7 +13,7 @@ const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
 ];
 
 #[test]
-fn package_scheduler_and_pixels_continue_from_one_image() {
+fn package_scheduler_pixels_and_records_continue_from_one_image() {
     let mut original = HeadlessSession::new(JAR, ROOTS, Surface::new(3, 2, 0).unwrap()).unwrap();
     let color = u32::from_be_bytes(
         original
@@ -32,15 +32,32 @@ fn package_scheduler_and_pixels_continue_from_one_image() {
         },
         color,
     );
+    original
+        .records_mut()
+        .put("save", 2, &color.to_be_bytes())
+        .unwrap();
+    original.records_mut().put("save", 1, b"ready").unwrap();
+    original.records_mut().put("other", 1, b"").unwrap();
     let image = nested_checkpoint(&mut original);
 
     let mut restored = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 99).unwrap()).unwrap();
+    restored
+        .records_mut()
+        .put("target", 1, b"old timeline")
+        .unwrap();
     restored.restore_checkpoint(&image).unwrap();
     assert_eq!(restored.checkpoint().unwrap(), image);
     assert_eq!(restored.surface().dimensions(), (3, 2));
     assert_eq!(
         restored.surface().pixels(),
         &[0, color, color, 0, color, color]
+    );
+    assert_eq!(restored.records().get("other", 1), Some(b"".as_slice()));
+    assert_eq!(restored.records().get("target", 1), None);
+    assert_eq!(restored.records().get("save", 1), Some(b"ready".as_slice()));
+    assert_eq!(
+        restored.records_mut().remove("save", 2),
+        Some(color.to_be_bytes().to_vec())
     );
     assert_eq!(restored.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
@@ -54,10 +71,13 @@ fn package_scheduler_and_pixels_continue_from_one_image() {
 }
 
 #[test]
-fn rejected_candidates_preserve_scheduler_and_surface() {
+fn rejected_candidates_preserve_scheduler_surface_and_records() {
     let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(3, 2, 17).unwrap()).unwrap();
+    source.records_mut().put("save", 2, b"b").unwrap();
+    source.records_mut().put("save", 1, b"a").unwrap();
     let image = nested_checkpoint(&mut source);
     let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(2, 1, 99).unwrap()).unwrap();
+    target.records_mut().put("save", 2, b"target").unwrap();
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     let before = target.checkpoint().unwrap();
 
@@ -67,6 +87,19 @@ fn rejected_candidates_preserve_scheduler_and_surface() {
     assert_eq!(
         target.restore_checkpoint(&invalid_dimensions),
         Err(SessionError::Surface(SurfaceError::InvalidDimensions))
+    );
+    assert_eq!(target.checkpoint().unwrap(), before);
+
+    let mut duplicate_record = image.clone();
+    let scheduler_len = u32::from_be_bytes(image[42..46].try_into().unwrap()) as usize;
+    let records = 54 + scheduler_len + 6 * 4;
+    let first_record_len = 1 + "save".len() + 4 + 4 + b"a".len();
+    let second_id = records + 2 + first_record_len + 1 + "save".len();
+    duplicate_record[second_id..second_id + 4].copy_from_slice(&1u32.to_be_bytes());
+    refresh_crc(&mut duplicate_record);
+    assert_eq!(
+        target.restore_checkpoint(&duplicate_record),
+        Err(SessionError::Records(RecordError::InvalidImage))
     );
     assert_eq!(target.checkpoint().unwrap(), before);
 
@@ -81,6 +114,10 @@ fn rejected_candidates_preserve_scheduler_and_surface() {
 
     let jar = changed_color();
     let mut target = HeadlessSession::new(&jar, ROOTS, Surface::new(2, 1, 99).unwrap()).unwrap();
+    target
+        .records_mut()
+        .put("save", 2, b"changed package")
+        .unwrap();
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     let before = target.checkpoint().unwrap();
     assert_eq!(
@@ -92,6 +129,55 @@ fn rejected_candidates_preserve_scheduler_and_surface() {
         Err(SessionError::PackageMismatch)
     );
     assert_eq!(target.checkpoint().unwrap(), before);
+}
+
+#[test]
+fn version_one_image_restores_with_no_records() {
+    let source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 17).unwrap()).unwrap();
+    let mut legacy = source.checkpoint().unwrap();
+    legacy[8..10].copy_from_slice(&1u16.to_be_bytes());
+    let record_count = legacy.len() - 6;
+    assert_eq!(&legacy[record_count..record_count + 2], &[0, 0]);
+    legacy.drain(record_count..record_count + 2);
+    refresh_crc(&mut legacy);
+
+    let mut target = HeadlessSession::new(JAR, ROOTS, Surface::new(2, 1, 99).unwrap()).unwrap();
+    target.records_mut().put("save", 1, b"later").unwrap();
+    target.restore_checkpoint(&legacy).unwrap();
+    assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
+}
+
+#[test]
+fn record_quotas_preserve_values_and_allow_reusing_space() {
+    let mut records = SessionRecords::default();
+    assert_eq!(
+        records.put("save", 0, b"zero"),
+        Err(RecordError::InvalidKey)
+    );
+    let max_record = vec![42; 64 * 1024];
+    records.put("save", 1, b"").unwrap();
+    for id in 2..=5 {
+        records.put("save", id, &max_record).unwrap();
+    }
+    assert_eq!(
+        records.put("save", 1, b"full"),
+        Err(RecordError::LimitExceeded)
+    );
+    assert_eq!(records.get("save", 1), Some(b"".as_slice()));
+    assert_eq!(records.remove("save", 2), Some(max_record));
+    records.put("save", 1, b"fits").unwrap();
+    assert_eq!(records.get("save", 1), Some(b"fits".as_slice()));
+
+    let mut records = SessionRecords::default();
+    for id in 1..=256 {
+        records.put("save", id, b"").unwrap();
+    }
+    assert_eq!(
+        records.put("other", 1, b""),
+        Err(RecordError::LimitExceeded)
+    );
+    records.put("save", 256, b"replace").unwrap();
+    assert_eq!(records.get("save", 256), Some(b"replace".as_slice()));
 }
 
 fn nested_checkpoint(session: &mut HeadlessSession<'_>) -> Vec<u8> {

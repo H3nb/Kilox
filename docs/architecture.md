@@ -114,23 +114,32 @@ magic | format_version | VM_semantics_version | fixture/runtime hashes
 
 ### Experimental headless session image
 
-`HeadlessSession` owns the scheduler and one offscreen surface. It borrows
-one immutable JAR for host-side resource reads. The v1 session image stores
-the package SHA-256, the bounded v7 scheduler image and the surface dimensions
-and pixels. Exact package identity protects resource reads after restore.
-Repackaging an otherwise equivalent JAR changes the session identity.
+`HeadlessSession` owns the scheduler, one offscreen surface, and an isolated
+record collection. It borrows one immutable JAR for host-side resource reads.
+The session image stores the package SHA-256, the bounded v7 scheduler image,
+surface dimensions and pixels, and all records. Exact package identity protects
+resource reads after restore. Repackaging changes the session identity.
 
 The image uses big-endian integers. After the eight-byte `J2MSES\0\0` magic
 and u16 format version come 32 digest bytes, a u32 scheduler image length,
 and u32 width and height. The scheduler image and row-major u32 pixels follow.
-A final u32 CRC-32 covers all preceding bytes. The maximum image size is the
-1 MiB core limit plus 4 MiB of pixels and 58 envelope bytes. CRC-32 detects
-corruption. The package digest checks identity and provides no signature.
+Version 2 adds a u16 record count, then records ordered by namespace bytes
+and numeric ID. Each record stores a u8 namespace length, UTF-8 namespace,
+u32 record ID, u32 payload length, and payload. Version 1 images end after
+the pixels and restore an empty record collection. A final u32 CRC-32 covers
+all preceding bytes. The size limit is 1 MiB of core data, 4 MiB of pixels,
+280,834 bytes for the record section, and 58 envelope bytes. CRC-32 detects
+corruption. The package digest checks identity.
 
-Restore verifies identity and stages a complete surface before asking the
-scheduler to validate and replace its state. Once scheduler restore succeeds,
-replacing the surface cannot fail. Host windows, external storage, timers,
-MIDlet lifecycle and guest graphics are outside this session experiment.
+Each namespace has 1–64 UTF-8 bytes and excludes NUL. IDs are nonzero and
+assigned by the host caller. A session may contain at most 256 records,
+256 KiB of total payloads, and 64 KiB per record. Empty payloads are valid.
+Restore verifies identity and stages the surface and record collection before
+the scheduler validates its own candidate. After scheduler restore succeeds,
+the surface and records are replaced by infallible moves. A failed restore
+preserves all three components. The collection has no file or shared-store
+effects. Guest RMS operations and ordinary persistence across application
+restarts require their own runtime policy and evidence.
 
 ## 6. Proposed interface (behavioral, not committed API)
 
