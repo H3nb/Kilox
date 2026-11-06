@@ -465,3 +465,21 @@ session checkpoint, while the record slot requires an explicit host save.
 The session probe namespace has its own contract. CLDC native library
 binding, guest resource lookup by name, MIDP LCDUI and RMS, and concurrent
 pending requests to external hosts remain separate.
+
+## Concurrent pure host requests
+
+The headless session also admits the exact public static native
+`org/j2mevm/probe/SessionHost.echo(I)I` declaration. The caller's argument
+is consumed at the invocation. Its context retains the continuation and
+has no result until the embedding delivers the saved integer under the
+request's token. Other runnable contexts can continue. Missing or retired
+authority and sequence exhaustion stop at the call before consuming its
+argument. The embedding can inspect outstanding requests in slot order.
+
+Completion validates the token and result before making only that caller
+runnable. Session restore validates the whole candidate before reserving
+fresh authority. A bound target must rotate its activation, and an unbound
+target needs a provider if the candidate contains requests. The embedding
+pulls reissued requests after success. A pure pending call can be displaced
+by restore because its operation has no external effect. Cancellation and
+host failures for individual scheduler requests remain open.

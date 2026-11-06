@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use j2me_vm::{
+    execution::{
+        CheckpointError, HostEventError, HostIdentity, HostIdentityError, HostIdentityProvider,
+        HostPreconditionFailure, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
+        SchedulerThreadState, Value,
+    },
+    session::{HeadlessSession, SessionError},
+    surface::Surface,
+};
+
+const JAR: &[u8] = include_bytes!("fixtures/session-host.jar");
+const CLASS: &[u8] = b"SessionHostProof";
+const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
+    (CLASS, b"first", b"()I"),
+    (CLASS, b"second", b"()I"),
+    (CLASS, b"peer", b"()I"),
+];
+
+struct Ids {
+    activation: u8,
+    reservations: usize,
+}
+
+impl HostIdentityProvider for Ids {
+    fn reserve_owner(&mut self) -> Result<HostIdentity, HostIdentityError> {
+        Ok(HostIdentity::new([1; 16]))
+    }
+
+    fn reserve_activation(&mut self, _: HostIdentity) -> Result<HostIdentity, HostIdentityError> {
+        self.reservations += 1;
+        Ok(HostIdentity::new([self.activation; 16]))
+    }
+}
+
+#[test]
+fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently() {
+    let open = || HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    let mut session = open();
+    for _ in 0..20 {
+        let before = session.checkpoint().unwrap();
+        match session.step() {
+            SchedulerStep::Advanced { .. } => {}
+            SchedulerStep::HostPrecondition(stopped) => {
+                assert_eq!(stopped.thread_id, 1);
+                assert_eq!(stopped.reason, HostPreconditionFailure::ActivationRequired);
+                assert_eq!(session.checkpoint().unwrap(), before);
+                break;
+            }
+            step => panic!("unexpected unbound step: {step:?}"),
+        }
+    }
+    let SchedulerRunStop::HostPrecondition(stopped) = session.run(200) else {
+        panic!("expected host precondition");
+    };
+    assert_eq!(stopped.reason, HostPreconditionFailure::ActivationRequired);
+
+    let mut ids = Ids {
+        activation: 2,
+        reservations: 0,
+    };
+    session.bind_host(&mut ids).unwrap();
+    assert_eq!(session.run(200), SchedulerRunStop::Quiescent);
+    assert_eq!(
+        session.scheduler().thread_terminal_outcome(3),
+        Some(SchedulerTerminalOutcome::Returned(40))
+    );
+    assert_eq!(
+        session.scheduler().thread_frames(1).unwrap()[0].operand_stack(),
+        &[Value::Long(0x100000010)]
+    );
+    let old: Vec<_> = session.scheduler().pending_host_requests().collect();
+    assert_eq!(
+        old.iter()
+            .map(|(thread, req)| (*thread, req.token.sequence(), req.argument))
+            .collect::<Vec<_>>(),
+        [(1, 1, 7), (2, 2, -3)]
+    );
+    let image = session.checkpoint().unwrap();
+    assert_eq!(&image[64..66], &13u16.to_be_bytes());
+
+    let mut fresh = open();
+    let before = fresh.checkpoint().unwrap();
+    assert_eq!(
+        fresh.restore_checkpoint(&image),
+        Err(SessionError::CoreCheckpoint(
+            CheckpointError::IdentityReservationRequired
+        ))
+    );
+    assert_eq!(fresh.checkpoint().unwrap(), before);
+
+    ids.activation = 3;
+    let invalid = duplicate_second_request_sequence(&image);
+    assert_eq!(
+        session.restore_checkpoint_with_provider(&invalid, &mut ids),
+        Err(SessionError::CoreCheckpoint(
+            CheckpointError::InvalidEncoding
+        ))
+    );
+    assert_eq!(ids.reservations, 1);
+    assert_eq!(session.checkpoint().unwrap(), image);
+    assert_eq!(
+        session
+            .scheduler()
+            .pending_host_requests()
+            .collect::<Vec<_>>(),
+        old
+    );
+
+    session
+        .restore_checkpoint_with_provider(&image, &mut ids)
+        .unwrap();
+    assert_eq!(session.checkpoint().unwrap(), image);
+    let requests: Vec<_> = session.scheduler().pending_host_requests().collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].1.token.owner(), old[0].1.token.owner());
+    assert_ne!(
+        requests[0].1.token.activation(),
+        old[0].1.token.activation()
+    );
+    assert_eq!(
+        session.complete_host_request(old[1].1.token, -3),
+        Err(HostEventError::StaleToken)
+    );
+    assert_eq!(
+        session.complete_host_request(requests[0].1.token, 8),
+        Err(HostEventError::MismatchedEchoResult)
+    );
+    assert_eq!(session.checkpoint().unwrap(), image);
+
+    let second = requests[1].1;
+    session
+        .complete_host_request(second.token, second.argument)
+        .unwrap();
+    assert_eq!(
+        session.complete_host_request(second.token, second.argument),
+        Err(HostEventError::NoPendingRequest)
+    );
+    assert_eq!(session.run(200), SchedulerRunStop::Quiescent);
+    assert_eq!(
+        session.scheduler().thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::Returned(17))
+    );
+    assert_eq!(
+        session.scheduler().thread_state(1),
+        Some(SchedulerThreadState::WaitingForHost)
+    );
+    let first = requests[0].1;
+    session
+        .complete_host_request(first.token, first.argument)
+        .unwrap();
+    assert_eq!(session.run(200), SchedulerRunStop::Complete);
+    assert_eq!(
+        session.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(23))
+    );
+}
+
+fn duplicate_second_request_sequence(image: &[u8]) -> Vec<u8> {
+    const CORE: usize = 54;
+    let mut invalid = image.to_vec();
+    let length = u32::from_be_bytes(image[42..46].try_into().unwrap()) as usize;
+    let end = CORE + length;
+    let [at]: [usize; 1] = image[CORE + 20..end]
+        .windows(13)
+        .enumerate()
+        .filter_map(|(offset, bytes)| {
+            (bytes[0] == 3
+                && bytes[1..9] == 2u64.to_be_bytes()
+                && bytes[9..] == (-3i32).to_be_bytes())
+            .then_some(CORE + 20 + offset + 1)
+        })
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("one request record for the second root");
+    invalid[at..at + 8].copy_from_slice(&1u64.to_be_bytes());
+    let core_checksum =
+        rawzip::crc32(&[&invalid[CORE..CORE + 16], &invalid[CORE + 20..end]].concat());
+    invalid[CORE + 16..CORE + 20].copy_from_slice(&core_checksum.to_be_bytes());
+    let (body, checksum) = invalid.split_last_chunk_mut::<4>().unwrap();
+    *checksum = rawzip::crc32(body).to_be_bytes();
+    invalid
+}

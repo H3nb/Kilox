@@ -96,6 +96,24 @@ python tests/fixtures/generate_session_timers.py target/session-timer-fixture-cl
 The 686-byte JAR SHA-256 is
 `ddedd247840aae1db975eb5448e3d49504ea5c4c061002ca44aca993ad99c7e5`.
 
+`session-host.jar` contains two original GPL-3.0-only classes compiled with
+the same ECJ version and class format as the service probe. The first root
+waits for 7 above a `long` operand and returns 23. The second waits for -3
+and returns 17. The peer returns 40 before either request completes.
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/session-host-fixture-classes tests/fixtures/java/SessionHostProof.java tests/fixtures/java/org/j2mevm/probe/SessionHost.java
+python tests/fixtures/generate_session_host.py target/session-host-fixture-classes
+```
+
+| Original fixture | Source SHA-256 (UTF-8, LF) | Class SHA-256 |
+| --- | --- | --- |
+| `SessionHostProof` | `b9d227470174f2116c1b99d1410f782b0de976276824bda71f66407dc2c374f0` | `f224966d07a85971ccec1ff11075bdc196e9206f893f446e0b659c53e1366d19` |
+| `org/j2mevm/probe/SessionHost` | `c553e068cd75a7e86895d6f021bc4f52df34bd0c151558d48af70dead841d398` | `53f11b0b3e40f9985c0ae048ccfb4fa5d1b1be96383fba931b4268d4295f7eb0` |
+
+The 667-byte JAR SHA-256 is
+`8010000f8c16de77bf94b1259faf369c5b0ba091ce730d5559c461f67c623b93`.
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed

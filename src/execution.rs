@@ -34,6 +34,7 @@ const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 9;
 const SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION: u16 = 10;
 const SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION: u16 = 12;
+const SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION: u16 = 13;
 pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
@@ -63,6 +64,7 @@ pub(crate) enum SessionService {
     ReadResourceByte,
     CloseResource,
     DelayNanos,
+    HostEcho,
 }
 
 impl SessionService {
@@ -70,6 +72,7 @@ impl SessionService {
         const SERVICES: &[u8] = b"org/j2mevm/probe/SessionServices";
         const STREAMS: &[u8] = b"org/j2mevm/probe/PackageStreams";
         const CLOCK: &[u8] = b"org/j2mevm/probe/SessionClock";
+        const HOST: &[u8] = b"org/j2mevm/probe/SessionHost";
         match (class, name, descriptor) {
             (SERVICES, b"setPixel", b"(III)I") => Some(Self::SetPixel),
             (SERVICES, b"putRecordInt", b"(II)I") => Some(Self::PutRecordInt),
@@ -77,6 +80,7 @@ impl SessionService {
             (STREAMS, b"readByte", b"(I)I") => Some(Self::ReadResourceByte),
             (STREAMS, b"close", b"(I)I") => Some(Self::CloseResource),
             (CLOCK, b"delayNanos", b"(I)I") => Some(Self::DelayNanos),
+            (HOST, b"echo", b"(I)I") => Some(Self::HostEcho),
             _ => None,
         }
     }
@@ -88,7 +92,8 @@ impl SessionService {
             Self::GetRecordInt
             | Self::ReadResourceByte
             | Self::CloseResource
-            | Self::DelayNanos => 1,
+            | Self::DelayNanos
+            | Self::HostEcho => 1,
         }
     }
 }
@@ -274,6 +279,7 @@ pub enum HostEventError {
     StaleToken,
     MismatchedEchoResult,
     AllocationFailed,
+    MachineNotRunning,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5558,6 +5564,57 @@ enum HostBindingState {
     Retired,
 }
 
+impl HostBindingState {
+    fn request(self, pending: PendingHostCall) -> Option<HostRequest> {
+        let Self::Bound { owner, activation } = self else {
+            return None;
+        };
+        Some(HostRequest {
+            token: HostToken {
+                owner,
+                activation,
+                sequence: pending.sequence,
+            },
+            operation: pending.operation,
+            argument: pending.argument,
+        })
+    }
+
+    fn for_restore(
+        self,
+        has_pending: bool,
+        provider: Option<&mut dyn HostIdentityProvider>,
+    ) -> Result<Self, CheckpointError> {
+        match self {
+            Self::Bound {
+                owner,
+                activation: old,
+            } => {
+                let provider = provider.ok_or(CheckpointError::IdentityReservationRequired)?;
+                let activation = provider
+                    .reserve_activation(owner)
+                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
+                if activation == old {
+                    return Err(CheckpointError::IdentityCollision);
+                }
+                Ok(Self::Bound { owner, activation })
+            }
+            Self::Unbound if has_pending => {
+                let provider = provider.ok_or(CheckpointError::IdentityReservationRequired)?;
+                let owner = provider
+                    .reserve_owner()
+                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
+                let activation = provider
+                    .reserve_activation(owner)
+                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
+                Ok(Self::Bound { owner, activation })
+            }
+            Self::Unbound => Ok(Self::Unbound),
+            Self::Retired => Err(CheckpointError::TargetRetired),
+        }
+    }
+}
+
 /// A bounded guest machine and its current host-callback authority.
 ///
 /// This type intentionally does not implement [`Clone`]. An explicit detached
@@ -5621,6 +5678,7 @@ pub enum SchedulerThreadState {
     WaitingForTimer {
         deadline: u64,
     },
+    WaitingForHost,
     Terminated(SchedulerTerminalOutcome),
 }
 
@@ -5630,6 +5688,14 @@ pub struct SchedulerFailure {
     pub method_id: usize,
     pub pc: usize,
     pub reason: ExecutionError,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchedulerHostPrecondition {
+    pub thread_id: u64,
+    pub method_id: usize,
+    pub pc: usize,
+    pub reason: HostPreconditionFailure,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5669,9 +5735,14 @@ pub enum SchedulerStep {
         pc: usize,
         deadline: u64,
     },
+    HostRequested {
+        thread_id: u64,
+        request: HostRequest,
+    },
+    HostPrecondition(SchedulerHostPrecondition),
     ExecutionFailed(SchedulerFailure),
     AlreadyFailed(SchedulerFailure),
-    /// No context is runnable; live contexts are blocked on monitors or timers.
+    /// No context is runnable; live contexts are blocked on monitors, timers or host requests.
     Quiescent,
     Complete,
 }
@@ -5679,10 +5750,11 @@ pub enum SchedulerStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerRunStop {
     BudgetExhausted,
-    /// No context is runnable; live contexts are blocked on monitors or timers.
+    /// No context is runnable; live contexts are blocked on monitors, timers or host requests.
     Quiescent,
     Complete,
     ExecutionFailed(SchedulerFailure),
+    HostPrecondition(SchedulerHostPrecondition),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5710,6 +5782,7 @@ struct SchedulerContext {
 enum SchedulerBlock {
     Monitor(ObjectId),
     Timer { deadline: u64, sequence: u64 },
+    Host(PendingHostCall),
 }
 
 /// Deterministic equal-priority scheduler for a single shared program and
@@ -5979,19 +6052,7 @@ impl IntMachine {
     /// Return the currently dispatchable request, if this machine has both a
     /// pending call and live callback authority.
     pub fn pending_host_request(&self) -> Option<HostRequest> {
-        let pending = self.pending_host_call?;
-        let HostBindingState::Bound { owner, activation } = self.host_binding else {
-            return None;
-        };
-        Some(HostRequest {
-            token: HostToken {
-                owner,
-                activation,
-                sequence: pending.sequence,
-            },
-            operation: pending.operation,
-            argument: pending.argument,
-        })
+        self.host_binding.request(self.pending_host_call?)
     }
 
     /// Deliver a controlled integer result for the current request. Echo is
@@ -6006,22 +6067,7 @@ impl IntMachine {
             .pending_host_call
             .ok_or(HostEventError::NoPendingRequest)?;
         self.validate_host_token(token, pending)?;
-        if pending.operation == HostOperation::Echo && result != pending.argument {
-            return Err(HostEventError::MismatchedEchoResult);
-        }
-        let Some(frame) = self.frames.last_mut() else {
-            return Err(HostEventError::NoPendingRequest);
-        };
-        if frame.method != pending.caller_method
-            || runtime_stack_words(&frame.stack) >= self.program.methods[frame.method].max_stack
-        {
-            return Err(HostEventError::NoPendingRequest);
-        }
-        frame
-            .stack
-            .try_reserve(1)
-            .map_err(|_| HostEventError::AllocationFailed)?;
-        frame.stack.push(Value::Int(result));
+        push_host_result(self.frames.last_mut(), &self.program, pending, result)?;
         self.pending_host_call = None;
         self.outcome = MachineOutcome::Running;
         Ok(())
@@ -6152,33 +6198,9 @@ impl IntMachine {
             },
         )?;
 
-        let new_binding = match self.host_binding {
-            HostBindingState::Bound {
-                owner,
-                activation: old_activation,
-            } => {
-                let provider = provider.ok_or(CheckpointError::IdentityReservationRequired)?;
-                let activation = provider
-                    .reserve_activation(owner)
-                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
-                if activation == old_activation {
-                    return Err(CheckpointError::IdentityCollision);
-                }
-                HostBindingState::Bound { owner, activation }
-            }
-            HostBindingState::Unbound if candidate.pending_host_call.is_some() => {
-                let provider = provider.ok_or(CheckpointError::IdentityReservationRequired)?;
-                let owner = provider
-                    .reserve_owner()
-                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
-                let activation = provider
-                    .reserve_activation(owner)
-                    .map_err(|_| CheckpointError::IdentityUnavailable)?;
-                HostBindingState::Bound { owner, activation }
-            }
-            HostBindingState::Unbound => HostBindingState::Unbound,
-            HostBindingState::Retired => return Err(CheckpointError::TargetRetired),
-        };
+        let new_binding = self
+            .host_binding
+            .for_restore(candidate.pending_host_call.is_some(), provider)?;
 
         self.static_fields = candidate.static_fields;
         self.objects = candidate.objects;
@@ -6645,6 +6667,9 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
                 return Step::Failed(ExecutionError::SessionServiceUnavailable);
             };
+            if service == SessionService::HostEcho {
+                return self.register_host_call(current, HostOperation::Echo, instruction.pc);
+            }
             let frame = &mut self.frames[current];
             let start = frame.stack.len() - service.argument_count();
             let mut arguments = [0; 3];
@@ -7223,6 +7248,19 @@ impl IntMachine {
         operation: HostOperation,
         call_site_pc: usize,
     ) -> Step {
+        let method = &self.program.methods[method_id];
+        debug_assert_eq!(method.native_hook, Some(operation));
+        debug_assert_eq!(method.parameters, [ValueType::Int]);
+        debug_assert_eq!(method.return_type, ReturnType::Int);
+        self.register_host_call(frame_index, operation, call_site_pc)
+    }
+
+    fn register_host_call(
+        &mut self,
+        frame_index: usize,
+        operation: HostOperation,
+        call_site_pc: usize,
+    ) -> Step {
         match self.host_binding {
             HostBindingState::Unbound => {
                 return Step::HostPrecondition(HostPreconditionFailure::ActivationRequired)
@@ -7236,10 +7274,6 @@ impl IntMachine {
             return Step::HostPrecondition(HostPreconditionFailure::RequestSequenceExhausted);
         }
 
-        let method = &self.program.methods[method_id];
-        debug_assert_eq!(method.native_hook, Some(operation));
-        debug_assert_eq!(method.parameters, [ValueType::Int]);
-        debug_assert_eq!(method.return_type, ReturnType::Int);
         let frame = &self.frames[frame_index];
         let Some(Value::Int(argument)) = frame.stack.last().copied() else {
             unreachable!("verified native argument")
@@ -7269,6 +7303,29 @@ impl IntMachine {
                 .expect("preflight established live host binding"),
         )
     }
+}
+
+fn push_host_result(
+    frame: Option<&mut IntFrame>,
+    program: &IntProgram,
+    pending: PendingHostCall,
+    result: i32,
+) -> Result<(), HostEventError> {
+    if pending.operation == HostOperation::Echo && result != pending.argument {
+        return Err(HostEventError::MismatchedEchoResult);
+    }
+    let frame = frame.ok_or(HostEventError::NoPendingRequest)?;
+    if frame.method != pending.caller_method
+        || runtime_stack_words(&frame.stack) >= program.methods[frame.method].max_stack
+    {
+        return Err(HostEventError::NoPendingRequest);
+    }
+    frame
+        .stack
+        .try_reserve(1)
+        .map_err(|_| HostEventError::AllocationFailed)?;
+    frame.stack.push(Value::Int(result));
+    Ok(())
 }
 
 impl SchedulerMachine {
@@ -7357,6 +7414,66 @@ impl SchedulerMachine {
 
     pub fn thread_count(&self) -> usize {
         self.contexts.len()
+    }
+
+    pub(crate) fn bind_host<P: HostIdentityProvider>(
+        &mut self,
+        provider: &mut P,
+    ) -> Result<(), HostBindingError> {
+        if self.failure.is_some() {
+            return Err(HostBindingError::MachineNotRunning);
+        }
+        self.engine.bind_host(provider).map(|_| ())
+    }
+
+    pub(crate) fn retire_host(&mut self) -> Result<(), HostBindingError> {
+        self.engine.retire_host()
+    }
+
+    /// Outstanding requests under the current binding, in launch slot order.
+    pub fn pending_host_requests(&self) -> impl Iterator<Item = (u64, HostRequest)> + '_ {
+        self.contexts.iter().filter_map(|context| {
+            let Some(SchedulerBlock::Host(pending)) = context.blocked else {
+                return None;
+            };
+            self.engine
+                .host_binding
+                .request(pending)
+                .map(|request| (context.id, request))
+        })
+    }
+
+    pub(crate) fn complete_host_request(
+        &mut self,
+        token: HostToken,
+        result: i32,
+    ) -> Result<(), HostEventError> {
+        if self.failure.is_some() {
+            return Err(HostEventError::MachineNotRunning);
+        }
+        let (context, pending) = self
+            .contexts
+            .iter_mut()
+            .find_map(|context| {
+                let Some(SchedulerBlock::Host(pending)) = context.blocked else {
+                    return None;
+                };
+                (pending.sequence == token.sequence).then_some((context, pending))
+            })
+            .ok_or(HostEventError::NoPendingRequest)?;
+        self.engine.validate_host_token(token, pending)?;
+        push_host_result(
+            context.frames.last_mut(),
+            &self.engine.program,
+            pending,
+            result,
+        )?;
+        context.blocked = None;
+        self.ready.push_back(context.id);
+        if self.selected.is_none() {
+            self.select_next();
+        }
+        Ok(())
     }
 
     /// Returns the application object after its launch constructor completes.
@@ -7495,6 +7612,7 @@ impl SchedulerMachine {
                 Some(SchedulerBlock::Timer { deadline, .. }) => {
                     SchedulerThreadState::WaitingForTimer { deadline }
                 }
+                Some(SchedulerBlock::Host(_)) => SchedulerThreadState::WaitingForHost,
                 None => SchedulerThreadState::Ready,
             })
         }
@@ -7790,15 +7908,32 @@ impl SchedulerMachine {
                 self.failure = Some(failure);
                 SchedulerStep::ExecutionFailed(failure)
             }
-            Step::HostRequested(_)
-            | Step::AwaitingHost
-            | Step::HostPrecondition(_)
+            Step::HostRequested(request) => {
+                let pending = self
+                    .engine
+                    .pending_host_call
+                    .take()
+                    .expect("registered host request");
+                self.engine.outcome = MachineOutcome::Running;
+                self.contexts[context_index].blocked = Some(SchedulerBlock::Host(pending));
+                self.finish_selected(thread_id);
+                SchedulerStep::HostRequested { thread_id, request }
+            }
+            Step::HostPrecondition(reason) => {
+                SchedulerStep::HostPrecondition(SchedulerHostPrecondition {
+                    thread_id,
+                    method_id,
+                    pc,
+                    reason,
+                })
+            }
+            Step::AwaitingHost
             | Step::HostTerminated(_)
             | Step::AlreadyHostTerminated(_)
             | Step::AlreadyReturned(_)
             | Step::AlreadyFailed(_)
             | Step::AlreadyUncaught(_) => {
-                unreachable!("scheduler closure excludes host hooks and starts fresh frames")
+                unreachable!("scheduler handles pending host calls per context")
             }
         }
     }
@@ -7829,10 +7964,14 @@ impl SchedulerMachine {
                 | SchedulerStep::Returned { .. }
                 | SchedulerStep::ReturnedVoid { .. }
                 | SchedulerStep::Uncaught { .. }
+                | SchedulerStep::HostRequested { .. }
                 | SchedulerStep::TimerBlocked { .. }
                 | SchedulerStep::MonitorBlocked { .. } => {}
                 SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                     return SchedulerRunStop::ExecutionFailed(failure)
+                }
+                SchedulerStep::HostPrecondition(reason) => {
+                    return SchedulerRunStop::HostPrecondition(reason)
                 }
                 SchedulerStep::Quiescent => return SchedulerRunStop::Quiescent,
                 SchedulerStep::Complete => return SchedulerRunStop::Complete,
@@ -7879,6 +8018,7 @@ impl SchedulerMachine {
                 remaining_quantum: self.remaining_quantum,
                 next_thread_id: self.next_thread_id,
                 next_timer_sequence: self.next_timer_sequence,
+                next_request_sequence: self.engine.next_request_sequence,
             },
         )?;
         encode_scheduler_checkpoint(self, identity)
@@ -7887,14 +8027,18 @@ impl SchedulerMachine {
     /// Decode and validate the whole candidate before replacing any scheduler
     /// state. An invalid image leaves the target timeline unchanged.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
-        self.restore_checkpoint_with_time(image, None)
+        self.restore_checkpoint_with_context(image, None, None)
     }
 
-    pub(crate) fn restore_checkpoint_with_time(
+    pub(crate) fn restore_checkpoint_with_context(
         &mut self,
         image: &[u8],
         now_nanos: Option<u64>,
+        provider: Option<&mut dyn HostIdentityProvider>,
     ) -> Result<(), CheckpointError> {
+        if self.engine.host_binding == HostBindingState::Retired {
+            return Err(CheckpointError::TargetRetired);
+        }
         let identity = self
             .engine
             .program
@@ -7915,6 +8059,7 @@ impl SchedulerMachine {
                 remaining_quantum: candidate.remaining_quantum,
                 next_thread_id: candidate.next_thread_id,
                 next_timer_sequence: candidate.next_timer_sequence,
+                next_request_sequence: candidate.next_request_sequence,
             },
         )?;
 
@@ -7927,6 +8072,15 @@ impl SchedulerMachine {
                 }
             }
         }
+
+        let has_pending = candidate
+            .contexts
+            .iter()
+            .any(|context| matches!(context.blocked, Some(SchedulerBlock::Host(_))));
+        let binding = self
+            .engine
+            .host_binding
+            .for_restore(has_pending, provider)?;
 
         self.engine.static_fields = candidate.static_fields;
         self.engine.objects = candidate.objects;
@@ -7941,8 +8095,8 @@ impl SchedulerMachine {
         self.engine.frames.clear();
         self.engine.outcome = MachineOutcome::Running;
         self.engine.pending_host_call = None;
-        self.engine.next_request_sequence = 1;
-        self.engine.host_binding = HostBindingState::Unbound;
+        self.engine.next_request_sequence = candidate.next_request_sequence;
+        self.engine.host_binding = binding;
         Ok(())
     }
 
@@ -8369,6 +8523,7 @@ struct SchedulerCheckpointCandidate {
     remaining_quantum: u8,
     next_thread_id: u64,
     next_timer_sequence: u64,
+    next_request_sequence: u64,
 }
 
 struct CheckpointState<'a> {
@@ -8390,6 +8545,7 @@ struct SchedulerCheckpointState<'a> {
     remaining_quantum: u8,
     next_thread_id: u64,
     next_timer_sequence: u64,
+    next_request_sequence: u64,
 }
 
 fn decode_checkpoint(
@@ -8695,12 +8851,16 @@ fn decode_object_record(
     })
 }
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if program.methods.iter().any(|method| {
-        method
-            .instructions
+    let uses = |service| {
+        program
+            .methods
             .iter()
-            .any(|instruction| instruction.op == Op::SessionCall(SessionService::DelayNanos))
-    }) {
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| instruction.op == Op::SessionCall(service))
+    };
+    if uses(SessionService::HostEcho) {
+        SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
+    } else if uses(SessionService::DelayNanos) {
         SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
     } else if program.launch_constructor().is_some() {
         SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION
@@ -8729,8 +8889,11 @@ fn encode_scheduler_checkpoint(
     payload.u64(machine.selected.unwrap_or(0))?;
     payload.u8(machine.remaining_quantum)?;
     payload.u64(machine.next_thread_id)?;
-    if runtime_version == SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION {
+    if runtime_version >= SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION {
         payload.u64(machine.next_timer_sequence)?;
+    }
+    if runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION {
+        payload.u64(machine.engine.next_request_sequence)?;
     }
 
     payload.u16(machine.ready.len())?;
@@ -8798,6 +8961,14 @@ fn encode_scheduler_checkpoint(
                 payload.u8(2)?;
                 payload.u64(deadline)?;
                 payload.u64(sequence)?;
+            }
+            Some(SchedulerBlock::Host(pending)) => {
+                payload.u8(3)?;
+                payload.u64(pending.sequence)?;
+                payload.i32(pending.argument)?;
+                payload.u16(pending.caller_method)?;
+                payload.u16(pending.call_site_pc)?;
+                payload.u16(pending.continuation_pc)?;
             }
         }
         payload.u16(context.frames.len())?;
@@ -8871,6 +9042,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -8906,7 +9078,12 @@ fn decode_scheduler_checkpoint(
     };
     let remaining_quantum = reader.u8()?;
     let next_thread_id = reader.u64()?;
-    let next_timer_sequence = if runtime_version == SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION {
+    let next_timer_sequence = if runtime_version >= SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION {
+        reader.u64()?
+    } else {
+        1
+    };
+    let next_request_sequence = if runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION {
         reader.u64()?
     } else {
         1
@@ -9019,11 +9196,21 @@ fn decode_scheduler_checkpoint(
         let blocked = match reader.u8()? {
             0 => None,
             1 => Some(SchedulerBlock::Monitor(ObjectId(reader.u16()?))),
-            2 if runtime_version == SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION => {
+            2 if runtime_version >= SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION => {
                 Some(SchedulerBlock::Timer {
                     deadline: reader.u64()?,
                     sequence: reader.u64()?,
                 })
+            }
+            3 if runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION => {
+                Some(SchedulerBlock::Host(PendingHostCall {
+                    operation: HostOperation::Echo,
+                    sequence: reader.u64()?,
+                    argument: reader.i32()?,
+                    caller_method: reader.u16()?,
+                    call_site_pc: reader.u16()?,
+                    continuation_pc: reader.u16()?,
+                }))
             }
             _ => return Err(CheckpointError::InvalidEncoding),
         };
@@ -9108,6 +9295,7 @@ fn decode_scheduler_checkpoint(
         remaining_quantum,
         next_thread_id,
         next_timer_sequence,
+        next_request_sequence,
     })
 }
 
@@ -9383,8 +9571,15 @@ fn validate_checkpoint_state(
 
 #[derive(Clone, Copy)]
 enum SchedulerRequestedFact {
-    Frame { index: usize, check_stack: bool },
-    Caller { parent: usize, child: usize },
+    Frame {
+        index: usize,
+        check_stack: bool,
+        pending_result: bool,
+    },
+    Caller {
+        parent: usize,
+        child: usize,
+    },
 }
 
 fn validate_scheduler_checkpoint_state(
@@ -9402,6 +9597,7 @@ fn validate_scheduler_checkpoint_state(
         remaining_quantum,
         next_thread_id,
         next_timer_sequence,
+        next_request_sequence,
     } = state;
     let launch_constructor = program.launch_constructor();
     if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
@@ -9574,7 +9770,7 @@ fn validate_scheduler_checkpoint_state(
         }
     }
 
-    if next_thread_id <= max_thread_id || next_timer_sequence == 0 {
+    if next_thread_id <= max_thread_id || next_timer_sequence == 0 || next_request_sequence == 0 {
         return Err(CheckpointError::InvalidEncoding);
     }
     if let Some(selected_id) = selected {
@@ -9652,6 +9848,7 @@ fn validate_scheduler_checkpoint_state(
         }
     }
     let mut timer_sequences = BTreeMap::new();
+    let mut host_sequences = BTreeMap::new();
     for context in contexts {
         let Some(blocked) = context.blocked else {
             continue;
@@ -9685,6 +9882,27 @@ fn validate_scheduler_checkpoint_state(
                     return Err(CheckpointError::InvalidFrame);
                 }
             }
+            SchedulerBlock::Host(pending) => {
+                if pending.operation != HostOperation::Echo
+                    || pending.sequence == 0
+                    || pending.sequence >= next_request_sequence
+                    || host_sequences.insert(pending.sequence, ()).is_some()
+                {
+                    return Err(CheckpointError::InvalidEncoding);
+                }
+                if frame.position == 0
+                    || frame.method != pending.caller_method
+                    || method.instructions[frame.position].pc != pending.continuation_pc
+                {
+                    return Err(CheckpointError::InvalidFrame);
+                }
+                let call = &method.instructions[frame.position - 1];
+                if call.pc != pending.call_site_pc
+                    || call.op != Op::SessionCall(SessionService::HostEcho)
+                {
+                    return Err(CheckpointError::InvalidFrame);
+                }
+            }
         }
     }
 
@@ -9706,11 +9924,14 @@ fn validate_scheduler_checkpoint_state(
             requests
                 .try_reserve(1)
                 .map_err(|_| CheckpointError::AllocationFailed)?;
+            let top = depth + 1 == context.frames.len();
+            let pending_result = top && matches!(context.blocked, Some(SchedulerBlock::Host(_)));
             requests.push((
-                frame.position,
+                frame.position - usize::from(pending_result),
                 SchedulerRequestedFact::Frame {
                     index: flat_index,
-                    check_stack: depth + 1 == context.frames.len(),
+                    check_stack: top && !pending_result,
+                    pending_result,
                 },
             ));
         }
@@ -9776,9 +9997,13 @@ fn validate_scheduler_checkpoint_state(
             })?;
         for ((position, request), shape) in requests.iter().zip(shapes.iter()) {
             match *request {
-                SchedulerRequestedFact::Frame { index, check_stack } => {
+                SchedulerRequestedFact::Frame {
+                    index,
+                    check_stack,
+                    pending_result,
+                } => {
                     let frame = flat_frames[index];
-                    if frame.position != *position {
+                    if frame.position != *position + usize::from(pending_result) {
                         return Err(CheckpointError::InvalidFrame);
                     }
                     validate_scheduler_frame_against_shape(
@@ -9788,6 +10013,20 @@ fn validate_scheduler_checkpoint_state(
                         objects,
                         check_stack,
                     )?;
+                    if pending_result {
+                        let Some((VerificationValue::Int, prefix)) = shape.stack.split_last()
+                        else {
+                            return Err(CheckpointError::InvalidFrame);
+                        };
+                        if frame.stack.len() != prefix.len() {
+                            return Err(CheckpointError::InvalidFrame);
+                        }
+                        for (actual, expected) in frame.stack.iter().zip(prefix) {
+                            validate_scheduler_value_against_fact(
+                                *actual, *expected, program, objects,
+                            )?;
+                        }
+                    }
                 }
                 SchedulerRequestedFact::Caller { parent, child } => {
                     let caller = flat_frames[parent];

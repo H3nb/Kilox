@@ -17,10 +17,10 @@ use sha2::{Digest, Sha256};
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::execution::{
-    CheckpointError, ExecutionError, IntProgram, ObjectId, PackageProgramError, PrepareError,
-    SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
-    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_CHECKPOINT_BYTES,
-    MAX_VIRTUAL_NANOS,
+    CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
+    HostToken, IntProgram, ObjectId, PackageProgramError, PrepareError, SchedulerActivationError,
+    SchedulerMachine, SchedulerRunStop, SchedulerStep, SessionCallOutcome, SessionService,
+    SessionServiceHandler, MAX_CHECKPOINT_BYTES, MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 use resource_streams::ResourceStreams;
@@ -155,6 +155,28 @@ impl<'a> HeadlessSession<'a> {
 
     pub fn scheduler(&self) -> &SchedulerMachine {
         &self.scheduler
+    }
+
+    /// Binds callback authority to identities supplied by the embedding.
+    pub fn bind_host<P: HostIdentityProvider>(
+        &mut self,
+        provider: &mut P,
+    ) -> Result<(), HostBindingError> {
+        self.scheduler.bind_host(provider)
+    }
+
+    /// Permanently revokes callback delivery to this session.
+    pub fn retire_host(&mut self) -> Result<(), HostBindingError> {
+        self.scheduler.retire_host()
+    }
+
+    /// Delivers a result to the one context awaiting this request token.
+    pub fn complete_host_request(
+        &mut self,
+        token: HostToken,
+        result: i32,
+    ) -> Result<(), HostEventError> {
+        self.scheduler.complete_host_request(token, result)
     }
 
     pub fn surface(&self) -> &Surface {
@@ -310,9 +332,31 @@ impl<'a> HeadlessSession<'a> {
     /// Stages all session-owned state before restoring the scheduler.
     /// A failure preserves the current session.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), SessionError> {
+        self.restore_checkpoint_inner(image, None)
+    }
+
+    /// Restores a session and reserves fresh callback authority as needed.
+    /// The embedding can then inspect the reissued requests on the scheduler.
+    pub fn restore_checkpoint_with_provider<P: HostIdentityProvider>(
+        &mut self,
+        image: &[u8],
+        provider: &mut P,
+    ) -> Result<(), SessionError> {
+        self.restore_checkpoint_inner(image, Some(provider))
+    }
+
+    fn restore_checkpoint_inner(
+        &mut self,
+        image: &[u8],
+        provider: Option<&mut dyn HostIdentityProvider>,
+    ) -> Result<(), SessionError> {
         let candidate = decode_image(image, &self.package_digest, &self.archive)?;
         self.scheduler
-            .restore_checkpoint_with_time(candidate.scheduler, Some(candidate.timeline.now_nanos()))
+            .restore_checkpoint_with_context(
+                candidate.scheduler,
+                Some(candidate.timeline.now_nanos()),
+                provider,
+            )
             .map_err(SessionError::CoreCheckpoint)?;
         self.surface = candidate.surface;
         self.records = candidate.records;
@@ -391,6 +435,7 @@ impl SessionServiceHandler for ServiceState<'_, '_> {
                     .ok_or(rejected)?;
                 return Ok(SessionCallOutcome::DelayUntil(deadline));
             }
+            SessionService::HostEcho => unreachable!("echo dispatches through scheduler authority"),
         }
         .map(SessionCallOutcome::Returned)
     }

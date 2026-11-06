@@ -348,6 +348,11 @@ multi-entry closure. This avoids giving the existing singleton callback false
 multi-thread semantics. The per-thread host model is a prerequisite for the
 later concurrent host/service integration, not a test-only success return.
 
+The local session backend now exercises two or more outstanding pure Echo
+calls with separate suspended contexts. It uses the existing callback
+identity provider and accepts results only through the current activation.
+The original singleton retains its existing restore and cancellation rules.
+
 ## Safepoints and checkpoint contract
 
 The global safepoint is between completed guest instructions and scheduler or
@@ -525,6 +530,15 @@ call, with its prepared zero result. The outer session image supplies the
 clock. Session restore also checks that any future timer is within the
 maximum positive delay of that clock. The CLDC `Thread` and `Object`
 timer APIs remain separate.
+
+Scheduler runtime token 13 identifies a bundle with a reachable session
+Echo call. It stores the timer sequence followed by the next u64 request
+sequence. Block tag 3 carries the u64 request sequence, i32 argument, and
+u16 caller method, call-site PC, and continuation PC. The token implies
+the pure Echo operation. Each record belongs to its context. Restore
+checks the call-site instruction and the verifier facts for the frame
+with its consumed argument and absent result. Binding identities stay in
+the embedding. Failed restore preserves the previous binding and requests.
 
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded

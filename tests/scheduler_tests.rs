@@ -137,6 +137,8 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
             SchedulerStep::ReturnedVoid { .. } => panic!("integer root returned void"),
             SchedulerStep::MonitorBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::HostRequested { .. }
+            | SchedulerStep::HostPrecondition(_)
             | SchedulerStep::Quiescent => {
                 panic!("integer scheduler fixture blocked unexpectedly")
             }
@@ -166,6 +168,8 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
             SchedulerStep::ReturnedVoid { .. } => panic!("restored integer root returned void"),
             SchedulerStep::MonitorBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::HostRequested { .. }
+            | SchedulerStep::HostPrecondition(_)
             | SchedulerStep::Quiescent => {
                 panic!("restored integer fixture blocked unexpectedly")
             }
@@ -410,6 +414,8 @@ fn scheduler_steps_until_complete(vm: &mut SchedulerMachine) -> Vec<SchedulerSte
             SchedulerStep::ReturnedVoid { .. } => panic!("nested-helper root returned void"),
             SchedulerStep::MonitorBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::HostRequested { .. }
+            | SchedulerStep::HostPrecondition(_)
             | SchedulerStep::Quiescent => {
                 panic!("nested-helper fixture blocked unexpectedly")
             }
@@ -498,6 +504,8 @@ fn assert_scheduler_failure_atomic(
             SchedulerStep::ReturnedVoid { .. } => panic!("resource root returned void"),
             SchedulerStep::MonitorBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::HostRequested { .. }
+            | SchedulerStep::HostPrecondition(_)
             | SchedulerStep::Quiescent => {
                 panic!("resource context blocked unexpectedly")
             }
@@ -775,6 +783,8 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
             ),
             SchedulerStep::MonitorBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
+            | SchedulerStep::HostRequested { .. }
+            | SchedulerStep::HostPrecondition(_)
             | SchedulerStep::Quiescent => {
                 panic!("integer scheduler witness blocked unexpectedly")
             }
