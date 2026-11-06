@@ -40,6 +40,8 @@ fn timers_preserve_peer_progress_and_wake_order_after_restore() {
     let mut target = session();
     target.restore_checkpoint(&image).unwrap();
     assert_eq!(target.checkpoint().unwrap(), image);
+    target.timeline_mut().advance(4).unwrap();
+    let before = target.checkpoint().unwrap();
     for invalid in [
         replace_early_timer(&image, 5, 1),
         replace_early_timer(&image, i32::MAX as u64 + 1, 2),
@@ -50,10 +52,9 @@ fn timers_preserve_peer_progress_and_wake_order_after_restore() {
                 CheckpointError::InvalidEncoding
             ))
         );
-        assert_eq!(target.checkpoint().unwrap(), image);
+        assert_eq!(target.checkpoint().unwrap(), before);
     }
 
-    target.timeline_mut().advance(4).unwrap();
     assert_eq!(target.run(200), SchedulerRunStop::Quiescent);
     assert_eq!(target.scheduler().thread_terminal_outcome(2), None);
     target.timeline_mut().advance(1).unwrap();
