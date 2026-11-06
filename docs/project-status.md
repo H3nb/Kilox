@@ -26,7 +26,7 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `ffb66324a913ad2fcd13120fd70377ca9e1e4cab` runs
+The local experiment at `7669f4d657e61d4cc149f9ada01d15339aeef442` runs
 explicit roots from a JAR in an isolated headless session. The host can read
 package resources and use the session-owned offscreen surface and bounded
 record collection. See the [session image contract](architecture.md#experimental-headless-session-image),
@@ -41,13 +41,20 @@ output while preserving the trace. The original v1 image also restored,
 with an empty record collection. Failed restore tests preserve all three
 components for malformed data and a changed package.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 135 unit/integration
-tests and one compile-fail doctest passed. The original session JAR rebuilt
-with its [recorded digest](../tests/fixtures/README.md).
+A separate [host record slot](architecture.md#isolated-host-record-slot)
+persists records across ordinary restart without restoring VM or raster
+state. On Windows, an independent four-process probe rejected a competing
+opener, preserved the committed file after a controlled exit before rename,
+and loaded the successful retry from another fresh process. Checkpoint
+restore leaves the committed file intact. Power-loss durability and shared
+storage remain open.
+
+On Windows MSVC, formatting, locked Clippy, locked build, 137 unit/integration
+tests and one compile-fail doctest passed. The session JAR uses original
+fixtures with [recorded provenance](../tests/fixtures/README.md).
 
 This branch is unpublished and has no GitHub CI. General class loading,
 class initialization, arrays, the CLDC class library, Thread/Runnable,
 and wait/notify remain open. Manifest/JAD selection, guest resource access,
-MIDlet lifecycle, input, LCDUI, guest RMS operations, and ordinary RMS
-persistence are pending. Public acceptance still requires the standards/use
-basis in issue #30.
+MIDlet lifecycle, input, LCDUI, and guest RMS operations are pending. Public
+acceptance still requires the standards/use basis in issue #30.
