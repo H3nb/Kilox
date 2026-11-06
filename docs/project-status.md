@@ -26,20 +26,22 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `6901044e15cdd253e9f56c26c5d63d007a69c4a0` runs
+The local experiment at `d6849b6f6efdfc2f95cbac4a877805cc05a8af48` runs
 explicit roots from a JAR in an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
-input timeline. See the [session image contract](architecture.md#experimental-headless-session-image),
+input timeline. It can dispatch a due input to a completed prepared root,
+which gets a fresh activation ID and retains shared guest state. See the
+[session image contract](architecture.md#experimental-headless-session-image),
 [execution contract](wp02-execution-contract.md), and
 [concurrency contract](wp05-concurrency-contract.md).
 
-The v3 session image binds the exact JAR through SHA-256 and captures the v7
+The v3 session image binds the exact JAR through SHA-256 and captures the
 scheduler, raster, records, clock, and queued input. A fresh process restored
-a 3,871-byte image and reproduced the scheduler trace and host-rendered
-response to three ordered inputs. Changing the saved key code changed that
-response while preserving the scheduler trace. The original v2 image
-restored with records intact and an empty timeline at time zero. Failed
-restore tests preserve the target for malformed data and a changed package.
+a 3,749-byte image and continued a reactivated root with an identical trace
+and result of 17. Editing a queued key in a separate image routed dispatch
+to another prepared root, which returned 7. The decoder rejected a
+reactivated ID under the legacy scheduler token and restored an original
+runtime-token-7 image with its initial IDs.
 
 A separate [host record slot](architecture.md#isolated-host-record-slot)
 persists records across ordinary restart without restoring VM or raster
@@ -49,12 +51,12 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 139 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 140 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
 This branch is unpublished and has no GitHub CI. General class loading,
 class initialization, arrays, the CLDC class library, Thread/Runnable,
 and wait/notify remain open. Manifest/JAD selection, guest resource access,
-MIDlet lifecycle, guest input dispatch, LCDUI, and guest RMS operations are
+MIDlet lifecycle, guest LCDUI input dispatch, and guest RMS operations are
 pending. Public acceptance still requires the standards/use basis in issue #30.
