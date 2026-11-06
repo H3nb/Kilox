@@ -343,6 +343,7 @@ enum Op {
     Increment(usize, i32),
     Add,
     Subtract,
+    Multiply,
     AddLong,
     SubtractLong,
     NegateLong,
@@ -1016,6 +1017,7 @@ impl MethodProgram {
                 0x4b..=0x4e if allow_reference_ops => Op::StoreReference((opcode - 0x4b) as usize),
                 0x60 => Op::Add,
                 0x64 => Op::Subtract,
+                0x68 => Op::Multiply,
                 0x61 if allow_reference_ops => Op::AddLong,
                 0x65 if allow_reference_ops => Op::SubtractLong,
                 0x75 if allow_reference_ops => Op::NegateLong,
@@ -1397,7 +1399,7 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::Add | Op::Subtract => {
+                Op::Add | Op::Subtract | Op::Multiply => {
                     let rhs = pop_type(&mut out.stack, instruction.pc)?;
                     let lhs = pop_type(&mut out.stack, instruction.pc)?;
                     if lhs != VerificationValue::Int || rhs != VerificationValue::Int {
@@ -7071,23 +7073,20 @@ impl IntMachine {
                 };
                 frame.locals[local] = Some(Value::Int(value.wrapping_add(amount)));
             }
-            Op::Add => {
+            Op::Add | Op::Subtract | Op::Multiply => {
                 let Some(Value::Int(rhs)) = frame.stack.pop() else {
                     unreachable!("validated RHS")
                 };
                 let Some(Value::Int(lhs)) = frame.stack.pop() else {
                     unreachable!("validated LHS")
                 };
-                frame.stack.push(Value::Int(lhs.wrapping_add(rhs)));
-            }
-            Op::Subtract => {
-                let Some(Value::Int(rhs)) = frame.stack.pop() else {
-                    unreachable!("validated RHS")
+                let value = match instruction.op {
+                    Op::Add => lhs.wrapping_add(rhs),
+                    Op::Subtract => lhs.wrapping_sub(rhs),
+                    Op::Multiply => lhs.wrapping_mul(rhs),
+                    _ => unreachable!("integer arithmetic instruction"),
                 };
-                let Some(Value::Int(lhs)) = frame.stack.pop() else {
-                    unreachable!("validated LHS")
-                };
-                frame.stack.push(Value::Int(lhs.wrapping_sub(rhs)));
+                frame.stack.push(Value::Int(value));
             }
             Op::AddLong | Op::SubtractLong => {
                 let Some(Value::Long(rhs)) = frame.stack.pop() else {
@@ -10917,6 +10916,7 @@ mod tests {
     fn rejects_invalid_shapes_before_execution() {
         for (bytes, stack, expected) in [
             (&[0x60, 0xac][..], 2, PrepareErrorKind::StackUnderflow),
+            (&[0x04, 0x68, 0xac][..], 2, PrepareErrorKind::StackUnderflow),
             (&[0x08, 0xac][..], 0, PrepareErrorKind::StackOverflow),
             (&[0x10][..], 1, PrepareErrorKind::TruncatedOperand),
             (&[0x11, 0x01][..], 1, PrepareErrorKind::TruncatedOperand),
@@ -10942,6 +10942,16 @@ mod tests {
         assert_eq!(vm.operand_stack(), &[Value::Int(-32768), Value::Int(-1)]);
         assert_eq!(vm.run(2), Some(-32767));
         assert_eq!(vm.step(), Step::AlreadyReturned(-32767));
+    }
+
+    #[test]
+    fn integer_multiplication_wraps_to_the_low_32_bits() {
+        // sipush -32768; sipush -32768; imul; iconst_3; imul; ireturn
+        let code = [0x11, 0x80, 0, 0x11, 0x80, 0, 0x68, 0x06, 0x68, 0xac];
+        let mut vm = IntMachine::new(verified(&code, 2).unwrap());
+        assert_eq!(vm.run(3), None);
+        assert_eq!(vm.operand_stack(), &[Value::Int(1 << 30)]);
+        assert_eq!(vm.run(3), Some(-(1 << 30)));
     }
 
     #[test]

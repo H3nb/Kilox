@@ -5,16 +5,16 @@ public final class CallbackSequenceProof {
     private int trace;
 
     public void enter() {
-        trace += 1;
+        trace = trace * 10 + 1;
         SessionClock.delayNanos(5);
-        trace += 2;
+        trace = trace * 10 + 2;
     }
 
     public void suspend() {
-        trace += 4;
+        trace = trace * 10 + 3;
     }
 
     public void close() {
-        trace += 8;
+        trace = trace * 10 + 4;
     }
 }

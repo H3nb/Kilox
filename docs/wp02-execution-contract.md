@@ -56,6 +56,7 @@ resolution, initialization, object allocation or instance methods occur.
 | `istore`, `istore_0`–`istore_3` | Store an `int` into an in-range local |
 | `iinc` | Add signed 8-bit immediate to initialized integer local, wrapping as Java `int` |
 | `iadd`, `isub` | Signed 32-bit arithmetic with two's-complement wraparound |
+| `imul` (local experiment) | Pop two `int` values and push the low 32 bits of their product, following [JVMS Second Edition, chapter 6](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html#imul) |
 | `if_icmpeq`, `if_icmpne`, `if_icmplt`, `if_icmpge`, `if_icmpgt`, `if_icmple` | Pop two `int` values; evaluate signed comparison; branch relative to opcode PC |
 | `goto` | Branch relative to opcode PC |
 | `ireturn` | Return one `int` |

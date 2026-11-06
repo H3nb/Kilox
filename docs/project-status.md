@@ -102,8 +102,9 @@ explicit enter, suspend, enter and close sequence. A second activation on
 the same slot was rejected while the first callback waited for a timer.
 After a fresh-process restore, a paused session resumed at 200% and
 completed the same sequence as the producer at normal speed. Both reached
-12 ns, kept one object and wrote identical 870-byte final images. The
-callbacks are public fixture methods selected by the host.
+12 ns, kept one object and wrote identical 881-byte final images. The
+callbacks are public fixture methods selected by the host. The fixture
+uses the local `imul` instruction to record callback order as 123124.
 
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited

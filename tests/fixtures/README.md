@@ -144,8 +144,9 @@ The 1,029-byte JAR SHA-256 is
 `callback-sequence.jar` combines the original GPL-3.0-only
 `CallbackSequenceProof` with the recorded `SessionClock` declaration. An
 explicit enter, suspend, enter, close sequence updates one receiver's
-integer field to 18. Each enter adds 1 before a timer and 2 after it. Suspend
-adds 4 and close adds 8.
+integer field to 123124. Each enter appends digit 1 before a timer and 2
+after it. Suspend appends 3 and close appends 4. Each append multiplies the
+existing field by 10 before adding the digit.
 
 ```text
 java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -d target/callback-sequence-classes tests/fixtures/java/CallbackSequenceProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java
@@ -158,10 +159,10 @@ preverification. The second uses the previously recorded class hash.
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `java/CallbackSequenceProof.java` (UTF-8, LF) | `244a2c385c5e1e47d187d1ed42c986261f18fc0afd898a2f0744de7214470d9a` |
-| `CallbackSequenceProof.class` | `978e8093aa64182e749526a5e735b76ef2706803fc0f84f7399c85dc8a3c44fc` |
+| `java/CallbackSequenceProof.java` (UTF-8, LF) | `0b6391a72995b2648e03daaef117be8d71b1918a6132f2c0cda8d5120baad59d` |
+| `CallbackSequenceProof.class` | `6ab69e6304917b34c51cefc7717719be357f4372c372bdb929a9d10039e102a0` |
 | `org/j2mevm/probe/SessionClock.class` | `d4da592acdf71a81a423b245b98daf5daddf0ad33a506ad6069a4ed1a23fa45d` |
-| `callback-sequence.jar` (854 bytes) | `b8837e568c7eff936ebd7ad2152b757152ec8412683787e4b752ea510c9ac4f6` |
+| `callback-sequence.jar` (865 bytes) | `0cef8b40e4f4d66645801e5fad72cc3c68ac5b9d4b23fb9980260ce39d2cb35f` |
 
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 

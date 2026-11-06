@@ -56,21 +56,21 @@ fn no_argument_callbacks_keep_one_receiver_across_pause_and_restore() {
     assert_eq!(target.drive(2, 100), Ok(SchedulerRunStop::Quiescent));
     assert_eq!(trace(&target, receiver), 1);
     assert_eq!(target.drive(1, 100), Ok(SchedulerRunStop::Complete));
-    assert_eq!(trace(&target, receiver), 3);
+    assert_eq!(trace(&target, receiver), 12);
     assert_eq!(
         target.activate_callback(0, receiver, b"suspend", None),
         Ok(3)
     );
     assert_eq!(target.run(100), SchedulerRunStop::Complete);
-    assert_eq!(trace(&target, receiver), 7);
+    assert_eq!(trace(&target, receiver), 123);
 
     assert_eq!(target.activate_callback(0, receiver, b"enter", None), Ok(4));
     assert_eq!(target.run(100), SchedulerRunStop::Quiescent);
-    assert_eq!(trace(&target, receiver), 8);
+    assert_eq!(trace(&target, receiver), 1231);
     assert_eq!(target.drive(3, 100), Ok(SchedulerRunStop::Complete));
-    assert_eq!(trace(&target, receiver), 10);
+    assert_eq!(trace(&target, receiver), 12312);
     assert_eq!(target.activate_callback(0, receiver, b"close", None), Ok(5));
     assert_eq!(target.run(100), SchedulerRunStop::Complete);
-    assert_eq!(trace(&target, receiver), 18);
+    assert_eq!(trace(&target, receiver), 123124);
     assert_eq!(target.scheduler().object_count(), 1);
 }
