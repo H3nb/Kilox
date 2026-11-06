@@ -26,7 +26,7 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ## Local experimental branch (unpublished)
 
-The local experiment at `bd7ab14bec716a7cdafbdbb1c18183e219ddde95` runs
+The local experiment at `ceeac2e8d4e7273ef183e2601ae0377d99c71740` runs
 explicit roots or a concrete class's no-argument constructor from a JAR in
 an isolated headless session. The host can read
 package resources and use the session-owned raster, records, and virtual
@@ -36,7 +36,7 @@ fresh activation ID and uses the existing guest receiver. The host can
 also prepare callbacks that are unreachable from the launch roots. Prepared
 guest code can call project-owned services to read and write integer
 records, set raster pixels, read host-opened package streams, and suspend
-its context on a virtual timer. See the
+its context on a virtual timer or pure host request. See the
 [session image contract](architecture.md#experimental-headless-session-image),
 [scheduler contract](wp05-concurrency-contract.md), and
 [host boundary](wp04-host-feasibility-contract.md#synchronous-session-owned-services).
@@ -69,6 +69,14 @@ ahead of context 2. Checked tests also cover equal deadlines registered
 in reverse slot order, rejection of duplicate registration sequences,
 and rejection of deadlines beyond the allowed delay or clock horizon.
 
+An 848-byte image captured two pending host requests and a completed peer.
+A fresh process reserved callback identities and replayed the same guest
+trace when the host completed the second request first. Editing the
+second saved argument changed only its result from 17 to 25. Checked tests
+cover binding rotation, rejection of stale or duplicate tokens, and an
+invalid request sequence rejected before identity reservation. The earlier
+timer image also continued with its original ordering.
+
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
 callback, and saved a 3,736-byte image. A fresh process recovered the same
@@ -88,7 +96,7 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 153 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, 154 unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
