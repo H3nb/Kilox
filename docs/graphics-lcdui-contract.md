@@ -64,7 +64,7 @@ policy; mapping it to a guest outcome requires a separate contract.
 The API behavior references are the Oracle-hosted **MIDP 2.0 / JSR 118**
 [Graphics class](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
 (coordinate system, clipping, image anchors, `translate`, `setColor(int)`,
-`fillRect`, `drawRGB`, `drawImage`, `drawRegion`, `copyArea`)
+`fillRect`, `drawLine`, `drawRect`, `drawRGB`, `drawImage`, `drawRegion`, `copyArea`)
 and [Image.getRGB](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html#getRGB(int[],%20int,%20int,%20int,%20int,%20int,%20int)).
 The [Sprite transform fields](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html)
 define the interoperable transform values; Sprite objects, animation and
@@ -158,6 +158,31 @@ The runtime must also bound aggregate image count and pixel bytes; a per-image
 pixel bound is not an aggregate guest heap policy.
 Encoded image loading and PNG decoding remain unsupported.
 
+## Solid line and rectangle strokes
+
+`draw_line` includes both endpoints with a one-pixel solid stroke. MIDP 2.0
+Graphics leaves the exact diagonal samples unspecified, but requires clipping
+to preserve the samples of the original line. This backend canonicalizes the
+major axis in increasing order, then selects the nearest minor-axis pixel
+for each major-axis step. Half-way offsets round toward the minor endpoint.
+That tie rule and reversal-invariant sampling are project raster policy.
+The zero-length line draws one pixel.
+
+Only major-axis positions inside the clip are evaluated, using offsets from
+the original endpoints. Clipping does not restart the rounding phase.
+Widened coordinate arithmetic and u128 products handle signed-int endpoint
+extremes. Work per line is bounded by the clip width or height, with no
+allocation or iteration over the original possibly billion-pixel span.
+
+`draw_rect` outlines width+1 by height+1 pixels. Negative extents draw nothing;
+a zero extent collapses to a line or one pixel. Endpoint arithmetic is widened
+before addition. Corners are composited once per rectangle call, which is this
+backend's policy for Nokia ARGB colors. Drawing applies the same translation,
+clip and source-over rule on opaque or mutable ARGB image targets.
+Only solid strokes are supported; stroke-style selection and DOTTED remain
+unimplemented. These methods do not alter logical size, presentation, clock,
+or host pause/speed controls.
+
 ## Logical dimensions, render resolution, and presentation
 
 - **Logical size** defines guest Canvas/image coordinates, exact image readback,
@@ -212,7 +237,7 @@ Host pause/speed settings remain governed by the existing session contract.
 
 ## Reproduction and limits
 
-`cargo test --locked --test graphics_tests --test image_drawing_tests --test presentation_tests --test nokia_graphics_tests --test raster_image_tests` exercises
+`cargo test --locked --test graphics_tests --test image_drawing_tests --test presentation_tests --test nokia_graphics_tests --test raster_image_tests --test line_drawing_tests` exercises
 pixels, clip/translation, alpha, signed layouts, atomic rejection, distinct
 render/output sizes, input mapping and transformed image composition. These
 are original Rust tests, with no guest JAR or third-party sample. The following
@@ -225,6 +250,6 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-Fonts, lines/arcs, PNG decoding, Canvas/display lifecycle,
+Fonts, DOTTED strokes, arcs, PNG decoding, Canvas/display lifecycle,
 guest event dispatch, M3G, Mascot Capsule, shaders and graphics-state checkpoint
 integration remain outside this increment.

@@ -68,6 +68,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         width: 96,
         height: 64,
     });
+    graphics.state_mut().set_color(0x00dd_eeff);
+    graphics.draw_rect(Region {
+        x: 4,
+        y: 4,
+        width: 87,
+        height: 47,
+    });
+    graphics.draw_line(Point { x: 4, y: 48 }, Point { x: 91, y: 6 });
     let image = Surface::from_pixels(
         3,
         2,

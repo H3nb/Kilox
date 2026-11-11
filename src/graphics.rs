@@ -322,6 +322,88 @@ impl<'a> Graphics<'a> {
         }
     }
 
+    /// Solid one-pixel stroke with both endpoints included. The midpoint tie
+    /// rule is project policy; clipping retains the original line's samples.
+    pub fn draw_line(&mut self, from: Point, to: Point) {
+        self.draw_line_wide(
+            (i64::from(from.x), i64::from(from.y)),
+            (i64::from(to.x), i64::from(to.y)),
+        );
+    }
+
+    /// Solid outline occupying width+1 by height+1 pixels. Negative extents
+    /// draw nothing; a zero extent collapses to a line or one pixel. Corners
+    /// are composited once per call, including with Nokia ARGB colors.
+    pub fn draw_rect(&mut self, region: Region) {
+        if region.width < 0 || region.height < 0 {
+            return;
+        }
+        let (left, top) = (i64::from(region.x), i64::from(region.y));
+        let right = left + i64::from(region.width);
+        let bottom = top + i64::from(region.height);
+        if region.width == 0 || region.height == 0 {
+            self.draw_line_wide((left, top), (right, bottom));
+            return;
+        }
+        self.draw_line_wide((left, top), (right, top));
+        self.draw_line_wide((left, bottom), (right, bottom));
+        if region.height > 1 {
+            self.draw_line_wide((left, top + 1), (left, bottom - 1));
+            self.draw_line_wide((right, top + 1), (right, bottom - 1));
+        }
+    }
+
+    fn draw_line_wide(&mut self, mut from: (i64, i64), mut to: (i64, i64)) {
+        let clip = self.state.clip;
+        if clip.width == 0 || clip.height == 0 || self.state.alpha() == 0 {
+            return;
+        }
+        for point in [&mut from, &mut to] {
+            point.0 += i64::from(self.state.translation.x);
+            point.1 += i64::from(self.state.translation.y);
+        }
+        let steep = (to.1 - from.1).abs() > (to.0 - from.0).abs();
+        if steep {
+            std::mem::swap(&mut from.0, &mut from.1);
+            std::mem::swap(&mut to.0, &mut to.1);
+        }
+        if from.0 > to.0 {
+            std::mem::swap(&mut from, &mut to);
+        }
+        let (major_start, major_size, minor_start, minor_size) = if steep {
+            (clip.origin.y, clip.height, clip.origin.x, clip.width)
+        } else {
+            (clip.origin.x, clip.width, clip.origin.y, clip.height)
+        };
+        let first = from.0.max(i64::from(major_start));
+        let end = (to.0 + 1).min(i64::from(major_start) + i64::from(major_size));
+        let minor_start = i64::from(minor_start);
+        let minor_end = minor_start + i64::from(minor_size);
+        let length = (to.0 - from.0) as u128;
+        let rise = (to.1 - from.1).unsigned_abs() as u128;
+        let sign = if to.1 < from.1 { -1 } else { 1 };
+        let stride = self.target.dimensions().0 as usize;
+        let color = self.state.color;
+        let pixels = self.target.pixels_mut();
+        // Evaluate original-line samples directly, rather than restarting a
+        // rasterizer at clipped endpoints. Work is bounded by the clip extent.
+        for major in first..end {
+            let step = (major - from.0) as u128;
+            let offset = (rise * step + length / 2).checked_div(length).unwrap_or(0);
+            let minor = from.1 + sign * offset as i64;
+            if !(minor_start..minor_end).contains(&minor) {
+                continue;
+            }
+            let (x, y) = if steep {
+                (minor, major)
+            } else {
+                (major, minor)
+            };
+            let index = y as usize * stride + x as usize;
+            pixels[index] = source_over(color, pixels[index]);
+        }
+    }
+
     pub fn draw_image(
         &mut self,
         image: &Surface,
