@@ -1000,6 +1000,79 @@
       "sha256": "d11f4fcef4b8d9586c49fd4994296d911858eaf6bd7c27ade1d0307f3d7fe486",
       "expected": "intCheck()I and longCheck()I return 42. They exercise all requested int/long bitwise and shift operations, complement by XOR with -1, negative/zero/31/32/33/63/64/65/large distances, signed versus logical right shift, high-bit results and both zero/nonzero bit patterns. checkpointRoot()I returns 42 with checkpointLong=0x1122334455667788, checkpointResult=0x112233445566778f and checkpointState=10; its suspended helper executes longLeft and longXor while the caller retains checkpointLong as a long operand prefix.",
       "specification": "JVMS Second Edition Chapter 6 instruction descriptions for iand, ior, ixor, ishl, ishr, iushr, land, lor, lxor, lshl, lshr and lushr. Int shift distances use their low 5 bits; long shift distances use their low 6 bits and remain int values. Arithmetic right shift sign-extends, logical right shift zero-fills, and left-shift overflow bits are discarded. This is not a CLDC conformance claim."
+    },
+    {
+      "path": "arithmetic-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored arithmetic proof source and deterministic single-class packaging",
+      "sources": [
+        {
+          "path": "java/ArithmeticProof.java",
+          "sha256": "9f56913f4385dfa1a980c522ab27a5dbc3859dbfe14546dd26b0843592ea88d0"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
+      "compiler_input_note": "Compiler input staged as UTF-8 with LF line endings.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/arithmetic-classes target/arithmetic-input/ArithmeticProof.java target/arithmetic-input/ArithmeticCallbackProof.java",
+      "packaging": "python tests/fixtures/generate_arithmetic.py target/arithmetic-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; one application class only",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ArithmeticProof.class",
+          "sha256": "d4c36eb6caac2d40077eefdcfe5c93880ad7cbb81905f98cf858a69a7c75d230"
+        }
+      ],
+      "bytes": 2003,
+      "sha256": "069c0e0618ea48237d01f2ffbd5243e0823446150acf28abadef0bb98808c28a",
+      "expected": "arithmetic()I returns 42 after checking ineg overflow at Integer.MIN_VALUE, truncating signed int/long division and remainder, both MIN_VALUE/-1 cases, overflowing long multiplication, zero-extended char conversion, sign-extended short conversion, and catchable zero-divisor faults from idiv/ldiv/irem/lrem. Each zero-divisor form selects ArithmeticException ahead of RuntimeException and Exception. caughtRoot()I returns 42 with caughtBefore=41, caughtAfter=49, caughtLoop=3 and caughtFault retaining the caught exception; its loop follows the catch for bounded continuation. uncaughtRoot()I throws ArithmeticException after uncaughtBefore=73.",
+      "specification": "JVMS Second Edition Chapter 6 instructions ineg, idiv, irem, i2c, i2s, lmul, ldiv and lrem. This is a bounded opcode fixture, not a CLDC conformance or certification claim and not a separate use-rights determination."
+    },
+    {
+      "path": "compiled/ArithmeticProof.class",
+      "source": "java/ArithmeticProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Same original arithmetic source compiled separately for the legacy typed singleton class-version contract",
+      "source_sha256": "9f56913f4385dfa1a980c522ab27a5dbc3859dbfe14546dd26b0843592ea88d0",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
+      "compiler_input_note": "Compiler input staged as UTF-8 with LF line endings.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled target/arithmetic-input/ArithmeticProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1863,
+      "sha256": "ff0df816c577ee5b89c88c4183293f596906816874259ffc3f4af1c432ff2da3",
+      "expected": "arithmetic()I returns 42 after checking ineg overflow at Integer.MIN_VALUE, truncating signed int/long division and remainder, both MIN_VALUE/-1 cases, overflowing long multiplication, zero-extended char conversion, sign-extended short conversion, and catchable zero-divisor faults from idiv/ldiv/irem/lrem. caughtRoot()I returns 42 with caughtBefore=41, caughtAfter=49, caughtLoop=3 and caughtFault retaining the caught exception; uncaughtRoot()I throws ArithmeticException after uncaughtBefore=73.",
+      "specification": "JVMS Second Edition Chapter 6 instructions ineg, idiv, irem, i2c, i2s, lmul, ldiv and lrem. This is a bounded opcode fixture, not a CLDC conformance or certification claim and not a separate use-rights determination."
+    },
+    {
+      "path": "arithmetic-callback-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored scalar callback and deterministic single-class packaging",
+      "sources": [
+        {
+          "path": "java/ArithmeticCallbackProof.java",
+          "sha256": "3f5aae8b27a7b8f0b64e3903eed477d996f9d55e99c5d793f7d67e856c7f19ba"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
+      "compiler_input_note": "Compiler input staged as UTF-8 with LF line endings.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/arithmetic-classes target/arithmetic-input/ArithmeticProof.java target/arithmetic-input/ArithmeticCallbackProof.java",
+      "packaging": "python tests/fixtures/generate_arithmetic.py target/arithmetic-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; one application class only",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ArithmeticCallbackProof.class",
+          "sha256": "5634d2c975fb07f5ba5b18f738d0edc1b17cdbfa06931fba0870c370d8b7ceef"
+        }
+      ],
+      "bytes": 718,
+      "sha256": "0c98b132e85564afaca472b3c77b19d5b288f03eba7db820290e14e135a8c727",
+      "expected": "Instantiate ArithmeticCallbackProof with its public no-argument constructor and invoke public tick(int) with 7 then 0 in one spawned context. The private scalar fields end at tickCount=2, quotient=12, arithmeticFaults=1 and unexpectedFaults=0; savedFault retains the caught ArithmeticException. The class contains no array or LCDUI fields and the JAR contains no API classes.",
+      "specification": "JVMS Second Edition Chapter 6 idiv and exception-handler selection. This is an original callback fixture, not a CLDC conformance or certification claim and not a separate use-rights determination."
     }
   ]
 }

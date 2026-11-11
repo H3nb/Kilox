@@ -899,3 +899,48 @@ CLDC-preverified. Checked tests execute both and resume snapshots at each
 instruction. A separate producer exits with a live long/int shift stack and
 a suspended long caller prefix; a fresh restorer matches the outcome, exact
 long statics and last live image before return.
+
+## Original integer arithmetic fixtures
+
+`arithmetic-45_3.jar` contains only `ArithmeticProof.class`;
+`arithmetic-callback-45_3.jar` contains only the scalar
+`ArithmeticCallbackProof.class`. The source files and deterministic packaging
+generator are original GPL-3.0-only project materials. Neither JAR contains
+Java API or SDK classes. `compiled/ArithmeticProof.class` is a separate 48.0
+build of the same arithmetic source for the legacy typed singleton path; its
+state fields are private. None of these class files is CLDC-preverified.
+
+Compile the 45.3 classes and package both JARs with ECJ 3.26.0 on Microsoft
+OpenJDK 17.0.20:
+
+```text
+python -c "from pathlib import Path; source=Path('tests/fixtures/java'); target=Path('target/arithmetic-input'); target.mkdir(parents=True, exist_ok=True); [(target/name).write_bytes((source/name).read_bytes().replace(b'\r\n', b'\n').replace(b'\r', b'\n')) for name in ('ArithmeticProof.java', 'ArithmeticCallbackProof.java')]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/arithmetic-classes target/arithmetic-input/ArithmeticProof.java target/arithmetic-input/ArithmeticCallbackProof.java
+python tests/fixtures/generate_arithmetic.py target/arithmetic-classes
+```
+
+Compile the typed-only class separately:
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled target/arithmetic-input/ArithmeticProof.java
+```
+
+`arithmetic()I` returns 42 after exercising signed truncating int and long
+division/remainder, zero-divisor `ArithmeticException` handling for all four
+forms, minimum-value divided by -1, int negation overflow, long multiplication
+overflow, and the low-16-bit `char`/`short` conversions. `caughtRoot()I`
+returns 42 after retaining the caught exception in `caughtFault`, writing
+`caughtBefore=41`, and completing the post-catch loop with
+`caughtAfter=49` and `caughtLoop=3`. `uncaughtRoot()I` leaves
+`uncaughtBefore=73` before its division fault escapes. The separate callback
+fixture's public no-argument constructor and `tick(int)` can run in an
+independent context: after `tick(7)` and `tick(0)`, its private fields are
+`tickCount=2`, `quotient=12`, `arithmeticFaults=1`, and
+`unexpectedFaults=0`, with `savedFault` retaining the caught exception.
+Source/class/JAR hashes and exact behavior are in [manifest.json](manifest.json).
+
+The behavior basis is the JVMS Second Edition Chapter 6 descriptions for
+[`ineg`, `idiv`, `irem`, `i2c`, and `i2s`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)
+and [`lmul`, `ldiv`, and `lrem`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html).
+The fixtures establish these bounded opcode cases; they do not establish CLDC
+conformance, certification, or separate use rights.
