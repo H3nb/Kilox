@@ -31,6 +31,8 @@ const SCHEDULER_ARRAYCOPY_RUNTIME_VERSION: u16 = 20;
 const LCDUI_CHECKPOINT_FORMAT_VERSION: u16 = 9;
 const LCDUI_CHECKPOINT_RUNTIME_VERSION: u16 = 10;
 const SCHEDULER_LCDUI_RUNTIME_VERSION: u16 = 21;
+const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
+const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
 pub(crate) const MAX_LCDUI_CHECKPOINT_BYTES: usize = 12 * 1024 * 1024;
 const SYSTEM_CLASS_NAME: &[u8] = b"java/lang/System";
 const SYSTEM_ARRAYCOPY_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;ILjava/lang/Object;II)V";
@@ -417,6 +419,9 @@ enum Op {
     Add,
     Subtract,
     Multiply,
+    Divide,
+    Remainder,
+    Negate,
     And,
     Or,
     Xor,
@@ -424,6 +429,8 @@ enum Op {
     ShiftRight,
     UnsignedShiftRight,
     IntToByte,
+    IntToChar,
+    IntToShort,
     NewArray(ArrayKind),
     ArrayLength,
     ArrayLoad(ArrayKind),
@@ -432,6 +439,9 @@ enum Op {
     Lcdui(LcduiCall),
     AddLong,
     SubtractLong,
+    MultiplyLong,
+    DivideLong,
+    RemainderLong,
     AndLong,
     OrLong,
     XorLong,
@@ -495,6 +505,7 @@ enum ClassId {
     Graphics,
     IllegalArgumentException,
     IllegalStateException,
+    ArithmeticException,
     User(u16),
 }
 
@@ -533,7 +544,7 @@ fn is_array_exception(class: ClassId) -> bool {
     )
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 16;
+const BOOTSTRAP_CLASS_COUNT: usize = 17;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -634,6 +645,11 @@ impl ClassEnvironment {
             (
                 ClassId::IllegalStateException,
                 b"java/lang/IllegalStateException".as_slice(),
+                Some(ClassId::RuntimeException),
+            ),
+            (
+                ClassId::ArithmeticException,
+                b"java/lang/ArithmeticException".as_slice(),
                 Some(ClassId::RuntimeException),
             ),
         ];
@@ -1280,6 +1296,8 @@ impl MethodProgram {
                 0x4f if allow_reference_ops => Op::ArrayStore(ArrayKind::Int),
                 0x54 if allow_reference_ops => Op::ArrayStore(ArrayKind::Byte),
                 0x91 if allow_reference_ops => Op::IntToByte,
+                0x92 if allow_reference_ops => Op::IntToChar,
+                0x93 if allow_reference_ops => Op::IntToShort,
                 0xbc if allow_reference_ops => {
                     let atype = operand(bytes, at, pc)?;
                     pc += 1;
@@ -1300,8 +1318,14 @@ impl MethodProgram {
                 0x60 => Op::Add,
                 0x64 => Op::Subtract,
                 0x68 => Op::Multiply,
+                0x6c if allow_reference_ops => Op::Divide,
+                0x70 if allow_reference_ops => Op::Remainder,
+                0x74 if allow_reference_ops => Op::Negate,
                 0x61 if allow_reference_ops => Op::AddLong,
                 0x65 if allow_reference_ops => Op::SubtractLong,
+                0x69 if allow_reference_ops => Op::MultiplyLong,
+                0x6d if allow_reference_ops => Op::DivideLong,
+                0x71 if allow_reference_ops => Op::RemainderLong,
                 0x75 if allow_reference_ops => Op::NegateLong,
                 0x78 if allow_reference_ops => Op::ShiftLeft,
                 0x79 if allow_reference_ops => Op::ShiftLeftLong,
@@ -1693,7 +1717,7 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::IntToByte => {
+                Op::IntToByte | Op::IntToChar | Op::IntToShort | Op::Negate => {
                     if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
@@ -1776,6 +1800,8 @@ impl MethodProgram {
                 Op::Add
                 | Op::Subtract
                 | Op::Multiply
+                | Op::Divide
+                | Op::Remainder
                 | Op::And
                 | Op::Or
                 | Op::Xor
@@ -1790,7 +1816,14 @@ impl MethodProgram {
                     out.stack.push(VerificationValue::Int);
                     vec![index + 1]
                 }
-                Op::AddLong | Op::SubtractLong | Op::AndLong | Op::OrLong | Op::XorLong => {
+                Op::AddLong
+                | Op::SubtractLong
+                | Op::MultiplyLong
+                | Op::DivideLong
+                | Op::RemainderLong
+                | Op::AndLong
+                | Op::OrLong
+                | Op::XorLong => {
                     let rhs = pop_type(&mut out.stack, instruction.pc)?;
                     let lhs = pop_type(&mut out.stack, instruction.pc)?;
                     if lhs != VerificationValue::Long || rhs != VerificationValue::Long {
@@ -2513,7 +2546,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::NegativeArraySizeException
         | ClassId::ArrayStoreException
         | ClassId::IllegalArgumentException
-        | ClassId::IllegalStateException => Some(ClassId::RuntimeException),
+        | ClassId::IllegalStateException
+        | ClassId::ArithmeticException => Some(ClassId::RuntimeException),
     }
 }
 
@@ -2552,6 +2586,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"javax/microedition/lcdui/Graphics" => Some(ClassId::Graphics),
         b"java/lang/IllegalArgumentException" => Some(ClassId::IllegalArgumentException),
         b"java/lang/IllegalStateException" => Some(ClassId::IllegalStateException),
+        b"java/lang/ArithmeticException" => Some(ClassId::ArithmeticException),
         name if name == guest_name => Some(ClassId::User(0)),
         _ => None,
     }
@@ -2577,7 +2612,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Image
         | ClassId::Graphics
         | ClassId::IllegalArgumentException
-        | ClassId::IllegalStateException => None,
+        | ClassId::IllegalStateException
+        | ClassId::ArithmeticException => None,
     }
 }
 
@@ -2660,6 +2696,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Graphics => Some("javax.microedition.lcdui.Graphics"),
         ClassId::IllegalArgumentException => Some("java.lang.IllegalArgumentException"),
         ClassId::IllegalStateException => Some("java.lang.IllegalStateException"),
+        ClassId::ArithmeticException => Some("java.lang.ArithmeticException"),
         ClassId::User(_) => None,
     }
 }
@@ -7985,6 +8022,20 @@ impl IntMachine {
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
+        let zero_divisor = match instruction.op {
+            Op::Divide | Op::Remainder => self.frames[current].stack.last() == Some(&Value::Int(0)),
+            Op::DivideLong | Op::RemainderLong => {
+                self.frames[current].stack.last() == Some(&Value::Long(0))
+            }
+            _ => false,
+        };
+        if zero_divisor {
+            return self.throw_implicit_exception(
+                ClassId::ArithmeticException,
+                instruction.pc,
+                owns_monitor,
+            );
+        }
         if let Op::NewArray(kind) = instruction.op {
             let Some(Value::Int(length)) = self.frames[current].stack.last().copied() else {
                 unreachable!("verified array size")
@@ -8100,11 +8151,17 @@ impl IntMachine {
         let frame = &mut self.frames[current];
         frame.position += 1;
         match instruction.op {
-            Op::IntToByte => {
+            Op::IntToByte | Op::IntToChar | Op::IntToShort | Op::Negate => {
                 let Some(Value::Int(value)) = frame.stack.last_mut() else {
-                    unreachable!("verified i2b")
+                    unreachable!("verified integer unary operand")
                 };
-                *value = i32::from(*value as i8);
+                *value = match instruction.op {
+                    Op::IntToByte => i32::from(*value as i8),
+                    Op::IntToChar => i32::from(*value as u16),
+                    Op::IntToShort => i32::from(*value as i16),
+                    Op::Negate => value.wrapping_neg(),
+                    _ => unreachable!("integer unary instruction"),
+                };
             }
             Op::Push(value) => frame.stack.push(Value::Int(value)),
             Op::PushLong(value) => frame.stack.push(Value::Long(value)),
@@ -8174,6 +8231,8 @@ impl IntMachine {
             Op::Add
             | Op::Subtract
             | Op::Multiply
+            | Op::Divide
+            | Op::Remainder
             | Op::And
             | Op::Or
             | Op::Xor
@@ -8190,6 +8249,9 @@ impl IntMachine {
                     Op::Add => lhs.wrapping_add(rhs),
                     Op::Subtract => lhs.wrapping_sub(rhs),
                     Op::Multiply => lhs.wrapping_mul(rhs),
+                    // Zero was dispatched before mutation; MIN / -1 wraps in Java.
+                    Op::Divide => lhs.wrapping_div(rhs),
+                    Op::Remainder => lhs.wrapping_rem(rhs),
                     Op::And => lhs & rhs,
                     Op::Or => lhs | rhs,
                     Op::Xor => lhs ^ rhs,
@@ -8201,7 +8263,14 @@ impl IntMachine {
                 };
                 frame.stack.push(Value::Int(value));
             }
-            Op::AddLong | Op::SubtractLong | Op::AndLong | Op::OrLong | Op::XorLong => {
+            Op::AddLong
+            | Op::SubtractLong
+            | Op::MultiplyLong
+            | Op::DivideLong
+            | Op::RemainderLong
+            | Op::AndLong
+            | Op::OrLong
+            | Op::XorLong => {
                 let Some(Value::Long(rhs)) = frame.stack.pop() else {
                     unreachable!("validated long RHS")
                 };
@@ -8211,6 +8280,9 @@ impl IntMachine {
                 let value = match instruction.op {
                     Op::AddLong => lhs.wrapping_add(rhs),
                     Op::SubtractLong => lhs.wrapping_sub(rhs),
+                    Op::MultiplyLong => lhs.wrapping_mul(rhs),
+                    Op::DivideLong => lhs.wrapping_div(rhs),
+                    Op::RemainderLong => lhs.wrapping_rem(rhs),
                     Op::AndLong => lhs & rhs,
                     Op::OrLong => lhs | rhs,
                     Op::XorLong => lhs ^ rhs,
@@ -10124,6 +10196,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Graphics => 16,
         ClassId::IllegalArgumentException => 17,
         ClassId::IllegalStateException => 18,
+        ClassId::ArithmeticException => 19,
     }
 }
 
@@ -10153,6 +10226,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         16 => Ok(ClassId::Graphics),
         17 => Ok(ClassId::IllegalArgumentException),
         18 => Ok(ClassId::IllegalStateException),
+        19 => Ok(ClassId::ArithmeticException),
         0x0100..=0x013f => {
             let id = ClassId::User((tag - 0x0100) as u16);
             environment
@@ -10173,7 +10247,8 @@ fn encode_object_record(
     writer.u16(id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
-    if (!features.arrays && (is_array_class(object.class) || is_array_exception(object.class)))
+    if (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
+        || (!features.arrays && (is_array_class(object.class) || is_array_exception(object.class)))
         || (!features.arraycopy && object.class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(object.class))
     {
@@ -10238,7 +10313,8 @@ fn decode_object_record(
         1 => true,
         _ => return Err(CheckpointError::InvalidEncoding),
     };
-    if (!features.arrays && (is_array_class(class) || is_array_exception(class)))
+    if (!features.arithmetic_faults && class == ClassId::ArithmeticException)
+        || (!features.arrays && (is_array_class(class) || is_array_exception(class)))
         || (!features.arraycopy && class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(class))
     {
@@ -10390,6 +10466,22 @@ fn uses_arrays(program: &IntProgram) -> bool {
         })
 }
 
+fn is_division_or_remainder(op: Op) -> bool {
+    matches!(
+        op,
+        Op::Divide | Op::Remainder | Op::DivideLong | Op::RemainderLong
+    )
+}
+
+fn uses_arithmetic_exceptions(program: &IntProgram) -> bool {
+    program_references_class(program, |class| class == ClassId::ArithmeticException)
+        || program
+            .methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| is_division_or_remainder(instruction.op))
+}
+
 fn uses_lcdui(program: &IntProgram) -> bool {
     program_references_class(program, is_lcdui_class)
         || program
@@ -10401,6 +10493,7 @@ fn uses_lcdui(program: &IntProgram) -> bool {
 
 #[derive(Clone, Copy)]
 struct HeapFeatures {
+    arithmetic_faults: bool,
     arrays: bool,
     arraycopy: bool,
     lcdui: bool,
@@ -10409,6 +10502,7 @@ struct HeapFeatures {
 impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
+            arithmetic_faults: uses_arithmetic_exceptions(program),
             arrays: uses_arrays(program),
             arraycopy: uses_arraycopy(program),
             lcdui: uses_lcdui(program),
@@ -10424,7 +10518,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.lcdui {
+        if self.arithmetic_faults {
+            ARITHMETIC_CHECKPOINT_RUNTIME_VERSION
+        } else if self.lcdui {
             LCDUI_CHECKPOINT_RUNTIME_VERSION
         } else if self.arraycopy {
             ARRAYCOPY_CHECKPOINT_RUNTIME_VERSION
@@ -10452,7 +10548,9 @@ struct HeapDecodeBudget {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_lcdui(program) {
+    if uses_arithmetic_exceptions(program) {
+        SCHEDULER_ARITHMETIC_RUNTIME_VERSION
+    } else if uses_lcdui(program) {
         SCHEDULER_LCDUI_RUNTIME_VERSION
     } else if uses_arraycopy(program) {
         SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
@@ -10512,14 +10610,17 @@ fn encode_scheduler_checkpoint(
     let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
     let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
-    let runtime_version =
-        if is_midlet_runtime_version(expected_runtime) || features.arrays || features.lcdui {
-            expected_runtime
-        } else if machine.contexts.len() > machine.engine.program.entries.len() {
-            SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
-        } else {
-            scheduler_runtime_version(&machine.engine.program, identity)
-        };
+    let runtime_version = if is_midlet_runtime_version(expected_runtime)
+        || features.arrays
+        || features.lcdui
+        || features.arithmetic_faults
+    {
+        expected_runtime
+    } else if machine.contexts.len() > machine.engine.program.entries.len() {
+        SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
+    } else {
+        scheduler_runtime_version(&machine.engine.program, identity)
+    };
     if runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION {
         encode_method_entries(&mut payload, &identity.callback_entries)?;
     }
@@ -10696,6 +10797,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
             | SCHEDULER_LCDUI_RUNTIME_VERSION
+            | SCHEDULER_ARITHMETIC_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -10711,20 +10813,25 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
-    if (runtime_version == SCHEDULER_LCDUI_RUNTIME_VERSION) != features.lcdui
-        || (!features.lcdui
-            && (matches!(
-                runtime_version,
-                SCHEDULER_ARRAY_RUNTIME_VERSION | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
-            ) != features.arrays
-                || (runtime_version == SCHEDULER_ARRAYCOPY_RUNTIME_VERSION) != features.arraycopy))
+    let fixed_profile = features.arrays || features.lcdui || features.arithmetic_faults;
+    let extended_runtime = matches!(
+        runtime_version,
+        SCHEDULER_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
+            | SCHEDULER_LCDUI_RUNTIME_VERSION
+            | SCHEDULER_ARITHMETIC_RUNTIME_VERSION
+    );
+    if (fixed_profile && runtime_version != expected_runtime)
+        || (!fixed_profile && extended_runtime)
         || is_midlet_runtime_version(runtime_version) != is_midlet_runtime_version(expected_runtime)
     {
         return Err(CheckpointError::ProgramMismatch);
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
-    let flexible_contexts =
-        is_midlet_runtime_version(runtime_version) || features.arrays || features.lcdui;
+    let flexible_contexts = is_midlet_runtime_version(runtime_version)
+        || features.arrays
+        || features.lcdui
+        || features.arithmetic_faults;
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
@@ -11834,6 +11941,8 @@ fn validate_throwable_trace(
                 && matches!(instruction.op, Op::ArrayLoad(_) | Op::ArrayStore(_)))
                 || (object_class == ClassId::NegativeArraySizeException
                     && matches!(instruction.op, Op::NewArray(_)));
+            let implicit_arithmetic_fault = object_class == ClassId::ArithmeticException
+                && is_division_or_remainder(instruction.op);
             let implicit_lcdui_fault =
                 matches!(instruction.op, Op::Lcdui(call) if call.can_throw(object_class));
             let implicit_copy_fault = instruction.op == Op::ArrayCopy
@@ -11847,6 +11956,7 @@ fn validate_throwable_trace(
                 && !implicit_array_fault
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
+                && !implicit_arithmetic_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -11892,6 +12002,9 @@ fn validate_object_graph(
     let mut array_bytes = 0usize;
     let mut image_bytes = 0usize;
     for object in objects {
+        if object.class == ClassId::ArithmeticException && !features.arithmetic_faults {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
         if !object.construction_complete {
             return Err(CheckpointError::UnsupportedState);
         }
@@ -12775,6 +12888,7 @@ mod tests {
             1,
             &env,
             HeapFeatures {
+                arithmetic_faults: false,
                 arrays: true,
                 arraycopy: false,
                 lcdui: false,
@@ -12836,6 +12950,7 @@ mod tests {
                     1,
                     &env,
                     HeapFeatures {
+                        arithmetic_faults: false,
                         arrays: allowed,
                         arraycopy: false,
                         lcdui: false
@@ -13346,6 +13461,7 @@ mod tests {
             b"javax/microedition/lcdui/Graphics",
             b"java/lang/IllegalArgumentException",
             b"java/lang/IllegalStateException",
+            b"java/lang/ArithmeticException",
         ] {
             let mut shadow = class.clone();
             let Constant::Class { name_index } = shadow.constant_pool[entry as usize] else {
@@ -14884,6 +15000,145 @@ mod tests {
     }
 
     #[test]
+    fn unary_integer_operations_keep_java_narrowing_and_negation() {
+        for (bytes, expected) in [
+            (&[0x02, 0x92, 0xac][..], 65535),
+            (&[0x11, 0x80, 0x00, 0x92, 0xac][..], 32768),
+            (&[0x11, 0x80, 0x00, 0x93, 0xac][..], -32768),
+            (&[0x11, 0x01, 0xff, 0x93, 0xac][..], 511),
+            (&[0x11, 0x01, 0xff, 0x91, 0xac][..], -1),
+            (&[0x10, 0xf3, 0x74, 0xac][..], 13),
+        ] {
+            let mut vm = IntMachine::new(primitive_array_program(bytes, 1).unwrap());
+            assert_eq!(vm.run(10), Some(expected));
+        }
+    }
+
+    #[test]
+    fn arithmetic_verifier_rejects_wrong_categories_and_short_stack() {
+        for bytes in [
+            &[0x0a, 0x0a, 0x6c, 0xac][..],
+            &[0x0a, 0x04, 0x6d, 0x88, 0xac][..],
+            &[0x0a, 0x92, 0xac][..],
+            &[0x01, 0x74, 0xac][..],
+        ] {
+            assert_eq!(
+                verify_typed_test_code(bytes, 4, 0, Vec::new(), ReturnType::Int)
+                    .unwrap_err()
+                    .kind,
+                PrepareErrorKind::TypeMismatch,
+            );
+        }
+        assert_eq!(
+            verify_typed_test_code(&[0x04, 0x70, 0xac], 2, 0, Vec::new(), ReturnType::Int)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::StackUnderflow,
+        );
+        assert_eq!(
+            verify_typed_test_code(
+                &[0x0a, 0x0a, 0x69, 0x88, 0xac],
+                3,
+                0,
+                Vec::new(),
+                ReturnType::Int,
+            )
+            .unwrap_err()
+            .kind,
+            PrepareErrorKind::StackOverflow,
+        );
+    }
+
+    #[test]
+    fn zero_divisor_allocation_limit_preserves_the_faulting_transition() {
+        for bytes in [
+            &[0x04, 0x03, 0x6c, 0xac][..],
+            &[0x04, 0x03, 0x70, 0xac][..],
+            &[0x0a, 0x09, 0x6d, 0x88, 0xac][..],
+            &[0x0a, 0x09, 0x71, 0x88, 0xac][..],
+        ] {
+            let mut vm = IntMachine::new(primitive_array_program(bytes, 4).unwrap());
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+            vm.objects = (0..MAX_OBJECTS)
+                .map(|_| ObjectRecord {
+                    class: ClassId::Object,
+                    construction_complete: true,
+                    throwable_trace: None,
+                    body: ObjectBody::Instance(Vec::new()),
+                })
+                .collect();
+            let frames = vm.frames.clone();
+            let objects = vm.objects.clone();
+            assert_eq!(vm.step(), Step::Failed(ExecutionError::ObjectLimitExceeded));
+            assert_eq!(vm.frames, frames);
+            assert_eq!(vm.objects, objects);
+        }
+    }
+
+    #[test]
+    fn arithmetic_fault_trace_requires_the_original_division_instruction() {
+        for bytes in [
+            &[0x04, 0x03, 0x6c, 0xac][..],
+            &[0x04, 0x03, 0x70, 0xac][..],
+            &[0x0a, 0x09, 0x6d, 0x88, 0xac][..],
+            &[0x0a, 0x09, 0x71, 0x88, 0xac][..],
+        ] {
+            let mut vm = IntMachine::new(primitive_array_program(bytes, 4).unwrap());
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+            assert_eq!(vm.step(), Step::Uncaught(ObjectId(1)));
+            assert_eq!(
+                vm.exception_class_name(ObjectId(1)),
+                Some("java.lang.ArithmeticException")
+            );
+            assert_eq!(validate_object_graph(&vm.program, &[], &vm.objects), Ok(()));
+            let trace = vm.objects[0].throwable_trace.as_mut().unwrap();
+            assert_eq!(trace.last().unwrap().pc, 2);
+            trace.last_mut().unwrap().pc = 0;
+            assert_eq!(
+                validate_object_graph(&vm.program, &[], &vm.objects),
+                Err(CheckpointError::InvalidObjectGraph),
+                "a pushed constant cannot be an arithmetic fault origin",
+            );
+        }
+    }
+
+    #[test]
+    fn arithmetic_exception_records_require_the_prepared_capability() {
+        let bytes = [0, 1, 0, 19, 1]; // complete ArithmeticException record prefix
+        let mut budget = HeapDecodeBudget::default();
+        let environment = ClassEnvironment::test_environment();
+        let features = HeapFeatures {
+            arithmetic_faults: false,
+            arrays: false,
+            arraycopy: false,
+            lcdui: false,
+        };
+        assert_eq!(
+            decode_object_record(
+                &mut CheckpointReader::new(&bytes),
+                1,
+                &environment,
+                features,
+                &mut budget,
+            ),
+            Err(CheckpointError::InvalidObjectGraph),
+            "reject the class before reading an object body",
+        );
+        let object = ObjectRecord {
+            class: ClassId::ArithmeticException,
+            construction_complete: true,
+            throwable_trace: None,
+            body: ObjectBody::Instance(Vec::new()),
+        };
+        assert_eq!(
+            encode_object_record(&mut CheckpointWriter::new(100), 1, &object, features),
+            Err(CheckpointError::UnsupportedState),
+        );
+    }
+
+    #[test]
     fn bitwise_verifier_checks_categories_and_long_shift_word_budget() {
         for opcode in [0x78, 0x7a, 0x7c, 0x7e, 0x80, 0x82] {
             verify_typed_test_code(
@@ -14950,8 +15205,8 @@ mod tests {
     }
 
     #[test]
-    fn legacy_preparers_keep_bitwise_opcodes_outside_their_subset() {
-        for opcode in 0x78..=0x83 {
+    fn legacy_preparers_keep_typed_numeric_opcodes_outside_their_subset() {
+        for opcode in (0x78..=0x83).chain([0x69, 0x6c, 0x6d, 0x70, 0x71, 0x74, 0x92, 0x93]) {
             let code = Code {
                 max_stack: 4,
                 max_locals: 0,

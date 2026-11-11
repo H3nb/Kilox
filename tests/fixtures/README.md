@@ -972,3 +972,9 @@ Graphics association remain attached, `pixels` is four copies of
 `0xff123456`, and `copied` is `[0,0xff123456,0xff123456,0xff123456]`. The
 original source, four compile-only API declarations, compiler recipe, and
 source/class/JAR hashes are recorded in [manifest.json](manifest.json).
+
+Local producer/restorer processes continued before the arithmetic fault, after
+its catch, in an independently spawned scalar callback, and in the mixed
+MIDlet hook. The restorer matched the final running core image or complete
+session/lifecycle image and the expected guest outcomes. Existing arraycopy
+and LCDUI images retained their earlier profiles and continuation results.

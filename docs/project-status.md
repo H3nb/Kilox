@@ -211,6 +211,12 @@ shift forms. Shift distances retain Java masking and int typing, including
 for long operands. The [execution contract](wp02-execution-contract.md#local-bitwise-and-shift-operations)
 owns these arithmetic rules and their unchanged frame/checkpoint format.
 
+Typed integer execution now includes signed division/remainder, int negation,
+long multiplication and 16-bit stack narrowing. Zero divisors raise a catchable
+ArithmeticException with its original guest fault PC. The [arithmetic contract](wp02-execution-contract.md#local-integer-arithmetic-and-narrowing)
+and [codec capability](wp04-host-feasibility-contract.md#arithmetic-fault-checkpoint-capability)
+define this unpublished subset and its preserved failure/recovery boundaries.
+
 The standard System.arraycopy signature now copies those primitive arrays,
 including overlap and validated failure paths. Typed helper calls use the
 existing local-word budget rather than a separate three-parameter cap.

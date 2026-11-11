@@ -574,8 +574,8 @@ zero-branch opcodes are admitted in this typed path because compilers emit
 them after `lcmp`. Long arithmetic wraps as signed 64-bit Java arithmetic;
 `l2i` retains the low 32 bits with Java narrowing semantics.
 
-Long operations outside this subset and the bitwise extension below remain
-unsupported, as do `double`/`float`, long arrays, `wide`, and long-valued native
+Long operations outside this subset and the local numeric extensions below
+remain unsupported, as do `double`/`float`, long arrays, `wide`, and long-valued native
 hooks. The later primitive-array section defines the admitted int/byte arrays.
 The legacy integer-only preparation APIs retain their prior opcode and
 descriptor exclusions. No native signature changes:
@@ -622,6 +622,33 @@ and are checked against the prepared instruction's stack shape; no codec or
 runtime version changes. Legacy integer-only preparers retain their earlier
 exclusions. This remains an unpublished experiment under the existing rights
 and final-CLDC-evidence gates.
+
+### Local integer arithmetic and narrowing
+
+Typed paths also admit `ineg`, `lmul`, `idiv`, `ldiv`, `irem`, `lrem`, `i2c`
+and `i2s`. Negation and multiplication retain their result-width bits.
+Division truncates toward zero and remainder has the dividend's sign when
+nonzero. For either width, MIN / -1 returns MIN and MIN % -1 returns zero.
+A zero divisor instead raises an implicit ArithmeticException at the original
+division/remainder PC, through the existing catch/unwind mechanism. The
+exception is a RuntimeException subtype; guest constructors, messages and
+String APIs for it remain unsupported. The hierarchy is also listed by the
+[CLDC 1.1 RuntimeException API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/RuntimeException.html).
+
+`i2c` keeps the low 16 bits with zero extension; `i2s` keeps them with sign
+extension. Both leave an int on the operand stack, and do not enable scalar
+char/short fields, method descriptors or arrays. The numeric behavior follows
+the individual instruction definitions in the same JVMS Second Edition
+[integer](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)
+and [long](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html)
+chapters linked above. Legacy integer-only preparers retain their exclusions.
+
+Fault allocation uses the existing shared object bound. An allocation-limit
+failure preserves the original operands, PC and heap, and is a host failure
+rather than a fabricated guest OutOfMemoryError. The [arithmetic codec capability](wp04-host-feasibility-contract.md#arithmetic-fault-checkpoint-capability)
+owns the added exception identity and restore checks. Primary API observations
+and this original local experiment do not clear the final CLDC clauses or
+specification-use/publication gate.
 
 ## W19 bounded guest exception classes
 

@@ -1071,7 +1071,7 @@
       ],
       "bytes": 718,
       "sha256": "0c98b132e85564afaca472b3c77b19d5b288f03eba7db820290e14e135a8c727",
-      "expected": "Instantiate ArithmeticCallbackProof with its public no-argument constructor and invoke public tick(int) with 7 then 0 in one spawned context. The private scalar fields end at tickCount=2, quotient=12, arithmeticFaults=1 and unexpectedFaults=0; savedFault retains the caught ArithmeticException. The class contains no array or LCDUI fields and the JAR contains no API classes.",
+      "expected": "Instantiate ArithmeticCallbackProof with its public no-argument constructor and invoke public tick(int) with 7 then 0 in independent contexts on the same receiver. The private scalar fields end at tickCount=2, quotient=12, arithmeticFaults=1 and unexpectedFaults=0; savedFault retains the caught ArithmeticException. The class contains no array or LCDUI fields and the JAR contains no API classes.",
       "specification": "JVMS Second Edition Chapter 6 idiv and exception-handler selection. This is an original callback fixture, not a CLDC conformance or certification claim and not a separate use-rights determination."
     },
     {

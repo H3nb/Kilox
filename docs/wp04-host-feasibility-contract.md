@@ -493,12 +493,12 @@ do not synthesize a guest exception or claim to cancel external effects.
 
 ## Primitive-array checkpoint extension
 
-Programs using the local primitive-array subset emit wire version 8, with
-runtime token 8 for IntMachine or 19 for SchedulerMachine. The feature is
+Array-only programs emit wire version 8, with runtime token 8 for IntMachine
+or 19 for SchedulerMachine. The later arraycopy, LCDUI and arithmetic
+capabilities determine the combined profiles. The array feature is
 derived from prepared instructions, method/field types and handler types,
-not from the bootstrap metadata's presence. Programs without this feature
-retain wire version 7, their previous runtime token and the 1 MiB core-image
-limit. Array-profile images have an 8 MiB core-image limit; embedded class
+not from the bootstrap metadata's presence. Without arrays or LCDUI bodies,
+wire version 7 and the 1 MiB core-image limit remain applicable. Array-profile images have an 8 MiB core-image limit; embedded class
 bytes retain their 512 KiB bound. The session envelope admits that larger
 core image while the core reader enforces its own profile's bound.
 
@@ -525,13 +525,15 @@ MIDlet wrapper versions continue to describe their own lifecycle metadata.
 
 ### Arraycopy capability in wire 8
 
-Prepared arraycopy instructions or ArrayStoreException types/handlers select
-runtime token 9 for IntMachine or 20 for SchedulerMachine. Earlier array
+When neither LCDUI nor arithmetic capability applies, prepared arraycopy
+instructions or ArrayStoreException types/handlers select runtime token 9 for
+IntMachine or 20 for SchedulerMachine. Earlier array
 programs keep 8/19. The wire remains version 8 with the same heap/body layout
 and limits. New class tag 14 denotes ArrayStoreException and uses ordinary
 instance/throwable encoding; the decoder admits it only with the new runtime
 capability, never under 8/19 or wire 7. Prepared behavior, rather than always
-present bootstrap metadata, selects that capability. Restore rejects a
+present bootstrap metadata, selects that capability, including when a higher
+combined runtime token applies. Restore rejects a
 checksummed runtime downgrade before changing the target.
 
 Runtime 20 retains the same timer, host and callback fields as 19 and remains
@@ -546,8 +548,9 @@ callback and a notifying MIDlet, without serializing a host continuation.
 
 Prepared LCDUI operations or Image/Graphics/IllegalArgumentException/
 IllegalStateException types select wire 9, core runtime 10 or scheduler
-runtime 21. Metadata presence alone does not enable it. Earlier programs
-retain their wire 7/8 and runtime profiles. Only the new profile raises the
+runtime 21, unless the arithmetic capability below selects runtime 11/22.
+Metadata presence alone does not enable it. Earlier programs
+retain their wire 7/8 and runtime profiles. The LCDUI capability raises the
 core-image cap to 12 MiB, allowing separate 4 MiB array and 4 MiB image
 payloads plus bounded metadata. Older core limits remain 1 MiB or 8 MiB.
 The session envelope accepts the larger core but its decoder still delegates
@@ -574,3 +577,26 @@ its feature token with extra callback contexts even when no primitive array
 is prepared. Lifecycle wrapper selection still follows its own metadata.
 Implicit native faults retain the original guest invocation PC; restore
 checks each fault against the admitted API operation's exception contract.
+
+## Arithmetic fault checkpoint capability
+
+Prepared int/long divide/remainder operations or ArithmeticException types
+select core runtime 11 and scheduler runtime 22. Always-present bootstrap
+metadata does not select the capability. Class tag 19 is ArithmeticException;
+its empty instance body and creation trace use the existing record layout.
+Earlier profiles reject that tag before reading its body. Encoding and graph
+validation also require the prepared capability.
+
+Wire versions remain 7/8/9 according to the existing array/image bodies, with
+their unchanged 1/8/12 MiB limits. Runtime 11/22 supersedes the lower runtime
+token when features are combined; array, arraycopy and LCDUI record admission
+remain separately gated. Programs without arithmetic faults retain their old
+profiles. Runtime 22 is retained with independent callback contexts even if
+there are no prepared arrays or LCDUI types. Preparation mode and MIDlet
+wrapper selection continue to follow their own metadata.
+
+An implicit arithmetic creation trace must end at the actual division or
+remainder opcode in the prepared method. Other instruction kinds are rejected
+as origins. Target replacement still occurs only after complete header,
+identity, graph, frame and context validation; no host exception stack or
+native continuation is saved.
