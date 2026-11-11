@@ -222,3 +222,59 @@ fn invalid_image_parameters_reject_before_drawing_even_when_clipped() {
     assert_eq!(target.pixels(), &[0xff00_0000; 4]);
     assert_eq!(state, before);
 }
+
+#[test]
+fn image_area_copy_preserves_original_pixels_under_overlap_translation_and_clip() {
+    let pixels: Vec<u32> = (1..=20).map(|pixel| pixel | 0xff00_0000).collect();
+    let mut target = Surface::from_pixels(5, 4, pixels.into_boxed_slice()).unwrap();
+    let mut state = GraphicsState::new(&target);
+    state.translate(Point { x: 1, y: 1 }).unwrap();
+    state.set_clip(region(1, 1, 2, 2));
+    Graphics::bind(&mut target, &mut state)
+        .unwrap()
+        .copy_image_area(
+            region(-1, -1, 4, 3),
+            Point { x: 4, y: 3 },
+            ImageAnchor::try_from(40).unwrap(),
+        )
+        .unwrap();
+    // Source is physical (0,0)..(4,3), destination starts at (1,1),
+    // and only physical columns 2..4 and rows 2..4 are writable.
+    assert_eq!(
+        target.pixels(),
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 7, 8, 15, 16, 17, 12, 13, 20,]
+            .map(|pixel| pixel | 0xff00_0000)
+    );
+}
+
+#[test]
+fn invalid_copy_source_is_not_clipped_into_validity() {
+    let mut target = source();
+    let before_pixels = target.pixels().to_vec();
+    let mut state = GraphicsState::new(&target);
+    state.translate(Point { x: 1, y: 0 }).unwrap();
+    state.set_clip(region(0, 0, 0, 0));
+    let before_state = state.clone();
+    let mut graphics = Graphics::bind(&mut target, &mut state).unwrap();
+    for area in [
+        region(-2, 0, 1, 1),
+        region(0, 0, 3, 1),
+        region(0, -1, 1, 1),
+        region(0, 0, -1, 1),
+        region(i32::MAX, 0, i32::MAX, 1),
+    ] {
+        assert_eq!(
+            graphics.copy_image_area(area, Point { x: 0, y: 0 }, ImageAnchor::TOP_LEFT),
+            Err(GraphicsError::InvalidRegion)
+        );
+    }
+    graphics
+        .copy_image_area(
+            region(2, 0, 0, 2),
+            Point { x: 0, y: 0 },
+            ImageAnchor::TOP_LEFT,
+        )
+        .unwrap();
+    assert_eq!(target.pixels(), before_pixels);
+    assert_eq!(state, before_state);
+}

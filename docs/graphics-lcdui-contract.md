@@ -36,6 +36,13 @@ through anchoring and translation, including near signed-integer limits.
 The Rust borrowing boundary excludes self-drawing. Guest bindings must reject
 equal logical image identities as required by `drawRegion`.
 
+`copy_image_area` applies translation to source and destination, validates the
+whole source, and clips only the destination. It reuses `Surface::copy_within`
+to preserve original source pixels under overlap without a second image buffer.
+The operation is exclusively for mutable images; guest admission must enforce
+the MIDP `copyArea` prohibition on display targets. The raw Rust drawing borrow
+does not itself establish an image/screen identity.
+
 `read_rgb` copies exact logical ARGB words with no drawing translation or clip.
 It rejects a region beyond the image, overlapping output scanlines, and array
 overflow before changing the output array. Negative scanline strides work.
@@ -50,7 +57,7 @@ policy; mapping it to a guest outcome requires a separate contract.
 The API behavior references are the Oracle-hosted **MIDP 2.0 / JSR 118**
 [Graphics class](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
 (coordinate system, clipping, image anchors, `translate`, `setColor(int)`,
-`fillRect`, `drawRGB`, `drawImage`, `drawRegion`)
+`fillRect`, `drawRGB`, `drawImage`, `drawRegion`, `copyArea`)
 and [Image.getRGB](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html#getRGB(int[],%20int,%20int,%20int,%20int,%20int,%20int)).
 The [Sprite transform fields](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html)
 define the interoperable transform values; Sprite objects, animation and
