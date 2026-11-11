@@ -723,7 +723,8 @@ releases the monitor. The singleton bundle entry point excludes these
 instructions.
 
 The initial access subset is public guest members and private members declared
-in the caller class. Protected and package access, interface default/static
+in the caller class. The host can prepare public or protected callbacks.
+Protected guest calls and package access, interface default/static
 methods, interface fields, `ConstantValue`, arrays, reflection, `Class`,
 general linkage errors and their timing, `<clinit>`, native hooks, and other
 unsupported forms remain excluded. A non-implementing interface receiver or

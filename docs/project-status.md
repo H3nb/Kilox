@@ -120,6 +120,14 @@ same fresh-process result was verified with a separately compiled version
 45.3 JAR. A 45.3 branch fixture with a legacy `StackMap` still fails
 execution preparation after structural parsing.
 
+A separate original 45.3 fixture declares protected callbacks, including
+an inherited method and a protected final method. The same sequence
+restored in a fresh process, retained one object, and ended with trace
+123124 and byte-identical 1,501-byte images. Checked tests reject private
+and static host callbacks, guest calls to protected members, and overriding
+an inherited protected final instance method. MIDlet lifecycle state and
+the MIDlet class library remain open.
+
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
 callback, and saved a 3,736-byte image. A fresh process recovered the same

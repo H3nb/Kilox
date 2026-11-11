@@ -11,21 +11,20 @@ use j2me_vm::{
 
 const JAR: &[u8] = include_bytes!("fixtures/callback-sequence.jar");
 const LEGACY_JAR: &[u8] = include_bytes!("fixtures/callback-sequence-45_3.jar");
+const PROTECTED_JAR: &[u8] = include_bytes!("fixtures/protected-callbacks.jar");
 const CLASS: &[u8] = b"CallbackSequenceProof";
 
-fn open(jar: &[u8]) -> HeadlessSession<'_> {
+fn open<'jar>(jar: &'jar [u8], class: &[u8]) -> HeadlessSession<'jar> {
     let callbacks = [b"enter".as_slice(), b"suspend", b"close"].map(|name| CallbackEntry {
-        receiver_class: CLASS,
+        receiver_class: class,
         name,
         descriptor: b"()V",
     });
-    HeadlessSession::new_for_class(jar, CLASS, &callbacks, Surface::new(1, 1, 0).unwrap()).unwrap()
+    HeadlessSession::new_for_class(jar, class, &callbacks, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
 fn trace(session: &HeadlessSession<'_>, receiver: ObjectId) -> i32 {
-    let Some(Value::Int(trace)) = session
-        .scheduler()
-        .instance_field_for_class(receiver, CLASS, b"trace", b"I")
+    let Some(Value::Int(trace)) = session.scheduler().instance_field(receiver, b"trace", b"I")
     else {
         panic!("missing callback trace");
     };
@@ -34,13 +33,17 @@ fn trace(session: &HeadlessSession<'_>, receiver: ObjectId) -> i32 {
 
 #[test]
 fn no_argument_callbacks_keep_one_receiver_across_pause_and_restore() {
-    for jar in [JAR, LEGACY_JAR] {
-        check_callback_sequence(jar);
+    for (jar, class) in [
+        (JAR, CLASS),
+        (LEGACY_JAR, CLASS),
+        (PROTECTED_JAR, b"ProtectedCallbackProof"),
+    ] {
+        check_callback_sequence(jar, class);
     }
 }
 
-fn check_callback_sequence(jar: &[u8]) {
-    let mut source = open(jar);
+fn check_callback_sequence(jar: &[u8], class: &[u8]) {
+    let mut source = open(jar, class);
     assert_eq!(source.run(100), SchedulerRunStop::Complete);
     let receiver = source.scheduler().launch_receiver().unwrap();
     assert_eq!(source.activate_callback(0, receiver, b"enter", None), Ok(2));
@@ -53,7 +56,7 @@ fn check_callback_sequence(jar: &[u8]) {
 
     source.pause();
     let image = source.checkpoint().unwrap();
-    let mut target = open(jar);
+    let mut target = open(jar, class);
     target.pause();
     target.set_speed_percent(200).unwrap();
     target.restore_checkpoint(&image).unwrap();
@@ -110,6 +113,94 @@ fn legacy_class_with_stack_map_is_parsed_but_not_prepared() {
         ),
         Err(ReferenceProgramError::Prepare(PrepareError {
             kind: PrepareErrorKind::UnsupportedExceptionHandler(_),
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn protected_guest_calls_are_rejected_before_execution() {
+    use j2me_vm::execution::PackageProgramError;
+    use j2me_vm::session::SessionError;
+
+    for name in [
+        b"callProtected".as_slice(),
+        b"callProtectedStatic",
+        b"callProtectedSuper",
+    ] {
+        let result = HeadlessSession::new(
+            PROTECTED_JAR,
+            &[
+                (b"ProtectedCallbackProof", name, b"()I"),
+                (b"ProtectedCallbackProof", b"peer", b"()I"),
+            ],
+            Surface::new(1, 1, 0).unwrap(),
+        )
+        .err();
+        assert!(
+            matches!(
+                &result,
+                Some(SessionError::Program(PackageProgramError::Program(
+                    ReferenceProgramError::Prepare(PrepareError {
+                        kind: PrepareErrorKind::UnsupportedMethod(
+                            "protected guest invocation unsupported"
+                        ),
+                        ..
+                    })
+                )))
+            ),
+            "{name:?}: {result:?}"
+        );
+    }
+    for name in [b"secret".as_slice(), b"staticHook"] {
+        let entry = CallbackEntry {
+            receiver_class: b"ProtectedCallbackProof",
+            name,
+            descriptor: b"()V",
+        };
+        assert!(HeadlessSession::new_for_class(
+            PROTECTED_JAR,
+            entry.receiver_class,
+            &[entry],
+            Surface::new(1, 1, 0).unwrap(),
+        )
+        .is_err());
+    }
+}
+
+#[test]
+fn subclass_cannot_override_an_inherited_protected_final_callback() {
+    use j2me_vm::archive::PackageArchive;
+
+    let jar = PackageArchive::open(PROTECTED_JAR).unwrap();
+    let base = jar.read("ProtectedCallbackBase.class").unwrap().unwrap();
+    let mut child = jar
+        .read("ProtectedCallbackProof.class")
+        .unwrap()
+        .unwrap()
+        .into_owned();
+    let class = parse_class(&child).unwrap();
+    let name = class
+        .methods
+        .iter()
+        .find_map(|method| {
+            class
+                .utf8_bytes(method.name_index)
+                .filter(|name| *name == b"enter")
+        })
+        .unwrap();
+    let offset = name.as_ptr() as usize - child.as_ptr() as usize;
+    let len = name.len();
+    child[offset..offset + len].copy_from_slice(b"close");
+    assert!(matches!(
+        IntProgram::prepare_class_bundle_from_bytes(
+            &[base.as_ref(), &child],
+            b"ProtectedCallbackProof",
+            b"callProtected",
+            b"()I"
+        ),
+        Err(ReferenceProgramError::Prepare(PrepareError {
+            kind: PrepareErrorKind::InvalidMethodAccessFlags,
             ..
         }))
     ));

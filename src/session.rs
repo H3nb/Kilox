@@ -87,7 +87,7 @@ impl<'a> HeadlessSession<'a> {
         Self::new_with_callbacks(jar, roots, &[], surface)
     }
 
-    /// Prepare additional public instance methods for later host activation.
+    /// Prepare public or protected instance methods for later host activation.
     ///
     /// Each entry resolves on its concrete receiver class, including inherited
     /// methods. The order of entries has no effect. Only `roots` run at launch.

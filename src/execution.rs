@@ -700,16 +700,30 @@ fn callback_member(
         select_class_implementation(environment, receiver.id, callback.name, callback.descriptor)
             .ok_or_else(|| error(0, PrepareErrorKind::MethodNotFound))?;
     let declaration = &environment.class(owner).expect("selected owner").methods[index];
-    // Selection already excludes static and private declarations.
-    if declaration.access_flags & (0x0001 | 0x0020 | 0x0100 | 0x0400) != 0x0001 {
+    if !is_host_callback_access(declaration.access_flags) {
         return Err(error(
             0,
             PrepareErrorKind::UnsupportedMethod(
-                "callback must be public, concrete and unsynchronized",
+                "callback must be public or protected, concrete and unsynchronized",
             ),
         ));
     }
     Ok((owner, index))
+}
+
+fn is_host_callback_access(flags: u16) -> bool {
+    const ACC_FINAL: u16 = 0x0010;
+    matches!(flags & !ACC_FINAL, 0x0001 | 0x0004)
+}
+
+fn reject_protected_guest_call(flags: u16, pc: usize) -> Result<(), PrepareError> {
+    if flags & 0x0004 != 0 {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("protected guest invocation unsupported"),
+        ));
+    }
+    Ok(())
 }
 
 type ReferenceMethodShape = (Vec<ValueType>, ReturnType, Vec<Option<ClassId>>);
@@ -4293,7 +4307,6 @@ fn build_class_environment(
                 const ALLOWED: u16 = VISIBILITY | ACC_STATIC | ACC_FINAL | ACC_ABSTRACT;
                 if member.access_flags & !ALLOWED != 0
                     || (member.access_flags & VISIBILITY).count_ones() != 1
-                    || member.access_flags & ACC_PROTECTED != 0
                 {
                     return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
                 }
@@ -4308,7 +4321,8 @@ fn build_class_environment(
                         ));
                     }
                 } else if is_abstract {
-                    if member.access_flags != (ACC_PUBLIC | ACC_ABSTRACT)
+                    if (member.access_flags != (ACC_PUBLIC | ACC_ABSTRACT)
+                        && member.access_flags != (ACC_PROTECTED | ACC_ABSTRACT))
                         || class.access_flags & ACC_ABSTRACT == 0
                         || member.code.is_some()
                     {
@@ -4350,8 +4364,8 @@ fn build_class_environment(
                 if environment
                     .declared_method(id, &method.name, &method.descriptor)
                     .is_some_and(|base| {
-                        base.access_flags & (ACC_PUBLIC | ACC_FINAL | ACC_STATIC)
-                            == ACC_PUBLIC | ACC_FINAL
+                        base.access_flags & (ACC_FINAL | ACC_STATIC | ACC_PRIVATE) == ACC_FINAL
+                            && base.access_flags & (ACC_PUBLIC | ACC_PROTECTED) != 0
                     })
                 {
                     return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
@@ -4733,6 +4747,7 @@ fn prepare_bundle_program(
                         .class(declaring_owner)
                         .expect("declaring class")
                         .methods[target_index];
+                    reject_protected_guest_call(target.access_flags, instruction.pc)?;
                     if target.access_flags & ACC_STATIC == 0
                         || target.access_flags & ACC_PRIVATE != 0 && declaring_owner != owner
                     {
@@ -4855,6 +4870,7 @@ fn prepare_bundle_program(
                             .class(resolved_owner)
                             .expect("resolved owner")
                             .methods[resolved_index];
+                        reject_protected_guest_call(declaration.access_flags, instruction.pc)?;
                         let required_access = if resolved_owner == owner {
                             ACC_PRIVATE
                         } else {
@@ -4881,6 +4897,14 @@ fn prepare_bundle_program(
                         } else {
                             (resolved_owner, resolved_index)
                         };
+                        reject_protected_guest_call(
+                            environment
+                                .class(target_owner)
+                                .expect("method owner")
+                                .methods[target_index]
+                                .access_flags,
+                            instruction.pc,
+                        )?;
                         let target_id = environment
                             .class(target_owner)
                             .expect("method owner")
@@ -4958,6 +4982,7 @@ fn prepare_bundle_program(
                         .class(resolved.0)
                         .expect("resolved owner")
                         .methods[resolved.1];
+                    reject_protected_guest_call(declaration.access_flags, instruction.pc)?;
                     if declaration.access_flags & (ACC_STATIC | ACC_PRIVATE) != 0 {
                         return Err(error(
                             instruction.pc,
@@ -5016,6 +5041,7 @@ fn prepare_bundle_program(
                             .methods[implementation_index];
                         let implementation_flags = implementation.access_flags;
                         let existing_target = implementation.program_method;
+                        reject_protected_guest_call(implementation_flags, instruction.pc)?;
                         if implementation_flags & ACC_PUBLIC == 0
                             || implementation_flags & ACC_ABSTRACT != 0
                         {
@@ -7569,7 +7595,7 @@ impl SchedulerMachine {
         self.activate_frame(launch_index, method, None, &[])
     }
 
-    /// Activates an already prepared public instance method on a live object.
+    /// Activates a prepared public or protected instance method on a live object.
     /// An absent argument selects `()V`; an integer argument selects `(I)V`.
     pub fn activate_callback(
         &mut self,
@@ -10574,7 +10600,7 @@ fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(),
 fn is_prepared_callback(method: &MethodProgram) -> bool {
     matches!(method.owner, ClassId::User(_))
         && !method.is_static
-        && method.access_flags & 0x0001 != 0
+        && is_host_callback_access(method.access_flags)
         && !method.constructor
         && method.native_hook.is_none()
         && matches!(method.descriptor.as_slice(), b"()V" | b"(I)V")
@@ -12443,6 +12469,59 @@ mod tests {
             })
             .run(10),
             Some(0)
+        );
+    }
+
+    #[test]
+    fn public_resolution_cannot_admit_a_protected_dispatch_target() {
+        let jar = PackageArchive::open(include_bytes!("../tests/fixtures/protected-callbacks.jar"))
+            .unwrap();
+        let base_bytes = jar.read("ProtectedCallbackBase.class").unwrap().unwrap();
+        let child_bytes = jar.read("ProtectedCallbackProof.class").unwrap().unwrap();
+        let mut base = crate::classfile::parse_class(&base_bytes).unwrap();
+        let mut child = crate::classfile::parse_class(&child_bytes).unwrap();
+        let declaration = base
+            .methods
+            .iter()
+            .position(|method| base.utf8_bytes(method.name_index) == Some(b"enter"))
+            .unwrap();
+        base.methods[declaration].access_flags = 0x0401;
+        let reference = child
+            .constant_pool
+            .iter()
+            .position(|constant| {
+                let Constant::Methodref {
+                    name_and_type_index,
+                    ..
+                } = constant
+                else {
+                    return false;
+                };
+                let Constant::NameAndType { name_index, .. } =
+                    child.constant_pool[usize::from(*name_and_type_index)]
+                else {
+                    return false;
+                };
+                child.utf8_bytes(name_index) == Some(b"enter")
+            })
+            .unwrap();
+        let superclass = child.super_class;
+        let Constant::Methodref { class_index, .. } = &mut child.constant_pool[reference] else {
+            unreachable!()
+        };
+        // Resolve the call through a public abstract base declaration, then
+        // select the concrete child's protected implementation.
+        *class_index = superclass;
+        assert_eq!(
+            prepare_bundle_program(
+                &[base, child],
+                &[(b"ProtectedCallbackProof", b"callProtected", b"()I")],
+                &[],
+                BundleMode::Singleton,
+            )
+            .unwrap_err()
+            .kind,
+            PrepareErrorKind::UnsupportedMethod("protected guest invocation unsupported")
         );
     }
 

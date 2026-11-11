@@ -182,6 +182,31 @@ legacy `StackMap`. Structural parsing succeeds and execution preparation
 rejects the nested attribute. The class SHA-256 is
 `0228f46e951cb37740cc28fdd0955eb5e010eef071b8d7f5a15091d549eb5657`.
 
+`protected-callbacks.jar` uses original GPL-3.0-only sources
+`ProtectedCallbackBase.java` and `ProtectedCallbackProof.java` with the
+recorded `SessionClock`. It has a protected abstract declaration, a concrete
+protected override, and inherited protected callbacks. The close callback
+is final. The enter, suspend, enter, close sequence produces trace 123124.
+Separate static roots attempt guest virtual, static and superclass calls
+to protected methods and must fail preparation.
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/protected-callback-classes tests/fixtures/java/ProtectedCallbackBase.java tests/fixtures/java/ProtectedCallbackProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java
+```
+
+The compiler ran on Microsoft OpenJDK 17.0.20. Package the three class paths
+in the following order using the same stored-entry recipe as
+`callback-sequence.jar`. All classes are version 45.3 without preverification.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `java/ProtectedCallbackBase.java` (UTF-8, LF) | `64e1de4e215dbca96ea29b3348f81ef0b3e6e63436fcb569c9d3afa5d6bef6bb` |
+| `java/ProtectedCallbackProof.java` (UTF-8, LF) | `a0a469846b7f42ff40f6c69a9739b6053f4d1f1cf0fececa098db45bc9f8aa89` |
+| `ProtectedCallbackBase.class` | `acb738ec592054793102ea21b1742b0f7cdc1f89c3466a12d05ca0450a15012c` |
+| `ProtectedCallbackProof.class` | `5f7f3250220085c3cf1a415d6a8f94b6b59087e6c10f9c29bb4e577e381e32bc` |
+| `org/j2mevm/probe/SessionClock.class` | `04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb` |
+| `protected-callbacks.jar` (1,609 bytes) | `f6d87270b829cc46d8edf8c46c6c1e66fd6e9888d0421f93ffc2f3ac512a4ce7` |
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed
