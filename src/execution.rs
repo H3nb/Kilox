@@ -1695,6 +1695,16 @@ impl MethodProgram {
                     let base = out.stack.len() - needed;
                     let initialized = if callee.constructor {
                         let receiver = out.stack[base];
+                        if callee.access_flags & 0x0004 != 0
+                            && !matches!(receiver, VerificationValue::UninitializedThis(_))
+                        {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "protected constructor requires superclass initialization",
+                                ),
+                            ));
+                        }
                         let initialized_class = match receiver {
                             VerificationValue::Uninitialized { site, class }
                                 if class == callee.owner =>
@@ -4294,13 +4304,13 @@ fn build_class_environment(
             if is_constructor {
                 if owner_is_interface
                     || descriptor != b"()V"
-                    || member.access_flags != ACC_PUBLIC
+                    || !matches!(member.access_flags, ACC_PUBLIC | ACC_PROTECTED)
                     || member.code.is_none()
                 {
                     return Err(error(
                         0,
                         PrepareErrorKind::UnsupportedMethod(
-                            "only public concrete <init>()V is supported",
+                            "only public or protected concrete <init>()V is supported",
                         ),
                     ));
                 }
@@ -4841,6 +4851,20 @@ fn prepare_bundle_program(
                             return Err(error(
                                 instruction.pc,
                                 PrepareErrorKind::InvalidConstructor,
+                            ));
+                        }
+                        if environment
+                            .declared_method(symbolic_owner, name, descriptor)
+                            .is_some_and(|method| method.access_flags & 0x0004 != 0)
+                            && (!is_constructor
+                                || environment.class(owner).and_then(|info| info.superclass)
+                                    != Some(symbolic_owner))
+                        {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "protected constructor requires superclass initialization",
+                                ),
                             ));
                         }
                         let target = if let Some(id) = environment

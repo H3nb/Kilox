@@ -229,6 +229,32 @@ recipe above. The classes are version 45.3 without preverification.
 | `org/j2mevm/probe/SessionClock.class` | `04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb` |
 | `boolean-callbacks.jar` (826 bytes) | `6e3793f6285a0afddc188fbf02e8268f2ca5eac339812fc5d7f768dbdc33bf88` |
 
+`protected-constructors.jar` contains three original GPL-3.0-only classes.
+`ProtectedConstructorBase` has a protected constructor setting its private
+field to 7. The public constructor of `ProtectedConstructorProof` calls
+that superclass constructor and writes its own field as 9. A protected
+callback changes the child field to 16. The base's static factory and the
+constructor of `ProtectedConstructorPeer` attempt separate protected
+allocations, which the current subset rejects.
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/protected-constructor-classes tests/fixtures/java/ProtectedConstructorBase.java tests/fixtures/java/ProtectedConstructorProof.java tests/fixtures/java/ProtectedConstructorPeer.java
+```
+
+Package the three class paths below in that order using the stored-entry
+recipe above. The compiler ran on Microsoft OpenJDK 17.0.20 and produced
+version 45.3 classes without preverification.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `java/ProtectedConstructorBase.java` (UTF-8, LF) | `9d2ce6a3de6038060a6946f6ac0d6fd20e40e0c23167c7328c788131490a7596` |
+| `java/ProtectedConstructorProof.java` (UTF-8, LF) | `4c2da790e32d0ce35950aa5463c5a638ac4d18078012698179227bbcc674ee7c` |
+| `java/ProtectedConstructorPeer.java` (UTF-8, LF) | `eee17aafd5222dd06c41a985445fbf477725d90b260d090e32d1c2a5338a0930` |
+| `ProtectedConstructorBase.class` | `cc713e10a5d8dca4fdb1a35ec9fdabac57e5a3a8335d32f985f746cbff0bb118` |
+| `ProtectedConstructorProof.class` | `3fe501a8208b6214d77062cbd349845d640e600c6064cc80d31d271c37221c0c` |
+| `ProtectedConstructorPeer.class` | `040d77c2af44c3d81f71b7802678cc913cad31387f07e3fd49b4497610e93e05` |
+| `protected-constructors.jar` (1,121 bytes) | `fcb2f07714d49f5f40086718a86c67a36f48e2f3dffef26ef66b0354c3a0a2d9` |
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed

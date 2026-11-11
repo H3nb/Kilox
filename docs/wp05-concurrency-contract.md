@@ -515,6 +515,12 @@ and can activate prepared callbacks in the same slot. Constructor launch runs
 once per session. Checkpointing starts after successful construction, and a
 restore recovers the launch receiver from the first heap object.
 
+A constructor may initialize its direct superclass through a protected
+no-argument constructor. The receiver must be its uninitialized `this`,
+and construction remains incomplete until the outermost constructor returns.
+The host launch entry stays public. Direct allocations through a protected
+constructor remain outside the experiment.
+
 Scheduler image format 7 saves the current root method, activation ID, ready
 order, and frames, including a callback's live receiver. Terminal tag 3
 represents a void return. Restore checks that a live callback frame selects

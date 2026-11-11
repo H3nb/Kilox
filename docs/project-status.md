@@ -134,6 +134,14 @@ checks both false and true, then calls the integer overload and starts an
 independent boolean callback. Fresh-process continuations matched 808-byte
 final images at 10 ns, with traces 231 and 132 respectively.
 
+An original subclass fixture initialized its direct superclass through a
+protected constructor, then set its own field through an inherited method.
+Every checked instruction boundary before constructor completion rejected
+checkpointing and receiver publication. A fresh-process callback restore
+kept one object with base value 7 and child value 16, matching the producer's
+939-byte final image. Protected constructor launch and peer allocation
+remain unsupported.
+
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
 callback, and saved a 3,736-byte image. A fresh process recovered the same

@@ -710,6 +710,10 @@ same-class calls, superclass calls, and interface calls through
 symbolic owner and uses the declaring owner's field slot. Superclass calls
 resolve the symbolic method before applying `ACC_SUPER` selection, following
 JVMS Second Edition §4.8.2 and chapter 6 (`invokespecial`).
+Protected no-argument constructors are admitted for direct superclass
+initialization from a constructor. Both the symbolic caller relationship and
+the uninitialized receiver are checked. Other protected constructor uses
+remain unsupported, and constructor launch still requires a public entry.
 Virtual dispatch uses the completed receiver's actual class; interface calls
 also check that actual class at runtime. A reference join uses its common
 superclass; where that fact cannot establish interface compatibility, the
@@ -724,7 +728,7 @@ instructions.
 
 The initial access subset is public guest members and private members declared
 in the caller class. The host can prepare public or protected callbacks.
-Protected guest calls and package access, interface default/static
+Protected ordinary guest calls and package access, interface default/static
 methods, interface fields, `ConstantValue`, arrays, reflection, `Class`,
 general linkage errors and their timing, `<clinit>`, native hooks, and other
 unsupported forms remain excluded. A non-implementing interface receiver or
