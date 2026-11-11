@@ -6,6 +6,8 @@
 
 use crate::surface::{Point, Rect, Surface};
 
+pub mod nokia;
+
 /// Signed extents preserve the empty-rectangle behavior of LCDUI operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Region {
@@ -127,6 +129,7 @@ pub enum GraphicsError {
     InvalidScanlength,
     InvalidTransform,
     InvalidAnchor,
+    InvalidColor,
     ArrayBounds,
 }
 
@@ -140,6 +143,7 @@ impl std::fmt::Display for GraphicsError {
             Self::InvalidScanlength => "readback rows must not overlap",
             Self::InvalidTransform => "unknown image transform",
             Self::InvalidAnchor => "invalid image anchor flags",
+            Self::InvalidColor => "color component is outside 0..255",
             Self::ArrayBounds => "RGB layout exceeds the array",
         })
     }
@@ -170,16 +174,41 @@ impl GraphicsState {
                 width: dimensions.0,
                 height: dimensions.1,
             },
-            color: 0,
+            color: 0xff00_0000,
         }
     }
 
     pub fn color(&self) -> u32 {
-        self.color
+        self.color & 0x00ff_ffff
     }
 
     pub fn set_color(&mut self, rgb: u32) {
-        self.color = rgb & 0x00ff_ffff;
+        self.color = rgb | 0xff00_0000;
+    }
+
+    pub fn set_rgb(&mut self, red: i32, green: i32, blue: i32) -> Result<(), GraphicsError> {
+        if [red, green, blue]
+            .iter()
+            .any(|value| !(0..=255).contains(value))
+        {
+            return Err(GraphicsError::InvalidColor);
+        }
+        self.set_color((red as u32) << 16 | (green as u32) << 8 | blue as u32);
+        Ok(())
+    }
+
+    pub fn set_gray_scale(&mut self, value: i32) -> Result<(), GraphicsError> {
+        self.set_rgb(value, value, value)
+    }
+
+    /// Nokia DirectGraphics color state shared with the associated Graphics.
+    /// Ordinary LCDUI color setters restore full opacity.
+    pub fn set_argb_color(&mut self, argb: u32) {
+        self.color = argb;
+    }
+
+    pub fn alpha(&self) -> u8 {
+        (self.color >> 24) as u8
     }
 
     pub fn translation(&self) -> Point {
@@ -260,7 +289,19 @@ impl<'a> Graphics<'a> {
 
     pub fn fill_rect(&mut self, region: Region) {
         let area = intersect(region, self.state.translation, self.state.clip);
-        self.target.fill(area, 0xff00_0000 | self.state.color);
+        let color = self.state.color;
+        if self.state.alpha() == 255 {
+            self.target.fill(area, color);
+        } else if self.state.alpha() != 0 {
+            let stride = self.target.dimensions().0 as usize;
+            let pixels = self.target.pixels_mut();
+            for y in 0..area.height {
+                let start = (area.origin.y as usize + y as usize) * stride + area.origin.x as usize;
+                for pixel in &mut pixels[start..start + area.width as usize] {
+                    *pixel = source_over(color, *pixel);
+                }
+            }
+        }
     }
 
     pub fn draw_image(

@@ -2,7 +2,7 @@
 
 **Status:** unpublished CPU backend experiment. `graphics` and `presentation`
 are callable Rust code. They do not bind guest LCDUI classes, invoke
-`Canvas.paint`, or establish MIDP, M3G or Mascot Capsule compatibility.
+`Canvas.paint`, or establish MIDP, Nokia UI, M3G or Mascot Capsule compatibility.
 The runtime publication restriction in [issue #30](https://github.com/H3nb/J2ME-VM/issues/30)
 remains in force.
 
@@ -12,7 +12,8 @@ remains in force.
 whole-target clip. Translation moves the origin while leaving the physical
 clip fixed. Clip queries use the current origin; setting that rectangle
 again preserves the clipped pixel set. Empty or negative rectangle extents
-draw nothing. Colors discard the high byte; filled pixels are opaque.
+draw nothing. LCDUI color setters discard the high byte and restore full
+opacity. `set_rgb` and `set_gray_scale` validate components before mutation.
 `Graphics` borrows the state and an equally sized opaque `Surface` exclusively.
 Binding checks the entire destination for opacity. It rejects a raw session
 surface containing nonopaque pixels rather than silently rewriting it.
@@ -72,6 +73,50 @@ retrieving a gated archive. This experiment does not establish an applicable
 implementation/distribution grant or settle the final MIDP-version clauses.
 No third-party implementation, sample program, SDK class, or artwork is used.
 
+## Nokia UI 1.1 backend subset
+
+The inspected **Nokia UI API v1.1** Javadoc identifies Nokia and a generation
+date of 6 April 2004. The selected interoperability behavior is described in `DirectGraphics`
+(`setARGBColor`, `getAlphaComponent`, `drawImage`, integer `drawPixels` and
+`getPixels`, plus the class-level manipulation and alpha notes).
+Its [API text is mirrored here](https://nikita36078.github.io/J2ME_Docs/docs/Nokia_UI_API_1_1/com/nokia/mid/ui/DirectGraphics.html).
+The [overview](https://nikita36078.github.io/J2ME_Docs/docs/Nokia_UI_API_1_1/overview-summary.html)
+identifies version 1.1 and a Nokia 2002–2004 all-rights-reserved notice.
+This copy has not been authenticated against an official release and contains
+no implementation/distribution grant; its presence and the mirror do not
+establish permission. No documentation, SDK
+classes or Nokia artwork is bundled. This remains a local original experiment
+under the existing publication gate, not a claim that those rights are settled.
+
+`GraphicsState::set_argb_color` changes the same state used by LCDUI filling.
+`alpha()` returns that alpha byte, while `color()` returns RGB alone. Filling
+supports alpha blending with the existing integer channel rounding. All three
+LCDUI color setter forms restore alpha to 255. Image/pixel drawing uses the
+source's alpha independently of the current drawing color.
+
+`graphics::nokia::Manipulation` validates fixed rotations 0/90/180/270 and the
+two flip flags. Nokia counter-clockwise rotation is followed by vertical then
+horizontal flipping, normalized to the existing MIDP transform. Image anchoring
+uses the transformed dimensions. `draw_nokia_pixels` supports formats 888
+(RGB) and 8888 (ARGB), signed source strides and clipping/translation.
+RGB always draws opaque; ARGB uses alpha only when transparency is enabled.
+It stages a bounded temporary source image before drawing, so bad source
+layouts, dimensions and allocation failure preserve the destination.
+
+`read_nokia_pixels` applies translation and ignores clip, unlike image readback
+which has no translation. Its array indexing follows the Nokia formula without
+MIDP Image.getRGB's additional nonoverlap-stride restriction. Overlapping
+output rows are written in row order; that tie-breaking order is project
+policy. Regions must have nonnegative arguments and fit the translated target.
+Array bounds are validated before writes. RGB output has a zero high byte;
+ARGB output retains the opaque target's alpha.
+
+This subset keeps opaque drawing targets. Nokia transparent mutable images
+(`DirectUtils.createImage`), byte/short formats, polygons, triangles, FullCanvas,
+DeviceControl and sound remain unsupported. There are no guest Nokia classes,
+device-version properties, or saved drawing-state records. Supporting two
+integer formats is not support for the whole Nokia UI API.
+
 ## Logical dimensions, render resolution, and presentation
 
 - **Logical size** defines guest Canvas/image coordinates, exact image readback,
@@ -126,7 +171,7 @@ Host pause/speed settings remain governed by the existing session contract.
 
 ## Reproduction and limits
 
-`cargo test --locked --test graphics_tests --test image_drawing_tests --test presentation_tests` exercises
+`cargo test --locked --test graphics_tests --test image_drawing_tests --test presentation_tests --test nokia_graphics_tests` exercises
 pixels, clip/translation, alpha, signed layouts, atomic rejection, distinct
 render/output sizes, input mapping and transformed image composition. These
 are original Rust tests, with no guest JAR or third-party sample. The following
@@ -136,6 +181,7 @@ rasterization. Neither command is evidence that a MIDlet or commercial game ran.
 
 ```sh
 cargo run --locked --example graphics_probe -- output.ppm
+cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
 Fonts, lines/arcs, PNG decoding, Canvas/display lifecycle,
