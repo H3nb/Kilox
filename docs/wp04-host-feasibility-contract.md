@@ -541,3 +541,36 @@ creation trace for an implicit arraycopy fault ends at the original guest
 invokestatic PC. Original separate-process continuations covered before/after
 copy, caught ArrayStoreException state, wide invocation frames, an independent
 callback and a notifying MIDlet, without serializing a host continuation.
+
+## LCDUI image heap codec
+
+Prepared LCDUI operations or Image/Graphics/IllegalArgumentException/
+IllegalStateException types select wire 9, core runtime 10 or scheduler
+runtime 21. Metadata presence alone does not enable it. Earlier programs
+retain their wire 7/8 and runtime profiles. Only the new profile raises the
+core-image cap to 12 MiB, allowing separate 4 MiB array and 4 MiB image
+payloads plus bounded metadata. Older core limits remain 1 MiB or 8 MiB.
+The session envelope accepts the larger core but its decoder still delegates
+profile-specific validation to the core.
+
+Tags 15/16 denote Image/Graphics and 17/18 denote the added runtime exceptions.
+Older profiles reject these records. Arraycopy tag 14 remains separately
+gated by prepared arraycopy/ArrayStoreException use, including in wire 9.
+Image records use the common id/class/complete prefix, then width:u32,
+height:u32, mutable:u8, pixel_count:u32 and big-endian ARGB:u32 words, followed
+by zero trace tag. Pixel count must match validated dimensions; aggregate
+pixel bytes are checked before allocation. Mutable pixels must be opaque.
+
+Graphics records use the same prefix, then target:u16, target width/height:u32,
+ARGB color:u32, translation x/y:i32, physical clip x/y:i32 and width/height:u32,
+followed by zero trace tag. The complete candidate graph must contain the
+referenced mutable Image with matching dimensions. Clip and translation must
+satisfy the backend reconstruction rules, and the MIDP color must be opaque.
+These cached dimensions constrain the association; the Image alone owns
+pixels. No host resource identity or native continuation is encoded.
+
+Runtime 21 remains independent of generic/MIDlet preparation modes and keeps
+its feature token with extra callback contexts even when no primitive array
+is prepared. Lifecycle wrapper selection still follows its own metadata.
+Implicit native faults retain the original guest invocation PC; restore
+checks each fault against the admitted API operation's exception contract.

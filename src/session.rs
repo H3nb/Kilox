@@ -24,7 +24,7 @@ use crate::execution::{
     CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
     HostTerminalOutcome, HostToken, IntProgram, MidletNotification, ObjectId, PackageProgramError,
     PrepareError, SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
-    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_ARRAY_CHECKPOINT_BYTES,
+    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_LCDUI_CHECKPOINT_BYTES,
     MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
@@ -40,7 +40,7 @@ const HEADER_BYTES: usize = 54;
 const WORD_BYTES: usize = 4;
 const CHECKSUM_BYTES: usize = 4;
 const MAX_IMAGE_BYTES: usize = HEADER_BYTES
-    + MAX_ARRAY_CHECKPOINT_BYTES
+    + MAX_LCDUI_CHECKPOINT_BYTES
     + MAX_PIXELS * WORD_BYTES
     + records::MAX_WIRE_BYTES
     + timeline::MAX_WIRE_BYTES
@@ -699,7 +699,7 @@ fn decode_image<'image, 'jar>(
     }
     let scheduler_len =
         usize::try_from(read_word(&header[42..46])).map_err(|_| SessionError::InvalidImage)?;
-    if scheduler_len > MAX_ARRAY_CHECKPOINT_BYTES {
+    if scheduler_len > MAX_LCDUI_CHECKPOINT_BYTES {
         return Err(SessionError::InvalidImage);
     }
     let width = read_word(&header[46..50]);

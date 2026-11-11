@@ -899,3 +899,22 @@ Static, virtual and interface calls retain order, aliases and category-2
 slots through explicit frames and restore. The project-private SessionService
 interface still has its own three-int limit; it is not a replacement for
 standard LCDUI signatures.
+
+## Local offscreen LCDUI execution
+
+The [graphics binding contract](graphics-lcdui-contract.md#bounded-guest-imagegraphics-binding)
+owns the exact Image/Graphics method subset, mutability, targets, resource
+limits and guest/host errors. Native factory results are completed heap
+references, not uninitialized Java constructor frames. The existing typed
+frame/call verifier checks every intrinsic argument and result, and guest
+platform-class definitions or constructors cannot replace these bindings.
+No image/screen object lives in an untracked host handle table.
+
+Typed paths also admit ldc/ldc_w for CONSTANT_Integer, so original ARGB literals
+and ordinary integer constants need no arithmetic construction workaround.
+The index widths and pushed int behavior follow
+[JVMS Second Edition chapter 6](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html).
+Legal float/string ldc categories remain explicitly unsupported; bad indexes
+and incompatible pool-entry kinds fail before execution. The legacy
+integer-only preparer keeps its previous opcode exclusions. These additions do not establish a complete
+class library, CLDC verifier, Canvas runtime or MIDP acceptance.

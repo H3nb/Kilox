@@ -1,0 +1,716 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Synchronous LCDUI image bindings on the VM-owned heap.
+
+use super::{
+    ClassId, ExecutionError, IntMachine, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
+    MAX_OBJECTS,
+};
+use crate::graphics::{image::RasterImage, GraphicsError, GraphicsState, Region, RgbLayout};
+use crate::surface::{Point, SurfaceError, MAX_PIXELS};
+
+pub(super) const MAX_IMAGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+
+pub(super) fn is_lcdui_object_class(class: ClassId) -> bool {
+    matches!(class, ClassId::Image | ClassId::Graphics)
+}
+
+pub(super) fn is_lcdui_class(class: ClassId) -> bool {
+    is_lcdui_object_class(class)
+        || matches!(
+            class,
+            ClassId::IllegalArgumentException | ClassId::IllegalStateException
+        )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LcduiCall {
+    CreateImage,
+    CreateRgbImage,
+    GetGraphics,
+    GetRgb,
+    Width,
+    Height,
+    IsMutable,
+    FillRect,
+    SetColor,
+    Translate,
+    SetClip,
+}
+
+impl LcduiCall {
+    pub(super) fn resolve(
+        owner: &[u8],
+        name: &[u8],
+        descriptor: &[u8],
+        is_static: bool,
+    ) -> Option<Self> {
+        match (owner, name, descriptor, is_static) {
+            (
+                b"javax/microedition/lcdui/Image",
+                b"createImage",
+                b"(II)Ljavax/microedition/lcdui/Image;",
+                true,
+            ) => Some(Self::CreateImage),
+            (
+                b"javax/microedition/lcdui/Image",
+                b"createRGBImage",
+                b"([IIIZ)Ljavax/microedition/lcdui/Image;",
+                true,
+            ) => Some(Self::CreateRgbImage),
+            (
+                b"javax/microedition/lcdui/Image",
+                b"getGraphics",
+                b"()Ljavax/microedition/lcdui/Graphics;",
+                false,
+            ) => Some(Self::GetGraphics),
+            (b"javax/microedition/lcdui/Image", b"getRGB", b"([IIIIIII)V", false) => {
+                Some(Self::GetRgb)
+            }
+            (b"javax/microedition/lcdui/Image", b"getWidth", b"()I", false) => Some(Self::Width),
+            (b"javax/microedition/lcdui/Image", b"getHeight", b"()I", false) => Some(Self::Height),
+            (b"javax/microedition/lcdui/Image", b"isMutable", b"()Z", false) => {
+                Some(Self::IsMutable)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"fillRect", b"(IIII)V", false) => {
+                Some(Self::FillRect)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"setColor", b"(I)V", false) => {
+                Some(Self::SetColor)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"translate", b"(II)V", false) => {
+                Some(Self::Translate)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"setClip", b"(IIII)V", false) => {
+                Some(Self::SetClip)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_static(self) -> bool {
+        matches!(self, Self::CreateImage | Self::CreateRgbImage)
+    }
+
+    pub(super) fn owner(self) -> ClassId {
+        match self {
+            Self::FillRect | Self::SetColor | Self::Translate | Self::SetClip => ClassId::Graphics,
+            _ => ClassId::Image,
+        }
+    }
+
+    pub(super) fn parameters(self) -> &'static [ValueType] {
+        use ValueType::{Int, Reference};
+        match self {
+            Self::CreateImage | Self::Translate => &[Int, Int],
+            Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
+            Self::GetRgb => &[Reference(ClassId::IntArray), Int, Int, Int, Int, Int, Int],
+            Self::FillRect | Self::SetClip => &[Int, Int, Int, Int],
+            Self::SetColor => &[Int],
+            _ => &[],
+        }
+    }
+
+    pub(super) fn can_throw(self, class: ClassId) -> bool {
+        match class {
+            ClassId::NullPointerException => !self.is_static() || self == Self::CreateRgbImage,
+            ClassId::IllegalArgumentException => matches!(
+                self,
+                Self::CreateImage | Self::CreateRgbImage | Self::GetRgb
+            ),
+            ClassId::ArrayIndexOutOfBoundsException => {
+                matches!(self, Self::CreateRgbImage | Self::GetRgb)
+            }
+            ClassId::IllegalStateException => self == Self::GetGraphics,
+            _ => false,
+        }
+    }
+
+    pub(super) fn result(self) -> Option<ValueType> {
+        match self {
+            Self::CreateImage | Self::CreateRgbImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::GetGraphics => Some(ValueType::Reference(ClassId::Graphics)),
+            Self::Width | Self::Height | Self::IsMutable => Some(ValueType::Int),
+            _ => None,
+        }
+    }
+}
+
+pub(super) enum LcduiFault {
+    Guest(ClassId),
+    Host(ExecutionError),
+}
+impl From<ExecutionError> for LcduiFault {
+    fn from(value: ExecutionError) -> Self {
+        Self::Host(value)
+    }
+}
+
+fn int(value: Value) -> i32 {
+    let Value::Int(value) = value else {
+        unreachable!("verified LCDUI integer argument")
+    };
+    value
+}
+
+fn region(arguments: &[Value]) -> Region {
+    Region {
+        x: int(arguments[0]),
+        y: int(arguments[1]),
+        width: int(arguments[2]),
+        height: int(arguments[3]),
+    }
+}
+
+fn surface_error(error: SurfaceError) -> LcduiFault {
+    match error {
+        SurfaceError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        _ => ExecutionError::UnsupportedClassOperation.into(),
+    }
+}
+
+fn readback_error(error: GraphicsError) -> LcduiFault {
+    match error {
+        GraphicsError::InvalidRegion | GraphicsError::InvalidScanlength => {
+            LcduiFault::Guest(ClassId::IllegalArgumentException)
+        }
+        GraphicsError::ArrayBounds => LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException),
+        _ => ExecutionError::UnsupportedClassOperation.into(),
+    }
+}
+
+impl IntMachine {
+    /// Borrows the canonical logical image; presentation resources are not part of it.
+    pub fn image(&self, id: ObjectId) -> Option<&RasterImage> {
+        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+            ObjectBody::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+
+    /// Returns the image identity retained by this image-target Graphics object.
+    pub fn graphics_target(&self, id: ObjectId) -> Option<ObjectId> {
+        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+            ObjectBody::Graphics { target, .. } => Some(*target),
+            _ => None,
+        }
+    }
+
+    /// Inspects retained drawing state without allowing host mutation of the heap.
+    pub fn graphics_state(&self, id: ObjectId) -> Option<&GraphicsState> {
+        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+            ObjectBody::Graphics { state, .. } => Some(state),
+            _ => None,
+        }
+    }
+
+    fn lcdui_index(&self, value: Value, class: ClassId) -> Result<usize, LcduiFault> {
+        if value == Value::Null {
+            return Err(LcduiFault::Guest(ClassId::NullPointerException));
+        }
+        let Value::Object(id) = value else {
+            return Err(ExecutionError::UnsupportedClassOperation.into());
+        };
+        let index =
+            id.0.checked_sub(1)
+                .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let object = self
+            .objects
+            .get(index)
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        if object.class != class || !object.construction_complete {
+            return Err(ExecutionError::UnsupportedClassOperation.into());
+        }
+        Ok(index)
+    }
+
+    fn reserve_lcdui_object(&mut self) -> Result<(), LcduiFault> {
+        if self.objects.len() >= MAX_OBJECTS {
+            return Err(ExecutionError::ObjectLimitExceeded.into());
+        }
+        self.objects
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        Ok(())
+    }
+
+    fn commit_lcdui_object(&mut self, class: ClassId, body: ObjectBody) -> Value {
+        let id = ObjectId(self.objects.len() + 1);
+        self.objects.push(ObjectRecord {
+            class,
+            construction_complete: true,
+            throwable_trace: None,
+            body,
+        });
+        Value::Object(id)
+    }
+
+    fn check_image_budget(&self, width: i32, height: i32) -> Result<(), LcduiFault> {
+        let pixels = (width as u64)
+            .checked_mul(height as u64)
+            .filter(|count| *count <= MAX_PIXELS as u64)
+            .ok_or(ExecutionError::ImageLimitExceeded)?;
+        let used = self
+            .objects
+            .iter()
+            .try_fold(0usize, |total, object| {
+                let bytes = match &object.body {
+                    ObjectBody::Image(image) => image.surface().pixels().len().checked_mul(4)?,
+                    _ => 0,
+                };
+                total.checked_add(bytes)
+            })
+            .ok_or(ExecutionError::ImageLimitExceeded)?;
+        if used
+            .checked_add(pixels as usize * 4)
+            .is_none_or(|total| total > MAX_IMAGE_PAYLOAD_BYTES)
+        {
+            return Err(ExecutionError::ImageLimitExceeded.into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn call_lcdui(
+        &mut self,
+        call: LcduiCall,
+        arguments: &[Value],
+    ) -> Result<Option<Value>, LcduiFault> {
+        if call.is_static() {
+            let (width, height) = if call == LcduiCall::CreateImage {
+                (int(arguments[0]), int(arguments[1]))
+            } else {
+                (int(arguments[1]), int(arguments[2]))
+            };
+            let source = if call == LcduiCall::CreateRgbImage {
+                Some(self.lcdui_index(arguments[0], ClassId::IntArray)?)
+            } else {
+                None
+            };
+            if width <= 0 || height <= 0 {
+                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+            }
+            let process_alpha = if source.is_some() {
+                match int(arguments[3]) {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(ExecutionError::UnsupportedClassOperation.into()),
+                }
+            } else {
+                false
+            };
+            if let Some(index) = source {
+                let ObjectBody::IntArray(data) = &self.objects[index].body else {
+                    unreachable!("validated RGB array")
+                };
+                if (data.len() as u64) < width as u64 * height as u64 {
+                    return Err(LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException));
+                }
+            }
+            self.check_image_budget(width, height)?;
+            self.reserve_lcdui_object()?;
+            let image = if let Some(index) = source {
+                let ObjectBody::IntArray(data) = &self.objects[index].body else {
+                    unreachable!("validated RGB array")
+                };
+                RasterImage::from_rgb_int(width as u32, height as u32, data, process_alpha)
+                    .map_err(surface_error)?
+            } else {
+                RasterImage::new_mutable(width as u32, height as u32).map_err(surface_error)?
+            };
+            return Ok(Some(
+                self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
+            ));
+        }
+        let receiver = self.lcdui_index(arguments[0], call.owner())?;
+        match call {
+            LcduiCall::GetGraphics => {
+                let ObjectBody::Image(image) = &self.objects[receiver].body else {
+                    unreachable!("validated image")
+                };
+                if !image.is_mutable() {
+                    return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+                }
+                self.reserve_lcdui_object()?;
+                let ObjectBody::Image(image) = &self.objects[receiver].body else {
+                    unreachable!("validated image")
+                };
+                let state = GraphicsState::new(image.surface());
+                Ok(Some(self.commit_lcdui_object(
+                    ClassId::Graphics,
+                    ObjectBody::Graphics {
+                        target: ObjectId(receiver + 1),
+                        state,
+                    },
+                )))
+            }
+            LcduiCall::Width | LcduiCall::Height | LcduiCall::IsMutable => {
+                let ObjectBody::Image(image) = &self.objects[receiver].body else {
+                    unreachable!("validated image")
+                };
+                let (width, height) = image.surface().dimensions();
+                Ok(Some(Value::Int(match call {
+                    LcduiCall::Width => width as i32,
+                    LcduiCall::Height => height as i32,
+                    _ => i32::from(image.is_mutable()),
+                })))
+            }
+            LcduiCall::GetRgb => {
+                let output = self.lcdui_index(arguments[1], ClassId::IntArray)?;
+                let layout = RgbLayout {
+                    offset: int(arguments[2]),
+                    scanlength: int(arguments[3]),
+                };
+                let region = region(&arguments[4..]);
+                let (image, array) =
+                    super::distinct_objects_mut(&mut self.objects, receiver, output);
+                let (ObjectBody::Image(image), ObjectBody::IntArray(data)) =
+                    (&image.body, &mut array.body)
+                else {
+                    unreachable!("validated image readback bodies")
+                };
+                image
+                    .read_rgb_int(data, layout, region)
+                    .map_err(readback_error)?;
+                Ok(None)
+            }
+            LcduiCall::SetColor | LcduiCall::Translate | LcduiCall::SetClip => {
+                let ObjectBody::Graphics { state, .. } = &mut self.objects[receiver].body else {
+                    unreachable!("validated Graphics")
+                };
+                match call {
+                    LcduiCall::SetColor => state.set_color(int(arguments[1]) as u32),
+                    LcduiCall::Translate => state
+                        .translate(Point {
+                            x: int(arguments[1]),
+                            y: int(arguments[2]),
+                        })
+                        .map_err(|_| ExecutionError::GraphicsStateLimitExceeded)?,
+                    _ => state.set_clip(region(&arguments[1..])),
+                }
+                Ok(None)
+            }
+            LcduiCall::FillRect => {
+                let ObjectBody::Graphics { target, .. } = &self.objects[receiver].body else {
+                    unreachable!("validated Graphics")
+                };
+                let target = self.lcdui_index(Value::Object(*target), ClassId::Image)?;
+                let (graphics, image) =
+                    super::distinct_objects_mut(&mut self.objects, receiver, target);
+                let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(image)) =
+                    (&mut graphics.body, &mut image.body)
+                else {
+                    unreachable!("validated Graphics target")
+                };
+                image
+                    .bind_graphics(state)
+                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?
+                    .fill_rect(region(&arguments[1..]));
+                Ok(None)
+            }
+            _ => unreachable!("static LCDUI calls handled above"),
+        }
+    }
+}
+
+pub(super) fn encode_body(
+    writer: &mut super::CheckpointWriter,
+    body: &ObjectBody,
+) -> Result<(), super::CheckpointError> {
+    match body {
+        ObjectBody::Image(image) => {
+            let (width, height) = image.surface().dimensions();
+            writer.u32(width as usize)?;
+            writer.u32(height as usize)?;
+            writer.u8(u8::from(image.is_mutable()))?;
+            writer.u32(image.surface().pixels().len())?;
+            for pixel in image.surface().pixels() {
+                writer.push(&pixel.to_be_bytes())?;
+            }
+        }
+        ObjectBody::Graphics { target, state } => {
+            writer.u16(target.0)?;
+            let (width, height) = state.target_dimensions();
+            writer.u32(width as usize)?;
+            writer.u32(height as usize)?;
+            writer.push(&(state.color() | (u32::from(state.alpha()) << 24)).to_be_bytes())?;
+            let origin = state.translation();
+            writer.i32(origin.x)?;
+            writer.i32(origin.y)?;
+            let clip = state.physical_clip();
+            writer.i32(clip.origin.x)?;
+            writer.i32(clip.origin.y)?;
+            writer.u32(clip.width as usize)?;
+            writer.u32(clip.height as usize)?;
+        }
+        _ => return Err(super::CheckpointError::InvalidObjectGraph),
+    }
+    Ok(())
+}
+
+pub(super) fn decode_body(
+    reader: &mut super::CheckpointReader<'_>,
+    class: ClassId,
+    image_bytes: &mut usize,
+) -> Result<ObjectBody, super::CheckpointError> {
+    use super::CheckpointError;
+    use crate::surface::{pixel_count, Rect, Surface};
+    match class {
+        ClassId::Image => {
+            let width = reader.u32()? as u32;
+            let height = reader.u32()? as u32;
+            let mutable = match reader.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(CheckpointError::InvalidEncoding),
+            };
+            let count = super::bounded_count(reader.u32()?, MAX_PIXELS)?;
+            if pixel_count(width, height).map_err(|_| CheckpointError::InvalidObjectGraph)? != count
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            let bytes = count.checked_mul(4).ok_or(CheckpointError::InputTooLarge)?;
+            *image_bytes = image_bytes
+                .checked_add(bytes)
+                .filter(|total| *total <= MAX_IMAGE_PAYLOAD_BYTES)
+                .ok_or(CheckpointError::InputTooLarge)?;
+            let raw = reader.take(bytes)?;
+            if mutable && raw.as_chunks::<4>().0.iter().any(|pixel| pixel[0] != 255) {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            let mut pixels = Vec::new();
+            pixels
+                .try_reserve_exact(count)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for pixel in raw.as_chunks::<4>().0 {
+                pixels.push(u32::from_be_bytes(*pixel));
+            }
+            let surface = Surface::from_pixels(width, height, pixels.into_boxed_slice())
+                .map_err(|_| CheckpointError::InvalidObjectGraph)?;
+            Ok(ObjectBody::Image(RasterImage::from_surface(
+                surface, mutable,
+            )))
+        }
+        ClassId::Graphics => {
+            let target = ObjectId(reader.u16()?);
+            let dimensions = (reader.u32()? as u32, reader.u32()? as u32);
+            let color = u32::from_be_bytes(reader.take(4)?.try_into().expect("four bytes"));
+            if color >> 24 != 255 {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            let translation = Point {
+                x: reader.i32()?,
+                y: reader.i32()?,
+            };
+            let clip = Rect {
+                origin: Point {
+                    x: reader.i32()?,
+                    y: reader.i32()?,
+                },
+                width: reader.u32()? as u32,
+                height: reader.u32()? as u32,
+            };
+            let state = GraphicsState::from_parts(dimensions, translation, clip, color)
+                .map_err(|_| CheckpointError::InvalidObjectGraph)?;
+            Ok(ObjectBody::Graphics { target, state })
+        }
+        _ => Err(CheckpointError::InvalidObjectGraph),
+    }
+}
+
+pub(super) fn validate_body(
+    object: &ObjectRecord,
+    objects: &[ObjectRecord],
+    image_bytes: &mut usize,
+) -> Result<(), super::CheckpointError> {
+    use super::CheckpointError;
+    match (&object.body, object.class) {
+        (ObjectBody::Image(image), ClassId::Image) => {
+            let (width, height) = image.surface().dimensions();
+            let count = crate::surface::pixel_count(width, height)
+                .map_err(|_| CheckpointError::InvalidObjectGraph)?;
+            if count != image.surface().pixels().len()
+                || image.is_mutable()
+                    && image
+                        .surface()
+                        .pixels()
+                        .iter()
+                        .any(|pixel| pixel >> 24 != 255)
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            *image_bytes = image_bytes
+                .checked_add(count.checked_mul(4).ok_or(CheckpointError::InputTooLarge)?)
+                .filter(|total| *total <= MAX_IMAGE_PAYLOAD_BYTES)
+                .ok_or(CheckpointError::InputTooLarge)?;
+        }
+        (ObjectBody::Graphics { target, state }, ClassId::Graphics) => {
+            let image = target
+                .0
+                .checked_sub(1)
+                .and_then(|index| objects.get(index))
+                .ok_or(CheckpointError::InvalidObjectGraph)?;
+            let ObjectBody::Image(pixels) = &image.body else {
+                return Err(CheckpointError::InvalidObjectGraph);
+            };
+            if image.class != ClassId::Image
+                || !image.construction_complete
+                || !pixels.is_mutable()
+                || state.target_dimensions() != pixels.surface().dimensions()
+                || state.alpha() != 255
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            GraphicsState::from_parts(
+                state.target_dimensions(),
+                state.translation(),
+                state.physical_clip(),
+                state.color() | 0xff00_0000,
+            )
+            .map_err(|_| CheckpointError::InvalidObjectGraph)?;
+        }
+        _ => return Err(CheckpointError::InvalidObjectGraph),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        crc32_parts, decode_object_record, decode_value, verify_program_identity, CheckpointError,
+        CheckpointReader, HeapDecodeBudget, HeapFeatures, IntProgram, Step, CHECKPOINT_HEADER_LEN,
+    };
+    use super::*;
+    const JAR: &[u8] = include_bytes!("../../tests/fixtures/lcdui-images-45_3.jar");
+
+    fn prepared(entry: &[u8]) -> IntMachine {
+        IntMachine::new(
+            IntProgram::prepare_class_bundle_from_jar(JAR, b"LcduiImageProof", entry, b"()I")
+                .unwrap(),
+        )
+    }
+    fn stopped_drawing() -> IntMachine {
+        let mut vm = prepared(b"mutableTarget");
+        for _ in 0..1_000 {
+            if vm
+                .frame_method_signature(vm.frames.len() - 1)
+                .is_some_and(|(name, _)| name == b"draw")
+            {
+                return vm;
+            }
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+        }
+        panic!("draw continuation not reached");
+    }
+    fn records(vm: &IntMachine, bytes: &[u8]) -> Vec<(ClassId, usize)> {
+        let mut reader = CheckpointReader::new(&bytes[CHECKPOINT_HEADER_LEN..]);
+        verify_program_identity(
+            &mut reader,
+            vm.program.checkpoint_identity.as_ref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reader.u8().unwrap(), 0);
+        reader.u64().unwrap();
+        let count = reader.u16().unwrap();
+        for _ in 0..count {
+            decode_value(&mut reader, false).unwrap();
+        }
+        let count = reader.u16().unwrap();
+        let mut budget = HeapDecodeBudget::default();
+        (1..=count)
+            .map(|id| {
+                let position = reader.offset + CHECKPOINT_HEADER_LEN;
+                let object = decode_object_record(
+                    &mut reader,
+                    id,
+                    &vm.program.class_environment,
+                    HeapFeatures::of(&vm.program),
+                    &mut budget,
+                )
+                .unwrap();
+                (object.class, position)
+            })
+            .collect()
+    }
+    fn checksum(bytes: &mut [u8]) {
+        let crc = crc32_parts(&bytes[..16], &bytes[CHECKPOINT_HEADER_LEN..]);
+        bytes[16..20].copy_from_slice(&crc.to_be_bytes());
+    }
+    #[test]
+    fn corrupt_native_graph_targets_state_and_mutability_reject_without_target_mutation() {
+        let source = stopped_drawing();
+        let bytes = source.checkpoint().unwrap();
+        let positions = records(&source, &bytes);
+        let image = positions
+            .iter()
+            .find(|(class, _)| *class == ClassId::Image)
+            .unwrap()
+            .1;
+        let graphics = positions
+            .iter()
+            .find(|(class, _)| *class == ClassId::Graphics)
+            .unwrap()
+            .1;
+        let first_id = u16::from_be_bytes(bytes[graphics..graphics + 2].try_into().unwrap());
+        let changes: Vec<(usize, Vec<u8>)> = vec![
+            (graphics + 5, 0u16.to_be_bytes().to_vec()),
+            (graphics + 5, first_id.to_be_bytes().to_vec()),
+            (graphics + 7, 20u32.to_be_bytes().to_vec()),
+            (graphics + 15, vec![0]),
+            (graphics + 27, (-1i32).to_be_bytes().to_vec()),
+            (image + 13, vec![0]),
+            (image + 18, vec![0]),
+        ];
+        let mut target = stopped_drawing();
+        let before = target.checkpoint().unwrap();
+        for (offset, replacement) in changes {
+            let mut bad = bytes.clone();
+            bad[offset..offset + replacement.len()].copy_from_slice(&replacement);
+            checksum(&mut bad);
+            assert_eq!(
+                target.restore_checkpoint(&bad),
+                Err(CheckpointError::InvalidObjectGraph),
+                "offset {offset}"
+            );
+            assert_eq!(target.checkpoint().unwrap(), before);
+        }
+        assert_eq!(target.run(1_000), Some(12));
+    }
+
+    #[test]
+    fn image_decode_budget_is_checked_before_pixel_allocation_or_read() {
+        let mut wire = Vec::new();
+        wire.extend_from_slice(&2u32.to_be_bytes());
+        wire.extend_from_slice(&1u32.to_be_bytes());
+        wire.push(1);
+        wire.extend_from_slice(&2u32.to_be_bytes());
+        let mut used = MAX_IMAGE_PAYLOAD_BYTES - 4;
+        assert_eq!(
+            decode_body(&mut CheckpointReader::new(&wire), ClassId::Image, &mut used),
+            Err(CheckpointError::InputTooLarge)
+        );
+        let vm = stopped_drawing();
+        let bytes = vm.checkpoint().unwrap();
+        let image = records(&vm, &bytes)
+            .into_iter()
+            .find(|(class, _)| *class == ClassId::Image)
+            .unwrap()
+            .1;
+        let mut budget = HeapDecodeBudget::default();
+        let old = HeapFeatures {
+            arrays: true,
+            arraycopy: false,
+            lcdui: false,
+        };
+        let id = u16::from_be_bytes(bytes[image..image + 2].try_into().unwrap()) as usize;
+        assert_eq!(
+            decode_object_record(
+                &mut CheckpointReader::new(&bytes[image..]),
+                id,
+                &vm.program.class_environment,
+                old,
+                &mut budget
+            ),
+            Err(CheckpointError::InvalidObjectGraph)
+        );
+        assert_eq!(budget.image_bytes, 0);
+    }
+}

@@ -190,12 +190,12 @@ profiles. Interface-dispatched notifier calls remain unsupported.
 Local CPU graphics now retain clip/translation/color and draw bounded RGB
 data, solid lines/rectangle outlines or transformed image regions, with overlap-safe mutable-image copies
 and separate nearest-neighbor presentation. These Rust APIs are integrated
-with the local source tree; guest LCDUI bindings, drawing-state checkpoints,
-true distinct-resolution rasterization, shaders and 3D/vendor APIs remain
-open. The [graphics contract](graphics-lcdui-contract.md) owns that boundary.
+with the local source tree. The bounded offscreen guest binding below now
+owns Image/Graphics identities and checkpoints; true distinct-resolution
+rasterization, shaders and 3D/vendor APIs remain open. The [graphics contract](graphics-lcdui-contract.md) owns that boundary.
 The local backend also includes shared Nokia ARGB/integer pixel operations
 and owned mutable/immutable images with alpha-preserving composition. Guest
-Nokia/LCDUI objects and graphics-state checkpointing remain pending; the
+Nokia objects and their additional state remain pending; the
 Nokia API mirror's authenticity/use basis remains unresolved as documented
 in that contract.
 
@@ -203,8 +203,8 @@ The local typed heap also owns int[] and byte[] with stable aliases, zero
 initialization, signed byte access and catchable null/bounds/negative-size
 faults. The [array execution subset](wp02-execution-contract.md#local-primitive-array-execution-subset)
 and [wire-8 extension](wp04-host-feasibility-contract.md#primitive-array-checkpoint-extension)
-own the limits and recovery rules. These arrays provide backing storage for
-future LCDUI and resource bindings; they do not implement those guest APIs.
+own the limits and recovery rules. These arrays now back the bounded LCDUI
+readback below; broader LCDUI and resource APIs remain separate work.
 
 The standard System.arraycopy signature now copies those primitive arrays,
 including overlap and validated failure paths. Typed helper calls use the
@@ -213,6 +213,15 @@ Original wide static/virtual/interface calls and arraycopy continuations run
 and restore; the owning execution and codec contracts above define this
 unpublished subset. This is not the complete System class or a general
 native library interface.
+
+The local LCDUI subset now executes standard offscreen Image factories,
+Graphics acquisition, retained color/translation/clip and fillRect, plus
+readback into the guest int[] heap. Exact pixels, target references and state
+survive validated restore and detached forks. Original fresh-process
+continuations cover drawing, caught native faults and generic/MIDlet callbacks.
+Canvas/display lifecycle, fonts and encoded image loading remain open; the
+[graphics contract](graphics-lcdui-contract.md#bounded-guest-imagegraphics-binding)
+defines this partial binding.
 
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited

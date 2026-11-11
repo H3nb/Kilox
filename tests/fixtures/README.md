@@ -837,3 +837,26 @@ hashes and expected values are in [manifest.json](manifest.json) and
 before and after copy, after a caught ArrayStoreException, inside a wide-call
 frame, and in generic/MIDlet callbacks. These are bounded primitive-array API
 checks, not reference-array copying, a complete CLDC library or conformance.
+
+
+## Original offscreen LCDUI fixtures
+
+Three original application classes exercise the admitted Image/Graphics APIs.
+`lcdui-images-45_3.jar` contains the static image scenarios;
+`lcdui-callback-45_3.jar` isolates a constructor plus an independent callback
+without primitive-array fields or instructions; `lcdui-midlet-45_3.jar` combines
+image drawing and a MIDlet notification. The original compile-only Image and
+Graphics declarations under `api-lcdui/`, and the earlier MIDlet declarations,
+are excluded from all three JARs. No SDK class or image asset is packaged.
+
+ECJ 3.26.0 uses `-1.3 -g:none -warn:-unused -warn:-serial`, producing class
+45.3 without CLDC preverification. Independent LF-input compilation reproduced
+all three application classes. [manifest.json](manifest.json) records complete
+source/class/JAR hashes, compiler and expected results; `generate_lcdui.py`
+records fixed stored-entry packaging. Tests observe source-array independence,
+ARGB and signed-stride readback, fresh Graphics states sharing one image,
+mutability/error/resource limits, state/target restore validation and an image
+exceeding 8 MiB with separate maximum array/image payloads. Fresh processes
+continued before/after drawing, after a caught native fault, and in generic
+and MIDlet callbacks. Canvas/display, PNG/font APIs and full MIDP compatibility
+remain unimplemented.

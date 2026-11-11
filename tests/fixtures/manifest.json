@@ -844,6 +844,119 @@
       "sha256": "f56d12e94518ef0bbb53e8b42a4cd0696c1f9cfc352000e9364534145c2d2c00",
       "expected": "The constructor owns [1,2,3,4]; startApp performs an overlapping copy then notifyPaused, ending Paused with [1,1,2,3]. A mode 3/runtime 20/v3-wrapper image resumes the same receiver. Compile-only MIDlet and exception declarations are excluded.",
       "specification": "CLDC 1.1 System.arraycopy and ArrayStoreException API contracts; JVMS Second Edition 4.3.3 parameter word model. Host frame budgets, checkpoint versions and callback control remain project policy; no certification or rights clearance."
+    },
+    {
+      "path": "lcdui-images-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original application sources and compile-only API declarations; no SDK classes or assets packaged",
+      "sources": [
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
+          "path": "java/LcduiImageProof.java",
+          "sha256": "178011d6a355455c84713e1e99f6d2af7ee384fcd994e97aafac7666126bbb10"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 normalized to LF; independent rebuild used these exact bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/lcdui-classes tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-notifications/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/LcduiImageProof.java tests/fixtures/java/LcduiCallbackProof.java tests/fixtures/java/LcduiMidletProof.java",
+      "packaging": "python tests/fixtures/generate_lcdui.py target/lcdui-classes; Python 3.14.4, ZIP_STORED, fixed 1980-01-01 timestamps, create_system=0, listed application-class order; API classes excluded",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "LcduiImageProof.class",
+          "sha256": "bc2a6bfef8af1cedc26b39d3113e51d579a664e8cb6e420dea2a20e217b2a164"
+        }
+      ],
+      "bytes": 2685,
+      "sha256": "7239e500290bc6e48637a9ba44e1ceeb0008016667270869c3fc3289befaac0d",
+      "expected": "immutableRgb returns 4 and reversed-row exact ARGB values [0xff123456,0x00abcdef,0x00112233,0x80123456] despite later source mutation. Opaque factory ignores alpha. mutableTarget returns 12: two Graphics IDs share one white image; saved red/translated/clipped first state draws pixels 5/6 red and the default second draws pixel 11 black. Read/factory failures yield [1,1,3,3,2,2,0,0,0,1,3,2,3] with unchanged output. Immutable getGraphics throws catchable ISE. Combined maximum array/image checkpoint exceeds 8 MiB; resource refusals preserve the failed transition.",
+      "specification": "MIDP 2.0 Image/Graphics API contracts for the admitted offscreen subset; JVMS Second Edition ldc/ldc_w integer constants. Host budgets, exact 32-bit raster representation and checkpoint policy are local. No Canvas/display, complete MIDP, TCK, certification or use-rights claim."
+    },
+    {
+      "path": "lcdui-callback-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original application sources and compile-only API declarations; no SDK classes or assets packaged",
+      "sources": [
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
+          "path": "java/LcduiCallbackProof.java",
+          "sha256": "7c3675944bd46fa3b0b54e7b27c33a874587a09dc69e170d1b7f7b08bb987b09"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 normalized to LF; independent rebuild used these exact bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/lcdui-classes tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-notifications/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/LcduiImageProof.java tests/fixtures/java/LcduiCallbackProof.java tests/fixtures/java/LcduiMidletProof.java",
+      "packaging": "python tests/fixtures/generate_lcdui.py target/lcdui-classes; Python 3.14.4, ZIP_STORED, fixed 1980-01-01 timestamps, create_system=0, listed application-class order; API classes excluded",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "LcduiCallbackProof.class",
+          "sha256": "6502444afd15cf182d30f31b97ca3e7b161557f632b78d64306de7cb356c4df3"
+        }
+      ],
+      "bytes": 753,
+      "sha256": "b99a74eb97ee13bbe1b3fad93a0eee80616bb5758b8b9d9641590d194525abf2",
+      "expected": "One constructor owns an Image and Graphics, with no array types/bytecode. An independent paintImage context keeps wire 9/runtime 21, including after restore into a paused target. Completion fills four pixels with 0xff123456.",
+      "specification": "MIDP 2.0 Image/Graphics API contracts for the admitted offscreen subset; JVMS Second Edition ldc/ldc_w integer constants. Host budgets, exact 32-bit raster representation and checkpoint policy are local. No Canvas/display, complete MIDP, TCK, certification or use-rights claim."
+    },
+    {
+      "path": "lcdui-midlet-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original application sources and compile-only API declarations; no SDK classes or assets packaged",
+      "sources": [
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/LcduiMidletProof.java",
+          "sha256": "93332c828f04cf4f29d99ae45a1f0fa216eb9b8500224fff1087e1092e354725"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 normalized to LF; independent rebuild used these exact bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/lcdui-classes tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-notifications/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/LcduiImageProof.java tests/fixtures/java/LcduiCallbackProof.java tests/fixtures/java/LcduiMidletProof.java",
+      "packaging": "python tests/fixtures/generate_lcdui.py target/lcdui-classes; Python 3.14.4, ZIP_STORED, fixed 1980-01-01 timestamps, create_system=0, listed application-class order; API classes excluded",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "LcduiMidletProof.class",
+          "sha256": "3c083fca8ecd42d400b1e53bb9058a1c74078cac046e9f0c932564d7c028f14e"
+        }
+      ],
+      "bytes": 875,
+      "sha256": "0f253857612ffa83c66ab7ee3131692ca511d40787386dd4982ec421f2718f8c",
+      "expected": "Constructor owns one Image/Graphics association. A mode 3/runtime 21/v3-wrapper start hook fills four pixels with 0xff123456 then notifyPaused, ending Paused. Image, drawing state and lifecycle notification survive restore.",
+      "specification": "MIDP 2.0 Image/Graphics API contracts for the admitted offscreen subset; JVMS Second Edition ldc/ldc_w integer constants. Host budgets, exact 32-bit raster representation and checkpoint policy are local. No Canvas/display, complete MIDP, TCK, certification or use-rights claim."
     }
   ]
 }

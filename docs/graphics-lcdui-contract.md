@@ -1,8 +1,9 @@
 # Local graphics backend and LCDUI integration boundary
 
-**Status:** unpublished CPU backend experiment. `graphics` and `presentation`
-are callable Rust code. They do not bind guest LCDUI classes, invoke
-`Canvas.paint`, or establish MIDP, Nokia UI, M3G or Mascot Capsule compatibility.
+**Status:** unpublished CPU backend and bounded offscreen LCDUI binding.
+`graphics` and `presentation` are callable Rust code; the execution heap also
+binds the Image/Graphics subset below. Canvas/display dispatch remains open.
+This does not establish MIDP, Nokia UI, M3G or Mascot Capsule compatibility.
 The runtime publication restriction in [issue #30](https://github.com/H3nb/J2ME-VM/issues/30)
 remains in force.
 
@@ -152,11 +153,14 @@ ARGB words without presentation filtering.
 Drawing states remain separate from image ownership so several Graphics
 states can address the same image sequentially. A fresh guest `getGraphics`
 must create fresh state; later native calls must retain their original state.
-This layer assigns no guest IDs and serializes neither images nor drawing
-states. Guest binding and different-process graphics recovery remain open.
+This backend layer assigns no guest IDs and serializes neither images nor
+drawing states. The execution binding below supplies those identities and
+recovery for its explicitly admitted subset.
 The runtime must also bound aggregate image count and pixel bytes; a per-image
 pixel bound is not an aggregate guest heap policy.
-Encoded image loading and PNG decoding remain unsupported.
+Encoded image loading and PNG decoding remain unsupported. The bounded guest
+binding below now owns image identities and versioned graphics recovery;
+backend-only callers still own their own target association and persistence.
 
 ## Solid line and rectangle strokes
 
@@ -210,10 +214,10 @@ scheduler or clock dependency. They cannot advance guest time during pause.
 ## Integration and composition
 
 The integrator can use `GraphicsState::new`, `Graphics::bind`, and `read_rgb`
-without changing the interpreter. A guest binding still needs runtime-owned
-image/screen identities, mapping to the enforced image mutability rules, arrays, method admission
-and errors, retained Graphics state, and the Canvas callback lifetime. Equal
-dimensions do not establish target identity; the embedding must bind each
+without changing the interpreter. The execution binding owns the image-target
+identities and retained state listed below. Screen identities, the Canvas paint
+lifetime and broader method admission remain open. Equal dimensions do not
+establish target identity; the embedding must bind each
 Graphics state to its owning target. A screen painting borrow is valid only
 for its paint activation. A mutable-image Graphics state must survive between
 calls and must not be reset by every native invocation.
@@ -226,11 +230,11 @@ distinct-resolution render target needs an explicit logical readback policy
 before admission. No 3D/vendor API, render graph, backend trait, or GPU crate
 is introduced by this increment.
 
-The existing session checkpoint captures its raw surface. It **does not**
-capture these newly introduced drawing states, multiple image targets, or
-presentation settings. Guest integration must extend the owning session codec
-with versioned, bounded target/state records, stage and validate them before
-mutation, and then prove continuation in a different process. Restore/resize
+The session checkpoint captures its raw surface and, through the execution
+heap, the admitted Image/Graphics records below. It does not capture
+presentation settings or unimplemented screen/3D state. Future guest targets
+must extend the owning codec with versioned bounded records, validate them
+before mutation, and prove continuation in a different process. Restore/resize
 must invalidate host render caches and recreate them from retained logical
 state; native texture IDs and pending unowned work cannot enter that codec.
 Host pause/speed settings remain governed by the existing session contract.
@@ -251,5 +255,54 @@ cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
 Fonts, DOTTED strokes, arcs, PNG decoding, Canvas/display lifecycle,
-guest event dispatch, M3G, Mascot Capsule, shaders and graphics-state checkpoint
-integration remain outside this increment.
+guest event dispatch, M3G, Mascot Capsule, shaders and their additional state
+remain outside this increment.
+
+## Bounded guest Image/Graphics binding
+
+The closed-bundle paths admit exact standard calls to Image.createImage(II),
+createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
+isMutable. Graphics admits fillRect(IIII), setColor(I), translate(II) and
+setClip(IIII). Return descriptors are the standard Image/Graphics references,
+int, boolean or void. Other overloads, constructors and guest subclassing of
+these platform classes are explicitly unsupported. Application definitions
+cannot shadow the bootstrap identities. These are offscreen image targets;
+no Canvas or display Graphics is created.
+
+Each Image ObjectId owns one RasterImage. RGB factories copy from the real
+int[] heap body, retaining ARGB bits when requested; later array writes cannot
+change the image. Mutable images start opaque white. Each successful
+getGraphics creates a new Graphics ObjectId with its own black color, zero
+origin and full-image clip, targeting the same mutable Image ID. Font/stroke
+selection is not bound; the admitted non-text operations use the default
+solid behavior. Immutable getGraphics throws IllegalStateException. Setter
+state persists across native calls and snapshot restore.
+
+Native readback writes directly into the VM int[] after the backend validates
+the complete region/layout. It shares the u32 backend's signed-stride,
+empty-region and all-or-nothing bounds behavior. Null receivers/array inputs
+throw NullPointerException; invalid dimensions or readback region/stride throw
+IllegalArgumentException; short factory data and invalid output indexes throw
+ArrayIndexOutOfBoundsException. Cases with several invalid arguments retain
+the binding's stated receiver/input, then backend validation order rather
+than claiming an additional MIDP ordering guarantee. Boolean native input is
+restricted to canonical 0/1; other bytecode-supplied values are explicitly
+unsupported by this subset.
+
+All records share the existing 64-object heap bound. Images have the existing
+1,048,576-pixel per-target bound and a combined 4 MiB pixel budget, separate
+from the 4 MiB primitive-array payload budget. ImageLimitExceeded,
+AllocationFailed and the backend translation resource bound are host
+failures, not invented guest argument exceptions or OutOfMemoryError.
+Preflight failures preserve the failed instruction and existing data.
+
+The [wire-9 contract](wp04-host-feasibility-contract.md#lcdui-image-heap-codec)
+saves exact logical pixels, mutability, target IDs and retained drawing state.
+It checks opaque mutable pixels, live mutable target identity, dimensions,
+clip/translation and budgets before replacing the target VM. No renderer,
+GPU, shader or presentation pointer is durable. Image/Graphics aliases survive;
+detached forks own independent pixel copies. Original guest tests and separate
+producer/restorer processes exercise these boundaries, including a combined
+array/image checkpoint exceeding 8 MiB. The API basis remains the MIDP 2.0 Image and
+Graphics contracts linked above; full CLDC/MIDP clauses, distribution rights
+and the existing publication gate remain unresolved.

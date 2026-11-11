@@ -5,6 +5,10 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+mod lcdui;
+use crate::graphics::{image::RasterImage, GraphicsState};
+use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
+
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::classfile::{parse_class, ClassFile, Code, Constant, Member, ParseError};
 
@@ -24,6 +28,10 @@ const ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 8;
 const SCHEDULER_ARRAY_RUNTIME_VERSION: u16 = 19;
 const ARRAYCOPY_CHECKPOINT_RUNTIME_VERSION: u16 = 9;
 const SCHEDULER_ARRAYCOPY_RUNTIME_VERSION: u16 = 20;
+const LCDUI_CHECKPOINT_FORMAT_VERSION: u16 = 9;
+const LCDUI_CHECKPOINT_RUNTIME_VERSION: u16 = 10;
+const SCHEDULER_LCDUI_RUNTIME_VERSION: u16 = 21;
+pub(crate) const MAX_LCDUI_CHECKPOINT_BYTES: usize = 12 * 1024 * 1024;
 const SYSTEM_CLASS_NAME: &[u8] = b"java/lang/System";
 const SYSTEM_ARRAYCOPY_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;ILjava/lang/Object;II)V";
 const MAX_THREADS: usize = 64;
@@ -38,7 +46,6 @@ const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
 const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
 const CHECKPOINT_MIDLET_PREPARATION_MODE: u8 = 3;
-const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 7;
 const SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION: u16 = 7;
 const SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION: u16 = 8;
 const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 9;
@@ -399,6 +406,7 @@ enum Op {
     Push(i32),
     PushLong(i64),
     LongConstant(u16),
+    IntConstant(u16),
     LoadInt(usize),
     StoreInt(usize),
     LoadLong(usize),
@@ -415,6 +423,7 @@ enum Op {
     ArrayLoad(ArrayKind),
     ArrayStore(ArrayKind),
     ArrayCopy,
+    Lcdui(LcduiCall),
     AddLong,
     SubtractLong,
     NegateLong,
@@ -470,6 +479,10 @@ enum ClassId {
     ArrayIndexOutOfBoundsException,
     NegativeArraySizeException,
     ArrayStoreException,
+    Image,
+    Graphics,
+    IllegalArgumentException,
+    IllegalStateException,
     User(u16),
 }
 
@@ -508,7 +521,7 @@ fn is_array_exception(class: ClassId) -> bool {
     )
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 12;
+const BOOTSTRAP_CLASS_COUNT: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -589,6 +602,26 @@ impl ClassEnvironment {
             (
                 ClassId::ArrayStoreException,
                 b"java/lang/ArrayStoreException".as_slice(),
+                Some(ClassId::RuntimeException),
+            ),
+            (
+                ClassId::Image,
+                b"javax/microedition/lcdui/Image".as_slice(),
+                Some(ClassId::Object),
+            ),
+            (
+                ClassId::Graphics,
+                b"javax/microedition/lcdui/Graphics".as_slice(),
+                Some(ClassId::Object),
+            ),
+            (
+                ClassId::IllegalArgumentException,
+                b"java/lang/IllegalArgumentException".as_slice(),
+                Some(ClassId::RuntimeException),
+            ),
+            (
+                ClassId::IllegalStateException,
+                b"java/lang/IllegalStateException".as_slice(),
                 Some(ClassId::RuntimeException),
             ),
         ];
@@ -1168,6 +1201,17 @@ impl MethodProgram {
             let op = match opcode {
                 0x02..=0x08 => Op::Push(opcode as i32 - 3),
                 0x09..=0x0a if allow_reference_ops => Op::PushLong(i64::from(opcode - 0x09)),
+                0x12 if allow_reference_ops => {
+                    let index = operand(bytes, at, pc)?;
+                    pc += 1;
+                    Op::IntConstant(u16::from(index))
+                }
+                0x13 if allow_reference_ops => {
+                    let hi = operand(bytes, at, pc)?;
+                    let lo = operand(bytes, at, pc + 1)?;
+                    pc += 2;
+                    Op::IntConstant(u16::from_be_bytes([hi, lo]))
+                }
                 0x14 if allow_reference_ops => {
                     let hi = operand(bytes, at, pc)?;
                     let lo = operand(bytes, at, pc + 1)?;
@@ -1637,6 +1681,25 @@ impl MethodProgram {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(VerificationValue::Reference(kind.class()));
+                    vec![index + 1]
+                }
+                Op::Lcdui(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        let value = pop_type(&mut out.stack, instruction.pc)?;
+                        if !assignable_to(value, *parameter, environment) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if !call.is_static() {
+                        let receiver = pop_type(&mut out.stack, instruction.pc)?;
+                        if !assignable_to(receiver, ValueType::Reference(call.owner()), environment)
+                        {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
                     vec![index + 1]
                 }
                 Op::ArrayCopy => {
@@ -2131,7 +2194,7 @@ impl MethodProgram {
                         PrepareErrorKind::InvalidMethodReference,
                     ));
                 }
-                Op::LongConstant(_) => {
+                Op::LongConstant(_) | Op::IntConstant(_) => {
                     return Err(error(
                         instruction.pc,
                         PrepareErrorKind::InvalidConstantReference,
@@ -2397,6 +2460,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Midlet
         | ClassId::IntArray
         | ClassId::ByteArray
+        | ClassId::Image
+        | ClassId::Graphics
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::ArrayIndexOutOfBoundsException => Some(ClassId::IndexOutOfBoundsException),
         ClassId::Exception => Some(ClassId::Throwable),
@@ -2405,7 +2470,9 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::IllegalMonitorStateException
         | ClassId::IndexOutOfBoundsException
         | ClassId::NegativeArraySizeException
-        | ClassId::ArrayStoreException => Some(ClassId::RuntimeException),
+        | ClassId::ArrayStoreException
+        | ClassId::IllegalArgumentException
+        | ClassId::IllegalStateException => Some(ClassId::RuntimeException),
     }
 }
 
@@ -2440,6 +2507,10 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         }
         b"java/lang/NegativeArraySizeException" => Some(ClassId::NegativeArraySizeException),
         b"java/lang/ArrayStoreException" => Some(ClassId::ArrayStoreException),
+        b"javax/microedition/lcdui/Image" => Some(ClassId::Image),
+        b"javax/microedition/lcdui/Graphics" => Some(ClassId::Graphics),
+        b"java/lang/IllegalArgumentException" => Some(ClassId::IllegalArgumentException),
+        b"java/lang/IllegalStateException" => Some(ClassId::IllegalStateException),
         name if name == guest_name => Some(ClassId::User(0)),
         _ => None,
     }
@@ -2461,7 +2532,11 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::IndexOutOfBoundsException
         | ClassId::ArrayIndexOutOfBoundsException
         | ClassId::NegativeArraySizeException
-        | ClassId::ArrayStoreException => None,
+        | ClassId::ArrayStoreException
+        | ClassId::Image
+        | ClassId::Graphics
+        | ClassId::IllegalArgumentException
+        | ClassId::IllegalStateException => None,
     }
 }
 
@@ -2540,6 +2615,10 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::ArrayIndexOutOfBoundsException => Some("java.lang.ArrayIndexOutOfBoundsException"),
         ClassId::NegativeArraySizeException => Some("java.lang.NegativeArraySizeException"),
         ClassId::ArrayStoreException => Some("java.lang.ArrayStoreException"),
+        ClassId::Image => Some("javax.microedition.lcdui.Image"),
+        ClassId::Graphics => Some("javax.microedition.lcdui.Graphics"),
+        ClassId::IllegalArgumentException => Some("java.lang.IllegalArgumentException"),
+        ClassId::IllegalStateException => Some("java.lang.IllegalStateException"),
         ClassId::User(_) => None,
     }
 }
@@ -3391,6 +3470,25 @@ impl IntProgram {
             }
             for instruction in &mut method.instructions {
                 match instruction.op {
+                    Op::IntConstant(cp_index) => {
+                        instruction.op = match class.constant_pool.get(cp_index as usize) {
+                            Some(Constant::Integer(value)) => Op::Push(*value),
+                            Some(Constant::Float(_) | Constant::String { .. }) => {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::UnsupportedMethod(
+                                        "ldc supports integer constants only",
+                                    ),
+                                ))
+                            }
+                            _ => {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::InvalidConstantReference,
+                                ))
+                            }
+                        };
+                    }
                     Op::LongConstant(cp_index) => {
                         instruction.op = match class.constant_pool.get(cp_index as usize) {
                             Some(Constant::Long(value)) => Op::PushLong(*value),
@@ -3423,7 +3521,8 @@ impl IntProgram {
                                 ),
                             ));
                         }
-                        if is_array_class(allocated_class) {
+                        if is_array_class(allocated_class) || is_lcdui_object_class(allocated_class)
+                        {
                             return Err(error(
                                 instruction.pc,
                                 PrepareErrorKind::InvalidClassReference,
@@ -4517,6 +4616,12 @@ fn build_class_environment(
             let parent = environment
                 .id_for_name(name)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+            if is_lcdui_object_class(parent) {
+                return Err(error(
+                    0,
+                    PrepareErrorKind::UnsupportedMethod("LCDUI platform subclassing unsupported"),
+                ));
+            }
             if is_interface {
                 if parent != ClassId::Object {
                     return Err(error(0, PrepareErrorKind::InvalidClassReference));
@@ -5134,6 +5239,25 @@ fn prepare_bundle_program(
 
         for instruction in &mut method.instructions {
             match instruction.op {
+                Op::IntConstant(cp) => {
+                    instruction.op = match class.constant_pool.get(cp as usize) {
+                        Some(Constant::Integer(value)) => Op::Push(*value),
+                        Some(Constant::Float(_) | Constant::String { .. }) => {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "ldc supports integer constants only",
+                                ),
+                            ))
+                        }
+                        _ => {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::InvalidConstantReference,
+                            ))
+                        }
+                    };
+                }
                 Op::LongConstant(cp) => {
                     instruction.op = match class.constant_pool.get(cp as usize) {
                         Some(Constant::Long(value)) => Op::PushLong(*value),
@@ -5159,7 +5283,11 @@ fn prepare_bundle_program(
                             ),
                         ));
                     }
-                    if info.is_interface || info.is_abstract || is_array_class(allocated) {
+                    if info.is_interface
+                        || info.is_abstract
+                        || is_array_class(allocated)
+                        || is_lcdui_object_class(allocated)
+                    {
                         return Err(error(
                             instruction.pc,
                             PrepareErrorKind::InvalidClassReference,
@@ -5201,6 +5329,10 @@ fn prepare_bundle_program(
                 Op::Invoke(cp) => {
                     let (target_owner, name, descriptor) =
                         method_reference(class, cp, instruction.pc)?;
+                    if let Some(call) = LcduiCall::resolve(target_owner, name, descriptor, true) {
+                        instruction.op = Op::Lcdui(call);
+                        continue;
+                    }
                     if is_system_arraycopy(target_owner, name, descriptor) {
                         instruction.op = Op::ArrayCopy;
                         continue;
@@ -5465,6 +5597,14 @@ fn prepare_bundle_program(
                             instruction.pc,
                             PrepareErrorKind::InvalidMethodReference,
                         ));
+                    }
+                    if !is_interface_instruction {
+                        if let Some(call) =
+                            LcduiCall::resolve(target_owner_name, name, descriptor, false)
+                        {
+                            instruction.op = Op::Lcdui(call);
+                            continue;
+                        }
                     }
                     let resolved =
                         resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
@@ -6018,6 +6158,8 @@ pub enum ExecutionError {
     ObjectLimitExceeded,
     ArrayLimitExceeded,
     AllocationFailed,
+    ImageLimitExceeded,
+    GraphicsStateLimitExceeded,
     InvalidConstructorState,
     MonitorReentryLimitExceeded,
     MonitorQueueLimitExceeded,
@@ -6070,6 +6212,26 @@ enum ObjectBody {
     Instance(Vec<Value>),
     IntArray(Box<[i32]>),
     ByteArray(Box<[i8]>),
+    Image(RasterImage),
+    Graphics {
+        target: ObjectId,
+        state: GraphicsState,
+    },
+}
+
+fn distinct_objects_mut(
+    objects: &mut [ObjectRecord],
+    first: usize,
+    second: usize,
+) -> (&mut ObjectRecord, &mut ObjectRecord) {
+    assert_ne!(first, second, "distinct validated heap object kinds");
+    if first < second {
+        let (before, after) = objects.split_at_mut(second);
+        (&mut before[first], &mut after[0])
+    } else {
+        let (before, after) = objects.split_at_mut(first);
+        (&mut after[0], &mut before[second])
+    }
 }
 
 impl ObjectRecord {
@@ -6089,7 +6251,7 @@ impl ObjectRecord {
 
     fn array_bytes(&self) -> Option<usize> {
         match &self.body {
-            ObjectBody::Instance(_) => Some(0),
+            ObjectBody::Instance(_) | ObjectBody::Image(_) | ObjectBody::Graphics { .. } => Some(0),
             ObjectBody::IntArray(values) => values.len().checked_mul(4),
             ObjectBody::ByteArray(values) => Some(values.len()),
         }
@@ -6097,7 +6259,7 @@ impl ObjectRecord {
 
     fn array_len(&self) -> Option<usize> {
         match &self.body {
-            ObjectBody::Instance(_) => None,
+            ObjectBody::Instance(_) | ObjectBody::Image(_) | ObjectBody::Graphics { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
         }
@@ -6519,16 +6681,11 @@ impl IntMachine {
                 ObjectBody::ByteArray(values) => {
                     values.copy_within(source_offset..source_end, destination_offset)
                 }
-                ObjectBody::Instance(_) => unreachable!("validated arraycopy kind"),
+                _ => unreachable!("validated arraycopy kind"),
             }
         } else {
-            let (source, destination) = if source_index < destination_index {
-                let (before, after) = self.objects.split_at_mut(destination_index);
-                (&before[source_index], &mut after[0])
-            } else {
-                let (before, after) = self.objects.split_at_mut(source_index);
-                (&after[0], &mut before[destination_index])
-            };
+            let (source, destination) =
+                distinct_objects_mut(&mut self.objects, source_index, destination_index);
             match (&source.body, &mut destination.body) {
                 (ObjectBody::IntArray(from), ObjectBody::IntArray(to)) => to
                     [destination_offset..destination_end]
@@ -7742,6 +7899,29 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
 
+        if let Op::Lcdui(call) = instruction.op {
+            let count = call.parameters().len() + usize::from(!call.is_static());
+            let start = self.frames[current].stack.len() - count;
+            let mut arguments = [Value::Null; MAX_LOCALS];
+            arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
+            let result = match self.call_lcdui(call, &arguments[..count]) {
+                Ok(result) => result,
+                Err(LcduiFault::Guest(exception)) => {
+                    return self.throw_implicit_exception(exception, instruction.pc, owns_monitor)
+                }
+                Err(LcduiFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let frame = &mut self.frames[current];
+            frame.stack.truncate(start);
+            if let Some(result) = result {
+                frame.stack.push(result);
+            }
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if instruction.op == Op::ArrayCopy {
             let start = self.frames[current].stack.len() - 5;
             let operands = &self.frames[current].stack[start..];
@@ -7887,7 +8067,9 @@ impl IntMachine {
             }
             Op::Push(value) => frame.stack.push(Value::Int(value)),
             Op::PushLong(value) => frame.stack.push(Value::Long(value)),
-            Op::LongConstant(_) => unreachable!("constant pool operand was resolved at prepare"),
+            Op::LongConstant(_) | Op::IntConstant(_) => {
+                unreachable!("constant pool operand was resolved at prepare")
+            }
             Op::LoadInt(local) | Op::LoadReference(local) => frame
                 .stack
                 .push(frame.locals[local].expect("validated local read")),
@@ -8096,7 +8278,8 @@ impl IntMachine {
             | Op::ArrayLength
             | Op::ArrayLoad(_)
             | Op::ArrayStore(_)
-            | Op::ArrayCopy => {
+            | Op::ArrayCopy
+            | Op::Lcdui(_) => {
                 unreachable!("handled or rejected before execution")
             }
         }
@@ -8793,6 +8976,19 @@ impl SchedulerMachine {
         self.engine.int_array(id)
     }
 
+    /// Borrows the image on the shared heap without granting mutable host access.
+    pub fn image(&self, id: ObjectId) -> Option<&RasterImage> {
+        self.engine.image(id)
+    }
+
+    pub fn graphics_target(&self, id: ObjectId) -> Option<ObjectId> {
+        self.engine.graphics_target(id)
+    }
+
+    pub fn graphics_state(&self, id: ObjectId) -> Option<&GraphicsState> {
+        self.engine.graphics_state(id)
+    }
+
     /// Borrows a signed byte array from the shared scheduler heap.
     pub fn byte_array(&self, id: ObjectId) -> Option<&[i8]> {
         self.engine.byte_array(id)
@@ -9424,9 +9620,8 @@ fn encode_checkpoint(
     {
         return Err(CheckpointError::UnsupportedState);
     }
-    let arrays = uses_arrays(&machine.program);
-    let arraycopy = uses_arraycopy(&machine.program);
-    let limit = checkpoint_limit(arrays);
+    let features = HeapFeatures::of(&machine.program);
+    let limit = features.limit();
     let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
     let pending = match machine.outcome {
@@ -9451,7 +9646,7 @@ fn encode_checkpoint(
     }
     payload.u16(machine.objects.len())?;
     for (index, object) in machine.objects.iter().enumerate() {
-        encode_object_record(&mut payload, index + 1, object, arrays, arraycopy)?;
+        encode_object_record(&mut payload, index + 1, object, features)?;
     }
     payload.u16(machine.frames.len())?;
     for frame in &machine.frames {
@@ -9489,15 +9684,8 @@ fn encode_checkpoint(
 
     let mut image = CheckpointWriter::new(limit);
     image.push(CHECKPOINT_MAGIC)?;
-    image.push(
-        &(if arrays {
-            ARRAY_CHECKPOINT_FORMAT_VERSION
-        } else {
-            CHECKPOINT_FORMAT_VERSION
-        })
-        .to_be_bytes(),
-    )?;
-    image.push(&checkpoint_runtime_version(&machine.program).to_be_bytes())?;
+    image.push(&features.format().to_be_bytes())?;
+    image.push(&features.runtime().to_be_bytes())?;
     image.u32(payload.bytes.len())?;
     image.push(&[0, 0, 0, 0])?;
     image.push(&payload.bytes)?;
@@ -9643,26 +9831,19 @@ fn decode_checkpoint(
     identity: &ProgramIdentity,
     image: &[u8],
 ) -> Result<CheckpointCandidate, CheckpointError> {
-    let arrays = uses_arrays(program);
-    let arraycopy = uses_arraycopy(program);
-    if image.len() > checkpoint_limit(arrays) {
+    let features = HeapFeatures::of(program);
+    if image.len() > features.limit() {
         return Err(CheckpointError::InputTooLarge);
     }
     if image.len() < CHECKPOINT_HEADER_LEN || &image[..8] != CHECKPOINT_MAGIC {
         return Err(CheckpointError::InvalidHeader);
     }
     let format_version = u16::from_be_bytes(image[8..10].try_into().expect("header slice"));
-    if format_version
-        != if arrays {
-            ARRAY_CHECKPOINT_FORMAT_VERSION
-        } else {
-            CHECKPOINT_FORMAT_VERSION
-        }
-    {
+    if format_version != features.format() {
         return Err(CheckpointError::UnsupportedFormatVersion);
     }
     let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
-    if runtime_version != checkpoint_runtime_version(program) {
+    if runtime_version != features.runtime() {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
     let payload_len = u32::from_be_bytes(image[12..16].try_into().expect("header slice")) as usize;
@@ -9716,15 +9897,14 @@ fn decode_checkpoint(
     objects
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
-    let mut array_bytes = 0usize;
+    let mut budget = HeapDecodeBudget::default();
     for index in 0..object_count {
         objects.push(decode_object_record(
             &mut reader,
             index + 1,
             &program.class_environment,
-            arrays,
-            arraycopy,
-            &mut array_bytes,
+            features,
+            &mut budget,
         )?);
     }
     let frame_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
@@ -9865,6 +10045,10 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::ArrayIndexOutOfBoundsException => 12,
         ClassId::NegativeArraySizeException => 13,
         ClassId::ArrayStoreException => 14,
+        ClassId::Image => 15,
+        ClassId::Graphics => 16,
+        ClassId::IllegalArgumentException => 17,
+        ClassId::IllegalStateException => 18,
     }
 }
 
@@ -9890,6 +10074,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         12 => Ok(ClassId::ArrayIndexOutOfBoundsException),
         13 => Ok(ClassId::NegativeArraySizeException),
         14 => Ok(ClassId::ArrayStoreException),
+        15 => Ok(ClassId::Image),
+        16 => Ok(ClassId::Graphics),
+        17 => Ok(ClassId::IllegalArgumentException),
+        18 => Ok(ClassId::IllegalStateException),
         0x0100..=0x013f => {
             let id = ClassId::User((tag - 0x0100) as u16);
             environment
@@ -9905,31 +10093,39 @@ fn encode_object_record(
     writer: &mut CheckpointWriter,
     id: usize,
     object: &ObjectRecord,
-    arrays_allowed: bool,
-    arraycopy_allowed: bool,
+    features: HeapFeatures,
 ) -> Result<(), CheckpointError> {
     writer.u16(id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
-    if (!arrays_allowed && (is_array_class(object.class) || is_array_exception(object.class)))
-        || (!arraycopy_allowed && object.class == ClassId::ArrayStoreException)
+    if (!features.arrays && (is_array_class(object.class) || is_array_exception(object.class)))
+        || (!features.arraycopy && object.class == ClassId::ArrayStoreException)
+        || (!features.lcdui && is_lcdui_class(object.class))
     {
         return Err(CheckpointError::UnsupportedState);
     }
     match &object.body {
-        ObjectBody::Instance(fields) if !is_array_class(object.class) => {
+        ObjectBody::Image(_) if features.lcdui && object.class == ClassId::Image => {
+            lcdui::encode_body(writer, &object.body)?
+        }
+        ObjectBody::Graphics { .. } if features.lcdui && object.class == ClassId::Graphics => {
+            lcdui::encode_body(writer, &object.body)?
+        }
+        ObjectBody::Instance(fields)
+            if !is_array_class(object.class) && !is_lcdui_object_class(object.class) =>
+        {
             writer.u16(fields.len())?;
             for value in fields {
                 encode_value(writer, Some(*value))?;
             }
         }
-        ObjectBody::IntArray(values) if arrays_allowed && object.class == ClassId::IntArray => {
+        ObjectBody::IntArray(values) if features.arrays && object.class == ClassId::IntArray => {
             writer.u32(values.len())?;
             for value in values {
                 writer.i32(*value)?;
             }
         }
-        ObjectBody::ByteArray(values) if arrays_allowed && object.class == ClassId::ByteArray => {
+        ObjectBody::ByteArray(values) if features.arrays && object.class == ClassId::ByteArray => {
             writer.u32(values.len())?;
             for value in values {
                 writer.u8(*value as u8)?;
@@ -9955,9 +10151,8 @@ fn decode_object_record(
     reader: &mut CheckpointReader<'_>,
     expected_id: usize,
     environment: &ClassEnvironment,
-    arrays_allowed: bool,
-    arraycopy_allowed: bool,
-    array_bytes: &mut usize,
+    features: HeapFeatures,
+    budget: &mut HeapDecodeBudget,
 ) -> Result<ObjectRecord, CheckpointError> {
     if reader.u16()? != expected_id {
         return Err(CheckpointError::InvalidObjectGraph);
@@ -9968,12 +10163,18 @@ fn decode_object_record(
         1 => true,
         _ => return Err(CheckpointError::InvalidEncoding),
     };
-    if (!arrays_allowed && (is_array_class(class) || is_array_exception(class)))
-        || (!arraycopy_allowed && class == ClassId::ArrayStoreException)
+    if (!features.arrays && (is_array_class(class) || is_array_exception(class)))
+        || (!features.arraycopy && class == ClassId::ArrayStoreException)
+        || (!features.lcdui && is_lcdui_class(class))
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
-    let body = if is_array_class(class) {
+    let body = if is_lcdui_object_class(class) {
+        if !construction_complete {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        lcdui::decode_body(reader, class, &mut budget.image_bytes)?
+    } else if is_array_class(class) {
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -9982,7 +10183,8 @@ fn decode_object_record(
         let bytes = length
             .checked_mul(element_bytes)
             .ok_or(CheckpointError::InputTooLarge)?;
-        *array_bytes = array_bytes
+        budget.array_bytes = budget
+            .array_bytes
             .checked_add(bytes)
             .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
             .ok_or(CheckpointError::InputTooLarge)?;
@@ -10017,7 +10219,7 @@ fn decode_object_record(
     };
     let throwable_trace = match reader.u8()? {
         0 => None,
-        1 if !is_array_class(class) => {
+        1 if !is_array_class(class) && !is_lcdui_object_class(class) => {
             let trace_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
             let mut trace = Vec::new();
             trace
@@ -10108,30 +10310,76 @@ fn uses_arrays(program: &IntProgram) -> bool {
                     | Op::ArrayLoad(_)
                     | Op::ArrayStore(_)
                     | Op::ArrayCopy
+                    | Op::Lcdui(LcduiCall::CreateRgbImage | LcduiCall::GetRgb)
             )
         })
 }
 
-fn checkpoint_runtime_version(program: &IntProgram) -> u16 {
-    if uses_arraycopy(program) {
-        ARRAYCOPY_CHECKPOINT_RUNTIME_VERSION
-    } else if uses_arrays(program) {
-        ARRAY_CHECKPOINT_RUNTIME_VERSION
-    } else {
-        CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+fn uses_lcdui(program: &IntProgram) -> bool {
+    program_references_class(program, is_lcdui_class)
+        || program
+            .methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| matches!(instruction.op, Op::Lcdui(_)))
+}
+
+#[derive(Clone, Copy)]
+struct HeapFeatures {
+    arrays: bool,
+    arraycopy: bool,
+    lcdui: bool,
+}
+
+impl HeapFeatures {
+    fn of(program: &IntProgram) -> Self {
+        Self {
+            arrays: uses_arrays(program),
+            arraycopy: uses_arraycopy(program),
+            lcdui: uses_lcdui(program),
+        }
+    }
+    fn format(self) -> u16 {
+        if self.lcdui {
+            LCDUI_CHECKPOINT_FORMAT_VERSION
+        } else if self.arrays {
+            ARRAY_CHECKPOINT_FORMAT_VERSION
+        } else {
+            CHECKPOINT_FORMAT_VERSION
+        }
+    }
+    fn runtime(self) -> u16 {
+        if self.lcdui {
+            LCDUI_CHECKPOINT_RUNTIME_VERSION
+        } else if self.arraycopy {
+            ARRAYCOPY_CHECKPOINT_RUNTIME_VERSION
+        } else if self.arrays {
+            ARRAY_CHECKPOINT_RUNTIME_VERSION
+        } else {
+            CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+        }
+    }
+    fn limit(self) -> usize {
+        if self.lcdui {
+            MAX_LCDUI_CHECKPOINT_BYTES
+        } else if self.arrays {
+            MAX_ARRAY_CHECKPOINT_BYTES
+        } else {
+            MAX_CHECKPOINT_BYTES
+        }
     }
 }
 
-fn checkpoint_limit(arrays: bool) -> usize {
-    if arrays {
-        MAX_ARRAY_CHECKPOINT_BYTES
-    } else {
-        MAX_CHECKPOINT_BYTES
-    }
+#[derive(Default)]
+struct HeapDecodeBudget {
+    array_bytes: usize,
+    image_bytes: usize,
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_arraycopy(program) {
+    if uses_lcdui(program) {
+        SCHEDULER_LCDUI_RUNTIME_VERSION
+    } else if uses_arraycopy(program) {
         SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
     } else if uses_arrays(program) {
         SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -10184,19 +10432,19 @@ fn encode_scheduler_checkpoint(
     {
         return Err(CheckpointError::UnsupportedState);
     }
-    let arrays = uses_arrays(&machine.engine.program);
-    let arraycopy = uses_arraycopy(&machine.engine.program);
-    let limit = checkpoint_limit(arrays);
+    let features = HeapFeatures::of(&machine.engine.program);
+    let limit = features.limit();
     let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
     let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
-    let runtime_version = if is_midlet_runtime_version(expected_runtime) || arrays {
-        expected_runtime
-    } else if machine.contexts.len() > machine.engine.program.entries.len() {
-        SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
-    } else {
-        scheduler_runtime_version(&machine.engine.program, identity)
-    };
+    let runtime_version =
+        if is_midlet_runtime_version(expected_runtime) || features.arrays || features.lcdui {
+            expected_runtime
+        } else if machine.contexts.len() > machine.engine.program.entries.len() {
+            SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
+        } else {
+            scheduler_runtime_version(&machine.engine.program, identity)
+        };
     if runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION {
         encode_method_entries(&mut payload, &identity.callback_entries)?;
     }
@@ -10221,7 +10469,7 @@ fn encode_scheduler_checkpoint(
     }
     payload.u16(machine.engine.objects.len())?;
     for (index, object) in machine.engine.objects.iter().enumerate() {
-        encode_object_record(&mut payload, index + 1, object, arrays, arraycopy)?;
+        encode_object_record(&mut payload, index + 1, object, features)?;
     }
     let active_monitors = machine
         .monitors
@@ -10329,14 +10577,7 @@ fn encode_scheduler_checkpoint(
 
     let mut image = CheckpointWriter::new(limit);
     image.push(CHECKPOINT_MAGIC)?;
-    image.push(
-        &(if arrays {
-            ARRAY_CHECKPOINT_FORMAT_VERSION
-        } else {
-            SCHEDULER_CHECKPOINT_FORMAT_VERSION
-        })
-        .to_be_bytes(),
-    )?;
+    image.push(&features.format().to_be_bytes())?;
     image.push(&runtime_version.to_be_bytes())?;
     image.u32(payload.bytes.len())?;
     image.push(&[0, 0, 0, 0])?;
@@ -10351,22 +10592,15 @@ fn decode_scheduler_checkpoint(
     identity: &ProgramIdentity,
     image: &[u8],
 ) -> Result<SchedulerCheckpointCandidate, CheckpointError> {
-    let arrays = uses_arrays(program);
-    let arraycopy = uses_arraycopy(program);
-    if image.len() > checkpoint_limit(arrays) {
+    let features = HeapFeatures::of(program);
+    if image.len() > features.limit() {
         return Err(CheckpointError::InputTooLarge);
     }
     if image.len() < CHECKPOINT_HEADER_LEN || &image[..8] != CHECKPOINT_MAGIC {
         return Err(CheckpointError::InvalidHeader);
     }
     let format_version = u16::from_be_bytes(image[8..10].try_into().expect("header slice"));
-    if format_version
-        != if arrays {
-            ARRAY_CHECKPOINT_FORMAT_VERSION
-        } else {
-            SCHEDULER_CHECKPOINT_FORMAT_VERSION
-        }
-    {
+    if format_version != features.format() {
         return Err(CheckpointError::UnsupportedFormatVersion);
     }
     let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
@@ -10386,6 +10620,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
+            | SCHEDULER_LCDUI_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -10401,17 +10636,20 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
-    if matches!(
-        runtime_version,
-        SCHEDULER_ARRAY_RUNTIME_VERSION | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
-    ) != arrays
-        || (runtime_version == SCHEDULER_ARRAYCOPY_RUNTIME_VERSION) != arraycopy
+    if (runtime_version == SCHEDULER_LCDUI_RUNTIME_VERSION) != features.lcdui
+        || (!features.lcdui
+            && (matches!(
+                runtime_version,
+                SCHEDULER_ARRAY_RUNTIME_VERSION | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
+            ) != features.arrays
+                || (runtime_version == SCHEDULER_ARRAYCOPY_RUNTIME_VERSION) != features.arraycopy))
         || is_midlet_runtime_version(runtime_version) != is_midlet_runtime_version(expected_runtime)
     {
         return Err(CheckpointError::ProgramMismatch);
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
-    let flexible_contexts = is_midlet_runtime_version(runtime_version) || arrays;
+    let flexible_contexts =
+        is_midlet_runtime_version(runtime_version) || features.arrays || features.lcdui;
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
@@ -10473,15 +10711,14 @@ fn decode_scheduler_checkpoint(
     objects
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
-    let mut array_bytes = 0usize;
+    let mut budget = HeapDecodeBudget::default();
     for index in 0..object_count {
         objects.push(decode_object_record(
             &mut reader,
             index + 1,
             &program.class_environment,
-            arrays,
-            arraycopy,
-            &mut array_bytes,
+            features,
+            &mut budget,
         )?);
     }
     let monitor_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
@@ -11522,6 +11759,8 @@ fn validate_throwable_trace(
                 && matches!(instruction.op, Op::ArrayLoad(_) | Op::ArrayStore(_)))
                 || (object_class == ClassId::NegativeArraySizeException
                     && matches!(instruction.op, Op::NewArray(_)));
+            let implicit_lcdui_fault =
+                matches!(instruction.op, Op::Lcdui(call) if call.can_throw(object_class));
             let implicit_copy_fault = instruction.op == Op::ArrayCopy
                 && matches!(
                     object_class,
@@ -11532,6 +11771,7 @@ fn validate_throwable_trace(
                 && !implicit_monitor_fault
                 && !implicit_array_fault
                 && !implicit_copy_fault
+                && !implicit_lcdui_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -11573,8 +11813,9 @@ fn validate_object_graph(
             .ok_or(CheckpointError::InvalidObjectGraph)?;
         validate_typed_value(value, field.value_type, program, objects)?;
     }
-    let arrays = uses_arrays(program);
+    let features = HeapFeatures::of(program);
     let mut array_bytes = 0usize;
+    let mut image_bytes = 0usize;
     for object in objects {
         if !object.construction_complete {
             return Err(CheckpointError::UnsupportedState);
@@ -11583,8 +11824,15 @@ fn validate_object_graph(
             .class_environment
             .class(object.class)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if is_lcdui_object_class(object.class) {
+            if !features.lcdui || object.throwable_trace.is_some() {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            lcdui::validate_body(object, objects, &mut image_bytes)?;
+            continue;
+        }
         if is_array_class(object.class) {
-            if !arrays
+            if !features.arrays
                 || object.throwable_trace.is_some()
                 || !matches!(
                     (&object.body, object.class),
@@ -12282,6 +12530,73 @@ mod tests {
     }
 
     #[test]
+    fn typed_integer_ldc_forms_resolve_only_integer_constants() {
+        let original = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let entry = original
+            .methods
+            .iter()
+            .position(|method| original.utf8_bytes(method.name_index) == Some(b"evaluate"))
+            .unwrap();
+        for wide in [false, true] {
+            let mut class = original.clone();
+            if wide {
+                while class.constant_pool.len() < 256 {
+                    class.constant_pool.push(Constant::Integer(0));
+                }
+            }
+            let index = class.constant_pool.len();
+            class
+                .constant_pool
+                .push(Constant::Integer(0x81234567u32 as i32));
+            let bytes = if wide {
+                vec![0x13, (index >> 8) as u8, index as u8, 0xac]
+            } else {
+                vec![0x12, index as u8, 0xac]
+            };
+            assert!(wide || index <= u8::MAX as usize);
+            let code = class.methods[entry].code.as_mut().unwrap();
+            code.instructions = &bytes;
+            code.max_stack = 1;
+            code.max_locals = 0;
+            code.exceptions.clear();
+            code.attributes.clear();
+            let mut vm = IntMachine::new(prepare_reference(&class).unwrap());
+            assert_eq!(vm.run(10), Some(0x81234567u32 as i32));
+            class.constant_pool[index] = Constant::Float(0);
+            assert!(matches!(
+                prepare_reference(&class).unwrap_err().kind,
+                PrepareErrorKind::UnsupportedMethod(_)
+            ));
+            class.constant_pool[index] = Constant::Unusable;
+            assert_eq!(
+                prepare_reference(&class).unwrap_err().kind,
+                PrepareErrorKind::InvalidConstantReference
+            );
+        }
+    }
+
+    #[test]
+    fn platform_image_and_graphics_subclassing_is_an_explicit_subset_rejection() {
+        let original = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        for name in [
+            b"javax/microedition/lcdui/Image".as_slice(),
+            b"javax/microedition/lcdui/Graphics",
+        ] {
+            let mut class = original.clone();
+            let name_index = class.constant_pool.len() as u16;
+            class.constant_pool.push(Constant::Utf8(name));
+            class.super_class = class.constant_pool.len() as u16;
+            class.constant_pool.push(Constant::Class { name_index });
+            assert!(matches!(
+                build_class_environment(&[class], false, false)
+                    .unwrap_err()
+                    .kind,
+                PrepareErrorKind::UnsupportedMethod(_)
+            ));
+        }
+    }
+
+    #[test]
     fn typed_descriptors_count_argument_words_against_the_frame_bound() {
         let environment = ClassEnvironment::test_environment();
         for (component, accepted, rejected) in [("I", 64, 65), ("J", 32, 33)] {
@@ -12379,13 +12694,16 @@ mod tests {
             bytes
         };
         let valid = record(10, 1, 2, &[128, 255], 0);
-        let mut budget = 0;
+        let mut budget = HeapDecodeBudget::default();
         let decoded = decode_object_record(
             &mut CheckpointReader::new(&valid),
             1,
             &env,
-            true,
-            false,
+            HeapFeatures {
+                arrays: true,
+                arraycopy: false,
+                lcdui: false,
+            },
             &mut budget,
         )
         .unwrap();
@@ -12393,7 +12711,7 @@ mod tests {
             decoded.body,
             ObjectBody::ByteArray(vec![-128, -1].into_boxed_slice())
         );
-        assert_eq!(budget, 2);
+        assert_eq!(budget.array_bytes, 2);
         for (bytes, allowed, used, expected) in [
             (valid.clone(), false, 0, CheckpointError::InvalidObjectGraph),
             (
@@ -12433,14 +12751,20 @@ mod tests {
                 CheckpointError::InvalidLength,
             ),
         ] {
-            let mut budget = used;
+            let mut budget = HeapDecodeBudget {
+                array_bytes: used,
+                image_bytes: 0,
+            };
             assert_eq!(
                 decode_object_record(
                     &mut CheckpointReader::new(&bytes),
                     1,
                     &env,
-                    allowed,
-                    false,
+                    HeapFeatures {
+                        arrays: allowed,
+                        arraycopy: false,
+                        lcdui: false
+                    },
                     &mut budget
                 ),
                 Err(expected)
@@ -12943,6 +13267,10 @@ mod tests {
             b"java/lang/NegativeArraySizeException",
             b"java/lang/ArrayStoreException",
             b"java/lang/System",
+            b"javax/microedition/lcdui/Image",
+            b"javax/microedition/lcdui/Graphics",
+            b"java/lang/IllegalArgumentException",
+            b"java/lang/IllegalStateException",
         ] {
             let mut shadow = class.clone();
             let Constant::Class { name_index } = shadow.constant_pool[entry as usize] else {
