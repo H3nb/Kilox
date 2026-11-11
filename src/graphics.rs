@@ -431,11 +431,11 @@ pub fn read_rgb(
     region: Region,
 ) -> Result<(), GraphicsError> {
     validate_region(image, region)?;
-    if region.width <= 0 || region.height <= 0 {
-        return Ok(());
-    }
     if i64::from(layout.scanlength).abs() < i64::from(region.width) {
         return Err(GraphicsError::InvalidScanlength);
+    }
+    if region.width <= 0 || region.height <= 0 {
+        return Ok(());
     }
     validate_layout(data.len(), layout, region.width, region.height)?;
     let width = image.dimensions().0;

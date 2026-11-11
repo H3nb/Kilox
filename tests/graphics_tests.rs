@@ -181,6 +181,11 @@ fn readback_preserves_logical_words_and_rejects_entire_invalid_layout_before_wri
             GraphicsError::InvalidScanlength,
         ),
         (
+            layout(0, 0),
+            region(0, 0, 2, 0),
+            GraphicsError::InvalidScanlength,
+        ),
+        (
             layout(0, 3),
             region(2, 0, 2, 1),
             GraphicsError::InvalidRegion,
@@ -196,6 +201,7 @@ fn readback_preserves_logical_words_and_rejects_entire_invalid_layout_before_wri
         assert_eq!(data, before);
     }
     read_rgb(&image, &mut [], layout(i32::MIN, 0), region(0, 0, 0, 2)).unwrap();
+    read_rgb(&image, &mut [], layout(i32::MIN, 2), region(0, 0, 2, 0)).unwrap();
 }
 
 #[test]

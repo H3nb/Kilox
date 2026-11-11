@@ -46,6 +46,8 @@ does not itself establish an image/screen identity.
 `read_rgb` copies exact logical ARGB words with no drawing translation or clip.
 It rejects a region beyond the image, overlapping output scanlines, and array
 overflow before changing the output array. Negative scanline strides work.
+The stride constraint is checked even for zero-height regions; a valid empty
+region performs no array access.
 Bounds arithmetic is widened before addition or multiplication. Pixel loops
 are bounded by the existing 1,048,576-pixel surface limit.
 
