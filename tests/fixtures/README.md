@@ -944,3 +944,31 @@ The behavior basis is the JVMS Second Edition Chapter 6 descriptions for
 and [`lmul`, `ldiv`, and `lrem`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html).
 The fixtures establish these bounded opcode cases; they do not establish CLDC
 conformance, certification, or separate use rights.
+
+## Original arithmetic MIDlet mixed-profile fixture
+
+`arithmetic-midlet-45_3.jar` contains only `ArithmeticMidletProof.class`.
+The compile-only `Image`, `Graphics`, `MIDlet`, and
+`MIDletStateChangeException` declarations are not packaged. The source and
+application class are original GPL-3.0-only project materials; the class is
+version 45.3 without CLDC preverification.
+
+Stage the MIDlet source and the four API declarations as UTF-8 LF inputs, then
+compile and package the application class with ECJ 3.26.0 on Microsoft
+OpenJDK 17.0.20:
+
+```text
+python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/arithmetic-midlet-input'); names=['java/ArithmeticMidletProof.java','api-lcdui/javax/microedition/lcdui/Image.java','api-lcdui/javax/microedition/lcdui/Graphics.java','api-notifications/javax/microedition/midlet/MIDlet.java','api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java']; [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in names]; [(target/name).write_bytes((source/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\r',b'\n')) for name in names]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/arithmetic-midlet-classes target/arithmetic-midlet-input/java/ArithmeticMidletProof.java target/arithmetic-midlet-input/api-lcdui/javax/microedition/lcdui/Image.java target/arithmetic-midlet-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/arithmetic-midlet-input/api-notifications/javax/microedition/midlet/MIDlet.java target/arithmetic-midlet-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java
+python tests/fixtures/generate_arithmetic.py target/arithmetic-midlet-classes arithmetic-midlet-45_3.jar
+```
+
+The constructor creates a mutable 2x2 image, its associated `Graphics`, and
+two four-element int arrays. `startApp()` catches and saves the fault from
+`7 / (marker - marker)`, draws color `0x123456`, reads four ARGB words, copies
+three words to the second array at offset one, sets `marker=42`, and calls
+`notifyPaused()`. After the start hook the MIDlet is Paused, the image and
+Graphics association remain attached, `pixels` is four copies of
+`0xff123456`, and `copied` is `[0,0xff123456,0xff123456,0xff123456]`. The
+original source, four compile-only API declarations, compiler recipe, and
+source/class/JAR hashes are recorded in [manifest.json](manifest.json).

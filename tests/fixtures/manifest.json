@@ -1073,6 +1073,50 @@
       "sha256": "0c98b132e85564afaca472b3c77b19d5b288f03eba7db820290e14e135a8c727",
       "expected": "Instantiate ArithmeticCallbackProof with its public no-argument constructor and invoke public tick(int) with 7 then 0 in one spawned context. The private scalar fields end at tickCount=2, quotient=12, arithmeticFaults=1 and unexpectedFaults=0; savedFault retains the caught ArithmeticException. The class contains no array or LCDUI fields and the JAR contains no API classes.",
       "specification": "JVMS Second Edition Chapter 6 idiv and exception-handler selection. This is an original callback fixture, not a CLDC conformance or certification claim and not a separate use-rights determination."
+    },
+    {
+      "path": "arithmetic-midlet-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet application and compile-only API declarations; API classes are excluded from the JAR",
+      "sources": [
+        {
+          "path": "java/ArithmeticMidletProof.java",
+          "sha256": "37305ef181cfbc547e123b48f4b0b2b1a68cf6e232d7f6af27e13aa33df057ef"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; portable digests of the committed Git blobs",
+      "compiler_input_note": "All five compiler inputs were staged as UTF-8 with LF line endings.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/arithmetic-midlet-classes target/arithmetic-midlet-input/java/ArithmeticMidletProof.java target/arithmetic-midlet-input/api-lcdui/javax/microedition/lcdui/Image.java target/arithmetic-midlet-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/arithmetic-midlet-input/api-notifications/javax/microedition/midlet/MIDlet.java target/arithmetic-midlet-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "packaging": "python tests/fixtures/generate_arithmetic.py target/arithmetic-midlet-classes arithmetic-midlet-45_3.jar; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; one application class only; API classes excluded",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ArithmeticMidletProof.class",
+          "sha256": "dbfbfc909bd80a80258792f80f73ec71abc2a77b058d33fb21eb13261917d857"
+        }
+      ],
+      "bytes": 1348,
+      "sha256": "2d7625819a3716aa3b3733208afc7f46f6e50d2de251e003625f33e503891906",
+      "expected": "After construction, startApp faults on 7/(marker-marker), retains the resulting ArithmeticException in private field fault, then draws and reads a 2x2 mutable image, copies three pixels into copied[1..4), sets marker=42 and calls notifyPaused(). The lifecycle state is Paused; image and its Graphics association remain attached; pixels is [0xff123456,0xff123456,0xff123456,0xff123456] and copied is [0,0xff123456,0xff123456,0xff123456]. The constructor creates pixels and copied as int[4].",
+      "specification": "JVMS Second Edition Chapter 6 idiv; CLDC 1.1 System.arraycopy API; MIDP 2.0 MIDlet lifecycle notification and offscreen Image/Graphics API contracts for this bounded fixture subset. This is not a CLDC/MIDP conformance claim."
     }
   ]
 }
