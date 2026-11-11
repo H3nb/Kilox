@@ -1203,6 +1203,188 @@
       "sha256": "6acd037958afe81705f5ac72b39f7e0f57d895d6d3dd40c65837bbc35e005b57",
       "expected": "PairCallbackProof has a public no-argument constructor and protected sizeChanged(II)V. Host arguments (37,-9) set private first=37 and second=-9 before a 10-virtual-nanosecond delay. Private total remains 0 while suspended and becomes 28 by adding the retained parameter locals after resumption. All three fields are int; the class has no array or LCDUI references. The original project-owned SessionClock native declaration is included for bundle method resolution; MIDP API and SDK classes are excluded.",
       "specification": "MIDP 2.0 Displayable.sizeChanged(int,int) supplies the callback descriptor. The fixture is an ordinary guest class, not a Displayable subclass; SessionClock.delayNanos is a private project probe. This is not a CLDC/MIDP conformance claim or an implementation-use-rights determination."
+    },
+    {
+      "path": "reference-types-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored application classes; SessionClock and Image/Graphics declarations are compiler inputs only and are excluded from this static bundle.",
+      "sources": [
+        {
+          "path": "java/ReferenceTypesProof.java",
+          "bytes": 6472,
+          "sha256": "401a51e415a5e027ecaef217191fde1381c48b12bb8a677b9866d2d594fbdae6"
+        },
+        {
+          "path": "java/TypeRoot.java",
+          "bytes": 71,
+          "sha256": "8de33f5fe33acce7fcc10295a416e2b41603d06b381a0c4c9644b46e1da5a360"
+        },
+        {
+          "path": "java/TypeChild.java",
+          "bytes": 89,
+          "sha256": "da9169154ed0c89667f06af4caabc80ce482abb400270619719cfd61504e5b77"
+        },
+        {
+          "path": "java/TypeBase.java",
+          "bytes": 136,
+          "sha256": "487f508862eb7b1adf875aeac4c72a5e1ce40ff1ca781d8e8ab231a20745bc98"
+        },
+        {
+          "path": "java/TypeDerived.java",
+          "bytes": 158,
+          "sha256": "0d30b2520f03e86a2296e50181c2890ccad1246860bacb33d6c71a6596334f59"
+        },
+        {
+          "path": "java/TypeOther.java",
+          "bytes": 68,
+          "sha256": "f5a90208bd5b26b0b927c9c625257093244aee33039b69de7088d34002f4ca32"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "bytes": 156,
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "bytes": 618,
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "bytes": 431,
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; these exact bytes were staged as compiler inputs.",
+      "compiler_input_note": "Image.java and Graphics.java are original compile-only API declarations; SessionClock.java is an original project probe declaration and its class is included only in the session JAR.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/reference-types-classes target/reference-types-input/java/ReferenceTypesProof.java target/reference-types-input/java/TypeRoot.java target/reference-types-input/java/TypeChild.java target/reference-types-input/java/TypeBase.java target/reference-types-input/java/TypeDerived.java target/reference-types-input/java/TypeOther.java target/reference-types-input/api-lcdui/javax/microedition/lcdui/Image.java target/reference-types-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/reference-types-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_reference_types.py target/reference-types-classes; Python 3.14.4 ZIP_STORED, explicit class allowlist, fixed 1980-01-01 timestamp, create_system=0",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ReferenceTypesProof.class",
+          "sha256": "1bbb1795be81d329203c5f6a3e53752bc5c7259964b2956e9e8d375999508a68"
+        },
+        {
+          "path": "TypeRoot.class",
+          "sha256": "6eccb71f493f465b63f6adb2609d604350a0d3c266b1fe497c46881240512506"
+        },
+        {
+          "path": "TypeChild.class",
+          "sha256": "84083e12054870f836f30b9cbb10f7c3602cd5ac14050139a37f216f15ca7255"
+        },
+        {
+          "path": "TypeBase.class",
+          "sha256": "b44fc9e3a78acb870ff73d1219167c2eb1215559a7ab7bc8ade5e9cc59753565"
+        },
+        {
+          "path": "TypeDerived.class",
+          "sha256": "b88691d54ebd21a072bab29c15f2f8ed56ce98996b4184753794c2ef2312e82e"
+        },
+        {
+          "path": "TypeOther.class",
+          "sha256": "7ac9b354d9530eabfbdee6e7b81102189c635225daa4556b0548026f3699cbcc"
+        }
+      ],
+      "bytes": 3999,
+      "sha256": "7a44f65b3651b2b2bd946880955b673a94594ac1d52164820c63dbb7091bc170",
+      "expected": "The reference roots for null, class/interface hierarchy, identity-preserving casts, subclass dispatch, primitive arrays, and CCE handling return 0; uncaughtCastFailure()I throws ClassCastException at checkcast PC 10. The mixedImageGraphicsCasts()I root requires host Image/Graphics API support. SessionClock-backed suspendedCastFailure()I and castTick(I)V require the session bundle.",
+      "specification": "JVMS Second Edition Chapter 6 checkcast and instanceof; §§2.8.3, 2.13.2, and 2.15 for class, interface, and array type relations; CLDC 1.1 ClassCastException extends RuntimeException API contract; MIDP 2.0 Image/Graphics public contracts for the mixed native root. Bounded unpreverified fixture; no CLDC/MIDP conformance or use-rights claim."
+    },
+    {
+      "path": "reference-types-session-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored application classes plus the original project-owned SessionClock native declaration; Image/Graphics declarations are compiler inputs only and excluded from the bundle.",
+      "sources": [
+        {
+          "path": "java/ReferenceTypesProof.java",
+          "bytes": 6472,
+          "sha256": "401a51e415a5e027ecaef217191fde1381c48b12bb8a677b9866d2d594fbdae6"
+        },
+        {
+          "path": "java/TypeRoot.java",
+          "bytes": 71,
+          "sha256": "8de33f5fe33acce7fcc10295a416e2b41603d06b381a0c4c9644b46e1da5a360"
+        },
+        {
+          "path": "java/TypeChild.java",
+          "bytes": 89,
+          "sha256": "da9169154ed0c89667f06af4caabc80ce482abb400270619719cfd61504e5b77"
+        },
+        {
+          "path": "java/TypeBase.java",
+          "bytes": 136,
+          "sha256": "487f508862eb7b1adf875aeac4c72a5e1ce40ff1ca781d8e8ab231a20745bc98"
+        },
+        {
+          "path": "java/TypeDerived.java",
+          "bytes": 158,
+          "sha256": "0d30b2520f03e86a2296e50181c2890ccad1246860bacb33d6c71a6596334f59"
+        },
+        {
+          "path": "java/TypeOther.java",
+          "bytes": 68,
+          "sha256": "f5a90208bd5b26b0b927c9c625257093244aee33039b69de7088d34002f4ca32"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "bytes": 156,
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "bytes": 618,
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "bytes": 431,
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; these exact bytes were staged as compiler inputs.",
+      "compiler_input_note": "Image.java and Graphics.java are original compile-only API declarations; SessionClock.java is an original project probe declaration and its class is included only in the session JAR.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/reference-types-classes target/reference-types-input/java/ReferenceTypesProof.java target/reference-types-input/java/TypeRoot.java target/reference-types-input/java/TypeChild.java target/reference-types-input/java/TypeBase.java target/reference-types-input/java/TypeDerived.java target/reference-types-input/java/TypeOther.java target/reference-types-input/api-lcdui/javax/microedition/lcdui/Image.java target/reference-types-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/reference-types-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_reference_types.py target/reference-types-classes; Python 3.14.4 ZIP_STORED, explicit class allowlist, fixed 1980-01-01 timestamp, create_system=0",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ReferenceTypesProof.class",
+          "sha256": "1bbb1795be81d329203c5f6a3e53752bc5c7259964b2956e9e8d375999508a68"
+        },
+        {
+          "path": "TypeRoot.class",
+          "sha256": "6eccb71f493f465b63f6adb2609d604350a0d3c266b1fe497c46881240512506"
+        },
+        {
+          "path": "TypeChild.class",
+          "sha256": "84083e12054870f836f30b9cbb10f7c3602cd5ac14050139a37f216f15ca7255"
+        },
+        {
+          "path": "TypeBase.class",
+          "sha256": "b44fc9e3a78acb870ff73d1219167c2eb1215559a7ab7bc8ade5e9cc59753565"
+        },
+        {
+          "path": "TypeDerived.class",
+          "sha256": "b88691d54ebd21a072bab29c15f2f8ed56ce98996b4184753794c2ef2312e82e"
+        },
+        {
+          "path": "TypeOther.class",
+          "sha256": "7ac9b354d9530eabfbdee6e7b81102189c635225daa4556b0548026f3699cbcc"
+        },
+        {
+          "path": "org/j2mevm/probe/SessionClock.class",
+          "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
+        }
+      ],
+      "bytes": 4317,
+      "sha256": "9216047bb6febd671292708be4c74399f4b105ab2c4161f7eab754855ce01220",
+      "expected": "The static root expectations match reference-types-45_3.jar. suspendedCastFailure()I returns 0 after the 10ns delay and caught ClassCastException; castTick(7) on a fresh receiver resumes with callbackResult=49 and savedFailure containing the caught ClassCastException. uncaughtCastFailure()I throws ClassCastException at checkcast PC 10. mixedImageGraphicsCasts()I requires host Image/Graphics API support.",
+      "specification": "JVMS Second Edition Chapter 6 checkcast and instanceof; §§2.8.3, 2.13.2, and 2.15 for class, interface, and array type relations; CLDC 1.1 ClassCastException extends RuntimeException API contract; MIDP 2.0 Image/Graphics public contracts for the mixed native root. Bounded unpreverified fixture; no CLDC/MIDP conformance or use-rights claim."
     }
   ]
 }

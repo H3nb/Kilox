@@ -1056,3 +1056,89 @@ Separate producer/restorer processes continue each suspended shape in both
 slot modes, with exact arguments, image pixels, drawing state and final
 session images. These are host-directed offscreen callbacks; Canvas/display
 event dispatch and screen Graphics lifetime remain separate work.
+
+## Original reference-type bytecode fixtures
+
+`reference-types-45_3.jar` contains the six original public application
+classes `ReferenceTypesProof`, `TypeRoot`, `TypeChild`, `TypeBase`,
+`TypeDerived`, and `TypeOther`. It contains no Java ME API classes or native
+declaration. `reference-types-session-45_3.jar` has the same six application
+class files plus the original project-owned
+`org/j2mevm/probe/SessionClock.class` declaration. The latter is required when
+running `suspendedCastFailure()` or the instance callback `castTick(int)`;
+`SessionClock` is a private project probe, not a MIDP timer API. Both JARs
+exclude the compile-only Image and Graphics declarations.
+
+The coordinator validated both archives with five Rust integration tests.
+Those runs covered the null/class/interface/primitive-array roots, native
+Image/Graphics operations, caught/rethrown/distinct CCE identities, and the
+uncaught fault at PC 10. The suspended method and castTick(7) also passed
+running-frame restore formats 7, 8, and 9 and independent producer/restorer
+process checks with matching final session bytes. This is evidence for the
+bounded tested runtime path, not CLDC verification, a complete VM, or
+MIDP/CLDC conformance.
+
+Expected guest outcomes:
+
+- `nullCast()I` and `nullInstanceof()I` return `0`, preserving a null cast and
+  producing the specified false result for `instanceof`.
+- `classInstanceof()I` and `interfaceInstanceof()I` return `0` after positive
+  subclass, superclass, interface and inherited-superinterface checks, plus
+  unrelated-type negatives. `interfaceCastIdentity()I` returns `0` after
+  casting one Object alias to both interface levels and preserving identity.
+- `subclassCastDispatch()I` returns `0` after an Object-to-TypeBase cast and
+  virtual dispatch reaches `TypeDerived.value()I`, which returns `42`.
+- `intArrayCastIdentity()I`, `intArrayInstanceof()I`, and
+  `primitiveArrayCastFailure()I` return `0`; the last catches the expected
+  `ClassCastException` from an `int[]` to `byte[]` cast.
+- `caughtFailureRethrow()I` returns `0` when its saved CCE alias survives a
+  rethrow and is caught as the same object by a `RuntimeException` handler.
+  `distinctCastFailures()I` returns `0` when two separate failed casts produce
+  distinct exception identities.
+- `suspendedCastFailure()I` returns `0` after a 10-nanosecond
+  `SessionClock.delayNanos` call and a later caught CCE. Before the call, the
+  frame retains an Object alias and a narrowed TypeBase local; afterward both
+  are used. `castTick(I)V` exercises the same retained references in an
+  instance callback: on a fresh receiver with argument `7`, it is expected to
+  set private static `callbackResult=49` and save the later CCE in
+  `savedFailure`.
+- `mixedImageGraphicsCasts()I` returns `0` with the host's off-screen MIDP 2.0
+  Image/Graphics operations: Object-held handles are cast back to their API
+  types, checked with positive and cross-type `instanceof`, then used for
+  `getWidth`, `isMutable`, `setColor`, and `fillRect`.
+- `uncaughtCastFailure()I` deliberately leaves a CCE uncaught. In the recorded
+  class its `checkcast` is at bytecode PC 10, providing a stable fault-PC case.
+
+The source is original GPL-3.0-only project work. ECJ 3.26.0
+(`v20210609-0549`, JAR SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) on
+Microsoft OpenJDK 17.0.20 compiles UTF-8/LF staged inputs with
+`-1.3 -g:none -warn:-unused -warn:-serial`, producing class-file version 45.3
+without CLDC preverification. Python 3.14.4 packages the explicit class lists
+with `ZIP_STORED`, a fixed 1980-01-01 timestamp, and `create_system=0`.
+Independent LF-staged compilation and packaging reproduced both JAR hashes.
+Source, class, and JAR hashes, the compiler recipe and tool hash, expected
+roots, and specification pointers are recorded in [manifest.json](manifest.json).
+
+Rebuild offline after staging the original sources with LF line endings:
+
+```text
+python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/reference-types-input'); classes=Path('target/reference-types-classes'); names=['java/ReferenceTypesProof.java','java/TypeRoot.java','java/TypeChild.java','java/TypeBase.java','java/TypeDerived.java','java/TypeOther.java','java/org/j2mevm/probe/SessionClock.java','api-lcdui/javax/microedition/lcdui/Image.java','api-lcdui/javax/microedition/lcdui/Graphics.java']; classes.mkdir(parents=True,exist_ok=True); [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in names]; [(target/name).write_bytes((source/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\r',b'\n')) for name in names]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/reference-types-classes target/reference-types-input/java/ReferenceTypesProof.java target/reference-types-input/java/TypeRoot.java target/reference-types-input/java/TypeChild.java target/reference-types-input/java/TypeBase.java target/reference-types-input/java/TypeDerived.java target/reference-types-input/java/TypeOther.java target/reference-types-input/api-lcdui/javax/microedition/lcdui/Image.java target/reference-types-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/reference-types-input/java/org/j2mevm/probe/SessionClock.java
+python tests/fixtures/generate_reference_types.py target/reference-types-classes
+```
+
+The API declarations are compile-time inputs only. Neither API declaration
+class is packaged. The JVMS Second Edition Chapter 6
+[`checkcast`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc2.html)
+and
+[`instanceof`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)
+instructions define the opcode cases; the referenced class/interface and
+array relations are covered by §§2.8.3, 2.13.2, and 2.15. The
+[CLDC 1.1 ClassCastException API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ClassCastException.html)
+places it under `RuntimeException`. The mixed native-operation root uses the
+public [MIDP 2.0 Image](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html)
+and [Graphics](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
+contracts. These unpreverified Java 1.3 class files are bounded fixtures, not
+CLDC verification, MIDP conformance, or certification evidence, and do not
+resolve specification implementation-use rights.
