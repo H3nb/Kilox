@@ -27,6 +27,7 @@ const CHECKPOINT_FORMAT_VERSION: u16 = 7;
 const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
 const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
 const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
+const CHECKPOINT_MIDLET_PREPARATION_MODE: u8 = 3;
 const SCHEDULER_CHECKPOINT_FORMAT_VERSION: u16 = 7;
 const SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION: u16 = 7;
 const SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION: u16 = 8;
@@ -37,6 +38,7 @@ const SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION: u16 = 12;
 const SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION: u16 = 13;
 const SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION: u16 = 14;
 const SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION: u16 = 15;
+const SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION: u16 = 16;
 pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
@@ -48,6 +50,7 @@ enum BundleMode {
     Scheduler,
     Session,
     ConstructorSession,
+    MidletSession,
 }
 
 /// A host callback resolved against the named concrete receiver class.
@@ -409,6 +412,7 @@ enum ClassId {
     RuntimeException,
     NullPointerException,
     IllegalMonitorStateException,
+    Midlet,
     User(u16),
 }
 
@@ -516,6 +520,36 @@ impl ClassEnvironment {
         });
         environment.by_name.insert(name.to_vec(), ClassId::User(0));
         environment
+    }
+
+    fn enable_midlet(&mut self) {
+        let name = b"javax/microedition/midlet/MIDlet".to_vec();
+        self.by_name.insert(name.clone(), ClassId::Midlet);
+        self.bootstrap.push(ClassInfo {
+            id: ClassId::Midlet,
+            name,
+            access_flags: 0x0401,
+            superclass: Some(ClassId::Object),
+            interfaces: Vec::new(),
+            is_interface: false,
+            is_abstract: true,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: [
+                (b"startApp".as_slice(), b"()V".as_slice()),
+                (b"pauseApp", b"()V"),
+                (b"destroyApp", b"(Z)V"),
+            ]
+            .into_iter()
+            .map(|(name, descriptor)| MethodDeclaration {
+                name: name.to_vec(),
+                descriptor: descriptor.to_vec(),
+                access_flags: 0x0404,
+                program_method: None,
+            })
+            .collect(),
+        });
     }
 
     #[cfg(test)]
@@ -2132,7 +2166,7 @@ fn merge_reference(
 fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
         ClassId::Object => None,
-        ClassId::Throwable | ClassId::User(_) => Some(ClassId::Object),
+        ClassId::Throwable | ClassId::Midlet | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Exception => Some(ClassId::Throwable),
         ClassId::RuntimeException => Some(ClassId::Exception),
         ClassId::NullPointerException | ClassId::IllegalMonitorStateException => {
@@ -2177,7 +2211,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         ClassId::RuntimeException => root_count.checked_add(3),
         ClassId::NullPointerException => root_count.checked_add(4),
         ClassId::IllegalMonitorStateException => root_count.checked_add(5),
-        ClassId::User(_) => None,
+        ClassId::Midlet | ClassId::User(_) => None,
     }
 }
 
@@ -2246,6 +2280,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::RuntimeException => Some("java.lang.RuntimeException"),
         ClassId::NullPointerException => Some("java.lang.NullPointerException"),
         ClassId::IllegalMonitorStateException => Some("java.lang.IllegalMonitorStateException"),
+        ClassId::Midlet => Some("javax.microedition.midlet.MIDlet"),
         ClassId::User(_) => None,
     }
 }
@@ -2352,6 +2387,28 @@ impl IntProgram {
         )
     }
 
+    pub(crate) fn prepare_midlet_bundle_from_archive(
+        archive: &PackageArchive<'_>,
+        receiver_class: &[u8],
+    ) -> Result<Self, PackageProgramError> {
+        let callbacks = [
+            (b"startApp".as_slice(), b"()V".as_slice()),
+            (b"pauseApp", b"()V"),
+            (b"destroyApp", b"(Z)V"),
+        ]
+        .map(|(name, descriptor)| CallbackEntry {
+            receiver_class,
+            name,
+            descriptor,
+        });
+        Self::prepare_jar_bundle_inner(
+            archive,
+            &[(receiver_class, b"<init>", b"()V")],
+            &callbacks,
+            BundleMode::MidletSession,
+        )
+    }
+
     fn prepare_jar_bundle_inner(
         archive: &PackageArchive<'_>,
         roots: &[(&[u8], &[u8], &[u8])],
@@ -2395,7 +2452,9 @@ impl IntProgram {
     ) -> Result<Self, ReferenceProgramError> {
         let scheduler = mode != BundleMode::Singleton;
         let root_count = match mode {
-            BundleMode::Singleton | BundleMode::ConstructorSession => 1..=1,
+            BundleMode::Singleton | BundleMode::ConstructorSession | BundleMode::MidletSession => {
+                1..=1
+            }
             BundleMode::Scheduler | BundleMode::Session => 2..=MAX_THREADS,
         };
         if class_bytes.len() == 0
@@ -2475,7 +2534,9 @@ impl IntProgram {
         }
         let (entry_class, entry_name, entry_descriptor) = launch_entries[0].clone();
         program.checkpoint_identity = Some(ProgramIdentity {
-            preparation_mode: if scheduler {
+            preparation_mode: if mode == BundleMode::MidletSession {
+                CHECKPOINT_MIDLET_PREPARATION_MODE
+            } else if scheduler {
                 CHECKPOINT_SCHEDULER_PREPARATION_MODE
             } else {
                 CHECKPOINT_REFERENCE_PREPARATION_MODE
@@ -4041,6 +4102,7 @@ fn check_class_admission(class: &ClassFile<'_>) -> Result<(), PrepareError> {
 fn build_class_environment(
     class_files: &[ClassFile<'_>],
     allow_session_services: bool,
+    midlet: bool,
 ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
@@ -4061,6 +4123,9 @@ fn build_class_environment(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
+    if midlet {
+        environment.enable_midlet();
+    }
     environment
         .users
         .try_reserve_exact(class_files.len())
@@ -4074,6 +4139,9 @@ fn build_class_environment(
         let name = class
             .class_name_bytes()
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+        if midlet && (name.starts_with(b"java/") || name.starts_with(b"javax/")) {
+            return Err(error(0, PrepareErrorKind::InvalidClassReference));
+        }
         if !matches!(
             (class.major_version, class.minor_version),
             (45, 3) | (48, 0)
@@ -4473,10 +4541,15 @@ fn prepare_bundle_program(
     if roots.is_empty() || class_files.is_empty() {
         return Err(error(0, PrepareErrorKind::MethodNotFound));
     }
-    let constructor_launch = mode == BundleMode::ConstructorSession;
+    let midlet = mode == BundleMode::MidletSession;
+    let constructor_launch = matches!(
+        mode,
+        BundleMode::ConstructorSession | BundleMode::MidletSession
+    );
     let allow_session_services =
         matches!(mode, BundleMode::Session | BundleMode::ConstructorSession);
-    let (mut environment, fields) = build_class_environment(class_files, allow_session_services)?;
+    let (mut environment, fields) =
+        build_class_environment(class_files, allow_session_services, midlet)?;
     for class in &environment.users {
         if class.is_interface
             && (!class.declared_fields.is_empty()
@@ -4521,6 +4594,12 @@ fn prepare_bundle_program(
         let info = environment
             .class(owner)
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+        if midlet && !environment.is_class_assignable(owner, ClassId::Midlet) {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("launch requires a MIDlet subclass"),
+            ));
+        }
         if constructor_launch
             && (!matches!(owner, ClassId::User(_))
                 || info.is_abstract
@@ -4632,6 +4711,22 @@ fn prepare_bundle_program(
         ClassId::IllegalMonitorStateException,
         roots.len() + 3,
     )));
+    if midlet {
+        let method_id = methods.len();
+        let mut constructor = bootstrap_super_constructor(ClassId::Midlet, 1);
+        constructor.access_flags = 0x0004;
+        methods.push(Some(constructor));
+        environment
+            .class_mut(ClassId::Midlet)
+            .expect("MIDlet bootstrap class")
+            .methods
+            .push(MethodDeclaration {
+                name: b"<init>".to_vec(),
+                descriptor: b"()V".to_vec(),
+                access_flags: 0x0004,
+                program_method: Some(method_id),
+            });
+    }
 
     for ((owner, member_index), method_id) in &method_ids {
         let declaration = environment
@@ -4726,6 +4821,14 @@ fn prepare_bundle_program(
                         error(instruction.pc, PrepareErrorKind::InvalidClassReference)
                     })?;
                     let info = environment.class(allocated).expect("resolved class");
+                    if midlet && environment.is_class_assignable(allocated, ClassId::Midlet) {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "guest MIDlet creation unsupported",
+                            ),
+                        ));
+                    }
                     if info.is_interface || info.is_abstract {
                         return Err(error(
                             instruction.pc,
@@ -8952,6 +9055,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::RuntimeException => 4,
         ClassId::NullPointerException => 5,
         ClassId::IllegalMonitorStateException => 6,
+        ClassId::Midlet => 7,
     }
 }
 
@@ -8963,6 +9067,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         4 => Ok(ClassId::RuntimeException),
         5 => Ok(ClassId::NullPointerException),
         6 => Ok(ClassId::IllegalMonitorStateException),
+        7 => environment
+            .class(ClassId::Midlet)
+            .map(|_| ClassId::Midlet)
+            .ok_or(CheckpointError::InvalidObjectGraph),
         0x0100..=0x013f => {
             let id = ClassId::User((tag - 0x0100) as u16);
             environment
@@ -9056,7 +9164,9 @@ fn uses_session_service(program: &IntProgram, service: SessionService) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_session_service(program, SessionService::HostEcho) {
+    if program.class_environment.class(ClassId::Midlet).is_some() {
+        SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
+    } else if uses_session_service(program, SessionService::HostEcho) {
         SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION
     } else if uses_session_service(program, SessionService::DelayNanos) {
         SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
@@ -9069,18 +9179,29 @@ fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -
     }
 }
 
+fn scheduler_preparation_mode(program: &IntProgram) -> u8 {
+    if program.class_environment.class(ClassId::Midlet).is_some() {
+        CHECKPOINT_MIDLET_PREPARATION_MODE
+    } else {
+        CHECKPOINT_SCHEDULER_PREPARATION_MODE
+    }
+}
+
 fn encode_scheduler_checkpoint(
     machine: &SchedulerMachine,
     identity: &ProgramIdentity,
 ) -> Result<Vec<u8>, CheckpointError> {
-    if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
+    if identity.preparation_mode != scheduler_preparation_mode(&machine.engine.program)
         || !checkpoint_identity_within_limits(identity)
     {
         return Err(CheckpointError::UnsupportedState);
     }
     let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
-    let runtime_version = if machine.contexts.len() > machine.engine.program.entries.len() {
+    let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
+    let runtime_version = if expected_runtime == SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION {
+        expected_runtime
+    } else if machine.contexts.len() > machine.engine.program.entries.len() {
         SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
     } else {
         scheduler_runtime_version(&machine.engine.program, identity)
@@ -9254,6 +9375,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -9269,7 +9391,13 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
+    if (runtime_version == SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION)
+        != (expected_runtime == SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION)
+    {
+        return Err(CheckpointError::ProgramMismatch);
+    }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
+    let midlet = runtime_version == SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION;
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
@@ -9306,7 +9434,7 @@ fn decode_scheduler_checkpoint(
     };
 
     let ready_count = bounded_count(reader.u16()?, MAX_THREADS)?;
-    if !dynamic && ready_count > program.entries.len() {
+    if !dynamic && !midlet && ready_count > program.entries.len() {
         return Err(CheckpointError::InvalidEncoding);
     }
     let mut ready = VecDeque::new();
@@ -9380,7 +9508,7 @@ fn decode_scheduler_checkpoint(
     }
     let context_count = bounded_count(reader.u16()?, MAX_THREADS)?;
     let fixed_count = program.entries.len();
-    if context_count < fixed_count || (context_count > fixed_count) != dynamic {
+    if context_count < fixed_count || !midlet && (context_count > fixed_count) != dynamic {
         return Err(CheckpointError::InvalidEncoding);
     }
     let mut contexts = Vec::new();
@@ -9826,7 +9954,7 @@ fn validate_scheduler_checkpoint_state(
         next_request_sequence,
     } = state;
     let launch_constructor = program.launch_constructor();
-    if identity.preparation_mode != CHECKPOINT_SCHEDULER_PREPARATION_MODE
+    if identity.preparation_mode != scheduler_preparation_mode(program)
         || !checkpoint_identity_within_limits(identity)
         || launch_constructor.is_none()
             && !(2..=MAX_THREADS).contains(&identity.launch_entries.len())

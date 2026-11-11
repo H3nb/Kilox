@@ -677,3 +677,37 @@ bounded local execution and v7 checkpoint observations, not a class loader,
 class initialization, full verifier, CLDC-preverified bytecode, MIDP runtime,
 or compatibility result. The class files are original compiler outputs and
 are not preverified.
+
+## Original MIDlet construction fixture
+
+`midlet-launch.jar` contains only `MidletCreationProof.class` and
+`MidletLaunchProof.class`, in that order. The GPL-3.0-only Java sources are
+original. The independently authored compilation contract in
+`api/javax/microedition/midlet/MIDlet.java` supplies only the signatures needed
+by these sources. Its compiled class is excluded from the JAR. Execution uses
+the VM-owned bootstrap class and constructor.
+
+Compile the committed UTF-8/LF sources with ECJ 3.26.0 on Microsoft OpenJDK
+17.0.20:
+
+```sh
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/midlet-launch-classes tests/fixtures/api/javax/microedition/midlet/MIDlet.java tests/fixtures/java/MidletLaunchProof.java tests/fixtures/java/MidletCreationProof.java
+```
+
+Package the two application classes with Python 3.14.4 `zipfile.ZipFile` in
+write mode, using `writestr(ZipInfo(name), compiled_bytes)` with default stored
+entries and timestamps. The resulting 937-byte JAR has SHA-256
+`580d09bf67b5bd7f9756726c22fabfbcd8308222f041910169d9cbbe88e40bda`.
+Source, compiler and individual class hashes are in
+[`manifest.json`](manifest.json). The classes are version 45.3, without CLDC
+preverification or legacy `StackMap` attributes.
+
+The launch test constructs one receiver and explicitly activates `startApp`,
+`pauseApp`, `startApp` and `destroyApp`. The field trace is 1214 for false and
+1213 for true. It checkpoints an active hook and checks the same continuation,
+including host pause and scaled execution. The second class attempts guest
+MIDlet construction, which this subset rejects during preparation. These
+tests exercise the MIDP 2.0 [MIDlet API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html)
+signatures and constructor chain. They do not implement AMS lifecycle policy,
+the remaining MIDlet APIs or a complete MIDP runtime. Specification-use rights
+remain subject to issue #30.

@@ -20,6 +20,12 @@ after the original process exits. The first user-facing pilot is an original
 offline MIDlet with input, mutable graphics and RMS whose session can be
 restored and rewound within an explicitly supported profile.
 
+The runtime must also let the host pause and resume execution and select a
+slower or faster rate. Execution and virtual-time controls must remain
+consistent with timers, queued input and checkpoint restore; the
+[host control contract](architecture.md) distinguishes these controls from
+MIDlet lifecycle hooks and display pacing.
+
 Broad game compatibility, full MIDP 3.0, production Android delivery and JIT are subsequent
 outcomes, not prerequisites for demonstrating that first useful result.
 No document, test count or green scaffold job is a substitute for that result.

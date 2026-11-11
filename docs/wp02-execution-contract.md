@@ -768,3 +768,28 @@ Different ZIP compression and entry order therefore preserve execution
 identity. Other package entries are outside that identity because this mode
 only exposes class execution. Resource access, manifest and JAD selection,
 and MIDlet lifecycle require separate runtime integration.
+
+### Local MIDlet bootstrap
+
+`HeadlessSession::new_for_midlet` selects one concrete subclass of
+`javax.microedition.midlet.MIDlet`, runs its public no-argument constructor,
+and prepares `startApp()V`, `pauseApp()V` and `destroyApp(Z)V` for explicit
+host activation. This optional bootstrap class has a protected no-argument
+constructor and three protected abstract declarations. Its constructor calls
+the VM-owned Object constructor using the existing uninitialized-receiver
+rules. Other preparation modes retain their bootstrap environment.
+
+In this mode, application definitions under `java/` or `javax/` fail
+preparation. Reachable guest allocation of a MIDlet subtype also fails
+preparation as an unsupported operation. This bounded rejection does not
+implement the API's guest security-exception behavior. Remaining MIDlet APIs
+are unavailable; an unsupported reachable call fails explicitly. The three
+hooks are ordinary budgeted guest frames, with checkpointing available after
+successful construction. AMS state transitions and lifecycle notification
+methods still require implementation.
+
+The interface and namespace basis is the MIDP 2.0
+[MIDlet API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html)
+and [package contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/package-summary.html).
+The original compile-only API stub is excluded from application fixtures.
+This remains unpublished local evidence under issue #30's rights review.

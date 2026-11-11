@@ -125,8 +125,8 @@ an inherited method and a protected final method. The same sequence
 restored in a fresh process, retained one object, and ended with trace
 123124 and byte-identical 1,501-byte images. Checked tests reject private
 and static host callbacks, guest calls to protected members, and overriding
-an inherited protected final instance method. MIDlet lifecycle state and
-the MIDlet class library remain open.
+an inherited protected final instance method. General MIDlet lifecycle
+management and the remaining MIDlet class library APIs remain open.
 
 Typed callback arguments select a distinct `(Z)V` overload and preserve its
 boolean argument across a timer wait and restore. An original fixture
@@ -141,6 +141,19 @@ checkpointing and receiver publication. A fresh-process callback restore
 kept one object with base value 7 and child value 16, matching the producer's
 939-byte final image. Protected constructor launch and peer allocation
 remain unsupported.
+
+An optional MIDlet bootstrap mode constructs an original 45.3 subclass of
+`javax.microedition.midlet.MIDlet` and prepares the three protected lifecycle
+hooks for explicit host activation. A three-process probe restored an active
+`startApp` frame, completed a host-selected hook sequence with trace 1214 or
+1213 for the two `destroyApp` boolean values, then restored the completed
+fixed-context image again. Both continuations matched 983-byte final images
+and retained one receiver. Checked tests cover pause and scaled execution,
+constructor-only and independent-hook restore, protected platform namespaces,
+guest MIDlet creation rejection and checksummed identity downgrades. This is
+bootstrap and hook execution; AMS lifecycle policy and notification APIs
+remain pending. The [execution contract](wp02-execution-contract.md#local-midlet-bootstrap)
+owns its admission limits.
 
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
@@ -161,7 +174,7 @@ and loaded the successful retry from another fresh process. Checkpoint
 restore leaves the committed file intact. Power-loss durability and shared
 storage remain open.
 
-On Windows MSVC, formatting, locked Clippy, locked build, 160 unit/integration
+On Windows MSVC, formatting, locked Clippy, locked build, unit/integration
 tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 

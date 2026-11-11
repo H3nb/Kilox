@@ -311,6 +311,9 @@ selection.
 `HeadlessSession::pause` stops execution, clock advances, input delivery,
 callback activation, and host response delivery. The embedding calls it
 between `step`, `run`, or `drive` invocations. Input can still be queued.
+This execution control is independent of the MIDlet `pauseApp()` lifecycle
+hook. Pausing must preserve the current instruction and pending guest work;
+resuming continues them without charging the time spent paused.
 The host resumes explicitly and retries any blocked response. `drive`
 accepts elapsed nanoseconds and a baseline instruction
 budget supplied by the embedding. It scales both by the configured 1–1600%

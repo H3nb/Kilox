@@ -587,6 +587,16 @@ independent root as a prepared callback and checks the receiver in any
 live frame. After the last independent context is retired, the earlier
 bundle-specific token can encode the remaining state and next activation ID.
 
+The optional MIDlet bootstrap mode uses preparation mode 3 and runtime token
+16. It binds the constructor launch and the three selected MIDlet hooks;
+other session modes retain preparation mode 2 and their existing tokens.
+Token 16 retains the callback, timer-sequence, request-sequence and terminal
+records of token 15, but permits both fixed-only and expanded context sets.
+Its runtime identity remains 16 after independent callbacks are retired.
+Restore rejects crossing between the MIDlet and ordinary bootstrap modes,
+including a checksummed runtime or preparation-mode downgrade, before
+changing the target. These hooks do not establish AMS lifecycle management.
+
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
 execution and versioned process checkpoint/restore, including explicit held

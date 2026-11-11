@@ -420,6 +420,31 @@
       "sha256": "f6fe1574309776dc669a4d0ff4919f6ced9e3d9fcf30562be6ee2eed79f8806a",
       "expected": "Entry methods exercise inherited/private/super/virtual/interface calls, owner-qualified statics, merged interface values in a field and helper argument, long and void invocation, a guest BundleFault catch, implicit null-call NPE dispatch, and the nested process checkpoint path.",
       "specification": "JVMS Second Edition §§3.6,3.10,4.3.2-4.3.3,4.5-4.6,4.7.3,4.9.2-4.9.3 and chapter 6 instance fields, calls, exceptions, and returns. No CLDC StackMap/preverification, certification or rights-clearance claim"
+    },
+    {
+      "path": "midlet-launch.jar",
+      "source": "java/MidletLaunchProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet construction and host-selected lifecycle-hook fixtures; original compile-only MIDlet API stub excluded from the JAR",
+      "sources": [
+        { "path": "api/javax/microedition/midlet/MIDlet.java", "sha256": "083e59488059c5a54026053a0560abe7c24aa6326110d2222654efd93108e1b3" },
+        { "path": "java/MidletLaunchProof.java", "sha256": "235a16d205979c861dd4af1a96991888cd997b9508caf0ef1bb9439b271c72ca" },
+        { "path": "java/MidletCreationProof.java", "sha256": "6ed45128af67b232ec891ea12d39d303b4a6977a457c335e12d37c4fce39605e" }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/midlet-launch-classes tests/fixtures/api/javax/microedition/midlet/MIDlet.java tests/fixtures/java/MidletLaunchProof.java tests/fixtures/java/MidletCreationProof.java",
+      "packaging": "Python 3.14.4 zipfile.ZipFile(mode='w'): writestr(ZipInfo(name), compiled_bytes) for MidletCreationProof.class then MidletLaunchProof.class; default stored entries and 1980-01-01 timestamps; no other entries",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        { "path": "MidletCreationProof.class", "sha256": "bb353ce20c9e2d9fda4faa347976047936753a8b06fd1ea295ee80c6b53271de" },
+        { "path": "MidletLaunchProof.class", "sha256": "8bea4a1215448402966daafcebb47c005a83828a938dbddb6d3b56bc419d709d" }
+      ],
+      "bytes": 937,
+      "sha256": "580d09bf67b5bd7f9756726c22fabfbcd8308222f041910169d9cbbe88e40bda",
+      "expected": "One constructed MIDlet receiver. Host-selected startApp, pauseApp, startApp, destroyApp yields trace 1214 for false and 1213 for true, including active-hook checkpoint/restore. Selecting MidletCreationProof rejects guest MIDlet allocation during preparation.",
+      "specification": "MIDP 2.0 javax.microedition.midlet.MIDlet constructor, startApp(), pauseApp(), destroyApp(boolean), and package namespace contract; JVM constructor chaining uses JVMS Second Edition section 4.9.2. No AMS lifecycle, CLDC preverification, compatibility or rights-clearance claim"
     }
   ]
 }

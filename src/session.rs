@@ -125,6 +125,20 @@ impl<'a> HeadlessSession<'a> {
         Self::from_archive(jar, archive, program, surface)
     }
 
+    /// Constructs one MIDlet subclass and prepares its three lifecycle hooks.
+    /// Provides bootstrap construction and explicit hook activation. AMS state
+    /// management and other MIDlet methods require further implementation.
+    pub fn new_for_midlet(
+        jar: &'a [u8],
+        receiver_class: &[u8],
+        surface: Surface,
+    ) -> Result<Self, SessionError> {
+        let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
+        let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, receiver_class)
+            .map_err(SessionError::Program)?;
+        Self::from_archive(jar, archive, program, surface)
+    }
+
     fn from_archive(
         jar: &[u8],
         archive: PackageArchive<'a>,
