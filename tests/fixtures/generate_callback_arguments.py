@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Package original callback applications without compile-only declarations."""
+"""Package callback applications and the original project clock declaration."""
 from pathlib import Path
 from sys import argv
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
@@ -10,8 +10,12 @@ packages = {
     "lcdui-callback-arguments-45_3.jar": (
         "DrawingCallbackBase.class",
         "DrawingCallbackProof.class",
+        "org/j2mevm/probe/SessionClock.class",
     ),
-    "pair-callback-45_3.jar": ("PairCallbackProof.class",),
+    "pair-callback-45_3.jar": (
+        "PairCallbackProof.class",
+        "org/j2mevm/probe/SessionClock.class",
+    ),
 }
 
 for jar_name, names in packages.items():
