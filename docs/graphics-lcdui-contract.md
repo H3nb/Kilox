@@ -14,16 +14,17 @@ clip fixed. Clip queries use the current origin; setting that rectangle
 again preserves the clipped pixel set. Empty or negative rectangle extents
 draw nothing. LCDUI color setters discard the high byte and restore full
 opacity. `set_rgb` and `set_gray_scale` validate components before mutation.
-`Graphics` borrows the state and an equally sized opaque `Surface` exclusively.
+`Graphics` borrows the state and an equally sized `Surface` exclusively.
 Binding checks the entire destination for opacity. It rejects a raw session
-surface containing nonopaque pixels rather than silently rewriting it.
+surface containing nonopaque pixels rather than silently rewriting it. The
+image-owner path below separately admits mutable Nokia ARGB targets.
 
 `draw_rgb` supports signed scanline strides, overlapping source rows,
 translation, clipping, and optional source-over alpha. Source layout bounds
 are checked before any drawing, including for fully clipped destinations.
 An empty destination draws nothing. RGB channels use integer
 `(source * alpha + destination * (255 - alpha) + 127) / 255`;
-this rounding is project policy. Destinations stay opaque.
+this rounding is project policy. Opaque destinations stay opaque.
 
 `draw_image` and `draw_region` compose source ARGB pixels in call order without
 using the current drawing color. Regions support all eight MIDP image
@@ -40,6 +41,9 @@ equal logical image identities as required by `drawRegion`.
 `copy_image_area` applies translation to source and destination, validates the
 whole source, and clips only the destination. It reuses `Surface::copy_within`
 to preserve original source pixels under overlap without a second image buffer.
+Nonopaque source pixels are refused with `UnsupportedAlphaCopy`: MIDP defines
+an exact copy for opaque mutable images, while the applicable copy semantics
+for Nokia's transparent mutable extension remain unresolved in this subset.
 The operation is exclusively for mutable images; guest admission must enforce
 the MIDP `copyArea` prohibition on display targets. The raw Rust drawing borrow
 does not itself establish an image/screen identity.
@@ -109,13 +113,50 @@ MIDP Image.getRGB's additional nonoverlap-stride restriction. Overlapping
 output rows are written in row order; that tie-breaking order is project
 policy. Regions must have nonnegative arguments and fit the translated target.
 Array bounds are validated before writes. RGB output has a zero high byte;
-ARGB output retains the opaque target's alpha.
+ARGB output retains the target's alpha; ordinary display targets remain opaque.
 
-This subset keeps opaque drawing targets. Nokia transparent mutable images
-(`DirectUtils.createImage`), byte/short formats, polygons, triangles, FullCanvas,
+Byte/short formats, polygons, triangles, FullCanvas,
 DeviceControl and sound remain unsupported. There are no guest Nokia classes,
 device-version properties, or saved drawing-state records. Supporting two
 integer formats is not support for the whole Nokia UI API.
+
+## Owned images and transparent drawing targets
+
+`graphics::image::RasterImage` owns one bounded Surface and its mutability rule.
+`new_mutable` creates an opaque white image; `from_rgb` copies the required
+source prefix into an immutable image, retaining alpha only when requested.
+`immutable_copy` creates independent immutable pixels. Immutable images reject
+`bind_graphics` before changing the image or supplied drawing state. The
+public surface view is read-only, so it cannot bypass that restriction.
+These operations exercise the MIDP 2.0 Image contracts already referenced
+above. Constructors use Rust unsigned dimensions; guest signed dimension
+checks and exception admission remain a binding responsibility.
+
+`new_nokia_argb` creates a mutable image initialized with exact ARGB words,
+including transparency, from the Nokia UI 1.1
+[DirectUtils.createImage(int,int,int) contract](https://nikita36078.github.io/J2ME_Docs/docs/Nokia_UI_API_1_1/com/nokia/mid/ui/DirectUtils.html).
+It has the same source-authenticity and use-basis gaps as the Nokia material
+above. Only a mutable image's typed borrow opens an ARGB drawing destination;
+the ordinary raw `Graphics::bind` keeps its opaque-target check.
+
+Compositing stores straight ARGB. For source alpha `s` and destination alpha
+`d`, the unrounded output-alpha weight is `w = s*255 + d*(255-s)`.
+Output alpha rounds `w/255` to nearest; each channel rounds
+`(source_channel*s*255 + destination_channel*d*(255-s))/w` to nearest.
+A transparent source preserves the destination word exactly; an opaque source
+replaces it exactly. Integer rounding is project policy. For opaque targets
+this reduces to the existing blending rule. Standard mutable images remain
+opaque through supported operations. Logical image and Nokia readback retain
+ARGB words without presentation filtering.
+
+Drawing states remain separate from image ownership so several Graphics
+states can address the same image sequentially. A fresh guest `getGraphics`
+must create fresh state; later native calls must retain their original state.
+This layer assigns no guest IDs and serializes neither images nor drawing
+states. Guest binding and different-process graphics recovery remain open.
+The runtime must also bound aggregate image count and pixel bytes; a per-image
+pixel bound is not an aggregate guest heap policy.
+Encoded image loading and PNG decoding remain unsupported.
 
 ## Logical dimensions, render resolution, and presentation
 
@@ -145,7 +186,7 @@ scheduler or clock dependency. They cannot advance guest time during pause.
 
 The integrator can use `GraphicsState::new`, `Graphics::bind`, and `read_rgb`
 without changing the interpreter. A guest binding still needs runtime-owned
-image/screen identities, mutable/immutable image rules, arrays, method admission
+image/screen identities, mapping to the enforced image mutability rules, arrays, method admission
 and errors, retained Graphics state, and the Canvas callback lifetime. Equal
 dimensions do not establish target identity; the embedding must bind each
 Graphics state to its owning target. A screen painting borrow is valid only
@@ -171,7 +212,7 @@ Host pause/speed settings remain governed by the existing session contract.
 
 ## Reproduction and limits
 
-`cargo test --locked --test graphics_tests --test image_drawing_tests --test presentation_tests --test nokia_graphics_tests` exercises
+`cargo test --locked --test graphics_tests --test image_drawing_tests --test presentation_tests --test nokia_graphics_tests --test raster_image_tests` exercises
 pixels, clip/translation, alpha, signed layouts, atomic rejection, distinct
 render/output sizes, input mapping and transformed image composition. These
 are original Rust tests, with no guest JAR or third-party sample. The following

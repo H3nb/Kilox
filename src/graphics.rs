@@ -6,6 +6,7 @@
 
 use crate::surface::{Point, Rect, Surface};
 
+pub mod image;
 pub mod nokia;
 
 /// Signed extents preserve the empty-rectangle behavior of LCDUI operations.
@@ -130,6 +131,8 @@ pub enum GraphicsError {
     InvalidTransform,
     InvalidAnchor,
     InvalidColor,
+    ImmutableImage,
+    UnsupportedAlphaCopy,
     ArrayBounds,
 }
 
@@ -144,6 +147,8 @@ impl std::fmt::Display for GraphicsError {
             Self::InvalidTransform => "unknown image transform",
             Self::InvalidAnchor => "invalid image anchor flags",
             Self::InvalidColor => "color component is outside 0..255",
+            Self::ImmutableImage => "immutable images cannot be drawing destinations",
+            Self::UnsupportedAlphaCopy => "copyArea with a nonopaque source is unsupported",
             Self::ArrayBounds => "RGB layout exceeds the array",
         })
     }
@@ -270,11 +275,24 @@ impl<'a> Graphics<'a> {
         target: &'a mut Surface,
         state: &'a mut GraphicsState,
     ) -> Result<Self, GraphicsError> {
+        let graphics = Self::bind_image(target, state)?;
+        if graphics
+            .target
+            .pixels()
+            .iter()
+            .any(|pixel| pixel >> 24 != 255)
+        {
+            return Err(GraphicsError::NonOpaqueTarget);
+        }
+        Ok(graphics)
+    }
+
+    fn bind_image(
+        target: &'a mut Surface,
+        state: &'a mut GraphicsState,
+    ) -> Result<Self, GraphicsError> {
         if target.dimensions() != state.dimensions {
             return Err(GraphicsError::TargetMismatch);
-        }
-        if target.pixels().iter().any(|pixel| pixel >> 24 != 255) {
-            return Err(GraphicsError::NonOpaqueTarget);
         }
         Ok(Self { target, state })
     }
@@ -345,6 +363,18 @@ impl<'a> Graphics<'a> {
             || source_y + i64::from(region.height) > i64::from(target_height)
         {
             return Err(GraphicsError::InvalidRegion);
+        }
+        // MIDP copyArea specifies an exact copy assuming opaque mutable images.
+        // Nokia's transparent mutable extension needs a separate alpha contract.
+        for y in 0..region.height {
+            let start =
+                (source_y as usize + y as usize) * target_width as usize + source_x as usize;
+            if self.target.pixels()[start..start + region.width as usize]
+                .iter()
+                .any(|pixel| pixel >> 24 != 255)
+            {
+                return Err(GraphicsError::UnsupportedAlphaCopy);
+            }
         }
         let size = (region.width as u32, region.height as u32);
         let (anchor_x, anchor_y) = anchor.offsets(size.0, size.1);
@@ -546,13 +576,25 @@ fn intersect_bounds(origin: (i64, i64), size: (u32, u32), bounds: Rect) -> Rect 
 }
 
 fn source_over(source: u32, destination: u32) -> u32 {
-    let alpha = source >> 24;
-    let mut result = 0xff00_0000;
+    let source_alpha = source >> 24;
+    if source_alpha == 0 {
+        return destination;
+    }
+    if source_alpha == 255 {
+        return source;
+    }
+    let destination_weight = (destination >> 24) * (255 - source_alpha);
+    let alpha_numerator = source_alpha * 255 + destination_weight;
+    let mut result = ((alpha_numerator + 127) / 255) << 24;
     for shift in [0, 8, 16] {
         let source_channel = (source >> shift) & 255;
         let destination_channel = (destination >> shift) & 255;
-        // Deterministic nearest-integer channel rounding is project policy.
-        let channel = (source_channel * alpha + destination_channel * (255 - alpha) + 127) / 255;
+        // Straight ARGB channels are normalized by the unrounded alpha weight.
+        // Nearest-integer channel and alpha rounding are project policy.
+        let channel = (source_channel * source_alpha * 255
+            + destination_channel * destination_weight
+            + alpha_numerator / 2)
+            / alpha_numerator;
         result |= channel << shift;
     }
     result

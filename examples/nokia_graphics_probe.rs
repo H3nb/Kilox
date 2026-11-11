@@ -2,10 +2,11 @@
 //! Original Nokia UI CPU backend probe; no guest classes or vendor assets.
 use std::io::Write;
 
+use j2me_vm::graphics::image::RasterImage;
 use j2me_vm::graphics::nokia::{IntPixelFormat, Manipulation};
-use j2me_vm::graphics::{Graphics, GraphicsState, Region, RgbLayout};
+use j2me_vm::graphics::{Graphics, GraphicsState, ImageAnchor, Region, RgbLayout};
 use j2me_vm::presentation::Presentation;
-use j2me_vm::surface::Surface;
+use j2me_vm::surface::{Point, Surface};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args_os()
@@ -25,6 +26,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             height: 20,
         });
     }
+    let mut overlay = RasterImage::new_nokia_argb(16, 12, 0)?;
+    let mut overlay_state = GraphicsState::new(overlay.surface());
+    let mut overlay_graphics = overlay.bind_graphics(&mut overlay_state)?;
+    overlay_graphics.state_mut().set_argb_color(0x80ff_00ff);
+    overlay_graphics.fill_rect(Region {
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 12,
+    });
+    overlay_graphics.state_mut().set_argb_color(0x8000_ffff);
+    overlay_graphics.fill_rect(Region {
+        x: 6,
+        y: 0,
+        width: 10,
+        height: 12,
+    });
+    let overlay = overlay.immutable_copy()?;
+    graphics.draw_image(
+        overlay.surface(),
+        Point { x: 80, y: 4 },
+        ImageAnchor::TOP_LEFT,
+    )?;
     graphics.state_mut().set_rgb(240, 240, 240)?;
     assert_eq!(graphics.state().alpha(), 255);
     graphics.fill_rect(Region {
