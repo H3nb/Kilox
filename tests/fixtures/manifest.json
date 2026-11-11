@@ -965,7 +965,7 @@
       "sources": [
         {
           "path": "java/BitwiseProof.java",
-          "sha256": "26dd9952512cfa1ba91ca8b0380024061e5e124eeacaa426a059221a938fed0d"
+          "sha256": "30e69b248b4a4f745c0b88f7491eb5fc520c5a445dafbd29b6e223c3a84513b2"
         }
       ],
       "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
@@ -977,11 +977,27 @@
       "classes": [
         {
           "path": "BitwiseProof.class",
-          "sha256": "1b0f22b6a73a546a77d5fb05a656bb8f5f25fca863fc0b46c72c1295edfe8dd1"
+          "sha256": "8d3d136ba2f2893a47def85b8a4cc88ad9f28460fdac4ff6fba6e653a4828871"
         }
       ],
       "bytes": 2336,
-      "sha256": "1fd73859c9c90533da44ba70ba813f3ca5272f86025300ac324ab78e85d97a1a",
+      "sha256": "d784e593cf5eb21426beb96bd41e6e639f9c3a8c2963f01d79312458790462f0",
+      "expected": "intCheck()I and longCheck()I return 42. They exercise all requested int/long bitwise and shift operations, complement by XOR with -1, negative/zero/31/32/33/63/64/65/large distances, signed versus logical right shift, high-bit results and both zero/nonzero bit patterns. checkpointRoot()I returns 42 with checkpointLong=0x1122334455667788, checkpointResult=0x112233445566778f and checkpointState=10; its suspended helper executes longLeft and longXor while the caller retains checkpointLong as a long operand prefix.",
+      "specification": "JVMS Second Edition Chapter 6 instruction descriptions for iand, ior, ixor, ishl, ishr, iushr, land, lor, lxor, lshl, lshr and lushr. Int shift distances use their low 5 bits; long shift distances use their low 6 bits and remain int values. Arithmetic right shift sign-extends, logical right shift zero-fills, and left-shift overflow bits are discarded. This is not a CLDC conformance claim."
+    },
+    {
+      "path": "compiled/BitwiseProof.class",
+      "source": "java/BitwiseProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Same original bitwise source compiled separately for the legacy typed singleton class-version contract",
+      "source_sha256": "30e69b248b4a4f745c0b88f7491eb5fc520c5a445dafbd29b6e223c3a84513b2",
+      "source_sha256_normalization": "UTF-8 normalized to LF; independent rebuild used these exact bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled tests/fixtures/java/BitwiseProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2202,
+      "sha256": "d11f4fcef4b8d9586c49fd4994296d911858eaf6bd7c27ade1d0307f3d7fe486",
       "expected": "intCheck()I and longCheck()I return 42. They exercise all requested int/long bitwise and shift operations, complement by XOR with -1, negative/zero/31/32/33/63/64/65/large distances, signed versus logical right shift, high-bit results and both zero/nonzero bit patterns. checkpointRoot()I returns 42 with checkpointLong=0x1122334455667788, checkpointResult=0x112233445566778f and checkpointState=10; its suspended helper executes longLeft and longXor while the caller retains checkpointLong as a long operand prefix.",
       "specification": "JVMS Second Edition Chapter 6 instruction descriptions for iand, ior, ixor, ishl, ishr, iushr, land, lor, lxor, lshl, lshr and lushr. Int shift distances use their low 5 bits; long shift distances use their low 6 bits and remain int values. Arithmetic right shift sign-extends, logical right shift zero-fills, and left-shift overflow bits are discarded. This is not a CLDC conformance claim."
     }

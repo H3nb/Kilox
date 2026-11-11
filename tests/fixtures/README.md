@@ -885,4 +885,17 @@ behavior are recorded in [manifest.json](manifest.json). The JAR contains one
 
 The behavior basis is the JVMS Second Edition Chapter 6 descriptions for
 [integer bitwise and shift instructions](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)
-and [long bitwise and shift instructions](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html): int distances are masked to five bits, long distances to six bits while their right operand is int, signed right shifts extend the sign, logical right shifts zero-fill, and left shifts discard overflow bits. This fixture is bounded instruction evidence, not CLDC conformance or certification.
+and [long bitwise and shift instructions](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html).
+Int distances are masked to five bits and long distances to six; the distance
+operand remains int. Signed right shifts extend the sign, logical right
+shifts zero-fill, and left shifts discard overflow bits. This fixture is
+bounded instruction evidence, not CLDC conformance or certification.
+
+The same source is separately compiled with `-source 1.4 -target 1.4` into
+`compiled/BitwiseProof.class` (48.0), because the legacy typed singleton
+preparer requires that version and private fields. The 45.3 JAR exercises
+the closed bundle. Both compiler outputs have their own hashes; neither is
+CLDC-preverified. Checked tests execute both and resume snapshots at each
+instruction. A separate producer exits with a live long/int shift stack and
+a suspended long caller prefix; a fresh restorer matches the outcome, exact
+long statics and last live image before return.

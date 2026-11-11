@@ -28,7 +28,7 @@ Start with [AGENTS.md](../AGENTS.md), the relevant source/tests and [current sta
 | Single-MIDlet lifecycle, notifications and restore | [Local lifecycle controller](wp05-concurrency-contract.md#local-midlet-lifecycle-controller) | Unpublished partial AMS experiment; full suite management remains open |
 | Local core checkpoint experiment | [Contract](wp03-checkpoint-contract.md), [evidence](wp03-checkpoint-evidence.md) | Unpublished bounded versioned experiment |
 | Local host request and v2 checkpoint experiment | [Contract](wp04-host-feasibility-contract.md), [evidence](wp04-host-evidence.md) | Unpublished bounded experiment |
-| CPU graphics and render/presentation boundaries | [Graphics and LCDUI contract](graphics-lcdui-contract.md) | Unpublished Rust backend; guest LCDUI binding remains open |
+| CPU graphics and render/presentation boundaries | [Graphics and LCDUI contract](graphics-lcdui-contract.md) | Unpublished Rust backend and bounded offscreen guest binding; Canvas/display remains open |
 | Fixture provenance and bounded tests | [Fixture README](../tests/fixtures/README.md) and related fixture notes | Test evidence, not Java certification |
 
 **Authority distinction:** a requirement says what is needed; an ADR records an accepted consequential decision; a proposal describes a possible design; a successful experiment provides bounded evidence; only integrated implementation plus relevant verification supports a capability claim. Do not infer that all proposals are approved simply because they are in `docs/`.

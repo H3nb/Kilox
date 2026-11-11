@@ -206,6 +206,11 @@ and [wire-8 extension](wp04-host-feasibility-contract.md#primitive-array-checkpo
 own the limits and recovery rules. These arrays now back the bounded LCDUI
 readback below; broader LCDUI and resource APIs remain separate work.
 
+Typed execution also supports int/long bitwise AND, OR, XOR and all three
+shift forms. Shift distances retain Java masking and int typing, including
+for long operands. The [execution contract](wp02-execution-contract.md#local-bitwise-and-shift-operations)
+owns these arithmetic rules and their unchanged frame/checkpoint format.
+
 The standard System.arraycopy signature now copies those primitive arrays,
 including overlap and validated failure paths. Typed helper calls use the
 existing local-word budget rather than a separate three-parameter cap.

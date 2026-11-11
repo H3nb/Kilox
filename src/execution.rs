@@ -417,6 +417,12 @@ enum Op {
     Add,
     Subtract,
     Multiply,
+    And,
+    Or,
+    Xor,
+    ShiftLeft,
+    ShiftRight,
+    UnsignedShiftRight,
     IntToByte,
     NewArray(ArrayKind),
     ArrayLength,
@@ -426,6 +432,12 @@ enum Op {
     Lcdui(LcduiCall),
     AddLong,
     SubtractLong,
+    AndLong,
+    OrLong,
+    XorLong,
+    ShiftLeftLong,
+    ShiftRightLong,
+    UnsignedShiftRightLong,
     NegateLong,
     IntToLong,
     LongToInt,
@@ -1291,6 +1303,18 @@ impl MethodProgram {
                 0x61 if allow_reference_ops => Op::AddLong,
                 0x65 if allow_reference_ops => Op::SubtractLong,
                 0x75 if allow_reference_ops => Op::NegateLong,
+                0x78 if allow_reference_ops => Op::ShiftLeft,
+                0x79 if allow_reference_ops => Op::ShiftLeftLong,
+                0x7a if allow_reference_ops => Op::ShiftRight,
+                0x7b if allow_reference_ops => Op::ShiftRightLong,
+                0x7c if allow_reference_ops => Op::UnsignedShiftRight,
+                0x7d if allow_reference_ops => Op::UnsignedShiftRightLong,
+                0x7e if allow_reference_ops => Op::And,
+                0x7f if allow_reference_ops => Op::AndLong,
+                0x80 if allow_reference_ops => Op::Or,
+                0x81 if allow_reference_ops => Op::OrLong,
+                0x82 if allow_reference_ops => Op::Xor,
+                0x83 if allow_reference_ops => Op::XorLong,
                 0x85 if allow_reference_ops => Op::IntToLong,
                 0x88 if allow_reference_ops => Op::LongToInt,
                 0x94 if allow_reference_ops => Op::CompareLong,
@@ -1749,7 +1773,15 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::Add | Op::Subtract | Op::Multiply => {
+                Op::Add
+                | Op::Subtract
+                | Op::Multiply
+                | Op::And
+                | Op::Or
+                | Op::Xor
+                | Op::ShiftLeft
+                | Op::ShiftRight
+                | Op::UnsignedShiftRight => {
                     let rhs = pop_type(&mut out.stack, instruction.pc)?;
                     let lhs = pop_type(&mut out.stack, instruction.pc)?;
                     if lhs != VerificationValue::Int || rhs != VerificationValue::Int {
@@ -1758,10 +1790,19 @@ impl MethodProgram {
                     out.stack.push(VerificationValue::Int);
                     vec![index + 1]
                 }
-                Op::AddLong | Op::SubtractLong => {
+                Op::AddLong | Op::SubtractLong | Op::AndLong | Op::OrLong | Op::XorLong => {
                     let rhs = pop_type(&mut out.stack, instruction.pc)?;
                     let lhs = pop_type(&mut out.stack, instruction.pc)?;
                     if lhs != VerificationValue::Long || rhs != VerificationValue::Long {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Long);
+                    vec![index + 1]
+                }
+                Op::ShiftLeftLong | Op::ShiftRightLong | Op::UnsignedShiftRightLong => {
+                    let distance = pop_type(&mut out.stack, instruction.pc)?;
+                    let value = pop_type(&mut out.stack, instruction.pc)?;
+                    if value != VerificationValue::Long || distance != VerificationValue::Int {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(VerificationValue::Long);
@@ -8130,7 +8171,15 @@ impl IntMachine {
                 };
                 frame.locals[local] = Some(Value::Int(value.wrapping_add(amount)));
             }
-            Op::Add | Op::Subtract | Op::Multiply => {
+            Op::Add
+            | Op::Subtract
+            | Op::Multiply
+            | Op::And
+            | Op::Or
+            | Op::Xor
+            | Op::ShiftLeft
+            | Op::ShiftRight
+            | Op::UnsignedShiftRight => {
                 let Some(Value::Int(rhs)) = frame.stack.pop() else {
                     unreachable!("validated RHS")
                 };
@@ -8141,23 +8190,49 @@ impl IntMachine {
                     Op::Add => lhs.wrapping_add(rhs),
                     Op::Subtract => lhs.wrapping_sub(rhs),
                     Op::Multiply => lhs.wrapping_mul(rhs),
+                    Op::And => lhs & rhs,
+                    Op::Or => lhs | rhs,
+                    Op::Xor => lhs ^ rhs,
+                    // JVM shift distances use the low five bits, including negatives.
+                    Op::ShiftLeft => lhs << (rhs as u32 & 31),
+                    Op::ShiftRight => lhs >> (rhs as u32 & 31),
+                    Op::UnsignedShiftRight => ((lhs as u32) >> (rhs as u32 & 31)) as i32,
                     _ => unreachable!("integer arithmetic instruction"),
                 };
                 frame.stack.push(Value::Int(value));
             }
-            Op::AddLong | Op::SubtractLong => {
+            Op::AddLong | Op::SubtractLong | Op::AndLong | Op::OrLong | Op::XorLong => {
                 let Some(Value::Long(rhs)) = frame.stack.pop() else {
                     unreachable!("validated long RHS")
                 };
                 let Some(Value::Long(lhs)) = frame.stack.pop() else {
                     unreachable!("validated long LHS")
                 };
-                let value = if instruction.op == Op::AddLong {
-                    lhs.wrapping_add(rhs)
-                } else {
-                    lhs.wrapping_sub(rhs)
+                let value = match instruction.op {
+                    Op::AddLong => lhs.wrapping_add(rhs),
+                    Op::SubtractLong => lhs.wrapping_sub(rhs),
+                    Op::AndLong => lhs & rhs,
+                    Op::OrLong => lhs | rhs,
+                    Op::XorLong => lhs ^ rhs,
+                    _ => unreachable!("long arithmetic instruction"),
                 };
                 frame.stack.push(Value::Long(value));
+            }
+            Op::ShiftLeftLong | Op::ShiftRightLong | Op::UnsignedShiftRightLong => {
+                let Some(Value::Int(distance)) = frame.stack.pop() else {
+                    unreachable!("validated long shift distance")
+                };
+                let Some(Value::Long(value)) = frame.stack.pop() else {
+                    unreachable!("validated long shift value")
+                };
+                let distance = distance as u32 & 63;
+                let result = match instruction.op {
+                    Op::ShiftLeftLong => value << distance,
+                    Op::ShiftRightLong => value >> distance,
+                    Op::UnsignedShiftRightLong => ((value as u64) >> distance) as i64,
+                    _ => unreachable!("long shift instruction"),
+                };
+                frame.stack.push(Value::Long(result));
             }
             Op::NegateLong => {
                 let Some(Value::Long(value)) = frame.stack.pop() else {
@@ -14782,7 +14857,7 @@ mod tests {
         assert_eq!(target.run(10), Some(12));
     }
 
-    fn verify_long_test_code(
+    fn verify_typed_test_code(
         instructions: &[u8],
         max_stack: u16,
         max_locals: u16,
@@ -14809,9 +14884,94 @@ mod tests {
     }
 
     #[test]
+    fn bitwise_verifier_checks_categories_and_long_shift_word_budget() {
+        for opcode in [0x78, 0x7a, 0x7c, 0x7e, 0x80, 0x82] {
+            verify_typed_test_code(
+                &[0x04, 0x05, opcode, 0xac],
+                2,
+                0,
+                Vec::new(),
+                ReturnType::Int,
+            )
+            .unwrap();
+        }
+        for opcode in [0x7f, 0x81, 0x83] {
+            verify_typed_test_code(
+                &[0x09, 0x0a, opcode, 0x88, 0xac],
+                4,
+                0,
+                Vec::new(),
+                ReturnType::Int,
+            )
+            .unwrap();
+        }
+        for opcode in [0x79, 0x7b, 0x7d] {
+            verify_typed_test_code(
+                &[0x0a, 0x04, opcode, 0x88, 0xac],
+                3,
+                0,
+                Vec::new(),
+                ReturnType::Int,
+            )
+            .unwrap();
+        }
+        for (bytes, stack) in [
+            (&[0x0a, 0x04, 0x7e, 0xac][..], 3),       // long cannot feed iand
+            (&[0x0a, 0x04, 0x7f, 0x88, 0xac][..], 3), // land needs two longs
+            (&[0x04, 0x0a, 0x79, 0x88, 0xac][..], 3), // reversed long shift types
+            (&[0x0a, 0x0a, 0x79, 0x88, 0xac][..], 4), // distance is int, not long
+        ] {
+            assert_eq!(
+                verify_typed_test_code(bytes, stack, 0, Vec::new(), ReturnType::Int)
+                    .unwrap_err()
+                    .kind,
+                PrepareErrorKind::TypeMismatch,
+            );
+        }
+        assert_eq!(
+            verify_typed_test_code(
+                &[0x0a, 0x04, 0x79, 0x88, 0xac],
+                2,
+                0,
+                Vec::new(),
+                ReturnType::Int,
+            )
+            .unwrap_err()
+            .kind,
+            PrepareErrorKind::StackOverflow,
+            "a long value and int distance consume three operand words",
+        );
+        assert_eq!(
+            verify_typed_test_code(&[0x04, 0x7e, 0xac], 2, 0, Vec::new(), ReturnType::Int)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::StackUnderflow,
+        );
+    }
+
+    #[test]
+    fn legacy_preparers_keep_bitwise_opcodes_outside_their_subset() {
+        for opcode in 0x78..=0x83 {
+            let code = Code {
+                max_stack: 4,
+                max_locals: 0,
+                instructions: &[opcode],
+                exceptions: Vec::new(),
+                attributes: Vec::new(),
+            };
+            for calls in [false, true] {
+                assert_eq!(
+                    MethodProgram::decode(&code, 0, calls).unwrap_err().kind,
+                    PrepareErrorKind::UnsupportedOpcode(opcode),
+                );
+            }
+        }
+    }
+
+    #[test]
     fn long_verifier_rejects_category_mismatch_and_local_pair_damage() {
         assert_eq!(
-            verify_long_test_code(&[0x0a, 0x59, 0x88, 0xac], 2, 0, Vec::new(), ReturnType::Int)
+            verify_typed_test_code(&[0x0a, 0x59, 0x88, 0xac], 2, 0, Vec::new(), ReturnType::Int)
                 .unwrap_err()
                 .kind,
             PrepareErrorKind::TypeMismatch,
@@ -14824,7 +14984,7 @@ mod tests {
             0x03, 0xac,
         ];
         assert_eq!(
-            verify_long_test_code(&category_join, 2, 0, Vec::new(), ReturnType::Int)
+            verify_typed_test_code(&category_join, 2, 0, Vec::new(), ReturnType::Int)
                 .unwrap_err()
                 .kind,
             PrepareErrorKind::TypeMismatch,
@@ -14832,7 +14992,7 @@ mod tests {
         );
 
         assert_eq!(
-            verify_long_test_code(
+            verify_typed_test_code(
                 &[0x20, 0xad],
                 2,
                 4,
@@ -14846,7 +15006,7 @@ mod tests {
         );
 
         assert_eq!(
-            verify_long_test_code(
+            verify_typed_test_code(
                 &[0x09, 0x3f, 0x04, 0x3c, 0x1e, 0xad],
                 2,
                 2,

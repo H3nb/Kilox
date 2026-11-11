@@ -565,7 +565,7 @@ requires a coherent head/tail pair, and control-flow joins preserve a complete
 pair or make the affected slots unusable. Unusable locals may retain legitimate
 stale values, but a saved long must still have a coherent empty tail.
 
-The admitted opcodes are `lconst_0`, `lconst_1`, `ldc2_w` for
+The base long subset admits `lconst_0`, `lconst_1`, `ldc2_w` for
 `CONSTANT_Long` only, `lload`/`lload_0`–`lload_3`, `lstore`/`lstore_0`–
 `lstore_3`, `lreturn`, `ladd`, `lsub`, `lneg`, `i2l`, `l2i`, and `lcmp`.
 `dup2` and `pop2` accept the JVMS category shapes: one long or two
@@ -574,9 +574,11 @@ zero-branch opcodes are admitted in this typed path because compilers emit
 them after `lcmp`. Long arithmetic wraps as signed 64-bit Java arithmetic;
 `l2i` retains the low 32 bits with Java narrowing semantics.
 
-Other long opcodes, `double`/`float`, arrays, `wide`, and long-valued native
-hooks remain unsupported. The legacy integer-only preparation APIs retain
-their prior opcode and descriptor exclusions. No native signature changes:
+Long operations outside this subset and the bitwise extension below remain
+unsupported, as do `double`/`float`, long arrays, `wide`, and long-valued native
+hooks. The later primitive-array section defines the admitted int/byte arrays.
+The legacy integer-only preparation APIs retain their prior opcode and
+descriptor exclusions. No native signature changes:
 the existing synthetic host hooks remain exactly `(I)I`. The scheduler
 reference-preparation mode admits `ACC_VOLATILE` for the supported field
 types, including long; singleton field-flag admission remains unchanged.
@@ -600,6 +602,26 @@ Normative basis: JVMS Second Edition §§3.3.1, 3.6.1–3.6.2, 4.3.2–4.3.3,
 and [`pop2`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html).
 This historical specification crosswalk does not resolve the repository's
 separate CLDC final-text or specification-use questions.
+
+### Local bitwise and shift operations
+
+The typed paths additionally admit `iand`, `ior`, `ixor`, `ishl`, `ishr`,
+`iushr`, `land`, `lor`, `lxor`, `lshl`, `lshr` and `lushr`. Bitwise operations
+require two operands of their named type. All shift distances are `int`,
+including for a `long` value. Integer shifts use the low five distance bits;
+long shifts use the low six, including for negative distances. Left shifts
+discard high bits, signed right shifts extend the sign, and unsigned right
+shifts fill with zero. No arithmetic exception is introduced.
+
+These follow the individual instruction definitions in JVMS Second Edition
+chapter 6: [integer operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)
+and [long operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html).
+The existing category/word checks apply: a long shift consumes three words
+and leaves two. Saved frames retain the same int/long value representation
+and are checked against the prepared instruction's stack shape; no codec or
+runtime version changes. Legacy integer-only preparers retain their earlier
+exclusions. This remains an unpublished experiment under the existing rights
+and final-CLDC-evidence gates.
 
 ## W19 bounded guest exception classes
 

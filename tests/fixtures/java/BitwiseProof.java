@@ -5,9 +5,9 @@ public final class BitwiseProof {
     private static long longSeed;
     private static long longOther;
 
-    public static long checkpointLong;
-    public static long checkpointResult;
-    public static int checkpointState;
+    private static long checkpointLong;
+    private static long checkpointResult;
+    private static int checkpointState;
 
     public BitwiseProof() {
     }
