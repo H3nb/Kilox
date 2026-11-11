@@ -593,6 +593,11 @@ other session modes retain preparation mode 2 and their existing tokens.
 Token 16 retains the callback, timer-sequence, request-sequence and terminal
 records of token 15, but permits both fixed-only and expanded context sets.
 Its runtime identity remains 16 after independent callbacks are retired.
+Bundles with the optional MIDletStateChangeException bootstrap use token 17
+with the same wire fields. The class uses bootstrap tag 8, admitted only
+when present in the prepared environment. Restore rejects a runtime-17 image
+relabelled as 16 or 15. Existing bundles without this class retain token 16
+and restore their earlier images.
 Restore rejects crossing between the MIDlet and ordinary bootstrap modes,
 including a checksummed runtime or preparation-mode downgrade, before
 changing the target. These hooks do not establish AMS lifecycle management.
@@ -613,10 +618,13 @@ sets Destroyed and schedules `destroyApp(true)` as a new budgeted activation.
 Cleanup consumes a later caller budget. A RuntimeException from destroy is
 ignored and still ends Destroyed. Constructor exceptions discard the MIDlet
 without a cleanup activation. VM execution failures remain host faults.
-Unrecognized checked exceptions produce an explicit controller fault without
-committing a successful transition. `MIDletStateChangeException`, transient
-start/conditional-destroy refusal, notification methods and a complete suite
-AMS remain outside the current bootstrap subset.
+MIDletStateChangeException, including a guest subclass, returns a failed
+start to Paused. From conditional destroy it preserves the prior Paused or
+Active state; an unconditional destroy ignores that exception and ends
+Destroyed. The original AMS flag controls the result even if guest code
+changes its boolean parameter local. An uncaught checked exception outside
+these supported cases produces an explicit controller fault. Notification
+methods and a complete suite AMS remain outside this subset.
 
 The controller's v1 `J2MMID` envelope stores the lifecycle state and pending
 operation with an exact session image, a bounded length and CRC-32. The
@@ -626,10 +634,19 @@ JAR and selected class, restores its state, and validates the lifecycle
 metadata against the fixed slot's exact signature, selected implementation,
 launch receiver and terminal outcome before replacing the target. Extra
 MIDlet instances, extra contexts and inconsistent state/operation pairs are
-rejected. Existing session/core codecs retain their versions. A faulted
+rejected. Existing session/core wire formats retain their versions. A faulted
 controller or incomplete construction cannot be checkpointed. A valid image
 can recover a faulted target. Target host pause and speed controls survive
 restore, with fractional pacing credit reset.
+
+After destroy terminates with MIDletStateChangeException, a v2 envelope adds
+the prior lifecycle state and original unconditional flag. The validator
+checks that conditional refusal preserves that recorded state and
+unconditional completion is Destroyed. The prior state may already be
+Destroyed for forced RuntimeException cleanup; that path is always
+unconditional. A new successful hook activation clears the completed-request
+record. Ordinary snapshots retain v1. Both versions restore atomically, and
+v1 cannot represent a completed destroy refusal without its request metadata.
 
 The read-only session accessor supports inspection without exposing raw
 callback activation that could bypass the lifecycle controller. Emulator

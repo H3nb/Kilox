@@ -740,3 +740,32 @@ raw session callback and exception-trace behavior for eligible helpers.
 The MIDP 2.0 MIDlet method exception contracts and package lifecycle table
 are the behavior basis. These tests do not implement
 `MIDletStateChangeException`, notification methods or a complete MIDP runtime.
+
+## Original MIDlet refusal fixtures
+
+`midlet-refusal.jar` contains `MidletCleanupRefusalProof`, `MidletRefusalProof`
+and `MidletRetryException`, all independently authored GPL-3.0-only classes.
+The original compile-only sources under `api-lifecycle/` declare the checked
+lifecycle signatures and no-argument exception constructor needed by these
+fixtures. Both API classes are excluded from the JAR. The earlier minimal
+contract under `api/` remains available for the earlier fixture recipes.
+
+ECJ 3.26.0 on Microsoft OpenJDK 17.0.20 compiles the sources with
+`-1.3 -g:none -warn:-unused`. The full command, hashes and stored-entry
+packaging order are recorded in [`manifest.json`](manifest.json). The classes
+are version 45.3 without CLDC preverification. The 1,648-byte JAR has SHA-256
+`01cf7ecda95ab0aac79aeccf4cbfeb7ad939840fd496e55e4aa923d4a537b7b0`.
+
+The first start refuses with trace 1, then succeeds on retry with trace 11.
+Destroy(false) throws a guest MIDletStateChangeException subclass, retaining
+Active (trace 114) or Paused (1124). Unconditional retry ends Destroyed with
+trace 1143 or 11243. The hook changes its boolean parameter local; this does
+not change the original AMS flag. A separate MIDlet throws RuntimeException
+from start, then MIDletStateChangeException from forced cleanup, completing
+Destroyed with trace 13. Tests preserve pending/refused/completed states and
+reject checksummed images whose completed request contradicts their outcome.
+
+The MIDP 2.0 MIDlet lifecycle method contracts and the exception's public
+no-argument constructor/Exception superclass are the behavior basis. These
+fixtures do not establish a complete MIDP library, notification API,
+certification or specification-use clearance.

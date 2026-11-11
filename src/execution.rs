@@ -39,6 +39,9 @@ const SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION: u16 = 13;
 const SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION: u16 = 14;
 const SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION: u16 = 15;
 const SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION: u16 = 16;
+const SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION: u16 = 17;
+const MIDLET_STATE_CHANGE_EXCEPTION: &[u8] =
+    b"javax/microedition/midlet/MIDletStateChangeException";
 pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
@@ -413,6 +416,7 @@ enum ClassId {
     NullPointerException,
     IllegalMonitorStateException,
     Midlet,
+    MidletStateChangeException,
     User(u16),
 }
 
@@ -549,6 +553,26 @@ impl ClassEnvironment {
                 program_method: None,
             })
             .collect(),
+        });
+    }
+
+    fn enable_midlet_state_change_exception(&mut self) {
+        self.by_name.insert(
+            MIDLET_STATE_CHANGE_EXCEPTION.to_vec(),
+            ClassId::MidletStateChangeException,
+        );
+        self.bootstrap.push(ClassInfo {
+            id: ClassId::MidletStateChangeException,
+            name: MIDLET_STATE_CHANGE_EXCEPTION.to_vec(),
+            access_flags: 0x0001,
+            superclass: Some(ClassId::Exception),
+            interfaces: Vec::new(),
+            is_interface: false,
+            is_abstract: false,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
         });
     }
 
@@ -2168,7 +2192,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Object => None,
         ClassId::Throwable | ClassId::Midlet | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Exception => Some(ClassId::Throwable),
-        ClassId::RuntimeException => Some(ClassId::Exception),
+        ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
         ClassId::NullPointerException | ClassId::IllegalMonitorStateException => {
             Some(ClassId::RuntimeException)
         }
@@ -2211,7 +2235,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         ClassId::RuntimeException => root_count.checked_add(3),
         ClassId::NullPointerException => root_count.checked_add(4),
         ClassId::IllegalMonitorStateException => root_count.checked_add(5),
-        ClassId::Midlet | ClassId::User(_) => None,
+        ClassId::Midlet | ClassId::MidletStateChangeException | ClassId::User(_) => None,
     }
 }
 
@@ -2281,6 +2305,9 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::NullPointerException => Some("java.lang.NullPointerException"),
         ClassId::IllegalMonitorStateException => Some("java.lang.IllegalMonitorStateException"),
         ClassId::Midlet => Some("javax.microedition.midlet.MIDlet"),
+        ClassId::MidletStateChangeException => {
+            Some("javax.microedition.midlet.MIDletStateChangeException")
+        }
         ClassId::User(_) => None,
     }
 }
@@ -4125,6 +4152,18 @@ fn build_class_environment(
     let mut environment = ClassEnvironment::bootstrap();
     if midlet {
         environment.enable_midlet();
+        // Keep the earlier bootstrap/method identity for bundles that do not
+        // reference the optional lifecycle exception.
+        if class_files.iter().any(|class| {
+            class.constant_pool.iter().any(|constant| match constant {
+                Constant::Class { name_index } => {
+                    class.utf8_bytes(*name_index) == Some(MIDLET_STATE_CHANGE_EXCEPTION)
+                }
+                _ => false,
+            })
+        }) {
+            environment.enable_midlet_state_change_exception();
+        }
     }
     environment
         .users
@@ -4724,6 +4763,26 @@ fn prepare_bundle_program(
                 name: b"<init>".to_vec(),
                 descriptor: b"()V".to_vec(),
                 access_flags: 0x0004,
+                program_method: Some(method_id),
+            });
+    }
+    if environment
+        .class(ClassId::MidletStateChangeException)
+        .is_some()
+    {
+        let method_id = methods.len();
+        methods.push(Some(bootstrap_super_constructor(
+            ClassId::MidletStateChangeException,
+            roots.len() + 2,
+        )));
+        environment
+            .class_mut(ClassId::MidletStateChangeException)
+            .expect("MIDletStateChangeException bootstrap class")
+            .methods
+            .push(MethodDeclaration {
+                name: b"<init>".to_vec(),
+                descriptor: b"()V".to_vec(),
+                access_flags: 0x0001,
                 program_method: Some(method_id),
             });
     }
@@ -7939,13 +7998,21 @@ impl SchedulerMachine {
     }
 
     pub(crate) fn is_runtime_exception(&self, id: ObjectId) -> bool {
+        self.object_is_assignable(id, ClassId::RuntimeException)
+    }
+
+    pub(crate) fn is_midlet_state_change_exception(&self, id: ObjectId) -> bool {
+        self.object_is_assignable(id, ClassId::MidletStateChangeException)
+    }
+
+    fn object_is_assignable(&self, id: ObjectId, class: ClassId) -> bool {
         id.0.checked_sub(1)
             .and_then(|index| self.engine.objects.get(index))
             .is_some_and(|object| {
                 self.engine
                     .program
                     .class_environment
-                    .is_class_assignable(object.class, ClassId::RuntimeException)
+                    .is_class_assignable(object.class, class)
             })
     }
 
@@ -9104,6 +9171,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::NullPointerException => 5,
         ClassId::IllegalMonitorStateException => 6,
         ClassId::Midlet => 7,
+        ClassId::MidletStateChangeException => 8,
     }
 }
 
@@ -9118,6 +9186,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         7 => environment
             .class(ClassId::Midlet)
             .map(|_| ClassId::Midlet)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        8 => environment
+            .class(ClassId::MidletStateChangeException)
+            .map(|_| ClassId::MidletStateChangeException)
             .ok_or(CheckpointError::InvalidObjectGraph),
         0x0100..=0x013f => {
             let id = ClassId::User((tag - 0x0100) as u16);
@@ -9212,7 +9284,13 @@ fn uses_session_service(program: &IntProgram, service: SessionService) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if program.class_environment.class(ClassId::Midlet).is_some() {
+    if program
+        .class_environment
+        .class(ClassId::MidletStateChangeException)
+        .is_some()
+    {
+        SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION
+    } else if program.class_environment.class(ClassId::Midlet).is_some() {
         SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
     } else if uses_session_service(program, SessionService::HostEcho) {
         SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION
@@ -9225,6 +9303,14 @@ fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -
     } else {
         SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
     }
+}
+
+fn is_midlet_runtime_version(version: u16) -> bool {
+    matches!(
+        version,
+        SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION
+    )
 }
 
 fn scheduler_preparation_mode(program: &IntProgram) -> u8 {
@@ -9247,7 +9333,7 @@ fn encode_scheduler_checkpoint(
     let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
     let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
-    let runtime_version = if expected_runtime == SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION {
+    let runtime_version = if is_midlet_runtime_version(expected_runtime) {
         expected_runtime
     } else if machine.contexts.len() > machine.engine.program.entries.len() {
         SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
@@ -9424,6 +9510,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -9439,13 +9526,11 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
-    if (runtime_version == SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION)
-        != (expected_runtime == SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION)
-    {
+    if is_midlet_runtime_version(runtime_version) != is_midlet_runtime_version(expected_runtime) {
         return Err(CheckpointError::ProgramMismatch);
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
-    let midlet = runtime_version == SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION;
+    let midlet = is_midlet_runtime_version(runtime_version);
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
