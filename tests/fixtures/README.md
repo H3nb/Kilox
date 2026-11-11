@@ -860,3 +860,29 @@ exceeding 8 MiB with separate maximum array/image payloads. Fresh processes
 continued before/after drawing, after a caught native fault, and in generic
 and MIDlet callbacks. Canvas/display, PNG/font APIs and full MIDP compatibility
 remain unimplemented.
+
+## Original integer and long bitwise fixture
+
+`bitwise-45_3.jar` contains only the original application class
+`BitwiseProof.class`. ECJ 3.26.0 on Microsoft OpenJDK 17.0.20 compiles its
+source with `-1.3 -g:none -warn:-unused -warn:-serial`; the result is class
+45.3 without CLDC preverification. Rebuild using:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/bitwise-classes tests/fixtures/java/BitwiseProof.java
+python tests/fixtures/generate_bitwise.py target/bitwise-classes
+```
+
+`intCheck()I` and `longCheck()I` return 42 after checking typed bitwise
+helpers, XOR complements, masked negative and oversized distances, boundary
+shifts and signed versus logical right shifts. `checkpointRoot()I` returns 42
+after a helper shifts `1L` by an int distance and XORs it with 15 while its
+caller retains `checkpointLong` as a long operand prefix. Completion leaves
+`checkpointLong=0x1122334455667788`, `checkpointResult=0x112233445566778f`
+and `checkpointState=10`. Source, class and JAR hashes and the full expected
+behavior are recorded in [manifest.json](manifest.json). The JAR contains one
+`ZIP_STORED` entry with a fixed 1980-01-01 timestamp.
+
+The behavior basis is the JVMS Second Edition Chapter 6 descriptions for
+[integer bitwise and shift instructions](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)
+and [long bitwise and shift instructions](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html): int distances are masked to five bits, long distances to six bits while their right operand is int, signed right shifts extend the sign, logical right shifts zero-fill, and left shifts discard overflow bits. This fixture is bounded instruction evidence, not CLDC conformance or certification.
