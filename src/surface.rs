@@ -83,6 +83,10 @@ impl Surface {
         &self.pixels
     }
 
+    pub(crate) fn pixels_mut(&mut self) -> &mut [u32] {
+        &mut self.pixels
+    }
+
     /// Fills the intersection of the rectangle and this surface.
     pub fn fill(&mut self, rect: Rect, pixel: u32) {
         let columns = clipped_span(rect.origin.x, rect.width, self.width);
