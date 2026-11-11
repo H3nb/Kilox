@@ -1579,6 +1579,81 @@
       "expected": "On a fresh receiver, constructAndWait(7) completes the ConstructorDerived this/super chain before storing the receiver and alias and suspending for 10 ns. After resumption, result()I returns 42 if int, long, Object identity, int[] identity, and inherited fields match; otherwise it returns 0.",
       "specification": "JVMS Second Edition \u00a7\u00a73.9 and 3.10, Chapter 6 invokespecial, and \u00a7\u00a77.6 and 7.8. Source expectations and compiler output only; unpreverified fixtures do not establish CLDC conformance.",
       "compiler_input_note": "SessionClock is an original project probe declaration, included as a class because this callback invokes its native method; no Java API classes are used."
+    },
+    {
+      "path": "canvas-scene-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored planned Canvas application, minimal compile-only MIDP declarations, and original project-owned SessionClock native declaration; all MIDP API and SDK classes are excluded from the JAR",
+      "sources": [
+        {
+          "path": "java/CanvasSceneBase.java",
+          "sha256": "2bdf552880a1bd1983f305b4c24482dd0be1c1d12144941008d61248a89928c2"
+        },
+        {
+          "path": "java/CanvasScene.java",
+          "sha256": "1fdb211dd3de7a1c4069b6346a4656978c444ba1b111ba879edc2da96a80e7c5"
+        },
+        {
+          "path": "java/CanvasSceneMidlet.java",
+          "sha256": "a7e3bcad54df253eb64b0ccc5cb4b37e4eef5c185f0e7d784e9d14ec5b84ac9f"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Canvas.java",
+          "sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/canvas-scene-classes target/canvas-scene-input/java/CanvasSceneBase.java target/canvas-scene-input/java/CanvasScene.java target/canvas-scene-input/java/CanvasSceneMidlet.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Displayable.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Canvas.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Display.java target/canvas-scene-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/canvas-scene-input/api-notifications/javax/microedition/midlet/MIDlet.java target/canvas-scene-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/canvas-scene-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_canvas_scene.py target/canvas-scene-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; three application classes followed by original project-owned SessionClock declaration; MIDP API and SDK classes excluded",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "CanvasSceneBase.class",
+          "sha256": "bc13cd070138b2f35649bbf8e1bbd6f66d5607ef13c200aefb10c07b014e6d34"
+        },
+        {
+          "path": "CanvasScene.class",
+          "sha256": "e2e28d5be3d77d2c51ced2e6f1967610c7ed05afa946d771562f888c057dd65d"
+        },
+        {
+          "path": "CanvasSceneMidlet.class",
+          "sha256": "5c427eb4b68eaff29a41102f23ff03e55ff09efb42357d684e59a1fc329799b6"
+        },
+        {
+          "path": "org/j2mevm/probe/SessionClock.class",
+          "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
+        }
+      ],
+      "bytes": 3145,
+      "sha256": "28d911597f7058e881745b97a7260f5b7e217c3d4d511a4e2d501d31d2c7a358",
+      "expected": "Planned controller test input, not Canvas runtime proof. CanvasSceneMidlet.startApp creates Display and CanvasScene once and requests that scene on every start. The scene inherits protected callbacks and private state from CanvasSceneBase. With configured logical dimensions 3x2, construction reads initialWidth=3 and initialHeight=2 before visibility. The proposed first size/show/paint sequence appends log digits 1,2,3, giving log=123, width=3, height=2, paintCount=1, shownDuringPaint=1, and retained=firstGraphics=the first paint argument. During the 10-virtual-nanosecond paint delay all six pixels are 0xff123456. After completion, marker=42 and pixels are [0xff345678,0xff123456,0xff123456,0xff123456,0xff123456,0xff123456]; the Graphics is translated by (1,0) before return to test fresh state on later paints. keyPressed/keyReleased append 4/5 and save keyValue; hideNotify appends 6. Press code49 requests a 1x1 repaint; code50 requests background using setCurrent(null), with current retained under the proposed host policy. Code51 deliberately draws with firstGraphics after its paint returns: MIDP leaves this undefined, and the proposed VM policy is an explicit unsupported host failure. New paints must not renew authority of firstGraphics. Normal key/hide delivery must wait for the suspended paint. A later foreground grant requests a full repaint. None of these planned outcomes has been established by compiling this fixture.",
+      "specification": "MIDP 2.0 Canvas constructor, protected callbacks, paint(Graphics), repaint overloads and paint Graphics lifetime; Displayable getWidth/getHeight/isShown and sizeChanged(int,int); Display getDisplay(MIDlet), getCurrent and setCurrent(Displayable); MIDlet lifecycle signatures. Minimal original api-canvas declarations preserve public/final/protected/abstract API modifiers; nonpublic constructor and native compile-reference details are not runtime implementations. SessionClock.delayNanos is a private project probe. The callback scheduling and undefined-use failure policy above are proposed project choices, not additional MIDP guarantees. This is not a CLDC/MIDP conformance or implementation-use-rights determination."
     }
   ]
 }

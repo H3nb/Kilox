@@ -1049,6 +1049,81 @@ and `create_system=0`. MIDP API and SDK classes are excluded, and rebuilding
 requires no download. These fixtures make no claim
 of CLDC/MIDP conformance or resolved specification implementation-use rights.
 
+## Planned Canvas/display scene fixture
+
+`canvas-scene-45_3.jar` is original GPL-3.0-only test input for a planned
+Canvas/display increment. Compilation and byte reproducibility do not prove
+Canvas execution, screen ownership, event dispatch, or checkpoint support.
+The JAR contains `CanvasSceneBase.class`, `CanvasScene.class`,
+`CanvasSceneMidlet.class`, and the original project-owned native declaration
+`org/j2mevm/probe/SessionClock.class`, in that order. All MIDP API and SDK
+classes are excluded. `SessionClock` is a private project probe, not a MIDP
+timer API; its declaration is required for bundle method resolution.
+
+`CanvasSceneMidlet` has private `display` and `canvas` fields. Its public
+no-argument constructor is empty. The first `startApp()` obtains its Display
+and constructs one CanvasScene; every start requests that same scene with
+`setCurrent`. `pauseApp()` and `destroyApp(boolean)` are empty and do not
+issue lifecycle notifications. `CanvasScene` declares only a public
+constructor taking Display, so all protected callbacks are inherited from
+`CanvasSceneBase`.
+
+The base retains private `display`, `log`, `width`, `height`, `initialWidth`,
+`initialHeight`, `paintCount`, `keyValue`, `shownDuringPaint`, `marker`,
+`retained`, and `firstGraphics` fields. Construction reads the initial
+dimensions before visibility. Callback log digits identify `sizeChanged=1`,
+`showNotify=2`, `paint=3`, `keyPressed=4`, `keyReleased=5`, and `hideNotify=6`.
+Each callback appends its digit as `log*10+digit`.
+
+For the proposed 3x2 logical screen policy, initial dimensions are `(3,2)`
+and the first size/show/paint sequence leaves `log=123`, `width=3`,
+`height=2`, `paintCount=1`, and `shownDuringPaint=1`. Paint retains its
+Graphics argument, also saving the first argument separately. It fills the
+current clip with `0xff123456`, suspends for 10 virtual nanoseconds, then
+paints the top-left pixel `0xff345678`, sets `marker=42`, and translates by
+`(1,0)` before returning. During the first delay all six pixels should be
+`0xff123456`; afterward the row-major pixels should be
+`[0xff345678,0xff123456,0xff123456,0xff123456,0xff123456,0xff123456]`.
+
+Press code 49 requests a 1x1 repaint. Code 50 requests background through
+`setCurrent(null)`; the intended host policy retains current and hides the
+scene, with a full repaint upon a later foreground grant. Code 51 deliberately
+uses `firstGraphics` after its paint has returned. Such use is undefined by
+MIDP; the proposed VM policy is an explicit unsupported host failure, never
+renewed authority when another paint starts. Both press and release save
+`keyValue`. These are test expectations for the planned controller, including
+serial input/hide delivery while paint is suspended and fresh Graphics state
+for each paint. They are not accepted runtime capability or full conformance.
+
+The original minimal declarations under `api-canvas/` follow MIDP 2.0
+[Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),
+[Canvas](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html),
+and [Display](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Display.html).
+Displayable has no public/protected constructor; this compile reference uses
+a package-private one. Canvas has a protected constructor, protected abstract
+`paint(Graphics)`, empty protected callback bodies, and public final repaint
+overloads. Width/height/isShown and Display methods are public; getDisplay
+is static. Display has a private compile-reference constructor. Native
+modifiers on compile-only service declarations omit bodies; these classes
+are not packaged and supply no runtime implementation. Existing MIDlet,
+exception, and Graphics declarations are reused unchanged.
+
+Rebuild offline using ECJ 3.26.0, Microsoft OpenJDK 17.0.20, and Python
+3.14.4. Stage the ten source inputs as UTF-8 with LF line endings:
+
+```text
+python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/canvas-scene-input'); names=['java/CanvasSceneBase.java','java/CanvasScene.java','java/CanvasSceneMidlet.java','api-canvas/javax/microedition/lcdui/Displayable.java','api-canvas/javax/microedition/lcdui/Canvas.java','api-canvas/javax/microedition/lcdui/Display.java','api-lcdui/javax/microedition/lcdui/Graphics.java','api-notifications/javax/microedition/midlet/MIDlet.java','api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java','java/org/j2mevm/probe/SessionClock.java']; [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in names]; [(target/name).write_bytes((source/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\r',b'\n')) for name in names]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/canvas-scene-classes target/canvas-scene-input/java/CanvasSceneBase.java target/canvas-scene-input/java/CanvasScene.java target/canvas-scene-input/java/CanvasSceneMidlet.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Displayable.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Canvas.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Display.java target/canvas-scene-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/canvas-scene-input/api-notifications/javax/microedition/midlet/MIDlet.java target/canvas-scene-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/canvas-scene-input/java/org/j2mevm/probe/SessionClock.java
+python tests/fixtures/generate_canvas_scene.py target/canvas-scene-classes
+```
+
+The application and probe classes are 45.3 and not CLDC-preverified.
+The generator uses `ZIP_STORED`, fixed 1980-01-01 timestamps and
+`create_system=0`. Source/class/JAR hashes and expected behavior are recorded
+in [manifest.json](manifest.json). No renderer, SDK runtime, proprietary
+fixture, or build-time download is required; specification implementation-use
+rights remain a separate unresolved question.
+
 Local VM checks run both argument shapes in fixed and independently spawned
 callback contexts, including the inherited protected overloads. Invalid
 Graphics arguments preserve the scheduler image and activation identity.
