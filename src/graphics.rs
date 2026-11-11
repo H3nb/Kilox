@@ -4,7 +4,7 @@
 //! These are Rust operations, not guest `Graphics` or `Image` objects. Targets
 //! have logical pixel dimensions; presentation never changes their readback.
 
-use crate::surface::{Point, Rect, Surface};
+use crate::surface::{pixel_count, Point, Rect, Surface};
 
 pub mod image;
 pub mod nokia;
@@ -124,6 +124,8 @@ impl TryFrom<i32> for ImageAnchor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphicsError {
     TargetMismatch,
+    InvalidDimensions,
+    InvalidClip,
     NonOpaqueTarget,
     TranslationLimit,
     InvalidRegion,
@@ -140,6 +142,10 @@ impl std::fmt::Display for GraphicsError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::TargetMismatch => "drawing state belongs to different target dimensions",
+            Self::InvalidDimensions => {
+                "drawing target dimensions exceed the pixel budget or are zero"
+            }
+            Self::InvalidClip => "physical clip is outside the drawing target",
             Self::NonOpaqueTarget => "LCDUI drawing requires an opaque destination",
             Self::TranslationLimit => "translation exceeds the bounded drawing coordinate range",
             Self::InvalidRegion => "source region is invalid for the image",
@@ -187,6 +193,43 @@ impl GraphicsState {
         self.color & 0x00ff_ffff
     }
 
+    pub(crate) fn target_dimensions(&self) -> (u32, u32) {
+        self.dimensions
+    }
+
+    pub(crate) fn physical_clip(&self) -> Rect {
+        self.clip
+    }
+
+    /// Reconstructs drawing state only after validating its local invariants.
+    /// The caller validates target identity and the selected guest profile.
+    pub(crate) fn from_parts(
+        dimensions: (u32, u32),
+        translation: Point,
+        clip: Rect,
+        argb: u32,
+    ) -> Result<Self, GraphicsError> {
+        pixel_count(dimensions.0, dimensions.1).map_err(|_| GraphicsError::InvalidDimensions)?;
+        let translation = checked_translation(
+            dimensions,
+            i64::from(translation.x),
+            i64::from(translation.y),
+        )?;
+        if clip.origin.x < 0
+            || clip.origin.y < 0
+            || i64::from(clip.origin.x) + i64::from(clip.width) > i64::from(dimensions.0)
+            || i64::from(clip.origin.y) + i64::from(clip.height) > i64::from(dimensions.1)
+        {
+            return Err(GraphicsError::InvalidClip);
+        }
+        Ok(Self {
+            dimensions,
+            translation,
+            clip,
+            color: argb,
+        })
+    }
+
     pub fn set_color(&mut self, rgb: u32) {
         self.color = rgb | 0xff00_0000;
     }
@@ -226,15 +269,7 @@ impl GraphicsState {
     pub fn translate(&mut self, delta: Point) -> Result<(), GraphicsError> {
         let x = i64::from(self.translation.x) + i64::from(delta.x);
         let y = i64::from(self.translation.y) + i64::from(delta.y);
-        for (origin, extent) in [(x, self.dimensions.0), (y, self.dimensions.1)] {
-            if origin > i64::from(i32::MAX) || origin < i64::from(extent) - i64::from(i32::MAX) {
-                return Err(GraphicsError::TranslationLimit);
-            }
-        }
-        self.translation = Point {
-            x: x as i32,
-            y: y as i32,
-        };
+        self.translation = checked_translation(self.dimensions, x, y)?;
         Ok(())
     }
 
@@ -583,6 +618,18 @@ pub fn read_rgb(
     layout: RgbLayout,
     region: Region,
 ) -> Result<(), GraphicsError> {
+    read_rgb_with(image, data, layout, region, |destination, source| {
+        destination.copy_from_slice(source)
+    })
+}
+
+fn read_rgb_with<T>(
+    image: &Surface,
+    data: &mut [T],
+    layout: RgbLayout,
+    region: Region,
+    write_row: impl Fn(&mut [T], &[u32]),
+) -> Result<(), GraphicsError> {
     validate_region(image, region)?;
     if i64::from(layout.scanlength).abs() < i64::from(region.width) {
         return Err(GraphicsError::InvalidScanlength);
@@ -595,10 +642,24 @@ pub fn read_rgb(
     for y in 0..region.height {
         let from = (region.y as usize + y as usize) * width as usize + region.x as usize;
         let to = (i64::from(layout.offset) + i64::from(y) * i64::from(layout.scanlength)) as usize;
-        data[to..to + region.width as usize]
-            .copy_from_slice(&image.pixels()[from..from + region.width as usize]);
+        write_row(
+            &mut data[to..to + region.width as usize],
+            &image.pixels()[from..from + region.width as usize],
+        );
     }
     Ok(())
+}
+
+fn checked_translation(dimensions: (u32, u32), x: i64, y: i64) -> Result<Point, GraphicsError> {
+    for (origin, extent) in [(x, dimensions.0), (y, dimensions.1)] {
+        if origin > i64::from(i32::MAX) || origin < i64::from(extent) - i64::from(i32::MAX) {
+            return Err(GraphicsError::TranslationLimit);
+        }
+    }
+    Ok(Point {
+        x: x as i32,
+        y: y as i32,
+    })
 }
 
 fn validate_region(image: &Surface, region: Region) -> Result<(), GraphicsError> {
@@ -680,4 +741,183 @@ fn source_over(source: u32, destination: u32) -> u32 {
         result |= channel << shift;
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn full_clip() -> Rect {
+        Rect {
+            origin: Point { x: 0, y: 0 },
+            width: 3,
+            height: 2,
+        }
+    }
+
+    #[test]
+    fn drawing_parts_reconstruct_translated_clips_and_preserve_all_argb_bits() {
+        let target = Surface::new(3, 2, 0xffff_ffff).unwrap();
+        let mut state = GraphicsState::new(&target);
+        state.translate(Point { x: 1, y: -1 }).unwrap();
+        state.set_clip(Region {
+            x: 0,
+            y: 0,
+            width: 2,
+            height: 4,
+        });
+        assert_eq!(state.target_dimensions(), (3, 2));
+        assert_eq!(
+            state.physical_clip(),
+            Rect {
+                origin: Point { x: 1, y: 0 },
+                width: 2,
+                height: 2
+            }
+        );
+        for argb in [0, 0x8012_3456, u32::MAX] {
+            state.set_argb_color(argb);
+            let restored = GraphicsState::from_parts(
+                state.target_dimensions(),
+                state.translation(),
+                state.physical_clip(),
+                argb,
+            )
+            .unwrap();
+            assert_eq!(restored, state);
+            assert_eq!(restored.color(), argb & 0x00ff_ffff);
+            assert_eq!(restored.alpha(), (argb >> 24) as u8);
+        }
+        for clip in [
+            Rect {
+                origin: Point { x: 3, y: 2 },
+                width: 0,
+                height: 0,
+            },
+            Rect {
+                origin: Point { x: 3, y: 0 },
+                width: 0,
+                height: 2,
+            },
+        ] {
+            let mut restored = GraphicsState::from_parts(
+                (3, 2),
+                Point {
+                    x: i32::MAX,
+                    y: i32::MAX,
+                },
+                clip,
+                0,
+            )
+            .unwrap();
+            assert_eq!(restored.physical_clip(), clip);
+            restored.set_clip(restored.clip());
+            assert_eq!(restored.physical_clip(), clip);
+        }
+    }
+
+    #[test]
+    fn restored_translation_uses_the_same_boundaries_as_translate() {
+        let target = Surface::new(3, 2, 0).unwrap();
+        for translation in [
+            Point { x: 0, y: 0 },
+            Point {
+                x: i32::MAX,
+                y: i32::MAX,
+            },
+            Point {
+                x: 3 - i32::MAX,
+                y: 2 - i32::MAX,
+            },
+        ] {
+            let mut live = GraphicsState::new(&target);
+            live.translate(translation).unwrap();
+            let restored =
+                GraphicsState::from_parts((3, 2), translation, full_clip(), 0xff00_0000).unwrap();
+            assert_eq!(restored, live);
+        }
+        for translation in [
+            Point {
+                x: 2 - i32::MAX,
+                y: 0,
+            },
+            Point {
+                x: 0,
+                y: 1 - i32::MAX,
+            },
+        ] {
+            let mut live = GraphicsState::new(&target);
+            assert_eq!(
+                live.translate(translation),
+                Err(GraphicsError::TranslationLimit)
+            );
+            assert_eq!(
+                GraphicsState::from_parts((3, 2), translation, full_clip(), 0),
+                Err(GraphicsError::TranslationLimit)
+            );
+        }
+    }
+
+    #[test]
+    fn drawing_parts_reject_invalid_dimensions_and_noncanonical_physical_clips() {
+        let translation = Point { x: 0, y: 0 };
+        for dimensions in [(0, 2), (u32::MAX, u32::MAX), (1, 1_048_577)] {
+            assert_eq!(
+                GraphicsState::from_parts(dimensions, translation, full_clip(), 0),
+                Err(GraphicsError::InvalidDimensions)
+            );
+        }
+        for clip in [
+            Rect {
+                origin: Point { x: -1, y: 0 },
+                width: 0,
+                height: 0,
+            },
+            Rect {
+                origin: Point { x: 0, y: -1 },
+                width: 0,
+                height: 0,
+            },
+            Rect {
+                origin: Point { x: 4, y: 0 },
+                width: 0,
+                height: 0,
+            },
+            Rect {
+                origin: Point { x: 3, y: 0 },
+                width: 1,
+                height: 0,
+            },
+            Rect {
+                origin: Point { x: 0, y: 2 },
+                width: 0,
+                height: 1,
+            },
+            Rect {
+                origin: Point {
+                    x: i32::MAX,
+                    y: i32::MAX,
+                },
+                width: u32::MAX,
+                height: u32::MAX,
+            },
+        ] {
+            assert_eq!(
+                GraphicsState::from_parts((3, 2), translation, clip, 0),
+                Err(GraphicsError::InvalidClip)
+            );
+        }
+        let maximum = GraphicsState::from_parts(
+            (1, 1_048_576),
+            translation,
+            Rect {
+                origin: translation,
+                width: 1,
+                height: 1_048_576,
+            },
+            0,
+        )
+        .unwrap();
+        assert_eq!(maximum.target_dimensions(), (1, 1_048_576));
+    }
 }

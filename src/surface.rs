@@ -41,7 +41,7 @@ impl std::error::Error for SurfaceError {}
 ///
 /// Drawing replaces destination pixels exactly, including the alpha byte.
 /// A surface contains at most 1,048,576 pixels and has no host handles.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Surface {
     width: u32,
     height: u32,
