@@ -1117,6 +1117,84 @@
       "sha256": "2d7625819a3716aa3b3733208afc7f46f6e50d2de251e003625f33e503891906",
       "expected": "After construction, startApp faults on 7/(marker-marker), retains the resulting ArithmeticException in private field fault, then draws and reads a 2x2 mutable image, copies three pixels into copied[1..4), sets marker=42 and calls notifyPaused(). The lifecycle state is Paused; image and its Graphics association remain attached; pixels is [0xff123456,0xff123456,0xff123456,0xff123456] and copied is [0,0xff123456,0xff123456,0xff123456]. The constructor creates pixels and copied as int[4].",
       "specification": "JVMS Second Edition Chapter 6 idiv; CLDC 1.1 System.arraycopy API; MIDP 2.0 MIDlet lifecycle notification and offscreen Image/Graphics API contracts for this bounded fixture subset. This is not a CLDC/MIDP conformance claim."
+    },
+    {
+      "path": "lcdui-callback-arguments-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored callback application and compile-only declarations; only application classes are packaged",
+      "sources": [
+        {
+          "path": "java/DrawingCallbackBase.java",
+          "sha256": "0a29a1dd24fecaab8388b3e4a0604f476b08a95af98e93da26f0e41007330b81"
+        },
+        {
+          "path": "java/DrawingCallbackProof.java",
+          "sha256": "8c0a6b526d79f899f7fef53e2c283af8fbef1f2bab0f096c295e666217e229a0"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/callback-arguments-classes target/callback-arguments-input/java/DrawingCallbackBase.java target/callback-arguments-input/java/DrawingCallbackProof.java target/callback-arguments-input/api-lcdui/javax/microedition/lcdui/Image.java target/callback-arguments-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/callback-arguments-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_callback_arguments.py target/callback-arguments-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; whitelisted application classes only",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "DrawingCallbackBase.class",
+          "sha256": "ac864183310dc35e4f632c5045a58a456dfe284c581e25f4505a979a5d378705"
+        },
+        {
+          "path": "DrawingCallbackProof.class",
+          "sha256": "7f7eb31862dc2f33e5a63259fdf8bb173c879a67f79ea93d58bd53a138d9c635"
+        }
+      ],
+      "bytes": 1563,
+      "sha256": "ad8bfb6f63310244481f1b7e1ab8ad9cd31ec0521a8fe3f4b2a26f8286a31f5f",
+      "expected": "DrawingCallbackProof inherits protected sizeChanged(II)V and paint(Ljavax/microedition/lcdui/Graphics;)V from DrawingCallbackBase. All eight base fields are private. Construction creates an opaque white mutable 3x2 image and its Graphics. sizeChanged(37,-9) saves width=37, height=-9, resizeCount=1, waits 10 virtual nanoseconds, then sets marker=28 using the retained parameter locals. On a fresh receiver, paint(graphics) retains received=graphics, sets paintCount=1, RGB color 0x123456, translation (1,0), clip (0,0,2,2), waits 10 virtual nanoseconds, then uses the retained Graphics parameter to fill (0,0,2,2) and set marker=42. The row-major image pixels become [0xffffffff,0xff123456,0xff123456,0xffffffff,0xff123456,0xff123456]. Public paint(I)V is a distinct overload that only sets marker=-7. Public rejectObject(Ljava/lang/Object;)V sets marker=-99 if directly executed, but its arbitrary reference descriptor must be rejected as a host callback during preparation.",
+      "specification": "MIDP 2.0 Canvas.paint(Graphics) and Displayable.sizeChanged(int,int) supply the callback descriptors. This fixture is not a Canvas subclass and uses only offscreen Image/Graphics operations. SessionClock.delayNanos is a private project probe, not a MIDP API. This is not a CLDC/MIDP conformance claim or an implementation-use-rights determination."
+    },
+    {
+      "path": "pair-callback-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored callback application and compile-only declarations; only application classes are packaged",
+      "sources": [
+        {
+          "path": "java/PairCallbackProof.java",
+          "sha256": "7a989de445152cb287380df87a84af43a2604cb8fc7d25f2ae9af1cce34990b4"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/callback-arguments-classes target/callback-arguments-input/java/PairCallbackProof.java target/callback-arguments-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_callback_arguments.py target/callback-arguments-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; whitelisted application classes only",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "PairCallbackProof.class",
+          "sha256": "0de583f34b090d76178169da0254a0172d105a6f178733ec600f7c16afb61282"
+        }
+      ],
+      "bytes": 496,
+      "sha256": "fc86357526cfa4c9a92c05c2f026ab3d102ccdb7104ff4088473808907e0be57",
+      "expected": "PairCallbackProof has a public no-argument constructor and protected sizeChanged(II)V. Host arguments (37,-9) set private first=37 and second=-9 before a 10-virtual-nanosecond delay. Private total remains 0 while suspended and becomes 28 by adding the retained parameter locals after resumption. All three fields are int; the class has no array or LCDUI references. SessionClock is compile-only and excluded from the JAR.",
+      "specification": "MIDP 2.0 Displayable.sizeChanged(int,int) supplies the callback descriptor. The fixture is an ordinary guest class, not a Displayable subclass; SessionClock.delayNanos is a private project probe. This is not a CLDC/MIDP conformance claim or an implementation-use-rights determination."
     }
   ]
 }

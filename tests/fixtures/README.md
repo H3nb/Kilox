@@ -978,3 +978,68 @@ its catch, in an independently spawned scalar callback, and in the mixed
 MIDlet hook. The restorer matched the final running core image or complete
 session/lifecycle image and the expected guest outcomes. Existing arraycopy
 and LCDUI images retained their earlier profiles and continuation results.
+
+## Original callback argument fixtures
+
+`lcdui-callback-arguments-45_3.jar` contains only `DrawingCallbackBase.class`
+and `DrawingCallbackProof.class`. The base's public no-argument constructor
+creates a white mutable 3x2 `Image` and its `Graphics`. The derived class
+declares only its public constructor, so host callbacks must resolve the
+inherited protected methods on the base:
+
+- `sizeChanged(int,int)` saves `width` and `height`, increments `resizeCount`,
+  then suspends for 10 virtual nanoseconds through `SessionClock.delayNanos`.
+  After resumption it adds the two parameters into `marker`; passing `(37,-9)`
+  leaves `width=37`, `height=-9`, `resizeCount=1`, and `marker=28`.
+- `paint(Graphics)` saves the argument as `received`, increments `paintCount`,
+  sets color `0x123456`, translates by `(1,0)`, and sets clip `(0,0,2,2)`.
+  It suspends for 10 virtual nanoseconds, then uses the same argument to fill
+  `(0,0,2,2)` and sets `marker=42`.
+- The distinct public overload `paint(int)` sets `marker=-7`, allowing exact
+  descriptor selection to be distinguished from selection by name alone.
+- Public `rejectObject(Object)` sets `marker=-99`; requesting its arbitrary
+  reference descriptor as a host callback is intended to fail preparation.
+
+All eight base fields (`image`, `graphics`, `received`, `width`, `height`,
+`paintCount`, `resizeCount`, `marker`) are private. On a fresh receiver,
+passing its `graphics` to the Graphics overload leaves `received` aliasing
+that object and `paintCount=1`. After the timer completes, the image's
+row-major pixels are `[0xffffffff,0xff123456,0xff123456,0xffffffff,0xff123456,0xff123456]`
+and `marker=42`. Before completion, `marker=0` and the pixels are still white.
+The drawing state and Graphics argument are intended to remain live across
+the timer suspension and checkpoint/restore.
+
+`pair-callback-45_3.jar` contains only `PairCallbackProof.class`. It has a
+public no-argument constructor and protected `sizeChanged(int,int)`. Passing
+`(37,-9)` saves private `first=37`, `second=-9`, leaves `total=0` during the
+10-nanosecond suspension, then sets `total=28`. Its fields and computation
+are integer-only; it has no array or LCDUI references. Both callbacks add the
+original parameter locals after the delay, rather than rereading the fields.
+
+These are original GPL-3.0-only application fixtures, not subclasses of
+`Canvas` and not evidence of display/screen support. The callback signatures
+are drawn from MIDP 2.0
+[Canvas.paint](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html)
+and
+[Displayable.sizeChanged](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html).
+`SessionClock` is a private project probe, not a MIDP timer API. Its original
+compile-only declaration and the existing original Image/Graphics
+declarations are excluded from the JARs. The class files are version 45.3
+and are not CLDC-preverified. Source/class/JAR hashes and exact commands are
+recorded in [manifest.json](manifest.json).
+
+Rebuild offline with ECJ 3.26.0 on Microsoft OpenJDK 17.0.20. Stage source
+bytes as UTF-8 with LF line endings, then compile each application separately
+and package with Python 3.14.4:
+
+```text
+python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/callback-arguments-input'); names=['java/DrawingCallbackBase.java','java/DrawingCallbackProof.java','java/PairCallbackProof.java','api-lcdui/javax/microedition/lcdui/Image.java','api-lcdui/javax/microedition/lcdui/Graphics.java','java/org/j2mevm/probe/SessionClock.java']; [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in names]; [(target/name).write_bytes((source/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\r',b'\n')) for name in names]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/callback-arguments-classes target/callback-arguments-input/java/DrawingCallbackBase.java target/callback-arguments-input/java/DrawingCallbackProof.java target/callback-arguments-input/api-lcdui/javax/microedition/lcdui/Image.java target/callback-arguments-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/callback-arguments-input/java/org/j2mevm/probe/SessionClock.java
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/callback-arguments-classes target/callback-arguments-input/java/PairCallbackProof.java target/callback-arguments-input/java/org/j2mevm/probe/SessionClock.java
+python tests/fixtures/generate_callback_arguments.py target/callback-arguments-classes
+```
+
+The generator whitelists application classes and uses `ZIP_STORED`, a fixed
+1980-01-01 timestamp, and `create_system=0`. No SDK, API, or probe class is
+bundled, and rebuilding requires no download. These fixtures make no claim
+of CLDC/MIDP conformance or resolved specification implementation-use rights.
