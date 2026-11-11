@@ -164,7 +164,7 @@ inconsistent lifecycle metadata, overloaded/unrelated hooks and extra MIDlet
 instances before replacing a paused target, retain its rate controls and
 recover a faulted controller from a valid image. Callback
 exception traces now pass the same root eligibility check as callback
-activation. Notification APIs and a complete suite AMS remain pending; see
+activation. A complete suite AMS remains pending; see
 the [controller contract](wp05-concurrency-contract.md#local-midlet-lifecycle-controller).
 
 The optional MIDletStateChangeException bootstrap now supports transient
@@ -174,8 +174,18 @@ state and destroy(true) completes even when the hook changes its parameter
 local. Completed destroy refusal images retain the original request in a v2
 lifecycle envelope. New runtime-17 bundles and earlier runtime-16 images
 continued in fresh processes; checked tests reject checksummed outcome and
-runtime downgrades before target mutation. The String constructor and
-notification APIs remain unavailable.
+runtime downgrades before target mutation. String-based class-library APIs
+remain unavailable.
+
+Guest `notifyPaused`, `notifyDestroyed` and `resumeRequest` now update the
+owned lifecycle synchronously, including superclass calls. A v3 lifecycle
+image retains pause/destruction notifications, pending hooks, resume interest
+and completed-destroy intent. Separate-process continuations preserved the
+same final images and did not repeat a destroy hook after self-destruction.
+Checked tests cover final-method admission, null/AMS failure timing, profile
+and flag rejection, and unsupported checked exceptions after self-destruction.
+Notification programs use runtime 18; older 16/17 programs keep their earlier
+profiles. Interface-dispatched notifier calls remain unsupported.
 
 Local CPU graphics now retain clip/translation/color and draw bounded RGB
 data or transformed image regions, with overlap-safe mutable-image copies
@@ -183,6 +193,11 @@ and separate nearest-neighbor presentation. These Rust APIs are integrated
 with the local source tree; guest LCDUI bindings, drawing-state checkpoints,
 true distinct-resolution rasterization, shaders and 3D/vendor APIs remain
 open. The [graphics contract](graphics-lcdui-contract.md) owns that boundary.
+The local backend also includes shared Nokia ARGB/integer pixel operations
+and owned mutable/immutable images with alpha-preserving composition. Guest
+Nokia/LCDUI objects and graphics-state checkpointing remain pending; the
+Nokia API mirror's authenticity/use basis remains unresolved as documented
+in that contract.
 
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited

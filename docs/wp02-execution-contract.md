@@ -796,7 +796,18 @@ are unavailable; an unsupported reachable call fails explicitly. The three
 hooks are ordinary budgeted guest frames, with checkpointing available after
 successful construction. The low-level session does not order lifecycle
 requests; the [local lifecycle controller](wp05-concurrency-contract.md#local-midlet-lifecycle-controller)
-adds that behavior. Lifecycle notification methods still require implementation.
+adds that behavior and supplies notification state.
+
+The bootstrap MIDlet declares public final `notifyPaused()V`,
+`notifyDestroyed()V` and `resumeRequest()V`. Resolved virtual and superclass
+calls lower to typed void intrinsics, retaining the symbolic receiver
+constraint. The operation validates the sole constructor-launched MIDlet
+receiver and delivers null as a guest NPE before requiring an AMS context.
+A raw low-level session without that context fails explicitly before
+consuming the call's operand or PC. `MidletRuntime` supplies the owned
+lifecycle borrow; no Java placeholder bodies or host handles are involved.
+Overriding the final declarations fails admission. Interface dispatch to
+these bootstrap declarations remains outside the supported invocation subset.
 
 The interface and namespace basis is the MIDP 2.0
 [MIDlet API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html)

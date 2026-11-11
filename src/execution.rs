@@ -40,6 +40,7 @@ const SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION: u16 = 14;
 const SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION: u16 = 15;
 const SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION: u16 = 16;
 const SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION: u16 = 17;
+const SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION: u16 = 18;
 const MIDLET_STATE_CHANGE_EXCEPTION: &[u8] =
     b"javax/microedition/midlet/MIDletStateChangeException";
 pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
@@ -132,6 +133,31 @@ pub(crate) trait SessionServiceHandler {
         service: SessionService,
         arguments: [i32; 3],
     ) -> Result<SessionCallOutcome, ExecutionError>;
+
+    fn notify_midlet(&mut self, _notification: MidletNotification) -> Result<(), ExecutionError> {
+        Err(ExecutionError::SessionServiceUnavailable)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MidletNotification {
+    Paused,
+    Destroyed,
+    ResumeRequested,
+}
+
+impl MidletNotification {
+    fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        if descriptor != b"()V" {
+            return None;
+        }
+        match name {
+            b"notifyPaused" => Some(Self::Paused),
+            b"notifyDestroyed" => Some(Self::Destroyed),
+            b"resumeRequest" => Some(Self::ResumeRequested),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) enum SessionCallOutcome {
@@ -404,6 +430,7 @@ enum Op {
     PushNull,
     Call(usize),
     SessionCall(SessionService),
+    MidletNotify(MidletNotification, ClassId),
     CallInstance(usize),
 }
 
@@ -541,15 +568,18 @@ impl ClassEnvironment {
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),
             methods: [
-                (b"startApp".as_slice(), b"()V".as_slice()),
-                (b"pauseApp", b"()V"),
-                (b"destroyApp", b"(Z)V"),
+                (b"startApp".as_slice(), b"()V".as_slice(), 0x0404),
+                (b"pauseApp", b"()V", 0x0404),
+                (b"destroyApp", b"(Z)V", 0x0404),
+                (b"notifyPaused", b"()V", 0x0011),
+                (b"notifyDestroyed", b"()V", 0x0011),
+                (b"resumeRequest", b"()V", 0x0011),
             ]
             .into_iter()
-            .map(|(name, descriptor)| MethodDeclaration {
+            .map(|(name, descriptor, access_flags)| MethodDeclaration {
                 name: name.to_vec(),
                 descriptor: descriptor.to_vec(),
-                access_flags: 0x0404,
+                access_flags,
                 program_method: None,
             })
             .collect(),
@@ -1716,6 +1746,13 @@ impl MethodProgram {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                         }
                         out.stack.truncate(len - 2);
+                    }
+                    vec![index + 1]
+                }
+                Op::MidletNotify(_, owner) => {
+                    let receiver = pop_type(&mut out.stack, instruction.pc)?;
+                    if !assignable_to(receiver, ValueType::Reference(owner), environment) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     vec![index + 1]
                 }
@@ -5115,6 +5152,14 @@ fn prepare_bundle_program(
                                 .access_flags,
                             instruction.pc,
                         )?;
+                        if target_owner == ClassId::Midlet {
+                            if let Some(notification) =
+                                MidletNotification::resolve(name, descriptor)
+                            {
+                                instruction.op = Op::MidletNotify(notification, owner);
+                                continue;
+                            }
+                        }
                         let target_id = environment
                             .class(target_owner)
                             .expect("method owner")
@@ -5217,6 +5262,12 @@ fn prepare_bundle_program(
                                 instruction.pc,
                                 PrepareErrorKind::InvalidMethodReference,
                             ));
+                        }
+                    }
+                    if !is_interface_instruction && resolved.0 == ClassId::Midlet {
+                        if let Some(notification) = MidletNotification::resolve(name, descriptor) {
+                            instruction.op = Op::MidletNotify(notification, symbolic_owner);
+                            continue;
                         }
                     }
                     let mut targets = Vec::new();
@@ -6911,6 +6962,49 @@ impl IntMachine {
             self.frames.push(callee_frame);
             return Step::Advanced { next_pc: self.pc() };
         }
+        if let Op::MidletNotify(notification, owner) = instruction.op {
+            let receiver = self.frames[current]
+                .stack
+                .last()
+                .copied()
+                .expect("verified receiver");
+            if receiver == Value::Null {
+                return self.throw_implicit_exception(
+                    ClassId::NullPointerException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            let valid_receiver = match receiver {
+                // Constructor launch reserves the sole admitted MIDlet as object 1.
+                Value::Object(ObjectId(1)) => self.objects.first().is_some_and(|object| {
+                    self.program
+                        .class_environment
+                        .is_assignable(object.class, owner)
+                        && self
+                            .program
+                            .class_environment
+                            .is_class_assignable(object.class, ClassId::Midlet)
+                }),
+                _ => false,
+            };
+            if !valid_receiver {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
+            let result = scheduler
+                .as_mut()
+                .and_then(|context| context.session_services.as_deref_mut())
+                .ok_or(ExecutionError::SessionServiceUnavailable)
+                .and_then(|services| services.notify_midlet(notification));
+            if let Err(error) = result {
+                self.outcome = MachineOutcome::Failed(error);
+                return Step::Failed(error);
+            }
+            self.frames[current].stack.pop();
+            self.frames[current].position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if let Op::SessionCall(service) = instruction.op {
             let Some(context) = scheduler.as_mut() else {
                 self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
@@ -7441,6 +7535,7 @@ impl IntMachine {
             | Op::ReturnVoid
             | Op::Call(_)
             | Op::SessionCall(_)
+            | Op::MidletNotify(..)
             | Op::CallInstance(_)
             | Op::Invoke(_)
             | Op::InvokeSpecial(_)
@@ -7999,6 +8094,15 @@ impl SchedulerMachine {
 
     pub(crate) fn is_runtime_exception(&self, id: ObjectId) -> bool {
         self.object_is_assignable(id, ClassId::RuntimeException)
+    }
+
+    pub(crate) fn uses_midlet_notifications(&self) -> bool {
+        uses_midlet_notifications(&self.engine.program)
+    }
+
+    pub(crate) fn supports_midlet_notification(&self, requested: MidletNotification) -> bool {
+        self.engine.program.methods.iter().flat_map(|method| &method.instructions)
+            .any(|instruction| matches!(instruction.op, Op::MidletNotify(notification, _) if notification == requested))
     }
 
     pub(crate) fn is_midlet_state_change_exception(&self, id: ObjectId) -> bool {
@@ -9283,8 +9387,18 @@ fn uses_session_service(program: &IntProgram, service: SessionService) -> bool {
         .any(|instruction| instruction.op == Op::SessionCall(service))
 }
 
+fn uses_midlet_notifications(program: &IntProgram) -> bool {
+    program
+        .methods
+        .iter()
+        .flat_map(|method| &method.instructions)
+        .any(|instruction| matches!(instruction.op, Op::MidletNotify(..)))
+}
+
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if program
+    if uses_midlet_notifications(program) {
+        SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
+    } else if program
         .class_environment
         .class(ClassId::MidletStateChangeException)
         .is_some()
@@ -9310,6 +9424,7 @@ fn is_midlet_runtime_version(version: u16) -> bool {
         version,
         SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
     )
 }
 
@@ -9511,6 +9626,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -10622,6 +10738,7 @@ fn validate_throwable_trace(
                         | Op::GetField(..)
                         | Op::PutField(..)
                         | Op::CallInstance(_)
+                        | Op::MidletNotify(..)
                         | Op::MonitorEnter
                         | Op::MonitorExit
                 );

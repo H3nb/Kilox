@@ -598,6 +598,9 @@ with the same wire fields. The class uses bootstrap tag 8, admitted only
 when present in the prepared environment. Restore rejects a runtime-17 image
 relabelled as 16 or 15. Existing bundles without this class retain token 16
 and restore their earlier images.
+Bundles with reachable prepared notification instructions use runtime token
+18. This adds no scheduler wire fields or bootstrap method IDs; ordinary
+bundles retain their existing token 16 or 17 and method identities.
 Restore rejects crossing between the MIDlet and ordinary bootstrap modes,
 including a checksummed runtime or preparation-mode downgrade, before
 changing the target. These hooks do not establish AMS lifecycle management.
@@ -623,8 +626,8 @@ start to Paused. From conditional destroy it preserves the prior Paused or
 Active state; an unconditional destroy ignores that exception and ends
 Destroyed. The original AMS flag controls the result even if guest code
 changes its boolean parameter local. An uncaught checked exception outside
-these supported cases produces an explicit controller fault. Notification
-methods and a complete suite AMS remain outside this subset.
+these supported cases produces an explicit controller fault. A complete
+suite AMS remains outside this subset.
 
 The controller's v1 `J2MMID` envelope stores the lifecycle state and pending
 operation with an exact session image, a bounded length and CRC-32. The
@@ -645,8 +648,36 @@ checks that conditional refusal preserves that recorded state and
 unconditional completion is Destroyed. The prior state may already be
 Destroyed for forced RuntimeException cleanup; that path is always
 unconditional. A new successful hook activation clears the completed-request
-record. Ordinary snapshots retain v1. Both versions restore atomically, and
+record. Bundles without notification instructions retain v1/v2 snapshots.
+Both versions restore atomically, and
 v1 cannot represent a completed destroy refusal without its request metadata.
+
+Guest notifications update the same lifecycle state during the calling
+instruction. `notifyPaused` changes Active to Paused; it has no effect before
+the first start or after destruction. `resumeRequest` records host-visible
+interest without activating a callback. An accepted host start consumes
+that interest. `notifyDestroyed` enters Destroyed, clears resume interest,
+and prevents a subsequent hook return or supported guest exception from
+reactivating the MIDlet or scheduling another destroy hook. Unrecognized
+checked exceptions still report a controller fault while retaining Destroyed.
+
+The current hook continues within caller budgets after a notification. This
+is a bounded host completion policy, not thread termination or a general AMS
+shutdown contract. On successful construction, a constructor's resume request
+survives; constructor `notifyPaused` is ignored and constructor self-destruction
+remains Destroyed. During destroy(false), a self-pause takes effect before a
+subsequent refusal, so the resulting current state is Paused. Unconditional
+destroy still completes Destroyed. Emulator pause remains independent.
+
+Notification programs require the v3 lifecycle envelope. It carries the
+notified state, resume-interest bit and optional completed-destroy intent,
+followed by the session length and image. Restore rejects reserved bits,
+notifications absent from the prepared program, contradictory state/outcome
+records, a legacy envelope that would drop notification state, and runtime
+18 relabelled as 16 or 17. The same candidate-first restore preserves target
+host controls. No native pointer, callback queue or duplicate lifecycle store
+is serialized. These checks validate current-state consistency; they do not
+authenticate or reconstruct an entire execution history.
 
 The read-only session accessor supports inspection without exposing raw
 callback activation that could bypass the lifecycle controller. Emulator
@@ -661,14 +692,14 @@ This is unpublished local execution evidence; issue #30 remains open.
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
 execution and versioned process checkpoint/restore, including explicit held
-and contended monitors. It rejects wait/notify, synchronized methods, Java
-Thread/Runnable API references, native hooks, class initialization, and
+and contended monitors. It rejects Object wait/notify, synchronized methods, Java
+Thread/Runnable API references, arbitrary native hooks, class initialization, and
 unsupported value/exception forms. Constructor execution is supported, but
 active constructor frames and incomplete allocations remain checkpoint-ineligible.
 It does not implement
 `Thread`, `Runnable`, priorities other than the fixed test
-priority, start-once behavior, wait/wakeup, sleep, interrupt, or any MIDP
-lifecycle API. It does not pass G4.
+priority, start-once behavior, wait/wakeup, sleep, interrupt, or MIDP lifecycle
+APIs beyond the documented single-MIDlet subset. It does not pass G4.
 
 Use an original source fixture with at least two entries made runnable
 together. Its ordered launch list starts the busy-waiting entry first; it waits

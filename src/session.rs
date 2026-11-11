@@ -22,8 +22,8 @@ use sha2::{Digest, Sha256};
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::execution::{
     CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
-    HostTerminalOutcome, HostToken, IntProgram, ObjectId, PackageProgramError, PrepareError,
-    SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
+    HostTerminalOutcome, HostToken, IntProgram, MidletNotification, ObjectId, PackageProgramError,
+    PrepareError, SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SessionCallOutcome, SessionService, SessionServiceHandler, MAX_CHECKPOINT_BYTES,
     MAX_VIRTUAL_NANOS,
 };
@@ -129,8 +129,9 @@ impl<'a> HeadlessSession<'a> {
 
     /// Constructs one MIDlet subclass and prepares its three lifecycle hooks.
     /// Provides bootstrap construction and explicit hook activation. Use
-    /// `MidletRuntime` to order lifecycle requests. Other MIDlet methods
-    /// require further implementation.
+    /// `MidletRuntime` to order lifecycle requests and supply notification
+    /// state. A raw session cannot execute a non-null notification without
+    /// that AMS context. Other MIDlet methods require further implementation.
     pub fn new_for_midlet(
         jar: &'a [u8],
         receiver_class: &[u8],
@@ -299,6 +300,15 @@ impl<'a> HeadlessSession<'a> {
         elapsed_nanos: u64,
         budget: usize,
     ) -> Result<SchedulerRunStop, TimelineError> {
+        self.drive_inner(elapsed_nanos, budget, None)
+    }
+
+    fn drive_inner(
+        &mut self,
+        elapsed_nanos: u64,
+        budget: usize,
+        midlet: Option<&mut midlet::Lifecycle>,
+    ) -> Result<SchedulerRunStop, TimelineError> {
         if self.is_paused() {
             return Ok(SchedulerRunStop::Paused);
         }
@@ -306,7 +316,7 @@ impl<'a> HeadlessSession<'a> {
         let (delta, budget) = pacing.scale(elapsed_nanos, budget)?;
         self.timeline.advance(delta)?;
         self.pacing = pacing;
-        Ok(self.run(budget))
+        Ok(self.run_inner(budget, midlet))
     }
 
     /// Dispatches the earliest due input to a host-selected prepared root.
@@ -434,6 +444,10 @@ impl<'a> HeadlessSession<'a> {
     }
 
     pub fn step(&mut self) -> SchedulerStep {
+        self.step_inner(None)
+    }
+
+    fn step_inner(&mut self, midlet: Option<&mut midlet::Lifecycle>) -> SchedulerStep {
         if self.is_paused() {
             return SchedulerStep::Paused;
         }
@@ -442,11 +456,20 @@ impl<'a> HeadlessSession<'a> {
             records: &mut self.records,
             streams: &mut self.streams,
             now_nanos: self.timeline.now_nanos(),
+            midlet,
         };
         self.scheduler.step_with_session(Some(&mut services))
     }
 
     pub fn run(&mut self, budget: usize) -> SchedulerRunStop {
+        self.run_inner(budget, None)
+    }
+
+    fn run_inner(
+        &mut self,
+        budget: usize,
+        midlet: Option<&mut midlet::Lifecycle>,
+    ) -> SchedulerRunStop {
         if self.is_paused() {
             return SchedulerRunStop::Paused;
         }
@@ -455,6 +478,7 @@ impl<'a> HeadlessSession<'a> {
             records: &mut self.records,
             streams: &mut self.streams,
             now_nanos: self.timeline.now_nanos(),
+            midlet,
         };
         self.scheduler.run_with_session(budget, &mut services)
     }
@@ -545,9 +569,18 @@ struct ServiceState<'a, 'jar> {
     records: &'a mut SessionRecords,
     streams: &'a mut ResourceStreams<'jar>,
     now_nanos: u64,
+    midlet: Option<&'a mut midlet::Lifecycle>,
 }
 
 impl SessionServiceHandler for ServiceState<'_, '_> {
+    fn notify_midlet(&mut self, notification: MidletNotification) -> Result<(), ExecutionError> {
+        let lifecycle = self
+            .midlet
+            .as_deref_mut()
+            .ok_or(ExecutionError::SessionServiceUnavailable)?;
+        lifecycle.notify(notification);
+        Ok(())
+    }
     fn now_nanos(&self) -> u64 {
         self.now_nanos
     }

@@ -769,3 +769,31 @@ The MIDP 2.0 MIDlet lifecycle method contracts and the exception's public
 no-argument constructor/Exception superclass are the behavior basis. These
 fixtures do not establish a complete MIDP library, notification API,
 certification or specification-use clearance.
+
+## Original MIDlet notification fixtures
+
+`midlet-notifications.jar` contains seven original GPL-3.0-only application
+classes. The compile-only MIDlet contract under `api-notifications/` and the
+earlier original exception contract under `api-lifecycle/` are excluded from
+the JAR. ECJ 3.26.0 on Microsoft OpenJDK 17.0.20 compiles them with
+`-1.3 -g:none -warn:-unused`. The compiler recipe, source/class hashes and
+stored-entry order are in [`manifest.json`](manifest.json). These are version
+45.3 classes without CLDC preverification. The 4,231-byte JAR has SHA-256
+`86dbc86e719c34ebe2d34fbafae3494a0b6070ba883cec2cd327ea20851c440f`.
+
+`MidletNotifyProof` records constructor resume interest, self-pauses on its
+first start (trace 712), and self-destroys through a superclass call on host
+retry (71213), without a destroy hook. Separate classes exercise constructor
+self-destruction (9), a RuntimeException after self-destruction (1), pause
+self-destruction (12), and destroy self-notification followed by MSE refusal
+(13/14). A self-pause during conditional destroy preserves resume interest;
+host retry and unconditional destroy finish with trace 1413. A null-receiver
+class catches NPE even without an AMS context.
+
+Original in-test method-name and thrown-class mutations check final notifier
+overrides and unsupported checked exceptions. Codec tests reject notification
+bits absent from the prepared program, contradictory state records, legacy
+state-dropping wrappers and checksummed runtime downgrades before mutation.
+The behavior basis is the MIDP 2.0 MIDlet notification contracts and package
+lifecycle table. Continuing the current hook under a budget is local host
+policy; these tests do not establish a complete AMS or thread shutdown.
