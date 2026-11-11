@@ -597,6 +597,50 @@ Restore rejects crossing between the MIDlet and ordinary bootstrap modes,
 including a checksummed runtime or preparation-mode downgrade, before
 changing the target. These hooks do not establish AMS lifecycle management.
 
+### Local MIDlet lifecycle controller
+
+`session::MidletRuntime` owns one MIDlet session and orders host lifecycle
+requests through its fixed scheduler slot. It initially drives construction;
+successful return establishes Paused. Start is admitted only from Paused and
+sets Active immediately before the hook activation. Pause is admitted only
+from Active and changes the state to Paused on normal return. Destroy is
+admitted from Paused or Active and reaches Destroyed on normal return. A
+pending request must finish before another lifecycle request is accepted.
+This serialization is a bounded host policy, not a Java thread guarantee.
+
+An uncaught RuntimeException, including a guest subclass, from start or pause
+sets Destroyed and schedules `destroyApp(true)` as a new budgeted activation.
+Cleanup consumes a later caller budget. A RuntimeException from destroy is
+ignored and still ends Destroyed. Constructor exceptions discard the MIDlet
+without a cleanup activation. VM execution failures remain host faults.
+Unrecognized checked exceptions produce an explicit controller fault without
+committing a successful transition. `MIDletStateChangeException`, transient
+start/conditional-destroy refusal, notification methods and a complete suite
+AMS remain outside the current bootstrap subset.
+
+The controller's v1 `J2MMID` envelope stores the lifecycle state and pending
+operation with an exact session image, a bounded length and CRC-32. The
+pending destroy flag records the original AMS request, independently of a
+mutable guest parameter local. Restore stages a new session from the same
+JAR and selected class, restores its state, and validates the lifecycle
+metadata against the fixed slot's exact signature, selected implementation,
+launch receiver and terminal outcome before replacing the target. Extra
+MIDlet instances, extra contexts and inconsistent state/operation pairs are
+rejected. Existing session/core codecs retain their versions. A faulted
+controller or incomplete construction cannot be checkpointed. A valid image
+can recover a faulted target. Target host pause and speed controls survive
+restore, with fractional pacing credit reset.
+
+The read-only session accessor supports inspection without exposing raw
+callback activation that could bypass the lifecycle controller. Emulator
+pause never calls `pauseApp` or changes the MIDlet state. The controller
+forwards explicit instruction budgets and scaled virtual-time drives.
+
+The behavior basis is the MIDP 2.0
+[MIDlet method contracts](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html)
+and [package lifecycle state table](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/package-summary.html).
+This is unpublished local execution evidence; issue #30 remains open.
+
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
 execution and versioned process checkpoint/restore, including explicit held

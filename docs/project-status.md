@@ -151,9 +151,21 @@ fixed-context image again. Both continuations matched 983-byte final images
 and retained one receiver. Checked tests cover pause and scaled execution,
 constructor-only and independent-hook restore, protected platform namespaces,
 guest MIDlet creation rejection and checksummed identity downgrades. This is
-bootstrap and hook execution; AMS lifecycle policy and notification APIs
-remain pending. The [execution contract](wp02-execution-contract.md#local-midlet-bootstrap)
+bootstrap and hook execution. The [execution contract](wp02-execution-contract.md#local-midlet-bootstrap)
 owns its admission limits.
+
+The local `MidletRuntime` controller now orders construction, start, pause
+and destroy on that same receiver, preserving transition timing and pending
+operations through its own versioned checkpoint envelope. Separate-process
+continuations from pending start, pause and both destroy forms matched
+1,003-byte final images. Start/pause RuntimeException fixtures also restored
+pending unconditional cleanup, with traces 13 and 123. Checked tests reject
+inconsistent lifecycle metadata, overloaded/unrelated hooks and extra MIDlet
+instances before replacing a paused target, retain its rate controls and
+recover a faulted controller from a valid image. Callback
+exception traces now pass the same root eligibility check as callback
+activation. Notification APIs, transient lifecycle refusal and a complete
+suite AMS remain pending; see the [controller contract](wp05-concurrency-contract.md#local-midlet-lifecycle-controller).
 
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited

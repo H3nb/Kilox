@@ -7928,6 +7928,54 @@ impl SchedulerMachine {
         Some(self.context(thread_id)?.root_method)
     }
 
+    pub(crate) fn launch_method_signature(&self, launch_index: usize) -> Option<(&[u8], &[u8])> {
+        let id = self.thread_id_at(launch_index)?;
+        let method = self
+            .engine
+            .program
+            .methods
+            .get(self.thread_root_method(id)?)?;
+        Some((&method.name, &method.descriptor))
+    }
+
+    pub(crate) fn is_runtime_exception(&self, id: ObjectId) -> bool {
+        id.0.checked_sub(1)
+            .and_then(|index| self.engine.objects.get(index))
+            .is_some_and(|object| {
+                self.engine
+                    .program
+                    .class_environment
+                    .is_class_assignable(object.class, ClassId::RuntimeException)
+            })
+    }
+
+    pub(crate) fn midlet_instance_count(&self) -> usize {
+        self.engine
+            .objects
+            .iter()
+            .filter(|object| {
+                self.engine
+                    .program
+                    .class_environment
+                    .is_class_assignable(object.class, ClassId::Midlet)
+            })
+            .count()
+    }
+
+    pub(crate) fn launch_callback_is_selected(&self, launch_index: usize) -> bool {
+        let Some(receiver) = self.launch_receiver() else {
+            return false;
+        };
+        let Some(id) = self.thread_id_at(launch_index) else {
+            return false;
+        };
+        let Some(method) = self.thread_root_method(id) else {
+            return false;
+        };
+        let root = &self.engine.program.methods[method];
+        self.callback_method(receiver, &root.name, &root.descriptor) == Ok(method)
+    }
+
     pub fn method_owner_name(&self, method_id: usize) -> Option<&[u8]> {
         self.engine.method_owner_name(method_id)
     }
@@ -10499,7 +10547,19 @@ fn validate_throwable_trace(
             }
         }
     }
-    if !program.entries.contains(&trace[0].method_id) {
+    let callback_root = program
+        .checkpoint_identity
+        .as_ref()
+        .is_some_and(|identity| {
+            matches!(
+                identity.preparation_mode,
+                CHECKPOINT_SCHEDULER_PREPARATION_MODE | CHECKPOINT_MIDLET_PREPARATION_MODE
+            ) && program
+                .methods
+                .get(trace[0].method_id)
+                .is_some_and(is_prepared_callback)
+        });
+    if !program.entries.contains(&trace[0].method_id) && !callback_root {
         return Err(CheckpointError::InvalidObjectGraph);
     }
     Ok(())

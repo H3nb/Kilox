@@ -445,6 +445,86 @@
       "sha256": "580d09bf67b5bd7f9756726c22fabfbcd8308222f041910169d9cbbe88e40bda",
       "expected": "One constructed MIDlet receiver. Host-selected startApp, pauseApp, startApp, destroyApp yields trace 1214 for false and 1213 for true, including active-hook checkpoint/restore. Selecting MidletCreationProof rejects guest MIDlet allocation during preparation.",
       "specification": "MIDP 2.0 javax.microedition.midlet.MIDlet constructor, startApp(), pauseApp(), destroyApp(boolean), and package namespace contract; JVM constructor chaining uses JVMS Second Edition section 4.9.2. No AMS lifecycle, CLDC preverification, compatibility or rights-clearance claim"
+    },
+    {
+      "path": "midlet-faults.jar",
+      "source": "java/MidletStartFaultProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet lifecycle failure and overload-admission fixtures, including a guest RuntimeException subclass; original compile-only MIDlet stub excluded from JAR",
+      "sources": [
+        {
+          "path": "api/javax/microedition/midlet/MIDlet.java",
+          "sha256": "083e59488059c5a54026053a0560abe7c24aa6326110d2222654efd93108e1b3"
+        },
+        {
+          "path": "java/MidletConstructorFaultProof.java",
+          "sha256": "f9a61bf437f16c573861ecc033e5b443cd03ebf5172c73ad62212ba9b57e9690"
+        },
+        {
+          "path": "java/MidletDestroyFaultProof.java",
+          "sha256": "5b3378c3418a11a4f7af6fbe8e79d7a5b58e199e1437892e1417f6b1b0e3187b"
+        },
+        {
+          "path": "java/MidletLifecycleFault.java",
+          "sha256": "25e5022562681157ab8a7a172189e7ce63a31aa9c7df85a57490a27ce664e3de"
+        },
+        {
+          "path": "java/MidletOtherHooks.java",
+          "sha256": "9cd4e2bd4f80ae24501326024b34db20b4b454ee5f14ec0a15c49d0c980bf727"
+        },
+        {
+          "path": "java/MidletOverloadProof.java",
+          "sha256": "51ac3f9db86a24968815c22d368f190f7e5a28798b9c87b258cf1b6c572c34b3"
+        },
+        {
+          "path": "java/MidletPauseFaultProof.java",
+          "sha256": "76f8e59c35f4caa895b9cc5e609b07326211f6a4b9d1cc82b6fe892a91540868"
+        },
+        {
+          "path": "java/MidletStartFaultProof.java",
+          "sha256": "354b0adfc2aec53fa8f74babbffb970e0182702703b5b072073e59ef8adf9884"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/midlet-fault-classes tests/fixtures/api/javax/microedition/midlet/MIDlet.java tests/fixtures/java/MidletStartFaultProof.java tests/fixtures/java/MidletPauseFaultProof.java tests/fixtures/java/MidletDestroyFaultProof.java tests/fixtures/java/MidletConstructorFaultProof.java tests/fixtures/java/MidletLifecycleFault.java tests/fixtures/java/MidletOverloadProof.java tests/fixtures/java/MidletOtherHooks.java",
+      "packaging": "Python 3.14.4 on Windows, zipfile.ZipFile(mode='w'): writestr(ZipInfo(name), compiled_bytes) for application classes in listed order; default stored entries, create_system=0 and 1980-01-01 timestamps; no API stub",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "MidletConstructorFaultProof.class",
+          "sha256": "3c19a2065a62aa09991093a3b780cf2985966ab2c5522f292cc4cd054630efa3"
+        },
+        {
+          "path": "MidletDestroyFaultProof.class",
+          "sha256": "c0ce16dcb899ea1bc4da57258e3507921fcc72cbb6d6e16384c5cbf86b014d91"
+        },
+        {
+          "path": "MidletLifecycleFault.class",
+          "sha256": "cfaa102790e663cbe07315f6d2891b607abdd0ebb00434b3e1db8539a856b38e"
+        },
+        {
+          "path": "MidletOtherHooks.class",
+          "sha256": "25de607f9ef2cbe328dffcead802d687c4b049624517bc1af17e3e3653cf1b05"
+        },
+        {
+          "path": "MidletOverloadProof.class",
+          "sha256": "b65ec0c4cfab6c040d944de9bfb9004442ef6e84f342edb9c5f25e5ba5899d9d"
+        },
+        {
+          "path": "MidletPauseFaultProof.class",
+          "sha256": "b0281e94316bff703ac63ea695d2813264769234f2ed7c0dad166801c127cec4"
+        },
+        {
+          "path": "MidletStartFaultProof.class",
+          "sha256": "c03340d016d2714e1be7a681dcda461a32ea5190a4fd3b21df3854e0ae99d212"
+        }
+      ],
+      "bytes": 3240,
+      "sha256": "d357102b1e186717987a30ba5bd8d100fb3cdaf6996b74924f44ca5ba18a79de",
+      "expected": "Constructor RuntimeException ends Destroyed without a cleanup activation. Start failure schedules destroyApp(true) and traces 13; pause failure traces 123. A destroy RuntimeException is ignored, tracing 13 for true or 14 for false. Pending cleanup and terminal exception images restore. An original in-test class-reference mutation to Exception exercises the explicit unsupported checked-exception fault. MidletOverloadProof prepares a public startApp(I)V helper that is a legal raw callback but cannot stand in for lifecycle startApp()V on restore. Its unrelated MidletOtherHooks receiver has a prepared startApp()V body that likewise cannot stand in for the selected MIDlet lifecycle implementation.",
+      "specification": "MIDP 2.0 javax.microedition.midlet.MIDlet constructor and lifecycle method exception contracts; package lifecycle state table. No MIDletStateChangeException, notification APIs, complete AMS, compatibility or rights-clearance claim"
     }
   ]
 }

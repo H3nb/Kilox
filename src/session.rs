@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Experimental session state for a closed package and deterministic host boundary.
 
+mod midlet;
 mod pacing;
 mod record_slot;
 mod records;
 mod resource_streams;
 mod timeline;
 pub use crate::execution::{CallbackArgument, CallbackEntry};
+pub use midlet::{MidletError, MidletFault, MidletOperation, MidletRuntime, MidletState};
 pub use pacing::SpeedError;
 pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
@@ -126,8 +128,9 @@ impl<'a> HeadlessSession<'a> {
     }
 
     /// Constructs one MIDlet subclass and prepares its three lifecycle hooks.
-    /// Provides bootstrap construction and explicit hook activation. AMS state
-    /// management and other MIDlet methods require further implementation.
+    /// Provides bootstrap construction and explicit hook activation. Use
+    /// `MidletRuntime` to order lifecycle requests. Other MIDlet methods
+    /// require further implementation.
     pub fn new_for_midlet(
         jar: &'a [u8],
         receiver_class: &[u8],

@@ -711,3 +711,32 @@ tests exercise the MIDP 2.0 [MIDlet API](https://docs.oracle.com/javame/config/c
 signatures and constructor chain. They do not implement AMS lifecycle policy,
 the remaining MIDlet APIs or a complete MIDP runtime. Specification-use rights
 remain subject to issue #30.
+
+## Original MIDlet lifecycle fault fixtures
+
+`midlet-faults.jar` contains four `Midlet*FaultProof` application classes,
+`MidletLifecycleFault` (an original RuntimeException subclass), and the
+`MidletOverloadProof`/`MidletOtherHooks` admission fixtures. All seven
+sources are independently authored GPL-3.0-only. They use the same original
+compile-only MIDlet stub as `midlet-launch.jar`, excluded from the JAR.
+ECJ 3.26.0 on Microsoft OpenJDK 17.0.20 compiles them with
+`-1.3 -g:none -warn:-unused`. The full command, compiler/source/class hashes
+and stored-entry packaging order are in [`manifest.json`](manifest.json).
+The classes are version 45.3 and are not CLDC-preverified. The 3,240-byte JAR
+has SHA-256 `d357102b1e186717987a30ba5bd8d100fb3cdaf6996b74924f44ca5ba18a79de`.
+
+The constructor failure ends Destroyed without activating cleanup. Start
+failure through the guest exception subclass schedules unconditional destroy
+and produces trace 13; pause failure produces 123. A destroy RuntimeException
+still ends Destroyed, with trace 13 for true or 14 for false. Tests restore
+pending cleanup and terminal exception images. One in-test negative variant
+changes the fault's superclass from RuntimeException to Exception to exercise
+an explicit unsupported checked-exception fault and recovery from an earlier
+checkpoint. No third-party class files or implementation sources are used.
+The overload and unrelated receiver fixtures reject a lifecycle image that
+substitutes a prepared helper with the same method name. They also retain
+raw session callback and exception-trace behavior for eligible helpers.
+
+The MIDP 2.0 MIDlet method exception contracts and package lifecycle table
+are the behavior basis. These tests do not implement
+`MIDletStateChangeException`, notification methods or a complete MIDP runtime.

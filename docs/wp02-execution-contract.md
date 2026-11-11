@@ -785,8 +785,9 @@ preparation as an unsupported operation. This bounded rejection does not
 implement the API's guest security-exception behavior. Remaining MIDlet APIs
 are unavailable; an unsupported reachable call fails explicitly. The three
 hooks are ordinary budgeted guest frames, with checkpointing available after
-successful construction. AMS state transitions and lifecycle notification
-methods still require implementation.
+successful construction. The low-level session does not order lifecycle
+requests; the [local lifecycle controller](wp05-concurrency-contract.md#local-midlet-lifecycle-controller)
+adds that behavior. Lifecycle notification methods still require implementation.
 
 The interface and namespace basis is the MIDP 2.0
 [MIDlet API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html)

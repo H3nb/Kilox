@@ -25,6 +25,7 @@ Start with [AGENTS.md](../AGENTS.md), the relevant source/tests and [current sta
 | Method lookup optimization | [WP02 evidence](wp02-method-lookup-evidence.md) | Experiment-specific evidence |
 | Reference/exception prerequisites | [WP02 reference/exception research](wp02-reference-exception-research.md) | Research, **not** accepted runtime capability |
 | Virtual concurrency, monitors, closed-bundle scheduler and restore | [WP05 concurrency contract](wp05-concurrency-contract.md) | Bounded private scheduler experiment; no Java Thread API or passed G4 gate |
+| Single-MIDlet lifecycle requests and restore | [Local lifecycle controller](wp05-concurrency-contract.md#local-midlet-lifecycle-controller) | Unpublished partial AMS experiment; notification and transient-refusal APIs remain open |
 | Local core checkpoint experiment | [Contract](wp03-checkpoint-contract.md), [evidence](wp03-checkpoint-evidence.md) | Unpublished bounded versioned experiment |
 | Local host request and v2 checkpoint experiment | [Contract](wp04-host-feasibility-contract.md), [evidence](wp04-host-evidence.md) | Unpublished bounded experiment |
 | Fixture provenance and bounded tests | [Fixture README](../tests/fixtures/README.md) and related fixture notes | Test evidence, not Java certification |
