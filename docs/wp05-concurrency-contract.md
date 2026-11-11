@@ -476,9 +476,9 @@ quantum. Active roots and activation requests that exceed the frame or ID
 limits leave the scheduler unchanged.
 
 The host can also activate an already-prepared public or protected instance
-method with descriptor `()V` or `(I)V` on a completed object from the current
+method with descriptor `()V`, `(I)V` or `(Z)V` on a completed object from the current
 heap. The receiver's class selects the prepared implementation. The new
-root frame retains that receiver and the optional integer argument. A
+root frame retains that receiver and the optional argument. A
 successful void return has its own step and terminal outcome. Subsequent
 static reactivation uses the slot's original launch method. This is a host
 call mechanism for the closed prepared bundle.
@@ -498,6 +498,14 @@ resolution would select a protected implementation. The declaration path
 admits protected abstract methods on abstract classes, while callbacks still
 require a concrete implementation. This host mechanism is a prerequisite for
 the [MIDP lifecycle hook signatures](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html).
+
+`activate_typed_callback` and `spawn_typed_callback` take a
+`CallbackArgument` that selects the exact no-argument, integer or boolean
+overload. Boolean arguments enter the frame as integer 0 or 1, following
+[JVMS Second Edition §3.3.4](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html).
+The existing `Option<i32>` entry points retain their no-argument/integer
+selection. Boolean parameters use integer verifier and runtime slots in
+closed bundles. Boolean fields and boolean return types remain unsupported.
 
 The headless session can instead launch a single concrete guest class through
 its public no-argument constructor. The scheduler reserves the first heap

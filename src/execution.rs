@@ -58,6 +58,25 @@ pub struct CallbackEntry<'a> {
     pub descriptor: &'a [u8],
 }
 
+/// Selects a callback descriptor and its optional guest argument.
+/// Boolean arguments select `(Z)V` and enter the guest frame as integer 0 or 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallbackArgument {
+    None,
+    Int(i32),
+    Boolean(bool),
+}
+
+impl CallbackArgument {
+    fn into_frame_argument(self) -> (&'static [u8], Option<Value>) {
+        match self {
+            Self::None => (b"()V", None),
+            Self::Int(value) => (b"(I)V", Some(Value::Int(value))),
+            Self::Boolean(value) => (b"(Z)V", Some(Value::Int(i32::from(value)))),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionService {
     SetPixel,
@@ -688,12 +707,12 @@ fn callback_member(
             PrepareErrorKind::UnsupportedMethod("callback receiver must be a concrete guest class"),
         ));
     }
-    if !matches!(callback.descriptor, b"()V" | b"(I)V")
+    if !matches!(callback.descriptor, b"()V" | b"(I)V" | b"(Z)V")
         || method_name_kind(callback.name, 0)? != MethodNameKind::Ordinary
     {
         return Err(error(
             0,
-            PrepareErrorKind::UnsupportedMethod("callback must have descriptor ()V or (I)V"),
+            PrepareErrorKind::UnsupportedMethod("callback must have descriptor ()V, (I)V or (Z)V"),
         ));
     }
     let (owner, index) =
@@ -3615,12 +3634,17 @@ fn parse_reference_descriptor_in(
     let mut parameters = Vec::new();
     let mut at = 1usize;
     while at < close {
-        parameters.push(parse_reference_descriptor_type_in(
-            signature,
-            &mut at,
-            close,
-            environment,
-        )?);
+        if signature[at] == b'Z' {
+            at += 1;
+            parameters.push(ValueType::Int);
+        } else {
+            parameters.push(parse_reference_descriptor_type_in(
+                signature,
+                &mut at,
+                close,
+                environment,
+            )?);
+        }
         if parameters.len() > 3 {
             return None;
         }
@@ -7604,8 +7628,24 @@ impl SchedulerMachine {
         name: &[u8],
         argument: Option<i32>,
     ) -> Result<u64, SchedulerActivationError> {
-        let method = self.callback_method(receiver, name, argument.is_some())?;
-        let argument = argument.map(Value::Int);
+        self.activate_typed_callback(
+            launch_index,
+            receiver,
+            name,
+            argument.map_or(CallbackArgument::None, CallbackArgument::Int),
+        )
+    }
+
+    /// Selects the exact overload represented by the supplied argument.
+    pub fn activate_typed_callback(
+        &mut self,
+        launch_index: usize,
+        receiver: ObjectId,
+        name: &[u8],
+        argument: CallbackArgument,
+    ) -> Result<u64, SchedulerActivationError> {
+        let (descriptor, argument) = argument.into_frame_argument();
+        let method = self.callback_method(receiver, name, descriptor)?;
         self.activate_frame(
             launch_index,
             method,
@@ -7618,7 +7658,7 @@ impl SchedulerMachine {
         &mut self,
         receiver: ObjectId,
         name: &[u8],
-        argument: Option<i32>,
+        argument: CallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
         if self.failure.is_some() {
             return Err(SchedulerActivationError::ExecutionFailed);
@@ -7626,8 +7666,8 @@ impl SchedulerMachine {
         if self.contexts.len() == MAX_THREADS {
             return Err(SchedulerActivationError::ContextLimit);
         }
-        let method = self.callback_method(receiver, name, argument.is_some())?;
-        let argument = argument.map(Value::Int);
+        let (descriptor, argument) = argument.into_frame_argument();
+        let method = self.callback_method(receiver, name, descriptor)?;
         let context =
             self.prepare_activation(method, Some(Value::Object(receiver)), argument.as_slice())?;
         let id = context.id;
@@ -7652,7 +7692,7 @@ impl SchedulerMachine {
         &self,
         receiver: ObjectId,
         name: &[u8],
-        has_argument: bool,
+        descriptor: &[u8],
     ) -> Result<usize, SchedulerActivationError> {
         let object = receiver
             .0
@@ -7660,11 +7700,6 @@ impl SchedulerMachine {
             .and_then(|index| self.engine.objects.get(index))
             .filter(|object| object.construction_complete)
             .ok_or(SchedulerActivationError::InvalidReceiver)?;
-        let descriptor = if has_argument {
-            b"(I)V".as_slice()
-        } else {
-            b"()V"
-        };
         prepared_callback(&self.engine.program, object.class, name, descriptor)
             .ok_or(SchedulerActivationError::UnpreparedCallback)
     }
@@ -10603,7 +10638,7 @@ fn is_prepared_callback(method: &MethodProgram) -> bool {
         && is_host_callback_access(method.access_flags)
         && !method.constructor
         && method.native_hook.is_none()
-        && matches!(method.descriptor.as_slice(), b"()V" | b"(I)V")
+        && matches!(method.descriptor.as_slice(), b"()V" | b"(I)V" | b"(Z)V")
 }
 
 fn prepared_callback(

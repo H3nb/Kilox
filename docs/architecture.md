@@ -303,6 +303,11 @@ For key input, the host supplies press and release method names and the
 dispatcher supplies the signed key code as the callback's integer argument.
 Guest LCDUI registration remains separate.
 
+Typed host callback activation distinguishes `()V`, `(I)V` and `(Z)V`
+overloads. A boolean argument becomes integer 0 or 1 in the guest frame.
+The existing no-argument and integer activation APIs retain their descriptor
+selection.
+
 `HeadlessSession::pause` stops execution, clock advances, input delivery,
 callback activation, and host response delivery. The embedding calls it
 between `step`, `run`, or `drive` invocations. Input can still be queued.

@@ -6,7 +6,7 @@ mod record_slot;
 mod records;
 mod resource_streams;
 mod timeline;
-pub use crate::execution::CallbackEntry;
+pub use crate::execution::{CallbackArgument, CallbackEntry};
 pub use pacing::SpeedError;
 pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
@@ -318,11 +318,27 @@ impl<'a> HeadlessSession<'a> {
         name: &[u8],
         argument: Option<i32>,
     ) -> Result<u64, SchedulerActivationError> {
+        self.activate_typed_callback(
+            launch_index,
+            receiver,
+            name,
+            argument.map_or(CallbackArgument::None, CallbackArgument::Int),
+        )
+    }
+
+    /// Selects an exact no-argument, integer or boolean callback overload.
+    pub fn activate_typed_callback(
+        &mut self,
+        launch_index: usize,
+        receiver: ObjectId,
+        name: &[u8],
+        argument: CallbackArgument,
+    ) -> Result<u64, SchedulerActivationError> {
         if self.is_paused() {
             return Err(SchedulerActivationError::Paused);
         }
         self.scheduler
-            .activate_callback(launch_index, receiver, name, argument)
+            .activate_typed_callback(launch_index, receiver, name, argument)
     }
 
     /// Starts a prepared callback in its own scheduler context on the shared heap.
@@ -332,6 +348,20 @@ impl<'a> HeadlessSession<'a> {
         receiver: ObjectId,
         name: &[u8],
         argument: Option<i32>,
+    ) -> Result<u64, SchedulerActivationError> {
+        self.spawn_typed_callback(
+            receiver,
+            name,
+            argument.map_or(CallbackArgument::None, CallbackArgument::Int),
+        )
+    }
+
+    /// Starts an exact callback overload in an independent scheduler context.
+    pub fn spawn_typed_callback(
+        &mut self,
+        receiver: ObjectId,
+        name: &[u8],
+        argument: CallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
         if self.is_paused() {
             return Err(SchedulerActivationError::Paused);

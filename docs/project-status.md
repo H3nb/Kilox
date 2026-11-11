@@ -128,6 +128,12 @@ and static host callbacks, guest calls to protected members, and overriding
 an inherited protected final instance method. MIDlet lifecycle state and
 the MIDlet class library remain open.
 
+Typed callback arguments select a distinct `(Z)V` overload and preserve its
+boolean argument across a timer wait and restore. An original fixture
+checks both false and true, then calls the integer overload and starts an
+independent boolean callback. Fresh-process continuations matched 808-byte
+final images at 10 ns, with traces 231 and 132 respectively.
+
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
 callback, and saved a 3,736-byte image. A fresh process recovered the same

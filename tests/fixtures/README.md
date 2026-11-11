@@ -207,6 +207,28 @@ in the following order using the same stored-entry recipe as
 | `org/j2mevm/probe/SessionClock.class` | `04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb` |
 | `protected-callbacks.jar` (1,609 bytes) | `f6d87270b829cc46d8edf8c46c6c1e66fd6e9888d0421f93ffc2f3ac512a4ce7` |
 
+`boolean-callbacks.jar` packages original GPL-3.0-only
+`BooleanCallbackProof.java` with the recorded `SessionClock`. Its protected
+`select(boolean)` waits 5 ns and appends 1 for true or 2 for false to the
+integer trace. The distinct `select(int)` overload appends 3. Calling the
+boolean overload with false/true, the integer overload, and an independent
+boolean callback with the opposite value produces traces 231/132.
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/boolean-callback-classes tests/fixtures/java/BooleanCallbackProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java
+```
+
+Package `BooleanCallbackProof.class` and
+`org/j2mevm/probe/SessionClock.class` in that order using the stored-entry
+recipe above. The classes are version 45.3 without preverification.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `java/BooleanCallbackProof.java` (UTF-8, LF) | `13ead2681c37f837a287d5d8ba52213da546478b32a2247ae31d0b5a74e467e8` |
+| `BooleanCallbackProof.class` | `4f0033056b11bd8ff2db5cb83c304870c9f26949e677b552b0bcccb6b40fc872` |
+| `org/j2mevm/probe/SessionClock.class` | `04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb` |
+| `boolean-callbacks.jar` (826 bytes) | `6e3793f6285a0afddc188fbf02e8268f2ca5eac339812fc5d7f768dbdc33bf88` |
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed
