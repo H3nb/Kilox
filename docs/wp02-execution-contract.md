@@ -814,3 +814,47 @@ The interface and namespace basis is the MIDP 2.0
 and [package contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/package-summary.html).
 The original compile-only API stub is excluded from application fixtures.
 This remains unpublished local evidence under issue #30's rights review.
+
+## Local primitive-array execution subset
+
+The unpublished typed reference and closed-bundle paths admit exact `int[]`
+(`[I`) and `byte[]` (`[B`) field, parameter and
+return types. Arrays share the ordinary VM-owned ObjectId namespace, are
+complete immediately after allocation, and have zero-initialized elements.
+References preserve identity through locals, fields, calls and checkpoints.
+They are assignable to their exact array type and Object. Array interfaces,
+reference/multidimensional arrays, other primitive arrays and scalar byte
+fields/returns remain outside this subset. Ordinary `new` and subclassing
+cannot create an array.
+
+The executable operations are `newarray` atypes 8 and 10, `arraylength`,
+`iaload`/`iastore`, `baload`/`bastore`, and `i2b`. Byte stores retain the low
+8 bits; byte loads and `i2b` sign-extend to int. Null access throws an implicit
+NullPointerException before checking the index. Negative sizes throw
+NegativeArraySizeException; negative or past-end indexes throw
+ArrayIndexOutOfBoundsException. The latter extends IndexOutOfBoundsException,
+which extends RuntimeException. NegativeArraySizeException extends
+RuntimeException. Existing handler dispatch and creation traces apply;
+constructors and messages for the three added exception classes are not bound.
+Unsupported array kinds and mixed-kind operands fail preparation explicitly.
+
+Normative inputs are JVMS Second Edition chapter 6 instruction definitions
+([newarray](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc10.html),
+[arraylength](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html),
+[byte operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc1.html),
+[int operations and i2b](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html))
+and the Oracle-hosted CLDC 1.1
+[ArrayIndexOutOfBoundsException hierarchy](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ArrayIndexOutOfBoundsException.html).
+Implementation-specific boolean-storage notes on those instruction pages are
+excluded from the design. The final CLDC clauses and specification-use basis
+remain unresolved under the existing publication gate.
+
+Host policy bounds each array to 1,048,576 elements and the combined array
+payload to 4 MiB, within the existing 64-object heap. A 240 by 320 int pixel
+buffer fits. Exceeding either array bound reports ArrayLimitExceeded;
+allocation failure reports AllocationFailed. These are terminal host resource
+failures, not guest negative-size or OutOfMemoryError behavior. The failed
+instruction preserves PC, operands and heap contents. Read-only Rust array
+views borrow that heap; they neither inject guest references nor expose a
+general native writeback mechanism. This increment supplies storage for
+future graphics/resource bindings, not those guest APIs themselves.

@@ -661,6 +661,103 @@
       "sha256": "86dbc86e719c34ebe2d34fbafae3494a0b6070ba883cec2cd327ea20851c440f",
       "expected": "Pre-start notifyPaused does nothing; constructor resumeRequest records interest. First start self-pauses with trace712 and interest; host retry self-destroys via super call with trace71213 and zero destroy hooks. Constructor self-destruction traces9; pause self-destruction traces12; RuntimeException after notifyDestroyed traces1 without cleanup. Self-destruction during destroy overrides MSE refusal (trace13/14, one hook). Self-pause plus conditional refusal traces14, retry/unconditional destruction1413. Null call throws catchable NPE before AMS context. In-test original method-name and superclass mutations exercise final-override and unsupported checked-throw rejection.",
       "specification": "MIDP 2.0 MIDlet.notifyPaused(), notifyDestroyed(), resumeRequest() and package lifecycle state table; JVMS Second Edition invocation receiver/null behavior. Current hook completion after notification is bounded host policy. No Thread API, complete AMS, guest LCDUI, compatibility or rights-clearance claim"
+    },
+    {
+      "path": "primitive-arrays-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project sources and deterministic packaging; compile-only API declarations are not VM design inputs",
+      "sources": [
+        {
+          "path": "java/PrimitiveArrayProof.java",
+          "sha256": "c3a798c70c44d9b1a036e0a14cad7f9e999090295d28a5b257afec0f4483c88c"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/primitive-array-classes tests/fixtures/java/PrimitiveArrayProof.java tests/fixtures/java/ArrayCallbackProof.java tests/fixtures/java/ArrayMidletProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "packaging": "python tests/fixtures/generate_primitive_arrays.py target/primitive-array-classes; Python 3.14.4 stored ZIP entries, fixed 1980-01-01 timestamp and create_system=0; original API stubs excluded",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "PrimitiveArrayProof.class",
+          "sha256": "453ec0a9dcc65ea5a98788596a99dae20952120b22f8483aaf6b1d4b283fd7de"
+        }
+      ],
+      "bytes": 2493,
+      "sha256": "02681afb0318defc69a7abf5650f30b91ee6c7b71297f4077b2731f5b7603f85",
+      "expected": "aliasesAndFields returns 82 with one shared int[] in static/instance/local/helper references; zero/default returns 0; byteAlias=-1; byteNarrowing=0 from [-128,1,127]; intToSignedByte=1; intWrapping=-2147483648. Pixel buffer has 76800 elements and returns 76842. Catch paths return 71/72/81/84/91. Bounds fault can be saved before access and after catch. Maximum 1048576 ints fit; per-array/aggregate overflow rejects before PC/stack/heap mutation. Fresh-process checkpointArray resumes with 42 and [41,1].",
+      "specification": "JVMS Second Edition chapter 6 newarray/arraylength/iaload/iastore/baload/bastore/i2b and CLDC 1.1 array exception hierarchy. Host resource caps, scheduling and checkpoint encoding are project policy; final CLDC clauses/use basis remain unresolved."
+    },
+    {
+      "path": "array-callback-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project sources and deterministic packaging; compile-only API declarations are not VM design inputs",
+      "sources": [
+        {
+          "path": "java/ArrayCallbackProof.java",
+          "sha256": "069793edb9605347cbe59ba039faa9e3ada61feeec45de070d248ba4957417b1"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/primitive-array-classes tests/fixtures/java/PrimitiveArrayProof.java tests/fixtures/java/ArrayCallbackProof.java tests/fixtures/java/ArrayMidletProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "packaging": "python tests/fixtures/generate_primitive_arrays.py target/primitive-array-classes; Python 3.14.4 stored ZIP entries, fixed 1980-01-01 timestamp and create_system=0; original API stubs excluded",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ArrayCallbackProof.class",
+          "sha256": "1c46ef54e8b4cfc3a6a4ac46dbdcd98014fa867fa2963d0e35b010e3acb6c36a"
+        },
+        {
+          "path": "org/j2mevm/probe/SessionClock.class",
+          "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
+        }
+      ],
+      "bytes": 818,
+      "sha256": "b6ce22ff7cfcf4a2758664b95698458162797b3bd8348466b19cd48b75658352",
+      "expected": "One completed constructor slot plus two spawned callbacks share byte[] [127,1,1] while blocked on deadlines 5/10. Wire 8/runtime 19 retains three contexts; restore and virtual-time drive produce [127,2,2]. SessionClock is a project-private probe, not a Java ME API.",
+      "specification": "JVMS Second Edition chapter 6 newarray/arraylength/iaload/iastore/baload/bastore/i2b and CLDC 1.1 array exception hierarchy. Host resource caps, scheduling and checkpoint encoding are project policy; final CLDC clauses/use basis remain unresolved."
+    },
+    {
+      "path": "array-midlet-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project sources and deterministic packaging; compile-only API declarations are not VM design inputs",
+      "sources": [
+        {
+          "path": "java/ArrayMidletProof.java",
+          "sha256": "3fe73f9565352b36e86232b6a400d2172de3d52ab7175d582c5a39a1d5faeee3"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/primitive-array-classes tests/fixtures/java/PrimitiveArrayProof.java tests/fixtures/java/ArrayCallbackProof.java tests/fixtures/java/ArrayMidletProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "packaging": "python tests/fixtures/generate_primitive_arrays.py target/primitive-array-classes; Python 3.14.4 stored ZIP entries, fixed 1980-01-01 timestamp and create_system=0; original API stubs excluded",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ArrayMidletProof.class",
+          "sha256": "9fbc4dda336480458a02bf4babc3ecd39232eae2236bff74ce7f6371e3a003da"
+        }
+      ],
+      "bytes": 589,
+      "sha256": "3508e708def6ee87ded02eb7e5f2bebd0fdb2ba3867858d6e8c0ae946ae925ca",
+      "expected": "Constructor retains int[] [41,0]. Budgeted startApp is captured with [41,1] under preparation mode 3, wire 8/runtime 19; restored start finishes Active with [41,42]. Compile-only MIDlet API stubs are excluded; no guest timer probe or full AMS claim.",
+      "specification": "JVMS Second Edition chapter 6 newarray/arraylength/iaload/iastore/baload/bastore/i2b and CLDC 1.1 array exception hierarchy. Host resource caps, scheduling and checkpoint encoding are project policy; final CLDC clauses/use basis remain unresolved."
     }
   ]
 }

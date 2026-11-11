@@ -797,3 +797,24 @@ state-dropping wrappers and checksummed runtime downgrades before mutation.
 The behavior basis is the MIDP 2.0 MIDlet notification contracts and package
 lifecycle table. Continuing the current hook under a budget is local host
 policy; these tests do not establish a complete AMS or thread shutdown.
+
+## Original primitive-array fixtures
+
+`PrimitiveArrayProof.java` produces `primitive-arrays-45_3.jar` for int[] and
+byte[] identity, fields/calls, default values, signed bytes, array faults,
+resource caps and checkpoint continuation. A maximum-size int array also
+exercises a core image larger than the earlier 1 MiB bound.
+`array-callback-45_3.jar` retains a byte array and two independent timer-blocked
+callbacks in the generic session profile. Its SessionClock class is an
+original project-private probe. The separate `array-midlet-45_3.jar` retains
+an int array across a budgeted startApp hook in the MIDlet profile; it does
+not use that probe. Compile-only MIDlet API declarations are excluded.
+
+ECJ 3.26.0 compiles LF-normalized original sources with
+`-1.3 -g:none -warn:-unused -warn:-serial`. The classes are version 45.3,
+without CLDC preverification. The recipe, source/class/JAR hashes, expected
+results and fixed stored-entry packaging are in [manifest.json](manifest.json)
+and `generate_primitive_arrays.py`. Tests cover preparation, execution,
+validated restore and a producer that exits before another process restores
+its array-bearing checkpoint. These bounded results do not establish guest
+LCDUI bindings, a CLDC library, Java ME conformance or specification-use rights.

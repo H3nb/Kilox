@@ -188,7 +188,7 @@ Notification programs use runtime 18; older 16/17 programs keep their earlier
 profiles. Interface-dispatched notifier calls remain unsupported.
 
 Local CPU graphics now retain clip/translation/color and draw bounded RGB
-data or transformed image regions, with overlap-safe mutable-image copies
+data, solid lines/rectangle outlines or transformed image regions, with overlap-safe mutable-image copies
 and separate nearest-neighbor presentation. These Rust APIs are integrated
 with the local source tree; guest LCDUI bindings, drawing-state checkpoints,
 true distinct-resolution rasterization, shaders and 3D/vendor APIs remain
@@ -198,6 +198,13 @@ and owned mutable/immutable images with alpha-preserving composition. Guest
 Nokia/LCDUI objects and graphics-state checkpointing remain pending; the
 Nokia API mirror's authenticity/use basis remains unresolved as documented
 in that contract.
+
+The local typed heap also owns int[] and byte[] with stable aliases, zero
+initialization, signed byte access and catchable null/bounds/negative-size
+faults. The [array execution subset](wp02-execution-contract.md#local-primitive-array-execution-subset)
+and [wire-8 extension](wp04-host-feasibility-contract.md#primitive-array-checkpoint-extension)
+own the limits and recovery rules. These arrays provide backing storage for
+future LCDUI and resource bindings; they do not implement those guest APIs.
 
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
@@ -223,7 +230,7 @@ tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
 This branch is unpublished and has no GitHub CI. General class loading,
-class initialization, arrays, the CLDC class library, Thread/Runnable,
+class initialization, array kinds beyond int[]/byte[], the CLDC class library, Thread/Runnable,
 and wait/notify remain open. Manifest/JAD selection, guest resource lookup,
-MIDlet lifecycle, guest LCDUI input dispatch, and guest RMS operations are
+complete MIDlet/suite lifecycle, guest LCDUI input dispatch, and guest RMS operations are
 pending. Public acceptance still requires the standards/use basis in issue #30.

@@ -265,7 +265,7 @@ multiple requests, unknown operation tags and states outside this extended
 subset are refused. Recomputed checksums do not excuse invalid code identity,
 request kind, arguments, frame/PC, stack prefix or result descriptor.
 
-### Current value, object and scheduler codec (v7)
+### Value, object and scheduler codec (v7 baseline)
 
 W18 introduced format/runtime-semantics version 4 with value tag 4 storing one
 signed `i64` in big-endian order. W19 set both active headers to version 5;
@@ -490,3 +490,34 @@ state remain available. A paused session, an owned monitor, or unfinished
 construction rejects the event before mutation. The embedding can still
 deliver an ordinary completion once the session is resumed. These events
 do not synthesize a guest exception or claim to cancel external effects.
+
+## Primitive-array checkpoint extension
+
+Programs using the local primitive-array subset emit wire version 8, with
+runtime token 8 for IntMachine or 19 for SchedulerMachine. The feature is
+derived from prepared instructions, method/field types and handler types,
+not from the bootstrap metadata's presence. Programs without this feature
+retain wire version 7, their previous runtime token and the 1 MiB core-image
+limit. Array-profile images have an 8 MiB core-image limit; embedded class
+bytes retain their 512 KiB bound. The session envelope admits that larger
+core image while the core reader enforces its own profile's bound.
+
+Class tags 1–8 and user tags remain unchanged. Tags 9/10 denote int[]/byte[];
+11/12/13 denote IndexOutOfBoundsException, ArrayIndexOutOfBoundsException and
+NegativeArraySizeException. The added exception records use ordinary instance
+encoding. An array record has the existing id/class/complete prefix, a u32
+length, then big-endian i32 elements or raw byte bits, followed by the zero
+trace tag. Arrays must be complete and have no throwable trace. Their class
+selects the exact body; they cannot carry instance fields. Wire-7 readers
+reject all five new class tags.
+
+Decode checks per-array length, checked payload arithmetic and the aggregate
+4 MiB array budget before allocating each body. The candidate graph must
+retain typed references, dense unique IDs and exact bodies. Restore validates
+the whole candidate before replacing live state, preserving aliases and the
+next object identity. The array token is orthogonal to preparation mode:
+generic scheduler and MIDlet programs keep their distinct mode identities.
+Token 19 retains callback, timer and host-request records and admits either
+fixed slots alone or additional independently activated callbacks. It remains
+19 when those contexts exist; it never falls back to dynamic-callback token 15.
+MIDlet wrapper versions continue to describe their own lifecycle metadata.

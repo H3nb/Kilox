@@ -24,7 +24,7 @@ use crate::execution::{
     CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
     HostTerminalOutcome, HostToken, IntProgram, MidletNotification, ObjectId, PackageProgramError,
     PrepareError, SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
-    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_CHECKPOINT_BYTES,
+    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_ARRAY_CHECKPOINT_BYTES,
     MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
@@ -40,7 +40,7 @@ const HEADER_BYTES: usize = 54;
 const WORD_BYTES: usize = 4;
 const CHECKSUM_BYTES: usize = 4;
 const MAX_IMAGE_BYTES: usize = HEADER_BYTES
-    + MAX_CHECKPOINT_BYTES
+    + MAX_ARRAY_CHECKPOINT_BYTES
     + MAX_PIXELS * WORD_BYTES
     + records::MAX_WIRE_BYTES
     + timeline::MAX_WIRE_BYTES
@@ -496,13 +496,24 @@ impl<'a> HeadlessSession<'a> {
         } else {
             (TIMELINE_VERSION, 0)
         };
-        let size = HEADER_BYTES
-            + scheduler.len()
-            + pixels.len() * WORD_BYTES
-            + self.records.wire_len()
-            + self.timeline.wire_len()
-            + streams_len
-            + CHECKSUM_BYTES;
+        let scheduler_len =
+            u32::try_from(scheduler.len()).map_err(|_| SessionError::InvalidImage)?;
+        let pixel_bytes = pixels
+            .len()
+            .checked_mul(WORD_BYTES)
+            .ok_or(SessionError::InvalidImage)?;
+        let size = [
+            scheduler.len(),
+            pixel_bytes,
+            self.records.wire_len(),
+            self.timeline.wire_len(),
+            streams_len,
+            CHECKSUM_BYTES,
+        ]
+        .into_iter()
+        .try_fold(HEADER_BYTES, usize::checked_add)
+        .filter(|size| *size <= MAX_IMAGE_BYTES)
+        .ok_or(SessionError::InvalidImage)?;
         let mut image = Vec::new();
         image
             .try_reserve_exact(size)
@@ -510,7 +521,7 @@ impl<'a> HeadlessSession<'a> {
         image.extend_from_slice(MAGIC);
         image.extend_from_slice(&version.to_be_bytes());
         image.extend_from_slice(&self.package_digest);
-        image.extend_from_slice(&(scheduler.len() as u32).to_be_bytes());
+        image.extend_from_slice(&scheduler_len.to_be_bytes());
         image.extend_from_slice(&width.to_be_bytes());
         image.extend_from_slice(&height.to_be_bytes());
         image.extend_from_slice(&scheduler);
@@ -688,7 +699,7 @@ fn decode_image<'image, 'jar>(
     }
     let scheduler_len =
         usize::try_from(read_word(&header[42..46])).map_err(|_| SessionError::InvalidImage)?;
-    if scheduler_len > MAX_CHECKPOINT_BYTES {
+    if scheduler_len > MAX_ARRAY_CHECKPOINT_BYTES {
         return Err(SessionError::InvalidImage);
     }
     let width = read_word(&header[46..50]);

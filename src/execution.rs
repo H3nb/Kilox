@@ -16,6 +16,12 @@ pub(crate) const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 64;
 const MAX_METHODS: usize = 64;
 const MAX_OBJECTS: usize = 64;
+const MAX_ARRAY_ELEMENTS: usize = 1_048_576;
+const MAX_ARRAY_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_ARRAY_CHECKPOINT_BYTES: usize = 8 * 1024 * 1024;
+const ARRAY_CHECKPOINT_FORMAT_VERSION: u16 = 8;
+const ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 8;
+const SCHEDULER_ARRAY_RUNTIME_VERSION: u16 = 19;
 const MAX_THREADS: usize = 64;
 const MAX_CALLBACK_ENTRIES: usize = 64;
 const MAX_CLASSES: usize = 64;
@@ -395,6 +401,11 @@ enum Op {
     Add,
     Subtract,
     Multiply,
+    IntToByte,
+    NewArray(ArrayKind),
+    ArrayLength,
+    ArrayLoad(ArrayKind),
+    ArrayStore(ArrayKind),
     AddLong,
     SubtractLong,
     NegateLong,
@@ -444,10 +455,49 @@ enum ClassId {
     IllegalMonitorStateException,
     Midlet,
     MidletStateChangeException,
+    IntArray,
+    ByteArray,
+    IndexOutOfBoundsException,
+    ArrayIndexOutOfBoundsException,
+    NegativeArraySizeException,
     User(u16),
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 6;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArrayKind {
+    Int,
+    Byte,
+}
+
+impl ArrayKind {
+    fn class(self) -> ClassId {
+        match self {
+            Self::Int => ClassId::IntArray,
+            Self::Byte => ClassId::ByteArray,
+        }
+    }
+    fn element_bytes(self) -> usize {
+        match self {
+            Self::Int => 4,
+            Self::Byte => 1,
+        }
+    }
+}
+
+fn is_array_class(class: ClassId) -> bool {
+    matches!(class, ClassId::IntArray | ClassId::ByteArray)
+}
+
+fn is_array_exception(class: ClassId) -> bool {
+    matches!(
+        class,
+        ClassId::IndexOutOfBoundsException
+            | ClassId::ArrayIndexOutOfBoundsException
+            | ClassId::NegativeArraySizeException
+    )
+}
+
+const BOOTSTRAP_CLASS_COUNT: usize = 11;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -508,6 +558,23 @@ impl ClassEnvironment {
                 b"java/lang/IllegalMonitorStateException".as_slice(),
                 Some(ClassId::RuntimeException),
             ),
+            (ClassId::IntArray, b"[I".as_slice(), Some(ClassId::Object)),
+            (ClassId::ByteArray, b"[B".as_slice(), Some(ClassId::Object)),
+            (
+                ClassId::IndexOutOfBoundsException,
+                b"java/lang/IndexOutOfBoundsException".as_slice(),
+                Some(ClassId::RuntimeException),
+            ),
+            (
+                ClassId::ArrayIndexOutOfBoundsException,
+                b"java/lang/ArrayIndexOutOfBoundsException".as_slice(),
+                Some(ClassId::IndexOutOfBoundsException),
+            ),
+            (
+                ClassId::NegativeArraySizeException,
+                b"java/lang/NegativeArraySizeException".as_slice(),
+                Some(ClassId::RuntimeException),
+            ),
         ];
         let mut bootstrap = Vec::with_capacity(BOOTSTRAP_CLASS_COUNT);
         let mut by_name = BTreeMap::new();
@@ -515,7 +582,7 @@ impl ClassEnvironment {
             bootstrap.push(ClassInfo {
                 id,
                 name: name.to_vec(),
-                access_flags: 0x0001,
+                access_flags: if is_array_class(id) { 0x0011 } else { 0x0001 },
                 superclass,
                 interfaces: Vec::new(),
                 is_interface: false,
@@ -1136,6 +1203,28 @@ impl MethodProgram {
                     Op::StoreReference(index)
                 }
                 0x4b..=0x4e if allow_reference_ops => Op::StoreReference((opcode - 0x4b) as usize),
+                0x2e if allow_reference_ops => Op::ArrayLoad(ArrayKind::Int),
+                0x33 if allow_reference_ops => Op::ArrayLoad(ArrayKind::Byte),
+                0x4f if allow_reference_ops => Op::ArrayStore(ArrayKind::Int),
+                0x54 if allow_reference_ops => Op::ArrayStore(ArrayKind::Byte),
+                0x91 if allow_reference_ops => Op::IntToByte,
+                0xbc if allow_reference_ops => {
+                    let atype = operand(bytes, at, pc)?;
+                    pc += 1;
+                    Op::NewArray(match atype {
+                        8 => ArrayKind::Byte,
+                        10 => ArrayKind::Int,
+                        _ => {
+                            return Err(error(
+                                at,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "newarray supports byte and int only",
+                                ),
+                            ))
+                        }
+                    })
+                }
+                0xbe if allow_reference_ops => Op::ArrayLength,
                 0x60 => Op::Add,
                 0x64 => Op::Subtract,
                 0x68 => Op::Multiply,
@@ -1517,6 +1606,52 @@ impl MethodProgram {
                 Op::Increment(local, _) => {
                     if out.locals[local] != Some(VerificationValue::Int) {
                         return Err(error(instruction.pc, PrepareErrorKind::UninitializedLocal));
+                    }
+                    vec![index + 1]
+                }
+                Op::IntToByte => {
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Int);
+                    vec![index + 1]
+                }
+                Op::NewArray(kind) => {
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Reference(kind.class()));
+                    vec![index + 1]
+                }
+                Op::ArrayLength => {
+                    let reference = pop_type(&mut out.stack, instruction.pc)?;
+                    if !matches!(
+                        reference,
+                        VerificationValue::Null
+                            | VerificationValue::Reference(ClassId::IntArray | ClassId::ByteArray)
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Int);
+                    vec![index + 1]
+                }
+                Op::ArrayLoad(kind) | Op::ArrayStore(kind) => {
+                    if matches!(instruction.op, Op::ArrayStore(_))
+                        && pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    let reference = pop_type(&mut out.stack, instruction.pc)?;
+                    if reference != VerificationValue::Null
+                        && reference != VerificationValue::Reference(kind.class())
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if matches!(instruction.op, Op::ArrayLoad(_)) {
+                        out.stack.push(VerificationValue::Int);
                     }
                     vec![index + 1]
                 }
@@ -2227,12 +2362,18 @@ fn merge_reference(
 fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
         ClassId::Object => None,
-        ClassId::Throwable | ClassId::Midlet | ClassId::User(_) => Some(ClassId::Object),
+        ClassId::Throwable
+        | ClassId::Midlet
+        | ClassId::IntArray
+        | ClassId::ByteArray
+        | ClassId::User(_) => Some(ClassId::Object),
+        ClassId::ArrayIndexOutOfBoundsException => Some(ClassId::IndexOutOfBoundsException),
         ClassId::Exception => Some(ClassId::Throwable),
         ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
-        ClassId::NullPointerException | ClassId::IllegalMonitorStateException => {
-            Some(ClassId::RuntimeException)
-        }
+        ClassId::NullPointerException
+        | ClassId::IllegalMonitorStateException
+        | ClassId::IndexOutOfBoundsException
+        | ClassId::NegativeArraySizeException => Some(ClassId::RuntimeException),
     }
 }
 
@@ -2259,6 +2400,13 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/RuntimeException" => Some(ClassId::RuntimeException),
         b"java/lang/NullPointerException" => Some(ClassId::NullPointerException),
         b"java/lang/IllegalMonitorStateException" => Some(ClassId::IllegalMonitorStateException),
+        b"[I" => Some(ClassId::IntArray),
+        b"[B" => Some(ClassId::ByteArray),
+        b"java/lang/IndexOutOfBoundsException" => Some(ClassId::IndexOutOfBoundsException),
+        b"java/lang/ArrayIndexOutOfBoundsException" => {
+            Some(ClassId::ArrayIndexOutOfBoundsException)
+        }
+        b"java/lang/NegativeArraySizeException" => Some(ClassId::NegativeArraySizeException),
         name if name == guest_name => Some(ClassId::User(0)),
         _ => None,
     }
@@ -2272,7 +2420,14 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         ClassId::RuntimeException => root_count.checked_add(3),
         ClassId::NullPointerException => root_count.checked_add(4),
         ClassId::IllegalMonitorStateException => root_count.checked_add(5),
-        ClassId::Midlet | ClassId::MidletStateChangeException | ClassId::User(_) => None,
+        ClassId::Midlet
+        | ClassId::MidletStateChangeException
+        | ClassId::User(_)
+        | ClassId::IntArray
+        | ClassId::ByteArray
+        | ClassId::IndexOutOfBoundsException
+        | ClassId::ArrayIndexOutOfBoundsException
+        | ClassId::NegativeArraySizeException => None,
     }
 }
 
@@ -2345,6 +2500,11 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::MidletStateChangeException => {
             Some("javax.microedition.midlet.MIDletStateChangeException")
         }
+        ClassId::IntArray => Some("[I"),
+        ClassId::ByteArray => Some("[B"),
+        ClassId::IndexOutOfBoundsException => Some("java.lang.IndexOutOfBoundsException"),
+        ClassId::ArrayIndexOutOfBoundsException => Some("java.lang.ArrayIndexOutOfBoundsException"),
+        ClassId::NegativeArraySizeException => Some("java.lang.NegativeArraySizeException"),
         ClassId::User(_) => None,
     }
 }
@@ -2868,12 +3028,6 @@ impl IntProgram {
         scheduler: bool,
     ) -> Result<Self, PrepareError> {
         const OBJECT_NAME: &[u8] = b"java/lang/Object";
-        const THROWABLE_NAME: &[u8] = b"java/lang/Throwable";
-        const EXCEPTION_NAME: &[u8] = b"java/lang/Exception";
-        const RUNTIME_EXCEPTION_NAME: &[u8] = b"java/lang/RuntimeException";
-        const NULL_POINTER_EXCEPTION_NAME: &[u8] = b"java/lang/NullPointerException";
-        const ILLEGAL_MONITOR_STATE_EXCEPTION_NAME: &[u8] =
-            b"java/lang/IllegalMonitorStateException";
         const INIT_NAME: &[u8] = b"<init>";
         const VOID_DESCRIPTOR: &[u8] = b"()V";
         const OBJECT_CONSTRUCTOR_ID: usize = 1;
@@ -2886,12 +3040,7 @@ impl IntProgram {
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
         if class.major_version != 48
             || class.minor_version != 0
-            || guest_name == OBJECT_NAME
-            || guest_name == THROWABLE_NAME
-            || guest_name == EXCEPTION_NAME
-            || guest_name == RUNTIME_EXCEPTION_NAME
-            || guest_name == NULL_POINTER_EXCEPTION_NAME
-            || guest_name == ILLEGAL_MONITOR_STATE_EXCEPTION_NAME
+            || class_id_for_name(guest_name, b"").is_some()
             || !class.interfaces.is_empty()
             || referenced_class_name(class, class.super_class, 0)? != OBJECT_NAME
         {
@@ -3236,6 +3385,12 @@ impl IntProgram {
                                 PrepareErrorKind::UnsupportedMethod(
                                     "abstract guest allocation unsupported",
                                 ),
+                            ));
+                        }
+                        if is_array_class(allocated_class) {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::InvalidClassReference,
                             ));
                         }
                         instruction.op = Op::AllocateObject(allocated_class);
@@ -3821,6 +3976,15 @@ fn parse_reference_descriptor_type_in(
             *at += 1;
             Some(ValueType::Long)
         }
+        b'[' if *at + 2 <= end => {
+            let class = match signature.get(*at + 1)? {
+                b'I' => ClassId::IntArray,
+                b'B' => ClassId::ByteArray,
+                _ => return None,
+            };
+            *at += 2;
+            Some(ValueType::Reference(class))
+        }
         b'L' => {
             let semicolon = signature[*at + 1..end]
                 .iter()
@@ -3829,6 +3993,9 @@ fn parse_reference_descriptor_type_in(
                 + 1;
             let class_name = &signature[*at + 1..semicolon];
             *at = semicolon + 1;
+            if class_name.contains(&b'[') {
+                return None;
+            }
             environment
                 .id_for_name(class_name)
                 .map(ValueType::Reference)
@@ -3841,9 +4008,16 @@ fn parse_field_descriptor(descriptor: &[u8], environment: &ClassEnvironment) -> 
     match descriptor {
         b"I" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
-        _ if descriptor.first() == Some(&b'L') && descriptor.last() == Some(&b';') => environment
-            .id_for_name(&descriptor[1..descriptor.len() - 1])
-            .map(ValueType::Reference),
+        b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
+        b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
+        _ if !descriptor.contains(&b'[')
+            && descriptor.first() == Some(&b'L')
+            && descriptor.last() == Some(&b';') =>
+        {
+            environment
+                .id_for_name(&descriptor[1..descriptor.len() - 1])
+                .map(ValueType::Reference)
+        }
         _ => None,
     }
 }
@@ -3863,6 +4037,15 @@ fn parse_reference_descriptor_type(
             *at += 1;
             Some(ValueType::Long)
         }
+        b'[' if *at + 2 <= end => {
+            let class = match signature.get(*at + 1)? {
+                b'I' => ClassId::IntArray,
+                b'B' => ClassId::ByteArray,
+                _ => return None,
+            };
+            *at += 2;
+            Some(ValueType::Reference(class))
+        }
         b'L' => {
             let semicolon = signature[*at + 1..end]
                 .iter()
@@ -3871,6 +4054,9 @@ fn parse_reference_descriptor_type(
                 + 1;
             let class_name = &signature[*at + 1..semicolon];
             *at = semicolon + 1;
+            if class_name.contains(&b'[') {
+                return None;
+            }
             class_id_for_name(class_name, guest_name).map(ValueType::Reference)
         }
         _ => None,
@@ -3881,7 +4067,12 @@ fn parse_guest_field_descriptor(descriptor: &[u8], guest_name: &[u8]) -> Option<
     match descriptor {
         b"I" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
-        _ if descriptor.first() == Some(&b'L') && descriptor.last() == Some(&b';') => {
+        b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
+        b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
+        _ if !descriptor.contains(&b'[')
+            && descriptor.first() == Some(&b'L')
+            && descriptor.last() == Some(&b';') =>
+        {
             class_id_for_name(&descriptor[1..descriptor.len() - 1], guest_name)
                 .map(ValueType::Reference)
         }
@@ -4925,7 +5116,7 @@ fn prepare_bundle_program(
                             ),
                         ));
                     }
-                    if info.is_interface || info.is_abstract {
+                    if info.is_interface || info.is_abstract || is_array_class(allocated) {
                         return Err(error(
                             instruction.pc,
                             PrepareErrorKind::InvalidClassReference,
@@ -5778,6 +5969,8 @@ fn runtime_value_assignable(
 pub enum ExecutionError {
     CallDepthExceeded,
     ObjectLimitExceeded,
+    ArrayLimitExceeded,
+    AllocationFailed,
     InvalidConstructorState,
     MonitorReentryLimitExceeded,
     MonitorQueueLimitExceeded,
@@ -5822,7 +6015,46 @@ struct ObjectRecord {
     class: ClassId,
     construction_complete: bool,
     throwable_trace: Option<Box<[ThrowableTraceFrame]>>,
-    fields: Vec<Value>,
+    body: ObjectBody,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ObjectBody {
+    Instance(Vec<Value>),
+    IntArray(Box<[i32]>),
+    ByteArray(Box<[i8]>),
+}
+
+impl ObjectRecord {
+    fn instance_fields(&self) -> Option<&[Value]> {
+        match &self.body {
+            ObjectBody::Instance(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
+    fn instance_fields_mut(&mut self) -> Option<&mut [Value]> {
+        match &mut self.body {
+            ObjectBody::Instance(fields) => Some(fields),
+            _ => None,
+        }
+    }
+
+    fn array_bytes(&self) -> Option<usize> {
+        match &self.body {
+            ObjectBody::Instance(_) => Some(0),
+            ObjectBody::IntArray(values) => values.len().checked_mul(4),
+            ObjectBody::ByteArray(values) => Some(values.len()),
+        }
+    }
+
+    fn array_len(&self) -> Option<usize> {
+        match &self.body {
+            ObjectBody::Instance(_) => None,
+            ObjectBody::IntArray(values) => Some(values.len()),
+            ObjectBody::ByteArray(values) => Some(values.len()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -6193,6 +6425,76 @@ impl IntMachine {
         }
     }
 
+    fn allocate_array(
+        &mut self,
+        kind: ArrayKind,
+        length: usize,
+    ) -> Result<ObjectId, ExecutionError> {
+        let bytes = length
+            .checked_mul(kind.element_bytes())
+            .ok_or(ExecutionError::ArrayLimitExceeded)?;
+        let used = self
+            .objects
+            .iter()
+            .try_fold(0usize, |sum, object| sum.checked_add(object.array_bytes()?))
+            .ok_or(ExecutionError::ArrayLimitExceeded)?;
+        if length > MAX_ARRAY_ELEMENTS
+            || used
+                .checked_add(bytes)
+                .is_none_or(|total| total > MAX_ARRAY_PAYLOAD_BYTES)
+        {
+            return Err(ExecutionError::ArrayLimitExceeded);
+        }
+        if self.objects.len() >= MAX_OBJECTS {
+            return Err(ExecutionError::ObjectLimitExceeded);
+        }
+        self.objects
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        let body = match kind {
+            ArrayKind::Int => {
+                let mut values = Vec::new();
+                values
+                    .try_reserve_exact(length)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                values.resize(length, 0);
+                ObjectBody::IntArray(values.into_boxed_slice())
+            }
+            ArrayKind::Byte => {
+                let mut values = Vec::new();
+                values
+                    .try_reserve_exact(length)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                values.resize(length, 0);
+                ObjectBody::ByteArray(values.into_boxed_slice())
+            }
+        };
+        let id = ObjectId(self.objects.len() + 1);
+        self.objects.push(ObjectRecord {
+            class: kind.class(),
+            construction_complete: true,
+            throwable_trace: None,
+            body,
+        });
+        Ok(id)
+    }
+
+    /// Borrows the complete Java int array owned by this machine.
+    pub fn int_array(&self, id: ObjectId) -> Option<&[i32]> {
+        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+            ObjectBody::IntArray(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Borrows signed Java bytes; callers may interpret each element's raw eight bits.
+    pub fn byte_array(&self, id: ObjectId) -> Option<&[i8]> {
+        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+            ObjectBody::ByteArray(values) => Some(values),
+            _ => None,
+        }
+    }
+
     fn allocate_object(&mut self, class: ClassId) -> Result<ObjectId, ExecutionError> {
         if self.objects.len() >= MAX_OBJECTS {
             return Err(ExecutionError::ObjectLimitExceeded);
@@ -6216,7 +6518,7 @@ impl IntMachine {
             class,
             construction_complete: false,
             throwable_trace: None,
-            fields,
+            body: ObjectBody::Instance(fields),
         });
         Ok(id)
     }
@@ -6593,7 +6895,7 @@ impl IntMachine {
             }
             current = info.superclass;
         };
-        object.fields.get(field.slot).copied()
+        object.instance_fields()?.get(field.slot).copied()
     }
 
     pub fn instance_field_for_class(
@@ -6620,7 +6922,7 @@ impl IntMachine {
         )?;
         let field = &self.program.fields[field_id];
         (!field.is_static)
-            .then(|| object.fields.get(field.slot).copied())
+            .then(|| object.instance_fields()?.get(field.slot).copied())
             .flatten()
     }
 
@@ -6659,7 +6961,7 @@ impl IntMachine {
             class,
             construction_complete: true,
             throwable_trace: Some(trace),
-            fields: Vec::new(),
+            body: ObjectBody::Instance(Vec::new()),
         });
         self.dispatch_throw(id, fault_pc, owns_monitor)
     }
@@ -7323,6 +7625,101 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
 
+        if let Op::NewArray(kind) = instruction.op {
+            let Some(Value::Int(length)) = self.frames[current].stack.last().copied() else {
+                unreachable!("verified array size")
+            };
+            if length < 0 {
+                return self.throw_implicit_exception(
+                    ClassId::NegativeArraySizeException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            let id = match self.allocate_array(kind, length as usize) {
+                Ok(id) => id,
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let frame = &mut self.frames[current];
+            *frame.stack.last_mut().expect("verified array size") = Value::Object(id);
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
+        if matches!(
+            instruction.op,
+            Op::ArrayLength | Op::ArrayLoad(_) | Op::ArrayStore(_)
+        ) {
+            let operands = match instruction.op {
+                Op::ArrayLength => 1,
+                Op::ArrayLoad(_) => 2,
+                _ => 3,
+            };
+            let start = self.frames[current].stack.len() - operands;
+            let reference = self.frames[current].stack[start];
+            if reference == Value::Null {
+                return self.throw_implicit_exception(
+                    ClassId::NullPointerException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            let Value::Object(id) = reference else {
+                unreachable!("verified array reference")
+            };
+            let object = &self.objects[id.0 - 1];
+            let length = object.array_len().expect("verified array body");
+            let index = if operands > 1 {
+                let Value::Int(index) = self.frames[current].stack[start + 1] else {
+                    unreachable!("verified array index")
+                };
+                if index < 0 || index as usize >= length {
+                    return self.throw_implicit_exception(
+                        ClassId::ArrayIndexOutOfBoundsException,
+                        instruction.pc,
+                        owns_monitor,
+                    );
+                }
+                index as usize
+            } else {
+                0
+            };
+            let result = match instruction.op {
+                Op::ArrayLength => Some(length as i32),
+                Op::ArrayLoad(ArrayKind::Int) => match &object.body {
+                    ObjectBody::IntArray(values) => Some(values[index]),
+                    _ => unreachable!("verified int array"),
+                },
+                Op::ArrayLoad(ArrayKind::Byte) => match &object.body {
+                    ObjectBody::ByteArray(values) => Some(i32::from(values[index])),
+                    _ => unreachable!("verified byte array"),
+                },
+                Op::ArrayStore(kind) => {
+                    let Value::Int(value) = self.frames[current].stack[start + 2] else {
+                        unreachable!("verified array store")
+                    };
+                    match (kind, &mut self.objects[id.0 - 1].body) {
+                        (ArrayKind::Int, ObjectBody::IntArray(values)) => values[index] = value,
+                        (ArrayKind::Byte, ObjectBody::ByteArray(values)) => {
+                            values[index] = value as i8
+                        }
+                        _ => unreachable!("verified typed array"),
+                    }
+                    None
+                }
+                _ => unreachable!(),
+            };
+            let frame = &mut self.frames[current];
+            frame.stack.truncate(start);
+            if let Some(value) = result {
+                frame.stack.push(Value::Int(value));
+            }
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
+
         if let Op::AllocateObject(class) = instruction.op {
             let id = match self.allocate_object(class) {
                 Ok(id) => id,
@@ -7343,6 +7740,12 @@ impl IntMachine {
         let frame = &mut self.frames[current];
         frame.position += 1;
         match instruction.op {
+            Op::IntToByte => {
+                let Some(Value::Int(value)) = frame.stack.last_mut() else {
+                    unreachable!("verified i2b")
+                };
+                *value = i32::from(*value as i8);
+            }
             Op::Push(value) => frame.stack.push(Value::Int(value)),
             Op::PushLong(value) => frame.stack.push(Value::Long(value)),
             Op::LongConstant(_) => unreachable!("constant pool operand was resolved at prepare"),
@@ -7517,7 +7920,9 @@ impl IntMachine {
                     unreachable!("verified non-null field receiver")
                 };
                 let field = &self.program.fields[field_id];
-                let value = self.objects[id.0 - 1].fields[field.slot];
+                let value = self.objects[id.0 - 1]
+                    .instance_fields()
+                    .expect("validated instance field")[field.slot];
                 frame.stack.push(value);
             }
             Op::PutField(field_id, _) => {
@@ -7526,7 +7931,9 @@ impl IntMachine {
                     unreachable!("verified non-null field receiver")
                 };
                 let field = &self.program.fields[field_id];
-                self.objects[id.0 - 1].fields[field.slot] = value;
+                self.objects[id.0 - 1]
+                    .instance_fields_mut()
+                    .expect("validated instance field")[field.slot] = value;
             }
             Op::Goto(target) => frame.position = target,
             Op::ReturnInt
@@ -7545,7 +7952,11 @@ impl IntMachine {
             | Op::MonitorEnter
             | Op::MonitorExit
             | Op::Throw
-            | Op::AllocateObject(_) => {
+            | Op::AllocateObject(_)
+            | Op::NewArray(_)
+            | Op::ArrayLength
+            | Op::ArrayLoad(_)
+            | Op::ArrayStore(_) => {
                 unreachable!("handled or rejected before execution")
             }
         }
@@ -8237,6 +8648,16 @@ impl SchedulerMachine {
         self.engine.object_count()
     }
 
+    /// Borrows an int array from the shared scheduler heap.
+    pub fn int_array(&self, id: ObjectId) -> Option<&[i32]> {
+        self.engine.int_array(id)
+    }
+
+    /// Borrows a signed byte array from the shared scheduler heap.
+    pub fn byte_array(&self, id: ObjectId) -> Option<&[i8]> {
+        self.engine.byte_array(id)
+    }
+
     pub fn static_field(&self, name: &[u8], descriptor: &[u8]) -> Option<Value> {
         self.engine.static_field(name, descriptor)
     }
@@ -8863,7 +9284,9 @@ fn encode_checkpoint(
     {
         return Err(CheckpointError::UnsupportedState);
     }
-    let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
+    let arrays = uses_arrays(&machine.program);
+    let limit = checkpoint_limit(arrays);
+    let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
     let pending = match machine.outcome {
         MachineOutcome::Running if machine.pending_host_call.is_none() => None,
@@ -8887,7 +9310,7 @@ fn encode_checkpoint(
     }
     payload.u16(machine.objects.len())?;
     for (index, object) in machine.objects.iter().enumerate() {
-        encode_object_record(&mut payload, index + 1, object)?;
+        encode_object_record(&mut payload, index + 1, object, arrays)?;
     }
     payload.u16(machine.frames.len())?;
     for frame in &machine.frames {
@@ -8923,10 +9346,24 @@ fn encode_checkpoint(
         }
     }
 
-    let mut image = CheckpointWriter::new(MAX_CHECKPOINT_BYTES);
+    let mut image = CheckpointWriter::new(limit);
     image.push(CHECKPOINT_MAGIC)?;
-    image.push(&CHECKPOINT_FORMAT_VERSION.to_be_bytes())?;
-    image.push(&CHECKPOINT_RUNTIME_SEMANTICS_VERSION.to_be_bytes())?;
+    image.push(
+        &(if arrays {
+            ARRAY_CHECKPOINT_FORMAT_VERSION
+        } else {
+            CHECKPOINT_FORMAT_VERSION
+        })
+        .to_be_bytes(),
+    )?;
+    image.push(
+        &(if arrays {
+            ARRAY_CHECKPOINT_RUNTIME_VERSION
+        } else {
+            CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+        })
+        .to_be_bytes(),
+    )?;
     image.u32(payload.bytes.len())?;
     image.push(&[0, 0, 0, 0])?;
     image.push(&payload.bytes)?;
@@ -9072,18 +9509,31 @@ fn decode_checkpoint(
     identity: &ProgramIdentity,
     image: &[u8],
 ) -> Result<CheckpointCandidate, CheckpointError> {
-    if image.len() > MAX_CHECKPOINT_BYTES {
+    let arrays = uses_arrays(program);
+    if image.len() > checkpoint_limit(arrays) {
         return Err(CheckpointError::InputTooLarge);
     }
     if image.len() < CHECKPOINT_HEADER_LEN || &image[..8] != CHECKPOINT_MAGIC {
         return Err(CheckpointError::InvalidHeader);
     }
     let format_version = u16::from_be_bytes(image[8..10].try_into().expect("header slice"));
-    if format_version != CHECKPOINT_FORMAT_VERSION {
+    if format_version
+        != if arrays {
+            ARRAY_CHECKPOINT_FORMAT_VERSION
+        } else {
+            CHECKPOINT_FORMAT_VERSION
+        }
+    {
         return Err(CheckpointError::UnsupportedFormatVersion);
     }
     let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
-    if runtime_version != CHECKPOINT_RUNTIME_SEMANTICS_VERSION {
+    if runtime_version
+        != if arrays {
+            ARRAY_CHECKPOINT_RUNTIME_VERSION
+        } else {
+            CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+        }
+    {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
     let payload_len = u32::from_be_bytes(image[12..16].try_into().expect("header slice")) as usize;
@@ -9137,11 +9587,14 @@ fn decode_checkpoint(
     objects
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
+    let mut array_bytes = 0usize;
     for index in 0..object_count {
         objects.push(decode_object_record(
             &mut reader,
             index + 1,
             &program.class_environment,
+            arrays,
+            &mut array_bytes,
         )?);
     }
     let frame_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
@@ -9276,6 +9729,11 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::IllegalMonitorStateException => 6,
         ClassId::Midlet => 7,
         ClassId::MidletStateChangeException => 8,
+        ClassId::IntArray => 9,
+        ClassId::ByteArray => 10,
+        ClassId::IndexOutOfBoundsException => 11,
+        ClassId::ArrayIndexOutOfBoundsException => 12,
+        ClassId::NegativeArraySizeException => 13,
     }
 }
 
@@ -9295,6 +9753,11 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::MidletStateChangeException)
             .map(|_| ClassId::MidletStateChangeException)
             .ok_or(CheckpointError::InvalidObjectGraph),
+        9 => Ok(ClassId::IntArray),
+        10 => Ok(ClassId::ByteArray),
+        11 => Ok(ClassId::IndexOutOfBoundsException),
+        12 => Ok(ClassId::ArrayIndexOutOfBoundsException),
+        13 => Ok(ClassId::NegativeArraySizeException),
         0x0100..=0x013f => {
             let id = ClassId::User((tag - 0x0100) as u16);
             environment
@@ -9310,13 +9773,34 @@ fn encode_object_record(
     writer: &mut CheckpointWriter,
     id: usize,
     object: &ObjectRecord,
+    arrays_allowed: bool,
 ) -> Result<(), CheckpointError> {
     writer.u16(id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
-    writer.u16(object.fields.len())?;
-    for value in &object.fields {
-        encode_value(writer, Some(*value))?;
+    if !arrays_allowed && (is_array_class(object.class) || is_array_exception(object.class)) {
+        return Err(CheckpointError::UnsupportedState);
+    }
+    match &object.body {
+        ObjectBody::Instance(fields) if !is_array_class(object.class) => {
+            writer.u16(fields.len())?;
+            for value in fields {
+                encode_value(writer, Some(*value))?;
+            }
+        }
+        ObjectBody::IntArray(values) if arrays_allowed && object.class == ClassId::IntArray => {
+            writer.u32(values.len())?;
+            for value in values {
+                writer.i32(*value)?;
+            }
+        }
+        ObjectBody::ByteArray(values) if arrays_allowed && object.class == ClassId::ByteArray => {
+            writer.u32(values.len())?;
+            for value in values {
+                writer.u8(*value as u8)?;
+            }
+        }
+        _ => return Err(CheckpointError::InvalidObjectGraph),
     }
     match &object.throwable_trace {
         None => writer.u8(0),
@@ -9336,6 +9820,8 @@ fn decode_object_record(
     reader: &mut CheckpointReader<'_>,
     expected_id: usize,
     environment: &ClassEnvironment,
+    arrays_allowed: bool,
+    array_bytes: &mut usize,
 ) -> Result<ObjectRecord, CheckpointError> {
     if reader.u16()? != expected_id {
         return Err(CheckpointError::InvalidObjectGraph);
@@ -9346,17 +9832,54 @@ fn decode_object_record(
         1 => true,
         _ => return Err(CheckpointError::InvalidEncoding),
     };
-    let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
-    let mut fields = Vec::new();
-    fields
-        .try_reserve_exact(field_count)
-        .map_err(|_| CheckpointError::AllocationFailed)?;
-    for _ in 0..field_count {
-        fields.push(decode_value(reader, false)?.expect("nonempty field value"));
+    if !arrays_allowed && (is_array_class(class) || is_array_exception(class)) {
+        return Err(CheckpointError::InvalidObjectGraph);
     }
+    let body = if is_array_class(class) {
+        if !construction_complete {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        let length = bounded_count(reader.u32()?, MAX_ARRAY_ELEMENTS)?;
+        let element_bytes = if class == ClassId::IntArray { 4 } else { 1 };
+        let bytes = length
+            .checked_mul(element_bytes)
+            .ok_or(CheckpointError::InputTooLarge)?;
+        *array_bytes = array_bytes
+            .checked_add(bytes)
+            .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
+            .ok_or(CheckpointError::InputTooLarge)?;
+        let raw = reader.take(bytes)?;
+        if class == ClassId::IntArray {
+            let mut values = Vec::new();
+            values
+                .try_reserve_exact(length)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for chunk in raw.as_chunks::<4>().0 {
+                values.push(i32::from_be_bytes(*chunk));
+            }
+            ObjectBody::IntArray(values.into_boxed_slice())
+        } else {
+            let mut values = Vec::new();
+            values
+                .try_reserve_exact(length)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            values.extend(raw.iter().map(|byte| *byte as i8));
+            ObjectBody::ByteArray(values.into_boxed_slice())
+        }
+    } else {
+        let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
+        let mut fields = Vec::new();
+        fields
+            .try_reserve_exact(field_count)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for _ in 0..field_count {
+            fields.push(decode_value(reader, false)?.expect("nonempty field value"));
+        }
+        ObjectBody::Instance(fields)
+    };
     let throwable_trace = match reader.u8()? {
         0 => None,
-        1 => {
+        1 if !is_array_class(class) => {
             let trace_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
             let mut trace = Vec::new();
             trace
@@ -9376,7 +9899,7 @@ fn decode_object_record(
         class,
         construction_complete,
         throwable_trace,
-        fields,
+        body,
     })
 }
 fn uses_session_service(program: &IntProgram, service: SessionService) -> bool {
@@ -9395,8 +9918,54 @@ fn uses_midlet_notifications(program: &IntProgram) -> bool {
         .any(|instruction| matches!(instruction.op, Op::MidletNotify(..)))
 }
 
+fn uses_arrays(program: &IntProgram) -> bool {
+    // Bootstrap metadata is always present; the wire profile follows prepared behavior.
+    let array_type = |value_type| match value_type {
+        ValueType::Reference(class) => is_array_class(class) || is_array_exception(class),
+        _ => false,
+    };
+    program
+        .fields
+        .iter()
+        .any(|field| array_type(field.value_type))
+        || program.methods.iter().any(|method| {
+            let array_return = match method.return_type {
+                ReturnType::Reference(class) => is_array_class(class) || is_array_exception(class),
+                _ => false,
+            };
+            is_array_exception(method.owner)
+                || method.parameters.iter().copied().any(array_type)
+                || array_return
+                || method
+                    .exception_handlers
+                    .iter()
+                    .any(|handler| handler.catch_class.is_some_and(is_array_exception))
+                || method
+                    .instructions
+                    .iter()
+                    .any(|instruction| match instruction.op {
+                        Op::NewArray(_)
+                        | Op::ArrayLength
+                        | Op::ArrayLoad(_)
+                        | Op::ArrayStore(_) => true,
+                        Op::AllocateObject(class) => is_array_exception(class),
+                        _ => false,
+                    })
+        })
+}
+
+fn checkpoint_limit(arrays: bool) -> usize {
+    if arrays {
+        MAX_ARRAY_CHECKPOINT_BYTES
+    } else {
+        MAX_CHECKPOINT_BYTES
+    }
+}
+
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_midlet_notifications(program) {
+    if uses_arrays(program) {
+        SCHEDULER_ARRAY_RUNTIME_VERSION
+    } else if uses_midlet_notifications(program) {
         SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
     } else if program
         .class_environment
@@ -9445,10 +10014,12 @@ fn encode_scheduler_checkpoint(
     {
         return Err(CheckpointError::UnsupportedState);
     }
-    let mut payload = CheckpointWriter::new(MAX_CHECKPOINT_BYTES - CHECKPOINT_HEADER_LEN);
+    let arrays = uses_arrays(&machine.engine.program);
+    let limit = checkpoint_limit(arrays);
+    let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
     let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
-    let runtime_version = if is_midlet_runtime_version(expected_runtime) {
+    let runtime_version = if is_midlet_runtime_version(expected_runtime) || arrays {
         expected_runtime
     } else if machine.contexts.len() > machine.engine.program.entries.len() {
         SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION
@@ -9479,7 +10050,7 @@ fn encode_scheduler_checkpoint(
     }
     payload.u16(machine.engine.objects.len())?;
     for (index, object) in machine.engine.objects.iter().enumerate() {
-        encode_object_record(&mut payload, index + 1, object)?;
+        encode_object_record(&mut payload, index + 1, object, arrays)?;
     }
     let active_monitors = machine
         .monitors
@@ -9585,9 +10156,16 @@ fn encode_scheduler_checkpoint(
         }
     }
 
-    let mut image = CheckpointWriter::new(MAX_CHECKPOINT_BYTES);
+    let mut image = CheckpointWriter::new(limit);
     image.push(CHECKPOINT_MAGIC)?;
-    image.push(&SCHEDULER_CHECKPOINT_FORMAT_VERSION.to_be_bytes())?;
+    image.push(
+        &(if arrays {
+            ARRAY_CHECKPOINT_FORMAT_VERSION
+        } else {
+            SCHEDULER_CHECKPOINT_FORMAT_VERSION
+        })
+        .to_be_bytes(),
+    )?;
     image.push(&runtime_version.to_be_bytes())?;
     image.u32(payload.bytes.len())?;
     image.push(&[0, 0, 0, 0])?;
@@ -9602,14 +10180,21 @@ fn decode_scheduler_checkpoint(
     identity: &ProgramIdentity,
     image: &[u8],
 ) -> Result<SchedulerCheckpointCandidate, CheckpointError> {
-    if image.len() > MAX_CHECKPOINT_BYTES {
+    let arrays = uses_arrays(program);
+    if image.len() > checkpoint_limit(arrays) {
         return Err(CheckpointError::InputTooLarge);
     }
     if image.len() < CHECKPOINT_HEADER_LEN || &image[..8] != CHECKPOINT_MAGIC {
         return Err(CheckpointError::InvalidHeader);
     }
     let format_version = u16::from_be_bytes(image[8..10].try_into().expect("header slice"));
-    if format_version != SCHEDULER_CHECKPOINT_FORMAT_VERSION {
+    if format_version
+        != if arrays {
+            ARRAY_CHECKPOINT_FORMAT_VERSION
+        } else {
+            SCHEDULER_CHECKPOINT_FORMAT_VERSION
+        }
+    {
         return Err(CheckpointError::UnsupportedFormatVersion);
     }
     let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
@@ -9627,6 +10212,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
+            | SCHEDULER_ARRAY_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -9642,11 +10228,13 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
-    if is_midlet_runtime_version(runtime_version) != is_midlet_runtime_version(expected_runtime) {
+    if (runtime_version == SCHEDULER_ARRAY_RUNTIME_VERSION) != arrays
+        || is_midlet_runtime_version(runtime_version) != is_midlet_runtime_version(expected_runtime)
+    {
         return Err(CheckpointError::ProgramMismatch);
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
-    let midlet = is_midlet_runtime_version(runtime_version);
+    let flexible_contexts = is_midlet_runtime_version(runtime_version) || arrays;
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
@@ -9683,7 +10271,7 @@ fn decode_scheduler_checkpoint(
     };
 
     let ready_count = bounded_count(reader.u16()?, MAX_THREADS)?;
-    if !dynamic && !midlet && ready_count > program.entries.len() {
+    if !dynamic && !flexible_contexts && ready_count > program.entries.len() {
         return Err(CheckpointError::InvalidEncoding);
     }
     let mut ready = VecDeque::new();
@@ -9708,11 +10296,14 @@ fn decode_scheduler_checkpoint(
     objects
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
+    let mut array_bytes = 0usize;
     for index in 0..object_count {
         objects.push(decode_object_record(
             &mut reader,
             index + 1,
             &program.class_environment,
+            arrays,
+            &mut array_bytes,
         )?);
     }
     let monitor_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
@@ -9757,7 +10348,8 @@ fn decode_scheduler_checkpoint(
     }
     let context_count = bounded_count(reader.u16()?, MAX_THREADS)?;
     let fixed_count = program.entries.len();
-    if context_count < fixed_count || !midlet && (context_count > fixed_count) != dynamic {
+    if context_count < fixed_count || !flexible_contexts && (context_count > fixed_count) != dynamic
+    {
         return Err(CheckpointError::InvalidEncoding);
     }
     let mut contexts = Vec::new();
@@ -10741,10 +11333,21 @@ fn validate_throwable_trace(
                         | Op::MidletNotify(..)
                         | Op::MonitorEnter
                         | Op::MonitorExit
+                        | Op::ArrayLength
+                        | Op::ArrayLoad(_)
+                        | Op::ArrayStore(_)
                 );
             let implicit_monitor_fault = object_class == ClassId::IllegalMonitorStateException
                 && instruction.op == Op::MonitorExit;
-            if !explicit_construction && !implicit_null_fault && !implicit_monitor_fault {
+            let implicit_array_fault = (object_class == ClassId::ArrayIndexOutOfBoundsException
+                && matches!(instruction.op, Op::ArrayLoad(_) | Op::ArrayStore(_)))
+                || (object_class == ClassId::NegativeArraySizeException
+                    && matches!(instruction.op, Op::NewArray(_)));
+            if !explicit_construction
+                && !implicit_null_fault
+                && !implicit_monitor_fault
+                && !implicit_array_fault
+            {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
         }
@@ -10785,6 +11388,8 @@ fn validate_object_graph(
             .ok_or(CheckpointError::InvalidObjectGraph)?;
         validate_typed_value(value, field.value_type, program, objects)?;
     }
+    let arrays = uses_arrays(program);
+    let mut array_bytes = 0usize;
     for object in objects {
         if !object.construction_complete {
             return Err(CheckpointError::UnsupportedState);
@@ -10793,10 +11398,34 @@ fn validate_object_graph(
             .class_environment
             .class(object.class)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
-        if class.is_interface
-            || class.is_abstract
-            || object.fields.len() != class.instance_layout.len()
-        {
+        if is_array_class(object.class) {
+            if !arrays
+                || object.throwable_trace.is_some()
+                || !matches!(
+                    (&object.body, object.class),
+                    (ObjectBody::IntArray(_), ClassId::IntArray)
+                        | (ObjectBody::ByteArray(_), ClassId::ByteArray)
+                )
+                || object
+                    .array_len()
+                    .is_none_or(|length| length > MAX_ARRAY_ELEMENTS)
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            array_bytes = array_bytes
+                .checked_add(
+                    object
+                        .array_bytes()
+                        .ok_or(CheckpointError::InvalidObjectGraph)?,
+                )
+                .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
+                .ok_or(CheckpointError::InputTooLarge)?;
+            continue;
+        }
+        let fields = object
+            .instance_fields()
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if class.is_interface || class.is_abstract || fields.len() != class.instance_layout.len() {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         for field_id in &class.instance_layout {
@@ -10804,8 +11433,7 @@ fn validate_object_graph(
                 .fields
                 .get(*field_id)
                 .ok_or(CheckpointError::InvalidObjectGraph)?;
-            let value = *object
-                .fields
+            let value = *fields
                 .get(field.slot)
                 .ok_or(CheckpointError::InvalidObjectGraph)?;
             validate_typed_value(value, field.value_type, program, objects)?;
@@ -11422,6 +12050,161 @@ mod tests {
         assert_eq!(vm.step(), Step::AlreadyReturned(-32767));
     }
 
+    fn primitive_array_program(bytes: &[u8], max_stack: u16) -> Result<IntProgram, PrepareError> {
+        let code = Code {
+            max_stack,
+            max_locals: 0,
+            instructions: bytes,
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let method = MethodProgram::decode_typed(
+            &code,
+            Vec::new(),
+            ReturnType::Int,
+            ClassId::User(0),
+            false,
+            false,
+            true,
+        )?;
+        method.validate(&[], &[])?;
+        Ok(IntProgram {
+            methods: vec![method],
+            entry: 0,
+            entries: vec![0],
+            fields: Vec::new(),
+            call_sites: Vec::new(),
+            class_environment: ClassEnvironment::test_environment(),
+            checkpoint_identity: None,
+        })
+    }
+
+    #[test]
+    fn byte_store_truncates_even_without_a_preceding_i2b() {
+        // new byte[1]; duplicate; store 511 at index 0; load index 0; return.
+        let mut vm = IntMachine::new(
+            primitive_array_program(
+                &[
+                    0x04, 0xbc, 8, 0x59, 0x03, 0x11, 1, 255, 0x54, 0x03, 0x33, 0xac,
+                ],
+                4,
+            )
+            .unwrap(),
+        );
+        assert_eq!(vm.run(20), Some(-1));
+        assert_eq!(vm.byte_array(ObjectId(1)), Some([-1i8].as_slice()));
+        assert_eq!(vm.int_array(ObjectId(1)), None);
+    }
+
+    #[test]
+    fn primitive_array_admission_rejects_mixed_kinds_and_nonarray_references() {
+        for code in [
+            &[0x04, 0xbc, 8, 0x03, 0x2e, 0xac][..],
+            &[0x04, 0xbc, 10, 0x03, 0x33, 0xac][..],
+            &[0x03, 0xbe, 0xac][..],
+            &[0x04, 0xbc, 10, 0x03, 0x09, 0x4f, 0x03, 0xac][..],
+        ] {
+            assert_eq!(
+                primitive_array_program(code, 5).unwrap_err().kind,
+                PrepareErrorKind::TypeMismatch
+            );
+        }
+        assert!(matches!(
+            primitive_array_program(&[0x04, 0xbc, 4, 0xbe, 0xac], 1)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::UnsupportedMethod(_)
+        ));
+        let env = ClassEnvironment::bootstrap();
+        for descriptor in [
+            b"L[I;".as_slice(),
+            b"L[B;",
+            b"[[I",
+            b"[Ljava/lang/Object;",
+            b"[Z",
+        ] {
+            assert!(parse_field_descriptor(descriptor, &env).is_none());
+        }
+        for descriptor in [b"(L[I;)I".as_slice(), b"()[[I", b"()[Z"] {
+            assert!(parse_reference_descriptor_in(descriptor, &env).is_none());
+        }
+    }
+
+    #[test]
+    fn array_record_decode_checks_budget_and_metadata_before_payload_allocation() {
+        let env = ClassEnvironment::bootstrap();
+        let record = |tag: u16, complete: u8, length: u32, payload: &[u8], trace: u8| {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(&1u16.to_be_bytes());
+            bytes.extend_from_slice(&tag.to_be_bytes());
+            bytes.push(complete);
+            bytes.extend_from_slice(&length.to_be_bytes());
+            bytes.extend_from_slice(payload);
+            bytes.push(trace);
+            bytes
+        };
+        let valid = record(10, 1, 2, &[128, 255], 0);
+        let mut budget = 0;
+        let decoded = decode_object_record(
+            &mut CheckpointReader::new(&valid),
+            1,
+            &env,
+            true,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(
+            decoded.body,
+            ObjectBody::ByteArray(vec![-128, -1].into_boxed_slice())
+        );
+        assert_eq!(budget, 2);
+        for (bytes, allowed, used, expected) in [
+            (valid.clone(), false, 0, CheckpointError::InvalidObjectGraph),
+            (
+                record(9, 0, 0, &[], 0),
+                true,
+                0,
+                CheckpointError::InvalidObjectGraph,
+            ),
+            (
+                record(10, 1, 0, &[], 1),
+                true,
+                0,
+                CheckpointError::InvalidEncoding,
+            ),
+            (
+                record(9, 1, MAX_ARRAY_ELEMENTS as u32 + 1, &[], 0),
+                true,
+                0,
+                CheckpointError::InputTooLarge,
+            ),
+            (
+                record(9, 1, 2, &[], 0),
+                true,
+                MAX_ARRAY_PAYLOAD_BYTES - 4,
+                CheckpointError::InputTooLarge,
+            ),
+            (
+                record(9, 1, 2, &[], 0),
+                true,
+                0,
+                CheckpointError::InvalidLength,
+            ),
+        ] {
+            let mut budget = used;
+            assert_eq!(
+                decode_object_record(
+                    &mut CheckpointReader::new(&bytes),
+                    1,
+                    &env,
+                    allowed,
+                    &mut budget
+                ),
+                Err(expected)
+            );
+        }
+    }
+
     #[test]
     fn integer_multiplication_wraps_to_the_low_32_bits() {
         // sipush -32768; sipush -32768; imul; iconst_3; imul; ireturn
@@ -11909,6 +12692,23 @@ mod tests {
             PrepareErrorKind::InvalidClassReference
         );
 
+        for name in [
+            b"[I".as_slice(),
+            b"[B",
+            b"java/lang/IndexOutOfBoundsException",
+            b"java/lang/ArrayIndexOutOfBoundsException",
+            b"java/lang/NegativeArraySizeException",
+        ] {
+            let mut shadow = class.clone();
+            let Constant::Class { name_index } = shadow.constant_pool[entry as usize] else {
+                unreachable!()
+            };
+            shadow.constant_pool[name_index as usize] = Constant::Utf8(name);
+            assert_eq!(
+                prepare_reference(&shadow).unwrap_err().kind,
+                PrepareErrorKind::InvalidClassReference
+            );
+        }
         let mut wrong_superclass = class;
         wrong_superclass.super_class = entry;
         assert_eq!(
@@ -12461,7 +13261,7 @@ mod tests {
             "only the implicit NPE is allocated"
         );
         assert_eq!(put_vm.objects[0].class, ClassId::NullPointerException);
-        assert!(put_vm.objects[0].fields.is_empty());
+        assert!(put_vm.objects[0].instance_fields().unwrap().is_empty());
         let exception = put_vm.uncaught_exception().expect("guest NPE outcome");
         assert_eq!(
             put_vm.exception_class_name(exception),
@@ -13919,7 +14719,7 @@ mod tests {
             class: ClassId::User(0),
             construction_complete: true,
             throwable_trace: None,
-            fields,
+            body: ObjectBody::Instance(fields),
         });
         machine.monitors[0] = Some(MonitorRecord {
             owner_thread: Some(1),
