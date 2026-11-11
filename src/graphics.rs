@@ -21,6 +21,103 @@ pub struct RgbLayout {
     pub scanlength: i32,
 }
 
+/// MIDP 2.0 Sprite transform values, also used by Graphics.drawRegion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ImageTransform {
+    None = 0,
+    MirrorRot180 = 1,
+    Mirror = 2,
+    Rot180 = 3,
+    MirrorRot270 = 4,
+    Rot90 = 5,
+    Rot270 = 6,
+    MirrorRot90 = 7,
+}
+
+impl TryFrom<i32> for ImageTransform {
+    type Error = GraphicsError;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::None),
+            1 => Ok(Self::MirrorRot180),
+            2 => Ok(Self::Mirror),
+            3 => Ok(Self::Rot180),
+            4 => Ok(Self::MirrorRot270),
+            5 => Ok(Self::Rot90),
+            6 => Ok(Self::Rot270),
+            7 => Ok(Self::MirrorRot90),
+            _ => Err(GraphicsError::InvalidTransform),
+        }
+    }
+}
+
+impl ImageTransform {
+    fn dimensions(self, width: u32, height: u32) -> (u32, u32) {
+        match self {
+            Self::None | Self::Mirror | Self::Rot180 | Self::MirrorRot180 => (width, height),
+            Self::MirrorRot270 | Self::Rot90 | Self::Rot270 | Self::MirrorRot90 => (height, width),
+        }
+    }
+
+    fn source_pixel(self, x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
+        match self {
+            Self::None => (x, y),
+            Self::Mirror => (width - 1 - x, y),
+            Self::Rot180 => (width - 1 - x, height - 1 - y),
+            Self::MirrorRot180 => (x, height - 1 - y),
+            Self::Rot90 => (y, height - 1 - x),
+            Self::Rot270 => (width - 1 - y, x),
+            Self::MirrorRot90 => (width - 1 - y, height - 1 - x),
+            Self::MirrorRot270 => (y, x),
+        }
+    }
+}
+
+/// A validated image anchor: one horizontal and one vertical MIDP flag.
+/// Zero is accepted as TOP | LEFT; BASELINE is invalid for images.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageAnchor(i32);
+
+impl ImageAnchor {
+    const HORIZONTAL: i32 = 1 | 4 | 8;
+    const VERTICAL: i32 = 2 | 16 | 32;
+
+    pub const TOP_LEFT: Self = Self(16 | 4);
+
+    fn offsets(self, width: u32, height: u32) -> (i64, i64) {
+        let x = match self.0 & Self::HORIZONTAL {
+            1 => width / 2,
+            8 => width,
+            _ => 0,
+        };
+        let y = match self.0 & Self::VERTICAL {
+            2 => height / 2,
+            32 => height,
+            _ => 0,
+        };
+        (i64::from(x), i64::from(y))
+    }
+}
+
+impl TryFrom<i32> for ImageAnchor {
+    type Error = GraphicsError;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        if value == 0 {
+            return Ok(Self::TOP_LEFT);
+        }
+        if value & !(Self::HORIZONTAL | Self::VERTICAL) != 0
+            || !matches!(value & Self::HORIZONTAL, 1 | 4 | 8)
+            || !matches!(value & Self::VERTICAL, 2 | 16 | 32)
+        {
+            return Err(GraphicsError::InvalidAnchor);
+        }
+        Ok(Self(value))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphicsError {
     TargetMismatch,
@@ -28,6 +125,8 @@ pub enum GraphicsError {
     TranslationLimit,
     InvalidRegion,
     InvalidScanlength,
+    InvalidTransform,
+    InvalidAnchor,
     ArrayBounds,
 }
 
@@ -37,8 +136,10 @@ impl std::fmt::Display for GraphicsError {
             Self::TargetMismatch => "drawing state belongs to different target dimensions",
             Self::NonOpaqueTarget => "LCDUI drawing requires an opaque destination",
             Self::TranslationLimit => "translation exceeds the bounded drawing coordinate range",
-            Self::InvalidRegion => "readback region exceeds the image",
+            Self::InvalidRegion => "source region is invalid for the image",
             Self::InvalidScanlength => "readback rows must not overlap",
+            Self::InvalidTransform => "unknown image transform",
+            Self::InvalidAnchor => "invalid image anchor flags",
             Self::ArrayBounds => "RGB layout exceeds the array",
         })
     }
@@ -162,6 +263,80 @@ impl<'a> Graphics<'a> {
         self.target.fill(area, 0xff00_0000 | self.state.color);
     }
 
+    pub fn draw_image(
+        &mut self,
+        image: &Surface,
+        destination: Point,
+        anchor: ImageAnchor,
+    ) -> Result<(), GraphicsError> {
+        let (width, height) = image.dimensions();
+        self.draw_region(
+            image,
+            Region {
+                x: 0,
+                y: 0,
+                width: width as i32,
+                height: height as i32,
+            },
+            ImageTransform::None,
+            destination,
+            anchor,
+        )
+    }
+
+    /// Draws a validated source region, applying reflection before rotation and
+    /// anchoring the transformed bounds. Clipping never changes source mapping.
+    /// Rust borrows exclude source/target aliasing; a guest binding must also
+    /// reject equal logical image identities before acquiring these borrows.
+    pub fn draw_region(
+        &mut self,
+        image: &Surface,
+        region: Region,
+        transform: ImageTransform,
+        destination: Point,
+        anchor: ImageAnchor,
+    ) -> Result<(), GraphicsError> {
+        if region.width < 0 || region.height < 0 {
+            return Err(GraphicsError::InvalidRegion);
+        }
+        validate_region(image, region)?;
+        if region.width == 0 || region.height == 0 {
+            return Ok(());
+        }
+        let (width, height) = transform.dimensions(region.width as u32, region.height as u32);
+        let (anchor_x, anchor_y) = anchor.offsets(width, height);
+        let origin = (
+            i64::from(destination.x) + i64::from(self.state.translation.x) - anchor_x,
+            i64::from(destination.y) + i64::from(self.state.translation.y) - anchor_y,
+        );
+        let area = intersect_bounds(origin, (width, height), self.state.clip);
+        if area.width == 0 || area.height == 0 {
+            return Ok(());
+        }
+        let source_stride = image.dimensions().0 as usize;
+        let target_stride = self.target.dimensions().0 as usize;
+        let target = self.target.pixels_mut();
+        for y in 0..area.height {
+            let transformed_y = (i64::from(area.origin.y) + i64::from(y) - origin.1) as u32;
+            let to = (area.origin.y as usize + y as usize) * target_stride + area.origin.x as usize;
+            for x in 0..area.width {
+                let transformed_x = (i64::from(area.origin.x) + i64::from(x) - origin.0) as u32;
+                let (source_x, source_y) = transform.source_pixel(
+                    transformed_x,
+                    transformed_y,
+                    region.width as u32,
+                    region.height as u32,
+                );
+                let from = (region.y as usize + source_y as usize) * source_stride
+                    + region.x as usize
+                    + source_x as usize;
+                target[to + x as usize] =
+                    source_over(image.pixels()[from], target[to + x as usize]);
+            }
+        }
+        Ok(())
+    }
+
     /// Reads a complete validated source layout, then draws its clipped portion.
     /// Negative and overlapping source scanlines are supported. Bad layouts
     /// fail before mutation, even when the destination is entirely clipped.
@@ -212,14 +387,7 @@ pub fn read_rgb(
     layout: RgbLayout,
     region: Region,
 ) -> Result<(), GraphicsError> {
-    let (width, height) = image.dimensions();
-    if region.x < 0
-        || region.y < 0
-        || i64::from(region.x) + i64::from(region.width) > i64::from(width)
-        || i64::from(region.y) + i64::from(region.height) > i64::from(height)
-    {
-        return Err(GraphicsError::InvalidRegion);
-    }
+    validate_region(image, region)?;
     if region.width <= 0 || region.height <= 0 {
         return Ok(());
     }
@@ -227,11 +395,24 @@ pub fn read_rgb(
         return Err(GraphicsError::InvalidScanlength);
     }
     validate_layout(data.len(), layout, region.width, region.height)?;
+    let width = image.dimensions().0;
     for y in 0..region.height {
         let from = (region.y as usize + y as usize) * width as usize + region.x as usize;
         let to = (i64::from(layout.offset) + i64::from(y) * i64::from(layout.scanlength)) as usize;
         data[to..to + region.width as usize]
             .copy_from_slice(&image.pixels()[from..from + region.width as usize]);
+    }
+    Ok(())
+}
+
+fn validate_region(image: &Surface, region: Region) -> Result<(), GraphicsError> {
+    let (width, height) = image.dimensions();
+    if region.x < 0
+        || region.y < 0
+        || i64::from(region.x) + i64::from(region.width) > i64::from(width)
+        || i64::from(region.y) + i64::from(region.height) > i64::from(height)
+    {
+        return Err(GraphicsError::InvalidRegion);
     }
     Ok(())
 }
@@ -252,29 +433,27 @@ fn validate_layout(
 }
 
 fn intersect(region: Region, translation: Point, bounds: Rect) -> Rect {
-    fn span(start: i32, length: i32, translation: i32, origin: i32, extent: u32) -> (i32, u32) {
+    intersect_bounds(
+        (
+            i64::from(region.x) + i64::from(translation.x),
+            i64::from(region.y) + i64::from(translation.y),
+        ),
+        (region.width.max(0) as u32, region.height.max(0) as u32),
+        bounds,
+    )
+}
+
+fn intersect_bounds(origin: (i64, i64), size: (u32, u32), bounds: Rect) -> Rect {
+    fn span(start: i64, length: u32, origin: i32, extent: u32) -> (i32, u32) {
         let first = i64::from(origin);
         let last = first + i64::from(extent);
-        let start = i64::from(start) + i64::from(translation);
-        let end = start + i64::from(length.max(0));
+        let end = start + i64::from(length);
         let clipped_start = start.clamp(first, last);
         let clipped_end = end.clamp(first, last).max(clipped_start);
         (clipped_start as i32, (clipped_end - clipped_start) as u32)
     }
-    let (x, width) = span(
-        region.x,
-        region.width,
-        translation.x,
-        bounds.origin.x,
-        bounds.width,
-    );
-    let (y, height) = span(
-        region.y,
-        region.height,
-        translation.y,
-        bounds.origin.y,
-        bounds.height,
-    );
+    let (x, width) = span(origin.0, size.0, bounds.origin.x, bounds.width);
+    let (y, height) = span(origin.1, size.1, bounds.origin.y, bounds.height);
     Rect {
         origin: Point { x, y },
         width,

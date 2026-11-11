@@ -24,6 +24,18 @@ An empty destination draws nothing. RGB channels use integer
 `(source * alpha + destination * (255 - alpha) + 127) / 255`;
 this rounding is project policy. Destinations stay opaque.
 
+`draw_image` and `draw_region` compose source ARGB pixels in call order without
+using the current drawing color. Regions support all eight MIDP image
+transforms, with reflection before clockwise rotation. Anchors position the
+transformed bounds; this backend rounds a center offset down for odd extents.
+Source bounds, transform values and anchor flags are validated before drawing.
+A zero-sized valid region draws nothing; negative sizes are rejected by local
+region policy. Clipping preserves the source-to-destination mapping.
+Coordinate arithmetic remains widened
+through anchoring and translation, including near signed-integer limits.
+The Rust borrowing boundary excludes self-drawing. Guest bindings must reject
+equal logical image identities as required by `drawRegion`.
+
 `read_rgb` copies exact logical ARGB words with no drawing translation or clip.
 It rejects a region beyond the image, overlapping output scanlines, and array
 overflow before changing the output array. Negative scanline strides work.
@@ -37,8 +49,12 @@ policy; mapping it to a guest outcome requires a separate contract.
 
 The API behavior references are the Oracle-hosted **MIDP 2.0 / JSR 118**
 [Graphics class](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
-(coordinate system, clipping, `translate`, `setColor(int)`, `fillRect`, `drawRGB`)
+(coordinate system, clipping, image anchors, `translate`, `setColor(int)`,
+`fillRect`, `drawRGB`, `drawImage`, `drawRegion`)
 and [Image.getRGB](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html#getRGB(int[],%20int,%20int,%20int,%20int,%20int,%20int)).
+The [Sprite transform fields](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html)
+define the interoperable transform values; Sprite objects, animation and
+collision methods are not implemented here.
 The pages carry a 2006 notice; their linked
 [API documentation terms](https://docs.oracle.com/javame/license.html)
 distinguish internal evaluation from a conditional compliant-implementation
@@ -101,18 +117,18 @@ Host pause/speed settings remain governed by the existing session contract.
 
 ## Reproduction and limits
 
-`cargo test --locked --test graphics_tests --test presentation_tests` exercises
+`cargo test --locked --test graphics_tests --test image_drawing_tests --test presentation_tests` exercises
 pixels, clip/translation, alpha, signed layouts, atomic rejection, distinct
-render/output sizes and input mapping. These are original Rust tests, with no
-guest JAR or third-party sample. The following writes an original 96x64 CPU
-raster at 384x256 output and checks
-logical readback/input mapping. That output is upscaled, not higher-resolution
+render/output sizes, input mapping and transformed image composition. These
+are original Rust tests, with no guest JAR or third-party sample. The following
+writes an original 96x64 CPU raster at 384x256 output and checks logical
+readback/input mapping. That output is upscaled, not higher-resolution
 rasterization. Neither command is evidence that a MIDlet or commercial game ran.
 
 ```sh
 cargo run --locked --example graphics_probe -- output.ppm
 ```
 
-Image transforms, fonts, lines/arcs, PNG decoding, Canvas/display lifecycle,
+Fonts, lines/arcs, PNG decoding, Canvas/display lifecycle,
 guest event dispatch, M3G, Mascot Capsule, shaders and graphics-state checkpoint
 integration remain outside this increment.

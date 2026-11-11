@@ -2,7 +2,9 @@
 //! Original CPU raster probe, not a guest MIDlet or compatibility test.
 use std::io::Write;
 
-use j2me_vm::graphics::{read_rgb, Graphics, GraphicsState, Region, RgbLayout};
+use j2me_vm::graphics::{
+    read_rgb, Graphics, GraphicsState, ImageAnchor, ImageTransform, Region, RgbLayout,
+};
 use j2me_vm::presentation::Presentation;
 use j2me_vm::surface::{Point, Surface};
 
@@ -58,6 +60,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         width: 64,
         height: 1,
     });
+
+    graphics.state_mut().translate(Point { x: -8, y: -12 })?;
+    graphics.state_mut().set_clip(Region {
+        x: 0,
+        y: 0,
+        width: 96,
+        height: 64,
+    });
+    let image = Surface::from_pixels(
+        3,
+        2,
+        Box::new([
+            0xffff_6060,
+            0xffff_d060,
+            0xff60_ff60,
+            0xff60_ffff,
+            0xff60_60ff,
+            0xffff_60ff,
+        ]),
+    )?;
+    graphics.draw_image(&image, Point { x: 0, y: 56 }, ImageAnchor::TOP_LEFT)?;
+    for value in 0..8 {
+        graphics.draw_region(
+            &image,
+            Region {
+                x: 0,
+                y: 0,
+                width: 3,
+                height: 2,
+            },
+            ImageTransform::try_from(value)?,
+            Point {
+                x: 8 + value * 11,
+                y: 56,
+            },
+            ImageAnchor::TOP_LEFT,
+        )?;
+    }
 
     let mut readback = [0; 96 * 64];
     read_rgb(
