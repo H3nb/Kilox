@@ -206,6 +206,14 @@ and [wire-8 extension](wp04-host-feasibility-contract.md#primitive-array-checkpo
 own the limits and recovery rules. These arrays provide backing storage for
 future LCDUI and resource bindings; they do not implement those guest APIs.
 
+The standard System.arraycopy signature now copies those primitive arrays,
+including overlap and validated failure paths. Typed helper calls use the
+existing local-word budget rather than a separate three-parameter cap.
+Original wide static/virtual/interface calls and arraycopy continuations run
+and restore; the owning execution and codec contracts above define this
+unpublished subset. This is not the complete System class or a general
+native library interface.
+
 A three-process probe launched one object from the original
 `session-archive.jar` through its constructor, activated an inherited
 callback, and saved a 3,736-byte image. A fresh process recovered the same

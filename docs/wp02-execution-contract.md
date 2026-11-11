@@ -360,7 +360,8 @@ method targets the guest class, preparation rejects it when `ACC_ABSTRACT` is
 set, because that class cannot be instantiated by this bounded slice.
 The selected entry remains an ordinary static `()I` method. Reachable static
 helpers remain same-class, concrete and unsynchronized; they may take at most
-three one-slot arguments and return
+three one-slot arguments in the original W13 proof (superseded by the
+[local wider-call bound](#local-systemarraycopy-and-wider-calls)) and return
 `int`, `void`, or an admitted reference. Reference descriptors may name only
 Object, Throwable, or the exact guest class. Arrays, other guest classes,
 instance helpers (apart from the admitted constructor), cross-class calls and
@@ -492,7 +493,8 @@ breakpoint or debugger service.
 
 Preparation retains the existing 4096-byte Code, 64-stack-slot, 64-local-slot,
 64-method, 64-frame and 32-handler bounds; the project-policy limits are 64
-field definitions and three one-slot helper arguments. Reached symbolic references,
+field definitions; its original three-argument helper limit is superseded by
+the local wider-call bound below. Reached symbolic references,
 field/value types, constructor ownership/use, branch boundaries and stack
 effects must be validated before machine creation. Object-limit, call-depth
 and unsupported-null-field failures are terminal host-policy outcomes. A
@@ -858,3 +860,42 @@ instruction preserves PC, operands and heap contents. Read-only Rust array
 views borrow that heap; they neither inject guest references nor expose a
 general native writeback mechanism. This increment supplies storage for
 future graphics/resource bindings, not those guest APIs themselves.
+
+## Local System.arraycopy and wider calls
+
+The typed single-class and closed-bundle preparers bind exact `invokestatic`
+`java/lang/System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V` to a
+synchronous heap operation. No guest System class or native pointer is created.
+Guest definitions of `java/lang/System` are rejected in both preparers so
+application bytecode cannot shadow the intrinsic owner. Other System methods
+and general class-library/native binding remain unsupported.
+
+Within the available int[]/byte[] types, null operands raise
+NullPointerException first. Non-array objects or different primitive component
+types then raise ArrayStoreException, a RuntimeException subclass. Only after
+those checks do negative/out-of-range offsets or lengths raise
+IndexOutOfBoundsException. Invalid calls preserve destination contents. Empty
+copies still validate kinds and ranges; an offset at the array length is
+valid for zero elements. Self-copy retains original source elements when
+ranges overlap. One successful copy consumes one guest instruction, bounded
+by the existing array payload limit; it creates no second guest array.
+Reference-array assignment and its partial-copy failure rules remain outside
+the available type subset. ArrayStoreException constructors/messages are not
+bound.
+
+The behavior basis is the Oracle-hosted CLDC 1.1
+[System.arraycopy contract](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html)
+and [ArrayStoreException hierarchy](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ArrayStoreException.html).
+The [existing specification-use restriction](licensing-and-provenance.md)
+remains unresolved; this is unpublished original local evidence.
+
+Typed helper signatures now use the existing 64-local-word frame budget
+instead of a separate three-parameter limit. Each long consumes two local
+words, and instance invocation also needs its receiver word. Caller stack
+and callee local budgets still apply. The normative word-count model is
+[JVMS Second Edition §4.3.3](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html);
+64 is the smaller host resource policy, not the JVM's 255-word limit.
+Static, virtual and interface calls retain order, aliases and category-2
+slots through explicit frames and restore. The project-private SessionService
+interface still has its own three-int limit; it is not a replacement for
+standard LCDUI signatures.

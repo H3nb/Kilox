@@ -22,6 +22,10 @@ pub(crate) const MAX_ARRAY_CHECKPOINT_BYTES: usize = 8 * 1024 * 1024;
 const ARRAY_CHECKPOINT_FORMAT_VERSION: u16 = 8;
 const ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 8;
 const SCHEDULER_ARRAY_RUNTIME_VERSION: u16 = 19;
+const ARRAYCOPY_CHECKPOINT_RUNTIME_VERSION: u16 = 9;
+const SCHEDULER_ARRAYCOPY_RUNTIME_VERSION: u16 = 20;
+const SYSTEM_CLASS_NAME: &[u8] = b"java/lang/System";
+const SYSTEM_ARRAYCOPY_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;ILjava/lang/Object;II)V";
 const MAX_THREADS: usize = 64;
 const MAX_CALLBACK_ENTRIES: usize = 64;
 const MAX_CLASSES: usize = 64;
@@ -53,6 +57,10 @@ pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
+
+fn is_system_arraycopy(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
+    owner == SYSTEM_CLASS_NAME && name == b"arraycopy" && descriptor == SYSTEM_ARRAYCOPY_DESCRIPTOR
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BundleMode {
@@ -406,6 +414,7 @@ enum Op {
     ArrayLength,
     ArrayLoad(ArrayKind),
     ArrayStore(ArrayKind),
+    ArrayCopy,
     AddLong,
     SubtractLong,
     NegateLong,
@@ -460,6 +469,7 @@ enum ClassId {
     IndexOutOfBoundsException,
     ArrayIndexOutOfBoundsException,
     NegativeArraySizeException,
+    ArrayStoreException,
     User(u16),
 }
 
@@ -494,10 +504,11 @@ fn is_array_exception(class: ClassId) -> bool {
         ClassId::IndexOutOfBoundsException
             | ClassId::ArrayIndexOutOfBoundsException
             | ClassId::NegativeArraySizeException
+            | ClassId::ArrayStoreException
     )
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 11;
+const BOOTSTRAP_CLASS_COUNT: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -573,6 +584,11 @@ impl ClassEnvironment {
             (
                 ClassId::NegativeArraySizeException,
                 b"java/lang/NegativeArraySizeException".as_slice(),
+                Some(ClassId::RuntimeException),
+            ),
+            (
+                ClassId::ArrayStoreException,
+                b"java/lang/ArrayStoreException".as_slice(),
                 Some(ClassId::RuntimeException),
             ),
         ];
@@ -1623,6 +1639,21 @@ impl MethodProgram {
                     out.stack.push(VerificationValue::Reference(kind.class()));
                     vec![index + 1]
                 }
+                Op::ArrayCopy => {
+                    for expected in [
+                        ValueType::Int,
+                        ValueType::Int,
+                        ValueType::Reference(ClassId::Object),
+                        ValueType::Int,
+                        ValueType::Reference(ClassId::Object),
+                    ] {
+                        let actual = pop_type(&mut out.stack, instruction.pc)?;
+                        if !assignable_to(actual, expected, environment) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    vec![index + 1]
+                }
                 Op::ArrayLength => {
                     let reference = pop_type(&mut out.stack, instruction.pc)?;
                     if !matches!(
@@ -2373,7 +2404,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::NullPointerException
         | ClassId::IllegalMonitorStateException
         | ClassId::IndexOutOfBoundsException
-        | ClassId::NegativeArraySizeException => Some(ClassId::RuntimeException),
+        | ClassId::NegativeArraySizeException
+        | ClassId::ArrayStoreException => Some(ClassId::RuntimeException),
     }
 }
 
@@ -2407,6 +2439,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
             Some(ClassId::ArrayIndexOutOfBoundsException)
         }
         b"java/lang/NegativeArraySizeException" => Some(ClassId::NegativeArraySizeException),
+        b"java/lang/ArrayStoreException" => Some(ClassId::ArrayStoreException),
         name if name == guest_name => Some(ClassId::User(0)),
         _ => None,
     }
@@ -2427,7 +2460,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::ByteArray
         | ClassId::IndexOutOfBoundsException
         | ClassId::ArrayIndexOutOfBoundsException
-        | ClassId::NegativeArraySizeException => None,
+        | ClassId::NegativeArraySizeException
+        | ClassId::ArrayStoreException => None,
     }
 }
 
@@ -2505,6 +2539,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::IndexOutOfBoundsException => Some("java.lang.IndexOutOfBoundsException"),
         ClassId::ArrayIndexOutOfBoundsException => Some("java.lang.ArrayIndexOutOfBoundsException"),
         ClassId::NegativeArraySizeException => Some("java.lang.NegativeArraySizeException"),
+        ClassId::ArrayStoreException => Some("java.lang.ArrayStoreException"),
         ClassId::User(_) => None,
     }
 }
@@ -3041,6 +3076,7 @@ impl IntProgram {
         if class.major_version != 48
             || class.minor_version != 0
             || class_id_for_name(guest_name, b"").is_some()
+            || guest_name == SYSTEM_CLASS_NAME
             || !class.interfaces.is_empty()
             || referenced_class_name(class, class.super_class, 0)? != OBJECT_NAME
         {
@@ -3427,6 +3463,10 @@ impl IntProgram {
                     Op::Invoke(cp_index) => {
                         let (owner, target_name, descriptor) =
                             method_reference(class, cp_index, instruction.pc)?;
+                        if is_system_arraycopy(owner, target_name, descriptor) {
+                            instruction.op = Op::ArrayCopy;
+                            continue;
+                        }
                         if owner != guest_name {
                             return Err(error(
                                 instruction.pc,
@@ -3887,7 +3927,7 @@ fn parse_reference_descriptor(
         parameters.push(parse_reference_descriptor_type(
             signature, &mut at, close, guest_name,
         )?);
-        if parameters.len() > 3 {
+        if parameter_local_slots(&parameters, false) > MAX_LOCALS {
             return None;
         }
     }
@@ -3935,7 +3975,7 @@ fn parse_reference_descriptor_in(
                 environment,
             )?);
         }
-        if parameters.len() > 3 {
+        if parameter_local_slots(&parameters, false) > MAX_LOCALS {
             return None;
         }
     }
@@ -4434,7 +4474,10 @@ fn build_class_environment(
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
-        if environment.by_name.contains_key(name) || names.iter().any(|other| other == name) {
+        if environment.by_name.contains_key(name)
+            || name == SYSTEM_CLASS_NAME
+            || names.iter().any(|other| other == name)
+        {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
         let id = ClassId::User(u16::try_from(index).map_err(|_| {
@@ -5158,6 +5201,10 @@ fn prepare_bundle_program(
                 Op::Invoke(cp) => {
                     let (target_owner, name, descriptor) =
                         method_reference(class, cp, instruction.pc)?;
+                    if is_system_arraycopy(target_owner, name, descriptor) {
+                        instruction.op = Op::ArrayCopy;
+                        continue;
+                    }
                     let symbolic_owner =
                         environment.id_for_name(target_owner).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
@@ -6425,6 +6472,76 @@ impl IntMachine {
         }
     }
 
+    fn copy_primitive_array(
+        &mut self,
+        source: Value,
+        source_offset: i32,
+        destination: Value,
+        destination_offset: i32,
+        length: i32,
+    ) -> Result<(), ClassId> {
+        if source == Value::Null || destination == Value::Null {
+            return Err(ClassId::NullPointerException);
+        }
+        let (Value::Object(source), Value::Object(destination)) = (source, destination) else {
+            unreachable!("verified arraycopy references")
+        };
+        let source_index = source.0 - 1;
+        let destination_index = destination.0 - 1;
+        let source_object = &self.objects[source_index];
+        let destination_object = &self.objects[destination_index];
+        if !is_array_class(source_object.class) || source_object.class != destination_object.class {
+            return Err(ClassId::ArrayStoreException);
+        }
+        let source_len = source_object.array_len().expect("validated array body");
+        let destination_len = destination_object
+            .array_len()
+            .expect("validated array body");
+        if source_offset < 0 || destination_offset < 0 || length < 0 {
+            return Err(ClassId::IndexOutOfBoundsException);
+        }
+        let source_offset = source_offset as usize;
+        let destination_offset = destination_offset as usize;
+        let length = length as usize;
+        let source_end = source_offset
+            .checked_add(length)
+            .filter(|end| *end <= source_len)
+            .ok_or(ClassId::IndexOutOfBoundsException)?;
+        let destination_end = destination_offset
+            .checked_add(length)
+            .filter(|end| *end <= destination_len)
+            .ok_or(ClassId::IndexOutOfBoundsException)?;
+        if source == destination {
+            match &mut self.objects[source_index].body {
+                ObjectBody::IntArray(values) => {
+                    values.copy_within(source_offset..source_end, destination_offset)
+                }
+                ObjectBody::ByteArray(values) => {
+                    values.copy_within(source_offset..source_end, destination_offset)
+                }
+                ObjectBody::Instance(_) => unreachable!("validated arraycopy kind"),
+            }
+        } else {
+            let (source, destination) = if source_index < destination_index {
+                let (before, after) = self.objects.split_at_mut(destination_index);
+                (&before[source_index], &mut after[0])
+            } else {
+                let (before, after) = self.objects.split_at_mut(source_index);
+                (&after[0], &mut before[destination_index])
+            };
+            match (&source.body, &mut destination.body) {
+                (ObjectBody::IntArray(from), ObjectBody::IntArray(to)) => to
+                    [destination_offset..destination_end]
+                    .copy_from_slice(&from[source_offset..source_end]),
+                (ObjectBody::ByteArray(from), ObjectBody::ByteArray(to)) => to
+                    [destination_offset..destination_end]
+                    .copy_from_slice(&from[source_offset..source_end]),
+                _ => unreachable!("validated matching arraycopy kinds"),
+            }
+        }
+        Ok(())
+    }
+
     fn allocate_array(
         &mut self,
         kind: ArrayKind,
@@ -7625,6 +7742,28 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
 
+        if instruction.op == Op::ArrayCopy {
+            let start = self.frames[current].stack.len() - 5;
+            let operands = &self.frames[current].stack[start..];
+            let (Value::Int(source_offset), Value::Int(destination_offset), Value::Int(length)) =
+                (operands[1], operands[3], operands[4])
+            else {
+                unreachable!("verified arraycopy integer arguments")
+            };
+            if let Err(exception) = self.copy_primitive_array(
+                operands[0],
+                source_offset,
+                operands[2],
+                destination_offset,
+                length,
+            ) {
+                return self.throw_implicit_exception(exception, instruction.pc, owns_monitor);
+            }
+            let frame = &mut self.frames[current];
+            frame.stack.truncate(start);
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if let Op::NewArray(kind) = instruction.op {
             let Some(Value::Int(length)) = self.frames[current].stack.last().copied() else {
                 unreachable!("verified array size")
@@ -7956,7 +8095,8 @@ impl IntMachine {
             | Op::NewArray(_)
             | Op::ArrayLength
             | Op::ArrayLoad(_)
-            | Op::ArrayStore(_) => {
+            | Op::ArrayStore(_)
+            | Op::ArrayCopy => {
                 unreachable!("handled or rejected before execution")
             }
         }
@@ -9285,6 +9425,7 @@ fn encode_checkpoint(
         return Err(CheckpointError::UnsupportedState);
     }
     let arrays = uses_arrays(&machine.program);
+    let arraycopy = uses_arraycopy(&machine.program);
     let limit = checkpoint_limit(arrays);
     let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
@@ -9310,7 +9451,7 @@ fn encode_checkpoint(
     }
     payload.u16(machine.objects.len())?;
     for (index, object) in machine.objects.iter().enumerate() {
-        encode_object_record(&mut payload, index + 1, object, arrays)?;
+        encode_object_record(&mut payload, index + 1, object, arrays, arraycopy)?;
     }
     payload.u16(machine.frames.len())?;
     for frame in &machine.frames {
@@ -9356,14 +9497,7 @@ fn encode_checkpoint(
         })
         .to_be_bytes(),
     )?;
-    image.push(
-        &(if arrays {
-            ARRAY_CHECKPOINT_RUNTIME_VERSION
-        } else {
-            CHECKPOINT_RUNTIME_SEMANTICS_VERSION
-        })
-        .to_be_bytes(),
-    )?;
+    image.push(&checkpoint_runtime_version(&machine.program).to_be_bytes())?;
     image.u32(payload.bytes.len())?;
     image.push(&[0, 0, 0, 0])?;
     image.push(&payload.bytes)?;
@@ -9510,6 +9644,7 @@ fn decode_checkpoint(
     image: &[u8],
 ) -> Result<CheckpointCandidate, CheckpointError> {
     let arrays = uses_arrays(program);
+    let arraycopy = uses_arraycopy(program);
     if image.len() > checkpoint_limit(arrays) {
         return Err(CheckpointError::InputTooLarge);
     }
@@ -9527,13 +9662,7 @@ fn decode_checkpoint(
         return Err(CheckpointError::UnsupportedFormatVersion);
     }
     let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
-    if runtime_version
-        != if arrays {
-            ARRAY_CHECKPOINT_RUNTIME_VERSION
-        } else {
-            CHECKPOINT_RUNTIME_SEMANTICS_VERSION
-        }
-    {
+    if runtime_version != checkpoint_runtime_version(program) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
     let payload_len = u32::from_be_bytes(image[12..16].try_into().expect("header slice")) as usize;
@@ -9594,6 +9723,7 @@ fn decode_checkpoint(
             index + 1,
             &program.class_environment,
             arrays,
+            arraycopy,
             &mut array_bytes,
         )?);
     }
@@ -9734,6 +9864,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::IndexOutOfBoundsException => 11,
         ClassId::ArrayIndexOutOfBoundsException => 12,
         ClassId::NegativeArraySizeException => 13,
+        ClassId::ArrayStoreException => 14,
     }
 }
 
@@ -9758,6 +9889,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         11 => Ok(ClassId::IndexOutOfBoundsException),
         12 => Ok(ClassId::ArrayIndexOutOfBoundsException),
         13 => Ok(ClassId::NegativeArraySizeException),
+        14 => Ok(ClassId::ArrayStoreException),
         0x0100..=0x013f => {
             let id = ClassId::User((tag - 0x0100) as u16);
             environment
@@ -9774,11 +9906,14 @@ fn encode_object_record(
     id: usize,
     object: &ObjectRecord,
     arrays_allowed: bool,
+    arraycopy_allowed: bool,
 ) -> Result<(), CheckpointError> {
     writer.u16(id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
-    if !arrays_allowed && (is_array_class(object.class) || is_array_exception(object.class)) {
+    if (!arrays_allowed && (is_array_class(object.class) || is_array_exception(object.class)))
+        || (!arraycopy_allowed && object.class == ClassId::ArrayStoreException)
+    {
         return Err(CheckpointError::UnsupportedState);
     }
     match &object.body {
@@ -9821,6 +9956,7 @@ fn decode_object_record(
     expected_id: usize,
     environment: &ClassEnvironment,
     arrays_allowed: bool,
+    arraycopy_allowed: bool,
     array_bytes: &mut usize,
 ) -> Result<ObjectRecord, CheckpointError> {
     if reader.u16()? != expected_id {
@@ -9832,7 +9968,9 @@ fn decode_object_record(
         1 => true,
         _ => return Err(CheckpointError::InvalidEncoding),
     };
-    if !arrays_allowed && (is_array_class(class) || is_array_exception(class)) {
+    if (!arrays_allowed && (is_array_class(class) || is_array_exception(class)))
+        || (!arraycopy_allowed && class == ClassId::ArrayStoreException)
+    {
         return Err(CheckpointError::InvalidObjectGraph);
     }
     let body = if is_array_class(class) {
@@ -9918,40 +10056,70 @@ fn uses_midlet_notifications(program: &IntProgram) -> bool {
         .any(|instruction| matches!(instruction.op, Op::MidletNotify(..)))
 }
 
-fn uses_arrays(program: &IntProgram) -> bool {
-    // Bootstrap metadata is always present; the wire profile follows prepared behavior.
-    let array_type = |value_type| match value_type {
-        ValueType::Reference(class) => is_array_class(class) || is_array_exception(class),
+fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) -> bool {
+    let matches_type = |value_type| match value_type {
+        ValueType::Reference(class) => matches(class),
         _ => false,
     };
     program
         .fields
         .iter()
-        .any(|field| array_type(field.value_type))
+        .any(|field| matches_type(field.value_type))
         || program.methods.iter().any(|method| {
-            let array_return = match method.return_type {
-                ReturnType::Reference(class) => is_array_class(class) || is_array_exception(class),
+            let matches_return = match method.return_type {
+                ReturnType::Reference(class) => matches(class),
                 _ => false,
             };
-            is_array_exception(method.owner)
-                || method.parameters.iter().copied().any(array_type)
-                || array_return
-                || method
-                    .exception_handlers
-                    .iter()
-                    .any(|handler| handler.catch_class.is_some_and(is_array_exception))
-                || method
-                    .instructions
-                    .iter()
-                    .any(|instruction| match instruction.op {
-                        Op::NewArray(_)
-                        | Op::ArrayLength
-                        | Op::ArrayLoad(_)
-                        | Op::ArrayStore(_) => true,
-                        Op::AllocateObject(class) => is_array_exception(class),
-                        _ => false,
-                    })
+            matches(method.owner)
+            || method.parameters.iter().copied().any(matches_type)
+            || matches_return
+            || method
+                .exception_handlers
+                .iter()
+                .any(|handler| handler.catch_class.is_some_and(matches))
+            || method.instructions.iter().any(
+                |instruction| matches!(instruction.op, Op::AllocateObject(class) if matches(class)),
+            )
         })
+}
+
+fn uses_arraycopy(program: &IntProgram) -> bool {
+    program_references_class(program, |class| class == ClassId::ArrayStoreException)
+        || program
+            .methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| instruction.op == Op::ArrayCopy)
+}
+
+fn uses_arrays(program: &IntProgram) -> bool {
+    // Bootstrap metadata is always present; the wire profile follows prepared behavior.
+    program_references_class(program, |class| {
+        is_array_class(class) || is_array_exception(class)
+    }) || program
+        .methods
+        .iter()
+        .flat_map(|method| &method.instructions)
+        .any(|instruction| {
+            matches!(
+                instruction.op,
+                Op::NewArray(_)
+                    | Op::ArrayLength
+                    | Op::ArrayLoad(_)
+                    | Op::ArrayStore(_)
+                    | Op::ArrayCopy
+            )
+        })
+}
+
+fn checkpoint_runtime_version(program: &IntProgram) -> u16 {
+    if uses_arraycopy(program) {
+        ARRAYCOPY_CHECKPOINT_RUNTIME_VERSION
+    } else if uses_arrays(program) {
+        ARRAY_CHECKPOINT_RUNTIME_VERSION
+    } else {
+        CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+    }
 }
 
 fn checkpoint_limit(arrays: bool) -> usize {
@@ -9963,7 +10131,9 @@ fn checkpoint_limit(arrays: bool) -> usize {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_arrays(program) {
+    if uses_arraycopy(program) {
+        SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
+    } else if uses_arrays(program) {
         SCHEDULER_ARRAY_RUNTIME_VERSION
     } else if uses_midlet_notifications(program) {
         SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
@@ -10015,6 +10185,7 @@ fn encode_scheduler_checkpoint(
         return Err(CheckpointError::UnsupportedState);
     }
     let arrays = uses_arrays(&machine.engine.program);
+    let arraycopy = uses_arraycopy(&machine.engine.program);
     let limit = checkpoint_limit(arrays);
     let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
     encode_program_identity(&mut payload, identity)?;
@@ -10050,7 +10221,7 @@ fn encode_scheduler_checkpoint(
     }
     payload.u16(machine.engine.objects.len())?;
     for (index, object) in machine.engine.objects.iter().enumerate() {
-        encode_object_record(&mut payload, index + 1, object, arrays)?;
+        encode_object_record(&mut payload, index + 1, object, arrays, arraycopy)?;
     }
     let active_monitors = machine
         .monitors
@@ -10181,6 +10352,7 @@ fn decode_scheduler_checkpoint(
     image: &[u8],
 ) -> Result<SchedulerCheckpointCandidate, CheckpointError> {
     let arrays = uses_arrays(program);
+    let arraycopy = uses_arraycopy(program);
     if image.len() > checkpoint_limit(arrays) {
         return Err(CheckpointError::InputTooLarge);
     }
@@ -10213,6 +10385,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -10228,7 +10401,11 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
-    if (runtime_version == SCHEDULER_ARRAY_RUNTIME_VERSION) != arrays
+    if matches!(
+        runtime_version,
+        SCHEDULER_ARRAY_RUNTIME_VERSION | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
+    ) != arrays
+        || (runtime_version == SCHEDULER_ARRAYCOPY_RUNTIME_VERSION) != arraycopy
         || is_midlet_runtime_version(runtime_version) != is_midlet_runtime_version(expected_runtime)
     {
         return Err(CheckpointError::ProgramMismatch);
@@ -10303,6 +10480,7 @@ fn decode_scheduler_checkpoint(
             index + 1,
             &program.class_environment,
             arrays,
+            arraycopy,
             &mut array_bytes,
         )?);
     }
@@ -11336,6 +11514,7 @@ fn validate_throwable_trace(
                         | Op::ArrayLength
                         | Op::ArrayLoad(_)
                         | Op::ArrayStore(_)
+                        | Op::ArrayCopy
                 );
             let implicit_monitor_fault = object_class == ClassId::IllegalMonitorStateException
                 && instruction.op == Op::MonitorExit;
@@ -11343,10 +11522,16 @@ fn validate_throwable_trace(
                 && matches!(instruction.op, Op::ArrayLoad(_) | Op::ArrayStore(_)))
                 || (object_class == ClassId::NegativeArraySizeException
                     && matches!(instruction.op, Op::NewArray(_)));
+            let implicit_copy_fault = instruction.op == Op::ArrayCopy
+                && matches!(
+                    object_class,
+                    ClassId::ArrayStoreException | ClassId::IndexOutOfBoundsException
+                );
             if !explicit_construction
                 && !implicit_null_fault
                 && !implicit_monitor_fault
                 && !implicit_array_fault
+                && !implicit_copy_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -12097,6 +12282,56 @@ mod tests {
     }
 
     #[test]
+    fn typed_descriptors_count_argument_words_against_the_frame_bound() {
+        let environment = ClassEnvironment::test_environment();
+        for (component, accepted, rejected) in [("I", 64, 65), ("J", 32, 33)] {
+            let signature = format!("({})I", component.repeat(accepted));
+            let parsed = parse_reference_descriptor_in(signature.as_bytes(), &environment).unwrap();
+            assert_eq!(parameter_local_slots(&parsed.0, false), MAX_LOCALS);
+            assert!(parse_reference_descriptor(signature.as_bytes(), b"TestGuest").is_some());
+            let code = Code {
+                max_stack: 1,
+                max_locals: MAX_LOCALS as u16,
+                instructions: &[0x03, 0xac],
+                exceptions: Vec::new(),
+                attributes: Vec::new(),
+            };
+            let admission = OpcodeAdmission {
+                calls: true,
+                references: true,
+                monitors: false,
+            };
+            assert!(MethodProgram::decode_typed_with_admission(
+                &code,
+                parsed.0.clone(),
+                ReturnType::Int,
+                ClassId::User(0),
+                false,
+                admission,
+                true
+            )
+            .is_ok());
+            assert_eq!(
+                MethodProgram::decode_typed_with_admission(
+                    &code,
+                    parsed.0,
+                    ReturnType::Int,
+                    ClassId::User(0),
+                    false,
+                    admission,
+                    false
+                )
+                .unwrap_err()
+                .kind,
+                PrepareErrorKind::InvalidLocal
+            );
+            let too_wide = format!("({})I", component.repeat(rejected));
+            assert!(parse_reference_descriptor_in(too_wide.as_bytes(), &environment).is_none());
+            assert!(parse_reference_descriptor(too_wide.as_bytes(), b"TestGuest").is_none());
+        }
+    }
+
+    #[test]
     fn primitive_array_admission_rejects_mixed_kinds_and_nonarray_references() {
         for code in [
             &[0x04, 0xbc, 8, 0x03, 0x2e, 0xac][..],
@@ -12150,6 +12385,7 @@ mod tests {
             1,
             &env,
             true,
+            false,
             &mut budget,
         )
         .unwrap();
@@ -12160,6 +12396,12 @@ mod tests {
         assert_eq!(budget, 2);
         for (bytes, allowed, used, expected) in [
             (valid.clone(), false, 0, CheckpointError::InvalidObjectGraph),
+            (
+                record(14, 1, 0, &[], 0),
+                true,
+                0,
+                CheckpointError::InvalidObjectGraph,
+            ),
             (
                 record(9, 0, 0, &[], 0),
                 true,
@@ -12198,6 +12440,7 @@ mod tests {
                     1,
                     &env,
                     allowed,
+                    false,
                     &mut budget
                 ),
                 Err(expected)
@@ -12698,6 +12941,8 @@ mod tests {
             b"java/lang/IndexOutOfBoundsException",
             b"java/lang/ArrayIndexOutOfBoundsException",
             b"java/lang/NegativeArraySizeException",
+            b"java/lang/ArrayStoreException",
+            b"java/lang/System",
         ] {
             let mut shadow = class.clone();
             let Constant::Class { name_index } = shadow.constant_pool[entry as usize] else {
@@ -12706,6 +12951,12 @@ mod tests {
             shadow.constant_pool[name_index as usize] = Constant::Utf8(name);
             assert_eq!(
                 prepare_reference(&shadow).unwrap_err().kind,
+                PrepareErrorKind::InvalidClassReference
+            );
+            assert_eq!(
+                build_class_environment(&[shadow], false, false)
+                    .unwrap_err()
+                    .kind,
                 PrepareErrorKind::InvalidClassReference
             );
         }

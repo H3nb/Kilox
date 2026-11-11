@@ -818,3 +818,22 @@ and `generate_primitive_arrays.py`. Tests cover preparation, execution,
 validated restore and a producer that exits before another process restores
 its array-bearing checkpoint. These bounded results do not establish guest
 LCDUI bindings, a CLDC library, Java ME conformance or specification-use rights.
+
+## Original System.arraycopy and wide-call fixtures
+
+`arraycopy-45_3.jar` contains four original application classes. It covers
+int/byte self-overlap and distinct copies, null/type/range failure order,
+unchanged destinations, valid empty copies and overflow-sized ranges. The
+same sources exercise five-argument static helpers, eight-argument
+virtual/interface calls with a long parameter, and an independent callback.
+`arraycopy-midlet-45_3.jar` contains a separate original MIDlet combining
+arraycopy with notifyPaused; compile-only API declarations are excluded.
+
+ECJ 3.26.0 uses `-1.3 -g:none -warn:-unused -warn:-serial`, producing class
+45.3 without CLDC preverification. Independent LF-source compilation reproduced
+all five packaged classes. The compiler/packaging recipe, source/class/JAR
+hashes and expected values are in [manifest.json](manifest.json) and
+`generate_arraycopy.py`. Local producer/restorer processes also continued
+before and after copy, after a caught ArrayStoreException, inside a wide-call
+frame, and in generic/MIDlet callbacks. These are bounded primitive-array API
+checks, not reference-array copying, a complete CLDC library or conformance.

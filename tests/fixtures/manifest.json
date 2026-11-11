@@ -758,6 +758,92 @@
       "sha256": "3508e708def6ee87ded02eb7e5f2bebd0fdb2ba3867858d6e8c0ae946ae925ca",
       "expected": "Constructor retains int[] [41,0]. Budgeted startApp is captured with [41,1] under preparation mode 3, wire 8/runtime 19; restored start finishes Active with [41,42]. Compile-only MIDlet API stubs are excluded; no guest timer probe or full AMS claim.",
       "specification": "JVMS Second Edition chapter 6 newarray/arraylength/iaload/iastore/baload/bastore/i2b and CLDC 1.1 array exception hierarchy. Host resource caps, scheduling and checkpoint encoding are project policy; final CLDC clauses/use basis remain unresolved."
+    },
+    {
+      "path": "arraycopy-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project fixtures and packaging; compile-only API declarations are excluded",
+      "sources": [
+        {
+          "path": "java/ArrayCopyDispatch.java",
+          "sha256": "13bfc62b309ce0e7e1203100e7bfa365baff2336a8ba6b30679bd050658c31c9"
+        },
+        {
+          "path": "java/ArrayCopyReceiver.java",
+          "sha256": "a6452395864c2aba749b8b4bd7248278530fb6ce69c9db0fcd7dce306c8e9496"
+        },
+        {
+          "path": "java/ArrayCopyProof.java",
+          "sha256": "e73167d2651a8e595c21bb973ebd852a4b8916d315fa71daed466a963c43e9da"
+        },
+        {
+          "path": "java/ArrayCopyCallbackProof.java",
+          "sha256": "9c6cb5ce62b4d53ea13b148c34d55a0253d7dd833caec88d3632085641c1eb05"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 normalized to LF; independent rebuild used these exact source bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/arraycopy-classes tests/fixtures/java/ArrayCopyDispatch.java tests/fixtures/java/ArrayCopyReceiver.java tests/fixtures/java/ArrayCopyProof.java tests/fixtures/java/ArrayCopyCallbackProof.java tests/fixtures/java/ArrayCopyMidletProof.java tests/fixtures/api-notifications/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "packaging": "python tests/fixtures/generate_arraycopy.py target/arraycopy-classes; Python 3.14.4, ZIP_STORED, fixed 1980-01-01 timestamps, create_system=0, listed class order",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ArrayCopyProof.class",
+          "sha256": "1b0c4817203a3e384c4b7d6925ac841ea7a5d84d2834ac94959b926c31366d19"
+        },
+        {
+          "path": "ArrayCopyDispatch.class",
+          "sha256": "32dd77e0c386df6261f05f5425856096070d0585a4c8e3564ff7bf753eb6f26b"
+        },
+        {
+          "path": "ArrayCopyReceiver.class",
+          "sha256": "e89c68cca4a4b91249e56483fd0ce0c8b76a26b776e24d8a7a878a5893a7de7d"
+        },
+        {
+          "path": "ArrayCopyCallbackProof.class",
+          "sha256": "f2ee0b4edbf24d0c275b597e4a60021143c85d3ac9af21a8f57aab3638bf9d6b"
+        }
+      ],
+      "bytes": 2941,
+      "sha256": "bc7dfe9c6bac3fc7056ed7a811a9601d4d4edc1043a605466c07c7a60e167bfe",
+      "expected": "Primitive int/byte overlap and distinct copies preserve exact contents and aliases. Twelve outcome codes [1,1,2,2,2,3,3,3,3,3,0,0] distinguish null, array-store, range and valid empty copies while retaining destinations. Static five-argument helpers and eight-argument virtual/interface calls with long slots execute and restore; wideDispatch returns 56. Before/after-copy and caught ArrayStoreException checkpoints continue without repeating the effect. An independently spawned callback retains runtime 20.",
+      "specification": "CLDC 1.1 System.arraycopy and ArrayStoreException API contracts; JVMS Second Edition 4.3.3 parameter word model. Host frame budgets, checkpoint versions and callback control remain project policy; no certification or rights clearance."
+    },
+    {
+      "path": "arraycopy-midlet-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project fixtures and packaging; compile-only API declarations are excluded",
+      "sources": [
+        {
+          "path": "java/ArrayCopyMidletProof.java",
+          "sha256": "53bfd00f8f1c1d14e101424af9fe2e67a60197f3722155eae8d4de1131fb21bb"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 normalized to LF; independent rebuild used these exact source bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/arraycopy-classes tests/fixtures/java/ArrayCopyDispatch.java tests/fixtures/java/ArrayCopyReceiver.java tests/fixtures/java/ArrayCopyProof.java tests/fixtures/java/ArrayCopyCallbackProof.java tests/fixtures/java/ArrayCopyMidletProof.java tests/fixtures/api-notifications/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "packaging": "python tests/fixtures/generate_arraycopy.py target/arraycopy-classes; Python 3.14.4, ZIP_STORED, fixed 1980-01-01 timestamps, create_system=0, listed class order",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ArrayCopyMidletProof.class",
+          "sha256": "c02bc201ec40b3f47d90a1b54b4ddbec3e51bda8b53e4b695d0b5a2ebb965120"
+        }
+      ],
+      "bytes": 610,
+      "sha256": "f56d12e94518ef0bbb53e8b42a4cd0696c1f9cfc352000e9364534145c2d2c00",
+      "expected": "The constructor owns [1,2,3,4]; startApp performs an overlapping copy then notifyPaused, ending Paused with [1,1,2,3]. A mode 3/runtime 20/v3-wrapper image resumes the same receiver. Compile-only MIDlet and exception declarations are excluded.",
+      "specification": "CLDC 1.1 System.arraycopy and ArrayStoreException API contracts; JVMS Second Edition 4.3.3 parameter word model. Host frame budgets, checkpoint versions and callback control remain project policy; no certification or rights clearance."
     }
   ]
 }

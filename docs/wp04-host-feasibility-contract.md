@@ -521,3 +521,23 @@ Token 19 retains callback, timer and host-request records and admits either
 fixed slots alone or additional independently activated callbacks. It remains
 19 when those contexts exist; it never falls back to dynamic-callback token 15.
 MIDlet wrapper versions continue to describe their own lifecycle metadata.
+
+
+### Arraycopy capability in wire 8
+
+Prepared arraycopy instructions or ArrayStoreException types/handlers select
+runtime token 9 for IntMachine or 20 for SchedulerMachine. Earlier array
+programs keep 8/19. The wire remains version 8 with the same heap/body layout
+and limits. New class tag 14 denotes ArrayStoreException and uses ordinary
+instance/throwable encoding; the decoder admits it only with the new runtime
+capability, never under 8/19 or wire 7. Prepared behavior, rather than always
+present bootstrap metadata, selects that capability. Restore rejects a
+checksummed runtime downgrade before changing the target.
+
+Runtime 20 retains the same timer, host and callback fields as 19 and remains
+orthogonal to preparation modes 2/3 and MIDlet wrapper versions. Independent
+contexts keep token 20; they do not select dynamic-callback token 15. The
+creation trace for an implicit arraycopy fault ends at the original guest
+invokestatic PC. Original separate-process continuations covered before/after
+copy, caught ArrayStoreException state, wide invocation frames, an independent
+callback and a notifying MIDlet, without serializing a host continuation.
