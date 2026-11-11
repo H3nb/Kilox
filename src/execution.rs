@@ -88,21 +88,30 @@ pub struct CallbackEntry<'a> {
     pub descriptor: &'a [u8],
 }
 
-/// Selects a callback descriptor and its optional guest argument.
-/// Boolean arguments select `(Z)V` and enter the guest frame as integer 0 or 1.
+/// Selects an exact admitted callback descriptor and its guest arguments.
+/// Boolean arguments enter the frame as integer 0 or 1. Graphics arguments
+/// must identify a completed Graphics object in the target VM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallbackArgument {
     None,
     Int(i32),
     Boolean(bool),
+    IntPair(i32, i32),
+    Graphics(ObjectId),
 }
 
 impl CallbackArgument {
-    fn into_frame_argument(self) -> (&'static [u8], Option<Value>) {
+    fn into_frame_arguments(self) -> (&'static [u8], [Value; 2], usize) {
         match self {
-            Self::None => (b"()V", None),
-            Self::Int(value) => (b"(I)V", Some(Value::Int(value))),
-            Self::Boolean(value) => (b"(Z)V", Some(Value::Int(i32::from(value)))),
+            Self::None => (b"()V", [Value::Null; 2], 0),
+            Self::Int(value) => (b"(I)V", [Value::Int(value), Value::Null], 1),
+            Self::Boolean(value) => (b"(Z)V", [Value::Int(i32::from(value)), Value::Null], 1),
+            Self::IntPair(first, second) => (b"(II)V", [Value::Int(first), Value::Int(second)], 2),
+            Self::Graphics(id) => (
+                b"(Ljavax/microedition/lcdui/Graphics;)V",
+                [Value::Object(id), Value::Null],
+                1,
+            ),
         }
     }
 }
@@ -925,6 +934,13 @@ fn select_class_implementation(
     None
 }
 
+fn is_callback_descriptor(descriptor: &[u8]) -> bool {
+    matches!(
+        descriptor,
+        b"()V" | b"(I)V" | b"(Z)V" | b"(II)V" | b"(Ljavax/microedition/lcdui/Graphics;)V"
+    )
+}
+
 fn callback_member(
     environment: &ClassEnvironment,
     callback: &CallbackEntry<'_>,
@@ -939,12 +955,14 @@ fn callback_member(
             PrepareErrorKind::UnsupportedMethod("callback receiver must be a concrete guest class"),
         ));
     }
-    if !matches!(callback.descriptor, b"()V" | b"(I)V" | b"(Z)V")
+    if !is_callback_descriptor(callback.descriptor)
         || method_name_kind(callback.name, 0)? != MethodNameKind::Ordinary
     {
         return Err(error(
             0,
-            PrepareErrorKind::UnsupportedMethod("callback must have descriptor ()V, (I)V or (Z)V"),
+            PrepareErrorKind::UnsupportedMethod(
+                "callback descriptor outside the admitted argument shapes",
+            ),
         ));
     }
     let (owner, index) =
@@ -6581,6 +6599,7 @@ pub enum SchedulerActivationError {
     InvalidRoot,
     InvalidReceiver,
     UnpreparedCallback,
+    InvalidArgument,
     RootStillActive,
     ExecutionFailed,
     FrameLimit,
@@ -8806,13 +8825,13 @@ impl SchedulerMachine {
         name: &[u8],
         argument: CallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
-        let (descriptor, argument) = argument.into_frame_argument();
+        let (descriptor, arguments, count) = argument.into_frame_arguments();
         let method = self.callback_method(receiver, name, descriptor)?;
         self.activate_frame(
             launch_index,
             method,
             Some(Value::Object(receiver)),
-            argument.as_slice(),
+            &arguments[..count],
         )
     }
 
@@ -8828,10 +8847,10 @@ impl SchedulerMachine {
         if self.contexts.len() == MAX_THREADS {
             return Err(SchedulerActivationError::ContextLimit);
         }
-        let (descriptor, argument) = argument.into_frame_argument();
+        let (descriptor, arguments, count) = argument.into_frame_arguments();
         let method = self.callback_method(receiver, name, descriptor)?;
         let context =
-            self.prepare_activation(method, Some(Value::Object(receiver)), argument.as_slice())?;
+            self.prepare_activation(method, Some(Value::Object(receiver)), &arguments[..count])?;
         let id = context.id;
         self.contexts.push(context);
         self.enqueue_activation(id);
@@ -8895,6 +8914,24 @@ impl SchedulerMachine {
         receiver: Option<Value>,
         arguments: &[Value],
     ) -> Result<SchedulerContext, SchedulerActivationError> {
+        let method = &self.engine.program.methods[root_method];
+        if arguments.len() != method.parameters.len()
+            || arguments
+                .iter()
+                .copied()
+                .zip(method.parameters.iter().copied())
+                .any(|(value, expected)| {
+                    validate_typed_value(
+                        value,
+                        expected,
+                        &self.engine.program,
+                        &self.engine.objects,
+                    )
+                    .is_err()
+                })
+        {
+            return Err(SchedulerActivationError::InvalidArgument);
+        }
         if self
             .contexts
             .iter()
@@ -12301,7 +12338,7 @@ fn is_prepared_callback(method: &MethodProgram) -> bool {
         && is_host_callback_access(method.access_flags)
         && !method.constructor
         && method.native_hook.is_none()
-        && matches!(method.descriptor.as_slice(), b"()V" | b"(I)V" | b"(Z)V")
+        && is_callback_descriptor(&method.descriptor)
 }
 
 fn prepared_callback(
@@ -14997,6 +15034,51 @@ mod tests {
             true,
         )?;
         method.validate(&[], &[])
+    }
+
+    #[test]
+    fn dangling_graphics_callback_arguments_do_not_consume_activation_identity() {
+        let archive = PackageArchive::open(include_bytes!(
+            "../tests/fixtures/lcdui-callback-arguments-45_3.jar"
+        ))
+        .unwrap();
+        let program = IntProgram::prepare_constructor_bundle_from_archive(
+            &archive,
+            b"DrawingCallbackProof",
+            &[CallbackEntry {
+                receiver_class: b"DrawingCallbackProof",
+                name: b"paint",
+                descriptor: b"(Ljavax/microedition/lcdui/Graphics;)V",
+            }],
+        )
+        .unwrap();
+        let mut vm = SchedulerMachine::new(program).unwrap();
+        assert_eq!(vm.run(1_000), SchedulerRunStop::Complete);
+        let receiver = vm.launch_receiver().unwrap();
+        let before = vm.checkpoint().unwrap();
+        for id in [ObjectId(0), ObjectId(usize::MAX)] {
+            assert_eq!(
+                vm.activate_typed_callback(0, receiver, b"paint", CallbackArgument::Graphics(id)),
+                Err(SchedulerActivationError::InvalidArgument),
+            );
+            assert_eq!(vm.checkpoint().unwrap(), before);
+            assert_eq!(
+                vm.spawn_callback(receiver, b"paint", CallbackArgument::Graphics(id)),
+                Err(SchedulerActivationError::InvalidArgument),
+            );
+            assert_eq!(vm.checkpoint().unwrap(), before);
+        }
+        let Some(Value::Object(graphics)) = vm.instance_field(
+            receiver,
+            b"graphics",
+            b"Ljavax/microedition/lcdui/Graphics;",
+        ) else {
+            panic!("constructed Graphics");
+        };
+        assert_eq!(
+            vm.spawn_callback(receiver, b"paint", CallbackArgument::Graphics(graphics)),
+            Ok(2)
+        );
     }
 
     #[test]

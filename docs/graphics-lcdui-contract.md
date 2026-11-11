@@ -269,6 +269,13 @@ these platform classes are explicitly unsupported. Application definitions
 cannot shadow the bootstrap identities. These are offscreen image targets;
 no Canvas or display Graphics is created.
 
+The host can pass an owned Graphics reference to an exact prepared guest
+callback, including an inherited protected implementation. The
+[typed callback contract](wp05-concurrency-contract.md#host-callback-activation)
+defines argument validation and recovery. This passes the existing image
+Graphics identity with retained state; Canvas/display dispatch and screen
+Graphics lifetime remain open.
+
 Each Image ObjectId owns one RasterImage. RGB factories copy from the real
 int[] heap body, retaining ARGB bits when requested; later array writes cannot
 change the image. Mutable images start opaque white. Each successful

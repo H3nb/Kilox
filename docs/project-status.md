@@ -217,6 +217,11 @@ ArithmeticException with its original guest fault PC. The [arithmetic contract](
 and [codec capability](wp04-host-feasibility-contract.md#arithmetic-fault-checkpoint-capability)
 define this unpublished subset and its preserved failure/recovery boundaries.
 
+Host callback activation also accepts exact two-int and Graphics-reference
+signatures, including inherited protected methods. Graphics arguments are
+validated against the owned heap before activation; these remain explicit
+host callbacks on offscreen images, with Canvas/display dispatch still open.
+
 The standard System.arraycopy signature now copies those primitive arrays,
 including overlap and validated failure paths. Typed helper calls use the
 existing local-word budget rather than a separate three-parameter cap.

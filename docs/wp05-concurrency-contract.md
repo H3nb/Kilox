@@ -475,10 +475,12 @@ joins the ready queue at the tail. Otherwise it becomes selected with a full
 quantum. Active roots and activation requests that exceed the frame or ID
 limits leave the scheduler unchanged.
 
+### Host callback activation
+
 The host can also activate an already-prepared public or protected instance
-method with descriptor `()V`, `(I)V` or `(Z)V` on a completed object from the current
-heap. The receiver's class selects the prepared implementation. The new
-root frame retains that receiver and the optional argument. A
+method with an admitted descriptor, listed below, on a completed object from
+the current heap. The receiver's class selects the prepared implementation.
+The new root frame retains that receiver and the typed arguments. A
 successful void return has its own step and terminal outcome. Subsequent
 static reactivation uses the slot's original launch method. This is a host
 call mechanism for the closed prepared bundle.
@@ -500,12 +502,30 @@ require a concrete implementation. This host mechanism is a prerequisite for
 the [MIDP lifecycle hook signatures](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html).
 
 `activate_typed_callback` and `spawn_typed_callback` take a
-`CallbackArgument` that selects the exact no-argument, integer or boolean
-overload. Boolean arguments enter the frame as integer 0 or 1, following
+`CallbackArgument` that selects exactly `()V`, `(I)V`, `(Z)V`, `(II)V` or
+`(Ljavax/microedition/lcdui/Graphics;)V`. `IntPair` preserves the order of its
+two integer arguments. `Graphics` requires an existing completed Graphics
+object in the target VM; it does not create or reset drawing state. Argument
+count, reference membership and assignability are checked before creating a
+frame, consuming an activation ID or changing the ready queue. Invalid
+arguments report the host error `InvalidArgument`. Arbitrary reference
+callback descriptors remain unsupported. Boolean arguments enter the frame
+as integer 0 or 1, following
 [JVMS Second Edition §3.3.4](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html).
 The existing `Option<i32>` entry points retain their no-argument/integer
 selection. Boolean parameters use integer verifier and runtime slots in
 closed bundles. Boolean fields and boolean return types remain unsupported.
+
+The pair and Graphics shapes are prerequisites for the MIDP 2.0
+[Displayable.sizeChanged](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html)
+and [Canvas.paint](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html)
+signatures. Current host callbacks use the offscreen image Graphics described
+in the [graphics contract](graphics-lcdui-contract.md#bounded-guest-imagegraphics-binding).
+They do not supply a Canvas screen target or event/visibility ordering.
+Restored callbacks use the same exact descriptor and inherited implementation
+checks. Their arguments occupy existing int/reference local slots, so no new
+wire layout is introduced: image Graphics keep the existing LCDUI profile,
+and integer-only callbacks retain the existing timer/dynamic-context profiles.
 
 The headless session can instead launch a single concrete guest class through
 its public no-argument constructor. The scheduler reserves the first heap

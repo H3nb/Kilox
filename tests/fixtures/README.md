@@ -1048,3 +1048,11 @@ The generator whitelists application classes plus the original project-owned
 and `create_system=0`. MIDP API and SDK classes are excluded, and rebuilding
 requires no download. These fixtures make no claim
 of CLDC/MIDP conformance or resolved specification implementation-use rights.
+
+Local VM checks run both argument shapes in fixed and independently spawned
+callback contexts, including the inherited protected overloads. Invalid
+Graphics arguments preserve the scheduler image and activation identity.
+Separate producer/restorer processes continue each suspended shape in both
+slot modes, with exact arguments, image pixels, drawing state and final
+session images. These are host-directed offscreen callbacks; Canvas/display
+event dispatch and screen Graphics lifetime remain separate work.

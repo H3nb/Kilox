@@ -353,7 +353,7 @@ impl<'a> HeadlessSession<'a> {
         )
     }
 
-    /// Selects an exact no-argument, integer or boolean callback overload.
+    /// Selects an exact callback overload from the admitted argument shapes.
     pub fn activate_typed_callback(
         &mut self,
         launch_index: usize,
