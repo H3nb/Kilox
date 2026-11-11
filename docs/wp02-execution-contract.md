@@ -650,6 +650,36 @@ owns the added exception identity and restore checks. Primary API observations
 and this original local experiment do not clear the final CLDC clauses or
 specification-use/publication gate.
 
+### Local reference type checks
+
+Typed single-class and closed-bundle paths admit `checkcast` and `instanceof`
+for resolved bootstrap/application classes, admitted interfaces, int[] and
+byte[]. A successful cast preserves the object identity; null casts remain
+null. `instanceof` replaces its operand with int 0 or 1, with null producing
+0. Class inheritance, inherited interfaces and primitive-array identity use
+the same closed hierarchy as field/call checks. A successful cast narrows the
+verified stack type, allowing subsequent member access through that type.
+Both instructions reject uninitialized references and numeric operands.
+
+A failed nonnull cast raises ClassCastException at the original `checkcast`
+PC through the existing guest catch/unwind path. It is a RuntimeException
+subtype. Guest constructors, messages and String APIs for this exception
+remain unsupported; allocation exhaustion is the existing host resource
+failure and leaves the failed instruction's operands, PC and heap unchanged.
+
+The behavior follows JVMS Second Edition
+[`checkcast`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc2.html)
+and [`instanceof`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html),
+with the exception hierarchy identified by the
+[CLDC 1.1 ClassCastException API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ClassCastException.html).
+Resolution remains eager within the existing preparation subset. An absent
+class, unsupported array type, invalid constant-pool target or truncated
+operand fails preparation; this does not implement general Java linking
+errors, array covariance, reflection or the CLDC verifier. Final CLDC clauses
+and specification-use/publication gates remain open. The
+[reference-check codec capability](wp04-host-feasibility-contract.md#reference-check-checkpoint-capability)
+owns recoverable type-check state and exception identities.
+
 ## W19 bounded guest exception classes
 
 The typed reference path has the fixed hierarchy `Object <- Throwable <-

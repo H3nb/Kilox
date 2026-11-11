@@ -33,6 +33,8 @@ const LCDUI_CHECKPOINT_RUNTIME_VERSION: u16 = 10;
 const SCHEDULER_LCDUI_RUNTIME_VERSION: u16 = 21;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
+const REFERENCE_CHECK_RUNTIME_VERSION: u16 = 13;
+const SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION: u16 = 24;
 pub(crate) const MAX_LCDUI_CHECKPOINT_BYTES: usize = 12 * 1024 * 1024;
 const SYSTEM_CLASS_NAME: &[u8] = b"java/lang/System";
 const SYSTEM_ARRAYCOPY_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;ILjava/lang/Object;II)V";
@@ -492,6 +494,10 @@ enum Op {
     SessionCall(SessionService),
     MidletNotify(MidletNotification, ClassId),
     CallInstance(usize),
+    CheckCastConstant(u16),
+    InstanceOfConstant(u16),
+    CheckCast(ClassId),
+    InstanceOf(ClassId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -515,6 +521,7 @@ enum ClassId {
     IllegalArgumentException,
     IllegalStateException,
     ArithmeticException,
+    ClassCastException,
     User(u16),
 }
 
@@ -553,7 +560,7 @@ fn is_array_exception(class: ClassId) -> bool {
     )
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 17;
+const BOOTSTRAP_CLASS_COUNT: usize = 18;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -659,6 +666,11 @@ impl ClassEnvironment {
             (
                 ClassId::ArithmeticException,
                 b"java/lang/ArithmeticException".as_slice(),
+                Some(ClassId::RuntimeException),
+            ),
+            (
+                ClassId::ClassCastException,
+                b"java/lang/ClassCastException".as_slice(),
                 Some(ClassId::RuntimeException),
             ),
         ];
@@ -1455,6 +1467,17 @@ impl MethodProgram {
                     pc += 2;
                     Op::New(u16::from_be_bytes([hi, lo]))
                 }
+                0xc0..=0xc1 if allow_reference_ops => {
+                    let hi = operand(bytes, at, pc)?;
+                    let lo = operand(bytes, at, pc + 1)?;
+                    pc += 2;
+                    let index = u16::from_be_bytes([hi, lo]);
+                    if opcode == 0xc0 {
+                        Op::CheckCastConstant(index)
+                    } else {
+                        Op::InstanceOfConstant(index)
+                    }
+                }
                 0xc2 if allow_monitor_ops => Op::MonitorEnter,
                 0xc3 if allow_monitor_ops => Op::MonitorExit,
                 0xbf if allow_reference_ops => Op::Throw,
@@ -1740,6 +1763,20 @@ impl MethodProgram {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(VerificationValue::Int);
+                    vec![index + 1]
+                }
+                Op::CheckCast(target) | Op::InstanceOf(target) => {
+                    if environment.class(target).is_none()
+                        || !is_initialized_reference(pop_type(&mut out.stack, instruction.pc)?)
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack
+                        .push(if matches!(instruction.op, Op::CheckCast(_)) {
+                            VerificationValue::Reference(target)
+                        } else {
+                            VerificationValue::Int
+                        });
                     vec![index + 1]
                 }
                 Op::NewArray(kind) => {
@@ -2292,7 +2329,7 @@ impl MethodProgram {
                         PrepareErrorKind::InvalidConstantReference,
                     ));
                 }
-                Op::New(_) => {
+                Op::New(_) | Op::CheckCastConstant(_) | Op::InstanceOfConstant(_) => {
                     return Err(error(
                         instruction.pc,
                         PrepareErrorKind::InvalidClassReference,
@@ -2565,7 +2602,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::ArrayStoreException
         | ClassId::IllegalArgumentException
         | ClassId::IllegalStateException
-        | ClassId::ArithmeticException => Some(ClassId::RuntimeException),
+        | ClassId::ArithmeticException
+        | ClassId::ClassCastException => Some(ClassId::RuntimeException),
     }
 }
 
@@ -2605,6 +2643,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/IllegalArgumentException" => Some(ClassId::IllegalArgumentException),
         b"java/lang/IllegalStateException" => Some(ClassId::IllegalStateException),
         b"java/lang/ArithmeticException" => Some(ClassId::ArithmeticException),
+        b"java/lang/ClassCastException" => Some(ClassId::ClassCastException),
         name if name == guest_name => Some(ClassId::User(0)),
         _ => None,
     }
@@ -2631,7 +2670,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Graphics
         | ClassId::IllegalArgumentException
         | ClassId::IllegalStateException
-        | ClassId::ArithmeticException => None,
+        | ClassId::ArithmeticException
+        | ClassId::ClassCastException => None,
     }
 }
 
@@ -2715,6 +2755,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::IllegalArgumentException => Some("java.lang.IllegalArgumentException"),
         ClassId::IllegalStateException => Some("java.lang.IllegalStateException"),
         ClassId::ArithmeticException => Some("java.lang.ArithmeticException"),
+        ClassId::ClassCastException => Some("java.lang.ClassCastException"),
         ClassId::User(_) => None,
     }
 }
@@ -3594,6 +3635,17 @@ impl IntProgram {
                                     PrepareErrorKind::InvalidConstantReference,
                                 ))
                             }
+                        };
+                    }
+                    Op::CheckCastConstant(cp) | Op::InstanceOfConstant(cp) => {
+                        let name = referenced_class_name(class, cp, instruction.pc)?;
+                        let target = class_id_for_name(name, guest_name).ok_or_else(|| {
+                            error(instruction.pc, PrepareErrorKind::InvalidClassReference)
+                        })?;
+                        instruction.op = if matches!(instruction.op, Op::CheckCastConstant(_)) {
+                            Op::CheckCast(target)
+                        } else {
+                            Op::InstanceOf(target)
                         };
                     }
                     Op::New(cp_index) => {
@@ -5363,6 +5415,17 @@ fn prepare_bundle_program(
                                 PrepareErrorKind::InvalidConstantReference,
                             ))
                         }
+                    };
+                }
+                Op::CheckCastConstant(cp) | Op::InstanceOfConstant(cp) => {
+                    let name = referenced_class_name(class, cp, instruction.pc)?;
+                    let target = environment.id_for_name(name).ok_or_else(|| {
+                        error(instruction.pc, PrepareErrorKind::InvalidClassReference)
+                    })?;
+                    instruction.op = if matches!(instruction.op, Op::CheckCastConstant(_)) {
+                        Op::CheckCast(target)
+                    } else {
+                        Op::InstanceOf(target)
                     };
                 }
                 Op::New(cp) => {
@@ -8055,6 +8118,49 @@ impl IntMachine {
                 owns_monitor,
             );
         }
+        if let Op::CheckCast(target) | Op::InstanceOf(target) = instruction.op {
+            let value = *self.frames[current]
+                .stack
+                .last()
+                .expect("verified reference operand");
+            let is_instance = match value {
+                Value::Null => false,
+                Value::Object(id) => {
+                    let Some(object) =
+                        id.0.checked_sub(1)
+                            .and_then(|index| self.objects.get(index))
+                    else {
+                        self.outcome =
+                            MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                        return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                    };
+                    self.program
+                        .class_environment
+                        .is_assignable(object.class, target)
+                }
+                _ => {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                }
+            };
+            if matches!(instruction.op, Op::CheckCast(_)) {
+                if value != Value::Null && !is_instance {
+                    return self.throw_implicit_exception(
+                        ClassId::ClassCastException,
+                        instruction.pc,
+                        owns_monitor,
+                    );
+                }
+            } else {
+                *self.frames[current]
+                    .stack
+                    .last_mut()
+                    .expect("verified reference operand") = Value::Int(i32::from(is_instance));
+            }
+            self.frames[current].position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if let Op::NewArray(kind) = instruction.op {
             let Some(Value::Int(length)) = self.frames[current].stack.last().copied() else {
                 unreachable!("verified array size")
@@ -8436,6 +8542,10 @@ impl IntMachine {
             | Op::InvokeVirtual(_)
             | Op::InvokeInterface { .. }
             | Op::New(_)
+            | Op::CheckCastConstant(_)
+            | Op::InstanceOfConstant(_)
+            | Op::CheckCast(_)
+            | Op::InstanceOf(_)
             | Op::MonitorEnter
             | Op::MonitorExit
             | Op::Throw
@@ -10234,6 +10344,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::IllegalArgumentException => 17,
         ClassId::IllegalStateException => 18,
         ClassId::ArithmeticException => 19,
+        ClassId::ClassCastException => 23,
     }
 }
 
@@ -10264,6 +10375,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         17 => Ok(ClassId::IllegalArgumentException),
         18 => Ok(ClassId::IllegalStateException),
         19 => Ok(ClassId::ArithmeticException),
+        23 => Ok(ClassId::ClassCastException),
         0x0100..=0x013f => {
             let id = ClassId::User((tag - 0x0100) as u16);
             environment
@@ -10284,7 +10396,8 @@ fn encode_object_record(
     writer.u16(id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
-    if (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
+    if (!features.reference_checks && object.class == ClassId::ClassCastException)
+        || (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
         || (!features.arrays && (is_array_class(object.class) || is_array_exception(object.class)))
         || (!features.arraycopy && object.class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(object.class))
@@ -10350,7 +10463,8 @@ fn decode_object_record(
         1 => true,
         _ => return Err(CheckpointError::InvalidEncoding),
     };
-    if (!features.arithmetic_faults && class == ClassId::ArithmeticException)
+    if (!features.reference_checks && class == ClassId::ClassCastException)
+        || (!features.arithmetic_faults && class == ClassId::ArithmeticException)
         || (!features.arrays && (is_array_class(class) || is_array_exception(class)))
         || (!features.arraycopy && class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(class))
@@ -10461,15 +10575,21 @@ fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) 
                 _ => false,
             };
             matches(method.owner)
-            || method.parameters.iter().copied().any(matches_type)
-            || matches_return
-            || method
-                .exception_handlers
-                .iter()
-                .any(|handler| handler.catch_class.is_some_and(matches))
-            || method.instructions.iter().any(
-                |instruction| matches!(instruction.op, Op::AllocateObject(class) if matches(class)),
-            )
+                || method.parameters.iter().copied().any(matches_type)
+                || matches_return
+                || method
+                    .exception_handlers
+                    .iter()
+                    .any(|handler| handler.catch_class.is_some_and(matches))
+                || method
+                    .instructions
+                    .iter()
+                    .any(|instruction| match instruction.op {
+                        Op::AllocateObject(class)
+                        | Op::CheckCast(class)
+                        | Op::InstanceOf(class) => matches(class),
+                        _ => false,
+                    })
         })
 }
 
@@ -10519,6 +10639,15 @@ fn uses_arithmetic_exceptions(program: &IntProgram) -> bool {
             .any(|instruction| is_division_or_remainder(instruction.op))
 }
 
+fn uses_reference_checks(program: &IntProgram) -> bool {
+    program_references_class(program, |class| class == ClassId::ClassCastException)
+        || program
+            .methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| matches!(instruction.op, Op::CheckCast(_) | Op::InstanceOf(_)))
+}
+
 fn uses_lcdui(program: &IntProgram) -> bool {
     program_references_class(program, is_lcdui_class)
         || program
@@ -10530,6 +10659,7 @@ fn uses_lcdui(program: &IntProgram) -> bool {
 
 #[derive(Clone, Copy)]
 struct HeapFeatures {
+    reference_checks: bool,
     arithmetic_faults: bool,
     arrays: bool,
     arraycopy: bool,
@@ -10539,6 +10669,7 @@ struct HeapFeatures {
 impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
+            reference_checks: uses_reference_checks(program),
             arithmetic_faults: uses_arithmetic_exceptions(program),
             arrays: uses_arrays(program),
             arraycopy: uses_arraycopy(program),
@@ -10555,7 +10686,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.arithmetic_faults {
+        if self.reference_checks {
+            REFERENCE_CHECK_RUNTIME_VERSION
+        } else if self.arithmetic_faults {
             ARITHMETIC_CHECKPOINT_RUNTIME_VERSION
         } else if self.lcdui {
             LCDUI_CHECKPOINT_RUNTIME_VERSION
@@ -10585,7 +10718,9 @@ struct HeapDecodeBudget {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_arithmetic_exceptions(program) {
+    if uses_reference_checks(program) {
+        SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
+    } else if uses_arithmetic_exceptions(program) {
         SCHEDULER_ARITHMETIC_RUNTIME_VERSION
     } else if uses_lcdui(program) {
         SCHEDULER_LCDUI_RUNTIME_VERSION
@@ -10650,6 +10785,7 @@ fn encode_scheduler_checkpoint(
     let runtime_version = if is_midlet_runtime_version(expected_runtime)
         || features.arrays
         || features.lcdui
+        || features.reference_checks
         || features.arithmetic_faults
     {
         expected_runtime
@@ -10835,6 +10971,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
             | SCHEDULER_LCDUI_RUNTIME_VERSION
             | SCHEDULER_ARITHMETIC_RUNTIME_VERSION
+            | SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -10850,13 +10987,17 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
-    let fixed_profile = features.arrays || features.lcdui || features.arithmetic_faults;
+    let fixed_profile = features.arrays
+        || features.lcdui
+        || features.reference_checks
+        || features.arithmetic_faults;
     let extended_runtime = matches!(
         runtime_version,
         SCHEDULER_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
             | SCHEDULER_LCDUI_RUNTIME_VERSION
             | SCHEDULER_ARITHMETIC_RUNTIME_VERSION
+            | SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
     );
     if (fixed_profile && runtime_version != expected_runtime)
         || (!fixed_profile && extended_runtime)
@@ -10868,6 +11009,7 @@ fn decode_scheduler_checkpoint(
     let flexible_contexts = is_midlet_runtime_version(runtime_version)
         || features.arrays
         || features.lcdui
+        || features.reference_checks
         || features.arithmetic_faults;
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
@@ -11978,6 +12120,8 @@ fn validate_throwable_trace(
                 && matches!(instruction.op, Op::ArrayLoad(_) | Op::ArrayStore(_)))
                 || (object_class == ClassId::NegativeArraySizeException
                     && matches!(instruction.op, Op::NewArray(_)));
+            let implicit_cast_fault = object_class == ClassId::ClassCastException
+                && matches!(instruction.op, Op::CheckCast(_));
             let implicit_arithmetic_fault = object_class == ClassId::ArithmeticException
                 && is_division_or_remainder(instruction.op);
             let implicit_lcdui_fault =
@@ -11994,6 +12138,7 @@ fn validate_throwable_trace(
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
                 && !implicit_arithmetic_fault
+                && !implicit_cast_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -12039,7 +12184,9 @@ fn validate_object_graph(
     let mut array_bytes = 0usize;
     let mut image_bytes = 0usize;
     for object in objects {
-        if object.class == ClassId::ArithmeticException && !features.arithmetic_faults {
+        if (object.class == ClassId::ClassCastException && !features.reference_checks)
+            || (object.class == ClassId::ArithmeticException && !features.arithmetic_faults)
+        {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if !object.construction_complete {
@@ -12925,6 +13072,7 @@ mod tests {
             1,
             &env,
             HeapFeatures {
+                reference_checks: false,
                 arithmetic_faults: false,
                 arrays: true,
                 arraycopy: false,
@@ -12987,6 +13135,7 @@ mod tests {
                     1,
                     &env,
                     HeapFeatures {
+                        reference_checks: false,
                         arithmetic_faults: false,
                         arrays: allowed,
                         arraycopy: false,
@@ -15187,11 +15336,161 @@ mod tests {
     }
 
     #[test]
+    fn reference_checks_validate_operands_targets_and_instruction_boundaries() {
+        let original = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let object = class_index(&original, b"java/lang/Object").to_be_bytes();
+        let guest = class_index(&original, original.class_name_bytes().unwrap()).to_be_bytes();
+        let constructor = object_constructor_index(&original).to_be_bytes();
+        let prepare = |class: ClassFile<'_>, bundle| {
+            if bundle {
+                let roots = [(
+                    class.class_name_bytes().unwrap(),
+                    b"evaluate".as_slice(),
+                    b"()I".as_slice(),
+                )];
+                prepare_bundle_program(&[class], &roots, &[], BundleMode::Singleton)
+            } else {
+                prepare_reference(&class)
+            }
+        };
+        for bundle in [false, true] {
+            let mut valid = original.clone();
+            let code = [
+                0x01, 0xc0, object[0], object[1], 0xc1, object[0], object[1], 0xac,
+            ];
+            replace_evaluate_code(&mut valid, &code, 1, 0);
+            assert_eq!(
+                IntMachine::new(prepare(valid, bundle).unwrap()).run(20),
+                Some(0)
+            );
+            for opcode in [0xc0, 0xc1] {
+                for (code, stack, expected) in [
+                    (
+                        vec![0x03, opcode, object[0], object[1], 0x57, 0x03, 0xac],
+                        1,
+                        PrepareErrorKind::TypeMismatch,
+                    ),
+                    (
+                        vec![0x09, opcode, object[0], object[1], 0x57, 0x03, 0xac],
+                        2,
+                        PrepareErrorKind::TypeMismatch,
+                    ),
+                    (
+                        vec![
+                            0xbb, guest[0], guest[1], opcode, object[0], object[1], 0x57, 0x03,
+                            0xac,
+                        ],
+                        1,
+                        PrepareErrorKind::TypeMismatch,
+                    ),
+                    (
+                        vec![0x01, opcode, 0, 0, 0x57, 0x03, 0xac],
+                        1,
+                        PrepareErrorKind::InvalidClassReference,
+                    ),
+                    (
+                        vec![
+                            0x01,
+                            opcode,
+                            constructor[0],
+                            constructor[1],
+                            0x57,
+                            0x03,
+                            0xac,
+                        ],
+                        1,
+                        PrepareErrorKind::InvalidClassReference,
+                    ),
+                ] {
+                    let mut class = original.clone();
+                    replace_evaluate_code(&mut class, &code, stack, 0);
+                    assert_eq!(prepare(class, bundle).unwrap_err().kind, expected);
+                }
+                let mut truncated = original.clone();
+                let code = [0x01, opcode, object[0]];
+                replace_evaluate_code(&mut truncated, &code, 1, 0);
+                assert!(prepare(truncated, bundle).is_err());
+                let mut bad_branch = original.clone();
+                let code = [
+                    0x01, 0xa7, 0, 4, opcode, object[0], object[1], 0x57, 0x03, 0xac,
+                ];
+                replace_evaluate_code(&mut bad_branch, &code, 1, 0);
+                assert!(
+                    prepare(bad_branch, bundle).is_err(),
+                    "branch must not enter a type-check operand"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn class_cast_records_and_fault_origins_require_the_prepared_capability() {
+        let mut class = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let guest = class_index(&class, class.class_name_bytes().unwrap()).to_be_bytes();
+        let code = [0x04, 0xbc, 10, 0xc0, guest[0], guest[1], 0x57, 0x03, 0xac];
+        replace_evaluate_code(&mut class, &code, 1, 0);
+        let mut vm = IntMachine::new(prepare_reference(&class).unwrap());
+        assert_eq!(vm.run(20), None);
+        let fault = vm.uncaught_exception().unwrap();
+        assert_eq!(
+            vm.exception_class_name(fault),
+            Some("java.lang.ClassCastException")
+        );
+        assert_eq!(validate_object_graph(&vm.program, &[], &vm.objects), Ok(()));
+        let mut exhausted = IntMachine::new(vm.program.clone());
+        assert!(matches!(exhausted.step(), Step::Advanced { .. }));
+        assert!(matches!(exhausted.step(), Step::Advanced { .. }));
+        exhausted
+            .objects
+            .resize(MAX_OBJECTS, exhausted.objects[0].clone());
+        let frames = exhausted.frames.clone();
+        let objects = exhausted.objects.clone();
+        assert_eq!(
+            exhausted.step(),
+            Step::Failed(ExecutionError::ObjectLimitExceeded)
+        );
+        assert_eq!(exhausted.frames, frames);
+        assert_eq!(exhausted.objects, objects);
+        let old_features = HeapFeatures {
+            reference_checks: false,
+            ..HeapFeatures::of(&vm.program)
+        };
+        let bytes = [0, 1, 0, 23, 1];
+        assert_eq!(
+            decode_object_record(
+                &mut CheckpointReader::new(&bytes),
+                1,
+                &vm.program.class_environment,
+                old_features,
+                &mut HeapDecodeBudget::default()
+            ),
+            Err(CheckpointError::InvalidObjectGraph),
+        );
+        assert_eq!(
+            encode_object_record(
+                &mut CheckpointWriter::new(100),
+                1,
+                &vm.objects[fault.0 - 1],
+                old_features
+            ),
+            Err(CheckpointError::UnsupportedState)
+        );
+        let trace = vm.objects[fault.0 - 1].throwable_trace.as_mut().unwrap();
+        assert_eq!(trace.last().unwrap().pc, 3);
+        trace.last_mut().unwrap().pc = 0;
+        assert_eq!(
+            validate_object_graph(&vm.program, &[], &vm.objects),
+            Err(CheckpointError::InvalidObjectGraph)
+        );
+    }
+
+    #[test]
     fn arithmetic_exception_records_require_the_prepared_capability() {
         let bytes = [0, 1, 0, 19, 1]; // complete ArithmeticException record prefix
         let mut budget = HeapDecodeBudget::default();
         let environment = ClassEnvironment::test_environment();
         let features = HeapFeatures {
+            reference_checks: false,
             arithmetic_faults: false,
             arrays: false,
             arraycopy: false,
@@ -15287,8 +15586,10 @@ mod tests {
     }
 
     #[test]
-    fn legacy_preparers_keep_typed_numeric_opcodes_outside_their_subset() {
-        for opcode in (0x78..=0x83).chain([0x69, 0x6c, 0x6d, 0x70, 0x71, 0x74, 0x92, 0x93]) {
+    fn legacy_preparers_keep_typed_opcodes_outside_their_subset() {
+        for opcode in
+            (0x78..=0x83).chain([0x69, 0x6c, 0x6d, 0x70, 0x71, 0x74, 0x92, 0x93, 0xc0, 0xc1])
+        {
             let code = Code {
                 max_stack: 4,
                 max_locals: 0,

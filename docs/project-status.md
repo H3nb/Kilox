@@ -211,6 +211,12 @@ shift forms. Shift distances retain Java masking and int typing, including
 for long operands. The [execution contract](wp02-execution-contract.md#local-bitwise-and-shift-operations)
 owns these arithmetic rules and their unchanged frame/checkpoint format.
 
+Typed execution admits `checkcast` and `instanceof` over the closed class and
+interface hierarchy and admitted primitive arrays. Failed casts produce a
+catchable ClassCastException with the original fault PC. The
+[reference-check contract](wp02-execution-contract.md#local-reference-type-checks)
+owns null handling, verifier narrowing, eager-resolution limits and recovery.
+
 Typed integer execution now includes signed division/remainder, int negation,
 long multiplication and 16-bit stack narrowing. Zero divisors raise a catchable
 ArithmeticException with its original guest fault PC. The [arithmetic contract](wp02-execution-contract.md#local-integer-arithmetic-and-narrowing)

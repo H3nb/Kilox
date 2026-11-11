@@ -600,3 +600,22 @@ remainder opcode in the prepared method. Other instruction kinds are rejected
 as origins. Target replacement still occurs only after complete header,
 identity, graph, frame and context validation; no host exception stack or
 native continuation is saved.
+
+## Reference-check checkpoint capability
+
+Prepared `checkcast`/`instanceof` instructions or ClassCastException types
+select core runtime 13 and scheduler runtime 24. Class tag 23 represents
+ClassCastException, using the existing empty instance/creation-trace layout.
+Encoding, decode and graph validation require this prepared capability;
+bootstrap metadata alone does not enable it. An implicit cast fault's trace
+must end at a `checkcast` instruction, rather than an arbitrary reference
+operation or `instanceof`.
+
+This capability supersedes lower runtime tokens while retaining the existing
+wire 7/8/9 records and 1/8/12 MiB limits. Array, arraycopy, arithmetic and LCDUI
+record gates remain independent. Type-check targets participate in those
+feature checks, including targets named only by an instruction. Runtime 24
+also admits validated independent callback contexts without changing its
+token. Programs without reference checks or ClassCastException types retain
+their previous profiles. Full candidate validation still precedes target
+replacement or host-identity reservation; no host type or pointer is saved.
