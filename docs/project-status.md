@@ -48,6 +48,12 @@ constructor-launch API, and observed an inherited callback update the
 resulting object. Profile-specific suite selection and JAD reconciliation
 remain open.
 
+The local UTF-8 JAD reader preserves case-sensitive names and trims space
+and tab around values under explicit byte and attribute bounds. In a private
+corpus of 163 descriptors it parsed 152, rejected five for duplicate names
+and six for invalid line syntax. Required attribute and suite validation
+remain open.
+
 The session image binds the exact JAR through SHA-256 and captures the
 scheduler, raster, records, clock, and queued input. A fresh process restored
 a 1,060-byte image taken after a guest record write and before its read.

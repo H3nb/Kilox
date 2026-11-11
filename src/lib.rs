@@ -10,6 +10,7 @@
 
 pub mod archive;
 pub mod classfile;
+pub mod descriptor;
 pub mod execution;
 pub mod session;
 pub mod surface;

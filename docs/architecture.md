@@ -52,6 +52,16 @@ decoding UTF-8, and rejects duplicate names case-insensitively. The reader
 exposes values as metadata. Class admission, JAD reconciliation, suite
 selection, and signature verification remain separate.
 
+The local `descriptor::ApplicationDescriptor` experiment reads borrowed UTF-8
+JAD attributes under a 256 KiB input and 4,096-attribute bound. Names retain
+their exact case. The reader trims space and tab around values, ignores
+empty lines, and requires LF or CRLF after each attribute. Duplicate names,
+invalid name characters, control characters and invalid UTF-8 fail parsing.
+The [JSR 118 package contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/package-summary.html)
+provides the descriptor syntax. Required suite properties, transport charset
+conversion, property precedence, signature policy and JAD/JAR reconciliation
+remain outside this metadata reader.
+
 ## 3. Early target and exclusions
 
 - Target **CLDC 1.1 semantics** initially; investigate 1.1.1 before freezing affected core behavior. Deliver MIDP 1.0–2.1 compatibility before full MIDP 3.0. CLDC 1.0 behavior still requires a separate contract. See [profile evolution](profile-evolution.md) for sources, gaps and deadlines.
