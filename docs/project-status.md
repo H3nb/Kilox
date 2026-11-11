@@ -51,8 +51,13 @@ remain open.
 The local UTF-8 JAD reader preserves case-sensitive names and trims space
 and tab around values under explicit byte and attribute bounds. In a private
 corpus of 163 descriptors it parsed 152, rejected five for duplicate names
-and six for invalid line syntax. Required attribute and suite validation
-remain open.
+and six for invalid line syntax. The descriptor can open a caller-supplied
+JAR after checking its declared byte length and the name/version/vendor
+identity in the CRC-checked manifest. This accepted 113 pairs in the same
+corpus. Eight had a size mismatch, three an identity mismatch and 20 an
+invalid manifest. Other failures included missing metadata and unsupported
+archive format; two descriptors had no sibling JAR. URL/version syntax,
+profile and entry selection, signatures and installation remain open.
 
 The session image binds the exact JAR through SHA-256 and captures the
 scheduler, raster, records, clock, and queued input. A fresh process restored

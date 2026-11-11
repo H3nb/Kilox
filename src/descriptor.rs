@@ -3,6 +3,8 @@
 
 use std::collections::{btree_map::Entry, BTreeMap};
 
+use crate::archive::{ArchiveError, ManifestError, PackageArchive};
+
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_ATTRIBUTES: usize = 4096;
 
@@ -28,6 +30,45 @@ impl std::fmt::Display for DescriptorError {
 }
 
 impl std::error::Error for DescriptorError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageMatchError {
+    MissingDescriptorAttribute(&'static str),
+    InvalidJarSize,
+    JarSizeMismatch,
+    Archive(ArchiveError),
+    Manifest(ManifestError),
+    MissingManifest,
+    IdentityMismatch(&'static str),
+}
+
+impl std::fmt::Display for PackageMatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingDescriptorAttribute(name) => {
+                write!(f, "missing or empty descriptor attribute {name}")
+            }
+            Self::InvalidJarSize => f.write_str("invalid descriptor JAR size"),
+            Self::JarSizeMismatch => f.write_str("descriptor JAR size differs from package bytes"),
+            Self::Archive(error) => error.fmt(f),
+            Self::Manifest(error) => error.fmt(f),
+            Self::MissingManifest => f.write_str("package has no canonical manifest"),
+            Self::IdentityMismatch(name) => {
+                write!(f, "package identity differs at {name}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PackageMatchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Archive(error) => Some(error),
+            Self::Manifest(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Case-sensitive metadata borrowed from a UTF-8 application descriptor.
 ///
@@ -85,6 +126,48 @@ impl<'a> ApplicationDescriptor<'a> {
 
     pub fn get(&self, name: &str) -> Option<&'a str> {
         self.attributes.get(name).copied()
+    }
+
+    /// Opens caller-supplied JAR bytes after checking descriptor presence,
+    /// exact byte length and name/version/vendor agreement with its manifest.
+    ///
+    /// Requires nonempty values for the five mandatory descriptor attributes.
+    /// The URL remains metadata. Transport, version syntax, signatures,
+    /// profile requirements and MIDlet entry selection need separate checks.
+    pub fn open_matching_archive<'jar>(
+        &self,
+        jar: &'jar [u8],
+    ) -> Result<PackageArchive<'jar>, PackageMatchError> {
+        const IDENTITY: [&str; 3] = ["MIDlet-Name", "MIDlet-Version", "MIDlet-Vendor"];
+        for name in IDENTITY
+            .into_iter()
+            .chain(["MIDlet-Jar-URL", "MIDlet-Jar-Size"])
+        {
+            if self.get(name).is_none_or(str::is_empty) {
+                return Err(PackageMatchError::MissingDescriptorAttribute(name));
+            }
+        }
+        let size = self.get("MIDlet-Jar-Size").expect("required attribute");
+        if !size.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(PackageMatchError::InvalidJarSize);
+        }
+        let size = size
+            .parse::<u64>()
+            .map_err(|_| PackageMatchError::InvalidJarSize)?;
+        if size != jar.len() as u64 {
+            return Err(PackageMatchError::JarSizeMismatch);
+        }
+        let archive = PackageArchive::open(jar).map_err(PackageMatchError::Archive)?;
+        let manifest = archive
+            .manifest_main()
+            .map_err(PackageMatchError::Manifest)?
+            .ok_or(PackageMatchError::MissingManifest)?;
+        for name in IDENTITY {
+            if manifest.get(name) != self.get(name) {
+                return Err(PackageMatchError::IdentityMismatch(name));
+            }
+        }
+        Ok(archive)
     }
 }
 

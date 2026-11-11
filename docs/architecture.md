@@ -58,9 +58,13 @@ their exact case. The reader trims space and tab around values, ignores
 empty lines, and requires LF or CRLF after each attribute. Duplicate names,
 invalid name characters, control characters and invalid UTF-8 fail parsing.
 The [JSR 118 package contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/package-summary.html)
-provides the descriptor syntax. Required suite properties, transport charset
-conversion, property precedence, signature policy and JAD/JAR reconciliation
-remain outside this metadata reader.
+provides the descriptor syntax. `open_matching_archive` requires nonempty
+values for its five mandatory attributes, checks the declared byte length
+against caller-supplied JAR bytes, opens the bounded archive and compares
+name, version and vendor with its CRC-checked manifest. The method returns
+the indexed archive. Transport, URL/version syntax, property precedence,
+signatures, profile requirements and MIDlet entry selection need further
+validation before installation.
 
 ## 3. Early target and exclusions
 

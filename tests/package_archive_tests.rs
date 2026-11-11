@@ -195,6 +195,88 @@ fn applies_the_manifest_limit_and_checks_the_whole_entry_crc() {
     );
 }
 
+#[test]
+fn descriptor_matches_exact_size_and_suite_identity_before_returning_the_archive() {
+    use j2me_vm::descriptor::{ApplicationDescriptor, PackageMatchError};
+
+    let manifest = b"MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\n\n";
+    let jar = package_with_manifest(manifest);
+    let jad = format!(
+        "MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Jar-URL: proof.jar\nMIDlet-Jar-Size: {}\n",
+        jar.len()
+    );
+    let descriptor = ApplicationDescriptor::parse(jad.as_bytes()).unwrap();
+    let archive = descriptor.open_matching_archive(&jar).unwrap();
+    assert_eq!(
+        archive.read("META-INF/MANIFEST.MF").unwrap().unwrap(),
+        manifest.as_slice()
+    );
+
+    for (changed, expected) in [
+        (
+            jad.replace("Proof", "Other"),
+            PackageMatchError::IdentityMismatch("MIDlet-Name"),
+        ),
+        (
+            jad.replace("Version: 1.0", "Version: 1.0.0"),
+            PackageMatchError::IdentityMismatch("MIDlet-Version"),
+        ),
+        (
+            jad.replace("Project", "Other"),
+            PackageMatchError::IdentityMismatch("MIDlet-Vendor"),
+        ),
+        (
+            jad.replace("MIDlet-Name:", "midlet-name:"),
+            PackageMatchError::MissingDescriptorAttribute("MIDlet-Name"),
+        ),
+        (
+            jad.replace("proof.jar", ""),
+            PackageMatchError::MissingDescriptorAttribute("MIDlet-Jar-URL"),
+        ),
+        (
+            jad.replace(&jar.len().to_string(), "0"),
+            PackageMatchError::JarSizeMismatch,
+        ),
+        (
+            jad.replace(&jar.len().to_string(), "+1"),
+            PackageMatchError::InvalidJarSize,
+        ),
+        (
+            jad.replace(&jar.len().to_string(), "18446744073709551616"),
+            PackageMatchError::InvalidJarSize,
+        ),
+    ] {
+        let descriptor = ApplicationDescriptor::parse(changed.as_bytes()).unwrap();
+        assert_eq!(
+            descriptor.open_matching_archive(&jar).unwrap_err(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn descriptor_matching_preserves_manifest_integrity_checks() {
+    use j2me_vm::archive::ManifestError;
+    use j2me_vm::descriptor::{ApplicationDescriptor, PackageMatchError};
+
+    let manifest = b"MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\n\n";
+    let mut jar = package_with_manifest(manifest);
+    let jad = format!(
+        "MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Jar-URL: proof.jar\nMIDlet-Jar-Size: {}\n",
+        jar.len()
+    );
+    let offset = jar
+        .windows(manifest.len())
+        .position(|part| part == manifest)
+        .unwrap();
+    jar[offset] ^= 1;
+    let descriptor = ApplicationDescriptor::parse(jad.as_bytes()).unwrap();
+    assert_eq!(
+        descriptor.open_matching_archive(&jar).unwrap_err(),
+        PackageMatchError::Manifest(ManifestError::Archive(ArchiveError::CorruptEntry))
+    );
+}
+
 fn package_with_manifest(bytes: &[u8]) -> Vec<u8> {
     use std::io::Write;
 
