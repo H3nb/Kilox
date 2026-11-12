@@ -400,7 +400,7 @@ impl IntMachine {
         let Value::Object(id) = value else {
             return Err(ExecutionError::UnsupportedClassOperation.into());
         };
-        let Some(object) = id.0.checked_sub(1).and_then(|i| self.objects.get(i)) else {
+        let Some(object) = heap_object(&self.objects, id) else {
             return Err(ExecutionError::UnsupportedClassOperation.into());
         };
         if !self
@@ -433,7 +433,9 @@ impl IntMachine {
         match call {
             UiCall::GetDisplay => {
                 if let Some(id) = ui.display {
-                    if self.objects[id.0 - 1].body != (ObjectBody::Display { midlet: receiver }) {
+                    if heap_object(&self.objects, id).expect("live object").body
+                        != (ObjectBody::Display { midlet: receiver })
+                    {
                         return Err(ExecutionError::UnsupportedClassOperation.into());
                     }
                     return Ok(Some(Value::Object(id)));
@@ -444,8 +446,9 @@ impl IntMachine {
                 self.objects
                     .try_reserve(1)
                     .map_err(|_| ExecutionError::AllocationFailed)?;
-                let id = ObjectId(self.objects.len() + 1);
+                let id = self.next_object_id()?;
                 self.objects.push(ObjectRecord {
+                    id,
                     class: ClassId::Display,
                     construction_complete: true,
                     body: ObjectBody::Display { midlet: receiver },
@@ -527,7 +530,7 @@ impl IntMachine {
                     && active.canvas == *canvas
                     && active.context == *lease
                     && context == Some(*lease)
-                    && active.graphics == Some(ObjectId(index + 1))
+                    && active.graphics == Some(self.objects[index].id)
                     && ui.canvas(*canvas).is_some_and(|c| c.shown)
             })
         });
@@ -648,16 +651,13 @@ impl SchedulerMachine {
             && allowed
             && ui
                 .display
-                .and_then(|id| self.engine.objects.get(id.0 - 1))
+                .and_then(|id| heap_object(&self.engine.objects, id))
                 .and_then(|object| match object.body {
-                    ObjectBody::Display { midlet } => self.engine.objects.get(midlet.0 - 1),
+                    ObjectBody::Display { midlet } => heap_object(&self.engine.objects, midlet),
                     _ => None,
                 })
                 .is_some_and(|owner| owner.construction_complete)
-            && self
-                .engine
-                .objects
-                .get(current.id.0 - 1)
+            && heap_object(&self.engine.objects, current.id)
                 .is_some_and(|object| object.construction_complete)
     }
 
@@ -724,16 +724,16 @@ impl SchedulerMachine {
         // AMS grants are host controls; application selection cannot undo a denial.
         let owner_complete = ui
             .display
-            .and_then(|id| self.engine.objects.get(id.0 - 1))
+            .and_then(|id| heap_object(&self.engine.objects, id))
             .and_then(|object| match object.body {
-                ObjectBody::Display { midlet } => self.engine.objects.get(midlet.0 - 1),
+                ObjectBody::Display { midlet } => heap_object(&self.engine.objects, midlet),
                 _ => None,
             })
             .is_some_and(|owner| owner.construction_complete);
         // A pending setCurrent is a replacement request, not an event FIFO.
         let target = ui.pending.flatten().or(ui.current);
         let target_complete = target
-            .and_then(|id| self.engine.objects.get(id.0 - 1))
+            .and_then(|id| heap_object(&self.engine.objects, id))
             .is_some_and(|canvas| canvas.construction_complete);
         let foreground = ui.desired_foreground
             && self.ui_foreground_override.unwrap_or(ui.started)
@@ -799,7 +799,7 @@ impl SchedulerMachine {
                 .objects
                 .try_reserve(1)
                 .map_err(|_| ExecutionError::AllocationFailed)?;
-            let graphics = ObjectId(self.engine.objects.len() + 1);
+            let graphics = self.engine.next_object_id()?;
             let state = GraphicsState::from_parts(
                 ui.screen.dimensions(),
                 Point { x: 0, y: 0 },
@@ -809,6 +809,7 @@ impl SchedulerMachine {
             .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
             let lease = self.next_thread_id;
             self.engine.objects.push(ObjectRecord {
+                id: graphics,
                 class: ClassId::Graphics,
                 construction_complete: true,
                 throwable_trace: None,
@@ -869,21 +870,21 @@ pub(super) fn encode(writer: &mut CheckpointWriter, ui: &UiState) -> Result<(), 
     for pixel in ui.screen.pixels() {
         writer.push(&pixel.to_be_bytes())?;
     }
-    writer.u16(ui.display.map_or(0, |id| id.0))?;
-    writer.u16(ui.current.map_or(0, |id| id.0))?;
+    writer.object_id(ui.display.unwrap_or(ObjectId(0)))?;
+    writer.object_id(ui.current.unwrap_or(ObjectId(0)))?;
     match ui.pending {
         None => writer.u8(0)?,
         Some(None) => writer.u8(1)?,
         Some(Some(id)) => {
             writer.u8(2)?;
-            writer.u16(id.0)?;
+            writer.object_id(id)?;
         }
     }
     writer.u8(u8::from(ui.foreground))?;
     writer.u8(u8::from(ui.desired_foreground))?;
     writer.u16(ui.canvases.len())?;
     for canvas in &ui.canvases {
-        writer.u16(canvas.id.0)?;
+        writer.object_id(canvas.id)?;
         writer.u8(u8::from(canvas.sized))?;
         writer.u8(u8::from(canvas.shown))?;
         writer.u8(u8::from(canvas.dirty.is_some()))?;
@@ -897,9 +898,9 @@ pub(super) fn encode(writer: &mut CheckpointWriter, ui: &UiState) -> Result<(), 
     writer.u8(u8::from(ui.active.is_some()))?;
     if let Some(active) = ui.active {
         writer.u64(active.context)?;
-        writer.u16(active.canvas.0)?;
+        writer.object_id(active.canvas)?;
         writer.u8(active.kind)?;
-        writer.u16(active.graphics.map_or(0, |id| id.0))?;
+        writer.object_id(active.graphics.unwrap_or(ObjectId(0)))?;
     }
     writer.u8(u8::from(ui.started))?;
     Ok(())
@@ -915,7 +916,7 @@ fn boolean(reader: &mut CheckpointReader<'_>) -> Result<bool, CheckpointError> {
 fn optional_id(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, CheckpointError> {
     Ok(match reader.u16()? {
         0 => None,
-        id => Some(ObjectId(id)),
+        id => Some(ObjectId(id as u64)),
     })
 }
 
@@ -946,7 +947,7 @@ pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<UiState, Check
     let pending = match reader.u8()? {
         0 => None,
         1 => Some(None),
-        2 => Some(Some(ObjectId(reader.u16()?))),
+        2 => Some(Some(ObjectId(reader.u16()? as u64))),
         _ => return Err(CheckpointError::InvalidEncoding),
     };
     let foreground = boolean(reader)?;
@@ -957,7 +958,7 @@ pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<UiState, Check
         .try_reserve_exact(count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for _ in 0..count {
-        let id = ObjectId(reader.u16()?);
+        let id = ObjectId(reader.u16()? as u64);
         let sized = boolean(reader)?;
         let shown = boolean(reader)?;
         let dirty = if boolean(reader)? {
@@ -982,7 +983,7 @@ pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<UiState, Check
     let active = if boolean(reader)? {
         Some(UiActivation {
             context: reader.u64()?,
-            canvas: ObjectId(reader.u16()?),
+            canvas: ObjectId(reader.u16()? as u64),
             kind: reader.u8()?,
             graphics: optional_id(reader)?,
         })
@@ -1021,7 +1022,7 @@ pub(super) fn validate(
     if ui.screen.pixels().iter().any(|pixel| pixel >> 24 != 255) {
         return Err(invalid);
     }
-    let object = |id: ObjectId| id.0.checked_sub(1).and_then(|i| objects.get(i));
+    let object = |id: ObjectId| heap_object(objects, id);
     let is_canvas = |id: ObjectId| {
         object(id).is_some_and(|o| {
             o.construction_complete
@@ -1034,7 +1035,7 @@ pub(super) fn validate(
         .iter()
         .enumerate()
         .filter(|(_, o)| o.class == ClassId::Display)
-        .map(|(i, _)| ObjectId(i + 1))
+        .map(|(_, object)| object.id)
         .collect::<Vec<_>>();
     if displays.as_slice() != ui.display.as_slice() || ui.canvases.len() > MAX_OBJECTS {
         return Err(invalid);
@@ -1062,11 +1063,11 @@ pub(super) fn validate(
             }
         }
     }
-    if objects.iter().enumerate().any(|(i, o)| {
+    if objects.iter().any(|o| {
         program
             .class_environment
             .is_assignable(o.class, ClassId::Canvas)
-            && ui.canvas(ObjectId(i + 1)).is_none()
+            && ui.canvas(o.id).is_none()
     }) || ui.current.is_some_and(|id| ui.canvas(id).is_none())
         || ui
             .pending
@@ -1095,7 +1096,7 @@ pub(super) fn validate(
             }
             if ui.active.is_some_and(|a| {
                 a.context == *lease
-                    && (a.kind != 2 || a.canvas != *canvas || a.graphics != Some(ObjectId(i + 1)))
+                    && (a.kind != 2 || a.canvas != *canvas || a.graphics != Some(item.id))
             }) {
                 return Err(invalid);
             }

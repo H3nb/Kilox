@@ -6332,12 +6332,12 @@ fn supported_method_arguments(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ObjectId(usize);
+pub struct ObjectId(u64);
 
 impl ObjectId {
     /// Stable machine-local logical ID for explicit trace and fixture output.
-    pub fn logical_id(self) -> u16 {
-        u16::try_from(self.0).expect("object IDs are bounded by the machine limit")
+    pub fn logical_id(self) -> u64 {
+        self.0
     }
 }
 
@@ -6371,7 +6371,7 @@ impl std::fmt::Debug for HostObjectHandle {
 
 impl HostObjectHandle {
     /// Stable guest logical ID for logs and trace output.
-    pub fn logical_id(self) -> u16 {
+    pub fn logical_id(self) -> u64 {
         self.object_id.logical_id()
     }
 
@@ -6499,8 +6499,7 @@ fn runtime_value_assignable(
     match (value, target) {
         (Value::Int(_), ValueType::Int) | (Value::Long(_), ValueType::Long) => true,
         (Value::Null, ValueType::Reference(_)) => true,
-        (Value::Object(id), ValueType::Reference(expected)) => objects
-            .get(id.0.saturating_sub(1))
+        (Value::Object(id), ValueType::Reference(expected)) => heap_object(objects, id)
             .is_some_and(|object| environment.is_assignable(object.class, expected)),
         _ => false,
     }
@@ -6555,6 +6554,7 @@ impl ThrowableTraceFrame {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ObjectRecord {
+    id: ObjectId,
     class: ClassId,
     construction_complete: bool,
     throwable_trace: Option<Box<[ThrowableTraceFrame]>>,
@@ -6595,6 +6595,25 @@ fn distinct_objects_mut(
         let (before, after) = objects.split_at_mut(first);
         (&mut after[0], &mut before[second])
     }
+}
+
+// Records stay in identity order even when their storage positions change.
+fn object_index(objects: &[ObjectRecord], id: ObjectId) -> Option<usize> {
+    if id.0 == 0 {
+        return None;
+    }
+    objects
+        .binary_search_by_key(&id.0, |object| object.id.0)
+        .ok()
+}
+
+fn heap_object(objects: &[ObjectRecord], id: ObjectId) -> Option<&ObjectRecord> {
+    objects.get(object_index(objects, id)?)
+}
+
+fn heap_object_mut(objects: &mut [ObjectRecord], id: ObjectId) -> Option<&mut ObjectRecord> {
+    let index = object_index(objects, id)?;
+    objects.get_mut(index)
 }
 
 impl ObjectRecord {
@@ -6966,6 +6985,15 @@ impl IntMachine {
         }
     }
 
+    fn next_object_id(&self) -> Result<ObjectId, ExecutionError> {
+        self.objects
+            .last()
+            .map_or(0, |object| object.id.0)
+            .checked_add(1)
+            .map(ObjectId)
+            .ok_or(ExecutionError::ObjectLimitExceeded)
+    }
+
     fn host_handle(&self, id: ObjectId) -> HostObjectHandle {
         HostObjectHandle::new(id, self.host_object_scope)
     }
@@ -7080,8 +7108,8 @@ impl IntMachine {
         let (Value::Object(source), Value::Object(destination)) = (source, destination) else {
             unreachable!("verified arraycopy references")
         };
-        let source_index = source.0 - 1;
-        let destination_index = destination.0 - 1;
+        let source_index = object_index(&self.objects, source).expect("live array");
+        let destination_index = object_index(&self.objects, destination).expect("live array");
         let source_object = &self.objects[source_index];
         let destination_object = &self.objects[destination_index];
         if !is_array_class(source_object.class) || source_object.class != destination_object.class {
@@ -7175,8 +7203,9 @@ impl IntMachine {
                 ObjectBody::ByteArray(values.into_boxed_slice())
             }
         };
-        let id = ObjectId(self.objects.len() + 1);
+        let id = self.next_object_id()?;
         self.objects.push(ObjectRecord {
+            id,
             class: kind.class(),
             construction_complete: true,
             throwable_trace: None,
@@ -7187,7 +7216,7 @@ impl IntMachine {
 
     /// Borrows the complete Java int array owned by this machine.
     pub fn int_array(&self, id: ObjectId) -> Option<&[i32]> {
-        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+        match &heap_object(&self.objects, id)?.body {
             ObjectBody::IntArray(values) => Some(values),
             _ => None,
         }
@@ -7195,7 +7224,7 @@ impl IntMachine {
 
     /// Borrows signed Java bytes; callers may interpret each element's raw eight bits.
     pub fn byte_array(&self, id: ObjectId) -> Option<&[i8]> {
-        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+        match &heap_object(&self.objects, id)?.body {
             ObjectBody::ByteArray(values) => Some(values),
             _ => None,
         }
@@ -7219,8 +7248,9 @@ impl IntMachine {
                 .ok_or(ExecutionError::UnsupportedClassOperation)?;
             fields.push(default_value(field.value_type));
         }
-        let id = ObjectId(self.objects.len() + 1);
+        let id = self.next_object_id()?;
         self.objects.push(ObjectRecord {
+            id,
             class,
             construction_complete: false,
             throwable_trace: None,
@@ -7260,7 +7290,7 @@ impl IntMachine {
             .class_name(self.program.methods.get(method_id)?.owner)
     }
     pub fn object_class_name(&self, id: ObjectId) -> Option<&[u8]> {
-        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        let object = heap_object(&self.objects, id)?;
         self.program.class_environment.class_name(object.class)
     }
     pub fn pc(&self) -> usize {
@@ -7528,7 +7558,7 @@ impl IntMachine {
     /// Return the immutable logical creation trace for a completed Throwable.
     /// Object references and incomplete constructor chains have no trace view.
     pub fn throwable_trace(&self, id: ObjectId) -> Option<&[ThrowableTraceFrame]> {
-        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        let object = heap_object(&self.objects, id)?;
         if !self.program.class_environment.is_throwable(object.class)
             || !object.construction_complete
         {
@@ -7540,7 +7570,7 @@ impl IntMachine {
     /// Inspect the logical message state of the admitted zero-argument
     /// Throwable constructor. No guest message accessor is implemented.
     pub fn throwable_message(&self, id: ObjectId) -> Option<Value> {
-        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        let object = heap_object(&self.objects, id)?;
         if !self.program.class_environment.is_throwable(object.class)
             || !object.construction_complete
         {
@@ -7551,7 +7581,7 @@ impl IntMachine {
 
     /// Inspect a built-in exception's actual class name without exposing a guest `Class` API.
     pub fn exception_class_name(&self, id: ObjectId) -> Option<&'static str> {
-        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        let object = heap_object(&self.objects, id)?;
         self.program
             .class_environment
             .is_throwable(object.class)
@@ -7589,7 +7619,7 @@ impl IntMachine {
 
     /// Read one admitted instance field from a machine-owned guest object.
     pub fn instance_field(&self, id: ObjectId, name: &[u8], descriptor: &[u8]) -> Option<Value> {
-        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        let object = heap_object(&self.objects, id)?;
         let mut current = Some(object.class);
         let field = loop {
             let class = current?;
@@ -7612,7 +7642,7 @@ impl IntMachine {
         name: &[u8],
         descriptor: &[u8],
     ) -> Option<Value> {
-        let object = self.objects.get(id.0.checked_sub(1)?)?;
+        let object = heap_object(&self.objects, id)?;
         let owner = self.program.class_environment.id_for_name(class_name)?;
         if !self
             .program
@@ -7663,8 +7693,15 @@ impl IntMachine {
             return Step::Failed(ExecutionError::ObjectLimitExceeded);
         }
         let trace = self.creation_trace(fault_pc).into_boxed_slice();
-        let id = ObjectId(self.objects.len() + 1);
+        let id = match self.next_object_id() {
+            Ok(id) => id,
+            Err(reason) => {
+                self.outcome = MachineOutcome::Failed(reason);
+                return Step::Failed(reason);
+            }
+        };
         self.objects.push(ObjectRecord {
+            id,
             class,
             construction_complete: true,
             throwable_trace: Some(trace),
@@ -7707,10 +7744,7 @@ impl IntMachine {
     }
 
     fn dispatch_throw(&mut self, id: ObjectId, throwing_pc: usize, owns_monitor: bool) -> Step {
-        let object = self
-            .objects
-            .get(id.0 - 1)
-            .expect("verified Throwable identity exists");
+        let object = heap_object(&self.objects, id).expect("verified Throwable identity exists");
         debug_assert!(self.program.class_environment.is_throwable(object.class));
         debug_assert!(object.construction_complete);
         let thrown_class = object.class;
@@ -7752,7 +7786,7 @@ impl IntMachine {
         let Value::Object(object_id) = value else {
             unreachable!("verified monitor reference")
         };
-        let Some(object_index) = object_id.0.checked_sub(1) else {
+        let Some(object_index) = object_index(&self.objects, object_id) else {
             self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
             return Step::Failed(ExecutionError::InvalidMonitorState);
         };
@@ -7912,16 +7946,13 @@ impl IntMachine {
                 None
             };
             if let Some(Value::UninitializedObject(id)) = receiver {
-                let valid_receiver =
-                    self.objects
-                        .get(id.0.saturating_sub(1))
-                        .is_some_and(|object| {
-                            !object.construction_complete
-                                && self
-                                    .program
-                                    .class_environment
-                                    .is_assignable(object.class, callee.owner)
-                        });
+                let valid_receiver = heap_object(&self.objects, id).is_some_and(|object| {
+                    !object.construction_complete
+                        && self
+                            .program
+                            .class_environment
+                            .is_assignable(object.class, callee.owner)
+                });
                 if !valid_receiver {
                     self.outcome =
                         MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
@@ -7954,9 +7985,7 @@ impl IntMachine {
                 let Some(Value::UninitializedObject(id)) = receiver else {
                     unreachable!("verified exception constructor receiver")
                 };
-                let object = self
-                    .objects
-                    .get(id.0 - 1)
+                let object = heap_object(&self.objects, id)
                     .expect("exception constructor allocation exists");
                 if object.class == callee.owner && object.throwable_trace.is_none() {
                     debug_assert!(!object.construction_complete);
@@ -7972,7 +8001,9 @@ impl IntMachine {
             // No caller state changes until the depth/argument/frame preflight
             // and callee frame construction have succeeded.
             if let Some((id, trace)) = trace_capture {
-                self.objects[id.0 - 1].throwable_trace = Some(trace.into_boxed_slice());
+                heap_object_mut(&mut self.objects, id)
+                    .expect("live object")
+                    .throwable_trace = Some(trace.into_boxed_slice());
             }
             self.frames[current].position += 1;
             self.frames[current].stack.truncate(start);
@@ -8088,7 +8119,7 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             };
-            let Some(object) = self.objects.get(receiver_id.0.saturating_sub(1)) else {
+            let Some(object) = heap_object(&self.objects, receiver_id) else {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             };
@@ -8201,14 +8232,11 @@ impl IntMachine {
                     return Step::Failed(ExecutionError::UnsupportedClassOperation);
                 }
             };
-            let valid_receiver = self
-                .objects
-                .get(receiver_id.0.saturating_sub(1))
-                .is_some_and(|object| {
-                    self.program
-                        .class_environment
-                        .is_assignable(object.class, symbolic_owner)
-                });
+            let valid_receiver = heap_object(&self.objects, receiver_id).is_some_and(|object| {
+                self.program
+                    .class_environment
+                    .is_assignable(object.class, symbolic_owner)
+            });
             if !valid_receiver {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
@@ -8354,9 +8382,7 @@ impl IntMachine {
                     caller.constructor_super_initialized = true;
                     promote_frame_reference(caller, id);
                 } else {
-                    let object = self
-                        .objects
-                        .get_mut(id.0 - 1)
+                    let object = heap_object_mut(&mut self.objects, id)
                         .expect("constructor receiver exists in heap");
                     debug_assert_eq!(object.class, method.owner);
                     debug_assert!(!object.construction_complete);
@@ -8422,10 +8448,7 @@ impl IntMachine {
             let is_instance = match value {
                 Value::Null => false,
                 Value::Object(id) => {
-                    let Some(object) =
-                        id.0.checked_sub(1)
-                            .and_then(|index| self.objects.get(index))
-                    else {
+                    let Some(object) = heap_object(&self.objects, id) else {
                         self.outcome =
                             MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                         return Step::Failed(ExecutionError::UnsupportedClassOperation);
@@ -8501,7 +8524,7 @@ impl IntMachine {
             let Value::Object(id) = reference else {
                 unreachable!("verified array reference")
             };
-            let object = &self.objects[id.0 - 1];
+            let object = &heap_object(&self.objects, id).expect("live object");
             let length = object.array_len().expect("verified array body");
             let index = if operands > 1 {
                 let Value::Int(index) = self.frames[current].stack[start + 1] else {
@@ -8532,7 +8555,12 @@ impl IntMachine {
                     let Value::Int(value) = self.frames[current].stack[start + 2] else {
                         unreachable!("verified array store")
                     };
-                    match (kind, &mut self.objects[id.0 - 1].body) {
+                    match (
+                        kind,
+                        &mut heap_object_mut(&mut self.objects, id)
+                            .expect("live object")
+                            .body,
+                    ) {
                         (ArrayKind::Int, ObjectBody::IntArray(values)) => values[index] = value,
                         (ArrayKind::Byte, ObjectBody::ByteArray(values)) => {
                             values[index] = value as i8
@@ -8809,7 +8837,8 @@ impl IntMachine {
                     unreachable!("verified non-null field receiver")
                 };
                 let field = &self.program.fields[field_id];
-                let value = self.objects[id.0 - 1]
+                let value = heap_object(&self.objects, id)
+                    .expect("live object")
                     .instance_fields()
                     .expect("validated instance field")[field.slot];
                 frame.stack.push(value);
@@ -8820,7 +8849,8 @@ impl IntMachine {
                     unreachable!("verified non-null field receiver")
                 };
                 let field = &self.program.fields[field_id];
-                self.objects[id.0 - 1]
+                heap_object_mut(&mut self.objects, id)
+                    .expect("live object")
                     .instance_fields_mut()
                     .expect("validated instance field")[field.slot] = value;
             }
@@ -9261,16 +9291,12 @@ impl SchedulerMachine {
         let (descriptor, arguments, count) = argument.into_frame_arguments();
         if self.engine.ui.is_some()
             && ui::CALLBACKS.contains(&(name, descriptor))
-            && self
-                .engine
-                .objects
-                .get(receiver.0.saturating_sub(1))
-                .is_some_and(|o| {
-                    self.engine
-                        .program
-                        .class_environment
-                        .is_assignable(o.class, ClassId::Canvas)
-                })
+            && heap_object(&self.engine.objects, receiver).is_some_and(|o| {
+                self.engine
+                    .program
+                    .class_environment
+                    .is_assignable(o.class, ClassId::Canvas)
+            })
         {
             return Err(SchedulerActivationError::InvalidContext);
         }
@@ -9297,16 +9323,12 @@ impl SchedulerMachine {
         let (descriptor, _, _) = argument.into_frame_arguments();
         if self.engine.ui.is_some()
             && ui::CALLBACKS.contains(&(name, descriptor))
-            && self
-                .engine
-                .objects
-                .get(receiver.0.saturating_sub(1))
-                .is_some_and(|o| {
-                    self.engine
-                        .program
-                        .class_environment
-                        .is_assignable(o.class, ClassId::Canvas)
-                })
+            && heap_object(&self.engine.objects, receiver).is_some_and(|o| {
+                self.engine
+                    .program
+                    .class_environment
+                    .is_assignable(o.class, ClassId::Canvas)
+            })
         {
             return Err(SchedulerActivationError::InvalidContext);
         }
@@ -9353,10 +9375,7 @@ impl SchedulerMachine {
         name: &[u8],
         descriptor: &[u8],
     ) -> Result<usize, SchedulerActivationError> {
-        let object = receiver
-            .0
-            .checked_sub(1)
-            .and_then(|index| self.engine.objects.get(index))
+        let object = heap_object(&self.engine.objects, receiver)
             .filter(|object| object.construction_complete)
             .ok_or(SchedulerActivationError::InvalidReceiver)?;
         prepared_callback(&self.engine.program, object.class, name, descriptor)
@@ -9506,14 +9525,12 @@ impl SchedulerMachine {
     }
 
     fn object_is_assignable(&self, id: ObjectId, class: ClassId) -> bool {
-        id.0.checked_sub(1)
-            .and_then(|index| self.engine.objects.get(index))
-            .is_some_and(|object| {
-                self.engine
-                    .program
-                    .class_environment
-                    .is_class_assignable(object.class, class)
-            })
+        heap_object(&self.engine.objects, id).is_some_and(|object| {
+            self.engine
+                .program
+                .class_environment
+                .is_class_assignable(object.class, class)
+        })
     }
 
     pub(crate) fn midlet_instance_count(&self) -> usize {
@@ -9749,7 +9766,7 @@ impl SchedulerMachine {
     /// Return the logical owner of a complete object, or `None` when unowned.
     pub fn monitor_owner(&self, handle: HostObjectHandle) -> Option<u64> {
         let object = self.object_id(handle)?;
-        let index = object.0.checked_sub(1)?;
+        let index = object_index(&self.engine.objects, object)?;
         self.engine.objects.get(index)?;
         self.monitors.get(index)?.as_ref()?.owner_thread
     }
@@ -9757,7 +9774,7 @@ impl SchedulerMachine {
     /// Return an object's monitor recursion count; zero means currently unowned.
     pub fn monitor_reentry_count(&self, handle: HostObjectHandle) -> Option<u32> {
         let object = self.object_id(handle)?;
-        let index = object.0.checked_sub(1)?;
+        let index = object_index(&self.engine.objects, object)?;
         self.engine.objects.get(index)?;
         Some(
             self.monitors
@@ -9770,7 +9787,7 @@ impl SchedulerMachine {
     /// Return blocked entrants in their deterministic FIFO wake order.
     pub fn monitor_entry_order(&self, handle: HostObjectHandle) -> Option<Vec<u64>> {
         let object = self.object_id(handle)?;
-        let index = object.0.checked_sub(1)?;
+        let index = object_index(&self.engine.objects, object)?;
         self.engine.objects.get(index)?;
         Some(
             self.monitors
@@ -10189,7 +10206,7 @@ impl SchedulerMachine {
                 unreachable!("released monitor was present")
             };
             debug_assert_eq!(monitor.reentry_count, 0);
-            let object = ObjectId(index + 1);
+            let object = self.engine.objects[index].id;
             for thread_id in monitor.entry_queue.drain(..) {
                 let context_index = self
                     .context_index(thread_id)
@@ -10256,6 +10273,11 @@ impl CheckpointWriter {
 
     fn u8(&mut self, value: u8) -> Result<(), CheckpointError> {
         self.push(&[value])
+    }
+
+    fn object_id(&mut self, id: ObjectId) -> Result<(), CheckpointError> {
+        let encoded = u16::try_from(id.0).map_err(|_| CheckpointError::UnsupportedState)?;
+        self.u16(usize::from(encoded))
     }
 
     fn u16(&mut self, value: usize) -> Result<(), CheckpointError> {
@@ -10434,7 +10456,7 @@ fn encode_checkpoint(
             None => payload.u8(0)?,
             Some(id) => {
                 payload.u8(1)?;
-                payload.u16(id.0)?;
+                payload.object_id(id)?;
             }
         }
         payload.u16(frame.locals.len())?;
@@ -10476,7 +10498,7 @@ fn encode_value(
         Some(Value::Null) => writer.u8(2),
         Some(Value::Object(id)) => {
             writer.u8(3)?;
-            writer.u16(id.0)
+            writer.object_id(id)
         }
         Some(Value::UninitializedObject(_)) => Err(CheckpointError::UnsupportedState),
     }
@@ -10700,7 +10722,7 @@ fn decode_checkpoint(
         };
         let invocation_receiver = match reader.u8()? {
             0 => None,
-            1 => Some(ObjectId(reader.u16()?)),
+            1 => Some(ObjectId(reader.u16()? as u64)),
             _ => return Err(CheckpointError::InvalidEncoding),
         };
         let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
@@ -10789,7 +10811,7 @@ fn decode_value(
         0 => Err(CheckpointError::InvalidEncoding),
         1 => Ok(Some(Value::Int(reader.i32()?))),
         2 => Ok(Some(Value::Null)),
-        3 => Ok(Some(Value::Object(ObjectId(reader.u16()?)))),
+        3 => Ok(Some(Value::Object(ObjectId(reader.u16()? as u64)))),
         4 => Ok(Some(Value::Long(reader.i64()?))),
         _ => Err(CheckpointError::InvalidEncoding),
     }
@@ -10872,6 +10894,9 @@ fn encode_object_record(
     object: &ObjectRecord,
     features: HeapFeatures,
 ) -> Result<(), CheckpointError> {
+    if object.id.0 != id as u64 {
+        return Err(CheckpointError::UnsupportedState);
+    }
     writer.u16(id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
@@ -10886,7 +10911,7 @@ fn encode_object_record(
     }
     match &object.body {
         ObjectBody::Display { midlet } if features.ui && object.class == ClassId::Display => {
-            writer.u16(midlet.0)?;
+            writer.object_id(*midlet)?;
         }
         ObjectBody::Image(_) if features.lcdui && object.class == ClassId::Image => {
             lcdui::encode_body(writer, &object.body, features.ui)?
@@ -10960,7 +10985,7 @@ fn decode_object_record(
             return Err(CheckpointError::InvalidObjectGraph);
         }
         ObjectBody::Display {
-            midlet: ObjectId(reader.u16()?),
+            midlet: ObjectId(reader.u16()? as u64),
         }
     } else if is_lcdui_object_class(class) {
         if !construction_complete {
@@ -11029,6 +11054,7 @@ fn decode_object_record(
         _ => return Err(CheckpointError::InvalidEncoding),
     };
     Ok(ObjectRecord {
+        id: ObjectId(expected_id as u64),
         class,
         construction_complete,
         throwable_trace,
@@ -11370,7 +11396,7 @@ fn encode_scheduler_checkpoint(
             }
             Some(SchedulerTerminalOutcome::Uncaught(object)) => {
                 payload.u8(2)?;
-                payload.u16(object.0)?;
+                payload.object_id(object)?;
             }
             Some(SchedulerTerminalOutcome::ReturnedVoid) => payload.u8(3)?,
             Some(SchedulerTerminalOutcome::HostTerminated(HostTerminalOutcome::Cancelled)) => {
@@ -11385,7 +11411,7 @@ fn encode_scheduler_checkpoint(
             None => payload.u8(0)?,
             Some(SchedulerBlock::Monitor(object)) => {
                 payload.u8(1)?;
-                payload.u16(object.0)?;
+                payload.object_id(object)?;
             }
             Some(SchedulerBlock::Timer { deadline, sequence }) => {
                 payload.u8(2)?;
@@ -11422,7 +11448,7 @@ fn encode_scheduler_checkpoint(
                 None => payload.u8(0)?,
                 Some(id) => {
                     payload.u8(1)?;
-                    payload.u16(id.0)?;
+                    payload.object_id(id)?;
                 }
             }
             payload.u16(frame.locals.len())?;
@@ -11670,7 +11696,9 @@ fn decode_scheduler_checkpoint(
         let terminal = match reader.u8()? {
             0 => None,
             1 => Some(SchedulerTerminalOutcome::Returned(reader.i32()?)),
-            2 => Some(SchedulerTerminalOutcome::Uncaught(ObjectId(reader.u16()?))),
+            2 => Some(SchedulerTerminalOutcome::Uncaught(ObjectId(
+                reader.u16()? as u64
+            ))),
             3 if runtime_version >= SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION => {
                 Some(SchedulerTerminalOutcome::ReturnedVoid)
             }
@@ -11687,7 +11715,7 @@ fn decode_scheduler_checkpoint(
         };
         let blocked = match reader.u8()? {
             0 => None,
-            1 => Some(SchedulerBlock::Monitor(ObjectId(reader.u16()?))),
+            1 => Some(SchedulerBlock::Monitor(ObjectId(reader.u16()? as u64))),
             2 if runtime_version >= SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION => {
                 Some(SchedulerBlock::Timer {
                     deadline: reader.u64()?,
@@ -11733,7 +11761,7 @@ fn decode_scheduler_checkpoint(
             };
             let invocation_receiver = match reader.u8()? {
                 0 => None,
-                1 => Some(ObjectId(reader.u16()?)),
+                1 => Some(ObjectId(reader.u16()? as u64)),
                 _ => return Err(CheckpointError::InvalidEncoding),
             };
             let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
@@ -12203,14 +12231,8 @@ fn validate_scheduler_checkpoint_state(
                 return Err(CheckpointError::InvalidFrame);
             }
             if let SchedulerTerminalOutcome::Uncaught(object_id) = outcome {
-                let object = objects
-                    .get(
-                        object_id
-                            .0
-                            .checked_sub(1)
-                            .ok_or(CheckpointError::InvalidObjectGraph)?,
-                    )
-                    .ok_or(CheckpointError::InvalidObjectGraph)?;
+                let object =
+                    heap_object(objects, object_id).ok_or(CheckpointError::InvalidObjectGraph)?;
                 if !program.class_environment.is_throwable(object.class)
                     || !object.construction_complete
                 {
@@ -12255,8 +12277,7 @@ fn validate_scheduler_checkpoint_state(
                 if callback {
                     let class = frame
                         .invocation_receiver
-                        .and_then(|id| id.0.checked_sub(1))
-                        .and_then(|index| objects.get(index))
+                        .and_then(|id| heap_object(objects, id))
                         .map(|object| object.class)
                         .ok_or(CheckpointError::InvalidFrame)?;
                     if prepared_callback(program, class, &root.name, &root.descriptor)
@@ -12328,7 +12349,7 @@ fn validate_scheduler_checkpoint_state(
         let Some(monitor) = monitor else {
             continue;
         };
-        let object_id = ObjectId(object_index + 1);
+        let object_id = objects[object_index].id;
         if objects
             .get(object_index)
             .is_none_or(|object| !object.construction_complete)
@@ -12697,6 +12718,11 @@ fn validate_object_graph(
     static_fields: &[Value],
     objects: &[ObjectRecord],
 ) -> Result<(), CheckpointError> {
+    if objects.first().is_some_and(|object| object.id.0 == 0)
+        || objects.windows(2).any(|pair| pair[0].id.0 >= pair[1].id.0)
+    {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
     let expected_static_count = program
         .fields
         .iter()
@@ -12733,16 +12759,12 @@ fn validate_object_graph(
             };
             if !features.ui
                 || object.throwable_trace.is_some()
-                || midlet
-                    .0
-                    .checked_sub(1)
-                    .and_then(|i| objects.get(i))
-                    .is_none_or(|owner| {
-                        !owner.construction_complete
-                            || !program
-                                .class_environment
-                                .is_assignable(owner.class, ClassId::Midlet)
-                    })
+                || heap_object(objects, midlet).is_none_or(|owner| {
+                    !owner.construction_complete
+                        || !program
+                            .class_environment
+                            .is_assignable(owner.class, ClassId::Midlet)
+                })
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -12861,11 +12883,7 @@ fn validate_scheduler_value_against_fact(
         (Value::Long(_), VerificationValue::Long) => true,
         (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
         (Value::Object(id), VerificationValue::Reference(class)) => {
-            let actual = objects
-                .get(
-                    id.0.checked_sub(1)
-                        .ok_or(CheckpointError::InvalidObjectGraph)?,
-                )
+            let actual = heap_object(objects, id)
                 .ok_or(CheckpointError::InvalidObjectGraph)?
                 .class;
             program.class_environment.is_assignable(actual, class)
@@ -12966,11 +12984,7 @@ fn validate_value_against_fact(
         (Value::Long(_), VerificationValue::Long) => true,
         (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
         (Value::Object(id), VerificationValue::Reference(class)) => {
-            let actual = objects
-                .get(
-                    id.0.checked_sub(1)
-                        .ok_or(CheckpointError::InvalidObjectGraph)?,
-                )
+            let actual = heap_object(objects, id)
                 .ok_or(CheckpointError::InvalidObjectGraph)?
                 .class;
             program.class_environment.is_assignable(actual, class)
@@ -12999,11 +13013,7 @@ fn validate_typed_value(
         (Value::Long(_), ValueType::Long) => true,
         (Value::Null, ValueType::Reference(_)) => true,
         (Value::Object(id), ValueType::Reference(class)) => {
-            let actual = objects
-                .get(
-                    id.0.checked_sub(1)
-                        .ok_or(CheckpointError::InvalidObjectGraph)?,
-                )
+            let actual = heap_object(objects, id)
                 .ok_or(CheckpointError::InvalidObjectGraph)?
                 .class;
             program.class_environment.is_assignable(actual, class)
@@ -13020,10 +13030,7 @@ fn validate_typed_value(
 fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(), CheckpointError> {
     match value {
         Value::Int(_) | Value::Long(_) | Value::Null => Ok(()),
-        Value::Object(id) => match objects.get(
-            id.0.checked_sub(1)
-                .ok_or(CheckpointError::InvalidObjectGraph)?,
-        ) {
+        Value::Object(id) => match heap_object(objects, id) {
             Some(object) if object.construction_complete => Ok(()),
             _ => Err(CheckpointError::InvalidObjectGraph),
         },
@@ -13070,12 +13077,7 @@ fn validate_frame_invocation_receiver(
     let id = frame
         .invocation_receiver
         .ok_or(CheckpointError::InvalidFrame)?;
-    let object = objects
-        .get(
-            id.0.checked_sub(1)
-                .ok_or(CheckpointError::InvalidObjectGraph)?,
-        )
-        .ok_or(CheckpointError::InvalidObjectGraph)?;
+    let object = heap_object(objects, id).ok_or(CheckpointError::InvalidObjectGraph)?;
     if object.construction_complete
         && program
             .class_environment
@@ -13099,7 +13101,7 @@ fn checkpoint_call_matches(
             let Some(receiver_id) = child.invocation_receiver else {
                 return false;
             };
-            let Some(object) = objects.get(receiver_id.0.saturating_sub(1)) else {
+            let Some(object) = heap_object(objects, receiver_id) else {
                 return false;
             };
             let Some(site) = program.call_sites.get(*site_id) else {
@@ -13263,6 +13265,33 @@ mod tests {
             attributes: Vec::new(),
         };
         IntProgram::verify(&code, 0)
+    }
+
+    #[test]
+    fn logical_identity_survives_removal_of_earlier_storage_records() {
+        let record = |id| ObjectRecord {
+            id: ObjectId(id),
+            class: ClassId::Object,
+            construction_complete: true,
+            throwable_trace: None,
+            body: ObjectBody::Instance(Vec::new()),
+        };
+        let mut objects = vec![record(1), record(70000), record(u64::MAX - 1)];
+        let retained = ObjectId(70000);
+        assert_eq!(object_index(&objects, retained), Some(1));
+        objects.remove(0);
+        assert_eq!(object_index(&objects, retained), Some(0));
+        assert_eq!(heap_object(&objects, retained).unwrap().id, retained);
+        assert_eq!(
+            heap_object(&objects, ObjectId(u64::MAX - 1))
+                .unwrap()
+                .id
+                .logical_id(),
+            u64::MAX - 1
+        );
+        assert!(heap_object(&objects, ObjectId(1)).is_none());
+        assert!(heap_object(&objects, ObjectId(0)).is_none());
+        assert!(heap_object(&objects, ObjectId(u64::MAX)).is_none());
     }
 
     #[test]
@@ -13818,7 +13847,7 @@ mod tests {
             panic!("new must create an uninitialized VM-owned object")
         };
         assert_eq!(vm.object_count(), 1);
-        assert!(!vm.objects[id.0 - 1].construction_complete);
+        assert!(!heap_object(&vm.objects, id).unwrap().construction_complete);
         assert_eq!(vm.throwable_message(id), None);
 
         assert_eq!(vm.step(), Step::Advanced { next_pc: 4 }); // dup
@@ -13831,7 +13860,7 @@ mod tests {
         assert_eq!(vm.frames[1].locals[0], Some(Value::UninitializedObject(id)));
         assert_eq!(vm.step(), Step::Advanced { next_pc: 7 }); // Object.<init> return
         assert_eq!(vm.frames.len(), 1);
-        assert!(vm.objects[id.0 - 1].construction_complete);
+        assert!(heap_object(&vm.objects, id).unwrap().construction_complete);
         assert_eq!(vm.throwable_message(id), None);
         assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
 
@@ -13864,8 +13893,11 @@ mod tests {
         let Value::UninitializedObject(id) = vm.operand_stack()[0] else {
             panic!("Throwable new must create a VM-owned uninitialized instance")
         };
-        assert_eq!(vm.objects[id.0 - 1].class, ClassId::Throwable);
-        assert!(!vm.objects[id.0 - 1].construction_complete);
+        assert_eq!(
+            heap_object(&vm.objects, id).unwrap().class,
+            ClassId::Throwable
+        );
+        assert!(!heap_object(&vm.objects, id).unwrap().construction_complete);
         assert_eq!(vm.throwable_message(id), None);
         assert_eq!(vm.step(), Step::Advanced { next_pc: 4 }); // dup
 
@@ -13891,7 +13923,10 @@ mod tests {
         assert!(throwable_constructor.constructor);
         assert_eq!(vm.frames[2].locals[0], Some(Value::UninitializedObject(id)));
         assert_eq!(
-            vm.objects[id.0 - 1].throwable_trace.as_deref(),
+            heap_object(&vm.objects, id)
+                .unwrap()
+                .throwable_trace
+                .as_deref(),
             Some(expected_trace.as_slice())
         );
         assert_eq!(vm.throwable_trace(id), None); // hidden until full construction
@@ -13916,13 +13951,13 @@ mod tests {
             vm.frames[1].operand_stack(),
             &[Value::UninitializedObject(id)]
         );
-        assert!(!vm.objects[id.0 - 1].construction_complete);
+        assert!(!heap_object(&vm.objects, id).unwrap().construction_complete);
         assert_eq!(vm.throwable_message(id), None);
 
         assert_eq!(vm.step(), Step::Advanced { next_pc: 7 }); // Throwable ctor returns
         assert_eq!(vm.frames.len(), 2);
         assert_eq!(vm.operand_stack(), &[Value::Object(id)]);
-        assert!(vm.objects[id.0 - 1].construction_complete);
+        assert!(heap_object(&vm.objects, id).unwrap().construction_complete);
         assert_eq!(vm.throwable_message(id), Some(Value::Null));
         let saved_trace = vm.throwable_trace(id).unwrap().to_vec();
         assert_eq!(saved_trace, expected_trace);
@@ -14653,7 +14688,7 @@ mod tests {
         let Value::Object(first) = vm.static_field(b"other", b"LGuestStateGraph;").unwrap() else {
             panic!("static field retains the first completed object")
         };
-        assert!(first.0 > 0 && first.0 <= vm.object_count());
+        assert!(first.0 > 0 && heap_object(&vm.objects, first).is_some());
     }
 
     #[test]
@@ -15117,7 +15152,11 @@ mod tests {
         assert!(!vm.objects[0].construction_complete);
         assert!(vm.objects[1].construction_complete);
         let thrown = vm.uncaught_exception().expect("helper's Throwable escapes");
-        assert!(vm.objects[thrown.0 - 1].construction_complete);
+        assert!(
+            heap_object(&vm.objects, thrown)
+                .unwrap()
+                .construction_complete
+        );
     }
 
     #[test]
@@ -15883,7 +15922,8 @@ mod tests {
             assert!(matches!(vm.step(), Step::Advanced { .. }));
             assert!(matches!(vm.step(), Step::Advanced { .. }));
             vm.objects = (0..MAX_OBJECTS)
-                .map(|_| ObjectRecord {
+                .map(|index| ObjectRecord {
+                    id: ObjectId(index as u64 + 1),
                     class: ClassId::Object,
                     construction_complete: true,
                     throwable_trace: None,
@@ -16205,12 +16245,16 @@ mod tests {
             encode_object_record(
                 &mut CheckpointWriter::new(100),
                 1,
-                &vm.objects[fault.0 - 1],
+                heap_object(&vm.objects, fault).unwrap(),
                 old_features
             ),
             Err(CheckpointError::UnsupportedState)
         );
-        let trace = vm.objects[fault.0 - 1].throwable_trace.as_mut().unwrap();
+        let trace = heap_object_mut(&mut vm.objects, fault)
+            .unwrap()
+            .throwable_trace
+            .as_mut()
+            .unwrap();
         assert_eq!(trace.last().unwrap().pc, 3);
         trace.last_mut().unwrap().pc = 0;
         assert_eq!(
@@ -16244,6 +16288,7 @@ mod tests {
             "reject the class before reading an object body",
         );
         let object = ObjectRecord {
+            id: ObjectId(1),
             class: ClassId::ArithmeticException,
             construction_complete: true,
             throwable_trace: None,
@@ -16829,6 +16874,7 @@ mod tests {
             .map(|field| default_value(field.value_type))
             .collect();
         machine.engine.objects.push(ObjectRecord {
+            id: ObjectId(1),
             class: ClassId::User(0),
             construction_complete: true,
             throwable_trace: None,

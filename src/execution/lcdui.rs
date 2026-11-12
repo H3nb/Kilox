@@ -2,8 +2,8 @@
 //! Synchronous LCDUI image bindings on the VM-owned heap.
 
 use super::{
-    ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, ObjectId, ObjectRecord, Value,
-    ValueType, MAX_OBJECTS,
+    heap_object, object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody,
+    ObjectId, ObjectRecord, Value, ValueType, MAX_OBJECTS,
 };
 use crate::graphics::{image::RasterImage, GraphicsError, GraphicsState, Region, RgbLayout};
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
@@ -266,7 +266,7 @@ fn readback_error(error: GraphicsError) -> LcduiFault {
 impl IntMachine {
     /// Borrows the canonical logical image; presentation resources are not part of it.
     pub fn image(&self, id: ObjectId) -> Option<&RasterImage> {
-        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+        match &heap_object(&self.objects, id)?.body {
             ObjectBody::Image(image) => Some(image),
             _ => None,
         }
@@ -274,7 +274,7 @@ impl IntMachine {
 
     /// Returns the image identity retained by this image-target Graphics object.
     pub fn graphics_target(&self, id: ObjectId) -> Option<ObjectId> {
-        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+        match &heap_object(&self.objects, id)?.body {
             ObjectBody::Graphics {
                 target: GraphicsTarget::Image(id),
                 ..
@@ -285,7 +285,7 @@ impl IntMachine {
 
     /// Inspects retained drawing state without allowing host mutation of the heap.
     pub fn graphics_state(&self, id: ObjectId) -> Option<&GraphicsState> {
-        match &self.objects.get(id.0.checked_sub(1)?)?.body {
+        match &heap_object(&self.objects, id)?.body {
             ObjectBody::Graphics { state, .. } => Some(state),
             _ => None,
         }
@@ -299,8 +299,7 @@ impl IntMachine {
             return Err(ExecutionError::UnsupportedClassOperation.into());
         };
         let index =
-            id.0.checked_sub(1)
-                .ok_or(ExecutionError::UnsupportedClassOperation)?;
+            object_index(&self.objects, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
         let object = self
             .objects
             .get(index)
@@ -315,6 +314,7 @@ impl IntMachine {
         if self.objects.len() >= MAX_OBJECTS {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
+        self.next_object_id()?;
         self.objects
             .try_reserve(1)
             .map_err(|_| ExecutionError::AllocationFailed)?;
@@ -322,8 +322,9 @@ impl IntMachine {
     }
 
     fn commit_lcdui_object(&mut self, class: ClassId, body: ObjectBody) -> Value {
-        let id = ObjectId(self.objects.len() + 1);
+        let id = self.next_object_id().expect("reserved object identity");
         self.objects.push(ObjectRecord {
+            id,
             class,
             construction_complete: true,
             throwable_trace: None,
@@ -432,7 +433,7 @@ impl IntMachine {
                 Ok(Some(self.commit_lcdui_object(
                     ClassId::Graphics,
                     ObjectBody::Graphics {
-                        target: GraphicsTarget::Image(ObjectId(receiver + 1)),
+                        target: GraphicsTarget::Image(self.objects[receiver].id),
                         state,
                     },
                 )))
@@ -582,11 +583,11 @@ pub(super) fn encode_body(
                     if ui {
                         writer.u8(0)?;
                     }
-                    writer.u16(target.0)?;
+                    writer.object_id(*target)?;
                 }
                 GraphicsTarget::Screen { canvas, lease } if ui => {
                     writer.u8(1)?;
-                    writer.u16(canvas.0)?;
+                    writer.object_id(*canvas)?;
                     writer.u64(*lease)?;
                 }
                 _ => return Err(super::CheckpointError::UnsupportedState),
@@ -656,15 +657,15 @@ pub(super) fn decode_body(
         ClassId::Graphics => {
             let target = if ui {
                 match reader.u8()? {
-                    0 => GraphicsTarget::Image(ObjectId(reader.u16()?)),
+                    0 => GraphicsTarget::Image(ObjectId(reader.u16()? as u64)),
                     1 => GraphicsTarget::Screen {
-                        canvas: ObjectId(reader.u16()?),
+                        canvas: ObjectId(reader.u16()? as u64),
                         lease: reader.u64()?,
                     },
                     _ => return Err(CheckpointError::InvalidObjectGraph),
                 }
             } else {
-                GraphicsTarget::Image(ObjectId(reader.u16()?))
+                GraphicsTarget::Image(ObjectId(reader.u16()? as u64))
             };
             let dimensions = (reader.u32()? as u32, reader.u32()? as u32);
             let color = u32::from_be_bytes(reader.take(4)?.try_into().expect("four bytes"));
@@ -727,11 +728,7 @@ pub(super) fn validate_body(
             let GraphicsTarget::Image(target) = target else {
                 unreachable!("image target")
             };
-            let image = target
-                .0
-                .checked_sub(1)
-                .and_then(|index| objects.get(index))
-                .ok_or(CheckpointError::InvalidObjectGraph)?;
+            let image = heap_object(objects, *target).ok_or(CheckpointError::InvalidObjectGraph)?;
             let ObjectBody::Image(pixels) = &image.body else {
                 return Err(CheckpointError::InvalidObjectGraph);
             };

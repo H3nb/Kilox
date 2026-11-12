@@ -1053,3 +1053,24 @@ and incompatible pool-entry kinds fail before execution. The legacy
 integer-only preparer keeps its previous opcode exclusions. These additions do not establish a complete
 class library, CLDC verifier or MIDP acceptance. The bounded Canvas/display
 increment is defined in the [graphics contract](graphics-lcdui-contract.md#bounded-canvasdisplay-controller).
+
+## Explicit heap identities
+
+The local heap stores a nonzero `ObjectId(u64)` in every record. Records remain
+ordered by identity, and reference lookup resolves that identity rather than
+subtracting one to obtain a storage offset. A focused lookup test removes an
+earlier record while retaining the same identities for the remaining records.
+Frames, fields, monitor lookup, Image targets and screen leases use this
+identity resolution. Host handles still add a separate VM-timeline scope and
+remain non-rooting.
+
+This is a prerequisite for collection, not an implemented collector. The current
+allocator remains append-only with a 64-object bound. Existing checkpoint
+profiles still encode their original dense u16 identity sequence; encoding
+rejects records that do not match that sequence. Restore reconstructs explicit
+record identities from the validated sequence. No sparse heap, allocation
+counter, payload reclamation or expanded checkpoint format is admitted here.
+Monitor records remain aligned with storage slots; a collector must move that
+associated state together with the heap records. Before collection is enabled,
+its allocation bookkeeping and roots need bounded staged validation and
+different-process recovery evidence.
