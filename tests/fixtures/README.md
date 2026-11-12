@@ -1383,3 +1383,53 @@ and restorer processes continue the finished constructor graph across the
 callback timer in fixed and independent contexts, retaining aliases and long
 fields and matching the uninterrupted final image under host pause/speed
 controls.
+
+## Graphics state getter/setter fixtures
+
+`graphics-state-45_3.jar` contains only the original `GraphicsStateProof`
+application class. `graphics-state-canvas-45_3.jar` additionally contains the
+original Canvas/MIDlet classes and project-owned `SessionClock` declaration.
+The minimal original `api-graphics-state` Graphics declaration is a separate
+compile input; earlier `api-lcdui` sources and existing fixture bytes remain
+unchanged. No API/SDK classes are included in either archive. Both archives
+are unpreverified class-file version 45.3, authored under GPL-3.0-only.
+
+The offscreen entry returns `42` after checking packed RGB, component and
+gray setters, default state, translated clip queries and clip intersection.
+Five invalid color inputs are caught as IllegalArgumentException and preserve
+the current color. Null getter/setter/clip calls yield three caught
+NullPointerExceptions, including precedence over invalid RGB arguments.
+Two Graphics retain independent state on one 4x3 image. Final pixels at
+indices 1,2,5,6 are `ff0a141e`, index 11 is `ff4d4d4d`, and the rest are
+`ffffffff`. The active `finish()` entry is an instruction checkpoint boundary;
+the standalone core's existing completed-run checkpoint restriction remains.
+
+The Canvas entry calls the same original checks, saves result `42`, and
+suspends paint for 10 virtual nanoseconds before drawing. At suspension the
+screen remains black; after completion only indices 1,2,5,6 are `ff0a141e`.
+The press callback deliberately reads the retained Graphics after paint;
+release deliberately calls `setGrayScale(300)` through it. Both must fail the
+expired context lease before state access, including before argument-range
+exception dispatch. That undefined-use failure is project policy, not a MIDP
+exception requirement. Separate producer/restorer processes check exact final
+screen pixels and complete lifecycle/session image bytes. `unsupportedGray`
+is an explicit preparation-rejection probe, not a successful getGrayScale stub.
+
+| Archive | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `graphics-state-45_3.jar` | 2458 | `fecee570a2a458db0d04ae536129129274e5627667d6bfb32a343a108ebbbbc4` |
+| `graphics-state-canvas-45_3.jar` | 4282 | `3715851bef186caf5e9be213a44f667ecccdcb98349e701c870f21b8a8a513cc` |
+
+`manifest.json` records all LF-normalized compiler inputs, class hashes,
+expected results and the exact command. The compiler is ECJ 3.26.0
+(`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+on Microsoft OpenJDK 17.0.20, using `-1.3 -g:none -warn:-unused -warn:-serial`.
+Stage each listed source under `target/graphics-state-input` with LF endings,
+run the recorded command, then package with
+`python tests/fixtures/generate_graphics_state.py target/graphics-state-classes`.
+Python 3.14.4 uses ZIP_STORED, fixed 1980-01-01 timestamps and create_system=0.
+The behavior basis is MIDP 2.0
+[Graphics](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
+color, translation, clip and paint-lifetime contracts. This is bounded local
+execution evidence, not device qualification, conformance or rights clearance.

@@ -34,6 +34,19 @@ pub(super) enum LcduiCall {
     IsMutable,
     FillRect,
     SetColor,
+    SetRgbColor,
+    SetGrayScale,
+    GetColor,
+    GetRedComponent,
+    GetGreenComponent,
+    GetBlueComponent,
+    GetTranslateX,
+    GetTranslateY,
+    GetClipX,
+    GetClipY,
+    GetClipWidth,
+    GetClipHeight,
+    ClipRect,
     Translate,
     SetClip,
 }
@@ -78,6 +91,45 @@ impl LcduiCall {
             (b"javax/microedition/lcdui/Graphics", b"setColor", b"(I)V", false) => {
                 Some(Self::SetColor)
             }
+            (b"javax/microedition/lcdui/Graphics", b"setColor", b"(III)V", false) => {
+                Some(Self::SetRgbColor)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"setGrayScale", b"(I)V", false) => {
+                Some(Self::SetGrayScale)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getColor", b"()I", false) => {
+                Some(Self::GetColor)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getRedComponent", b"()I", false) => {
+                Some(Self::GetRedComponent)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getGreenComponent", b"()I", false) => {
+                Some(Self::GetGreenComponent)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getBlueComponent", b"()I", false) => {
+                Some(Self::GetBlueComponent)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getTranslateX", b"()I", false) => {
+                Some(Self::GetTranslateX)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getTranslateY", b"()I", false) => {
+                Some(Self::GetTranslateY)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getClipX", b"()I", false) => {
+                Some(Self::GetClipX)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getClipY", b"()I", false) => {
+                Some(Self::GetClipY)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getClipWidth", b"()I", false) => {
+                Some(Self::GetClipWidth)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getClipHeight", b"()I", false) => {
+                Some(Self::GetClipHeight)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"clipRect", b"(IIII)V", false) => {
+                Some(Self::ClipRect)
+            }
             (b"javax/microedition/lcdui/Graphics", b"translate", b"(II)V", false) => {
                 Some(Self::Translate)
             }
@@ -98,8 +150,14 @@ impl LcduiCall {
     pub(super) fn owner(self) -> ClassId {
         match self {
             Self::Ui(call) => call.owner(),
-            Self::FillRect | Self::SetColor | Self::Translate | Self::SetClip => ClassId::Graphics,
-            _ => ClassId::Image,
+            Self::CreateImage
+            | Self::CreateRgbImage
+            | Self::GetGraphics
+            | Self::GetRgb
+            | Self::Width
+            | Self::Height
+            | Self::IsMutable => ClassId::Image,
+            _ => ClassId::Graphics,
         }
     }
 
@@ -110,8 +168,9 @@ impl LcduiCall {
             Self::CreateImage | Self::Translate => &[Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
             Self::GetRgb => &[Reference(ClassId::IntArray), Int, Int, Int, Int, Int, Int],
-            Self::FillRect | Self::SetClip => &[Int, Int, Int, Int],
-            Self::SetColor => &[Int],
+            Self::FillRect | Self::SetClip | Self::ClipRect => &[Int, Int, Int, Int],
+            Self::SetColor | Self::SetGrayScale => &[Int],
+            Self::SetRgbColor => &[Int, Int, Int],
             _ => &[],
         }
     }
@@ -124,7 +183,11 @@ impl LcduiCall {
             ClassId::NullPointerException => !self.is_static() || self == Self::CreateRgbImage,
             ClassId::IllegalArgumentException => matches!(
                 self,
-                Self::CreateImage | Self::CreateRgbImage | Self::GetRgb
+                Self::CreateImage
+                    | Self::CreateRgbImage
+                    | Self::GetRgb
+                    | Self::SetRgbColor
+                    | Self::SetGrayScale
             ),
             ClassId::ArrayIndexOutOfBoundsException => {
                 matches!(self, Self::CreateRgbImage | Self::GetRgb)
@@ -139,7 +202,19 @@ impl LcduiCall {
             Self::Ui(call) => call.result(),
             Self::CreateImage | Self::CreateRgbImage => Some(ValueType::Reference(ClassId::Image)),
             Self::GetGraphics => Some(ValueType::Reference(ClassId::Graphics)),
-            Self::Width | Self::Height | Self::IsMutable => Some(ValueType::Int),
+            Self::Width
+            | Self::Height
+            | Self::IsMutable
+            | Self::GetColor
+            | Self::GetRedComponent
+            | Self::GetGreenComponent
+            | Self::GetBlueComponent
+            | Self::GetTranslateX
+            | Self::GetTranslateY
+            | Self::GetClipX
+            | Self::GetClipY
+            | Self::GetClipWidth
+            | Self::GetClipHeight => Some(ValueType::Int),
             _ => None,
         }
     }
@@ -392,18 +467,56 @@ impl IntMachine {
                     .map_err(readback_error)?;
                 Ok(None)
             }
-            LcduiCall::SetColor | LcduiCall::Translate | LcduiCall::SetClip => {
+            LcduiCall::GetColor
+            | LcduiCall::GetRedComponent
+            | LcduiCall::GetGreenComponent
+            | LcduiCall::GetBlueComponent
+            | LcduiCall::GetTranslateX
+            | LcduiCall::GetTranslateY
+            | LcduiCall::GetClipX
+            | LcduiCall::GetClipY
+            | LcduiCall::GetClipWidth
+            | LcduiCall::GetClipHeight => {
+                let ObjectBody::Graphics { state, .. } = &self.objects[receiver].body else {
+                    unreachable!("validated Graphics")
+                };
+                Ok(Some(Value::Int(match call {
+                    LcduiCall::GetColor => state.color() as i32,
+                    LcduiCall::GetRedComponent => (state.color() >> 16) as i32,
+                    LcduiCall::GetGreenComponent => ((state.color() >> 8) & 255) as i32,
+                    LcduiCall::GetBlueComponent => (state.color() & 255) as i32,
+                    LcduiCall::GetTranslateX => state.translation().x,
+                    LcduiCall::GetTranslateY => state.translation().y,
+                    LcduiCall::GetClipX => state.clip().x,
+                    LcduiCall::GetClipY => state.clip().y,
+                    LcduiCall::GetClipWidth => state.clip().width,
+                    _ => state.clip().height,
+                })))
+            }
+            LcduiCall::SetColor
+            | LcduiCall::SetRgbColor
+            | LcduiCall::SetGrayScale
+            | LcduiCall::Translate
+            | LcduiCall::SetClip
+            | LcduiCall::ClipRect => {
                 let ObjectBody::Graphics { state, .. } = &mut self.objects[receiver].body else {
                     unreachable!("validated Graphics")
                 };
                 match call {
                     LcduiCall::SetColor => state.set_color(int(arguments[1]) as u32),
+                    LcduiCall::SetRgbColor => state
+                        .set_rgb(int(arguments[1]), int(arguments[2]), int(arguments[3]))
+                        .map_err(|_| LcduiFault::Guest(ClassId::IllegalArgumentException))?,
+                    LcduiCall::SetGrayScale => state
+                        .set_gray_scale(int(arguments[1]))
+                        .map_err(|_| LcduiFault::Guest(ClassId::IllegalArgumentException))?,
                     LcduiCall::Translate => state
                         .translate(Point {
                             x: int(arguments[1]),
                             y: int(arguments[2]),
                         })
                         .map_err(|_| ExecutionError::GraphicsStateLimitExceeded)?,
+                    LcduiCall::ClipRect => state.clip_rect(region(&arguments[1..])),
                     _ => state.set_clip(region(&arguments[1..])),
                 }
                 Ok(None)

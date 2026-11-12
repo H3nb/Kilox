@@ -1654,6 +1654,152 @@
       "sha256": "28d911597f7058e881745b97a7260f5b7e217c3d4d511a4e2d501d31d2c7a358",
       "expected": "Original controller input exercised by canvas_runtime_tests; not full MIDP or device proof. CanvasSceneMidlet.startApp creates Display and CanvasScene once and requests that scene on every start. The scene inherits protected callbacks and private state from CanvasSceneBase. With configured logical dimensions 3x2, construction reads initialWidth=3 and initialHeight=2 before visibility. The chosen first size/show/paint sequence appends log digits 1,2,3, giving log=123, width=3, height=2, paintCount=1, shownDuringPaint=1, and retained=firstGraphics=the first paint argument. During the 10-virtual-nanosecond paint delay all six pixels are 0xff123456. After completion, marker=42 and pixels are [0xff345678,0xff123456,0xff123456,0xff123456,0xff123456,0xff123456]; the Graphics is translated by (1,0) before return to test fresh state on later paints. keyPressed/keyReleased append 4/5 and save keyValue; hideNotify appends 6. Press code49 requests a 1x1 repaint; code50 requests background using setCurrent(null), with current retained under the host policy. Code51 deliberately draws with firstGraphics after its paint returns: MIDP leaves this undefined, and this VM reports an explicit unsupported host failure. New paints must not renew authority of firstGraphics. Normal key/hide delivery must wait for the suspended paint. A later foreground grant requests a full repaint. Runtime and separate-process tests establish these bounded outcomes; compilation alone does not.",
       "specification": "MIDP 2.0 Canvas constructor, protected callbacks, paint(Graphics), repaint overloads and paint Graphics lifetime; Displayable getWidth/getHeight/isShown and sizeChanged(int,int); Display getDisplay(MIDlet), getCurrent and setCurrent(Displayable); MIDlet lifecycle signatures. Minimal original api-canvas declarations preserve public/final/protected/abstract API modifiers; nonpublic constructor and native compile-reference details are not runtime implementations. SessionClock.delayNanos is a private project probe. The callback scheduling and undefined-use failure policy above are explicit project choices, not additional MIDP guarantees. This is not a CLDC/MIDP conformance or implementation-use-rights determination."
+    },
+    {
+      "path": "graphics-state-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored Graphics state application and compile-only API declarations; API/SDK classes excluded from JARs",
+      "sources": [
+        {
+          "path": "java/GraphicsStateProof.java",
+          "sha256": "c02fb7241edf65cb8617e622f951078fc0668c8e2e72a45d14f919a8d9cdbfc4"
+        },
+        {
+          "path": "java/GraphicsStateCanvas.java",
+          "sha256": "36d9c3778475636e5cfde95289c41b3e88d9792890b1aa1e43764651df8d244c"
+        },
+        {
+          "path": "java/GraphicsStateMidlet.java",
+          "sha256": "97d33dbf2783290f0f6df18016f749e5fed744c128c82335dce9f85bc87268f6"
+        },
+        {
+          "path": "api-graphics-state/javax/microedition/lcdui/Graphics.java",
+          "sha256": "15c4867e976a8e9cbc6afb783b5c894664b7c529cca83acb86276b851cc03bd3"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Canvas.java",
+          "sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/graphics-state-classes target/graphics-state-input/java/GraphicsStateProof.java target/graphics-state-input/java/GraphicsStateCanvas.java target/graphics-state-input/java/GraphicsStateMidlet.java target/graphics-state-input/api-graphics-state/javax/microedition/lcdui/Graphics.java target/graphics-state-input/api-lcdui/javax/microedition/lcdui/Image.java target/graphics-state-input/api-canvas/javax/microedition/lcdui/Displayable.java target/graphics-state-input/api-canvas/javax/microedition/lcdui/Canvas.java target/graphics-state-input/api-canvas/javax/microedition/lcdui/Display.java target/graphics-state-input/api-notifications/javax/microedition/midlet/MIDlet.java target/graphics-state-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/graphics-state-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_graphics_state.py target/graphics-state-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0; explicit original application/probe allowlists only",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "MIDP 2.0 Graphics setColor(int,int,int), setGrayScale, getColor/getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y, getClipX/Y/Width/Height and clipRect; input range failures use IllegalArgumentException, null receivers use NullPointerException. Graphics clip getters use the translated coordinate system and preserve the physical clip when passed back to setClip. Canvas paint Graphics lifetime applies; expired-use host failure is project policy. SessionClock is a private original probe. No MIDP conformance or implementation-use rights claim.",
+      "classes": [
+        {
+          "path": "GraphicsStateProof.class",
+          "sha256": "a39887b95b2a2e39559fe18e7538d7a604efe2eea7068111125c9441fd283e96"
+        }
+      ],
+      "bytes": 2458,
+      "sha256": "fecee570a2a458db0d04ae536129129274e5627667d6bfb32a343a108ebbbbc4",
+      "expected": "GraphicsStateProof.run returns42 only after checking default state, low24-bit packed color, RGB components, five caught invalid color values with unchanged state, grayscale endpoints, translated clip getters and clip intersection/setClip round-trip. Two Graphics share a 4x3 image with independent state. Final pixels 1,2,5,6 are ff0a141e, pixel11 is ff4d4d4d, all others ffffffff. nullFailures returns3 including null RGB setter precedence. unsupportedGray must fail preparation. The finish() entry is an active checkpoint boundary."
+    },
+    {
+      "path": "graphics-state-canvas-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored Graphics state application and compile-only API declarations; API/SDK classes excluded from JARs",
+      "sources": [
+        {
+          "path": "java/GraphicsStateProof.java",
+          "sha256": "c02fb7241edf65cb8617e622f951078fc0668c8e2e72a45d14f919a8d9cdbfc4"
+        },
+        {
+          "path": "java/GraphicsStateCanvas.java",
+          "sha256": "36d9c3778475636e5cfde95289c41b3e88d9792890b1aa1e43764651df8d244c"
+        },
+        {
+          "path": "java/GraphicsStateMidlet.java",
+          "sha256": "97d33dbf2783290f0f6df18016f749e5fed744c128c82335dce9f85bc87268f6"
+        },
+        {
+          "path": "api-graphics-state/javax/microedition/lcdui/Graphics.java",
+          "sha256": "15c4867e976a8e9cbc6afb783b5c894664b7c529cca83acb86276b851cc03bd3"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Canvas.java",
+          "sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/graphics-state-classes target/graphics-state-input/java/GraphicsStateProof.java target/graphics-state-input/java/GraphicsStateCanvas.java target/graphics-state-input/java/GraphicsStateMidlet.java target/graphics-state-input/api-graphics-state/javax/microedition/lcdui/Graphics.java target/graphics-state-input/api-lcdui/javax/microedition/lcdui/Image.java target/graphics-state-input/api-canvas/javax/microedition/lcdui/Displayable.java target/graphics-state-input/api-canvas/javax/microedition/lcdui/Canvas.java target/graphics-state-input/api-canvas/javax/microedition/lcdui/Display.java target/graphics-state-input/api-notifications/javax/microedition/midlet/MIDlet.java target/graphics-state-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/graphics-state-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_graphics_state.py target/graphics-state-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0; explicit original application/probe allowlists only",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "MIDP 2.0 Graphics setColor(int,int,int), setGrayScale, getColor/getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y, getClipX/Y/Width/Height and clipRect; input range failures use IllegalArgumentException, null receivers use NullPointerException. Graphics clip getters use the translated coordinate system and preserve the physical clip when passed back to setClip. Canvas paint Graphics lifetime applies; expired-use host failure is project policy. SessionClock is a private original probe. No MIDP conformance or implementation-use rights claim.",
+      "classes": [
+        {
+          "path": "GraphicsStateProof.class",
+          "sha256": "a39887b95b2a2e39559fe18e7538d7a604efe2eea7068111125c9441fd283e96"
+        },
+        {
+          "path": "GraphicsStateCanvas.class",
+          "sha256": "706fe2c25316357b92eda3827313898776349037adc3508fcf5e9749dcd7d40f"
+        },
+        {
+          "path": "GraphicsStateMidlet.class",
+          "sha256": "d0b42fdcee8646aff14fb8b3511cc8a44f801c3ed044425432e26396f5bba381"
+        },
+        {
+          "path": "org/j2mevm/probe/SessionClock.class",
+          "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
+        }
+      ],
+      "bytes": 4282,
+      "sha256": "3715851bef186caf5e9be213a44f667ecccdcb98349e701c870f21b8a8a513cc",
+      "expected": "GraphicsStateMidlet selects a 4x3 Canvas. Paint calls inspect, records result42 and waits10 virtual nanoseconds with modified color/clip retained; pixels remain ff000000 while suspended. After completion result42 and pixels1,2,5,6 are ff0a141e, others ff000000. Press uses retained.getColor and release uses retained.setGrayScale(300) after paint: both produce the explicit expired-lease host failure before accessing state or dispatching invalid-color guest failure. Fresh-process restore matches final complete lifecycle/session bytes and pixels."
     }
   ]
 }

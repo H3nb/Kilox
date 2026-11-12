@@ -321,8 +321,10 @@ remain outside this increment.
 
 The closed-bundle paths admit exact standard calls to Image.createImage(II),
 createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
-isMutable. Graphics admits fillRect(IIII), setColor(I), translate(II) and
-setClip(IIII). Return descriptors are the standard Image/Graphics references,
+isMutable. Graphics admits fillRect(IIII), setColor(I), setColor(III),
+setGrayScale(I), translate(II), setClip(IIII), clipRect(IIII), getColor,
+getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y and
+getClipX/Y/Width/Height. Return descriptors are the standard Image/Graphics references,
 int, boolean or void. Other overloads, constructors and guest subclassing of
 these platform classes are explicitly unsupported. Application definitions
 cannot shadow the bootstrap identities. These calls address offscreen images;
@@ -334,6 +336,23 @@ callback, including an inherited protected implementation. The
 defines argument validation and recovery. This passes the existing image
 Graphics identity with retained state. It does not create a screen paint lease
 or authorize another context to draw through a retained screen Graphics.
+
+State getters and setters validate the same target and active paint lease
+before accessing state. RGB component/gray values outside 0..255 throw the
+existing IllegalArgumentException without mutation; a null receiver throws
+NullPointerException first. Packed-color readback excludes the high byte.
+Clip getters use the current translated coordinate system; passing their
+rectangle to setClip without translating again preserves the physical clip.
+clipRect intersects the existing clip and cannot enlarge it. These methods
+reuse retained GraphicsState fields and do not change heap allocation or any
+checkpoint layout. getGrayScale remains unsupported: no RGB-to-gray policy
+has been admitted by this increment. Stroke/font and additional drawing
+bindings remain separate work.
+
+The MIDP 2.0 Graphics member contracts linked above are the behavior basis.
+Original `graphics_state_guest_tests` exercise colors, failure atomicity,
+independent image Graphics, translated clipping, suspended paint restore,
+expired-lease getter/setter rejection and continuation in a separate process.
 
 Each Image ObjectId owns one RasterImage. RGB factories copy from the real
 int[] heap body, retaining ARGB bits when requested; later array writes cannot
