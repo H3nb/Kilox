@@ -2,7 +2,7 @@
 
 This page records the baseline API type identities and the current runtime
 boundary. It is not a CLDC conformance claim. API member signatures are **not
-yet inventoried exhaustively**: 62 primary API type surfaces have been reviewed; 19 baseline types remain
+yet inventoried exhaustively**: 71 primary API type surfaces have been reviewed; 10 baseline types remain
 unreviewed at member level. StringBuffer has 26 explicitly unverified throws
 clauses because its official page is truncated. See the source and rights
 limitations below.
@@ -35,7 +35,7 @@ The linked all-classes page is the cross-check for the overall type set: [CLDC 1
 The supporting [member inventory](cldc-library-members.tsv) records declared
 public/protected fields, constructors and methods, with JVM descriptors,
 observed access modifiers, declared throws clauses and constant values where
-verified. Inherited members are excluded. The current 531 declaration entries
+verified. Inherited members are excluded. The current 651 declaration entries
 cover the groups below; counts measure interface facts, not implemented APIs.
 
 | Package | Reviewed / baseline types | Fields | Constructors | Methods | Entries |
@@ -43,7 +43,7 @@ cover the groups below; counts measure interface facts, not implemented APIs.
 | java.io | 18 / 18 | 11 | 27 | 148 | 186 |
 | java.lang | 41 / 41 | 31 | 76 | 224 | 331 |
 | java.lang.ref | 2 / 2 | 0 | 1 | 4 | 5 |
-| java.util | 1 / 10 | 0 | 2 | 7 | 9 |
+| java.util | 10 / 10 | 38 | 15 | 76 | 129 |
 | javax.microedition.io | 0 / 10 | — | — | — | — |
 
 Each type's primary page is under the Oracle CLDC 1.1 API root
@@ -71,7 +71,7 @@ page fills the gap. This also leaves detailed mutation, exception and reverse
 behavior unverified for those members.
 
 The [CLDC 1.1 constant-values page](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/constant-values.html)
-provides the 27 recorded primitive constant values. Java expressions such as
+provides the 59 recorded primitive constant values. Java expressions such as
 `0f/0f` retain the source representation. Final object-reference fields such as
 Boolean.TRUE and System.out have no compile-time constant value in this ledger.
 These records contain interface facts, not reproduced API descriptions or
@@ -381,3 +381,25 @@ but does not settle every invalid-time failure; its signature and the private
 scheduler's timer checks do not establish all guest error behavior. The missing
 StringBuffer detail is a separate source-artifact gap. None is filled by
 implementation code or by a final-CLDC certification claim.
+
+## java.util binding dependencies
+
+The remaining util declarations complete the ten-type baseline surface,
+including the seeded Random helper above. All added members still have no
+backend or guest binding.
+
+| Scope / primary API | Required integration and limits |
+| --- | --- |
+| [Vector](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Vector.html) / [Stack](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Stack.html) | Add guest Object[] arrays and consistent protected elementData/elementCount/capacityIncrement fields, bounded growth, reference assignment checks and GC tracing. Contains/search/remove use guest equality, not Rust object-value comparison. Preserve observable capacity and copied-array behavior. Stack adds its declared constructor and five methods, including EmptyStackException for empty pop/peek; inherited Vector members are not repeated. |
+| [Hashtable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Hashtable.html) / [Enumeration](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Enumeration.html) | Keys/values and enumeration cursors need VM-owned roots/state. Hashing and equality can invoke guest overrides, throw or reenter; an unowned Rust iterator or native stack cannot represent a durable continuation. Honor null restrictions and NoSuchElementException on exhausted enumeration. Do not introduce modern fail-fast collection contracts from absent APIs. |
+| [Calendar](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Calendar.html) | Supply a concrete implementation of the abstract field conversions. Its protected fields[] and isSet[] require guest int[] and boolean[] identities, alongside time and time-zone state. The existing byte[] representation does not supply boolean[]. Index validation and conversion/normalization rules need executable proof. |
+| [Date](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Date.html) / [TimeZone](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/TimeZone.html) | Share VM-controlled epoch time with System and define default zone behavior. TimeZone's API requires GMT as minimum support and permits unknown IDs to fall back to GMT; do not assume a complete host zone database. getAvailableIDs returns String[], requiring reference arrays. Offset/daylight behavior and Date text formatting need version-correct contracts. |
+
+These pages do not establish all synchronization and mutation-during-enumeration
+behavior merely by resembling later Vector/Hashtable APIs. Resolve those
+contracts before a concurrent binding claim. Vector's single-capacity constructor
+page does not document the same negative-capacity failure stated for its
+capacity/increment constructor; that missing case is not filled from Java SE.
+The ledger does not add List, Map, Collection, Iterator, Dictionary or newer
+calendar/collection members. No util backend, clock source, locale or time-zone
+implementation is added by this inventory.

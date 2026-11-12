@@ -522,6 +522,83 @@ java.lang.ref.Reference	method	get	()Ljava/lang/Object;	public			none	missing
 java.lang.ref.WeakReference	constructor	<init>	(Ljava/lang/Object;)V	public			none	missing
 java.lang.ref.WeakReference	method	clear	()V	public			none	missing
 java.lang.ref.WeakReference	method	get	()Ljava/lang/Object;	public			none	missing
+java.util.Calendar	constructor	<init>	()V	protected			none	missing
+java.util.Calendar	field	AM	I	public static final		0	none	missing
+java.util.Calendar	field	AM_PM	I	public static final		9	none	missing
+java.util.Calendar	field	APRIL	I	public static final		3	none	missing
+java.util.Calendar	field	AUGUST	I	public static final		7	none	missing
+java.util.Calendar	field	DATE	I	public static final		5	none	missing
+java.util.Calendar	field	DAY_OF_MONTH	I	public static final		5	none	missing
+java.util.Calendar	field	DAY_OF_WEEK	I	public static final		7	none	missing
+java.util.Calendar	field	DECEMBER	I	public static final		11	none	missing
+java.util.Calendar	field	FEBRUARY	I	public static final		1	none	missing
+java.util.Calendar	field	FRIDAY	I	public static final		6	none	missing
+java.util.Calendar	field	HOUR	I	public static final		10	none	missing
+java.util.Calendar	field	HOUR_OF_DAY	I	public static final		11	none	missing
+java.util.Calendar	field	JANUARY	I	public static final		0	none	missing
+java.util.Calendar	field	JULY	I	public static final		6	none	missing
+java.util.Calendar	field	JUNE	I	public static final		5	none	missing
+java.util.Calendar	field	MARCH	I	public static final		2	none	missing
+java.util.Calendar	field	MAY	I	public static final		4	none	missing
+java.util.Calendar	field	MILLISECOND	I	public static final		14	none	missing
+java.util.Calendar	field	MINUTE	I	public static final		12	none	missing
+java.util.Calendar	field	MONDAY	I	public static final		2	none	missing
+java.util.Calendar	field	MONTH	I	public static final		2	none	missing
+java.util.Calendar	field	NOVEMBER	I	public static final		10	none	missing
+java.util.Calendar	field	OCTOBER	I	public static final		9	none	missing
+java.util.Calendar	field	PM	I	public static final		1	none	missing
+java.util.Calendar	field	SATURDAY	I	public static final		7	none	missing
+java.util.Calendar	field	SECOND	I	public static final		13	none	missing
+java.util.Calendar	field	SEPTEMBER	I	public static final		8	none	missing
+java.util.Calendar	field	SUNDAY	I	public static final		1	none	missing
+java.util.Calendar	field	THURSDAY	I	public static final		5	none	missing
+java.util.Calendar	field	TUESDAY	I	public static final		3	none	missing
+java.util.Calendar	field	WEDNESDAY	I	public static final		4	none	missing
+java.util.Calendar	field	YEAR	I	public static final		1	none	missing
+java.util.Calendar	field	fields	[I	protected			none	missing
+java.util.Calendar	field	isSet	[Z	protected			none	missing
+java.util.Calendar	field	time	J	protected			none	missing
+java.util.Calendar	method	after	(Ljava/lang/Object;)Z	public			none	missing
+java.util.Calendar	method	before	(Ljava/lang/Object;)Z	public			none	missing
+java.util.Calendar	method	computeFields	()V	protected abstract			none	missing
+java.util.Calendar	method	computeTime	()V	protected abstract			none	missing
+java.util.Calendar	method	equals	(Ljava/lang/Object;)Z	public			none	missing
+java.util.Calendar	method	get	(I)I	public final			none	missing
+java.util.Calendar	method	getInstance	()Ljava/util/Calendar;	public static			none	missing
+java.util.Calendar	method	getInstance	(Ljava/util/TimeZone;)Ljava/util/Calendar;	public static			none	missing
+java.util.Calendar	method	getTime	()Ljava/util/Date;	public final			none	missing
+java.util.Calendar	method	getTimeInMillis	()J	protected			none	missing
+java.util.Calendar	method	getTimeZone	()Ljava/util/TimeZone;	public			none	missing
+java.util.Calendar	method	set	(II)V	public final			none	missing
+java.util.Calendar	method	setTime	(Ljava/util/Date;)V	public final			none	missing
+java.util.Calendar	method	setTimeInMillis	(J)V	protected			none	missing
+java.util.Calendar	method	setTimeZone	(Ljava/util/TimeZone;)V	public			none	missing
+java.util.Date	constructor	<init>	()V	public			none	missing
+java.util.Date	constructor	<init>	(J)V	public			none	missing
+java.util.Date	method	equals	(Ljava/lang/Object;)Z	public			none	missing
+java.util.Date	method	getTime	()J	public			none	missing
+java.util.Date	method	hashCode	()I	public			none	missing
+java.util.Date	method	setTime	(J)V	public			none	missing
+java.util.Date	method	toString	()Ljava/lang/String;	public			none	missing
+java.util.EmptyStackException	constructor	<init>	()V	public			none	missing
+java.util.Enumeration	method	hasMoreElements	()Z	public			none	missing
+java.util.Enumeration	method	nextElement	()Ljava/lang/Object;	public			none	missing
+java.util.Hashtable	constructor	<init>	()V	public			none	missing
+java.util.Hashtable	constructor	<init>	(I)V	public			none	missing
+java.util.Hashtable	method	clear	()V	public			none	missing
+java.util.Hashtable	method	contains	(Ljava/lang/Object;)Z	public			none	missing
+java.util.Hashtable	method	containsKey	(Ljava/lang/Object;)Z	public			none	missing
+java.util.Hashtable	method	elements	()Ljava/util/Enumeration;	public			none	missing
+java.util.Hashtable	method	get	(Ljava/lang/Object;)Ljava/lang/Object;	public			none	missing
+java.util.Hashtable	method	isEmpty	()Z	public			none	missing
+java.util.Hashtable	method	keys	()Ljava/util/Enumeration;	public			none	missing
+java.util.Hashtable	method	put	(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;	public			none	missing
+java.util.Hashtable	method	rehash	()V	protected			none	missing
+java.util.Hashtable	method	remove	(Ljava/lang/Object;)Ljava/lang/Object;	public			none	missing
+java.util.Hashtable	method	size	()I	public			none	missing
+java.util.Hashtable	method	toString	()Ljava/lang/String;	public			none	missing
+java.util.NoSuchElementException	constructor	<init>	()V	public			none	missing
+java.util.NoSuchElementException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.util.Random	constructor	<init>	()V	public			none	missing
 java.util.Random	constructor	<init>	(J)V	public			seeded-body-only	missing
 java.util.Random	method	next	(I)I	protected			none	missing
@@ -531,3 +608,46 @@ java.util.Random	method	nextInt	()I	public			seeded-body-only	missing
 java.util.Random	method	nextInt	(I)I	public			none	missing
 java.util.Random	method	nextLong	()J	public			seeded-body-only	missing
 java.util.Random	method	setSeed	(J)V	public			seeded-body-only	missing
+java.util.Stack	constructor	<init>	()V	public			none	missing
+java.util.Stack	method	empty	()Z	public			none	missing
+java.util.Stack	method	peek	()Ljava/lang/Object;	public			none	missing
+java.util.Stack	method	pop	()Ljava/lang/Object;	public			none	missing
+java.util.Stack	method	push	(Ljava/lang/Object;)Ljava/lang/Object;	public			none	missing
+java.util.Stack	method	search	(Ljava/lang/Object;)I	public			none	missing
+java.util.TimeZone	constructor	<init>	()V	public			none	missing
+java.util.TimeZone	method	getAvailableIDs	()[Ljava/lang/String;	public static			none	missing
+java.util.TimeZone	method	getDefault	()Ljava/util/TimeZone;	public static			none	missing
+java.util.TimeZone	method	getID	()Ljava/lang/String;	public			none	missing
+java.util.TimeZone	method	getOffset	(IIIIII)I	public abstract			none	missing
+java.util.TimeZone	method	getRawOffset	()I	public abstract			none	missing
+java.util.TimeZone	method	getTimeZone	(Ljava/lang/String;)Ljava/util/TimeZone;	public static			none	missing
+java.util.TimeZone	method	useDaylightTime	()Z	public abstract			none	missing
+java.util.Vector	constructor	<init>	()V	public			none	missing
+java.util.Vector	constructor	<init>	(I)V	public			none	missing
+java.util.Vector	constructor	<init>	(II)V	public			none	missing
+java.util.Vector	field	capacityIncrement	I	protected			none	missing
+java.util.Vector	field	elementCount	I	protected			none	missing
+java.util.Vector	field	elementData	[Ljava/lang/Object;	protected			none	missing
+java.util.Vector	method	addElement	(Ljava/lang/Object;)V	public			none	missing
+java.util.Vector	method	capacity	()I	public			none	missing
+java.util.Vector	method	contains	(Ljava/lang/Object;)Z	public			none	missing
+java.util.Vector	method	copyInto	([Ljava/lang/Object;)V	public			none	missing
+java.util.Vector	method	elementAt	(I)Ljava/lang/Object;	public			none	missing
+java.util.Vector	method	elements	()Ljava/util/Enumeration;	public			none	missing
+java.util.Vector	method	ensureCapacity	(I)V	public			none	missing
+java.util.Vector	method	firstElement	()Ljava/lang/Object;	public			none	missing
+java.util.Vector	method	indexOf	(Ljava/lang/Object;)I	public			none	missing
+java.util.Vector	method	indexOf	(Ljava/lang/Object;I)I	public			none	missing
+java.util.Vector	method	insertElementAt	(Ljava/lang/Object;I)V	public			none	missing
+java.util.Vector	method	isEmpty	()Z	public			none	missing
+java.util.Vector	method	lastElement	()Ljava/lang/Object;	public			none	missing
+java.util.Vector	method	lastIndexOf	(Ljava/lang/Object;)I	public			none	missing
+java.util.Vector	method	lastIndexOf	(Ljava/lang/Object;I)I	public			none	missing
+java.util.Vector	method	removeAllElements	()V	public			none	missing
+java.util.Vector	method	removeElement	(Ljava/lang/Object;)Z	public			none	missing
+java.util.Vector	method	removeElementAt	(I)V	public			none	missing
+java.util.Vector	method	setElementAt	(Ljava/lang/Object;I)V	public			none	missing
+java.util.Vector	method	setSize	(I)V	public			none	missing
+java.util.Vector	method	size	()I	public			none	missing
+java.util.Vector	method	toString	()Ljava/lang/String;	public			none	missing
+java.util.Vector	method	trimToSize	()V	public			none	missing
