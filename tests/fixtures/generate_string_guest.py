@@ -294,4 +294,3 @@ print(
     f"wideLiteral uses ldc_w constant-pool index {constant_index}; "
     "peer literals use shared WIDE_MARKER and modified UTF-8 code units"
 )
-

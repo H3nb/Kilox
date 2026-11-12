@@ -2252,8 +2252,9 @@
       "sources": [
         {
           "path": "java/StringGuestProof.java",
-          "bytes": 18567,
-          "sha256": "018d7991c4fc815ae6028a49ba72376c61989dd503fb694497b1cb073169e859"
+          "bytes": 18566,
+          "sha256": "93005880792c2971ccfbe5dea90031bffe402f76757dc2bedf4543dc693d69f2",
+          "compiler_input_sha256": "93005880792c2971ccfbe5dea90031bffe402f76757dc2bedf4543dc693d69f2"
         },
         {
           "path": "java/StringLiteralPeer.java",

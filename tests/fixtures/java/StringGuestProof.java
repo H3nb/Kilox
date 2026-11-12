@@ -609,4 +609,3 @@ public final class StringGuestProof {
         return "WIDE_MARKER";
     }
 }
-
