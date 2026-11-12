@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::graphics::nokia::{IntPixelFormat, Manipulation, NokiaError};
+use j2me_vm::graphics::image::RasterImage;
+use j2me_vm::graphics::nokia::{IntPixelFormat, Manipulation, NokiaError, ShortPixelFormat};
 use j2me_vm::graphics::{
     read_rgb, Graphics, GraphicsError, GraphicsState, ImageAnchor, Region, RgbLayout,
 };
@@ -290,5 +291,221 @@ fn invalid_flags_layouts_and_source_limits_leave_context_and_arrays_unchanged() 
         assert_eq!(data, [99; 3]);
     }
     assert_eq!(target.pixels(), &[0xff00_0000; 6]);
+    assert_eq!(state, before);
+}
+
+#[test]
+fn short_formats_decode_channel_positions_and_quantize_back_to_unsigned_words() {
+    for (value, word, expected, canonical) in [
+        (444, 0xf123, 0xff11_2233, 0x0123),
+        (4444, 0x8123, 0x8811_2233, 0x8123),
+        (555, 0x8e30, 0xff19_8c84, 0x0e30),
+        (1555, 0x8e30, 0xff19_8c84, 0x8e30),
+        (565, 0x1a30, 0xff19_4584, 0x1a30),
+    ] {
+        let format = ShortPixelFormat::try_from(value).unwrap();
+        let mut image = RasterImage::new_nokia_argb(1, 1, 0).unwrap();
+        let mut state = GraphicsState::new(image.surface());
+        image
+            .bind_graphics(&mut state)
+            .unwrap()
+            .draw_nokia_short_pixels(
+                &[word],
+                layout(0, 1),
+                area(0, 0, 1, 1),
+                Manipulation::try_from(0).unwrap(),
+                format,
+                true,
+            )
+            .unwrap();
+        assert_eq!(image.surface().pixels(), &[expected], "format {value}");
+        let mut output = [0xffff; 3];
+        image
+            .bind_graphics(&mut state)
+            .unwrap()
+            .read_nokia_short_pixels(&mut output, layout(1, 1), area(0, 0, 1, 1), format)
+            .unwrap();
+        assert_eq!(output, [0xffff, canonical, 0xffff], "format {value}");
+    }
+    for value in [-1, 0, 332, 888, 8888, i32::MAX] {
+        assert_eq!(
+            ShortPixelFormat::try_from(value),
+            Err(NokiaError::UnsupportedFormat)
+        );
+    }
+}
+
+#[test]
+fn short_argb_transparency_blends_and_can_be_ignored_without_changing_color_state() {
+    for (format, words, blended) in [
+        (
+            ShortPixelFormat::Argb4444,
+            [0x0f00, 0x8f00, 0xff00],
+            [0xff00_00ff, 0xff88_0077, 0xffff_0000],
+        ),
+        (
+            ShortPixelFormat::Argb1555,
+            [0x7c00, 0xfc00, 0xfc00],
+            [0xff00_00ff, 0xffff_0000, 0xffff_0000],
+        ),
+    ] {
+        for transparency in [true, false] {
+            let mut target = Surface::new(3, 1, 0xff00_00ff).unwrap();
+            let mut state = GraphicsState::new(&target);
+            state.set_argb_color(0x4012_3456);
+            let before = state.clone();
+            Graphics::bind(&mut target, &mut state)
+                .unwrap()
+                .draw_nokia_short_pixels(
+                    &words,
+                    layout(0, 3),
+                    area(0, 0, 3, 1),
+                    Manipulation::try_from(0).unwrap(),
+                    format,
+                    transparency,
+                )
+                .unwrap();
+            assert_eq!(
+                target.pixels(),
+                if transparency {
+                    &blended
+                } else {
+                    &[0xffff_0000; 3]
+                }
+            );
+            assert_eq!(state, before);
+        }
+    }
+}
+
+#[test]
+fn short_pixels_compose_negative_stride_rotation_translation_and_clipping() {
+    let mut target = Surface::new(3, 3, 0xff00_0000).unwrap();
+    let mut state = GraphicsState::new(&target);
+    state.translate(Point { x: 1, y: 0 }).unwrap();
+    state.set_clip(area(0, 1, 1, 2));
+    let mut graphics = Graphics::bind(&mut target, &mut state).unwrap();
+    graphics
+        .draw_nokia_short_pixels(
+            &[1, 2, 3, 4, 5, 6],
+            layout(3, -3),
+            area(0, 0, 3, 2),
+            Manipulation::try_from(90).unwrap(),
+            ShortPixelFormat::Rgb444,
+            true,
+        )
+        .unwrap();
+    let mut output = [99; 6];
+    graphics
+        .read_nokia_short_pixels(
+            &mut output,
+            layout(4, -2),
+            area(0, 0, 2, 3),
+            ShortPixelFormat::Rgb444,
+        )
+        .unwrap();
+    assert_eq!(output, [4, 0, 5, 0, 0, 0]);
+    assert_eq!(
+        target.pixels(),
+        &[
+            0xff00_0000,
+            0xff00_0000,
+            0xff00_0000,
+            0xff00_0000,
+            0xff00_0055,
+            0xff00_0000,
+            0xff00_0000,
+            0xff00_0044,
+            0xff00_0000,
+        ]
+    );
+}
+
+#[test]
+fn short_readback_quantizes_alpha_threshold_and_rgb_without_touching_unused_slots() {
+    let mut image = RasterImage::new_nokia_argb(2, 1, 0).unwrap();
+    let mut state = GraphicsState::new(image.surface());
+    let mut graphics = image.bind_graphics(&mut state).unwrap();
+    graphics
+        .draw_nokia_pixels(
+            &[0x7fff_8000, 0x80ff_8000],
+            layout(0, 2),
+            area(0, 0, 2, 1),
+            Manipulation::try_from(0).unwrap(),
+            IntPixelFormat::Argb8888,
+            true,
+        )
+        .unwrap();
+    for (format, expected) in [
+        (ShortPixelFormat::Rgb444, [0x0f80, 0x0f80]),
+        (ShortPixelFormat::Argb4444, [0x7f80, 0x8f80]),
+        (ShortPixelFormat::Rgb555, [0x7e00, 0x7e00]),
+        (ShortPixelFormat::Argb1555, [0x7e00, 0xfe00]),
+        (ShortPixelFormat::Rgb565, [0xfc00, 0xfc00]),
+    ] {
+        let mut output = [0xdead; 4];
+        graphics
+            .read_nokia_short_pixels(&mut output, layout(1, 2), area(0, 0, 2, 1), format)
+            .unwrap();
+        assert_eq!(output, [0xdead, expected[0], expected[1], 0xdead]);
+    }
+}
+
+#[test]
+fn short_validation_is_atomic_even_when_invalid_samples_would_be_clipped() {
+    let mut target = Surface::new(2, 2, 0xff12_3456).unwrap();
+    let mut state = GraphicsState::new(&target);
+    state.set_clip(area(0, 0, 0, 0));
+    let before = state.clone();
+    let mut graphics = Graphics::bind(&mut target, &mut state).unwrap();
+    for (source_layout, region, error) in [
+        (layout(0, 2), area(0, 0, 2, 2), GraphicsError::ArrayBounds),
+        (layout(0, -2), area(0, 0, 2, 2), GraphicsError::ArrayBounds),
+        (
+            layout(i32::MAX, i32::MIN),
+            area(0, 0, 1, 3),
+            GraphicsError::ArrayBounds,
+        ),
+        (
+            layout(0, 0),
+            area(0, 0, -1, 1),
+            GraphicsError::InvalidRegion,
+        ),
+    ] {
+        assert_eq!(
+            graphics.draw_nokia_short_pixels(
+                &[0xffff; 3],
+                source_layout,
+                region,
+                Manipulation::try_from(0).unwrap(),
+                ShortPixelFormat::Argb4444,
+                true,
+            ),
+            Err(NokiaError::Graphics(error))
+        );
+    }
+    for (destination_layout, region, error) in [
+        (layout(0, 2), area(0, 0, 2, 2), GraphicsError::ArrayBounds),
+        (layout(0, -2), area(0, 0, 2, 2), GraphicsError::ArrayBounds),
+        (
+            layout(0, 1),
+            area(-1, 0, 1, 1),
+            GraphicsError::InvalidRegion,
+        ),
+        (layout(0, 1), area(1, 0, 2, 1), GraphicsError::InvalidRegion),
+    ] {
+        let mut output = [0xdead; 3];
+        assert_eq!(
+            graphics.read_nokia_short_pixels(
+                &mut output,
+                destination_layout,
+                region,
+                ShortPixelFormat::Rgb565,
+            ),
+            Err(NokiaError::Graphics(error))
+        );
+        assert_eq!(output, [0xdead; 3]);
+    }
+    assert_eq!(target.pixels(), &[0xff12_3456; 4]);
     assert_eq!(state, before);
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Nokia UI 1.1 drawing operations over the same logical Graphics context.
+//! Nokia UI drawing operations over the same logical Graphics context.
 //! This is an unpublished Rust backend, with no guest DirectGraphics object.
 
 use super::{
@@ -55,6 +55,63 @@ impl TryFrom<i32> for IntPixelFormat {
             8888 => Ok(Self::Argb8888),
             _ => Err(NokiaError::UnsupportedFormat),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShortPixelFormat {
+    Rgb444,
+    Argb4444,
+    Rgb555,
+    Argb1555,
+    Rgb565,
+}
+
+impl TryFrom<i32> for ShortPixelFormat {
+    type Error = NokiaError;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        match value {
+            444 => Ok(Self::Rgb444),
+            4444 => Ok(Self::Argb4444),
+            555 => Ok(Self::Rgb555),
+            1555 => Ok(Self::Argb1555),
+            565 => Ok(Self::Rgb565),
+            _ => Err(NokiaError::UnsupportedFormat),
+        }
+    }
+}
+
+impl ShortPixelFormat {
+    // ARGB order; an absent alpha field (mask zero) is implicitly opaque.
+    fn channels(self) -> [(u32, u32); 4] {
+        match self {
+            Self::Rgb444 => [(0, 0), (8, 15), (4, 15), (0, 15)],
+            Self::Argb4444 => [(12, 15), (8, 15), (4, 15), (0, 15)],
+            Self::Rgb555 => [(0, 0), (10, 31), (5, 31), (0, 31)],
+            Self::Argb1555 => [(15, 1), (10, 31), (5, 31), (0, 31)],
+            Self::Rgb565 => [(0, 0), (11, 31), (5, 63), (0, 31)],
+        }
+    }
+
+    // Endpoint-preserving nearest scaling is our precision-conversion policy;
+    // the API describes channel widths but does not prescribe the rounding.
+    fn decode(self, word: u16) -> u32 {
+        self.channels().into_iter().fold(0, |argb, (shift, max)| {
+            let channel = (((u32::from(word) >> shift) & max) * 255 + max / 2)
+                .checked_div(max)
+                .unwrap_or(255);
+            (argb << 8) | channel
+        })
+    }
+
+    fn encode(self, argb: u32) -> u16 {
+        self.channels()
+            .into_iter()
+            .zip([24, 16, 8, 0])
+            .fold(0, |word, ((shift, max), from)| {
+                word | (((((argb >> from) & 255) * max + 127) / 255) << shift) as u16
+            })
     }
 }
 
@@ -130,6 +187,44 @@ impl Graphics<'_> {
         format: IntPixelFormat,
         transparency: bool,
     ) -> Result<(), NokiaError> {
+        self.draw_nokia_pixels_with(data, layout, region, manipulation, |pixel| {
+            if transparency && format == IntPixelFormat::Argb8888 {
+                pixel
+            } else {
+                pixel | 0xff00_0000
+            }
+        })
+    }
+
+    /// Draws unsigned short bit patterns; Java short sign extension must not
+    /// change these bits. RGB formats ignore their unused high bits.
+    pub fn draw_nokia_short_pixels(
+        &mut self,
+        data: &[u16],
+        layout: RgbLayout,
+        region: Region,
+        manipulation: Manipulation,
+        format: ShortPixelFormat,
+        transparency: bool,
+    ) -> Result<(), NokiaError> {
+        self.draw_nokia_pixels_with(data, layout, region, manipulation, |pixel| {
+            let argb = format.decode(pixel);
+            if transparency {
+                argb
+            } else {
+                argb | 0xff00_0000
+            }
+        })
+    }
+
+    fn draw_nokia_pixels_with<T: Copy>(
+        &mut self,
+        data: &[T],
+        layout: RgbLayout,
+        region: Region,
+        manipulation: Manipulation,
+        decode: impl Fn(T) -> u32,
+    ) -> Result<(), NokiaError> {
         if region.width < 0 || region.height < 0 {
             return Err(GraphicsError::InvalidRegion.into());
         }
@@ -143,13 +238,7 @@ impl Graphics<'_> {
                 (i64::from(layout.offset) + i64::from(y) * i64::from(layout.scanlength)) as usize;
             let to = y as usize * region.width as usize;
             for x in 0..region.width as usize {
-                let pixel = data[from + x];
-                source.pixels_mut()[to + x] = if transparency && format == IntPixelFormat::Argb8888
-                {
-                    pixel
-                } else {
-                    pixel | 0xff00_0000
-                };
+                source.pixels_mut()[to + x] = decode(data[from + x]);
             }
         }
         self.draw_nokia_image(
@@ -172,6 +261,31 @@ impl Graphics<'_> {
         layout: RgbLayout,
         region: Region,
         format: IntPixelFormat,
+    ) -> Result<(), NokiaError> {
+        self.read_nokia_pixels_with(data, layout, region, |pixel| match format {
+            IntPixelFormat::Argb8888 => pixel,
+            IntPixelFormat::Rgb888 => pixel & 0x00ff_ffff,
+        })
+    }
+
+    /// Quantizes logical pixels to short bit patterns, preserving the output
+    /// array on validation failure. Translation applies; clipping does not.
+    pub fn read_nokia_short_pixels(
+        &self,
+        data: &mut [u16],
+        layout: RgbLayout,
+        region: Region,
+        format: ShortPixelFormat,
+    ) -> Result<(), NokiaError> {
+        self.read_nokia_pixels_with(data, layout, region, |pixel| format.encode(pixel))
+    }
+
+    fn read_nokia_pixels_with<T>(
+        &self,
+        data: &mut [T],
+        layout: RgbLayout,
+        region: Region,
+        encode: impl Fn(u32) -> T,
     ) -> Result<(), NokiaError> {
         let x = i64::from(region.x) + i64::from(self.state.translation.x);
         let y = i64::from(region.y) + i64::from(self.state.translation.y);
@@ -197,10 +311,7 @@ impl Graphics<'_> {
                 (i64::from(layout.offset) + i64::from(row) * i64::from(layout.scanlength)) as usize;
             for column in 0..region.width as usize {
                 let pixel = self.target.pixels()[from + column];
-                data[to + column] = match format {
-                    IntPixelFormat::Argb8888 => pixel,
-                    IntPixelFormat::Rgb888 => pixel & 0x00ff_ffff,
-                };
+                data[to + column] = encode(pixel);
             }
         }
         Ok(())

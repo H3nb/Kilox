@@ -78,11 +78,27 @@ retrieving a gated archive. This experiment does not establish an applicable
 implementation/distribution grant or settle the final MIDP-version clauses.
 No third-party implementation, sample program, SDK class, or artwork is used.
 
-## Nokia UI 1.1 backend subset
+## Nokia UI backend and version references
+
+The reference scope is Nokia UI API 1.0, 1.1, 1.4 and 2.0. Track the
+applicable version per operation; do not infer an API version from an SDK
+directory name or advertise complete version support from a backend subset.
+
+| API version | Current source basis and limit |
+| --- | --- |
+| 1.0 | The inspected 1.1 and 1.4 Javadocs mark the five short formats and short draw/getPixels as `Since: 1.0`. A separate 1.0 release copy has not been verified; these tags establish declared introduction, not a comparison with that release. |
+| 1.1 | Nokia-branded Javadoc generated 6 April 2004, described below; current drawing baseline. |
+| 1.4 | Nokia-branded Javadoc generated 23 June 2010, whose overview identifies v1.4. The five short-format definitions and short draw/getPixels contracts agree with 1.1 after accounting for Javadoc's omission of implicit public interface modifiers. Original release authenticity/use rights remain unverified. |
+| 2.0 | The collection's [2.0 reference entry](https://github.com/nikita36078/J2ME_Docs/blob/master/index.md) points to [this overview](https://nikita36078.github.io/J2ME_Docs/docs/nokiaapi2/overview-summary.html). Its own title does not establish a version; its footer labels the document confidential and limits use to an existing license/NDA for Series 40 application development. No such authority is established here, so this copy supplies no implementation behavior. A permitted, version-authenticated source remains needed. |
+
+The 2.0 SDK documentation inspected for provenance has the same restrictive
+footer and is also excluded as a design source. No SDK API classes or
+documentation are redistributed. These source gaps do not freeze independent
+work on the already bounded drawing baseline.
 
 The inspected **Nokia UI API v1.1** Javadoc identifies Nokia and a generation
 date of 6 April 2004. The selected interoperability behavior is described in `DirectGraphics`
-(`setARGBColor`, `getAlphaComponent`, `drawImage`, integer `drawPixels` and
+(`setARGBColor`, `getAlphaComponent`, `drawImage`, integer/short `drawPixels` and
 `getPixels`, plus the class-level manipulation and alpha notes).
 Its [API text is mirrored here](https://nikita36078.github.io/J2ME_Docs/docs/Nokia_UI_API_1_1/com/nokia/mid/ui/DirectGraphics.html).
 The [overview](https://nikita36078.github.io/J2ME_Docs/docs/Nokia_UI_API_1_1/overview-summary.html)
@@ -116,10 +132,26 @@ policy. Regions must have nonnegative arguments and fit the translated target.
 Array bounds are validated before writes. RGB output has a zero high byte;
 ARGB output retains the target's alpha; ordinary display targets remain opaque.
 
-Byte/short formats, polygons, triangles, FullCanvas,
+`ShortPixelFormat` additionally admits 444 RGB, 4444 ARGB, 555 RGB,
+1555 ARGB and 565 RGB. `draw_nokia_short_pixels` and
+`read_nokia_short_pixels` use u16 bit patterns, including values whose Java
+short representation is negative. RGB input ignores unused high bits; RGB
+output clears them. The same checked layout, translation, clip, manipulation
+and compositing paths serve integer and short pixels. Readback ignores clip
+and validates every destination index before writing.
+
+Precision conversion is project policy: expand an n-bit channel by rounding
+`value * 255 / ((1 << n) - 1)` to nearest, and quantize by rounding
+`channel * ((1 << n) - 1) / 255` to nearest. Endpoints remain exact; ARGB1555
+readback maps alpha below 128 to zero and 128 or above to one. Alpha is used
+only when transparency is enabled. The API does not specify this rounding.
+The short-format tests check channel placement, transparency, quantization,
+negative strides, transformed/clipped drawing and atomic invalid layouts.
+
+Byte formats, polygons, triangles, FullCanvas,
 DeviceControl and sound remain unsupported. There are no guest Nokia classes,
-device-version properties, or saved drawing-state records. Supporting two
-integer formats is not support for the whole Nokia UI API.
+device-version properties, or saved Nokia drawing-state records. Supporting
+these pixel formats is not support for the whole Nokia UI API.
 
 ## Owned images and transparent drawing targets
 
