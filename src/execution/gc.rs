@@ -50,6 +50,11 @@ pub(super) fn allocation_need(
             ))
         }
         Op::Lcdui(call) => {
+            if call == LcduiCall::CreateEncodedImage {
+                let count = call.parameters().len();
+                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
+                return Some(lcdui::encoded_image_allocation(args, objects));
+            }
             if matches!(call, LcduiCall::CreateImage | LcduiCall::CreateRgbImage) {
                 let count = call.parameters().len();
                 let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;

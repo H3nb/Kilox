@@ -237,9 +237,10 @@ collisions, alpha endpoints/intermediates, filters/Adam7, split IDAT,
 stored/fixed/dynamic DEFLATE, ignored metadata, corruption and bounds. They
 also verify the maximum-pixel RGBA16 row, immutable readback and compositing;
 see the [fixture recipe](../tests/fixtures/README.md#original-png-images).
-This is a CPU image backend only. Guest byte-array/resource/stream factories,
-aggregate guest image budgets and exception mapping require separate native
-integration. No encoded bytes or codec state are serialized.
+The guest byte-array factory below applies the existing image identity and
+aggregate-budget rules to these pixels. Resource/stream factories remain
+unsupported. No encoded bytes or codec state are serialized as part of an
+Image; a separately reachable guest byte array retains its ordinary array state.
 
 ## Solid line and rectangle strokes
 
@@ -360,13 +361,14 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-Fonts, DOTTED strokes, arcs, guest encoded-image factories, high-level screens,
+Fonts, DOTTED strokes, arcs, resource/stream image factories, high-level screens,
 serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
 ## Bounded guest Image/Graphics binding
 
 The closed-bundle paths admit exact standard calls to Image.createImage(II),
+createImage([BII),
 createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
 isMutable. Graphics admits fillRect(IIII), drawLine(IIII), drawRect(IIII),
 fillTriangle(IIIIII), setColor(I), setColor(III),
@@ -378,6 +380,50 @@ int, boolean or void. Other overloads, constructors and guest subclassing of
 these platform classes are explicitly unsupported. Application definitions
 cannot shadow the bootstrap identities. Image methods address owned offscreen
 images; Graphics methods also address the paint-scoped screen targets below.
+
+### Encoded byte-array factory
+
+`Image.createImage(byte[], offset, length)` decodes only the selected byte range
+into a new immutable Image. PNG is the only admitted encoded format. Null input
+throws NullPointerException; invalid ranges throw ArrayIndexOutOfBoundsException;
+unsupported/malformed image data throws IllegalArgumentException. Range policy
+requires nonnegative offset, positive length and a checked end no greater than
+the array length. Whole-array images and subranges ending exactly at the last
+byte are accepted. This follows the explicit inclusive-end formula in the
+[MIDP 1.0 Image API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp1.0/jsr037/javax/microedition/lcdui/Image.html)
+and the no-overrun prose shared with the
+[MIDP 2.0 API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html).
+The latter's strict-less-than formula conflicts with that prose; selecting
+inclusive end is explicit local policy, not a claim of a confirmed erratum.
+The MIDP 2.0 return/exception and PNG/alpha contracts remain the behavior basis.
+
+For multiply-invalid inputs this binding checks null/type, range, header bounds,
+aggregate pixel budget and available object identity before full decoding.
+It does not assert that MIDP mandates that entire error order. The existing
+1,048,576-element byte-array limit bounds the selected guest encoding to 1 MiB,
+even though the standalone backend permits 4 MiB. The array budget and the
+separate 4 MiB image-pixel budget are unchanged. Resource limits report the
+existing host ImageLimitExceeded, fallible allocation reports AllocationFailed,
+and an unexpected decoder invariant reports UnsupportedClassOperation; these
+are not fabricated guest argument exceptions or OutOfMemoryError.
+
+At the existing instruction safepoint, shared checked range validation and a
+33-byte stack copy of IHDR estimate pixel pressure without decoding or allocating
+an image. All guest operands remain GC roots. Collection may reclaim unreachable
+image payloads before retrying the same instruction; heap indexes are resolved
+again from stable IDs. The native call revalidates, reserves the object slot,
+copies signed byte patterns into a bounded fallible byte buffer, decodes, then
+commits a new Image identity only on success. It never changes the byte array or
+retains it as an Image dependency. A failed factory may still trigger ordinary
+collection or create a guest Throwable through the existing fault path.
+
+The native call is synchronous and has no saved decoder continuation. Existing
+Image pixels/mutability and ordinary array records suffice for checkpointing;
+no object body, wire version, or guest descriptor family is added. Original
+fixtures exercise pre/post-factory and native-fault restoration in separate
+processes, plus pressure collection with a live byte source, unchanged failed
+instructions, immutable readback and drawing. This does not admit resource-name
+or InputStream overloads, broader scalar signatures, or full LCDUI support.
 
 The host can pass a timeline-scoped Graphics handle to an exact prepared guest
 callback, including an inherited protected implementation. The

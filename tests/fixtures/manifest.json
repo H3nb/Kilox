@@ -2311,6 +2311,59 @@
       "bytes": 3609,
       "sha256": "bf19e34fe14dff9b3d50956f804b7f461a564565c15319a4955fb1f2e51ae290",
       "expected": "Exactly 64 declared and reachable guest methods: public constructor, root()I, and part0()I through part61()I. root reaches its own constructor plus all four supported String constructor wrappers, producing 74 prepared methods with six bootstrap methods. Core and two-root scheduler checkpoints restore and continue to 42; part61()I is the second scheduler root. Guest method admission remains 64."
+    },
+    {
+      "path": "png-guest-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest classes, compile-only public API declarations, and generated project PNG byte arrays; no SDK/game/emulator implementation classes or third-party images",
+      "sources": [
+        {
+          "path": "java/PngImageProof.java",
+          "sha256": "f8e6bd068ba2e92aed8697c47af891f23df64fe1bde8910ee7f0c44c6a04bbc8"
+        },
+        {
+          "path": "java/PngCallbackProof.java",
+          "sha256": "98a8be5b7d4fadff006be836ea7a9f2a182efdfca52159a3868cb1f3b4cf4649"
+        },
+        {
+          "path": "java/PngFixtureData.java",
+          "sha256": "ee6111e114fc022628c2e2b600524d9e2f7f89632d713907aec519510601bcde"
+        },
+        {
+          "path": "api-png/javax/microedition/lcdui/Image.java",
+          "sha256": "8452171246e97e9a9fa1094117ba07e96ada9b50afbef92ddb24da07b6ec94fa"
+        },
+        {
+          "path": "api-png/javax/microedition/lcdui/Graphics.java",
+          "sha256": "742710dd8f44f19df8890c54ca4fd17d1319ad2be58ba3e4cae5fdf2ee12f3b1"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; exact compiler inputs staged with those bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/png-guest-classes target/png-guest-input/java/PngImageProof.java target/png-guest-input/java/PngCallbackProof.java target/png-guest-input/java/PngFixtureData.java target/png-guest-input/api-png/javax/microedition/lcdui/Image.java target/png-guest-input/api-png/javax/microedition/lcdui/Graphics.java",
+      "packaging": "python tests/fixtures/generate_png_guest.py target/png-guest-classes; fixed ZIP_STORED 1980-01-01/create_system=0, three-class allowlist excludes javax declarations",
+      "data_generation": "python tests/fixtures/generate_png_guest.py --sources; Python 3.14.4 / zlib 1.3.1.zlib-ng; alpha from original png/rgba16-alpha-categories.png; independently packed PNG 1.0 gray1 512x1024 black image and oversized 1048577x1 IHDR",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "MIDP 2.0 Image createImage(byte[],int,int), Image PNG/alpha and exception contracts; inclusive-end range chosen from explicit MIDP1.0 formula plus shared no-overrun prose, MIDP2.0 strict-less conflict remains documented; image/array budgets and GC safepoints are project policy",
+      "classes": [
+        {
+          "path": "PngImageProof.class",
+          "sha256": "04cb4443d3347949871f8aeaaab5c581a94c1b62835912d9368bf8b6fd5266d0"
+        },
+        {
+          "path": "PngCallbackProof.class",
+          "sha256": "70bbe1d965de34ffa19383a93ebc32c6c5a8cb1ca7ef533ceb4a3d20af461b65"
+        },
+        {
+          "path": "PngFixtureData.class",
+          "sha256": "a5d930fb9d9e85ded6215c9ef0c89dca0ccca76fba3224cae3148659ad8b6394"
+        }
+      ],
+      "bytes": 4559,
+      "sha256": "10ca51cf878e714e88304f26f58faa9acdba0396010cac53a06488c8e7d8d4fa",
+      "expected": "whole/exactEnd/padded/errors return5 and immutable alias pixels [00ff0000,01ff0000,80ff0000,feff0000,ffff0000]; errors=[1,2,2,2,2,2,2,2,2,3,3,3]; composite returns4 and [ff0000ff,ff0100fe,ff80007f,fffe0001,ffff0000]; pressure returns1536 with 512x1024 opaque black image after payload GC while source is live; liveLimit/headerLimit fail ImageLimitExceeded before image commit. Callback load/pressure and independent producer/restorer processes exercise existing image/array records.",
+      "generator_sha256": "31048b598cde6a0c72eb23fbce6a4d8e4e2437e52b55ba27dccc5376beb9f125"
     }
   ]
 }

@@ -11598,7 +11598,11 @@ fn uses_arrays(program: &IntProgram) -> bool {
                     | Op::ArrayLoad(_)
                     | Op::ArrayStore(_)
                     | Op::ArrayCopy
-                    | Op::Lcdui(LcduiCall::CreateRgbImage | LcduiCall::GetRgb)
+                    | Op::Lcdui(
+                        LcduiCall::CreateEncodedImage
+                            | LcduiCall::CreateRgbImage
+                            | LcduiCall::GetRgb
+                    )
             )
         })
 }

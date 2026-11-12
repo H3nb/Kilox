@@ -1843,3 +1843,41 @@ The one-class stored JAR uses a fixed timestamp and explicit allowlist;
 `manifest.json` records source, exact compiler-input, class and JAR hashes,
 45.3 version, rights and expected results. No bootstrap/API classes or compiler
 are packaged. CLDC preverification and conformance are not established.
+
+## Original PNG byte-array guest fixture
+
+`png-guest-45_3.jar` contains only `PngImageProof`, `PngCallbackProof` and
+`PngFixtureData`, authored for this project under GPL-3.0-only. The original
+compile-only Image/Graphics declarations in `api-png/` are excluded from the
+JAR. No SDK, game, external image or third-party VM implementation is packaged.
+`PngFixtureData` embeds the existing original alpha16 PNG and independently
+packed pressure/oversized headers from `generate_png_guest.py`.
+
+Regenerate data with `python tests/fixtures/generate_png_guest.py --sources`.
+Stage the three Java sources and two `api-png/` declarations into the equivalent
+`target/png-guest-input/` paths, normalizing source bytes to LF, then compile:
+
+```sh
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/png-guest-classes target/png-guest-input/java/PngImageProof.java target/png-guest-input/java/PngCallbackProof.java target/png-guest-input/java/PngFixtureData.java target/png-guest-input/api-png/javax/microedition/lcdui/Image.java target/png-guest-input/api-png/javax/microedition/lcdui/Graphics.java
+python tests/fixtures/generate_png_guest.py target/png-guest-classes
+```
+
+ECJ 3.26.0 (`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+ran on Microsoft OpenJDK 17.0.20, producing unpreverified 45.3 classes.
+Data generation used Python 3.14.4 / zlib 1.3.1.zlib-ng. The manifest records
+LF-input/class/JAR hashes, expected values, command, allowlist and source basis.
+The compile-only public names/signatures follow the MIDP Image contract; the
+inclusive-end range policy and the conflicting MIDP 2.0 formula are qualified
+in the [graphics contract](../../docs/graphics-lcdui-contract.md#encoded-byte-array-factory).
+
+The guest tests cover exact whole/end/padded ranges, input independence,
+null/range/CRC/trailing-data faults, alpha16 readback, immutable graphics refusal
+and source-over drawing. Pixel-pressure collection retains the current source
+without advancing the failed instruction, scheduler quantum or virtual time.
+Host pixel-limit failures do not commit an Image. Core checkpoints before/after
+native decode and after caught faults, plus callback checkpoints before/after
+loading, continue in different processes using existing array/image records.
+These are bounded guest API and recovery observations, not game/device
+qualification, Java certification, full LCDUI, or resolved implementation-use
+rights. Public CI consumes the original committed JAR without ECJ or SDK access.

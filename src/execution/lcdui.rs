@@ -6,8 +6,8 @@ use super::{
     ObjectId, ObjectRecord, Value, ValueType, MAX_OBJECTS,
 };
 use crate::graphics::{
-    image::RasterImage, Graphics, GraphicsError, GraphicsState, ImageAnchor, ImageTransform,
-    Region, RgbLayout,
+    image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
+    Graphics, GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region, RgbLayout,
 };
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
 
@@ -29,6 +29,7 @@ pub(super) fn is_lcdui_class(class: ClassId) -> bool {
 pub(super) enum LcduiCall {
     Ui(super::ui::UiCall),
     CreateImage,
+    CreateEncodedImage,
     CreateRgbImage,
     GetGraphics,
     GetRgb,
@@ -75,6 +76,12 @@ impl LcduiCall {
                 b"(II)Ljavax/microedition/lcdui/Image;",
                 true,
             ) => Some(Self::CreateImage),
+            (
+                b"javax/microedition/lcdui/Image",
+                b"createImage",
+                b"([BII)Ljavax/microedition/lcdui/Image;",
+                true,
+            ) => Some(Self::CreateEncodedImage),
             (
                 b"javax/microedition/lcdui/Image",
                 b"createRGBImage",
@@ -180,7 +187,10 @@ impl LcduiCall {
     pub(super) fn is_static(self) -> bool {
         matches!(
             self,
-            Self::CreateImage | Self::CreateRgbImage | Self::Ui(super::ui::UiCall::GetDisplay)
+            Self::CreateImage
+                | Self::CreateEncodedImage
+                | Self::CreateRgbImage
+                | Self::Ui(super::ui::UiCall::GetDisplay)
         )
     }
 
@@ -188,6 +198,7 @@ impl LcduiCall {
         match self {
             Self::Ui(call) => call.owner(),
             Self::CreateImage
+            | Self::CreateEncodedImage
             | Self::CreateRgbImage
             | Self::GetGraphics
             | Self::GetRgb
@@ -203,6 +214,7 @@ impl LcduiCall {
         match self {
             Self::Ui(call) => call.parameters(),
             Self::CreateImage | Self::Translate => &[Int, Int],
+            Self::CreateEncodedImage => &[Reference(ClassId::ByteArray), Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
             Self::GetRgb => &[Reference(ClassId::IntArray), Int, Int, Int, Int, Int, Int],
             Self::FillRect | Self::DrawLine | Self::DrawRect | Self::SetClip | Self::ClipRect => {
@@ -243,10 +255,13 @@ impl LcduiCall {
             return class == ClassId::NullPointerException;
         }
         match class {
-            ClassId::NullPointerException => !self.is_static() || self == Self::CreateRgbImage,
+            ClassId::NullPointerException => {
+                !self.is_static() || matches!(self, Self::CreateEncodedImage | Self::CreateRgbImage)
+            }
             ClassId::IllegalArgumentException => matches!(
                 self,
                 Self::CreateImage
+                    | Self::CreateEncodedImage
                     | Self::CreateRgbImage
                     | Self::GetRgb
                     | Self::SetRgbColor
@@ -256,7 +271,10 @@ impl LcduiCall {
                     | Self::CopyArea
             ),
             ClassId::ArrayIndexOutOfBoundsException => {
-                matches!(self, Self::CreateRgbImage | Self::GetRgb | Self::DrawRgb)
+                matches!(
+                    self,
+                    Self::CreateEncodedImage | Self::CreateRgbImage | Self::GetRgb | Self::DrawRgb
+                )
             }
             ClassId::IllegalStateException => matches!(self, Self::GetGraphics | Self::CopyArea),
             _ => false,
@@ -266,7 +284,9 @@ impl LcduiCall {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::Ui(call) => call.result(),
-            Self::CreateImage | Self::CreateRgbImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::CreateImage | Self::CreateEncodedImage | Self::CreateRgbImage => {
+                Some(ValueType::Reference(ClassId::Image))
+            }
             Self::GetGraphics => Some(ValueType::Reference(ClassId::Graphics)),
             Self::Width
             | Self::Height
@@ -301,6 +321,72 @@ fn int(value: Value) -> i32 {
         unreachable!("verified LCDUI integer argument")
     };
     value
+}
+
+fn encoded_image_source<'a>(
+    arguments: &[Value],
+    objects: &'a [ObjectRecord],
+) -> Result<&'a [i8], LcduiFault> {
+    if arguments[0] == Value::Null {
+        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+    }
+    let Value::Object(id) = arguments[0] else {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    };
+    let object = heap_object(objects, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let ObjectBody::ByteArray(data) = &object.body else {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    };
+    if object.class != ClassId::ByteArray || !object.construction_complete {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    }
+    let invalid_range = || LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException);
+    let offset = usize::try_from(int(arguments[1])).map_err(|_| invalid_range())?;
+    let length = usize::try_from(int(arguments[2]))
+        .ok()
+        .filter(|length| *length > 0)
+        .ok_or_else(invalid_range)?;
+    let end = offset.checked_add(length).ok_or_else(invalid_range)?;
+    let source = data.get(offset..end).ok_or_else(invalid_range)?;
+    if source.len() > MAX_ENCODED_PNG_BYTES {
+        return Err(ExecutionError::ImageLimitExceeded.into());
+    }
+    Ok(source)
+}
+
+fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), LcduiFault> {
+    let source = source
+        .get(..33)
+        .ok_or_else(|| png_error(PngDecodeError::InvalidData))?;
+    let mut header = [0u8; 33];
+    for (byte, value) in header.iter_mut().zip(source) {
+        *byte = *value as u8;
+    }
+    RasterImage::png_dimensions(&header).map_err(png_error)
+}
+
+// Called before operands leave the stack, so the byte array remains a GC root.
+// Only the fixed IHDR is copied; decoding/allocation belongs to the native call.
+pub(super) fn encoded_image_allocation(
+    arguments: &[Value],
+    objects: &[ObjectRecord],
+) -> super::gc::AllocationNeed {
+    let dimensions = encoded_image_source(arguments, objects).and_then(encoded_image_dimensions);
+    match dimensions {
+        Ok((width, height)) => {
+            super::gc::AllocationNeed::Image(width as usize * height as usize * 4)
+        }
+        Err(_) => super::gc::AllocationNeed::Object,
+    }
+}
+
+fn png_error(error: PngDecodeError) -> LcduiFault {
+    match error {
+        PngDecodeError::InvalidData => LcduiFault::Guest(ClassId::IllegalArgumentException),
+        PngDecodeError::LimitsExceeded => ExecutionError::ImageLimitExceeded.into(),
+        PngDecodeError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        PngDecodeError::DecoderInvariant => ExecutionError::UnsupportedClassOperation.into(),
+    }
 }
 
 fn region(arguments: &[Value]) -> Region {
@@ -496,6 +582,22 @@ impl IntMachine {
     ) -> Result<Option<Value>, LcduiFault> {
         if let LcduiCall::Ui(call) = call {
             return self.call_ui(call, arguments);
+        }
+        if call == LcduiCall::CreateEncodedImage {
+            let source = encoded_image_source(arguments, &self.objects)?;
+            let (width, height) = encoded_image_dimensions(source)?;
+            self.check_image_budget(width as i32, height as i32)?;
+            self.reserve_lcdui_object()?;
+            let source = encoded_image_source(arguments, &self.objects)?;
+            let mut encoded = Vec::new();
+            encoded
+                .try_reserve_exact(source.len())
+                .map_err(|_| ExecutionError::AllocationFailed)?;
+            encoded.extend(source.iter().map(|byte| *byte as u8));
+            let image = RasterImage::from_png(&encoded).map_err(png_error)?;
+            return Ok(Some(
+                self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
+            ));
         }
         if call.is_static() {
             let (width, height) = if call == LcduiCall::CreateImage {
