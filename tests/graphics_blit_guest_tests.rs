@@ -113,7 +113,14 @@ fn draw_region_admits_all_eight_transform_values_without_changing_source_order()
         [2, 4, 6, 1, 3, 5, 0, 0, 0],
         [6, 4, 2, 5, 3, 1, 0, 0, 0],
     ];
-    for (actual, expected) in vm.int_array(results).unwrap().chunks_exact(9).zip(expected) {
+    for (&actual, expected) in vm
+        .int_array(results)
+        .unwrap()
+        .as_chunks::<9>()
+        .0
+        .iter()
+        .zip(expected)
+    {
         assert_eq!(
             actual,
             expected.map(|v| if v == 0 {
