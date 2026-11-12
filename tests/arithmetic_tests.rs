@@ -193,6 +193,7 @@ fn array_free_independent_callbacks_keep_arithmetic_profile_during_restore() {
     target.pause();
     target.set_speed_percent(200).unwrap();
     target.restore_checkpoint(&image).unwrap();
+    let receiver = target.scheduler().launch_receiver().unwrap();
     assert!(target.scheduler().thread_frames(context).is_some());
     assert_eq!(target.drive(10, 1_000), Ok(SchedulerRunStop::Paused));
     target.resume();
@@ -209,13 +210,10 @@ fn array_free_independent_callbacks_keep_arithmetic_profile_during_restore() {
             Some(Value::Int(expected))
         );
     }
-    let Some(Value::Object(fault)) = target.scheduler().instance_field(
-        receiver,
-        b"savedFault",
-        b"Ljava/lang/ArithmeticException;",
-    ) else {
-        panic!("missing callback fault");
-    };
+    let fault = target
+        .scheduler()
+        .instance_object_field(receiver, b"savedFault", b"Ljava/lang/ArithmeticException;")
+        .expect("missing callback fault");
     assert_eq!(
         target.scheduler().exception_class_name(fault),
         Some("java.lang.ArithmeticException")
@@ -243,19 +241,20 @@ fn midlet_restore_combines_arithmetic_images_arrays_copy_and_notifications() {
     let mut target = arithmetic_midlet();
     target.restore_checkpoint(&pending).unwrap();
     let receiver = target.session().scheduler().launch_receiver().unwrap();
-    let mut caught = None;
+    let mut caught = false;
     for _ in 0..1_000 {
-        if let Some(Value::Object(fault)) = target.session().scheduler().instance_field(
-            receiver,
-            b"fault",
-            b"Ljava/lang/ArithmeticException;",
-        ) {
-            caught = Some(fault);
+        if target
+            .session()
+            .scheduler()
+            .instance_object_field(receiver, b"fault", b"Ljava/lang/ArithmeticException;")
+            .is_some()
+        {
+            caught = true;
             break;
         }
         target.run(1).unwrap();
     }
-    let fault = caught.expect("start hook retained the arithmetic fault");
+    assert!(caught, "start hook retained the arithmetic fault");
     let image = target.checkpoint().unwrap();
     let mut restored = arithmetic_midlet();
     restored.restore_checkpoint(&image).unwrap();
@@ -263,6 +262,10 @@ fn midlet_restore_combines_arithmetic_images_arrays_copy_and_notifications() {
     assert_eq!(restored.run(1_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(restored.state(), Some(MidletState::Paused));
     let scheduler = restored.session().scheduler();
+    let receiver = scheduler.launch_receiver().unwrap();
+    let fault = scheduler
+        .instance_object_field(receiver, b"fault", b"Ljava/lang/ArithmeticException;")
+        .expect("restored start hook retained the arithmetic fault");
     assert_eq!(
         scheduler.exception_class_name(fault),
         Some("java.lang.ArithmeticException")
@@ -272,10 +275,9 @@ fn midlet_restore_combines_arithmetic_images_arrays_copy_and_notifications() {
         Some(Value::Int(42))
     );
     let object = |name, descriptor| {
-        let Some(Value::Object(id)) = scheduler.instance_field(receiver, name, descriptor) else {
-            panic!("missing mixed-profile object");
-        };
-        id
+        scheduler
+            .instance_object_field(receiver, name, descriptor)
+            .expect("missing mixed-profile object")
     };
     let image = object(b"image", b"Ljavax/microedition/lcdui/Image;");
     let graphics = object(b"graphics", b"Ljavax/microedition/lcdui/Graphics;");

@@ -99,8 +99,9 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
             SchedulerTerminalOutcome::Uncaught(throwable)
         ))
     );
+    let exception = vm.thread_uncaught_exception(2).unwrap();
     let trace = vm
-        .throwable_trace(throwable)
+        .throwable_trace(exception)
         .expect("shared Throwable trace");
     assert!(!trace.is_empty());
     assert_eq!(vm.thread_frame_pc(1, 0), Some(0));
@@ -282,12 +283,9 @@ fn volatile_reference_publication_shares_guest_heap_and_checkpoint_graph() {
     assert_eq!(vm.selected_thread_id(), Some(2));
     assert!(vm.remaining_quantum() > 0 && vm.remaining_quantum() < 32);
     assert_eq!(vm.thread_frame_pc(1, 0), Some(0));
-    let Value::Object(shared) = vm
-        .static_field(b"shared", b"LSchedulerProof;")
-        .expect("reference publication")
-    else {
-        panic!("shared field is not an object")
-    };
+    let shared = vm
+        .static_object_field(b"shared", b"LSchedulerProof;")
+        .expect("reference publication");
     assert_eq!(
         vm.instance_field(shared, b"payload", b"I"),
         Some(Value::Int(73))
@@ -329,12 +327,9 @@ fn volatile_reference_publication_shares_guest_heap_and_checkpoint_graph() {
         restored.thread_terminal_outcome(1),
         Some(SchedulerTerminalOutcome::Returned(73))
     );
-    let Value::Object(restored_shared) = restored
-        .static_field(b"shared", b"LSchedulerProof;")
-        .unwrap()
-    else {
-        panic!("restored shared field is not an object")
-    };
+    let restored_shared = restored
+        .static_object_field(b"shared", b"LSchedulerProof;")
+        .expect("restored shared field is not an object");
     assert_eq!(
         restored.instance_field(restored_shared, b"payload", b"I"),
         Some(Value::Int(73))
@@ -837,10 +832,10 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
         vm.object_count()
     )
     .unwrap();
-    let SchedulerTerminalOutcome::Uncaught(throwable) = vm.thread_terminal_outcome(2).unwrap()
-    else {
+    let SchedulerTerminalOutcome::Uncaught(_) = vm.thread_terminal_outcome(2).unwrap() else {
         panic!("thrower outcome changed")
     };
+    let throwable = vm.thread_uncaught_exception(2).unwrap();
     let trace = vm
         .throwable_trace(throwable)
         .expect("uncaught Throwable trace");

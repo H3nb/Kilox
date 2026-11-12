@@ -2,7 +2,7 @@
 use j2me_vm::{
     classfile::parse_class,
     execution::{
-        IntProgram, ObjectId, PrepareError, PrepareErrorKind, ReferenceProgramError,
+        HostObjectHandle, IntProgram, PrepareError, PrepareErrorKind, ReferenceProgramError,
         SchedulerActivationError, SchedulerRunStop, Value,
     },
     session::{CallbackEntry, HeadlessSession},
@@ -23,7 +23,7 @@ fn open<'jar>(jar: &'jar [u8], class: &[u8]) -> HeadlessSession<'jar> {
     HeadlessSession::new_for_class(jar, class, &callbacks, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn trace(session: &HeadlessSession<'_>, receiver: ObjectId) -> i32 {
+fn trace(session: &HeadlessSession<'_>, receiver: HostObjectHandle) -> i32 {
     let Some(Value::Int(trace)) = session.scheduler().instance_field(receiver, b"trace", b"I")
     else {
         panic!("missing callback trace");
@@ -60,11 +60,16 @@ fn check_callback_sequence(jar: &[u8], class: &[u8]) {
     target.pause();
     target.set_speed_percent(200).unwrap();
     target.restore_checkpoint(&image).unwrap();
-    assert_eq!(target.scheduler().launch_receiver(), Some(receiver));
     assert_eq!(target.drive(100, 100), Ok(SchedulerRunStop::Paused));
     assert_eq!(target.checkpoint().unwrap(), image);
 
     target.resume();
+    assert_ne!(target.scheduler().launch_receiver(), Some(receiver));
+    assert_eq!(
+        target.activate_callback(0, receiver, b"suspend", None),
+        Err(SchedulerActivationError::InvalidReceiver)
+    );
+    let receiver = target.scheduler().launch_receiver().unwrap();
     assert_eq!(target.drive(2, 100), Ok(SchedulerRunStop::Quiescent));
     assert_eq!(trace(&target, receiver), 1);
     assert_eq!(target.drive(1, 100), Ok(SchedulerRunStop::Complete));

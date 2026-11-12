@@ -281,21 +281,19 @@ fn scheduler_uncaught_npe_does_not_stop_peers_and_v7_keeps_shared_graph() {
     else {
         panic!("thrower should have uncaught guest exception");
     };
-    let Value::Object(published) = source
-        .static_field(b"published", b"Ljava/lang/Throwable;")
-        .expect("published NPE object")
-    else {
-        panic!("publisher did not store exception object");
-    };
+    let published = source
+        .static_object_field(b"published", b"Ljava/lang/Throwable;")
+        .expect("publisher did not store exception object");
+    let uncaught_handle = source.thread_uncaught_exception(2).unwrap();
     assert_eq!(
-        source.exception_class_name(uncaught),
+        source.exception_class_name(uncaught_handle),
         Some("java.lang.NullPointerException")
     );
     assert_eq!(
         source.exception_class_name(published),
         Some("java.lang.NullPointerException")
     );
-    assert_ne!(uncaught, published);
+    assert_ne!(uncaught.logical_id(), published.logical_id());
 
     let image = source
         .checkpoint()
@@ -304,16 +302,20 @@ fn scheduler_uncaught_npe_does_not_stop_peers_and_v7_keeps_shared_graph() {
     let program = IntProgram::prepare_scheduler_program_from_bytes(GUEST_EXCEPTION, roots).unwrap();
     let mut restored = SchedulerMachine::new(program).unwrap();
     restored.restore_checkpoint(&image).unwrap();
+    let restored_uncaught = restored.thread_uncaught_exception(2).unwrap();
+    let restored_published = restored
+        .static_object_field(b"published", b"Ljava/lang/Throwable;")
+        .unwrap();
     assert_eq!(
-        restored.exception_class_name(uncaught),
+        restored.exception_class_name(restored_uncaught),
         Some("java.lang.NullPointerException")
     );
     assert_eq!(
-        restored.exception_class_name(published),
+        restored.exception_class_name(restored_published),
         Some("java.lang.NullPointerException")
     );
     assert_eq!(
-        restored.throwable_trace(published),
+        restored.throwable_trace(restored_published),
         source.throwable_trace(published)
     );
 

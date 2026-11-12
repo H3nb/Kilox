@@ -2,7 +2,6 @@
 use j2me_vm::{
     execution::{
         ExecutionError, IntProgram, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
-        Value,
     },
     session::{HeadlessSession, KeyInput, TimedInput},
     surface::Surface,
@@ -22,13 +21,10 @@ fn guest_service_effects_continue_with_callback_after_restore() {
         Some(SchedulerTerminalOutcome::Returned(7))
     );
     assert_eq!(source.surface().pixels(), &[0, 7]);
-    let Some(Value::Object(receiver)) =
-        source
-            .scheduler()
-            .static_field_for_class(CLASS, b"saved", b"LSessionServiceProof;")
-    else {
-        panic!("boot did not publish its callback receiver");
-    };
+    let receiver = source
+        .scheduler()
+        .static_object_field_for_class(CLASS, b"saved", b"LSessionServiceProof;")
+        .expect("boot did not publish its callback receiver");
     let input = TimedInput {
         at_nanos: 0,
         key: KeyInput::Pressed(41),

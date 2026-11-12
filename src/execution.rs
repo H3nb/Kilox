@@ -4,6 +4,7 @@
 //! 5.5 and chapter 6.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod lcdui;
 mod switch;
@@ -76,6 +77,16 @@ const SCHEDULER_QUANTUM: u8 = 32;
 const CHECKPOINT_MAGIC: &[u8; 8] = b"J2MECP\0\0";
 const CHECKPOINT_HEADER_LEN: usize = 20;
 
+static NEXT_HOST_OBJECT_SCOPE: AtomicU64 = AtomicU64::new(1);
+
+fn next_host_object_scope() -> u64 {
+    NEXT_HOST_OBJECT_SCOPE
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            current.checked_add(1)
+        })
+        .expect("host object scope space exhausted")
+}
+
 fn is_system_arraycopy(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
     owner == SYSTEM_CLASS_NAME && name == b"arraycopy" && descriptor == SYSTEM_ARRAYCOPY_DESCRIPTOR
 }
@@ -99,9 +110,34 @@ pub struct CallbackEntry<'a> {
 
 /// Selects an exact admitted callback descriptor and its guest arguments.
 /// Boolean arguments enter the frame as integer 0 or 1. Graphics arguments
-/// must identify a completed Graphics object in the target VM.
+/// must be a scoped handle to a completed Graphics object in the target
+/// timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallbackArgument {
+    None,
+    Int(i32),
+    Boolean(bool),
+    IntPair(i32, i32),
+    Graphics(HostObjectHandle),
+}
+
+impl CallbackArgument {
+    fn into_owned(self, scope: u64) -> Result<OwnedCallbackArgument, SchedulerActivationError> {
+        Ok(match self {
+            Self::None => OwnedCallbackArgument::None,
+            Self::Int(value) => OwnedCallbackArgument::Int(value),
+            Self::Boolean(value) => OwnedCallbackArgument::Boolean(value),
+            Self::IntPair(first, second) => OwnedCallbackArgument::IntPair(first, second),
+            Self::Graphics(handle) if handle.scope == scope => {
+                OwnedCallbackArgument::Graphics(handle.object_id)
+            }
+            Self::Graphics(_) => return Err(SchedulerActivationError::InvalidArgument),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnedCallbackArgument {
     None,
     Int(i32),
     Boolean(bool),
@@ -109,7 +145,7 @@ pub enum CallbackArgument {
     Graphics(ObjectId),
 }
 
-impl CallbackArgument {
+impl OwnedCallbackArgument {
     fn into_frame_arguments(self) -> (&'static [u8], [Value; 2], usize) {
         match self {
             Self::None => (b"()V", [Value::Null; 2], 0),
@@ -6305,6 +6341,45 @@ impl ObjectId {
     }
 }
 
+/// A non-rooting reference that is valid only for the VM timeline that
+/// produced it. Its logical ID remains stable for guest state and trace output.
+/// Raw guest IDs cannot be supplied where this handle is required.
+/// Successful restores and forks start a new scope; failed restores preserve
+/// handles from the existing scope.
+///
+/// ```compile_fail
+/// use j2me_vm::{execution::ObjectId, session::HeadlessSession};
+///
+/// fn activate_raw_id(session: &mut HeadlessSession<'_>, id: ObjectId) {
+///     let _ = session.activate_callback(0, id, b"tick", None);
+/// }
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct HostObjectHandle {
+    object_id: ObjectId,
+    scope: u64,
+}
+
+impl std::fmt::Debug for HostObjectHandle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("HostObjectHandle")
+            .field(&self.object_id.logical_id())
+            .finish()
+    }
+}
+
+impl HostObjectHandle {
+    /// Stable guest logical ID for logs and trace output.
+    pub fn logical_id(self) -> u16 {
+        self.object_id.logical_id()
+    }
+
+    fn new(object_id: ObjectId, scope: u64) -> Self {
+        Self { object_id, scope }
+    }
+}
+
 /// Inspection value owned by one `IntMachine`; object IDs are meaningful only
 /// in the machine that produced them. References cannot be injected into it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -6658,7 +6733,7 @@ impl HostBindingState {
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<IntMachine>();
 /// ```
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct IntMachine {
     program: IntProgram,
     frames: Vec<IntFrame>,
@@ -6669,7 +6744,24 @@ pub struct IntMachine {
     next_request_sequence: u64,
     host_binding: HostBindingState,
     ui: Option<ui::UiState>,
+    host_object_scope: u64,
 }
+
+impl PartialEq for IntMachine {
+    fn eq(&self, other: &Self) -> bool {
+        self.program == other.program
+            && self.frames == other.frames
+            && self.objects == other.objects
+            && self.static_fields == other.static_fields
+            && self.outcome == other.outcome
+            && self.pending_host_call == other.pending_host_call
+            && self.next_request_sequence == other.next_request_sequence
+            && self.host_binding == other.host_binding
+            && self.ui == other.ui
+    }
+}
+
+impl Eq for IntMachine {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
@@ -6754,7 +6846,7 @@ pub enum SchedulerStep {
         thread_id: u64,
         method_id: usize,
         pc: usize,
-        object: ObjectId,
+        object: HostObjectHandle,
     },
     /// Contended monitorenter blocked this context without consuming its operand or PC.
     MonitorBlocked {
@@ -6870,7 +6962,16 @@ impl IntMachine {
             } else {
                 self.host_binding
             },
+            host_object_scope: next_host_object_scope(),
         }
+    }
+
+    fn host_handle(&self, id: ObjectId) -> HostObjectHandle {
+        HostObjectHandle::new(id, self.host_object_scope)
+    }
+
+    fn resolve_host_handle(&self, handle: HostObjectHandle) -> Option<ObjectId> {
+        (handle.scope == self.host_object_scope).then_some(handle.object_id)
     }
 
     pub fn new(program: IntProgram) -> Self {
@@ -6961,6 +7062,7 @@ impl IntMachine {
             pending_host_call: None,
             next_request_sequence: 1,
             host_binding: HostBindingState::Unbound,
+            host_object_scope: next_host_object_scope(),
         }
     }
 
@@ -7419,6 +7521,7 @@ impl IntMachine {
         self.next_request_sequence = candidate.next_request_sequence;
         self.outcome = candidate.outcome;
         self.host_binding = new_binding;
+        self.host_object_scope = next_host_object_scope();
         Ok(self.pending_host_request())
     }
 
@@ -9077,7 +9180,12 @@ impl SchedulerMachine {
     }
 
     /// Returns the application object after its launch constructor completes.
-    pub fn launch_receiver(&self) -> Option<ObjectId> {
+    pub fn launch_receiver(&self) -> Option<HostObjectHandle> {
+        self.launch_receiver_id()
+            .map(|id| self.engine.host_handle(id))
+    }
+
+    pub(crate) fn launch_receiver_id(&self) -> Option<ObjectId> {
         let owner = self.engine.program.launch_constructor()?.owner;
         // Constructor launch reserves the first heap object before executing guest code.
         let object = self.engine.objects.first()?;
@@ -9115,7 +9223,7 @@ impl SchedulerMachine {
     pub fn activate_callback(
         &mut self,
         launch_index: usize,
-        receiver: ObjectId,
+        receiver: HostObjectHandle,
         name: &[u8],
         argument: Option<i32>,
     ) -> Result<u64, SchedulerActivationError> {
@@ -9131,9 +9239,24 @@ impl SchedulerMachine {
     pub fn activate_typed_callback(
         &mut self,
         launch_index: usize,
-        receiver: ObjectId,
+        receiver: HostObjectHandle,
         name: &[u8],
         argument: CallbackArgument,
+    ) -> Result<u64, SchedulerActivationError> {
+        let receiver = self
+            .engine
+            .resolve_host_handle(receiver)
+            .ok_or(SchedulerActivationError::InvalidReceiver)?;
+        let argument = argument.into_owned(self.engine.host_object_scope)?;
+        self.activate_typed_callback_owned(launch_index, receiver, name, argument)
+    }
+
+    pub(crate) fn activate_typed_callback_owned(
+        &mut self,
+        launch_index: usize,
+        receiver: ObjectId,
+        name: &[u8],
+        argument: OwnedCallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
         let (descriptor, arguments, count) = argument.into_frame_arguments();
         if self.engine.ui.is_some()
@@ -9162,10 +9285,15 @@ impl SchedulerMachine {
 
     pub(crate) fn spawn_callback(
         &mut self,
-        receiver: ObjectId,
+        receiver: HostObjectHandle,
         name: &[u8],
         argument: CallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
+        let receiver = self
+            .engine
+            .resolve_host_handle(receiver)
+            .ok_or(SchedulerActivationError::InvalidReceiver)?;
+        let argument = argument.into_owned(self.engine.host_object_scope)?;
         let (descriptor, _, _) = argument.into_frame_arguments();
         if self.engine.ui.is_some()
             && ui::CALLBACKS.contains(&(name, descriptor))
@@ -9182,14 +9310,14 @@ impl SchedulerMachine {
         {
             return Err(SchedulerActivationError::InvalidContext);
         }
-        self.spawn_callback_inner(receiver, name, argument)
+        self.spawn_callback_owned(receiver, name, argument)
     }
 
-    fn spawn_callback_inner(
+    pub(crate) fn spawn_callback_owned(
         &mut self,
         receiver: ObjectId,
         name: &[u8],
-        argument: CallbackArgument,
+        argument: OwnedCallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
         if self.failure.is_some() {
             return Err(SchedulerActivationError::ExecutionFailed);
@@ -9402,7 +9530,7 @@ impl SchedulerMachine {
     }
 
     pub(crate) fn launch_callback_is_selected(&self, launch_index: usize) -> bool {
-        let Some(receiver) = self.launch_receiver() else {
+        let Some(receiver) = self.launch_receiver_id() else {
             return false;
         };
         let Some(id) = self.thread_id_at(launch_index) else {
@@ -9424,8 +9552,12 @@ impl SchedulerMachine {
         self.engine.method_owner_name(frame.method)
     }
 
-    pub fn object_class_name(&self, id: ObjectId) -> Option<&[u8]> {
-        self.engine.object_class_name(id)
+    fn object_id(&self, handle: HostObjectHandle) -> Option<ObjectId> {
+        self.engine.resolve_host_handle(handle)
+    }
+
+    pub fn object_class_name(&self, handle: HostObjectHandle) -> Option<&[u8]> {
+        self.engine.object_class_name(self.object_id(handle)?)
     }
 
     pub fn static_field_for_class(
@@ -9440,13 +9572,13 @@ impl SchedulerMachine {
 
     pub fn instance_field_for_class(
         &self,
-        id: ObjectId,
+        handle: HostObjectHandle,
         class_name: &[u8],
         name: &[u8],
         descriptor: &[u8],
     ) -> Option<Value> {
         self.engine
-            .instance_field_for_class(id, class_name, name, descriptor)
+            .instance_field_for_class(self.object_id(handle)?, class_name, name, descriptor)
     }
 
     pub fn thread_frame_pc(&self, thread_id: u64, depth: usize) -> Option<usize> {
@@ -9470,8 +9602,39 @@ impl SchedulerMachine {
         Some((&method.name, &method.descriptor))
     }
 
+    /// Returns a scoped handle when the selected local currently contains an
+    /// initialized guest object reference.
+    pub fn thread_frame_local_object(
+        &self,
+        thread_id: u64,
+        depth: usize,
+        local_index: usize,
+    ) -> Option<HostObjectHandle> {
+        let value = self
+            .context(thread_id)?
+            .frames
+            .get(depth)?
+            .locals
+            .get(local_index)
+            .copied()??;
+        let Value::Object(id) = value else {
+            return None;
+        };
+        Some(self.engine.host_handle(id))
+    }
+
     pub fn thread_terminal_outcome(&self, thread_id: u64) -> Option<SchedulerTerminalOutcome> {
         self.context(thread_id)?.terminal
+    }
+
+    /// Returns a scoped handle for a thread's uncaught exception when it has
+    /// terminated with one.
+    pub fn thread_uncaught_exception(&self, thread_id: u64) -> Option<HostObjectHandle> {
+        let SchedulerTerminalOutcome::Uncaught(id) = self.thread_terminal_outcome(thread_id)?
+        else {
+            return None;
+        };
+        Some(self.engine.host_handle(id))
     }
 
     pub fn selected_thread_id(&self) -> Option<u64> {
@@ -9506,53 +9669,94 @@ impl SchedulerMachine {
     }
 
     /// Borrows an int array from the shared scheduler heap.
-    pub fn int_array(&self, id: ObjectId) -> Option<&[i32]> {
-        self.engine.int_array(id)
+    pub fn int_array(&self, handle: HostObjectHandle) -> Option<&[i32]> {
+        self.engine.int_array(self.object_id(handle)?)
     }
 
     /// Borrows the image on the shared heap without granting mutable host access.
-    pub fn image(&self, id: ObjectId) -> Option<&RasterImage> {
-        self.engine.image(id)
+    pub fn image(&self, handle: HostObjectHandle) -> Option<&RasterImage> {
+        self.engine.image(self.object_id(handle)?)
     }
 
-    pub fn graphics_target(&self, id: ObjectId) -> Option<ObjectId> {
-        self.engine.graphics_target(id)
+    pub fn graphics_target(&self, handle: HostObjectHandle) -> Option<HostObjectHandle> {
+        self.engine
+            .graphics_target(self.object_id(handle)?)
+            .map(|id| self.engine.host_handle(id))
     }
 
-    pub fn graphics_state(&self, id: ObjectId) -> Option<&GraphicsState> {
-        self.engine.graphics_state(id)
+    pub fn graphics_state(&self, handle: HostObjectHandle) -> Option<&GraphicsState> {
+        self.engine.graphics_state(self.object_id(handle)?)
     }
 
     /// Borrows a signed byte array from the shared scheduler heap.
-    pub fn byte_array(&self, id: ObjectId) -> Option<&[i8]> {
-        self.engine.byte_array(id)
+    pub fn byte_array(&self, handle: HostObjectHandle) -> Option<&[i8]> {
+        self.engine.byte_array(self.object_id(handle)?)
     }
 
     pub fn static_field(&self, name: &[u8], descriptor: &[u8]) -> Option<Value> {
         self.engine.static_field(name, descriptor)
     }
 
-    pub fn instance_field(&self, id: ObjectId, name: &[u8], descriptor: &[u8]) -> Option<Value> {
-        self.engine.instance_field(id, name, descriptor)
+    pub fn static_object_field(&self, name: &[u8], descriptor: &[u8]) -> Option<HostObjectHandle> {
+        let Value::Object(id) = self.static_field(name, descriptor)? else {
+            return None;
+        };
+        Some(self.engine.host_handle(id))
     }
 
-    pub fn throwable_trace(&self, id: ObjectId) -> Option<&[ThrowableTraceFrame]> {
-        self.engine.throwable_trace(id)
+    pub fn static_object_field_for_class(
+        &self,
+        class_name: &[u8],
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<HostObjectHandle> {
+        let Value::Object(id) = self.static_field_for_class(class_name, name, descriptor)? else {
+            return None;
+        };
+        Some(self.engine.host_handle(id))
     }
 
-    pub fn exception_class_name(&self, id: ObjectId) -> Option<&'static str> {
-        self.engine.exception_class_name(id)
+    pub fn instance_field(
+        &self,
+        handle: HostObjectHandle,
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<Value> {
+        self.engine
+            .instance_field(self.object_id(handle)?, name, descriptor)
+    }
+
+    pub fn instance_object_field(
+        &self,
+        handle: HostObjectHandle,
+        name: &[u8],
+        descriptor: &[u8],
+    ) -> Option<HostObjectHandle> {
+        let Value::Object(id) = self.instance_field(handle, name, descriptor)? else {
+            return None;
+        };
+        Some(self.engine.host_handle(id))
+    }
+
+    pub fn throwable_trace(&self, handle: HostObjectHandle) -> Option<&[ThrowableTraceFrame]> {
+        self.engine.throwable_trace(self.object_id(handle)?)
+    }
+
+    pub fn exception_class_name(&self, handle: HostObjectHandle) -> Option<&'static str> {
+        self.engine.exception_class_name(self.object_id(handle)?)
     }
 
     /// Return the logical owner of a complete object, or `None` when unowned.
-    pub fn monitor_owner(&self, object: ObjectId) -> Option<u64> {
+    pub fn monitor_owner(&self, handle: HostObjectHandle) -> Option<u64> {
+        let object = self.object_id(handle)?;
         let index = object.0.checked_sub(1)?;
         self.engine.objects.get(index)?;
         self.monitors.get(index)?.as_ref()?.owner_thread
     }
 
     /// Return an object's monitor recursion count; zero means currently unowned.
-    pub fn monitor_reentry_count(&self, object: ObjectId) -> Option<u32> {
+    pub fn monitor_reentry_count(&self, handle: HostObjectHandle) -> Option<u32> {
+        let object = self.object_id(handle)?;
         let index = object.0.checked_sub(1)?;
         self.engine.objects.get(index)?;
         Some(
@@ -9564,7 +9768,8 @@ impl SchedulerMachine {
     }
 
     /// Return blocked entrants in their deterministic FIFO wake order.
-    pub fn monitor_entry_order(&self, object: ObjectId) -> Option<Vec<u64>> {
+    pub fn monitor_entry_order(&self, handle: HostObjectHandle) -> Option<Vec<u64>> {
+        let object = self.object_id(handle)?;
         let index = object.0.checked_sub(1)?;
         self.engine.objects.get(index)?;
         Some(
@@ -9715,7 +9920,7 @@ impl SchedulerMachine {
                     thread_id,
                     method_id,
                     pc,
-                    object,
+                    object: self.engine.host_handle(object),
                 }
             }
             Step::Failed(reason) => {
@@ -9932,6 +10137,7 @@ impl SchedulerMachine {
         self.engine.pending_host_call = None;
         self.engine.next_request_sequence = candidate.next_request_sequence;
         self.engine.host_binding = binding;
+        self.engine.host_object_scope = next_host_object_scope();
         Ok(())
     }
 
@@ -15571,26 +15777,44 @@ mod tests {
         let mut vm = SchedulerMachine::new(program).unwrap();
         assert_eq!(vm.run(1_000), SchedulerRunStop::Complete);
         let receiver = vm.launch_receiver().unwrap();
+        let fork = vm.engine.fork_detached();
+        assert_eq!(
+            vm.engine.resolve_host_handle(receiver),
+            Some(receiver.object_id)
+        );
+        assert_eq!(fork.resolve_host_handle(receiver), None);
+        assert_eq!(
+            fork, vm.engine,
+            "timeline scope does not change VM equality"
+        );
+        let graphics = vm
+            .instance_object_field(
+                receiver,
+                b"graphics",
+                b"Ljavax/microedition/lcdui/Graphics;",
+            )
+            .unwrap();
+        let image = vm
+            .instance_object_field(receiver, b"image", b"Ljavax/microedition/lcdui/Image;")
+            .unwrap();
         let before = vm.checkpoint().unwrap();
-        for id in [ObjectId(0), ObjectId(usize::MAX)] {
+        for handle in [receiver, image] {
             assert_eq!(
-                vm.activate_typed_callback(0, receiver, b"paint", CallbackArgument::Graphics(id)),
+                vm.activate_typed_callback(
+                    0,
+                    receiver,
+                    b"paint",
+                    CallbackArgument::Graphics(handle)
+                ),
                 Err(SchedulerActivationError::InvalidArgument),
             );
             assert_eq!(vm.checkpoint().unwrap(), before);
             assert_eq!(
-                vm.spawn_callback(receiver, b"paint", CallbackArgument::Graphics(id)),
+                vm.spawn_callback(receiver, b"paint", CallbackArgument::Graphics(handle)),
                 Err(SchedulerActivationError::InvalidArgument),
             );
             assert_eq!(vm.checkpoint().unwrap(), before);
         }
-        let Some(Value::Object(graphics)) = vm.instance_field(
-            receiver,
-            b"graphics",
-            b"Ljavax/microedition/lcdui/Graphics;",
-        ) else {
-            panic!("constructed Graphics");
-        };
         assert_eq!(
             vm.spawn_callback(receiver, b"paint", CallbackArgument::Graphics(graphics)),
             Ok(2)

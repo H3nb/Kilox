@@ -22,9 +22,10 @@ use sha2::{Digest, Sha256};
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::execution::{
     CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
-    HostTerminalOutcome, HostToken, IntProgram, MidletNotification, ObjectId, PackageProgramError,
-    PrepareError, SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
-    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_VIRTUAL_NANOS,
+    HostObjectHandle, HostTerminalOutcome, HostToken, IntProgram, MidletNotification,
+    PackageProgramError, PrepareError, SchedulerActivationError, SchedulerMachine,
+    SchedulerRunStop, SchedulerStep, SessionCallOutcome, SessionService, SessionServiceHandler,
+    MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 use pacing::Pacing;
@@ -353,7 +354,7 @@ impl<'a> HeadlessSession<'a> {
     pub fn activate_callback(
         &mut self,
         launch_index: usize,
-        receiver: ObjectId,
+        receiver: HostObjectHandle,
         name: &[u8],
         argument: Option<i32>,
     ) -> Result<u64, SchedulerActivationError> {
@@ -369,7 +370,7 @@ impl<'a> HeadlessSession<'a> {
     pub fn activate_typed_callback(
         &mut self,
         launch_index: usize,
-        receiver: ObjectId,
+        receiver: HostObjectHandle,
         name: &[u8],
         argument: CallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
@@ -384,7 +385,7 @@ impl<'a> HeadlessSession<'a> {
     /// A finished independent context retains its outcome until retired.
     pub fn spawn_callback(
         &mut self,
-        receiver: ObjectId,
+        receiver: HostObjectHandle,
         name: &[u8],
         argument: Option<i32>,
     ) -> Result<u64, SchedulerActivationError> {
@@ -398,7 +399,7 @@ impl<'a> HeadlessSession<'a> {
     /// Starts an exact callback overload in an independent scheduler context.
     pub fn spawn_typed_callback(
         &mut self,
-        receiver: ObjectId,
+        receiver: HostObjectHandle,
         name: &[u8],
         argument: CallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
@@ -421,7 +422,7 @@ impl<'a> HeadlessSession<'a> {
     pub fn dispatch_ready_input_to_callback(
         &mut self,
         launch_index: usize,
-        receiver: ObjectId,
+        receiver: HostObjectHandle,
         pressed: &[u8],
         released: &[u8],
     ) -> Result<Option<(TimedInput, u64)>, SchedulerActivationError> {

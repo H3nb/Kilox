@@ -68,7 +68,10 @@ fn class_launch_constructs_once_and_recovers_the_receiver_during_a_callback() {
     let mut target = open(b"BundleLeft").unwrap();
     assert_eq!(target.scheduler().launch_receiver(), None);
     target.restore_checkpoint(&active).unwrap();
-    assert_eq!(target.scheduler().launch_receiver(), Some(receiver));
+    let target_receiver = target.scheduler().launch_receiver().unwrap();
+    assert_eq!(target_receiver.logical_id(), receiver.logical_id());
+    assert_ne!(target_receiver, receiver);
+    let receiver = target_receiver;
     assert_eq!(target.checkpoint().unwrap(), active);
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
@@ -110,8 +113,14 @@ fn class_launch_without_callbacks_restores_its_completed_constructor() {
     target.restore_checkpoint(&image).unwrap();
     assert_eq!(target.checkpoint().unwrap(), image);
     assert_eq!(
-        target.scheduler().launch_receiver(),
-        source.scheduler().launch_receiver()
+        target
+            .scheduler()
+            .launch_receiver()
+            .map(|handle| handle.logical_id()),
+        source
+            .scheduler()
+            .launch_receiver()
+            .map(|handle| handle.logical_id())
     );
     assert_eq!(
         target.scheduler().thread_terminal_outcome(1),
@@ -147,21 +156,27 @@ fn explicit_callbacks_prepare_an_inherited_method_and_bind_the_checkpoint() {
     assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(legacy.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(source.scheduler().thread_count(), 2);
-    let Some(Value::Object(receiver)) =
-        source
-            .scheduler()
-            .static_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
-    else {
-        panic!("launch should publish a receiver");
-    };
+    let receiver = source
+        .scheduler()
+        .static_object_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
+        .expect("launch should publish a receiver");
     let base_value = |session: &HeadlessSession<'_>| {
+        let receiver = session.scheduler().static_object_field_for_class(
+            b"BundleRoot",
+            b"saved",
+            b"LBundleAction;",
+        )?;
         session
             .scheduler()
             .instance_field_for_class(receiver, b"BundleBase", b"item", b"I")
     };
     assert_eq!(base_value(&source), Some(Value::Int(10)));
+    let legacy_receiver = legacy
+        .scheduler()
+        .static_object_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
+        .unwrap();
     assert_eq!(
-        legacy.activate_callback(0, receiver, setter.name, Some(-17)),
+        legacy.activate_callback(0, legacy_receiver, setter.name, Some(-17)),
         Err(SchedulerActivationError::UnpreparedCallback)
     );
     assert_eq!(
@@ -300,13 +315,10 @@ fn key_callback_mutates_the_restored_guest_receiver() {
     let surface = || Surface::new(1, 1, 0).unwrap();
     let mut source = HeadlessSession::new(JAR, &roots, surface()).unwrap();
     assert_eq!(source.run(20_000), SchedulerRunStop::Complete);
-    let Some(Value::Object(receiver)) =
-        source
-            .scheduler()
-            .static_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
-    else {
-        panic!("launch should publish a receiver");
-    };
+    let receiver = source
+        .scheduler()
+        .static_object_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
+        .expect("launch should publish a receiver");
     let input = TimedInput {
         at_nanos: 0,
         key: KeyInput::Pressed(-12),
@@ -326,8 +338,15 @@ fn key_callback_mutates_the_restored_guest_receiver() {
 
     let mut target = HeadlessSession::new(JAR, &roots, surface()).unwrap();
     target.restore_checkpoint(&image).unwrap();
+    let target_receiver = target
+        .scheduler()
+        .static_object_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
+        .expect("restored launch should retain its receiver");
     let frames = target.scheduler().thread_frames(3).unwrap();
-    assert_eq!(frames[0].invocation_receiver(), Some(receiver));
+    assert_eq!(
+        frames[0].invocation_receiver().map(|id| id.logical_id()),
+        Some(receiver.logical_id())
+    );
     assert_eq!(frames[0].locals()[1], Some(Value::Int(-12)));
     assert_eq!(target.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
@@ -337,7 +356,7 @@ fn key_callback_mutates_the_restored_guest_receiver() {
     assert_eq!(
         target
             .scheduler()
-            .instance_field_for_class(receiver, b"BundleLeft", b"item", b"I"),
+            .instance_field_for_class(target_receiver, b"BundleLeft", b"item", b"I"),
         Some(Value::Int(-12))
     );
 

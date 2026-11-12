@@ -260,13 +260,15 @@ fn image_only_independent_callback_retains_lcdui_profile_without_array_bytecode(
     assert_eq!(target.drive(10, 1_000), Ok(SchedulerRunStop::Paused));
     target.resume();
     assert_eq!(target.run(1_000), SchedulerRunStop::Complete);
-    let Some(Value::Object(image)) =
-        target
-            .scheduler()
-            .instance_field(receiver, b"image", b"Ljavax/microedition/lcdui/Image;")
-    else {
-        panic!("missing image")
-    };
+    let target_receiver = target.scheduler().launch_receiver().unwrap();
+    let image = target
+        .scheduler()
+        .instance_object_field(
+            target_receiver,
+            b"image",
+            b"Ljavax/microedition/lcdui/Image;",
+        )
+        .expect("missing image");
     assert_eq!(
         target.scheduler().image(image).unwrap().surface().pixels(),
         [0xff123456; 4]
@@ -292,11 +294,9 @@ fn midlet_hook_and_notification_restore_with_image_and_graphics_identities() {
     assert_eq!(target.state(), Some(MidletState::Paused));
     let scheduler = target.session().scheduler();
     let receiver = scheduler.launch_receiver().unwrap();
-    let Some(Value::Object(image)) =
-        scheduler.instance_field(receiver, b"image", b"Ljavax/microedition/lcdui/Image;")
-    else {
-        panic!("missing image")
-    };
+    let image = scheduler
+        .instance_object_field(receiver, b"image", b"Ljavax/microedition/lcdui/Image;")
+        .expect("missing image");
     assert_eq!(
         scheduler.image(image).unwrap().surface().pixels(),
         [0xff123456; 4]

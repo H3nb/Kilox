@@ -175,6 +175,14 @@ machine, including after restore, gets a new activation identity. Logical
 request numbering starts at 1; the
 `u64::MAX` next-sequence value is an exhausted sentinel and is never issued.
 
+Guest object references passed through the public callback API use the
+separate, non-rooting `HostObjectHandle`, not the `ObjectId` stored in guest
+state. Its process-local scope fences references to one VM timeline and is
+renewed after a successful fork or restore; rejected restores leave existing
+handles usable. This scope is not a host request owner or activation identity,
+requires no provider reservation, and is not serialized. It changes no guest
+object ID or checkpoint bytes.
+
 Host binding has three states: `Unbound`, `Bound(owner, activation)`, and
 `Retired`. Initial binding is allowed only from `Unbound`; trying to bind an
 already bound or retired machine fails without changing it. A successful

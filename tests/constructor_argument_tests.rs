@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::execution::{
-    CheckpointError, IntMachine, IntProgram, ObjectId, SchedulerRunStop, Step, Value,
+    CheckpointError, HostObjectHandle, IntMachine, IntProgram, SchedulerActivationError,
+    SchedulerRunStop, Step, Value,
 };
 use j2me_vm::session::{CallbackEntry, HeadlessSession};
 use j2me_vm::surface::Surface;
@@ -129,14 +130,14 @@ fn callback_session() -> HeadlessSession<'static> {
 
 fn owned(
     session: &HeadlessSession<'_>,
-    owner: ObjectId,
+    owner: HostObjectHandle,
     field: &[u8],
     descriptor: &[u8],
-) -> ObjectId {
-    match session.scheduler().instance_field(owner, field, descriptor) {
-        Some(Value::Object(id)) => id,
-        value => panic!("missing constructor-owned object: {value:?}"),
-    }
+) -> HostObjectHandle {
+    session
+        .scheduler()
+        .instance_object_field(owner, field, descriptor)
+        .unwrap_or_else(|| panic!("missing constructor-owned object: {field:?}"))
 }
 
 #[test]
@@ -200,12 +201,44 @@ fn finished_constructor_arguments_survive_callback_timer_pause_and_restore() {
         assert_eq!(restored.drive(5, 1_000), Ok(SchedulerRunStop::Complete));
         source.advance_time(10).unwrap();
         assert_eq!(source.run(2_000), SchedulerRunStop::Complete);
+        let restored_receiver = restored.scheduler().launch_receiver().unwrap();
         assert_eq!(
             restored
                 .scheduler()
-                .instance_field(receiver, b"result", b"I"),
+                .instance_field(restored_receiver, b"result", b"I"),
             Some(Value::Int(42))
         );
         assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
     }
+}
+
+#[test]
+fn restoring_an_earlier_timeline_rejects_discarded_future_object_handles() {
+    let mut session = callback_session();
+    assert_eq!(session.run(1_000), SchedulerRunStop::Complete);
+    let receiver = session.scheduler().launch_receiver().unwrap();
+    let earlier = session.checkpoint().unwrap();
+
+    session
+        .activate_callback(0, receiver, b"constructAndWait", Some(11))
+        .unwrap();
+    assert_eq!(session.run(2_000), SchedulerRunStop::Quiescent);
+    let future = session
+        .scheduler()
+        .instance_object_field(receiver, b"constructed", b"LConstructorDerived;")
+        .expect("callback allocated its derived object");
+    assert!(future.logical_id() > receiver.logical_id());
+
+    session.restore_checkpoint(&earlier).unwrap();
+    assert_eq!(session.checkpoint().unwrap(), earlier);
+    assert_eq!(
+        session.activate_callback(0, future, b"constructAndWait", Some(11)),
+        Err(SchedulerActivationError::InvalidReceiver)
+    );
+    let restored_receiver = session.scheduler().launch_receiver().unwrap();
+    assert_ne!(restored_receiver, receiver);
+    assert_eq!(
+        session.activate_callback(0, restored_receiver, b"constructAndWait", Some(11)),
+        Ok(2)
+    );
 }

@@ -115,7 +115,10 @@ fn independent_callbacks_restore_a_timer_and_a_host_wait_on_the_same_receiver() 
     );
     assert_eq!(ids.reservations, 1);
     assert_eq!(target.checkpoint().unwrap(), image);
-    assert_eq!(target.scheduler().launch_receiver(), Some(receiver));
+    let target_receiver = target.scheduler().launch_receiver().unwrap();
+    assert_eq!(target_receiver.logical_id(), receiver.logical_id());
+    assert_ne!(target_receiver, receiver);
+    let receiver = target_receiver;
     let (thread, request) = target.scheduler().pending_host_requests().next().unwrap();
     assert_eq!(thread, 3);
     target.complete_host_request(request.token, 23).unwrap();
@@ -148,6 +151,7 @@ fn independent_callbacks_restore_a_timer_and_a_host_wait_on_the_same_receiver() 
     assert_eq!(&retired[64..66], &14u16.to_be_bytes());
     let mut restarted = open_independent();
     restarted.restore_checkpoint(&retired).unwrap();
+    let receiver = restarted.scheduler().launch_receiver().unwrap();
     assert_eq!(restarted.scheduler().thread_count(), 1);
     assert_eq!(
         restarted.spawn_callback(receiver, b"delayed", Some(0)),
@@ -170,6 +174,7 @@ fn finished_independent_callbacks_hold_capacity_until_retired() {
     let image = session.checkpoint().unwrap();
     let mut target = open_independent();
     target.restore_checkpoint(&image).unwrap();
+    let receiver = target.scheduler().launch_receiver().unwrap();
     assert_eq!(target.checkpoint().unwrap(), image);
     assert_eq!(
         target.spawn_callback(receiver, b"delayed", Some(0)),
@@ -463,14 +468,18 @@ fn host_termination_preserves_a_held_monitor_and_unfinished_construction() {
         })
         .unwrap();
     assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
-    let Some(Value::Object(lock)) = source.scheduler().thread_frames(1).unwrap()[0].locals()[0]
-    else {
-        panic!("missing lock");
+    let lock_id = match source.scheduler().thread_frames(1).unwrap()[0].locals()[0] {
+        Some(Value::Object(id)) => id,
+        _ => panic!("missing lock"),
     };
+    let lock = source
+        .scheduler()
+        .thread_frame_local_object(1, 0, 0)
+        .expect("missing lock");
     assert_eq!(source.scheduler().monitor_owner(lock), Some(1));
     assert_eq!(
         source.scheduler().thread_state(2),
-        Some(SchedulerThreadState::BlockedOnMonitor(lock))
+        Some(SchedulerThreadState::BlockedOnMonitor(lock_id))
     );
     let image = source.checkpoint().unwrap();
 
@@ -485,6 +494,12 @@ fn host_termination_preserves_a_held_monitor_and_unfinished_construction() {
             },
         )
         .unwrap();
+    assert_eq!(target.scheduler().monitor_owner(lock), None);
+    let target_lock = target
+        .scheduler()
+        .thread_frame_local_object(1, 0, 0)
+        .expect("restored lock local");
+    assert_eq!(target.scheduler().monitor_owner(target_lock), Some(1));
     let (_, request) = target.scheduler().pending_host_requests().next().unwrap();
     assert_eq!(
         target.cancel_host_request(request.token),
@@ -497,7 +512,7 @@ fn host_termination_preserves_a_held_monitor_and_unfinished_construction() {
     assert_eq!(target.checkpoint().unwrap(), image);
     target.complete_host_request(request.token, 9).unwrap();
     assert_eq!(target.run(200), SchedulerRunStop::Complete);
-    assert_eq!(target.scheduler().monitor_owner(lock), None);
+    assert_eq!(target.scheduler().monitor_owner(target_lock), None);
     assert_eq!(
         target.scheduler().thread_terminal_outcome(1),
         Some(SchedulerTerminalOutcome::Returned(9))
@@ -594,4 +609,51 @@ fn swap_independent_context_ids(image: &[u8]) -> Vec<u8> {
     }
     refresh_checksums(&mut changed);
     changed
+}
+
+#[test]
+fn rejected_host_identity_reservation_keeps_the_targets_object_handles_valid() {
+    struct RejectActivation(usize);
+    impl HostIdentityProvider for RejectActivation {
+        fn reserve_owner(&mut self) -> Result<HostIdentity, HostIdentityError> {
+            Ok(HostIdentity::new([50; 16]))
+        }
+        fn reserve_activation(
+            &mut self,
+            _: HostIdentity,
+        ) -> Result<HostIdentity, HostIdentityError> {
+            self.0 += 1;
+            Err(HostIdentityError::Unavailable)
+        }
+    }
+    let mut source = open_independent();
+    source.run(200);
+    let source_receiver = source.scheduler().launch_receiver().unwrap();
+    source
+        .bind_host(&mut Ids {
+            owner: 1,
+            activation: 2,
+            reservations: 0,
+        })
+        .unwrap();
+    source
+        .spawn_callback(source_receiver, b"echo", Some(23))
+        .unwrap();
+    assert_eq!(source.run(200), SchedulerRunStop::Quiescent);
+    let image = source.checkpoint().unwrap();
+    let mut target = open_independent();
+    assert_eq!(target.run(200), SchedulerRunStop::Complete);
+    let receiver = target.scheduler().launch_receiver().unwrap();
+    let before = target.checkpoint().unwrap();
+    let mut provider = RejectActivation(0);
+    assert_eq!(
+        target.restore_checkpoint_with_provider(&image, &mut provider),
+        Err(SessionError::CoreCheckpoint(
+            CheckpointError::IdentityUnavailable
+        ))
+    );
+    assert_eq!(provider.0, 1);
+    assert_eq!(target.checkpoint().unwrap(), before);
+    assert_eq!(target.spawn_callback(receiver, b"delayed", Some(10)), Ok(2));
+    assert_eq!(target.run(200), SchedulerRunStop::Quiescent);
 }

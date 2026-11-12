@@ -66,6 +66,7 @@ fn boolean_callbacks_preserve_arguments_and_select_exact_overloads_after_restore
         let image = source.checkpoint().unwrap();
         let mut target = open();
         target.restore_checkpoint(&image).unwrap();
+        let receiver = target.scheduler().launch_receiver().unwrap();
         for session in [&mut source, &mut target] {
             session.advance_time(5).unwrap();
             assert_eq!(session.run(100), SchedulerRunStop::Complete);

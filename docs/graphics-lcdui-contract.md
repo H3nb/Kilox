@@ -328,7 +328,7 @@ these platform classes are explicitly unsupported. Application definitions
 cannot shadow the bootstrap identities. These calls address offscreen images;
 the controller below creates separate paint-scoped screen Graphics.
 
-The host can pass an owned Graphics reference to an exact prepared guest
+The host can pass a timeline-scoped Graphics handle to an exact prepared guest
 callback, including an inherited protected implementation. The
 [typed callback contract](wp05-concurrency-contract.md#host-callback-activation)
 defines argument validation and recovery. This passes the existing image

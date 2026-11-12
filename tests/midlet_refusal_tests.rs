@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::{
-    execution::{CheckpointError, SchedulerRunStop, SchedulerTerminalOutcome, Value},
+    execution::{CheckpointError, SchedulerRunStop, Value},
     session::{MidletError, MidletOperation, MidletRuntime, MidletState, SessionError},
     surface::Surface,
 };
@@ -42,9 +42,7 @@ fn transient_start_refusal_restores_and_retry_uses_the_existing_receiver() {
         assert_eq!(trace(vm), 1);
         let scheduler = vm.session().scheduler();
         let id = scheduler.thread_id_at(0).unwrap();
-        let Some(SchedulerTerminalOutcome::Uncaught(exception)) =
-            scheduler.thread_terminal_outcome(id)
-        else {
+        let Some(exception) = scheduler.thread_uncaught_exception(id) else {
             panic!("expected transient refusal");
         };
         assert_eq!(
@@ -62,8 +60,16 @@ fn transient_start_refusal_restores_and_retry_uses_the_existing_receiver() {
     assert_eq!(target.state(), Some(MidletState::Active));
     assert_eq!(trace(&target), 11);
     assert_eq!(
-        target.session().scheduler().launch_receiver(),
-        source.session().scheduler().launch_receiver()
+        target
+            .session()
+            .scheduler()
+            .launch_receiver()
+            .map(|handle| handle.logical_id()),
+        source
+            .session()
+            .scheduler()
+            .launch_receiver()
+            .map(|handle| handle.logical_id())
     );
 }
 

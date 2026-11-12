@@ -179,6 +179,15 @@ The existing interpreter represents values as typed integers, null, or
 machine-local Object IDs. Each `IntMachine` owns at most 64 object records;
 IDs are monotonic and never reused, and host pointers are never guest values.
 There is no collector, fields, arrays, or cross-machine reference transfer.
+Public scheduler callbacks do not accept an `ObjectId` as a receiver or
+reference argument. They require an opaque, non-rooting `HostObjectHandle`
+issued from the current VM timeline; it pairs the unchanged logical object ID
+with a process-unique scope. A new machine, successful fork, or successful
+restore gets a fresh scope, while a failed restore preserves the prior scope.
+The scope and handle are host-only and are never written to guest values or
+checkpoint images. Current roots, object fields, and frame locals can issue
+scoped handles for host inspection and subsequent use in that same timeline.
+The handle does not retain an object or add a collector.
 The verifier's uninitialized allocation fact is keyed by class and bytecode
 allocation site; constructor `this` state is tracked separately in its frame.
 Neither fact is the runtime Object ID. An allocated record also tracks its

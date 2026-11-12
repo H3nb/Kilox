@@ -645,7 +645,7 @@ fn validate_lifecycle(
                 .thread_frames(id)
                 .and_then(|frames| frames.first())
                 .and_then(|frame| frame.invocation_receiver())
-                != scheduler.launch_receiver()
+                != scheduler.launch_receiver_id()
     {
         return Err(MidletError::InvalidImage);
     }

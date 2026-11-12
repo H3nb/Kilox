@@ -270,13 +270,10 @@ fn byte_array_survives_independent_callback_contexts_and_timer_restore() {
         .scheduler()
         .launch_receiver()
         .expect("constructed receiver");
-    let Value::Object(array) = source
+    let array = source
         .scheduler()
-        .instance_field(receiver, b"state", b"[B")
-        .expect("constructor byte array field")
-    else {
-        panic!("expected byte array reference");
-    };
+        .instance_object_field(receiver, b"state", b"[B")
+        .expect("constructor byte array field");
     assert_eq!(source.scheduler().byte_array(array), Some(&[127, 0, 0][..]));
     assert_eq!(source.spawn_callback(receiver, b"enter", None), Ok(2));
     assert_eq!(source.run(100), SchedulerRunStop::Quiescent);
@@ -304,12 +301,24 @@ fn byte_array_survives_independent_callback_contexts_and_timer_restore() {
     target
         .restore_checkpoint(&image)
         .expect("restore two expanded callback contexts and timer state");
-    assert_eq!(target.scheduler().launch_receiver(), Some(receiver));
+    assert_ne!(target.scheduler().launch_receiver(), Some(receiver));
+    let target_receiver = target.scheduler().launch_receiver().unwrap();
+    let target_array = target
+        .scheduler()
+        .instance_object_field(target_receiver, b"state", b"[B")
+        .expect("restored callback byte array");
     assert_eq!(target.scheduler().thread_count(), 3);
-    assert_eq!(target.scheduler().byte_array(array), Some(&[127, 1, 1][..]));
+    assert_eq!(target.scheduler().byte_array(array), None);
+    assert_eq!(
+        target.scheduler().byte_array(target_array),
+        Some(&[127, 1, 1][..])
+    );
     target.resume();
     assert_eq!(target.drive(100, 1_000), Ok(SchedulerRunStop::Complete));
-    assert_eq!(target.scheduler().byte_array(array), Some(&[127, 2, 2][..]));
+    assert_eq!(
+        target.scheduler().byte_array(target_array),
+        Some(&[127, 2, 2][..])
+    );
 }
 
 #[test]
@@ -322,14 +331,11 @@ fn midlet_array_survives_mode_three_start_callback_restore() {
         .scheduler()
         .launch_receiver()
         .expect("constructed receiver");
-    let Value::Object(array) = source
+    let array = source
         .session()
         .scheduler()
-        .instance_field(receiver, b"state", b"[I")
-        .expect("constructor int array field")
-    else {
-        panic!("expected int array reference");
-    };
+        .instance_object_field(receiver, b"state", b"[I")
+        .expect("constructor int array field");
     assert_eq!(
         source.session().scheduler().int_array(array),
         Some(&[41, 0][..])
@@ -357,17 +363,24 @@ fn midlet_array_survives_mode_three_start_callback_restore() {
         .restore_checkpoint(&image)
         .expect("restore MIDlet callback and typed array");
     assert_eq!(target.state(), Some(MidletState::Active));
-    assert_eq!(
+    assert_ne!(
         target.session().scheduler().launch_receiver(),
         Some(receiver)
     );
+    let target_receiver = target.session().scheduler().launch_receiver().unwrap();
+    let target_array = target
+        .session()
+        .scheduler()
+        .instance_object_field(target_receiver, b"state", b"[I")
+        .expect("restored MIDlet int array");
+    assert_eq!(target.session().scheduler().int_array(array), None);
     assert_eq!(
-        target.session().scheduler().int_array(array),
+        target.session().scheduler().int_array(target_array),
         Some(&[41, 1][..])
     );
     assert_eq!(target.run(1_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(
-        target.session().scheduler().int_array(array),
+        target.session().scheduler().int_array(target_array),
         Some(&[41, 42][..])
     );
 }

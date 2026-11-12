@@ -44,6 +44,7 @@ fn midlet_subclass_constructs_and_restores_a_lifecycle_hook() {
         assert_eq!(&image[64..66], &16u16.to_be_bytes());
         let mut target = open();
         target.restore_checkpoint(&image).unwrap();
+        let receiver = target.scheduler().launch_receiver().unwrap();
         target.pause();
         target.set_speed_percent(200).unwrap();
         assert_eq!(target.drive(100, 100), Ok(SchedulerRunStop::Paused));

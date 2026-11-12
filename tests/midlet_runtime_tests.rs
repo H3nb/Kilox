@@ -256,12 +256,10 @@ fn lifecycle_restore_rejects_an_overloaded_hook_but_raw_callback_traces_remain_v
     raw.activate_callback(0, receiver, b"startApp", None)
         .unwrap();
     assert_eq!(raw.run(100), SchedulerRunStop::Complete);
-    let Some(Value::Object(other)) =
-        raw.scheduler()
-            .instance_field(receiver, b"other", b"LMidletOtherHooks;")
-    else {
-        panic!("missing unrelated callback receiver");
-    };
+    let other = raw
+        .scheduler()
+        .instance_object_field(receiver, b"other", b"LMidletOtherHooks;")
+        .expect("missing unrelated callback receiver");
     raw.activate_callback(0, other, b"startApp", None).unwrap();
     assert_eq!(raw.run(100), SchedulerRunStop::Complete);
     let image = raw.checkpoint().unwrap();

@@ -34,6 +34,7 @@ fn guest_stream_continues_from_saved_cursor_and_closes_without_reusing_id() {
     assert_eq!(handle, 1);
     let receiver = source.scheduler().launch_receiver().unwrap();
     let field = |session: &HeadlessSession<'_>, name: &[u8]| {
+        let receiver = session.scheduler().launch_receiver().unwrap();
         session
             .scheduler()
             .instance_field_for_class(receiver, CLASS, name, b"I")

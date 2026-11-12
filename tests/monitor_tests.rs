@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::execution::{
-    CheckpointError, IntProgram, ObjectId, PrepareErrorKind, ReferenceProgramError,
-    SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
-    SchedulerThreadState, Value,
+    CheckpointError, HostObjectHandle, IntProgram, ObjectId, PrepareErrorKind,
+    ReferenceProgramError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
+    SchedulerTerminalOutcome, SchedulerThreadState, Value,
 };
 
 const MONITOR_PROOF: &[u8] = include_bytes!("fixtures/compiled/MonitorProof.class");
@@ -26,11 +26,16 @@ fn prepare(roots: &[(&[u8], &[u8])]) -> SchedulerMachine {
     SchedulerMachine::new(program).expect("create shared monitor scheduler")
 }
 
-fn static_object(vm: &SchedulerMachine, name: &[u8]) -> ObjectId {
+fn static_object_id(vm: &SchedulerMachine, name: &[u8]) -> ObjectId {
     let Some(Value::Object(object)) = vm.static_field(name, b"LMonitorProof;") else {
         panic!("{name:?} does not hold a guest object")
     };
     object
+}
+
+fn static_object(vm: &SchedulerMachine, name: &[u8]) -> HostObjectHandle {
+    vm.static_object_field(name, b"LMonitorProof;")
+        .unwrap_or_else(|| panic!("{name:?} does not hold a guest object"))
 }
 
 fn reach_reentrant_contender_block(vm: &mut SchedulerMachine) {
@@ -40,10 +45,11 @@ fn reach_reentrant_contender_block(vm: &mut SchedulerMachine) {
             Some(Value::Object(object)) => Some(object),
             _ => None,
         };
-        let witness = lock_id.is_some_and(|object| {
-            vm.monitor_owner(object) == Some(1)
-                && vm.monitor_reentry_count(object) == Some(2)
-                && vm.monitor_entry_order(object).as_deref() == Some(&[2][..])
+        let lock_handle = lock_id.map(|_| static_object(vm, b"lock"));
+        let witness = lock_handle.is_some_and(|handle| {
+            vm.monitor_owner(handle) == Some(1)
+                && vm.monitor_reentry_count(handle) == Some(2)
+                && vm.monitor_entry_order(handle).as_deref() == Some(&[2][..])
         }) && vm.selected_thread_id() == Some(1)
             && (1..32).contains(&vm.remaining_quantum())
             && vm
@@ -218,12 +224,13 @@ fn contended_reentrant_monitor_survives_checkpoint_and_wakes_retrying_context() 
 fn guest_cleanup_releases_lock_before_uncaught_exception_and_null_enter_dispatches_npe() {
     let mut cleanup = prepare(CLEANUP_ROOTS);
     assert_eq!(cleanup.run(20_000), SchedulerRunStop::Complete);
-    let SchedulerTerminalOutcome::Uncaught(object) = cleanup
+    let SchedulerTerminalOutcome::Uncaught(_) = cleanup
         .thread_terminal_outcome(1)
         .expect("cleanup owner terminated")
     else {
         panic!("cleanup owner did not throw")
     };
+    let object = cleanup.thread_uncaught_exception(1).unwrap();
     assert_eq!(
         cleanup.exception_class_name(object),
         Some("java.lang.NullPointerException")
@@ -255,11 +262,9 @@ fn guest_cleanup_releases_lock_before_uncaught_exception_and_null_enter_dispatch
     restored
         .restore_checkpoint(&image)
         .expect("restore monitor NPE graph");
-    let Some(Value::Object(saved)) =
-        restored.static_field(b"saved", b"Ljava/lang/NullPointerException;")
-    else {
-        panic!("caught monitor NPE was not preserved in the static field")
-    };
+    let saved = restored
+        .static_object_field(b"saved", b"Ljava/lang/NullPointerException;")
+        .expect("caught monitor NPE was not preserved in the static field");
     assert_eq!(
         restored.exception_class_name(saved),
         Some("java.lang.NullPointerException")
@@ -297,8 +302,8 @@ fn all_contexts_blocked_on_monitors_is_checkpointable_quiescence() {
     }
     assert_eq!(blocked.len(), 2);
     assert_eq!(source.selected_thread_id(), None);
-    let first_lock = static_object(&source, b"firstLock");
-    let second_lock = static_object(&source, b"secondLock");
+    let first_lock = static_object_id(&source, b"firstLock");
+    let second_lock = static_object_id(&source, b"secondLock");
     assert_eq!(
         source.thread_state(1),
         Some(SchedulerThreadState::BlockedOnMonitor(second_lock))
@@ -307,8 +312,14 @@ fn all_contexts_blocked_on_monitors_is_checkpointable_quiescence() {
         source.thread_state(2),
         Some(SchedulerThreadState::BlockedOnMonitor(first_lock))
     );
-    assert_eq!(source.monitor_owner(first_lock), Some(1));
-    assert_eq!(source.monitor_owner(second_lock), Some(2));
+    assert_eq!(
+        source.monitor_owner(static_object(&source, b"firstLock")),
+        Some(1)
+    );
+    assert_eq!(
+        source.monitor_owner(static_object(&source, b"secondLock")),
+        Some(2)
+    );
     let image = source.checkpoint().expect("encode quiescent monitor graph");
 
     let mut restored = prepare(DEADLOCK_ROOTS);

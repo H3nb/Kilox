@@ -557,13 +557,24 @@ impl SchedulerMachine {
     }
 
     /// The single current Canvas, independently of the foreground grant.
-    pub fn current_canvas(&self) -> Option<ObjectId> {
-        self.engine.ui.as_ref()?.current
+    pub fn current_canvas(&self) -> Option<HostObjectHandle> {
+        self.engine
+            .ui
+            .as_ref()?
+            .current
+            .map(|id| self.engine.host_handle(id))
     }
-    pub fn display_object(&self) -> Option<ObjectId> {
-        self.engine.ui.as_ref()?.display
+    pub fn display_object(&self) -> Option<HostObjectHandle> {
+        self.engine
+            .ui
+            .as_ref()?
+            .display
+            .map(|id| self.engine.host_handle(id))
     }
-    pub fn canvas_is_shown(&self, canvas: ObjectId) -> bool {
+    pub fn canvas_is_shown(&self, canvas: HostObjectHandle) -> bool {
+        let Some(canvas) = self.engine.resolve_host_handle(canvas) else {
+            return false;
+        };
         self.engine
             .ui
             .as_ref()
@@ -730,7 +741,7 @@ impl SchedulerMachine {
             && target_complete;
         if let Some(shown) = ui.canvases.iter().find(|c| c.shown).map(|c| c.id) {
             if Some(shown) != target || !foreground {
-                self.start_ui_callback(ui, shown, 5, CallbackArgument::None)?;
+                self.start_ui_callback(ui, shown, 5, OwnedCallbackArgument::None)?;
                 let hidden = ui
                     .canvases
                     .iter_mut()
@@ -762,11 +773,11 @@ impl SchedulerMachine {
                 ui,
                 current,
                 0,
-                CallbackArgument::IntPair(width as i32, height as i32),
+                OwnedCallbackArgument::IntPair(width as i32, height as i32),
             );
         }
         if !canvas.shown {
-            return self.start_ui_callback(ui, current, 1, CallbackArgument::None);
+            return self.start_ui_callback(ui, current, 1, OwnedCallbackArgument::None);
         }
         if let Some((pressed, code)) = handler.ui_input() {
             if !completed_input || canvas.dirty.is_none() {
@@ -774,7 +785,7 @@ impl SchedulerMachine {
                     ui,
                     current,
                     if pressed { 3 } else { 4 },
-                    CallbackArgument::Int(code),
+                    OwnedCallbackArgument::Int(code),
                 )?;
                 handler.consume_ui_input();
                 return Ok(());
@@ -810,7 +821,7 @@ impl SchedulerMachine {
                 },
             });
             if let Err(error) =
-                self.start_ui_callback(ui, current, 2, CallbackArgument::Graphics(graphics))
+                self.start_ui_callback(ui, current, 2, OwnedCallbackArgument::Graphics(graphics))
             {
                 self.engine.objects.pop();
                 return Err(error);
@@ -831,15 +842,15 @@ impl SchedulerMachine {
         ui: &mut UiState,
         canvas: ObjectId,
         kind: u8,
-        argument: CallbackArgument,
+        argument: OwnedCallbackArgument,
     ) -> Result<(), ExecutionError> {
         let (name, _) = CALLBACKS[usize::from(kind)];
-        let context = self
-            .spawn_callback(canvas, name, argument)
-            .map_err(|error| match error {
-                SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
-                _ => ExecutionError::UnsupportedClassOperation,
-            })?;
+        let context =
+            self.spawn_callback_owned(canvas, name, argument)
+                .map_err(|error| match error {
+                    SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
+                    _ => ExecutionError::UnsupportedClassOperation,
+                })?;
         ui.active = Some(UiActivation {
             context,
             canvas,
@@ -1235,25 +1246,28 @@ mod tests {
         assert_eq!(
             scheduler
                 .engine
-                .call_ui(UiCall::GetDisplay, &[Value::Object(midlet)])
+                .call_ui(UiCall::GetDisplay, &[Value::Object(midlet.object_id)])
                 .ok(),
-            Some(Some(Value::Object(display)))
+            Some(Some(Value::Object(display.object_id)))
         );
         for values in [
-            [Value::Null, Value::Object(canvas)],
-            [Value::Object(canvas), Value::Null],
+            [Value::Null, Value::Object(canvas.object_id)],
+            [Value::Object(canvas.object_id), Value::Null],
         ] {
             for value in values {
                 assert!(scheduler
                     .engine
-                    .call_ui(UiCall::SetCurrent, &[Value::Object(display), value])
+                    .call_ui(
+                        UiCall::SetCurrent,
+                        &[Value::Object(display.object_id), value]
+                    )
                     .is_ok());
                 assert_eq!(
                     scheduler
                         .engine
-                        .call_ui(UiCall::GetCurrent, &[Value::Object(display)])
+                        .call_ui(UiCall::GetCurrent, &[Value::Object(display.object_id)])
                         .ok(),
-                    Some(Some(Value::Object(canvas)))
+                    Some(Some(Value::Object(canvas.object_id)))
                 );
             }
             assert_eq!(
@@ -1268,7 +1282,10 @@ mod tests {
             .engine
             .call_ui(
                 UiCall::SetCurrent,
-                &[Value::Object(display), Value::Object(canvas)]
+                &[
+                    Value::Object(display.object_id),
+                    Value::Object(canvas.object_id)
+                ]
             )
             .is_ok());
         assert_eq!(

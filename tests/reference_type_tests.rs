@@ -189,11 +189,9 @@ fn typed_cast_local_and_alias_survive_timer_restore_pause_and_speed_change() {
     assert_eq!(source.run(2_000), SchedulerRunStop::Complete);
     assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
     let scheduler = restored.scheduler();
-    let Some(Value::Object(fault)) =
-        scheduler.static_field_for_class(CLASS, b"savedFailure", b"Ljava/lang/Object;")
-    else {
-        panic!("resumed cast did not retain its fault");
-    };
+    let fault = scheduler
+        .static_object_field_for_class(CLASS, b"savedFailure", b"Ljava/lang/Object;")
+        .expect("resumed cast did not retain its fault");
     assert_eq!(
         scheduler.exception_class_name(fault),
         Some("java.lang.ClassCastException")

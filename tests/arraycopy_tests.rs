@@ -171,10 +171,10 @@ fn independent_callback_keeps_runtime_twenty_after_spawn_and_restore() {
     let mut source = session();
     assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
     let receiver = source.scheduler().launch_receiver().unwrap();
-    let Some(Value::Object(array)) = source.scheduler().instance_field(receiver, b"state", b"[I")
-    else {
-        panic!("missing array")
-    };
+    let array = source
+        .scheduler()
+        .instance_object_field(receiver, b"state", b"[I")
+        .expect("missing array");
     let context = source.spawn_callback(receiver, b"shift", None).unwrap();
     let image = source.checkpoint().unwrap();
     assert_eq!(&image[62..66], &[0, 8, 0, 20]);
@@ -186,8 +186,14 @@ fn independent_callback_keeps_runtime_twenty_after_spawn_and_restore() {
         .thread_frames(context)
         .is_some_and(|frames| !frames.is_empty()));
     assert_eq!(target.run(1_000), SchedulerRunStop::Complete);
+    let target_receiver = target.scheduler().launch_receiver().unwrap();
+    let target_array = target
+        .scheduler()
+        .instance_object_field(target_receiver, b"state", b"[I")
+        .expect("restored array");
+    assert_eq!(target.scheduler().int_array(array), None);
     assert_eq!(
-        target.scheduler().int_array(array),
+        target.scheduler().int_array(target_array),
         Some([1, 1, 2, 3].as_slice())
     );
     source
@@ -222,9 +228,9 @@ fn midlet_notifications_and_arraycopy_share_mode_three_runtime_twenty() {
     assert_eq!(target.state(), Some(MidletState::Paused));
     let scheduler = target.session().scheduler();
     let receiver = scheduler.launch_receiver().unwrap();
-    let Some(Value::Object(array)) = scheduler.instance_field(receiver, b"state", b"[I") else {
-        panic!("missing array")
-    };
+    let array = scheduler
+        .instance_object_field(receiver, b"state", b"[I")
+        .expect("missing array");
     assert_eq!(scheduler.int_array(array), Some([1, 1, 2, 3].as_slice()));
     source
         .restore_checkpoint(&target.checkpoint().unwrap())

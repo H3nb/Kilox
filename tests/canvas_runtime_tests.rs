@@ -2,7 +2,7 @@
 use j2me_vm::{
     archive::PackageArchive,
     classfile::parse_class,
-    execution::{ExecutionError, ObjectId, SchedulerRunStop, Value},
+    execution::{ExecutionError, HostObjectHandle, SchedulerRunStop, Value},
     session::{KeyInput, MidletError, MidletFault, MidletRuntime, TimedInput},
     surface::Surface,
 };
@@ -74,14 +74,15 @@ fn replace_code(bytes: &mut Vec<u8>, name: &[u8], instructions: &[u8], max_stack
     bytes.splice(offset - 8..offset + old_len + 4, body);
 }
 
-fn scene(vm: &MidletRuntime<'_>) -> ObjectId {
+fn scene(vm: &MidletRuntime<'_>) -> HostObjectHandle {
     let scheduler = vm.session().scheduler();
-    let midlet = scheduler.launch_receiver().unwrap();
-    let Some(Value::Object(canvas)) = scheduler.instance_field(midlet, b"canvas", b"LCanvasScene;")
-    else {
-        panic!("scene");
-    };
-    canvas
+    scheduler
+        .instance_object_field(
+            scheduler.launch_receiver().unwrap(),
+            b"canvas",
+            b"LCanvasScene;",
+        )
+        .unwrap()
 }
 
 fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
@@ -95,15 +96,11 @@ fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
     value
 }
 
-fn reference(vm: &MidletRuntime<'_>, name: &[u8]) -> ObjectId {
-    let Some(Value::Object(id)) = vm.session().scheduler().instance_field(
-        scene(vm),
-        name,
-        b"Ljavax/microedition/lcdui/Graphics;",
-    ) else {
-        panic!("Graphics field");
-    };
-    id
+fn reference(vm: &MidletRuntime<'_>, name: &[u8]) -> HostObjectHandle {
+    vm.session()
+        .scheduler()
+        .instance_object_field(scene(vm), name, b"Ljavax/microedition/lcdui/Graphics;")
+        .unwrap()
 }
 
 fn started() -> MidletRuntime<'static> {
@@ -229,14 +226,25 @@ fn queued_keys_repaint_with_fresh_state_and_background_keeps_the_current_scene()
     assert_eq!(field(&restored, b"log"), 12343546);
     assert_eq!(field(&restored, b"keyValue"), 50);
     assert_eq!(
-        restored.session().scheduler().current_canvas(),
-        Some(canvas)
+        restored
+            .session()
+            .scheduler()
+            .current_canvas()
+            .map(|handle| handle.logical_id()),
+        Some(canvas.logical_id())
     );
     assert_eq!(
-        restored.session().scheduler().display_object(),
-        Some(display)
+        restored
+            .session()
+            .scheduler()
+            .display_object()
+            .map(|handle| handle.logical_id()),
+        Some(display.logical_id())
     );
-    assert!(!restored.session().scheduler().canvas_is_shown(canvas));
+    assert!(!restored
+        .session()
+        .scheduler()
+        .canvas_is_shown(scene(&restored)));
     restored.set_foreground(true).unwrap();
     assert_eq!(restored.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
     assert_eq!(field(&restored, b"paintCount"), 3);
@@ -538,6 +546,10 @@ fn raw_session_restore_cannot_acquire_the_lifecycle_controllers_foreground_grant
     )
     .unwrap();
     target.restore_checkpoint(&image).unwrap();
+    let fresh_canvas = target.scheduler().current_canvas().unwrap();
+    assert_eq!(fresh_canvas.logical_id(), canvas.logical_id());
+    assert_ne!(fresh_canvas, canvas);
+    let canvas = fresh_canvas;
     assert_eq!(target.run(1_000), SchedulerRunStop::Complete);
     assert!(!target.scheduler().canvas_is_shown(canvas));
     assert_eq!(
@@ -760,6 +772,10 @@ fn host_suspended_paint_serializes_input_and_validates_ui_before_reserving_host_
         .restore_checkpoint_with_provider(&image, &mut ids)
         .unwrap();
     assert_eq!(ids.calls, 2);
+    let fresh_canvas = target.scheduler().current_canvas().unwrap();
+    assert_eq!(fresh_canvas.logical_id(), canvas.logical_id());
+    assert_ne!(fresh_canvas, canvas);
+    let canvas = fresh_canvas;
     target.resume();
     assert!(target.complete_host_request(old_token, 10).is_err());
     assert_eq!(target.run(1_000), SchedulerRunStop::Quiescent);

@@ -516,6 +516,20 @@ The existing `Option<i32>` entry points retain their no-argument/integer
 selection. Boolean parameters use integer verifier and runtime slots in
 closed bundles. Boolean fields and boolean return types remain unsupported.
 
+Every public scalar or typed activation, callback spawn, and ready-input
+dispatch also requires an opaque `HostObjectHandle` for its receiver; a
+Graphics argument uses the same handle type. Handles are non-rooting and
+combine the unchanged guest logical ID with a process-unique VM-timeline
+scope. A handle from another VM, a successful restore, or a successful fork
+is rejected even if its logical ID matches a current object. Fresh root,
+object-field, or frame-local inspection can issue handles for the current
+timeline. Uncaught scheduler events also carry a scoped handle, so the caller
+can inspect the exception even when lifecycle cleanup has replaced the root.
+An unsuccessful restore leaves existing handles valid. The scope is never
+serialized, so no guest reference tags or checkpoint bytes change. Internal
+lifecycle and Canvas code uses a crate-private owned-object path; public
+callers cannot activate a receiver or supply Graphics by raw `ObjectId`.
+
 The pair and Graphics shapes are prerequisites for the MIDP 2.0
 [Displayable.sizeChanged](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html)
 and [Canvas.paint](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html)

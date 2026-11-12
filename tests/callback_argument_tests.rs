@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::execution::{
-    ObjectId, PackageProgramError, PrepareErrorKind, ReferenceProgramError,
+    HostObjectHandle, PackageProgramError, PrepareErrorKind, ReferenceProgramError,
     SchedulerActivationError, SchedulerRunStop, Value,
 };
 use j2me_vm::session::{CallbackArgument, CallbackEntry, HeadlessSession, SessionError};
@@ -52,11 +52,12 @@ fn field(session: &HeadlessSession<'_>, name: &[u8], descriptor: &[u8]) -> Value
         .unwrap()
 }
 
-fn object(session: &HeadlessSession<'_>, name: &[u8], descriptor: &[u8]) -> ObjectId {
-    let Value::Object(id) = field(session, name, descriptor) else {
-        panic!("missing object");
-    };
-    id
+fn object(session: &HeadlessSession<'_>, name: &[u8], descriptor: &[u8]) -> HostObjectHandle {
+    let receiver = session.scheduler().launch_receiver().unwrap();
+    session
+        .scheduler()
+        .instance_object_field(receiver, name, descriptor)
+        .expect("missing object")
 }
 
 fn activate(
@@ -131,14 +132,18 @@ fn inherited_graphics_callbacks_keep_reference_and_drawing_state_through_restore
         );
         assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
         assert_eq!(field(&source, b"paintCount", b"I"), Value::Int(1));
-        assert_eq!(
-            field(&source, b"received", b"Ljavax/microedition/lcdui/Graphics;"),
-            Value::Object(graphics)
-        );
-        assert_eq!(
-            source.scheduler().thread_frames(context).unwrap()[0].locals()[1],
-            Some(Value::Object(graphics))
-        );
+        let Value::Object(received) =
+            field(&source, b"received", b"Ljavax/microedition/lcdui/Graphics;")
+        else {
+            panic!("callback did not retain Graphics");
+        };
+        assert_eq!(received.logical_id(), graphics.logical_id());
+        let Some(Value::Object(frame_graphics)) =
+            source.scheduler().thread_frames(context).unwrap()[0].locals()[1]
+        else {
+            panic!("callback frame lost Graphics");
+        };
+        assert_eq!(frame_graphics.logical_id(), graphics.logical_id());
         assert_eq!(
             source
                 .scheduler()
@@ -167,11 +172,16 @@ fn inherited_graphics_callbacks_keep_reference_and_drawing_state_through_restore
         target.resume();
         assert_eq!(target.drive(5, 1_000), Ok(SchedulerRunStop::Complete));
         assert_eq!(source.drive(10, 1_000), Ok(SchedulerRunStop::Complete));
-        assert_eq!(target.scheduler().graphics_target(graphics), Some(image_id));
+        let target_graphics = object(&target, b"graphics", b"Ljavax/microedition/lcdui/Graphics;");
+        let target_image = object(&target, b"image", b"Ljavax/microedition/lcdui/Image;");
+        assert_eq!(
+            target.scheduler().graphics_target(target_graphics),
+            Some(target_image)
+        );
         assert_eq!(
             target
                 .scheduler()
-                .image(image_id)
+                .image(target_image)
                 .unwrap()
                 .surface()
                 .pixels(),
@@ -256,6 +266,37 @@ fn invalid_graphics_arguments_and_paused_activation_preserve_scheduler_state() {
         true,
     );
     assert_eq!(session.run(1_000), SchedulerRunStop::Quiescent);
+}
+
+#[test]
+fn graphics_handles_cannot_cross_vms_even_when_the_guest_ids_match() {
+    let mut source = drawing();
+    let mut target = drawing();
+    assert_eq!(source.run(1_000), SchedulerRunStop::Complete);
+    assert_eq!(target.run(1_000), SchedulerRunStop::Complete);
+    let source_graphics = object(&source, b"graphics", b"Ljavax/microedition/lcdui/Graphics;");
+    let target_receiver = target.scheduler().launch_receiver().unwrap();
+    let target_graphics = object(&target, b"graphics", b"Ljavax/microedition/lcdui/Graphics;");
+    assert_eq!(source_graphics.logical_id(), target_graphics.logical_id());
+    assert_ne!(source_graphics, target_graphics);
+    let before = target.checkpoint().unwrap();
+
+    for result in [
+        target.activate_typed_callback(
+            0,
+            target_receiver,
+            b"paint",
+            CallbackArgument::Graphics(source_graphics),
+        ),
+        target.spawn_typed_callback(
+            target_receiver,
+            b"paint",
+            CallbackArgument::Graphics(source_graphics),
+        ),
+    ] {
+        assert_eq!(result, Err(SchedulerActivationError::InvalidArgument));
+        assert_eq!(target.checkpoint().unwrap(), before);
+    }
 }
 
 #[test]
