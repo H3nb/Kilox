@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{
+use kilox::execution::{
     CheckpointError, IntMachine, IntProgram, ObjectId, SchedulerRunStop, Step, Value,
 };
-use j2me_vm::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
-use j2me_vm::surface::Surface;
+use kilox::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
+use kilox::surface::Surface;
 
 const JAR: &[u8] = include_bytes!("fixtures/arraycopy-45_3.jar");
 const MIDLET_JAR: &[u8] = include_bytes!("fixtures/arraycopy-midlet-45_3.jar");

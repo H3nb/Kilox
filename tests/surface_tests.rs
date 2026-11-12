@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::surface::{Point, Rect, Surface, SurfaceError};
+use kilox::surface::{Point, Rect, Surface, SurfaceError};
 
 fn point(x: i32, y: i32) -> Point {
     Point { x, y }

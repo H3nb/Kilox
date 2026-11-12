@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::classfile::{parse_class, Constant};
-use j2me_vm::execution::{
+use kilox::classfile::{parse_class, Constant};
+use kilox::execution::{
     CheckpointError, IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, Step, Value,
 };
@@ -132,10 +132,7 @@ fn catch_type_controls_handler_verification() {
 
     let error = IntProgram::prepare_reference_program(&class, b"handlerPass", b"()I")
         .expect_err("Throwable handler stack type must not pass as RuntimeException");
-    assert_eq!(
-        error.kind,
-        j2me_vm::execution::PrepareErrorKind::TypeMismatch
-    );
+    assert_eq!(error.kind, kilox::execution::PrepareErrorKind::TypeMismatch);
 }
 
 #[test]

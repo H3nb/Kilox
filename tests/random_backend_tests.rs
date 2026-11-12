@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::class_library::random::JavaRandom;
+use kilox::class_library::random::JavaRandom;
 
 // Vectors were derived from the CLDC 1.1 API's prescribed recurrence using
 // independent arbitrary-precision arithmetic, not an external VM or its tests.

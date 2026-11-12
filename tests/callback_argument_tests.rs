@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{
+use kilox::execution::{
     HostObjectHandle, PackageProgramError, PrepareErrorKind, ReferenceProgramError,
     SchedulerActivationError, SchedulerRunStop, Value,
 };
-use j2me_vm::session::{CallbackArgument, CallbackEntry, HeadlessSession, SessionError};
-use j2me_vm::surface::{Point, Surface};
+use kilox::session::{CallbackArgument, CallbackEntry, HeadlessSession, SessionError};
+use kilox::surface::{Point, Surface};
 
 const DRAWING: &[u8] = include_bytes!("fixtures/lcdui-callback-arguments-45_3.jar");
 const PAIR: &[u8] = include_bytes!("fixtures/pair-callback-45_3.jar");

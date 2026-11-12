@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native bitmap/metric QA, not a guest MIDlet or a shaping demonstration.
-use j2me_vm::graphics::text::BitmapFont;
-use j2me_vm::graphics::{Graphics, GraphicsState, Region};
-use j2me_vm::surface::{Point, Surface};
+use kilox::graphics::text::BitmapFont;
+use kilox::graphics::{Graphics, GraphicsState, Region};
+use kilox::surface::{Point, Surface};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args_os()

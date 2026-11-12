@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::graphics::image::RasterImage;
-use j2me_vm::graphics::{Graphics, GraphicsState, Region};
-use j2me_vm::surface::{Point, Surface};
+use kilox::graphics::image::RasterImage;
+use kilox::graphics::{Graphics, GraphicsState, Region};
+use kilox::surface::{Point, Surface};
 
 fn p(x: i32, y: i32) -> Point {
     Point { x, y }

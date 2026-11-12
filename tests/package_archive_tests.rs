@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::archive::{ArchiveError, PackageArchive};
+use kilox::archive::{ArchiveError, PackageArchive};
 use std::borrow::Cow;
 
 const PACKAGE: &[u8] = include_bytes!("fixtures/package-archive.zip");
@@ -195,7 +195,7 @@ fn reads_folded_utf8_main_attributes_without_named_section_overrides() {
 
 #[test]
 fn rejects_ambiguous_and_malformed_main_attributes() {
-    use j2me_vm::archive::ManifestError;
+    use kilox::archive::ManifestError;
 
     for (input, error) in [
         (
@@ -216,7 +216,7 @@ fn rejects_ambiguous_and_malformed_main_attributes() {
 
 #[test]
 fn applies_the_manifest_limit_and_checks_the_whole_entry_crc() {
-    use j2me_vm::archive::ManifestError;
+    use kilox::archive::ManifestError;
 
     let mut jar = package_with_manifest(&vec![b'x'; 256 * 1024 + 1]);
     let archive = PackageArchive::open(&jar).unwrap();
@@ -241,7 +241,7 @@ fn applies_the_manifest_limit_and_checks_the_whole_entry_crc() {
 
 #[test]
 fn descriptor_matches_exact_size_and_suite_identity_before_returning_the_archive() {
-    use j2me_vm::descriptor::{ApplicationDescriptor, PackageMatchError};
+    use kilox::descriptor::{ApplicationDescriptor, PackageMatchError};
 
     let manifest = b"MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\n\n";
     let jar = package_with_manifest(manifest);
@@ -300,8 +300,8 @@ fn descriptor_matches_exact_size_and_suite_identity_before_returning_the_archive
 
 #[test]
 fn descriptor_matching_preserves_manifest_integrity_checks() {
-    use j2me_vm::archive::ManifestError;
-    use j2me_vm::descriptor::{ApplicationDescriptor, PackageMatchError};
+    use kilox::archive::ManifestError;
+    use kilox::descriptor::{ApplicationDescriptor, PackageMatchError};
 
     let manifest = b"MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\n\n";
     let mut jar = package_with_manifest(manifest);

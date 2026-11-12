@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::graphics::{read_rgb, Graphics, GraphicsError, GraphicsState, Region, RgbLayout};
-use j2me_vm::surface::{Point, Surface};
+use kilox::graphics::{read_rgb, Graphics, GraphicsError, GraphicsState, Region, RgbLayout};
+use kilox::surface::{Point, Surface};
 
 fn region(x: i32, y: i32, width: i32, height: i32) -> Region {
     Region {
@@ -229,7 +229,7 @@ fn target_and_coordinate_failures_preserve_pixels_and_state() {
         Err(GraphicsError::TargetMismatch)
     ));
     target.fill(
-        j2me_vm::surface::Rect {
+        kilox::surface::Rect {
             origin: Point { x: 0, y: 0 },
             width: 1,
             height: 1,

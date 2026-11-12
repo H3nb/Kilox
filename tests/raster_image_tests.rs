@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::graphics::image::RasterImage;
-use j2me_vm::graphics::nokia::{IntPixelFormat, Manipulation};
-use j2me_vm::graphics::{GraphicsError, GraphicsState, ImageAnchor, Region, RgbLayout};
-use j2me_vm::surface::{Point, SurfaceError};
+use kilox::graphics::image::RasterImage;
+use kilox::graphics::nokia::{IntPixelFormat, Manipulation};
+use kilox::graphics::{GraphicsError, GraphicsState, ImageAnchor, Region, RgbLayout};
+use kilox::surface::{Point, SurfaceError};
 
 fn area(x: i32, y: i32, width: i32, height: i32) -> Region {
     Region {

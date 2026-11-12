@@ -116,7 +116,7 @@ locations and inventories out of public documentation.
   Use only cleared compiler tooling and interface documentation as permitted
   by the project [clean-room policy](licensing-and-provenance.md).
 - A toolkit's own build self-test checks its compilation path, not
-  VM correctness. It must never be counted as a passing `j2me-vm` test.
+  VM correctness. It must never be counted as a passing `kilox` test.
 
 No private storage credential or third-party binary should be required
 by an external contributor or the public CI to reproduce core project tests.

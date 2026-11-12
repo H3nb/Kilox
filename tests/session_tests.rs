@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::{
+use kilox::{
     execution::{
         CheckpointError, SchedulerActivationError, SchedulerRunStop, SchedulerStep,
         SchedulerTerminalOutcome, SchedulerThreadState, Value,
@@ -590,7 +590,7 @@ fn queued_input_and_time_continue_from_a_session_checkpoint() {
 
 #[test]
 fn input_queue_refuses_overflow_and_reuses_consumed_capacity() {
-    let mut timeline = j2me_vm::session::SessionTimeline::default();
+    let mut timeline = kilox::session::SessionTimeline::default();
     for code in 0..128 {
         timeline
             .enqueue(TimedInput {

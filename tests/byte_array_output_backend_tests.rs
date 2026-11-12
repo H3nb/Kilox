@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::class_library::byte_array_output::{
+use kilox::class_library::byte_array_output::{
     new_buffer, required_buffer_length, reset_count, size, to_byte_array, write_buffer_range,
     write_byte, write_bytes, BufferError, BufferWrite, DEFAULT_BUFFER_CAPACITY, MAX_BUFFER_BYTES,
 };

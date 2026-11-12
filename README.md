@@ -1,6 +1,6 @@
-# j2me-vm
+# Kilox
 
-**Experimental, independent Java ME VM research in Rust** — investigating whether a VM that owns its execution state can support reliable checkpoint/restore and eventually rewind. Intended as a possible *optional* engine for JL-Mod Plus, **not** a replacement for its existing Android runtime.
+**Kilox is an experimental, independent Java ME VM written in Rust** — investigating whether a VM that owns its execution state can support reliable checkpoint/restore and eventually rewind. Intended as a possible *optional* engine for JL-Mod Plus, **not** a replacement for its existing Android runtime.
 
 > **Current status — G1 and bounded WP02 execution experiments (partial G2), plus local WP03/WP04 feasibility.** G1 reads bounded CLDC-era class structures. WP02 validates and steps a restricted integer `()I` / `(I)I` subset, plus local-only Object/Throwable identity, explicit non-null Throwable propagation, and one guest-state graph with VM-owned object identity, guest fields and per-machine statics. W14 proves a bounded core-state restore in a new process; W15 extends the local v2 image with one synthetic, pure host request and a separate active-resource refusal policy. These experiments are **not** full class-file/CLDC verification, a general bytecode interpreter, a general-purpose object heap, general exception semantics, a MIDlet runtime, accepted G3/G3H completion, or rewind. No Java ME compatibility or TCK certification is claimed.
 
@@ -13,6 +13,10 @@
 5. Deliver declared MIDP 1.0–2.1 compatibility in phases, keeping foundations suitable for later MIDP 3.0 on CLDC; evaluate Android hosting after evidence. See the [profile evolution study](docs/profile-evolution.md).
 
 A **VM core snapshot is not a complete game save state**: display, audio, I/O, host resources, and external time must be reconciled separately. Failure of the proof is an acceptable research outcome; we will not paper it over with compatibility patches or overbuilt frameworks.
+
+## Project identity and compatibility
+
+The project and Rust crate are named **Kilox** (`kilox`). Earlier checkpoint/session magic bytes and the original `org/j2mevm/probe` test classes remain unchanged to preserve compatibility with saved research images and reproducible fixture hashes. Historical GitHub URLs are retained for provenance; the crate is not published (`publish = false`).
 
 ## Scope and structure
 
@@ -43,11 +47,11 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-These validate the Rust crate and the exercised parser/experimental execution tests, **not** complete JVM/CLDC compatibility or recovery. The crate does not currently depend on external packages. `Cargo.lock` is committed for reproducibility; CI deliberately requires it. See [development guidance](docs/development.md).
+These validate the Rust crate and the exercised parser/experimental execution tests, **not** complete JVM/CLDC compatibility or recovery. External dependencies are declared in `Cargo.toml`. `Cargo.lock` is committed for reproducibility; CI deliberately requires it. See [development guidance](docs/development.md).
 
 ## Clean-room and licensing
 
-**License:** [GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`). Our implementation must be written independently from *official version-appropriate JVMS/JSR technical contracts and original tests*, **never by copying, studying or adapting code/implementation internals from an existing VM/emulator**. External Java-defined names needed for interoperability are dictated by the specifications. Third-party crates must pass dependency/attribution review; none are included yet.
+**License:** [GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`). Our implementation must be written independently from *official version-appropriate JVMS/JSR technical contracts and original tests*, **never by copying, studying or adapting code/implementation internals from an existing VM/emulator**. External Java-defined names needed for interoperability are dictated by the specifications. Third-party crates require dependency, license and attribution review; current dependencies are listed in `Cargo.toml` and `Cargo.lock`.
 
 The GPL license **does not by itself grant permission** to reuse copyrighted Java class libraries, proprietary JSR PDFs/reference implementations/TCKs, or to claim Java certification/trademark rights. The legal conditions for implementing applicable JSR specifications require separate review before public conformance claims or integration. See [licensing and provenance](docs/licensing-and-provenance.md) and [specification map](docs/specification-map.md).
 

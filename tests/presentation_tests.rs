@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::graphics::{read_rgb, Region, RgbLayout};
-use j2me_vm::presentation::Presentation;
-use j2me_vm::surface::{Point, Surface, SurfaceError};
+use kilox::graphics::{read_rgb, Region, RgbLayout};
+use kilox::presentation::Presentation;
+use kilox::surface::{Point, Surface, SurfaceError};
 
 #[test]
 fn presentation_samples_the_actual_render_raster_without_changing_logical_readback() {

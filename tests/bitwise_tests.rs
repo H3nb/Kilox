@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{IntMachine, IntProgram, Step, Value};
+use kilox::execution::{IntMachine, IntProgram, Step, Value};
 
 const JAR: &[u8] = include_bytes!("fixtures/bitwise-45_3.jar");
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/BitwiseProof.class");

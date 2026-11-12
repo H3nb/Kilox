@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::{
+use kilox::{
     classfile::parse_class,
     execution::{
         HostObjectHandle, IntProgram, PrepareError, PrepareErrorKind, ReferenceProgramError,
@@ -125,8 +125,8 @@ fn legacy_class_with_stack_map_is_parsed_but_not_prepared() {
 
 #[test]
 fn protected_guest_calls_are_rejected_before_execution() {
-    use j2me_vm::execution::PackageProgramError;
-    use j2me_vm::session::SessionError;
+    use kilox::execution::PackageProgramError;
+    use kilox::session::SessionError;
 
     for name in [
         b"callProtected".as_slice(),
@@ -175,7 +175,7 @@ fn protected_guest_calls_are_rejected_before_execution() {
 
 #[test]
 fn subclass_cannot_override_an_inherited_protected_final_callback() {
-    use j2me_vm::archive::PackageArchive;
+    use kilox::archive::PackageArchive;
 
     let jar = PackageArchive::open(PROTECTED_JAR).unwrap();
     let base = jar.read("ProtectedCallbackBase.class").unwrap().unwrap();

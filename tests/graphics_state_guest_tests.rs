@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::{
+use kilox::{
     execution::{ExecutionError, IntMachine, IntProgram, SchedulerRunStop, Step, Value},
     session::{KeyInput, MidletError, MidletFault, MidletRuntime, TimedInput},
     surface::Surface,

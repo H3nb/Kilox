@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::{
+use kilox::{
     execution::{
         CheckpointError, HostEventError, HostIdentity, HostIdentityError, HostIdentityProvider,
         HostPreconditionFailure, HostTerminalOutcome, SchedulerActivationError, SchedulerRunStop,

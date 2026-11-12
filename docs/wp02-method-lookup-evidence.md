@@ -45,8 +45,15 @@ cargo run --locked --release --example method_lookup_probe -- <output-directory>
 ```
 
 For a baseline comparison, compile this same example in a temporary standalone
-Cargo package whose only dependency is `j2me-vm` at the baseline checkout. Do not
-replace source in that checkout. No public CI timing assertion is introduced.
+Cargo package against the historical baseline checkout, whose crate is named
+`j2me-vm`. The example now imports `kilox`, so alias the old package:
+
+```toml
+[dependencies]
+kilox = { package = "j2me-vm", path = "<baseline-checkout>" }
+```
+
+Do not replace source in the baseline checkout. No public CI timing assertion is introduced.
 
 Coordinator measurements: Windows x86_64 MSVC, AMD Ryzen 7 7445HS, Rust 1.99.1
 (`58cf8f9c3`), Cargo 1.99.1, release builds. Timers cover parsing and preparation

@@ -2,11 +2,11 @@
 //! Original Nokia UI CPU backend probe; no guest classes or vendor assets.
 use std::io::Write;
 
-use j2me_vm::graphics::image::RasterImage;
-use j2me_vm::graphics::nokia::{IntPixelFormat, Manipulation};
-use j2me_vm::graphics::{Graphics, GraphicsState, ImageAnchor, Region, RgbLayout};
-use j2me_vm::presentation::Presentation;
-use j2me_vm::surface::{Point, Surface};
+use kilox::graphics::image::RasterImage;
+use kilox::graphics::nokia::{IntPixelFormat, Manipulation};
+use kilox::graphics::{Graphics, GraphicsState, ImageAnchor, Region, RgbLayout};
+use kilox::presentation::Presentation;
+use kilox::surface::{Point, Surface};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args_os()

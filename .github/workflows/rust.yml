@@ -1,5 +1,5 @@
 # Scaffold checks; passing does not establish Java ME conformance or snapshot correctness.
-name: Rust validation
+name: Kilox Rust validation
 
 'on':
   push:

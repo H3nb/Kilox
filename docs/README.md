@@ -1,4 +1,4 @@
-# Documentation map and authority
+# Kilox documentation map and authority
 
 Start with [AGENTS.md](../AGENTS.md), the relevant source/tests and [current status](project-status.md). Read **only the documents that own the task's contracts**; do not load the entire planning/research archive before every implementation.
 

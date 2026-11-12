@@ -1,9 +1,9 @@
 [package]
-name = "j2me-vm"
+name = "kilox"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
-description = "Experimental, host-independent Java ME VM research core"
+description = "Kilox: experimental, host-independent Java ME VM research core"
 publish = false
 
 [dependencies]

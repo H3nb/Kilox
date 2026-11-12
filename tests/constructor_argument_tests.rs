@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{
+use kilox::execution::{
     CheckpointError, HostObjectHandle, IntMachine, IntProgram, SchedulerActivationError,
     SchedulerRunStop, Step, Value,
 };
-use j2me_vm::session::{CallbackEntry, HeadlessSession};
-use j2me_vm::surface::Surface;
+use kilox::session::{CallbackEntry, HeadlessSession};
+use kilox::surface::Surface;
 
 const JAR: &[u8] = include_bytes!("fixtures/constructor-arguments-45_3.jar");
 const CALLBACK_JAR: &[u8] = include_bytes!("fixtures/constructor-callback-45_3.jar");

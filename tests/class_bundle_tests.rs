@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::{
+use kilox::{
     archive::ArchiveError,
     execution::{
         CheckpointError, IntMachine, IntProgram, PackageProgramError, PrepareErrorKind,
@@ -207,7 +207,7 @@ fn scheduler_roots_are_qualified_by_owner_and_share_one_bundle() {
         }
         assert!(matches!(
             machine.step(),
-            j2me_vm::execution::SchedulerStep::Advanced { .. }
+            kilox::execution::SchedulerStep::Advanced { .. }
         ));
     }
     assert!(saved, "execution reaches the nested virtual receiver");

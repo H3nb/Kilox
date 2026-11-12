@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use j2me_vm::execution::{
+use kilox::execution::{
     CheckpointError, ExecutionError, IntProgram, ReferenceProgramError, SchedulerMachine,
     SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, SchedulerThreadState, Value,
 };
@@ -30,7 +30,7 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .expect("clock after epoch")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("j2me-vm-w17-{}-{nonce}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("kilox-w17-{}-{nonce}", std::process::id()));
         fs::create_dir(&path).expect("create unique test directory");
         Self(path)
     }
@@ -214,7 +214,7 @@ fn scheduler_preparation_rejects_duplicate_roots_and_host_hooks() {
     assert!(matches!(
         error,
         ReferenceProgramError::Prepare(ref prepare)
-            if matches!(prepare.kind, j2me_vm::execution::PrepareErrorKind::UnsupportedMethod("duplicate scheduler entry"))
+            if matches!(prepare.kind, kilox::execution::PrepareErrorKind::UnsupportedMethod("duplicate scheduler entry"))
     ));
 
     let host_entries = [
@@ -229,7 +229,7 @@ fn scheduler_preparation_rejects_duplicate_roots_and_host_hooks() {
     assert!(matches!(
         error,
         ReferenceProgramError::Prepare(ref prepare)
-            if matches!(prepare.kind, j2me_vm::execution::PrepareErrorKind::UnsupportedMethod("native hooks are unsupported in scheduler closures"))
+            if matches!(prepare.kind, kilox::execution::PrepareErrorKind::UnsupportedMethod("native hooks are unsupported in scheduler closures"))
     ));
 
     let singleton =
@@ -238,7 +238,7 @@ fn scheduler_preparation_rejects_duplicate_roots_and_host_hooks() {
     assert!(matches!(
         singleton,
         ReferenceProgramError::Prepare(ref prepare)
-            if prepare.kind == j2me_vm::execution::PrepareErrorKind::InvalidFieldAccessFlags
+            if prepare.kind == kilox::execution::PrepareErrorKind::InvalidFieldAccessFlags
     ));
 }
 
@@ -601,11 +601,11 @@ fn scheduler_checkpoint_continues_in_fresh_process_and_consumes_saved_value() {
 
 #[test]
 fn scheduler_process_worker() {
-    let Ok(role) = std::env::var("J2ME_VM_W17_ROLE") else {
+    let Ok(role) = std::env::var("KILOX_W17_ROLE") else {
         return;
     };
-    let image_path = PathBuf::from(std::env::var_os("J2ME_VM_W17_IMAGE").unwrap());
-    let report_path = PathBuf::from(std::env::var_os("J2ME_VM_W17_REPORT").unwrap());
+    let image_path = PathBuf::from(std::env::var_os("KILOX_W17_IMAGE").unwrap());
+    let report_path = PathBuf::from(std::env::var_os("KILOX_W17_REPORT").unwrap());
     match role.as_str() {
         "A" => {
             let mut vm = prepare();
@@ -746,7 +746,7 @@ fn scheduler_restore_rejects_hostile_images_without_changing_target() {
     let mut target = prepare();
     assert!(matches!(
         target.run(7),
-        j2me_vm::execution::SchedulerRunStop::BudgetExhausted
+        kilox::execution::SchedulerRunStop::BudgetExhausted
     ));
     for (image, expected_error) in cases {
         let before = target
@@ -905,9 +905,9 @@ fn run_worker(role: &str, image_path: &Path, report_path: &Path) -> Output {
         .arg("--exact")
         .arg("scheduler_process_worker")
         .arg("--nocapture")
-        .env("J2ME_VM_W17_ROLE", role)
-        .env("J2ME_VM_W17_IMAGE", image_path)
-        .env("J2ME_VM_W17_REPORT", report_path)
+        .env("KILOX_W17_ROLE", role)
+        .env("KILOX_W17_IMAGE", image_path)
+        .env("KILOX_W17_REPORT", report_path)
         .output()
         .expect("launch independent scheduler process")
 }

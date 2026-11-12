@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::{
+use kilox::{
     archive::PackageArchive,
     classfile::parse_class,
     execution::{ExecutionError, HostObjectHandle, SchedulerRunStop, Value},
@@ -302,7 +302,7 @@ fn default_empty_callback_is_prepared_and_restored_without_a_guest_override() {
     for _ in 0..1_000 {
         if matches!(
             source.step().unwrap(),
-            j2me_vm::execution::SchedulerStep::ReturnedVoid { pc: 0, .. }
+            kilox::execution::SchedulerStep::ReturnedVoid { pc: 0, .. }
         ) {
             assert_eq!(field(&source, b"log"), 1);
             let image = source.checkpoint().unwrap();
@@ -342,7 +342,7 @@ fn get_display_null_fault_keeps_the_guest_invocation_pc_and_can_be_restored() {
     vm.run(1_000).unwrap();
     vm.request_start().unwrap();
     for _ in 0..1_000 {
-        if matches!(vm.step().unwrap(), j2me_vm::execution::SchedulerStep::Uncaught { pc: 9, object, .. }
+        if matches!(vm.step().unwrap(), kilox::execution::SchedulerStep::Uncaught { pc: 9, object, .. }
             if vm.session().scheduler().exception_class_name(object) == Some("java.lang.NullPointerException"))
         {
             let image = vm.checkpoint().unwrap();
@@ -356,7 +356,7 @@ fn get_display_null_fault_keeps_the_guest_invocation_pc_and_can_be_restored() {
 }
 
 fn repaint_no_arguments(bytes: &mut [u8], method_name: &[u8]) -> u16 {
-    use j2me_vm::classfile::Constant;
+    use kilox::classfile::Constant;
     let class = parse_class(bytes).unwrap();
     let void = class
         .constant_pool
@@ -414,18 +414,14 @@ fn service_repaints_is_rejected_during_preparation() {
     });
     assert!(matches!(
         MidletRuntime::new(&jar, b"CanvasSceneMidlet", Surface::new(3, 2, 0).unwrap()),
-        Err(MidletError::Session(
-            j2me_vm::session::SessionError::Program(
-                j2me_vm::execution::PackageProgramError::Program(
-                    j2me_vm::execution::ReferenceProgramError::Prepare(
-                        j2me_vm::execution::PrepareError {
-                            pc: 29,
-                            kind: j2me_vm::execution::PrepareErrorKind::UnresolvedMethod
-                        }
-                    )
-                )
+        Err(MidletError::Session(kilox::session::SessionError::Program(
+            kilox::execution::PackageProgramError::Program(
+                kilox::execution::ReferenceProgramError::Prepare(kilox::execution::PrepareError {
+                    pc: 29,
+                    kind: kilox::execution::PrepareErrorKind::UnresolvedMethod
+                })
             )
-        ))
+        )))
     ));
 }
 
@@ -539,7 +535,7 @@ fn raw_session_restore_cannot_acquire_the_lifecycle_controllers_foreground_grant
     let canvas = scene(&source);
     assert!(!source.session().scheduler().canvas_is_shown(canvas));
     let image = source.session().checkpoint().unwrap();
-    let mut target = j2me_vm::session::HeadlessSession::new_for_midlet(
+    let mut target = kilox::session::HeadlessSession::new_for_midlet(
         JAR,
         b"CanvasSceneMidlet",
         Surface::new(3, 2, 0xff00_0000).unwrap(),
@@ -674,19 +670,19 @@ struct Ids {
     seed: u8,
     calls: usize,
 }
-impl j2me_vm::execution::HostIdentityProvider for Ids {
+impl kilox::execution::HostIdentityProvider for Ids {
     fn reserve_owner(
         &mut self,
-    ) -> Result<j2me_vm::execution::HostIdentity, j2me_vm::execution::HostIdentityError> {
+    ) -> Result<kilox::execution::HostIdentity, kilox::execution::HostIdentityError> {
         self.calls += 1;
-        Ok(j2me_vm::execution::HostIdentity::new([self.seed; 16]))
+        Ok(kilox::execution::HostIdentity::new([self.seed; 16]))
     }
     fn reserve_activation(
         &mut self,
-        _: j2me_vm::execution::HostIdentity,
-    ) -> Result<j2me_vm::execution::HostIdentity, j2me_vm::execution::HostIdentityError> {
+        _: kilox::execution::HostIdentity,
+    ) -> Result<kilox::execution::HostIdentity, kilox::execution::HostIdentityError> {
         self.calls += 1;
-        Ok(j2me_vm::execution::HostIdentity::new(
+        Ok(kilox::execution::HostIdentity::new(
             [self.seed.wrapping_add(self.calls as u8); 16],
         ))
     }
@@ -694,7 +690,7 @@ impl j2me_vm::execution::HostIdentityProvider for Ids {
 
 #[test]
 fn host_suspended_paint_serializes_input_and_validates_ui_before_reserving_host_authority() {
-    use j2me_vm::{
+    use kilox::{
         execution::{CallbackArgument, SchedulerActivationError},
         session::HeadlessSession,
     };

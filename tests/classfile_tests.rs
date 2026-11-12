@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Original G1 class fixtures and negative cases; JVMS Second Edition §4.
 
-use j2me_vm::classfile::{parse_class, Constant, ParseErrorKind, MAX_CLASS_BYTES};
+use kilox::classfile::{parse_class, Constant, ParseErrorKind, MAX_CLASS_BYTES};
 
 const COMPILED: &[u8] = include_bytes!("fixtures/compiled/MinimalClass.class");
 

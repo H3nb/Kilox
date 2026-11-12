@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{
+use kilox::execution::{
     CheckpointError, ExecutionError, IntMachine, IntProgram, ObjectId, SchedulerRunStop, Step,
     Value,
 };
-use j2me_vm::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
-use j2me_vm::surface::{Point, Surface};
+use kilox::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
+use kilox::surface::{Point, Surface};
 
 const JAR: &[u8] = include_bytes!("fixtures/lcdui-images-45_3.jar");
 const CALLBACK_JAR: &[u8] = include_bytes!("fixtures/lcdui-callback-45_3.jar");

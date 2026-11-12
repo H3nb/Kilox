@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Experimental independent Java ME VM research core.
+//! Kilox: experimental independent Java ME VM research core.
 //!
 //! G1 includes a structural parser. WP02 adds bounded integer/reference/guest
 //! execution experiments; WP03/WP04 locally exercise versioned checkpoint

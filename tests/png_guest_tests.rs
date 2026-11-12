@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{
+use kilox::execution::{
     ExecutionError, IntMachine, IntProgram, ObjectId, SchedulerRunStop, SchedulerStep, Step, Value,
 };
-use j2me_vm::session::{CallbackEntry, HeadlessSession};
-use j2me_vm::surface::Surface;
+use kilox::session::{CallbackEntry, HeadlessSession};
+use kilox::surface::Surface;
 
 const JAR: &[u8] = include_bytes!("fixtures/png-guest-45_3.jar");
 const CLASS: &[u8] = b"PngImageProof";

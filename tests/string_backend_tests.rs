@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::class_library::string::{JavaString, StringChange, StringError, MAX_STRING_UNITS};
+use kilox::class_library::string::{JavaString, StringChange, StringError, MAX_STRING_UNITS};
 
 fn text(units: &[u16]) -> JavaString {
     JavaString::from_units(units).unwrap()

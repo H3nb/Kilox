@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Original raw class-file experiment for issue #28; JVMS Second Edition chapter 4.
 // Generates only project-authored bytecode, without a Java compiler or API classes.
-use j2me_vm::classfile::parse_class;
-use j2me_vm::execution::IntProgram;
+use kilox::classfile::parse_class;
+use kilox::execution::IntProgram;
 use std::time::Instant;
 fn put_u16(o: &mut Vec<u8>, v: u16) {
     o.extend_from_slice(&v.to_be_bytes())

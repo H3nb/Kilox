@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::graphics::image::RasterImage;
-use j2me_vm::graphics::text::{BitmapFont, TextError, MAX_TEXT_UNITS};
-use j2me_vm::graphics::{Graphics, GraphicsState, Region};
-use j2me_vm::surface::{Point, Surface};
+use kilox::graphics::image::RasterImage;
+use kilox::graphics::text::{BitmapFont, TextError, MAX_TEXT_UNITS};
+use kilox::graphics::{Graphics, GraphicsState, Region};
+use kilox::surface::{Point, Surface};
 
 fn render(units: &[u16], point: Point, anchor: i32) -> Surface {
     let mut target = Surface::new(64, 48, 0xffff_ffff).unwrap();

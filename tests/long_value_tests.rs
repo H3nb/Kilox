@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use j2me_vm::classfile::{parse_class, Constant};
-use j2me_vm::execution::{
+use kilox::classfile::{parse_class, Constant};
+use kilox::execution::{
     CheckpointError, IntMachine, IntProgram, PrepareErrorKind, SchedulerMachine, SchedulerStep,
     SchedulerTerminalOutcome, Step, Value,
 };
@@ -27,7 +27,7 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .expect("clock after epoch")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("j2me-vm-w18-{}-{nonce}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("kilox-w18-{}-{nonce}", std::process::id()));
         fs::create_dir(&path).expect("create temporary directory");
         Self(path)
     }
@@ -89,7 +89,7 @@ fn signed_long_arithmetic_mixed_calls_and_narrowing_execute() {
     let mut vm = single(b"arithmetic");
     assert_eq!(vm.run(10_000), Some(42));
 
-    let class = j2me_vm::classfile::parse_class(LONG_PROOF).unwrap();
+    let class = kilox::classfile::parse_class(LONG_PROOF).unwrap();
     let drop_long = class.methods[method_index(&class, b"dropLong")]
         .code
         .as_ref()
@@ -102,13 +102,13 @@ fn signed_long_arithmetic_mixed_calls_and_narrowing_execute() {
     assert!(assigned.instructions.contains(&0x5c), "fixture emits dup2");
     assert!(matches!(
         IntProgram::prepare(&class, b"arithmetic"),
-        Err(error) if error.kind == j2me_vm::execution::PrepareErrorKind::UnsupportedOpcode(0x14)
-            || error.kind == j2me_vm::execution::PrepareErrorKind::UnsupportedOpcode(0x09)
+        Err(error) if error.kind == kilox::execution::PrepareErrorKind::UnsupportedOpcode(0x14)
+            || error.kind == kilox::execution::PrepareErrorKind::UnsupportedOpcode(0x09)
     ));
     assert!(matches!(
         IntProgram::prepare_with_calls(&class, b"arithmetic", b"()I"),
-        Err(error) if error.kind == j2me_vm::execution::PrepareErrorKind::UnsupportedOpcode(0x14)
-            || error.kind == j2me_vm::execution::PrepareErrorKind::UnsupportedOpcode(0x09)
+        Err(error) if error.kind == kilox::execution::PrepareErrorKind::UnsupportedOpcode(0x14)
+            || error.kind == kilox::execution::PrepareErrorKind::UnsupportedOpcode(0x09)
     ));
 }
 
@@ -165,7 +165,7 @@ fn long_constant_kind_index_and_word_stack_limit_are_checked() {
     );
 }
 
-fn method_index(class: &j2me_vm::classfile::ClassFile<'_>, name: &[u8]) -> usize {
+fn method_index(class: &kilox::classfile::ClassFile<'_>, name: &[u8]) -> usize {
     class
         .methods
         .iter()
@@ -318,11 +318,11 @@ fn scheduler_long_checkpoint_continues_after_process_exit_and_uses_saved_high_bi
 
 #[test]
 fn long_scheduler_process_worker() {
-    let Ok(role) = std::env::var("J2ME_VM_W18_ROLE") else {
+    let Ok(role) = std::env::var("KILOX_W18_ROLE") else {
         return;
     };
-    let image_path = PathBuf::from(std::env::var_os("J2ME_VM_W18_IMAGE").unwrap());
-    let report_path = PathBuf::from(std::env::var_os("J2ME_VM_W18_REPORT").unwrap());
+    let image_path = PathBuf::from(std::env::var_os("KILOX_W18_IMAGE").unwrap());
+    let report_path = PathBuf::from(std::env::var_os("KILOX_W18_REPORT").unwrap());
 
     let mut vm = new_long_scheduler();
     match role.as_str() {
@@ -438,9 +438,9 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
 fn run_scheduler_worker(role: &str, image: &Path, report: &Path) -> Output {
     Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "long_scheduler_process_worker", "--nocapture"])
-        .env("J2ME_VM_W18_ROLE", role)
-        .env("J2ME_VM_W18_IMAGE", image)
-        .env("J2ME_VM_W18_REPORT", report)
+        .env("KILOX_W18_ROLE", role)
+        .env("KILOX_W18_IMAGE", image)
+        .env("KILOX_W18_REPORT", report)
         .output()
         .expect("start independent scheduler worker process")
 }

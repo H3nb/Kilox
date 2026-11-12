@@ -2,8 +2,8 @@
 //! WP02: original Java 1.4 class -> checked integer subset -> VM-owned frame.
 //! Not CLDC verification: fixtures have no legacy StackMap preverification.
 
-use j2me_vm::classfile::{parse_class, Attribute, Constant, ParseErrorKind};
-use j2me_vm::execution::{
+use kilox::classfile::{parse_class, Attribute, Constant, ParseErrorKind};
+use kilox::execution::{
     ExecutionError, IntMachine, IntProgram, PrepareError, PrepareErrorKind, Step, Value,
 };
 

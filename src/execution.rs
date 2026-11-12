@@ -6486,7 +6486,7 @@ impl ObjectId {
 /// handles from the existing scope.
 ///
 /// ```compile_fail
-/// use j2me_vm::{execution::ObjectId, session::HeadlessSession};
+/// use kilox::{execution::ObjectId, session::HeadlessSession};
 ///
 /// fn activate_raw_id(session: &mut HeadlessSession<'_>, id: ObjectId) {
 ///     let _ = session.activate_callback(0, id, b"tick", None);
@@ -6897,7 +6897,7 @@ impl HostBindingState {
 /// logical fork is available through [`IntMachine::fork_detached`].
 ///
 /// ```compile_fail
-/// use j2me_vm::execution::IntMachine;
+/// use kilox::execution::IntMachine;
 ///
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<IntMachine>();
@@ -17412,13 +17412,13 @@ mod tests {
 
     #[test]
     fn host_request_process_worker() {
-        let Ok(role) = std::env::var("J2ME_VM_W15_ROLE") else {
+        let Ok(role) = std::env::var("KILOX_W15_ROLE") else {
             return;
         };
-        let image_path = std::env::var_os("J2ME_VM_W15_IMAGE").unwrap();
-        let alternate_path = std::env::var_os("J2ME_VM_W15_ALTERNATE").unwrap();
-        let token_path = std::env::var_os("J2ME_VM_W15_TOKEN").unwrap();
-        let report_path = std::env::var_os("J2ME_VM_W15_REPORT").unwrap();
+        let image_path = std::env::var_os("KILOX_W15_IMAGE").unwrap();
+        let alternate_path = std::env::var_os("KILOX_W15_ALTERNATE").unwrap();
+        let token_path = std::env::var_os("KILOX_W15_TOKEN").unwrap();
+        let report_path = std::env::var_os("KILOX_W15_REPORT").unwrap();
         match role.as_str() {
             "A" => {
                 let mut machine = IntMachine::new(prepare_host_request(b"evaluate"));
@@ -17493,7 +17493,7 @@ mod tests {
             .expect("clock after Unix epoch")
             .as_nanos();
         let directory =
-            std::env::temp_dir().join(format!("j2me-vm-w15-host-{}-{nonce}", std::process::id()));
+            std::env::temp_dir().join(format!("kilox-w15-host-{}-{nonce}", std::process::id()));
         fs::create_dir(&directory).unwrap();
         let image = directory.join("image.bin");
         let alternate = directory.join("alternate.bin");
@@ -17546,11 +17546,11 @@ mod tests {
             .arg("--exact")
             .arg("execution::tests::host_request_process_worker")
             .arg("--nocapture")
-            .env("J2ME_VM_W15_ROLE", role)
-            .env("J2ME_VM_W15_IMAGE", image)
-            .env("J2ME_VM_W15_ALTERNATE", alternate)
-            .env("J2ME_VM_W15_TOKEN", token)
-            .env("J2ME_VM_W15_REPORT", report)
+            .env("KILOX_W15_ROLE", role)
+            .env("KILOX_W15_IMAGE", image)
+            .env("KILOX_W15_ALTERNATE", alternate)
+            .env("KILOX_W15_TOKEN", token)
+            .env("KILOX_W15_REPORT", report)
             .output()
             .expect("launch independent worker process")
     }

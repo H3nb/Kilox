@@ -1,4 +1,6 @@
-# Development handoff
+# Kilox — development handoff
+
+The project is now named **Kilox**. The Rust crate and source imports use `kilox`; the GitHub repository URLs, historical evidence, snapshot signatures and compiled guest fixture identities are retained for compatibility and provenance.
 
 Development was paused at the maintainer's request on 2026-11-12. This private
 repository preserves the integrated implementation, unfinished work and local

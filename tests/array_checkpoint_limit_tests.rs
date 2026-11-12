@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{CheckpointError, IntMachine, IntProgram, Step, Value};
+use kilox::execution::{CheckpointError, IntMachine, IntProgram, Step, Value};
 
 const JAR: &[u8] = include_bytes!("fixtures/primitive-arrays-45_3.jar");
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{CheckpointError, IntMachine, IntProgram, SchedulerRunStop, Step, Value};
-use j2me_vm::session::{CallbackEntry, HeadlessSession};
-use j2me_vm::surface::Surface;
+use kilox::execution::{CheckpointError, IntMachine, IntProgram, SchedulerRunStop, Step, Value};
+use kilox::session::{CallbackEntry, HeadlessSession};
+use kilox::surface::Surface;
 
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/SwitchProof.class");
 const JAR: &[u8] = include_bytes!("fixtures/switches-45_3.jar");

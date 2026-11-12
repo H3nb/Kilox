@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::{
+use kilox::{
     archive::PackageArchive,
     classfile::parse_class,
     execution::{
@@ -514,7 +514,7 @@ fn caught_constructor_failures_are_collected_before_core_and_session_restore() {
     assert!(caught);
     assert_eq!(
         source.checkpoint(),
-        Err(j2me_vm::session::SessionError::CoreCheckpoint(
+        Err(kilox::session::SessionError::CoreCheckpoint(
             CheckpointError::UnsupportedState
         ))
     );
@@ -545,7 +545,7 @@ fn caught_constructor_failures_are_collected_before_core_and_session_restore() {
 
 #[test]
 fn string_static_initialization_remains_explicitly_unsupported() {
-    use j2me_vm::{
+    use kilox::{
         classfile::{Attribute, Constant},
         execution::PrepareErrorKind,
     };
@@ -585,7 +585,7 @@ fn string_static_initialization_remains_explicitly_unsupported() {
 
 #[test]
 fn maximum_guest_method_table_restores_with_all_string_constructor_wrappers() {
-    use j2me_vm::execution::SchedulerTerminalOutcome;
+    use kilox::execution::SchedulerTerminalOutcome;
     const LIMIT_JAR: &[u8] = include_bytes!("fixtures/string-method-limit-45_3.jar");
     const LIMIT_CLASS: &[u8] = b"StringMethodLimitProof";
     let archive = PackageArchive::open(LIMIT_JAR).unwrap();

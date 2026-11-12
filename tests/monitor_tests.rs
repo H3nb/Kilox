@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::execution::{
+use kilox::execution::{
     CheckpointError, HostObjectHandle, IntProgram, ObjectId, PrepareErrorKind,
     ReferenceProgramError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
     SchedulerTerminalOutcome, SchedulerThreadState, Value,

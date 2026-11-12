@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use j2me_vm::classfile::parse_class;
-use j2me_vm::execution::{
+use kilox::classfile::parse_class;
+use kilox::execution::{
     CheckpointError, IntMachine, IntProgram, ReferenceProgramError, Step, Value,
 };
 
@@ -22,7 +22,7 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .expect("system clock after epoch")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("j2me-vm-w14-{}-{nonce}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("kilox-w14-{}-{nonce}", std::process::id()));
         fs::create_dir(&path).expect("create unique test directory");
         Self(path)
     }
@@ -74,9 +74,9 @@ fn run_worker(role: &str, image_path: &Path, report_path: &Path) -> Output {
         .arg("--exact")
         .arg("checkpoint_process_worker")
         .arg("--nocapture")
-        .env("J2ME_VM_W14_ROLE", role)
-        .env("J2ME_VM_W14_IMAGE", image_path)
-        .env("J2ME_VM_W14_REPORT", report_path)
+        .env("KILOX_W14_ROLE", role)
+        .env("KILOX_W14_IMAGE", image_path)
+        .env("KILOX_W14_REPORT", report_path)
         .output()
         .expect("launch independent worker process")
 }
@@ -122,11 +122,11 @@ fn checkpoint_cross_process_continuation_and_altered_heap_witness() {
 
 #[test]
 fn checkpoint_process_worker() {
-    let Ok(role) = std::env::var("J2ME_VM_W14_ROLE") else {
+    let Ok(role) = std::env::var("KILOX_W14_ROLE") else {
         return;
     };
-    let image_path = PathBuf::from(std::env::var_os("J2ME_VM_W14_IMAGE").unwrap());
-    let report_path = PathBuf::from(std::env::var_os("J2ME_VM_W14_REPORT").unwrap());
+    let image_path = PathBuf::from(std::env::var_os("KILOX_W14_IMAGE").unwrap());
+    let report_path = PathBuf::from(std::env::var_os("KILOX_W14_REPORT").unwrap());
     match role.as_str() {
         "A" => {
             let mut machine = prepare_guest();
@@ -298,9 +298,9 @@ fn continue_and_report(machine: &mut IntMachine, expected: Option<i32>) -> Strin
 fn finish_arguments(
     machine: &IntMachine,
 ) -> (
-    j2me_vm::execution::ObjectId,
-    j2me_vm::execution::ObjectId,
-    j2me_vm::execution::ObjectId,
+    kilox::execution::ObjectId,
+    kilox::execution::ObjectId,
+    kilox::execution::ObjectId,
 ) {
     let top = machine.frames().last().expect("safe point frame");
     assert_eq!(

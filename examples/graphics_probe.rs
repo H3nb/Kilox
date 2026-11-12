@@ -2,11 +2,11 @@
 //! Original CPU raster probe, not a guest MIDlet or compatibility test.
 use std::io::Write;
 
-use j2me_vm::graphics::{
+use kilox::graphics::{
     read_rgb, Graphics, GraphicsState, ImageAnchor, ImageTransform, Region, RgbLayout,
 };
-use j2me_vm::presentation::Presentation;
-use j2me_vm::surface::{Point, Surface};
+use kilox::presentation::Presentation;
+use kilox::surface::{Point, Surface};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args_os()

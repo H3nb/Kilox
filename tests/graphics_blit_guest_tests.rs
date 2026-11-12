@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::{
+use kilox::{
     archive::PackageArchive,
     classfile::parse_class,
     execution::{ExecutionError, IntMachine, IntProgram, SchedulerRunStop, Step, Value},

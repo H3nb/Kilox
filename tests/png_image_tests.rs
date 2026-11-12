@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::graphics::image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};
-use j2me_vm::graphics::{Graphics, GraphicsError, GraphicsState, ImageAnchor, Region, RgbLayout};
-use j2me_vm::surface::{Point, Surface};
+use kilox::graphics::image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};
+use kilox::graphics::{Graphics, GraphicsError, GraphicsState, ImageAnchor, Region, RgbLayout};
+use kilox::surface::{Point, Surface};
 
 #[path = "fixtures/png/cases.rs"]
 mod cases;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::graphics::{
+use kilox::graphics::{
     Graphics, GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region,
 };
-use j2me_vm::surface::{Point, Surface};
+use kilox::surface::{Point, Surface};
 
 fn region(x: i32, y: i32, width: i32, height: i32) -> Region {
     Region {

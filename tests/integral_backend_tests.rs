@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use j2me_vm::class_library::integral::{
+use kilox::class_library::integral::{
     integer_to_binary_string, integer_to_hex_string, integer_to_octal_string, integer_to_string,
     long_to_string,
 };
-use j2me_vm::class_library::string::JavaString;
+use kilox::class_library::string::JavaString;
 
 fn assert_text(actual: JavaString, expected: &str) {
     assert_eq!(

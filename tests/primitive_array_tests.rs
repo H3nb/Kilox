@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use j2me_vm::execution::{ExecutionError, IntMachine, IntProgram, SchedulerRunStop, Step, Value};
-use j2me_vm::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
-use j2me_vm::surface::Surface;
+use kilox::execution::{ExecutionError, IntMachine, IntProgram, SchedulerRunStop, Step, Value};
+use kilox::session::{CallbackEntry, HeadlessSession, MidletRuntime, MidletState};
+use kilox::surface::Surface;
 
 const ARRAY_JAR: &[u8] = include_bytes!("fixtures/primitive-arrays-45_3.jar");
 const MIDLET_JAR: &[u8] = include_bytes!("fixtures/array-midlet-45_3.jar");
@@ -14,9 +14,9 @@ const CALLBACK_JAR: &[u8] = include_bytes!("fixtures/array-callback-45_3.jar");
 const ARRAY_CLASS: &[u8] = b"PrimitiveArrayProof";
 const MIDLET_CLASS: &[u8] = b"ArrayMidletProof";
 const CALLBACK_CLASS: &[u8] = b"ArrayCallbackProof";
-const WORKER_ROLE: &str = "J2ME_VM_ARRAY_CHECKPOINT_ROLE";
-const WORKER_IMAGE: &str = "J2ME_VM_ARRAY_CHECKPOINT_IMAGE";
-const WORKER_REPORT: &str = "J2ME_VM_ARRAY_CHECKPOINT_REPORT";
+const WORKER_ROLE: &str = "KILOX_ARRAY_CHECKPOINT_ROLE";
+const WORKER_IMAGE: &str = "KILOX_ARRAY_CHECKPOINT_IMAGE";
+const WORKER_REPORT: &str = "KILOX_ARRAY_CHECKPOINT_REPORT";
 
 fn prepare(entry: &[u8]) -> IntMachine {
     let program = IntProgram::prepare_class_bundle_from_jar(ARRAY_JAR, ARRAY_CLASS, entry, b"()I")
@@ -34,7 +34,7 @@ fn saved_array(
     machine: &IntMachine,
     field: &[u8],
     descriptor: &[u8],
-) -> j2me_vm::execution::ObjectId {
+) -> kilox::execution::ObjectId {
     match machine.static_field(field, descriptor) {
         Some(Value::Object(id)) => id,
         value => panic!("expected saved array object, got {value:?}"),
@@ -394,7 +394,7 @@ impl TempDir {
             .expect("clock after epoch")
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "j2me-vm-array-process-{}-{nonce}",
+            "kilox-array-process-{}-{nonce}",
             std::process::id()
         ));
         fs::create_dir(&path).expect("create isolated process-checkpoint directory");
