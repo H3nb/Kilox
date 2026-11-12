@@ -1433,3 +1433,99 @@ The behavior basis is MIDP 2.0
 [Graphics](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
 color, translation, clip and paint-lifetime contracts. This is bounded local
 execution evidence, not device qualification, conformance or rights clearance.
+
+## Original heap-collection fixtures
+
+`gc-proof-45_3.jar` contains only the original `GcNode`, `GcProof`, and
+`GcImageProof` application classes. `gc-session-45_3.jar` contains only the
+original `GcNode`, `GcSessionProof`, and project-owned
+`org/j2mevm/probe/SessionClock` declaration. The original compile-only
+`api-lcdui` `Image` and `Graphics` declarations are used only to compile
+`GcImageProof`; neither declaration is included in a JAR. The session clock
+declaration is included because `tick(int)` calls its native delay method.
+Both JARs contain original application bytecode only and are unpreverified
+class-file version 45.3.
+
+On a fresh application state, `GcProof.makeGarbage()` allocates and discards
+512 `GcNode` objects, then returns `42`. `GcProof.retainAll()` links each
+successful node into `retainedHead` and increments `retainedCount` only after
+construction. With the configured 64-live-node limit, the 65th node allocation
+fails while `retainedHead` still reaches 64 nodes and `retainedCount` is 64;
+the allocating instruction remains the retry point. `GcProof.arrayGarbage()`
+assigns four `int[524288]` arrays in sequence, writes the iteration index at
+element zero, and returns `3`. Each array has a 2 MiB element payload; only the
+last array remains reachable through `latestArray` after the method returns.
+
+`GcImageProof.createLatest()` creates four 512-by-1024 mutable images in
+sequence, retaining only the latest through `latestImage`, then returns
+`1536`. The MIDP 2.0 `Image.createImage(int,int)` contract initializes every
+pixel to white; GC checks can inspect the retained dimensions and pixel data.
+
+`GcSessionProof` constructs a retained node with value `7`, an alias to that
+same node, `int[] { 7, 11 }`, and a two-node cycle reachable only through
+`discarded`. Its `retainedWide` field is `0x1122334455667788L`. Calling
+`tick(128)` clears the cycle field, creates 128 unretained nodes, changes the
+retained node's value to `18`, and waits for 10 virtual nanoseconds. On
+resumption, `marker` becomes `42`. At that point `retained` and `alias` still
+refer to the same node, the primitive array and long value remain available,
+and the discarded cycle is no longer reachable. The timer suspension provides
+a process-restore point for session tests.
+
+The 64-node limit, safepoint transition, allocation retry point, and reclamation
+timing are project-defined test conditions; these fixtures do not prescribe a
+collector algorithm or exact collection schedule. MIDP 2.0 specifies the image
+factory's white pixels, while the collector's object-cap behavior is not a Java
+ME conformance claim. The fixtures and local compilation do not prove CLDC
+verification, device behavior, or Java ME certification, and do not resolve
+specification implementation-use rights.
+
+`javap -c -p` reports `GcProof.makeGarbage()` allocation at PC 5 and constructor
+call at PC 10. In `retainAll()`, `new GcNode` is at PC 5, the constructor call
+at PC 13, and the first `putstatic retainedHead` at PC 16; the post-success
+counter increment completes at PC 24. The `newarray int` in `arrayGarbage()`
+is at PC 7, followed by `putstatic latestArray` at PC 9. The `Image.createImage`
+call in `GcImageProof.createLatest()` is at PC 11, followed by the latest-image
+store at PC 14. The session constructor allocates its retained, first cycle,
+and second cycle nodes at PCs 5, 50, and 62. `tick(int)` allocates each
+unretained node at PC 10 and calls `SessionClock.delayNanos` at PC 48 after
+clearing the cycle and updating the retained node.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `java/GcNode.java` | 222 | `991ae2b0b6b39649c452bbda85d99b2d00b5be8b99cb69924c341ddb6a67fddc` |
+| `java/GcProof.java` | 739 | `2d12194e77640c74fca9f4452fc9ee8515e8d1f49f0d8f0c68ac7c81f8763dfc` |
+| `java/GcImageProof.java` | 369 | `43e2215f0eeacfda0238f66ca8a41655305344e54c3ddaf7b9b254bc160c8453` |
+| `java/GcSessionProof.java` | 932 | `6fb77750a6317f3af07dd80e355fc932edad7d13035b0caec1744ee8ad5742b9` |
+| `java/org/j2mevm/probe/SessionClock.java` | 156 | `0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf` |
+| `api-lcdui/javax/microedition/lcdui/Image.java` (compile only) | 618 | `22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb` |
+| `api-lcdui/javax/microedition/lcdui/Graphics.java` (compile only) | 431 | `b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170` |
+| `GcNode.class` | 212 | `f947228ac1d382faf4b493a3b562ba5a7bb99389f2063ac1fb3ea964c2f4120e` |
+| `GcProof.class` | 506 | `b8ced71b362acc6d7f3fb4dd381910388f0798372ec46e9029c997237d4afd10` |
+| `GcImageProof.class` | 422 | `a359bc565f867446b0a3bce9779ce4a174bf20bd3ffafc0b570e7dcdec717916` |
+| `GcSessionProof.class` | 713 | `80ea8cd24ec1a7ab26823b14a1380a1562cade7d68dedc9a87d857aacae3ab47` |
+| `org/j2mevm/probe/SessionClock.class` | 172 | `04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb` |
+| `gc-proof-45_3.jar` | 1476 | `7f37bb18737c0af98e337a922b2e17111b3962a97ddd8d88765256c2b3e80b25` |
+| `gc-session-45_3.jar` | 1481 | `ef789912e4a82c0a19b52e7ed0bacc0a8eeac8e7f53337980bc037e5fafb4717` |
+
+The original sources are compiled with ECJ 3.26.0 (`v20210609-0549`, compiler
+JAR SHA-256 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+on Microsoft OpenJDK 17.0.20 using `-1.3 -g:none -warn:-unused -warn:-serial`.
+Python 3.14.4 packages the explicit allowlists with `ZIP_STORED`, a fixed
+1980-01-01 timestamp, and `create_system=0`. Rebuild offline after staging the
+listed inputs with LF line endings:
+
+```text
+python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/gc-fixture-input'); names=['java/GcNode.java','java/GcProof.java','java/GcImageProof.java','java/GcSessionProof.java','java/org/j2mevm/probe/SessionClock.java','api-lcdui/javax/microedition/lcdui/Image.java','api-lcdui/javax/microedition/lcdui/Graphics.java']; [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in names]; [(target/name).write_bytes((source/name).read_bytes().replace(bytes([13,10]),bytes([10])).replace(bytes([13]),bytes([10]))) for name in names]"
+python -c "from pathlib import Path; [Path(name).mkdir(parents=True,exist_ok=True) for name in ('target/gc-proof-classes','target/gc-session-classes')]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/gc-proof-classes target/gc-fixture-input/java/GcNode.java target/gc-fixture-input/java/GcProof.java target/gc-fixture-input/java/GcImageProof.java target/gc-fixture-input/api-lcdui/javax/microedition/lcdui/Image.java target/gc-fixture-input/api-lcdui/javax/microedition/lcdui/Graphics.java
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/gc-session-classes target/gc-fixture-input/java/GcNode.java target/gc-fixture-input/java/GcSessionProof.java target/gc-fixture-input/java/org/j2mevm/probe/SessionClock.java
+python tests/fixtures/generate_gc_fixtures.py target/gc-proof-classes target/gc-session-classes
+```
+
+`manifest.json` records all normalized compiler-input hashes, packaged class
+hashes, expected outcomes, and the command. The behavior references are JVMS
+Second Edition §2.5.3 (heap allocation and automatic storage management) and
+MIDP 2.0 `Image.createImage(int,int)`, `getWidth()`, and `getHeight()`; the
+exact 64-object cap and collection checkpoints are project test policy.
+The MIDP 2.0 Image API contract states that every pixel in the new mutable
+image is white: [Image API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html).

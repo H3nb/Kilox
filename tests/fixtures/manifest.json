@@ -1800,6 +1800,100 @@
       "bytes": 4282,
       "sha256": "3715851bef186caf5e9be213a44f667ecccdcb98349e701c870f21b8a8a513cc",
       "expected": "GraphicsStateMidlet selects a 4x3 Canvas. Paint calls inspect, records result42 and waits10 virtual nanoseconds with modified color/clip retained; pixels remain ff000000 while suspended. After completion result42 and pixels1,2,5,6 are ff0a141e, others ff000000. Press uses retained.getColor and release uses retained.setGrayScale(300) after paint: both produce the explicit expired-lease host failure before accessing state or dispatching invalid-color guest failure. Fresh-process restore matches final complete lifecycle/session bytes and pixels."
+    },
+    {
+      "path": "gc-proof-45_3.jar",
+      "license": "GPL-3.0-only",
+      "source_sha256_normalization": "UTF-8 source inputs normalized to LF; hashes match the staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "authoring": "Original project-authored heap allocation/reachability applications; original compile-only Image and Graphics declarations excluded from archive",
+      "sources": [
+        {
+          "path": "java/GcNode.java",
+          "sha256": "991ae2b0b6b39649c452bbda85d99b2d00b5be8b99cb69924c341ddb6a67fddc"
+        },
+        {
+          "path": "java/GcProof.java",
+          "sha256": "2d12194e77640c74fca9f4452fc9ee8515e8d1f49f0d8f0c68ac7c81f8763dfc"
+        },
+        {
+          "path": "java/GcImageProof.java",
+          "sha256": "43e2215f0eeacfda0238f66ca8a41655305344e54c3ddaf7b9b254bc160c8453"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        }
+      ],
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/gc-proof-classes target/gc-fixture-input/java/GcNode.java target/gc-fixture-input/java/GcProof.java target/gc-fixture-input/java/GcImageProof.java target/gc-fixture-input/api-lcdui/javax/microedition/lcdui/Image.java target/gc-fixture-input/api-lcdui/javax/microedition/lcdui/Graphics.java",
+      "packaging": "python tests/fixtures/generate_gc_fixtures.py target/gc-proof-classes target/gc-session-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0; explicit application-class allowlist only",
+      "specification": "JVMS Second Edition \u00a72.5.3 heap allocation and automatic storage management. GC timing and the 64-live-node cap are project test policy, not a Java ME conformance claim. MIDP 2.0 Image.createImage(int,int), getWidth(), and getHeight(); each pixel of a new mutable image is white. Compile-only API declarations are excluded from the archive. No specification implementation-use rights determination.",
+      "classes": [
+        {
+          "path": "GcNode.class",
+          "sha256": "f947228ac1d382faf4b493a3b562ba5a7bb99389f2063ac1fb3ea964c2f4120e"
+        },
+        {
+          "path": "GcProof.class",
+          "sha256": "b8ced71b362acc6d7f3fb4dd381910388f0798372ec46e9029c997237d4afd10"
+        },
+        {
+          "path": "GcImageProof.class",
+          "sha256": "a359bc565f867446b0a3bce9779ce4a174bf20bd3ffafc0b570e7dcdec717916"
+        }
+      ],
+      "bytes": 1476,
+      "sha256": "7f37bb18737c0af98e337a922b2e17111b3962a97ddd8d88765256c2b3e80b25",
+      "expected": "On fresh static state, GcProof.makeGarbage() allocates and discards 512 nodes and returns 42. retainAll() links each fully constructed node and increments retainedCount only after publication; with a 64-live-node cap the 65th allocation fails with 64 nodes reachable from retainedHead and retainedCount 64, at the allocation retry point before putstatic retainedHead. arrayGarbage() allocates four int[524288] arrays in sequence and returns 3; latestArray is length 524288 and latestArray[0] is 3. GcImageProof.createLatest() creates four 512x1024 mutable images, retains only latestImage, and returns 1536; the retained image has those dimensions and white pixels per MIDP 2.0."
+    },
+    {
+      "path": "gc-session-45_3.jar",
+      "license": "GPL-3.0-only",
+      "source_sha256_normalization": "UTF-8 source inputs normalized to LF; hashes match the staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "authoring": "Original project-authored session heap/reachability application and existing project-owned SessionClock probe; Java ME API implementation classes excluded",
+      "sources": [
+        {
+          "path": "java/GcNode.java",
+          "sha256": "991ae2b0b6b39649c452bbda85d99b2d00b5be8b99cb69924c341ddb6a67fddc"
+        },
+        {
+          "path": "java/GcSessionProof.java",
+          "sha256": "6fb77750a6317f3af07dd80e355fc932edad7d13035b0caec1744ee8ad5742b9"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/gc-session-classes target/gc-fixture-input/java/GcNode.java target/gc-fixture-input/java/GcSessionProof.java target/gc-fixture-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_gc_fixtures.py target/gc-proof-classes target/gc-session-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0; original application and project probe allowlist only",
+      "specification": "JVMS Second Edition \u00a72.5.3 heap allocation and automatic storage management; the 64-live-node cap and collection timing are project test policy. SessionClock.delayNanos is a private original project probe, not a Java ME API. No specification implementation-use rights determination.",
+      "classes": [
+        {
+          "path": "GcNode.class",
+          "sha256": "f947228ac1d382faf4b493a3b562ba5a7bb99389f2063ac1fb3ea964c2f4120e"
+        },
+        {
+          "path": "GcSessionProof.class",
+          "sha256": "80ea8cd24ec1a7ab26823b14a1380a1562cade7d68dedc9a87d857aacae3ab47"
+        },
+        {
+          "path": "org/j2mevm/probe/SessionClock.class",
+          "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
+        }
+      ],
+      "bytes": 1481,
+      "sha256": "ef789912e4a82c0a19b52e7ed0bacc0a8eeac8e7f53337980bc037e5fafb4717",
+      "expected": "The constructor creates retained(value=7), alias=retained, values=[7,11], retainedWide=0x1122334455667788, and a two-node cycle reachable only through discarded. tick(128) clears discarded, allocates 128 short-lived nodes, changes retained.value to 18, then waits for 10 virtual nanoseconds. After resumption marker is 42; retained and alias still identify the same node and the array and long field survive. The cleared cycle is eligible for reclamation once constructor locals and tick execution state no longer retain it. The timer creates a process-restore boundary; runtime restore behavior is tested separately."
     }
   ]
 }
