@@ -2,8 +2,8 @@
 
 This page records the baseline API type identities and the current runtime
 boundary. It is not a CLDC conformance claim. API member signatures are **not
-yet inventoried exhaustively**: five targeted primary API pages have been
-reviewed member by member; the other 76 baseline types remain unreviewed at that
+yet inventoried exhaustively**: 23 targeted primary API pages have been
+reviewed member by member; the other 58 baseline types remain unreviewed at that
 level. See the rights and revision notes below.
 
 ## Baseline type inventory
@@ -33,16 +33,16 @@ The linked all-classes page is the cross-check for the overall type set: [CLDC 1
 
 The class-name inventory above is not a substitute for per-type declarations.
 The supporting [member inventory](cldc-library-members.tsv) records the
-declared public/protected fields, constructors and methods of the five
+declared public/protected fields, constructors and methods of the 23
 CLDC 1.1 primary pages below, with JVM descriptors, declared throws clauses,
 constant values where present, and distinct backend/guest statuses. Inherited
-members are excluded. There are 105 declaration entries, not 105 supported
-guest APIs. All five types currently lack guest bindings. `backend=none`
+members are excluded. There are 291 declaration entries, not 291 supported
+guest APIs. All 23 types currently lack guest bindings. `backend=none`
 means no dedicated backend; other backend labels describe only the relevant
 calculation/content helper, with object allocation, dispatch, null checks and
 exception mapping still pending. The access column records visibility/static
-and final fields, not every possible class-file flag. The applicable monitor
-requirements for Random are discussed below.
+and observed final/abstract declarations, not every class-file flag. The
+applicable monitor requirements for Random and IO are discussed below.
 
 | Reviewed CLDC 1.1 primary page | Fields | Constructors | Methods |
 | --- | ---: | ---: | ---: |
@@ -51,6 +51,33 @@ requirements for Random are discussed below.
 | [Long](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Long.html) | 2 | 1 | 10 |
 | [String](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html) | 0 | 9 | 38 |
 | [Random](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Random.html) | 0 | 2 | 7 |
+
+The complete baseline `java.io` type set contributes 186 additional declared
+members. This includes its two data interfaces, eleven stream/reader/writer
+classes, and five exception classes; every entry has `backend=none` and
+`guest=missing`. Checked throws clauses reflect declarations; the separate
+error contracts may name subclasses such as EOFException.
+
+| Reviewed CLDC 1.1 primary page | Fields | Constructors | Methods |
+| --- | ---: | ---: | ---: |
+| [ByteArrayInputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/ByteArrayInputStream.html) | 4 | 2 | 8 |
+| [ByteArrayOutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/ByteArrayOutputStream.html) | 2 | 2 | 7 |
+| [DataInput](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataInput.html) | 0 | 0 | 14 |
+| [DataInputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataInputStream.html) | 1 | 1 | 24 |
+| [DataOutput](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataOutput.html) | 0 | 0 | 13 |
+| [DataOutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataOutputStream.html) | 1 | 1 | 14 |
+| [EOFException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/EOFException.html) | 0 | 2 | 0 |
+| [IOException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/IOException.html) | 0 | 2 | 0 |
+| [InputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStream.html) | 0 | 1 | 9 |
+| [InputStreamReader](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStreamReader.html) | 0 | 2 | 8 |
+| [InterruptedIOException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InterruptedIOException.html) | 1 | 2 | 0 |
+| [OutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/OutputStream.html) | 0 | 1 | 5 |
+| [OutputStreamWriter](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/OutputStreamWriter.html) | 0 | 2 | 5 |
+| [PrintStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/PrintStream.html) | 0 | 1 | 25 |
+| [Reader](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Reader.html) | 1 | 2 | 9 |
+| [UTFDataFormatException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/UTFDataFormatException.html) | 0 | 2 | 0 |
+| [UnsupportedEncodingException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/UnsupportedEncodingException.html) | 0 | 2 | 0 |
+| [Writer](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Writer.html) | 1 | 2 | 7 |
 
 The [CLDC 1.1 constant-values page](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/constant-values.html)
 provides the eight field values. These are original interface-fact records,
@@ -265,3 +292,75 @@ unsupported. The zero-argument constructor still needs the VM-controlled time
 policy; no OS clock or entropy is consulted. Bounded nextInt, protected next
 admission, float/double output and guest exception behavior are absent. No
 speculative retry/continuation protocol is introduced for the rejection loop.
+
+## java.io stream binding dependencies
+
+The linked CLDC 1.1 API pages above own these library observations. Current core
+support is bounded by the [execution contract](wp02-execution-contract.md) and
+[host contract](wp04-host-feasibility-contract.md); no java.io binding is added
+by this inventory.
+
+| Library scope | Required integration before guest support |
+| --- | --- |
+| Byte-array streams | Trace the original BAIS byte[] reference without copying it. Keep protected buf/count/pos/mark consistent with guest-visible fields. BAOS growth and toByteArray need bounded allocation with correct distinct array identities; protected buf/count cannot be replaced by unrelated hidden Rust state for subclasses. |
+| Primitive data IO | Preserve big-endian widths and signed/unsigned results: InputStream.read is 0..255 or -1, while readByte returns a signed byte. Generic B/S/C/Z method descriptors and normalization are absent from the current I/J/reference subset; existing byte[] operations or LCDUI-specific booleans do not supply them. DataOutput.writeByte/writeShort/writeChar take int parameters. Float/double methods additionally need F/D values and the specified Float/Double bit-conversion contracts. |
+| Data stream wrappers and interfaces | Register the direct InputStream/OutputStream superclass identities, DataInput/DataOutput interfaces and protected in/out references. Delegate to virtual underlying stream methods, including interface dispatch for static DataInputStream.readUTF(DataInput); private package-stream probe calls are not substitutes. |
+| Character streams | Add char[] and String bindings, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object, not necessarily the stream receiver, governs guest synchronization. Named/default encodings need a version-correct encoding contract and VM policy; Rust UTF-8 decoding or a host default charset is not an established choice. |
+| IO exceptions | Add IOException under Exception, with EOFException, InterruptedIOException, UnsupportedEncodingException and UTFDataFormatException beneath it. Bind constructors/messages and catch matching; InterruptedIOException.bytesTransferred is mutable guest state. Do not turn host service rejection into a guessed Java exception. |
+| PrintStream | Preserve its error flag and protected setError. Its IOExceptions are recorded rather than propagated, and checkError flushes before returning status. Default encoding, String.valueOf/virtual toString and the line.separator property are dependencies; float/double overloads remain blocked by their numeric prerequisites. Its only constructor takes OutputStream and does not enable automatic flushing. |
+| External streams and restore | Any blocking read/write needs an explicit VM continuation and partial-transfer state. Persist guest references, cursors, marks, buffers, error/closed state and supported decoder state; never serialize host descriptors or native stacks. Output/flush/close may affect external resources and need explicit host replay/recovery policy before restore can claim to reproduce them. |
+
+Default InputStream bulk reads invoke read repeatedly: a first IOException
+propagates, while a later one yields the partial count. DataInput.readFully may
+modify part of its destination before EOFException; skipBytes can return a short
+count without EOFException. Range/null checks and partial-transfer behavior
+therefore need separate treatment. A blanket all-or-nothing stream operation
+would change these contracts. Reader.skip rejects a negative count, whereas
+InputStream.skip skips zero bytes for a negative count.
+
+### Data UTF is a separate decoding boundary
+
+DataInput.readUTF Method Detail specifies a two-byte unsigned **encoded-byte**
+length followed by character groups. Its single-byte branch includes raw 00.
+Its two/three-byte masks contain no minimum-value checks; accepting overlong
+forms follows by applying that stated decoding algorithm, rather than an
+explicit sentence about overlong encodings. DataOutput.writeUTF specifies
+canonical encoding ranges, including C0 80 for NUL, and limits encoded length
+to 65,535 bytes. UTF-16 unit count is not that byte count.
+
+Consequently, the strict class-file JavaString::from_modified_utf8 helper is
+not an interchangeable DataInput.readUTF decoder. Conversely, stream decoding
+must not relax class-file admission. Invalid/truncated character groups within
+the declared record produce UTFDataFormatException; an underlying EOF before
+the declared bytes arrive produces EOFException. Exact binding/error timing
+still needs executable guest proof. The version-specific final-text and rights
+gaps above remain open; no stream decoder is implemented here.
+
+### Source conflicts and bounded next step
+
+Keep these CLDC 1.1 API ambiguities visible before binding the affected cases:
+
+- BAIS.reset describes using the marked position but also states that pos becomes
+  zero, despite mark allowing another position. Its read(byte[],off,len)
+  paragraph returns -1 at EOF before discussing a zero-length request, unlike
+  InputStream's explicit zero-length rule. The offset constructor's count/range
+  wording also needs final-version confirmation before invalid-range timing is
+  assigned. BAOS.close says output cannot resume after closing; the primary
+  page does not establish a no-op close policy for this implementation.
+- DataOutput.writeLong contains a four-byte prose claim beside an eight-byte
+  expression; DataOutputStream.writeLong explicitly specifies eight bytes.
+  DataOutputStream's writeUTF summary says UTF-8, while the interface specifies
+  modified UTF-8. DataOutput's UTFDataFormatError spelling is inconsistent with
+  the actual UTFDataFormatException type; the declared throws clause is
+  IOException. These wording defects do not add a new API type or method.
+
+The declared-member set does not add Java SE FilterInputStream/FilterOutputStream,
+DataInput.readLine, DataOutput.writeBytes, DataOutputStream.written/size, encoding
+getters or newer print/append overloads. Inherited write(byte[]) is not a
+DataOutputStream declaration.
+
+After the allocator/GC/codec contract is implemented, a small byte-array-only
+vertical slice is a useful next consumer: original guest construction,
+unsigned reads or output writes, alias/copy identity, bounded state and
+cross-process restore. Its accepted method set should exclude the unresolved
+cases and encoding/host effects until their contracts and proof are ready.

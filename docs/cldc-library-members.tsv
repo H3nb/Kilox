@@ -1,5 +1,191 @@
 # SPDX-License-Identifier: GPL-3.0-only
 type	kind	member	descriptor	access	throws	constant	backend	guest
+java.io.ByteArrayInputStream	constructor	<init>	([B)V	public			none	missing
+java.io.ByteArrayInputStream	constructor	<init>	([BII)V	public			none	missing
+java.io.ByteArrayInputStream	field	buf	[B	protected			none	missing
+java.io.ByteArrayInputStream	field	count	I	protected			none	missing
+java.io.ByteArrayInputStream	field	mark	I	protected			none	missing
+java.io.ByteArrayInputStream	field	pos	I	protected			none	missing
+java.io.ByteArrayInputStream	method	available	()I	public			none	missing
+java.io.ByteArrayInputStream	method	close	()V	public	java.io.IOException		none	missing
+java.io.ByteArrayInputStream	method	mark	(I)V	public			none	missing
+java.io.ByteArrayInputStream	method	markSupported	()Z	public			none	missing
+java.io.ByteArrayInputStream	method	read	()I	public			none	missing
+java.io.ByteArrayInputStream	method	read	([BII)I	public			none	missing
+java.io.ByteArrayInputStream	method	reset	()V	public			none	missing
+java.io.ByteArrayInputStream	method	skip	(J)J	public			none	missing
+java.io.ByteArrayOutputStream	constructor	<init>	()V	public			none	missing
+java.io.ByteArrayOutputStream	constructor	<init>	(I)V	public			none	missing
+java.io.ByteArrayOutputStream	field	buf	[B	protected			none	missing
+java.io.ByteArrayOutputStream	field	count	I	protected			none	missing
+java.io.ByteArrayOutputStream	method	close	()V	public	java.io.IOException		none	missing
+java.io.ByteArrayOutputStream	method	reset	()V	public			none	missing
+java.io.ByteArrayOutputStream	method	size	()I	public			none	missing
+java.io.ByteArrayOutputStream	method	toByteArray	()[B	public			none	missing
+java.io.ByteArrayOutputStream	method	toString	()Ljava/lang/String;	public			none	missing
+java.io.ByteArrayOutputStream	method	write	(I)V	public			none	missing
+java.io.ByteArrayOutputStream	method	write	([BII)V	public			none	missing
+java.io.DataInput	method	readBoolean	()Z	public	java.io.IOException		none	missing
+java.io.DataInput	method	readByte	()B	public	java.io.IOException		none	missing
+java.io.DataInput	method	readChar	()C	public	java.io.IOException		none	missing
+java.io.DataInput	method	readDouble	()D	public	java.io.IOException		none	missing
+java.io.DataInput	method	readFloat	()F	public	java.io.IOException		none	missing
+java.io.DataInput	method	readFully	([B)V	public	java.io.IOException		none	missing
+java.io.DataInput	method	readFully	([BII)V	public	java.io.IOException		none	missing
+java.io.DataInput	method	readInt	()I	public	java.io.IOException		none	missing
+java.io.DataInput	method	readLong	()J	public	java.io.IOException		none	missing
+java.io.DataInput	method	readShort	()S	public	java.io.IOException		none	missing
+java.io.DataInput	method	readUTF	()Ljava/lang/String;	public	java.io.IOException		none	missing
+java.io.DataInput	method	readUnsignedByte	()I	public	java.io.IOException		none	missing
+java.io.DataInput	method	readUnsignedShort	()I	public	java.io.IOException		none	missing
+java.io.DataInput	method	skipBytes	(I)I	public	java.io.IOException		none	missing
+java.io.DataInputStream	constructor	<init>	(Ljava/io/InputStream;)V	public			none	missing
+java.io.DataInputStream	field	in	Ljava/io/InputStream;	protected			none	missing
+java.io.DataInputStream	method	available	()I	public	java.io.IOException		none	missing
+java.io.DataInputStream	method	close	()V	public	java.io.IOException		none	missing
+java.io.DataInputStream	method	mark	(I)V	public			none	missing
+java.io.DataInputStream	method	markSupported	()Z	public			none	missing
+java.io.DataInputStream	method	read	()I	public	java.io.IOException		none	missing
+java.io.DataInputStream	method	read	([B)I	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	read	([BII)I	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readBoolean	()Z	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readByte	()B	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readChar	()C	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readDouble	()D	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readFloat	()F	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readFully	([B)V	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readFully	([BII)V	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readInt	()I	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readLong	()J	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readShort	()S	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readUTF	()Ljava/lang/String;	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readUTF	(Ljava/io/DataInput;)Ljava/lang/String;	public static final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readUnsignedByte	()I	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	readUnsignedShort	()I	public final	java.io.IOException		none	missing
+java.io.DataInputStream	method	reset	()V	public	java.io.IOException		none	missing
+java.io.DataInputStream	method	skip	(J)J	public	java.io.IOException		none	missing
+java.io.DataInputStream	method	skipBytes	(I)I	public final	java.io.IOException		none	missing
+java.io.DataOutput	method	write	(I)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	write	([B)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	write	([BII)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeBoolean	(Z)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeByte	(I)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeChar	(I)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeChars	(Ljava/lang/String;)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeDouble	(D)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeFloat	(F)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeInt	(I)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeLong	(J)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeShort	(I)V	public	java.io.IOException		none	missing
+java.io.DataOutput	method	writeUTF	(Ljava/lang/String;)V	public	java.io.IOException		none	missing
+java.io.DataOutputStream	constructor	<init>	(Ljava/io/OutputStream;)V	public			none	missing
+java.io.DataOutputStream	field	out	Ljava/io/OutputStream;	protected			none	missing
+java.io.DataOutputStream	method	close	()V	public	java.io.IOException		none	missing
+java.io.DataOutputStream	method	flush	()V	public	java.io.IOException		none	missing
+java.io.DataOutputStream	method	write	(I)V	public	java.io.IOException		none	missing
+java.io.DataOutputStream	method	write	([BII)V	public	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeBoolean	(Z)V	public final	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeByte	(I)V	public final	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeChar	(I)V	public final	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeChars	(Ljava/lang/String;)V	public final	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeDouble	(D)V	public final	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeFloat	(F)V	public final	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeInt	(I)V	public final	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeLong	(J)V	public final	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeShort	(I)V	public final	java.io.IOException		none	missing
+java.io.DataOutputStream	method	writeUTF	(Ljava/lang/String;)V	public final	java.io.IOException		none	missing
+java.io.EOFException	constructor	<init>	()V	public			none	missing
+java.io.EOFException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.io.IOException	constructor	<init>	()V	public			none	missing
+java.io.IOException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.io.InputStream	constructor	<init>	()V	public			none	missing
+java.io.InputStream	method	available	()I	public	java.io.IOException		none	missing
+java.io.InputStream	method	close	()V	public	java.io.IOException		none	missing
+java.io.InputStream	method	mark	(I)V	public			none	missing
+java.io.InputStream	method	markSupported	()Z	public			none	missing
+java.io.InputStream	method	read	()I	public abstract	java.io.IOException		none	missing
+java.io.InputStream	method	read	([B)I	public	java.io.IOException		none	missing
+java.io.InputStream	method	read	([BII)I	public	java.io.IOException		none	missing
+java.io.InputStream	method	reset	()V	public	java.io.IOException		none	missing
+java.io.InputStream	method	skip	(J)J	public	java.io.IOException		none	missing
+java.io.InputStreamReader	constructor	<init>	(Ljava/io/InputStream;)V	public			none	missing
+java.io.InputStreamReader	constructor	<init>	(Ljava/io/InputStream;Ljava/lang/String;)V	public	java.io.UnsupportedEncodingException		none	missing
+java.io.InputStreamReader	method	close	()V	public	java.io.IOException		none	missing
+java.io.InputStreamReader	method	mark	(I)V	public	java.io.IOException		none	missing
+java.io.InputStreamReader	method	markSupported	()Z	public			none	missing
+java.io.InputStreamReader	method	read	()I	public	java.io.IOException		none	missing
+java.io.InputStreamReader	method	read	([CII)I	public	java.io.IOException		none	missing
+java.io.InputStreamReader	method	ready	()Z	public	java.io.IOException		none	missing
+java.io.InputStreamReader	method	reset	()V	public	java.io.IOException		none	missing
+java.io.InputStreamReader	method	skip	(J)J	public	java.io.IOException		none	missing
+java.io.InterruptedIOException	constructor	<init>	()V	public			none	missing
+java.io.InterruptedIOException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.io.InterruptedIOException	field	bytesTransferred	I	public			none	missing
+java.io.OutputStream	constructor	<init>	()V	public			none	missing
+java.io.OutputStream	method	close	()V	public	java.io.IOException		none	missing
+java.io.OutputStream	method	flush	()V	public	java.io.IOException		none	missing
+java.io.OutputStream	method	write	(I)V	public abstract	java.io.IOException		none	missing
+java.io.OutputStream	method	write	([B)V	public	java.io.IOException		none	missing
+java.io.OutputStream	method	write	([BII)V	public	java.io.IOException		none	missing
+java.io.OutputStreamWriter	constructor	<init>	(Ljava/io/OutputStream;)V	public			none	missing
+java.io.OutputStreamWriter	constructor	<init>	(Ljava/io/OutputStream;Ljava/lang/String;)V	public	java.io.UnsupportedEncodingException		none	missing
+java.io.OutputStreamWriter	method	close	()V	public	java.io.IOException		none	missing
+java.io.OutputStreamWriter	method	flush	()V	public	java.io.IOException		none	missing
+java.io.OutputStreamWriter	method	write	(I)V	public	java.io.IOException		none	missing
+java.io.OutputStreamWriter	method	write	(Ljava/lang/String;II)V	public	java.io.IOException		none	missing
+java.io.OutputStreamWriter	method	write	([CII)V	public	java.io.IOException		none	missing
+java.io.PrintStream	constructor	<init>	(Ljava/io/OutputStream;)V	public			none	missing
+java.io.PrintStream	method	checkError	()Z	public			none	missing
+java.io.PrintStream	method	close	()V	public			none	missing
+java.io.PrintStream	method	flush	()V	public			none	missing
+java.io.PrintStream	method	print	(C)V	public			none	missing
+java.io.PrintStream	method	print	(D)V	public			none	missing
+java.io.PrintStream	method	print	(F)V	public			none	missing
+java.io.PrintStream	method	print	(I)V	public			none	missing
+java.io.PrintStream	method	print	(J)V	public			none	missing
+java.io.PrintStream	method	print	(Ljava/lang/Object;)V	public			none	missing
+java.io.PrintStream	method	print	(Ljava/lang/String;)V	public			none	missing
+java.io.PrintStream	method	print	(Z)V	public			none	missing
+java.io.PrintStream	method	print	([C)V	public			none	missing
+java.io.PrintStream	method	println	()V	public			none	missing
+java.io.PrintStream	method	println	(C)V	public			none	missing
+java.io.PrintStream	method	println	(D)V	public			none	missing
+java.io.PrintStream	method	println	(F)V	public			none	missing
+java.io.PrintStream	method	println	(I)V	public			none	missing
+java.io.PrintStream	method	println	(J)V	public			none	missing
+java.io.PrintStream	method	println	(Ljava/lang/Object;)V	public			none	missing
+java.io.PrintStream	method	println	(Ljava/lang/String;)V	public			none	missing
+java.io.PrintStream	method	println	(Z)V	public			none	missing
+java.io.PrintStream	method	println	([C)V	public			none	missing
+java.io.PrintStream	method	setError	()V	protected			none	missing
+java.io.PrintStream	method	write	(I)V	public			none	missing
+java.io.PrintStream	method	write	([BII)V	public			none	missing
+java.io.Reader	constructor	<init>	()V	protected			none	missing
+java.io.Reader	constructor	<init>	(Ljava/lang/Object;)V	protected			none	missing
+java.io.Reader	field	lock	Ljava/lang/Object;	protected			none	missing
+java.io.Reader	method	close	()V	public abstract	java.io.IOException		none	missing
+java.io.Reader	method	mark	(I)V	public	java.io.IOException		none	missing
+java.io.Reader	method	markSupported	()Z	public			none	missing
+java.io.Reader	method	read	()I	public	java.io.IOException		none	missing
+java.io.Reader	method	read	([C)I	public	java.io.IOException		none	missing
+java.io.Reader	method	read	([CII)I	public abstract	java.io.IOException		none	missing
+java.io.Reader	method	ready	()Z	public	java.io.IOException		none	missing
+java.io.Reader	method	reset	()V	public	java.io.IOException		none	missing
+java.io.Reader	method	skip	(J)J	public	java.io.IOException		none	missing
+java.io.UTFDataFormatException	constructor	<init>	()V	public			none	missing
+java.io.UTFDataFormatException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.io.UnsupportedEncodingException	constructor	<init>	()V	public			none	missing
+java.io.UnsupportedEncodingException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.io.Writer	constructor	<init>	()V	protected			none	missing
+java.io.Writer	constructor	<init>	(Ljava/lang/Object;)V	protected			none	missing
+java.io.Writer	field	lock	Ljava/lang/Object;	protected			none	missing
+java.io.Writer	method	close	()V	public abstract	java.io.IOException		none	missing
+java.io.Writer	method	flush	()V	public abstract	java.io.IOException		none	missing
+java.io.Writer	method	write	(I)V	public	java.io.IOException		none	missing
+java.io.Writer	method	write	(Ljava/lang/String;)V	public	java.io.IOException		none	missing
+java.io.Writer	method	write	(Ljava/lang/String;II)V	public	java.io.IOException		none	missing
+java.io.Writer	method	write	([C)V	public	java.io.IOException		none	missing
+java.io.Writer	method	write	([CII)V	public abstract	java.io.IOException		none	missing
 java.lang.Character	constructor	<init>	(C)V	public			none	missing
 java.lang.Character	field	MAX_RADIX	I	public static final		36	none	missing
 java.lang.Character	field	MAX_VALUE	C	public static final		65535	none	missing
