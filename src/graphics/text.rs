@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Explicit host bitmap text, independent of guest Font identity and saved state.
+//! Layout uses MIDP 2.0 Font metrics and Graphics text-anchor contracts. Literal
+//! UTF-16 traversal and control/fallback behavior below are project policy,
+//! not a guest language-layout contract. Font data retains upstream licensing.
+
+use super::{source_over, Graphics};
+use crate::surface::Point;
+
+pub const MAX_TEXT_UNITS: usize = 1_048_576;
+const RECORD_BYTES: usize = 33;
+const HEADER_BYTES: usize = 16;
+const DATA_BYTES: usize = HEADER_BYTES + 65536 * RECORD_BYTES;
+const UNIFONT: &[u8; DATA_BYTES] = include_bytes!("../../assets/fonts/unifont-17.0.05/bitmap.bin");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextError {
+    InvalidAnchor,
+    InvalidRange,
+    TextLimitExceeded,
+}
+
+impl std::fmt::Display for TextError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidAnchor => "invalid text anchor flags",
+            Self::InvalidRange => "text range is outside the UTF-16 slice",
+            Self::TextLimitExceeded => "text exceeds the backend code-unit limit",
+        })
+    }
+}
+impl std::error::Error for TextError {}
+
+/// Immutable, pinned bitmap data. This is not javax.microedition.lcdui.Font.
+/// No host font lookup, glyph cache, shaping engine or saved resource is owned.
+#[derive(Clone, Copy)]
+pub struct BitmapFont {
+    data: &'static [u8; DATA_BYTES],
+}
+
+impl std::fmt::Debug for BitmapFont {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BitmapFont(Unifont 17.0.05)")
+    }
+}
+
+impl BitmapFont {
+    pub const fn unifont() -> Self {
+        Self { data: UNIFONT }
+    }
+
+    pub fn height(self) -> u32 {
+        u32::from(word(&self.data[8..10]))
+    }
+
+    pub fn baseline(self) -> u32 {
+        u32::from(word(&self.data[10..12]))
+    }
+
+    /// Advance of one UTF-16 unit, including the font's inter-character space.
+    /// C0/C1 controls, surrogate units and absent glyphs use U+FFFD. Pairs are
+    /// not combined; tabs/newlines do not move the pen to another position/line.
+    pub fn char_width(self, unit: u16) -> u32 {
+        u32::from(self.glyph(unit).width)
+    }
+
+    /// Measures literal code-unit order; no kerning, bidi, composition or shaping.
+    pub fn measure(self, units: &[u16]) -> Result<u32, TextError> {
+        if units.len() > MAX_TEXT_UNITS {
+            return Err(TextError::TextLimitExceeded);
+        }
+        Ok(units.iter().map(|unit| self.char_width(*unit)).sum())
+    }
+
+    /// Empty ranges at the end are valid. Only the selected range is measured
+    /// against MAX_TEXT_UNITS; invalid bounds cannot partially measure or draw.
+    pub fn measure_range(self, units: &[u16], offset: i32, length: i32) -> Result<u32, TextError> {
+        self.measure(selected(units, offset, length)?)
+    }
+
+    fn glyph(self, unit: u16) -> Glyph {
+        let mut offset = HEADER_BYTES + usize::from(unit) * RECORD_BYTES;
+        if unit <= 0x1f
+            || (0x7f..=0x9f).contains(&unit)
+            || (0xd800..=0xdfff).contains(&unit)
+            || self.data[offset] == 0
+        {
+            let fallback = word(&self.data[12..14]);
+            offset = HEADER_BYTES + usize::from(fallback) * RECORD_BYTES;
+        }
+        Glyph {
+            width: self.data[offset],
+            rows: &self.data[offset + 1..offset + RECORD_BYTES],
+        }
+    }
+}
+
+struct Glyph {
+    width: u8,
+    rows: &'static [u8],
+}
+
+fn word(bytes: &[u8]) -> u16 {
+    u16::from_be_bytes([bytes[0], bytes[1]])
+}
+
+fn selected(units: &[u16], offset: i32, length: i32) -> Result<&[u16], TextError> {
+    let start = usize::try_from(offset).map_err(|_| TextError::InvalidRange)?;
+    let count = usize::try_from(length).map_err(|_| TextError::InvalidRange)?;
+    let end = start.checked_add(count).ok_or(TextError::InvalidRange)?;
+    units.get(start..end).ok_or(TextError::InvalidRange)
+}
+
+struct TextAnchor(i32);
+
+impl TryFrom<i32> for TextAnchor {
+    type Error = TextError;
+
+    fn try_from(value: i32) -> Result<Self, Self::Error> {
+        let value = if value == 0 { 4 | 16 } else { value };
+        if value & !(1 | 4 | 8 | 16 | 32 | 64) != 0
+            || !matches!(value & (1 | 4 | 8), 1 | 4 | 8)
+            || !matches!(value & (16 | 32 | 64), 16 | 32 | 64)
+        {
+            return Err(TextError::InvalidAnchor);
+        }
+        Ok(Self(value))
+    }
+}
+
+impl TextAnchor {
+    fn offsets(&self, width: u32, font: BitmapFont) -> (i64, i64) {
+        let x = match self.0 & (1 | 4 | 8) {
+            1 => width / 2,
+            8 => width,
+            _ => 0,
+        };
+        let y = match self.0 & (16 | 32 | 64) {
+            32 => font.height(),
+            64 => font.baseline(),
+            _ => 0,
+        };
+        (i64::from(x), i64::from(y))
+    }
+}
+
+impl Graphics<'_> {
+    /// Draws with the explicit font and current color, translation and clip.
+    /// Text anchors use LEFT/HCENTER/RIGHT and TOP/BASELINE/BOTTOM; zero means
+    /// TOP|LEFT. VCENTER is invalid. All validation precedes destination writes.
+    /// No font is installed in GraphicsState and no runtime buffer is allocated.
+    pub fn draw_text(
+        &mut self,
+        font: BitmapFont,
+        units: &[u16],
+        position: Point,
+        anchor: i32,
+    ) -> Result<(), TextError> {
+        let anchor = TextAnchor::try_from(anchor)?;
+        let width = font.measure(units)?;
+        let clip = self.state.clip;
+        if units.is_empty() || clip.width == 0 || clip.height == 0 || self.state.alpha() == 0 {
+            return Ok(());
+        }
+        let (dx, dy) = anchor.offsets(width, font);
+        let mut x = i64::from(position.x) + i64::from(self.state.translation.x) - dx;
+        let y = i64::from(position.y) + i64::from(self.state.translation.y) - dy;
+        let top = y.max(i64::from(clip.origin.y));
+        let bottom =
+            (y + i64::from(font.height())).min(i64::from(clip.origin.y) + i64::from(clip.height));
+        if top >= bottom {
+            return Ok(());
+        }
+        let left = i64::from(clip.origin.x);
+        let right = left + i64::from(clip.width);
+        let stride = self.target.dimensions().0 as usize;
+        let color = self.state.color;
+        let pixels = self.target.pixels_mut();
+        for unit in units {
+            if x >= right {
+                break;
+            }
+            let glyph = font.glyph(*unit);
+            let end = x + i64::from(glyph.width);
+            let first = x.max(left);
+            let last = end.min(right);
+            if first < last {
+                for row in top..bottom {
+                    let bits = word(&glyph.rows[(row - y) as usize * 2..]);
+                    for column in first..last {
+                        if bits & (0x8000 >> (column - x)) != 0 {
+                            let index = row as usize * stride + column as usize;
+                            pixels[index] = source_over(color, pixels[index]);
+                        }
+                    }
+                }
+            }
+            x = end;
+        }
+        Ok(())
+    }
+
+    pub fn draw_text_range(
+        &mut self,
+        font: BitmapFont,
+        units: &[u16],
+        offset: i32,
+        length: i32,
+        position: Point,
+        anchor: i32,
+    ) -> Result<(), TextError> {
+        self.draw_text(font, selected(units, offset, length)?, position, anchor)
+    }
+}

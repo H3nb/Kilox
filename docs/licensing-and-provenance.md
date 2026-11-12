@@ -145,6 +145,30 @@ text. The parser does not select a MIDlet, interpret JAD attributes,
 or authorize signed content. The JSR 118 implementation-use question
 remains separate.
 
+## Bundled bitmap font data
+
+The host text backend uses pinned **GNU Unifont 17.0.05** data, separately
+licensed from our original GPL-3.0-only Rust/Python code. The complete editable
+aggregate HEX gzip and corresponding BDF gzip are retained with upstream
+README/COPYING/OFL and relevant attribution/source notices. Their actual hashes,
+copyright property, source scope and offline reproduction are recorded in the
+[asset directory](../assets/fonts/unifont-17.0.05/README.md) and its manifest.
+The archive was obtained from the
+[official release](https://unifoundry.com/pub/unifont/unifont-17.0.05/).
+Its source tarball and unused upstream font utilities are not bundled.
+
+The release README grants GPLv2-or-later for source, and compiled fonts add
+the GNU Font Embedding Exception; the actual BDF header additionally offers
+OFL 1.1. The chosen integration basis uses the permitted GPLv3 option, preserving
+all original notices, exceptions and license options. It does not relabel these
+third-party glyphs as originally authored GPL-3.0-only, rely on the embedding
+exception for executable licensing, or assume OFL fonts can be relicensed GPL.
+Font-source sufficiency remains part of release review. The supplied editable
+HEX/BDF and project converter rebuild this packing stage offline; regeneration
+of the upstream aggregate from earlier design/component layers is not claimed.
+No upstream VM, SDK, proprietary handset font or font conversion code was used.
+Glyph repertoire is not proof of shaping, bidi, text API behavior or MIDP rights.
+
 ## Release gate
 
 Before first public code release or compatibility marketing, verify the source license and notices; specification/JSR implementation and trademark terms; binary fixture provenance; dependency obligations; packaging of corresponding source; and integration implications. Record open legal issues as blockers rather than declaring them resolved from technical tests.

@@ -8,6 +8,7 @@ use crate::surface::{pixel_count, Point, Rect, Surface};
 
 pub mod image;
 pub mod nokia;
+pub mod text;
 mod triangle;
 
 /// Signed extents preserve the empty-rectangle behavior of LCDUI operations.

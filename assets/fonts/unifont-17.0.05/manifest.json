@@ -1,0 +1,80 @@
+{
+  "version": "17.0.05",
+  "source_url": "https://unifoundry.com/pub/unifont/unifont-17.0.05/font-builds/",
+  "source_archive_url": "https://unifoundry.com/pub/unifont/unifont-17.0.05/unifont-17.0.05.tar.gz",
+  "source_archive_bytes": 41506878,
+  "source_archive_sha256": "f287cffb26e22723aa36e6684869b0f3ff3bfb822c4b01008bd847911ec1b631",
+  "inputs": [
+    {
+      "path": "unifont-17.0.05.bdf.gz",
+      "sha256": "db0111c066edfe7583f0d77adbecbba463f00643a37dc3b9651ae9349543487f",
+      "decoded_sha256": "b091329695a70ab5f44e940d43bdc0e6204b03671df96b08c53bcf0ac85fde46"
+    },
+    {
+      "path": "unifont-17.0.05.hex.gz",
+      "sha256": "2ae5311c8e123e9e85f5331cd012aa99757071df23243f1487fdbf8f3acd86be",
+      "decoded_sha256": "fd79af3613ec1b984a98d33428fdd43fcf06018d18059960d78edeb63d958622"
+    }
+  ],
+  "converter": "tools/convert_unifont.py",
+  "converter_sha256_lf": "1dbbaa18c8c8c5e649e640dbba63b6c24918d95c055f9327e8fe65fec8ef9c17",
+  "output": "bitmap.bin",
+  "bytes": 2162704,
+  "sha256": "d16807327fd943316c30e46a02c2de222b9b1ea9ab0c66c9e34ea60464bec2fa",
+  "glyph_count": 57086,
+  "height": 16,
+  "baseline": 14,
+  "fallback": 65533,
+  "format": "J2MEBF01; u16be height,baseline,fallback,reserved; 65536 records of width:u8 + 16 left-aligned u16be rows; width0 means absent",
+  "license": "Upstream font: GPL-2.0-or-later with GNU Font Embedding Exception; compiled font also offers OFL-1.1; original notices and options retained. Project converter is GPL-3.0-only.",
+  "font_copyright": {
+    "path": "COPYRIGHT.font",
+    "sha256": "2cda4009364feab3375529c0e219f3059f04b55d2c5fe4559f3ec4a20a142398"
+  },
+  "notices": [
+    {
+      "path": "upstream/COPYING",
+      "sha256": "cd2785c2b8e0a01d203560265b2d2d47cdb1401d2707d25918ac5531bcdba947"
+    },
+    {
+      "path": "upstream/font/plane00/alt/hangul/README",
+      "sha256": "294a05aab47cf7b43e3d572f2c9fa72b888c3502b73875d560f2ce319300bb7f"
+    },
+    {
+      "path": "upstream/font/plane00/alt/README",
+      "sha256": "b3fbc59f284a5ea92ebdd8a3d9d71b3689dd3ada1e443e4b832a328c24a908ca"
+    },
+    {
+      "path": "upstream/font/plane00/hangul/README-hangul",
+      "sha256": "171157704f786122a63ee4f2c61e56aee9553f6e6bed6b04b6d635810038de9c"
+    },
+    {
+      "path": "upstream/font/plane00/hangul-johab1044/README",
+      "sha256": "664446db62039b17e7bc0d45f81138729825e96447b4fa5ac0a63ee0f57c8eed"
+    },
+    {
+      "path": "upstream/font/plane00/README",
+      "sha256": "45bdf9e1e2747b4383dff2166e176b712a1feecd9e7ffb6a6ffc58891b764521"
+    },
+    {
+      "path": "upstream/font/plane01/README",
+      "sha256": "758247c4b0f2eb992a7bc905bab8d4db5399afffb183372de051bb9be21f34ae"
+    },
+    {
+      "path": "upstream/font/plane02/README",
+      "sha256": "b448134c3ddad12c835fc20ea69c0050a11ed6f6b42daf607c4ca95a69638ab1"
+    },
+    {
+      "path": "upstream/font/README.font",
+      "sha256": "1bb6119be1bb8d05d48f68dcb31d7ece249a9455ef91fc2d9a4c1802c555a175"
+    },
+    {
+      "path": "upstream/OFL-1.1.txt",
+      "sha256": "869692af094c57fb7258c57fe26820c759319603321d0ffeb278de3651763ded"
+    },
+    {
+      "path": "upstream/README",
+      "sha256": "0c35716b811d92631b60c92c1ab6a650e5da486f82896c1e87aaef931eb9336a"
+    }
+  ]
+}

@@ -194,6 +194,55 @@ The runtime must also bound aggregate image count and pixel bytes; a per-image
 pixel bound is not an aggregate guest heap policy.
 Backend-only callers still own their own target association and persistence.
 
+## Explicit host bitmap text
+
+`graphics::text::BitmapFont::unifont` selects the immutable pinned GNU Unifont
+17.0.05 data. `measure`, `measure_range` and `char_width` report literal UTF-16
+advances; `Graphics::draw_text` and `draw_text_range` receive that font explicitly.
+They do not install a font in GraphicsState, create guest Font identities, add
+saved fields, or admit guest drawString/drawChars calls. Face/style/size selection,
+scaling, kerning, shaping and bidi are not implemented by this increment.
+
+The API/layout basis is **MIDP 2.0**
+[Font](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Font.html)
+metrics and the
+[Graphics text-anchor contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html).
+Widths include inter-character advance; height includes the line spacing below
+the glyphs. The chosen BDF explicitly provides height 16 and baseline 14. Each
+glyph advances 8 or 16 pixels, matching its bitmap box. TOP, BASELINE and BOTTOM
+anchors use those same metrics, together with LEFT, HCENTER or RIGHT; zero is
+TOP|LEFT. VCENTER, missing axes, multiple values per axis and unknown flags are
+invalid for text. ImageAnchor is deliberately separate. Centering uses integer
+width/2 as in the API examples. These contracts do not prescribe handset pixels.
+
+Project backend policy is one glyph per UTF-16 unit in logical left-to-right
+order. C0/C1 controls, surrogate units and absent glyphs use U+FFFD with its
+8-pixel advance; tabs/newlines do not reposition the pen. Surrogate pairs become
+two fallback glyphs. Other mapped units use the pinned glyph even when its
+linguistic meaning would require combining or contextual layout. The font's
+57,086 BMP glyphs therefore do not imply full Unicode, language or shaping
+support. This is not yet a guest text contract. The source/licensing basis and
+original notices are retained in the [font assets](../assets/fonts/unifont-17.0.05/README.md).
+
+Measurement and drawing accept at most 1,048,576 selected units. Ranges allow
+nonnegative length and an empty range at the end. Invalid range/anchor/limit
+errors occur before drawing, including when the clip is empty or color alpha
+is zero. Positions, translations and anchor offsets are combined in i64 before
+clipping. Drawing traverses immutable row masks directly, allocates no runtime
+text buffer, preserves drawing state and only visits clipped glyph pixels.
+It uses the same straight-ARGB source-over operation as the other CPU primitives;
+ordinary LCDUI colors remain opaque, while the existing Nokia ARGB backend
+color extension retains its existing alpha policy. That extension is not a
+new standard MIDP alpha requirement for text.
+
+Original backend tests exercise real Latin/CJK/Hangul masks, metrics, fallback,
+range/anchor atomicity, widened coordinates, clipped translation and compositing.
+`cargo run --locked --example text_probe -- output.png` writes a native Surface
+QA image with ASCII/CJK/Hangul, aligned TOP/BASELINE/BOTTOM text and clipping.
+It uses the bundled glyphs and existing PNG encoder, with no system font or
+image-generation oracle. This remains host backend evidence, not guest Font,
+commercial-game or device qualification.
+
 ## PNG image backend
 
 `RasterImage::from_png` decodes an immutable image without VM heap identities
@@ -361,7 +410,7 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-Fonts, DOTTED strokes, arcs, resource/stream image factories, high-level screens,
+Guest Font selection, DOTTED strokes, arcs, resource/stream image factories, high-level screens,
 serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
