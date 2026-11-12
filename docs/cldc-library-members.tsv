@@ -186,6 +186,29 @@ java.io.Writer	method	write	(Ljava/lang/String;)V	public	java.io.IOException		no
 java.io.Writer	method	write	(Ljava/lang/String;II)V	public	java.io.IOException		none	missing
 java.io.Writer	method	write	([C)V	public	java.io.IOException		none	missing
 java.io.Writer	method	write	([CII)V	public abstract	java.io.IOException		none	missing
+java.lang.ArithmeticException	constructor	<init>	()V	public			none	missing
+java.lang.ArithmeticException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.ArrayIndexOutOfBoundsException	constructor	<init>	()V	public			none	missing
+java.lang.ArrayIndexOutOfBoundsException	constructor	<init>	(I)V	public			none	missing
+java.lang.ArrayIndexOutOfBoundsException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.ArrayStoreException	constructor	<init>	()V	public			none	missing
+java.lang.ArrayStoreException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.Boolean	constructor	<init>	(Z)V	public			none	missing
+java.lang.Boolean	field	FALSE	Ljava/lang/Boolean;	public static final			none	missing
+java.lang.Boolean	field	TRUE	Ljava/lang/Boolean;	public static final			none	missing
+java.lang.Boolean	method	booleanValue	()Z	public			none	missing
+java.lang.Boolean	method	equals	(Ljava/lang/Object;)Z	public			none	missing
+java.lang.Boolean	method	hashCode	()I	public			none	missing
+java.lang.Boolean	method	toString	()Ljava/lang/String;	public			none	missing
+java.lang.Byte	constructor	<init>	(B)V	public			none	missing
+java.lang.Byte	field	MAX_VALUE	B	public static final		127	none	missing
+java.lang.Byte	field	MIN_VALUE	B	public static final		-128	none	missing
+java.lang.Byte	method	byteValue	()B	public			none	missing
+java.lang.Byte	method	equals	(Ljava/lang/Object;)Z	public			none	missing
+java.lang.Byte	method	hashCode	()I	public			none	missing
+java.lang.Byte	method	parseByte	(Ljava/lang/String;)B	public static	java.lang.NumberFormatException		none	missing
+java.lang.Byte	method	parseByte	(Ljava/lang/String;I)B	public static	java.lang.NumberFormatException		none	missing
+java.lang.Byte	method	toString	()Ljava/lang/String;	public			none	missing
 java.lang.Character	constructor	<init>	(C)V	public			none	missing
 java.lang.Character	field	MAX_RADIX	I	public static final		36	none	missing
 java.lang.Character	field	MAX_VALUE	C	public static final		65535	none	missing
@@ -201,6 +224,84 @@ java.lang.Character	method	isUpperCase	(C)Z	public static			none	missing
 java.lang.Character	method	toLowerCase	(C)C	public static			none	missing
 java.lang.Character	method	toString	()Ljava/lang/String;	public			none	missing
 java.lang.Character	method	toUpperCase	(C)C	public static			none	missing
+java.lang.Class	method	forName	(Ljava/lang/String;)Ljava/lang/Class;	public static	java.lang.ClassNotFoundException		none	missing
+java.lang.Class	method	getName	()Ljava/lang/String;	public			none	missing
+java.lang.Class	method	getResourceAsStream	(Ljava/lang/String;)Ljava/io/InputStream;	public			none	missing
+java.lang.Class	method	isArray	()Z	public			none	missing
+java.lang.Class	method	isAssignableFrom	(Ljava/lang/Class;)Z	public			none	missing
+java.lang.Class	method	isInstance	(Ljava/lang/Object;)Z	public			none	missing
+java.lang.Class	method	isInterface	()Z	public			none	missing
+java.lang.Class	method	newInstance	()Ljava/lang/Object;	public	java.lang.InstantiationException,java.lang.IllegalAccessException		none	missing
+java.lang.Class	method	toString	()Ljava/lang/String;	public			none	missing
+java.lang.ClassCastException	constructor	<init>	()V	public			none	missing
+java.lang.ClassCastException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.ClassNotFoundException	constructor	<init>	()V	public			none	missing
+java.lang.ClassNotFoundException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.Double	constructor	<init>	(D)V	public			none	missing
+java.lang.Double	field	MAX_VALUE	D	public static final		1.7976931348623157E308	none	missing
+java.lang.Double	field	MIN_VALUE	D	public static final		4.9E-324	none	missing
+java.lang.Double	field	NEGATIVE_INFINITY	D	public static final		-1d/0d	none	missing
+java.lang.Double	field	NaN	D	public static final		0d/0d	none	missing
+java.lang.Double	field	POSITIVE_INFINITY	D	public static final		1d/0d	none	missing
+java.lang.Double	method	byteValue	()B	public			none	missing
+java.lang.Double	method	doubleToLongBits	(D)J	public static			none	missing
+java.lang.Double	method	doubleValue	()D	public			none	missing
+java.lang.Double	method	equals	(Ljava/lang/Object;)Z	public			none	missing
+java.lang.Double	method	floatValue	()F	public			none	missing
+java.lang.Double	method	hashCode	()I	public			none	missing
+java.lang.Double	method	intValue	()I	public			none	missing
+java.lang.Double	method	isInfinite	()Z	public			none	missing
+java.lang.Double	method	isInfinite	(D)Z	public static			none	missing
+java.lang.Double	method	isNaN	()Z	public			none	missing
+java.lang.Double	method	isNaN	(D)Z	public static			none	missing
+java.lang.Double	method	longBitsToDouble	(J)D	public static			none	missing
+java.lang.Double	method	longValue	()J	public			none	missing
+java.lang.Double	method	parseDouble	(Ljava/lang/String;)D	public static	java.lang.NumberFormatException		none	missing
+java.lang.Double	method	shortValue	()S	public			none	missing
+java.lang.Double	method	toString	()Ljava/lang/String;	public			none	missing
+java.lang.Double	method	toString	(D)Ljava/lang/String;	public static			none	missing
+java.lang.Double	method	valueOf	(Ljava/lang/String;)Ljava/lang/Double;	public static	java.lang.NumberFormatException		none	missing
+java.lang.Error	constructor	<init>	()V	public			none	missing
+java.lang.Error	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.Exception	constructor	<init>	()V	public			bootstrap-constructor	partial
+java.lang.Exception	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.Float	constructor	<init>	(D)V	public			none	missing
+java.lang.Float	constructor	<init>	(F)V	public			none	missing
+java.lang.Float	field	MAX_VALUE	F	public static final		3.4028234663852886E38f	none	missing
+java.lang.Float	field	MIN_VALUE	F	public static final		1.401298464324817E-45f	none	missing
+java.lang.Float	field	NEGATIVE_INFINITY	F	public static final		-1f/0f	none	missing
+java.lang.Float	field	NaN	F	public static final		0f/0f	none	missing
+java.lang.Float	field	POSITIVE_INFINITY	F	public static final		1f/0f	none	missing
+java.lang.Float	method	byteValue	()B	public			none	missing
+java.lang.Float	method	doubleValue	()D	public			none	missing
+java.lang.Float	method	equals	(Ljava/lang/Object;)Z	public			none	missing
+java.lang.Float	method	floatToIntBits	(F)I	public static			none	missing
+java.lang.Float	method	floatValue	()F	public			none	missing
+java.lang.Float	method	hashCode	()I	public			none	missing
+java.lang.Float	method	intBitsToFloat	(I)F	public static			none	missing
+java.lang.Float	method	intValue	()I	public			none	missing
+java.lang.Float	method	isInfinite	()Z	public			none	missing
+java.lang.Float	method	isInfinite	(F)Z	public static			none	missing
+java.lang.Float	method	isNaN	()Z	public			none	missing
+java.lang.Float	method	isNaN	(F)Z	public static			none	missing
+java.lang.Float	method	longValue	()J	public			none	missing
+java.lang.Float	method	parseFloat	(Ljava/lang/String;)F	public static	java.lang.NumberFormatException		none	missing
+java.lang.Float	method	shortValue	()S	public			none	missing
+java.lang.Float	method	toString	()Ljava/lang/String;	public			none	missing
+java.lang.Float	method	toString	(F)Ljava/lang/String;	public static			none	missing
+java.lang.Float	method	valueOf	(Ljava/lang/String;)Ljava/lang/Float;	public static	java.lang.NumberFormatException		none	missing
+java.lang.IllegalAccessException	constructor	<init>	()V	public			none	missing
+java.lang.IllegalAccessException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.IllegalArgumentException	constructor	<init>	()V	public			none	missing
+java.lang.IllegalArgumentException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.IllegalMonitorStateException	constructor	<init>	()V	public			bootstrap-constructor	partial
+java.lang.IllegalMonitorStateException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.IllegalThreadStateException	constructor	<init>	()V	public			none	missing
+java.lang.IllegalThreadStateException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.IndexOutOfBoundsException	constructor	<init>	()V	public			none	missing
+java.lang.IndexOutOfBoundsException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.InstantiationException	constructor	<init>	()V	public			none	missing
+java.lang.InstantiationException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.Integer	constructor	<init>	(I)V	public			none	missing
 java.lang.Integer	field	MAX_VALUE	I	public static final		2147483647	none	missing
 java.lang.Integer	field	MIN_VALUE	I	public static final		-2147483648	none	missing
@@ -222,6 +323,8 @@ java.lang.Integer	method	toString	(I)Ljava/lang/String;	public static			signed-i
 java.lang.Integer	method	toString	(II)Ljava/lang/String;	public static			signed-int-format	missing
 java.lang.Integer	method	valueOf	(Ljava/lang/String;)Ljava/lang/Integer;	public static	java.lang.NumberFormatException		none	missing
 java.lang.Integer	method	valueOf	(Ljava/lang/String;I)Ljava/lang/Integer;	public static	java.lang.NumberFormatException		none	missing
+java.lang.InterruptedException	constructor	<init>	()V	public			none	missing
+java.lang.InterruptedException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.Long	constructor	<init>	(J)V	public			none	missing
 java.lang.Long	field	MAX_VALUE	J	public static final		9223372036854775807	none	missing
 java.lang.Long	field	MIN_VALUE	J	public static final		-9223372036854775808	none	missing
@@ -235,6 +338,67 @@ java.lang.Long	method	parseLong	(Ljava/lang/String;I)J	public static	java.lang.N
 java.lang.Long	method	toString	()Ljava/lang/String;	public			signed-long-format-only	missing
 java.lang.Long	method	toString	(J)Ljava/lang/String;	public static			signed-long-format	missing
 java.lang.Long	method	toString	(JI)Ljava/lang/String;	public static			signed-long-format	missing
+java.lang.Math	field	E	D	public static final		2.718281828459045	none	missing
+java.lang.Math	field	PI	D	public static final		3.141592653589793	none	missing
+java.lang.Math	method	abs	(D)D	public static			none	missing
+java.lang.Math	method	abs	(F)F	public static			none	missing
+java.lang.Math	method	abs	(I)I	public static			none	missing
+java.lang.Math	method	abs	(J)J	public static			none	missing
+java.lang.Math	method	ceil	(D)D	public static			none	missing
+java.lang.Math	method	cos	(D)D	public static			none	missing
+java.lang.Math	method	floor	(D)D	public static			none	missing
+java.lang.Math	method	max	(DD)D	public static			none	missing
+java.lang.Math	method	max	(FF)F	public static			none	missing
+java.lang.Math	method	max	(II)I	public static			none	missing
+java.lang.Math	method	max	(JJ)J	public static			none	missing
+java.lang.Math	method	min	(DD)D	public static			none	missing
+java.lang.Math	method	min	(FF)F	public static			none	missing
+java.lang.Math	method	min	(II)I	public static			none	missing
+java.lang.Math	method	min	(JJ)J	public static			none	missing
+java.lang.Math	method	sin	(D)D	public static			none	missing
+java.lang.Math	method	sqrt	(D)D	public static			none	missing
+java.lang.Math	method	tan	(D)D	public static			none	missing
+java.lang.Math	method	toDegrees	(D)D	public static			none	missing
+java.lang.Math	method	toRadians	(D)D	public static			none	missing
+java.lang.NegativeArraySizeException	constructor	<init>	()V	public			none	missing
+java.lang.NegativeArraySizeException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.NoClassDefFoundError	constructor	<init>	()V	public			none	missing
+java.lang.NoClassDefFoundError	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.NullPointerException	constructor	<init>	()V	public			bootstrap-constructor	partial
+java.lang.NullPointerException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.NumberFormatException	constructor	<init>	()V	public			none	missing
+java.lang.NumberFormatException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.Object	constructor	<init>	()V	public			bootstrap-constructor	partial
+java.lang.Object	method	equals	(Ljava/lang/Object;)Z	public			none	missing
+java.lang.Object	method	getClass	()Ljava/lang/Class;	public final			none	missing
+java.lang.Object	method	hashCode	()I	public			none	missing
+java.lang.Object	method	notify	()V	public final			none	missing
+java.lang.Object	method	notifyAll	()V	public final			none	missing
+java.lang.Object	method	toString	()Ljava/lang/String;	public			none	missing
+java.lang.Object	method	wait	()V	public final	java.lang.InterruptedException		none	missing
+java.lang.Object	method	wait	(J)V	public final	java.lang.InterruptedException		none	missing
+java.lang.Object	method	wait	(JI)V	public final	java.lang.InterruptedException		none	missing
+java.lang.OutOfMemoryError	constructor	<init>	()V	public			none	missing
+java.lang.OutOfMemoryError	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.Runnable	method	run	()V	public			none	missing
+java.lang.Runtime	method	exit	(I)V	public			none	missing
+java.lang.Runtime	method	freeMemory	()J	public			none	missing
+java.lang.Runtime	method	gc	()V	public			none	missing
+java.lang.Runtime	method	getRuntime	()Ljava/lang/Runtime;	public static			none	missing
+java.lang.Runtime	method	totalMemory	()J	public			none	missing
+java.lang.RuntimeException	constructor	<init>	()V	public			bootstrap-constructor	partial
+java.lang.RuntimeException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.SecurityException	constructor	<init>	()V	public			none	missing
+java.lang.SecurityException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.Short	constructor	<init>	(S)V	public			none	missing
+java.lang.Short	field	MAX_VALUE	S	public static final		32767	none	missing
+java.lang.Short	field	MIN_VALUE	S	public static final		-32768	none	missing
+java.lang.Short	method	equals	(Ljava/lang/Object;)Z	public			none	missing
+java.lang.Short	method	hashCode	()I	public			none	missing
+java.lang.Short	method	parseShort	(Ljava/lang/String;)S	public static	java.lang.NumberFormatException		none	missing
+java.lang.Short	method	parseShort	(Ljava/lang/String;I)S	public static	java.lang.NumberFormatException		none	missing
+java.lang.Short	method	shortValue	()S	public			none	missing
+java.lang.Short	method	toString	()Ljava/lang/String;	public			none	missing
 java.lang.String	constructor	<init>	()V	public			empty-content	missing
 java.lang.String	constructor	<init>	(Ljava/lang/String;)V	public			copy-units	missing
 java.lang.String	constructor	<init>	(Ljava/lang/StringBuffer;)V	public			none	missing
@@ -282,6 +446,82 @@ java.lang.String	method	valueOf	(Ljava/lang/Object;)Ljava/lang/String;	public st
 java.lang.String	method	valueOf	(Z)Ljava/lang/String;	public static			none	missing
 java.lang.String	method	valueOf	([C)Ljava/lang/String;	public static			copy-units	missing
 java.lang.String	method	valueOf	([CII)Ljava/lang/String;	public static			copy-range	missing
+java.lang.StringBuffer	constructor	<init>	()V	public			none	missing
+java.lang.StringBuffer	constructor	<init>	(I)V	public			none	missing
+java.lang.StringBuffer	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.StringBuffer	method	append	(C)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	(D)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	(F)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	(I)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	(J)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	(Ljava/lang/Object;)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	(Ljava/lang/String;)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	(Z)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	([C)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	([CII)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	capacity	()I	public			none	missing
+java.lang.StringBuffer	method	charAt	(I)C	public	?		none	missing
+java.lang.StringBuffer	method	delete	(II)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	deleteCharAt	(I)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	ensureCapacity	(I)V	public			none	missing
+java.lang.StringBuffer	method	getChars	(II[CI)V	public	?		none	missing
+java.lang.StringBuffer	method	insert	(IC)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	insert	(ID)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	insert	(IF)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	insert	(II)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	insert	(IJ)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	insert	(ILjava/lang/Object;)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	insert	(ILjava/lang/String;)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	insert	(IZ)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	insert	(I[C)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	length	()I	public			none	missing
+java.lang.StringBuffer	method	reverse	()Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	setCharAt	(IC)V	public	?		none	missing
+java.lang.StringBuffer	method	setLength	(I)V	public			none	missing
+java.lang.StringBuffer	method	toString	()Ljava/lang/String;	public	?		none	missing
+java.lang.StringIndexOutOfBoundsException	constructor	<init>	()V	public			none	missing
+java.lang.StringIndexOutOfBoundsException	constructor	<init>	(I)V	public			none	missing
+java.lang.StringIndexOutOfBoundsException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.System	field	err	Ljava/io/PrintStream;	public static final			none	missing
+java.lang.System	field	out	Ljava/io/PrintStream;	public static final			none	missing
+java.lang.System	method	arraycopy	(Ljava/lang/Object;ILjava/lang/Object;II)V	public static			arraycopy-int-byte-only	partial
+java.lang.System	method	currentTimeMillis	()J	public static			none	missing
+java.lang.System	method	exit	(I)V	public static			none	missing
+java.lang.System	method	gc	()V	public static			none	missing
+java.lang.System	method	getProperty	(Ljava/lang/String;)Ljava/lang/String;	public static			none	missing
+java.lang.System	method	identityHashCode	(Ljava/lang/Object;)I	public static			none	missing
+java.lang.Thread	constructor	<init>	()V	public			none	missing
+java.lang.Thread	constructor	<init>	(Ljava/lang/Runnable;)V	public			none	missing
+java.lang.Thread	constructor	<init>	(Ljava/lang/Runnable;Ljava/lang/String;)V	public			none	missing
+java.lang.Thread	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.Thread	field	MAX_PRIORITY	I	public static final		10	none	missing
+java.lang.Thread	field	MIN_PRIORITY	I	public static final		1	none	missing
+java.lang.Thread	field	NORM_PRIORITY	I	public static final		5	none	missing
+java.lang.Thread	method	activeCount	()I	public static			none	missing
+java.lang.Thread	method	currentThread	()Ljava/lang/Thread;	public static			none	missing
+java.lang.Thread	method	getName	()Ljava/lang/String;	public final			none	missing
+java.lang.Thread	method	getPriority	()I	public final			none	missing
+java.lang.Thread	method	interrupt	()V	public			none	missing
+java.lang.Thread	method	isAlive	()Z	public final			none	missing
+java.lang.Thread	method	join	()V	public final	java.lang.InterruptedException		none	missing
+java.lang.Thread	method	run	()V	public			none	missing
+java.lang.Thread	method	setPriority	(I)V	public final			none	missing
+java.lang.Thread	method	sleep	(J)V	public static	java.lang.InterruptedException		none	missing
+java.lang.Thread	method	start	()V	public			none	missing
+java.lang.Thread	method	toString	()Ljava/lang/String;	public			none	missing
+java.lang.Thread	method	yield	()V	public static			none	missing
+java.lang.Throwable	constructor	<init>	()V	public			bootstrap-constructor	partial
+java.lang.Throwable	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.Throwable	method	getMessage	()Ljava/lang/String;	public			none	missing
+java.lang.Throwable	method	printStackTrace	()V	public			none	missing
+java.lang.Throwable	method	toString	()Ljava/lang/String;	public			none	missing
+java.lang.VirtualMachineError	constructor	<init>	()V	public			none	missing
+java.lang.VirtualMachineError	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.ref.Reference	method	clear	()V	public			none	missing
+java.lang.ref.Reference	method	get	()Ljava/lang/Object;	public			none	missing
+java.lang.ref.WeakReference	constructor	<init>	(Ljava/lang/Object;)V	public			none	missing
+java.lang.ref.WeakReference	method	clear	()V	public			none	missing
+java.lang.ref.WeakReference	method	get	()Ljava/lang/Object;	public			none	missing
 java.util.Random	constructor	<init>	()V	public			none	missing
 java.util.Random	constructor	<init>	(J)V	public			seeded-body-only	missing
 java.util.Random	method	next	(I)I	protected			none	missing

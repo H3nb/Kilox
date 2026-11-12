@@ -2,9 +2,10 @@
 
 This page records the baseline API type identities and the current runtime
 boundary. It is not a CLDC conformance claim. API member signatures are **not
-yet inventoried exhaustively**: 23 targeted primary API pages have been
-reviewed member by member; the other 58 baseline types remain unreviewed at that
-level. See the rights and revision notes below.
+yet inventoried exhaustively**: 62 primary API type surfaces have been reviewed; 19 baseline types remain
+unreviewed at member level. StringBuffer has 26 explicitly unverified throws
+clauses because its official page is truncated. See the source and rights
+limitations below.
 
 ## Baseline type inventory
 
@@ -31,78 +32,65 @@ The linked all-classes page is the cross-check for the overall type set: [CLDC 1
 
 ### Member-signature inventory status
 
-The class-name inventory above is not a substitute for per-type declarations.
-The supporting [member inventory](cldc-library-members.tsv) records the
-declared public/protected fields, constructors and methods of the 23
-CLDC 1.1 primary pages below, with JVM descriptors, declared throws clauses,
-constant values where present, and distinct backend/guest statuses. Inherited
-members are excluded. There are 291 declaration entries, not 291 supported
-guest APIs. All 23 types currently lack guest bindings. `backend=none`
-means no dedicated backend; other backend labels describe only the relevant
-calculation/content helper, with object allocation, dispatch, null checks and
-exception mapping still pending. The access column records visibility/static
-and observed final/abstract declarations, not every class-file flag. The
-applicable monitor requirements for Random and IO are discussed below.
+The supporting [member inventory](cldc-library-members.tsv) records declared
+public/protected fields, constructors and methods, with JVM descriptors,
+observed access modifiers, declared throws clauses and constant values where
+verified. Inherited members are excluded. The current 531 declaration entries
+cover the groups below; counts measure interface facts, not implemented APIs.
 
-| Reviewed CLDC 1.1 primary page | Fields | Constructors | Methods |
-| --- | ---: | ---: | ---: |
-| [Character](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Character.html) | 4 | 1 | 10 |
-| [Integer](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Integer.html) | 2 | 1 | 18 |
-| [Long](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Long.html) | 2 | 1 | 10 |
-| [String](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html) | 0 | 9 | 38 |
-| [Random](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Random.html) | 0 | 2 | 7 |
+| Package | Reviewed / baseline types | Fields | Constructors | Methods | Entries |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| java.io | 18 / 18 | 11 | 27 | 148 | 186 |
+| java.lang | 41 / 41 | 31 | 76 | 224 | 331 |
+| java.lang.ref | 2 / 2 | 0 | 1 | 4 | 5 |
+| java.util | 1 / 10 | 0 | 2 | 7 | 9 |
+| javax.microedition.io | 0 / 10 | — | — | — | — |
 
-The complete baseline `java.io` type set contributes 186 additional declared
-members. This includes its two data interfaces, eleven stream/reader/writer
-classes, and five exception classes; every entry has `backend=none` and
-`guest=missing`. Checked throws clauses reflect declarations; the separate
-error contracts may name subclasses such as EOFException.
+Each type's primary page is under the Oracle CLDC 1.1 API root
+`https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/`, followed
+by its package path and simple type name plus `.html`. The package links above
+provide navigation. Examples and consequential contracts are linked in the
+feature sections below. All reviewed pages identify the CLDC 1.1 API; that
+label is not authentication of the full final VM specification.
 
-| Reviewed CLDC 1.1 primary page | Fields | Constructors | Methods |
-| --- | ---: | ---: | ---: |
-| [ByteArrayInputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/ByteArrayInputStream.html) | 4 | 2 | 8 |
-| [ByteArrayOutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/ByteArrayOutputStream.html) | 2 | 2 | 7 |
-| [DataInput](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataInput.html) | 0 | 0 | 14 |
-| [DataInputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataInputStream.html) | 1 | 1 | 24 |
-| [DataOutput](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataOutput.html) | 0 | 0 | 13 |
-| [DataOutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataOutputStream.html) | 1 | 1 | 14 |
-| [EOFException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/EOFException.html) | 0 | 2 | 0 |
-| [IOException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/IOException.html) | 0 | 2 | 0 |
-| [InputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStream.html) | 0 | 1 | 9 |
-| [InputStreamReader](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStreamReader.html) | 0 | 2 | 8 |
-| [InterruptedIOException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InterruptedIOException.html) | 1 | 2 | 0 |
-| [OutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/OutputStream.html) | 0 | 1 | 5 |
-| [OutputStreamWriter](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/OutputStreamWriter.html) | 0 | 2 | 5 |
-| [PrintStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/PrintStream.html) | 0 | 1 | 25 |
-| [Reader](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Reader.html) | 1 | 2 | 9 |
-| [UTFDataFormatException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/UTFDataFormatException.html) | 0 | 2 | 0 |
-| [UnsupportedEncodingException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/UnsupportedEncodingException.html) | 0 | 2 | 0 |
-| [Writer](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Writer.html) | 1 | 2 | 7 |
+`guest=partial` is limited to the six no-argument bootstrap constructors and
+primitive System.arraycopy described below. All other entries are missing
+guest bindings. `backend=none` means no dedicated helper; other backend labels
+cover only the stated calculation/content or bounded bootstrap behavior.
+Object allocation, dispatch, null checks and exception mapping may still be
+pending. Access modifiers are observed declarations, not a complete class-file
+flag model.
+
+A blank `throws` field means no clause was present in the inspected declaration;
+`?` means it could not be verified. It is not a Java exception name. The
+[StringBuffer page](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/StringBuffer.html)
+ends during the setLength description. Its complete summary identifies three
+constructors and 30 method descriptors, but 26 later method declarations lack
+retrievable detail. Their throws fields remain `?`; no Java SE or local 1.1.1
+page fills the gap. This also leaves detailed mutation, exception and reverse
+behavior unverified for those members.
 
 The [CLDC 1.1 constant-values page](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/constant-values.html)
-provides the eight field values. These are original interface-fact records,
-not reproduced API descriptions or implementation code. Targeted page review
-does not authenticate the final CLDC VM clauses or create distribution rights.
-No exhaustive member list for the remaining baseline types is claimed.
-In particular, member details taken from the separately reviewed local
-Javadoc artifact would be CLDC **1.1.1**, not the requested 1.1 baseline.
-The Oracle-hosted 1.1 pages point to site License Terms; the legacy
-link currently redirects to Oracle's general Java page. Oracle's current
-[Terms of Use](https://www.oracle.com/legal/terms/) place restrictions on
-redistributing site materials and automated retrieval. No automated crawl or
-gated JSR download was used. Completing the member-by-member baseline requires
-an applicable source and use basis for the remaining types. Do not infer that the
-public-interface exception in the repository guidance resolves external
-access or reuse terms.
+provides the 27 recorded primitive constant values. Java expressions such as
+`0f/0f` retain the source representation. Final object-reference fields such as
+Boolean.TRUE and System.out have no compile-time constant value in this ledger.
+These records contain interface facts, not reproduced API descriptions or
+implementation code. Complete names/descriptors do not establish complete
+behavior, binary verification, conformance or distribution rights.
 
-The separately reviewed November 2007 Javadoc artifact identifies its
-own pages as CLDC 1.1.1 and includes an associated
-JSR 139 1.1.1 license notice. That notice distinguishes evaluation from
-distribution of a compliant implementation, with full-functionality,
-namespace, and TCK conditions. This partial VM cannot assume it qualifies for
-that distribution grant. The archive is useful only as version-labelled API
-identity evidence; it does not establish the baseline 1.1 signatures, final
-1.1.1 clause wording, or rights clearance. See [licensing and provenance](licensing-and-provenance.md)
+The Oracle-hosted pages point to site License Terms; the legacy link currently
+redirects to Oracle's general Java page. Oracle's current
+[Terms of Use](https://www.oracle.com/legal/terms/) restrict redistribution and
+automated retrieval. No automatic crawl or gated JSR download was used.
+Targeted page review and the repository's public-interface exception do not
+resolve external access/use terms or establish implementation permission.
+
+The separately reviewed November 2007 Javadoc artifact identifies itself as
+CLDC 1.1.1 and includes a JSR 139 1.1.1 license notice distinguishing evaluation
+from distribution of a compliant implementation, with full-functionality,
+namespace and TCK conditions. It does not establish baseline 1.1 members,
+missing final clauses or rights clearance. The implementation-use and final
+version gaps remain open under [licensing and provenance](licensing-and-provenance.md)
 and [Issue #30](https://github.com/H3nb/J2ME-VM/issues/30).
 
 ## CLDC 1.1.1 change-record comparison
@@ -364,3 +352,32 @@ vertical slice is a useful next consumer: original guest construction,
 unsigned reads or output writes, alias/copy identity, bounded state and
 cross-process restore. Its accepted method set should exclude the unresolved
 cases and encoding/host effects until their contracts and proof are ready.
+
+## java.lang and reference binding dependencies
+
+| Scope / primary API | Required behavior and current integration boundary |
+| --- | --- |
+| [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | getClass requires canonical VM-owned Class objects, including array class identities and the monitors used by static synchronized methods. Default equality/hash and identityHashCode need a consistent identity contract. forName needs loading/linking; newInstance also needs access, construction and applicable initialization/error semantics beyond the closed bundle. getResourceAsStream needs String names, relative/absolute JAR lookup and a guest InputStream. |
+| [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Existing zero-argument constructors have bounded trace/null-message behavior. String-message constructors and getMessage/toString need retained String references; printStackTrace needs System.err and guest output policy. Most error types remain absent as runtime identities. Host object/allocation exhaustion is not a guest OutOfMemoryError implementation. |
+| [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
+| [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Establish VM-controlled epoch-millisecond time, properties and out/err identities, VM termination policy, and VM memory-accounting values. Private collection does not bind gc; arraycopy remains limited to int[]/byte[]. Exit terminates the guest application and never returns normally; it must not become an unowned host-process action. |
+| [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) / [Math](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Math.html) | Implement F/D execution and conversions, NaN/signed-zero rules, canonicalizing bit conversion, and version-correct parsing/formatting and numeric accuracy. Wrapper equality/hash are not ordinary Rust float equality/hash. Integer/long abs of the minimum value returns that same negative value; host checked absolute-value behavior is not its contract. |
+| StringBuffer | Preserve mutable UTF-16 content, observable length/capacity and per-instance serial ordering. Immutable String helpers alone do not implement mutation, snapshot-independent toString results, char[] transfer, conversion or capacity growth. Later method-detail gaps are explicit above. |
+| [Reference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/Reference.html) / [WeakReference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/WeakReference.html) | Integrate weak reachability and atomic clearing with GC, instead of tracing referents as strong fields. get/clear and restored cleared/referent state need VM-owned identities. Reference may not be directly subclassed; no reference queue or enqueue API belongs to this baseline. |
+
+This baseline declares no Object.clone/finalize, System.in, Thread name setter,
+join timeout overload, sleep nanos overload, interrupt-status query, daemon or
+ThreadGroup surface. It has no Throwable cause/stack-array API and no newer
+Math methods merely because they exist in Java SE or maintenance candidates.
+The ledger records the actual primitive-wrapper surface, including Float's
+float and double constructors and Double's double constructor; it does not
+import Java SE Number or primitive Class TYPE fields.
+
+Two source limitations need resolution before affected behavior is claimed:
+Float.toString's scientific-notation paragraph has inconsistent inequalities,
+while the same-version Double paragraph gives coherent ones. Do not silently
+repair it from a later JDK. Thread.sleep's page documents InterruptedException
+but does not settle every invalid-time failure; its signature and the private
+scheduler's timer checks do not establish all guest error behavior. The missing
+StringBuffer detail is a separate source-artifact gap. None is filled by
+implementation code or by a final-CLDC certification claim.
