@@ -22,6 +22,7 @@ Start with [AGENTS.md](../AGENTS.md), the relevant source/tests and [current sta
 | Scope | Evidence / document | Authority |
 | --- | --- | --- |
 | Existing bounded execution, typed values and closed class bundles | [WP02 execution contract](wp02-execution-contract.md) | Actual **partial** implementation contract; compare with source |
+| CLDC library type inventory, member gaps and UTF-16 backend | [Library coverage](cldc-library-coverage.md) | Version-labelled API evidence and unpublished backend; guest String binding remains absent |
 | Method lookup optimization | [WP02 evidence](wp02-method-lookup-evidence.md) | Experiment-specific evidence |
 | Reference/exception prerequisites | [WP02 reference/exception research](wp02-reference-exception-research.md) | Research, **not** accepted runtime capability |
 | Virtual concurrency, monitors, closed-bundle scheduler and restore | [WP05 concurrency contract](wp05-concurrency-contract.md) | Bounded private scheduler experiment; no Java Thread API or passed G4 gate |

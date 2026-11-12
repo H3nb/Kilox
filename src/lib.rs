@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+pub mod class_library;
 pub mod classfile;
 pub mod descriptor;
 pub mod execution;
