@@ -6,9 +6,9 @@ This file is the short, always-applicable contract. Use the [documentation map](
 
 Build an independent, host-neutral Java ME VM in Rust, with correct execution and recoverable VM state. It is research toward a *possible optional* JL-Mod Plus engine, not a replacement mandate.
 
-Prioritize, in order: **correct useful capability**, preserved safety/clean-room boundaries, maintainability, and efficient delivery. A working increment or a decision-changing experiment is more valuable than extra plans, test counts, or procedural output. Failure of a bounded experiment is an acceptable result.
+Code must prioritize **correctness, simplicity, readability, reliability, efficiency, testability, security, and consistency**. Correct Java semantics, safety and clean-room constraints are non-negotiable. Choose the simplest maintainable implementation that meets those requirements; a working increment or decision-changing experiment matters more than extra plans, tests or ceremony. Failure of a bounded experiment is an acceptable result.
 
-This repository currently has a **class-file structural parser and bounded integer/static-call execution proof**, not a general VM, full CLDC verifier, MIDlet runtime, checkpoint/restore, or rewind. Never promote planned behavior to implemented capability.
+The private `main` integrates bounded parser, interpreter, scheduler, session/MIDlet, graphics, String and cross-process recovery experiments. These are **partial implementations**, not a general VM, full CLDC verifier, complete MIDP runtime, game compatibility or rewind. Use [current status](docs/project-status.md) and actual source/tests for precise scope; never promote a research gate or proposal to an accepted capability.
 
 ## Authority and autonomous work
 
@@ -36,22 +36,32 @@ Use the Rust standard library when suitable. Review a new crate's maintenance, s
 - Treat class files, bytecode, JAR/JAD data, snapshots, and guest-controlled inputs as hostile. Validate versions, indexes, sizes, arithmetic and bounds; fail explicitly on unsupported behavior. Parsing is **not** CLDC verification.
 - Follow targeted Java numeric, linking/initialization, reference, exception and bytecode semantics rather than Rust defaults. Distinguish CLDC `StackMap` from later `StackMapTable` and avoid guessing error timing.
 - VM-owned execution state must have clear lifetime and ownership. Never serialize raw pointers, host stacks, OS threads/locks, file descriptors, GPU/audio handles, or other unowned native resources as durable identities.
-- Snapshot/restore, when implemented, must be bounded, versioned, validated **before state mutation**, and proven in a **different process**. VM-state restoration alone does not prove a complete game save; external effects need explicit host policy.
+- Snapshot/restore must remain bounded, versioned and validated **before state mutation**, with recovery evidence from a **different process**. VM-state restoration alone does not prove a complete game save; external effects need explicit host policy.
 - `unsafe` is forbidden by current crate policy. A change requires explicit authorization, a focused architecture decision and reviewed safety invariants.
 
 ## Engineering and verification
 
-Choose the **lowest total conceptual complexity** satisfying the current contract. Fix root causes; reuse sound mechanisms; retire superseded layers and workarounds within scope. Avoid speculative crates, traits, fallbacks, compatibility flags, mocks, guards, and exhaustive edge-case analyses without a credible requirement. Safety-critical input and restore checks are **not** optional micro-details.
+**Think before coding.** Before writing or modifying code, understand the requirement, current implementation and data flow, affected contracts, ownership/state, invariants, failure modes and risks. Identify how to verify the intended behavior before changing it.
 
-Scale investigation and testing to risk. Each new test should catch a plausible incorrect result, normative violation, or material regression not already covered. Test observable behavior; avoid test-volume targets and unhelpful CI expansion. Original public bytecode fixtures require rights, compiler recipe, version, expected result and hashes; private game/vendor corpus stays out of public repository, workflows and artifacts. See [testing](docs/testing.md) and [quality review](docs/engineering-quality.md).
+Use the **simplest architecture and implementation that fully satisfies the contract**. Simplicity is not the fewest lines: express behavior directly and clearly without sacrificing correctness, performance or maintainability. Fix root causes, reuse sound mechanisms and remove superseded paths within scope. Avoid both over- and under-engineering, unnecessary duplication or coupling, needless state complexity, and speculative crates, traits, fallbacks, flags or mocks. Every abstraction and added complexity needs a concrete purpose. Safety-critical input and restore checks are **not** optional micro-details.
+
+Original public bytecode fixtures require rights, compiler recipe, version, expected result and hashes; private game/vendor corpus stays out of public repository, workflows and artifacts. See [testing](docs/testing.md) and [quality review](docs/engineering-quality.md).
 
 Use focused checks during iteration and the relevant existing validation before acceptance. Never weaken production behavior or tests just to turn CI green; state exact checks run, tested SHA, and important gaps. A green Rust workflow is not Java ME conformance.
 
+## Proportionate engineering and risk management
+
+Judge risks by **credible likelihood, impact and relevance** to supported use cases, actual usage patterns and established contracts. Prioritize realistic crashes, data corruption, security vulnerabilities, broken invariants and contract violations. Accept justified trade-offs that preserve compatibility, flexibility, performance or correctness; do not restrict supported behavior merely to eliminate hypothetical risks.
+
+Protect meaningful trust and failure boundaries without repeating guarantees already enforced by types, architecture or contracts. Each validation, fallback, safeguard and abstraction must address a concrete need and justify its complexity. In particular, untrusted guest input and checkpoint restoration still require bounded validation and state integrity; proportionality is not permission to weaken these contracts.
+
+Test essential behavior, plausible edge cases, relevant failure paths and regressions in proportion to risk. Prefer a small set of reliable, discriminating tests over redundant coverage or exhaustive implausible scenarios. The goal is not zero conceivable risk, but correct, reliable, efficient and maintainable software that adequately addresses **real risks** with the simplest sound design.
+
 ## Code clarity and comments
 
-Write cohesive Rust code with explicit ownership, understandable data flow and error paths. Prefer one clear source of truth and the least conceptual machinery that meets the contract; remove obsolete layers within scope rather than stacking workarounds. Do not trade away hostile-input checks, Java semantics or VM-state invariants for shorter code. Follow [engineering quality](docs/engineering-quality.md) for risk-proportional review.
+**Core VM code should explain itself.** Use precise names, cohesive types, straightforward control flow, explicit ownership and predictable failure paths. Prefer a single source of truth; do not hide invariants behind cleverness, excessive indirection or compressed code. Preserve hostile-input checks, Java semantics and VM-state invariants while simplifying. Follow [engineering quality](docs/engineering-quality.md) for risk-proportional review.
 
-- Let names, types and structure explain **how** code works. Comment only when useful intent or constraints are not apparent: **why** a design exists, invariants, ownership/lifetime boundaries, non-obvious failure modes, or deliberate compatibility and resource limits. Do not narrate obvious operations or generate boilerplate comments.
+- Prefer **no implementation comment** when names, types and control flow make the behavior clear. Add a concise comment only for a **special or non-obvious reason**: a specification constraint, unusual invariant, safety or ownership boundary, compatibility decision, or failure mode that the code cannot explain alone. Do not narrate ordinary operations or leave decorative comments.
 - Distinguish specification-mandated guest behavior from project-defined host policy and experimental limitations. For consequential JVM/CLDC behavior, identify the applicable version and normative clause when known; never copy or adapt another VM's implementation explanation.
 - Use Rust `///` and `//!` documentation when callers need API or module contracts, preconditions, errors, side effects or limitations that signatures do not convey. Trivial internal helpers need no obligatory rustdoc.
 - Keep comments concise and next to the behavior they qualify. Prefer simplifying genuinely confusing code, but do not introduce abstractions solely to remove useful comments.

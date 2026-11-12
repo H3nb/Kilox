@@ -1,58 +1,60 @@
 # Kilox
 
-**Kilox is an experimental, independent Java ME VM written in Rust** — investigating whether a VM that owns its execution state can support reliable checkpoint/restore and eventually rewind. Intended as a possible *optional* engine for JL-Mod Plus, **not** a replacement for its existing Android runtime.
+Kilox is an experimental, host-independent Java ME virtual machine core written in Rust. It owns guest execution state so supported computations and sessions can be inspected, paused and restored after the original process exits.
 
-> **Current status — G1 and bounded WP02 execution experiments (partial G2), plus local WP03/WP04 feasibility.** G1 reads bounded CLDC-era class structures. WP02 validates and steps a restricted integer `()I` / `(I)I` subset, plus local-only Object/Throwable identity, explicit non-null Throwable propagation, and one guest-state graph with VM-owned object identity, guest fields and per-machine statics. W14 proves a bounded core-state restore in a new process; W15 extends the local v2 image with one synthetic, pure host request and a separate active-resource refusal policy. These experiments are **not** full class-file/CLDC verification, a general bytecode interpreter, a general-purpose object heap, general exception semantics, a MIDlet runtime, accepted G3/G3H completion, or rewind. No Java ME compatibility or TCK certification is claimed.
+Kilox is **research software**, not a complete CLDC/MIDP implementation or production emulator. It may eventually become an optional engine for [JL-Mod Plus](https://github.com/H3nb/JL-Mod-Plus); neither Android integration nor replacement of the existing runtime is part of the current scope.
 
-## Research goals and gates
+## What works today
 
-1. Validate class input against version-specific CLDC 1.1 requirements, including correct distinction between parsing and verification.
-2. Implement a small bytecode interpreter with VM-owned frames and observable specification-correct results.
-3. Prove a bounded, versioned snapshot can reconstruct VM-owned heap, PC, frames and class state in a **new process**, with the old process terminated.
-4. Extend proof to virtual threads, monitors, timers, and explicit host callbacks without guessing at unsnapshotable resources.
-5. Deliver declared MIDP 1.0–2.1 compatibility in phases, keeping foundations suitable for later MIDP 3.0 on CLDC; evaluate Android hosting after evidence. See the [profile evolution study](docs/profile-evolution.md).
+The private repository's `main` integrates **bounded, tested experiments**:
 
-A **VM core snapshot is not a complete game save state**: display, audio, I/O, host resources, and external time must be reconciled separately. Failure of the proof is an acceptable research outcome; we will not paper it over with compatibility patches or overbuilt frameworks.
+- **Inputs and execution:** CLDC-era class-file structure parsing (45.x–48.0), JAR/JAD input, selected bytecodes, VM-owned frames, guest objects/arrays and exceptions, UTF-16 Strings and a partial class library. Parsing is not CLDC verification.
+- **Scheduling and host interaction:** virtual execution contexts, monitors, timers, callbacks, explicit host requests, pause and execution-rate control.
+- **Sessions and graphics:** a limited MIDlet lifecycle and Canvas/display subset, CPU drawing, PNG images, session-owned records, resource streams and input timeline. Host bitmap text rendering exists; guest `javax.microedition.lcdui.Font` integration does not.
+- **Recovery:** bounded, versioned VM/session checkpoints and tests that continue in a **different OS process**. This is evidence for the exercised subsets, not general save-state support.
 
-## Project identity and compatibility
+Kilox does **not** yet provide a complete CLDC verifier, general class loading and initialization, full CLDC/MIDP libraries, complete MIDlet suite management, broad game compatibility, rewind, Android/JNI integration or JIT. No Java ME conformance or certification is claimed. The [project status](docs/project-status.md) separates integrated private work from earlier public-upstream research.
 
-The project and Rust crate are named **Kilox** (`kilox`). Earlier checkpoint/session magic bytes and the original `org/j2mevm/probe` test classes remain unchanged to preserve compatibility with saved research images and reproducible fixture hashes. Historical GitHub URLs are retained for provenance; the crate is not published (`publish = false`).
+**VM state is not a complete game state.** Display/audio resources, external I/O and real-world effects require explicit host policies.
 
-## Scope and structure
+## Build and test
 
-Development follows the adopted [staged project plan](docs/project-plan.md):
-define the next increment, reduce its main risks, and accept executable evidence
-before expanding scope. Read [project status](docs/project-status.md) to resume
-existing work without duplicating open PRs. Architecture and gates describe
-targets, not capabilities already implemented.
-
-- A **single Rust library crate**; desktop first. No Android/JNI, JIT, full Java SE, proprietary device extensions or speculative crate workspace at this stage.
-- [`AGENTS.md`](AGENTS.md): mandatory engineering and clean-room rules for humans and coding agents.
-- [`docs/README.md`](docs/README.md): documentation map; use it to locate the owning architecture, standards, testing, validation and licensing policy.
-- [`docs/architecture.md`](docs/architecture.md): current technical hypotheses and state ownership.
-- [`docs/validation-plan.md`](docs/validation-plan.md): gates with concrete success/failure evidence.
-- [`src/classfile.rs`](src/classfile.rs): G1 bounded, borrowed class-file reader (versions 45.x–48.0), not a verifier.
-- [`src/execution.rs`](src/execution.rs): WP02 bounded integer, reference-identity, guest-field/state and local-exception experiments, plus W14/W15 local checkpoint and synthetic host-request feasibility; see the [execution scope](docs/wp02-execution-contract.md), [checkpoint contract](docs/wp03-checkpoint-contract.md) and [host contract](docs/wp04-host-feasibility-contract.md).
-- [`docs/testing.md`](docs/testing.md): original guest fixture policy, public CI and private compatibility corpus.
-- [`docs/adr/`](docs/adr/): accepted architectural decisions.
-
-## Development
-
-With a current stable Rust toolchain, rustfmt and clippy installed:
+Install stable Rust with `rustfmt` and `clippy`. Standard tests use committed original fixtures; no Java SDK is required.
 
 ```sh
-cargo generate-lockfile # only when deliberately updating dependency resolution
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-These validate the Rust crate and the exercised parser/experimental execution tests, **not** complete JVM/CLDC compatibility or recovery. External dependencies are declared in `Cargo.toml`. `Cargo.lock` is committed for reproducibility; CI deliberately requires it. See [development guidance](docs/development.md).
+For the optional offline font-data consistency check:
 
-## Clean-room and licensing
+```sh
+python tools/convert_unifont.py --check
+```
 
-**License:** [GNU General Public License v3.0 only](LICENSE) (`GPL-3.0-only`). Our implementation must be written independently from *official version-appropriate JVMS/JSR technical contracts and original tests*, **never by copying, studying or adapting code/implementation internals from an existing VM/emulator**. External Java-defined names needed for interoperability are dictated by the specifications. Third-party crates require dependency, license and attribution review; current dependencies are listed in `Cargo.toml` and `Cargo.lock`.
+Dependencies are declared in `Cargo.toml` and locked in `Cargo.lock`. Passing Rust CI does **not** establish Java ME compatibility.
 
-The GPL license **does not by itself grant permission** to reuse copyrighted Java class libraries, proprietary JSR PDFs/reference implementations/TCKs, or to claim Java certification/trademark rights. The legal conditions for implementing applicable JSR specifications require separate review before public conformance claims or integration. See [licensing and provenance](docs/licensing-and-provenance.md) and [specification map](docs/specification-map.md).
+## Code and documentation
 
-This project is not affiliated with or endorsed by Oracle or Java platform owners.
+| Path | Purpose |
+| --- | --- |
+| [`src/classfile.rs`](src/classfile.rs), [`src/archive.rs`](src/archive.rs), [`src/descriptor.rs`](src/descriptor.rs) | Class-file and application inputs |
+| [`src/execution.rs`](src/execution.rs), [`src/class_library/`](src/class_library/) | Guest execution, state and partial library support |
+| [`src/session.rs`](src/session.rs) | Headless sessions and host-facing state |
+| [`src/graphics.rs`](src/graphics.rs), [`src/surface.rs`](src/surface.rs), [`src/presentation.rs`](src/presentation.rs) | CPU drawing and presentation boundaries |
+| [`tests/`](tests/), [`examples/`](examples/) | Original fixtures, regression tests and probes |
+
+Read [`AGENTS.md`](AGENTS.md) before modifying code. The [documentation map](docs/README.md) identifies authoritative engineering, testing, architecture and licensing documents. The [project plan](docs/project-plan.md) describes goals rather than completed features.
+
+## Identity and compatibility
+
+The crate is `kilox` (`0.1.0`, `publish = false`). This private handoff repository is separate from the earlier [public research repository](https://github.com/H3nb/J2ME-VM).
+
+Legacy checkpoint/session magic (`J2MECP`, `J2MSES`) and original `org/j2mevm/probe` guest fixture names remain unchanged to preserve image compatibility and fixture provenance.
+
+## License and clean-room development
+
+Original Kilox code is [GPL-3.0-only](LICENSE). Use permitted version-specific specifications, independently developed reasoning and original fixtures—never copied implementation code or internal designs from other VMs/emulators. External dependencies and assets have their own license/notice obligations.
+
+Java specification implementation-use terms, SDK/TCK redistribution and certification/trademark rights are separate questions. The [specification-use issue](https://github.com/H3nb/J2ME-VM/issues/30) remains a publication boundary. See [licensing and provenance](docs/licensing-and-provenance.md) and the [specification map](docs/specification-map.md). This project is not affiliated with or endorsed by Oracle or Java platform owners.

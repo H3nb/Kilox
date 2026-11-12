@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Kilox: experimental independent Java ME VM research core.
+//! Kilox: bounded, host-independent Java ME VM research in Rust.
 //!
-//! G1 includes a structural parser. WP02 adds bounded integer/reference/guest
-//! execution experiments; WP03/WP04 locally exercise versioned checkpoint
-//! restore and one synthetic host-request boundary across processes. This is
-//! not a CLDC verifier, class loader, general VM, or accepted G3/G3H result.
+//! The integrated core includes partial execution, scheduling, session,
+//! graphics and cross-process recovery support. It is not a complete CLDC
+//! verifier, Java ME runtime, or general save-state system.
 
 #![forbid(unsafe_code)]
 

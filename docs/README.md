@@ -1,11 +1,13 @@
 # Kilox documentation map and authority
 
-Start with [AGENTS.md](../AGENTS.md), the relevant source/tests and [current status](project-status.md). Read **only the documents that own the task's contracts**; do not load the entire planning/research archive before every implementation.
+Start with [the project README](../README.md) for an overview, [AGENTS.md](../AGENTS.md) before modifying code, and [project status](project-status.md) for the integrated private baseline. Read **only** relevant source/tests and documents; do not load the entire research archive for every change.
+
+**Scope:** this private handoff repository includes bounded runtime experiments integrated after the older public-upstream checkpoint. The status page distinguishes both histories; past contracts and evidence are preserved for provenance.
 
 | Need | Owning source |
 | --- | --- |
 | Project mission, actual features and basic build | [Root README](../README.md) |
-| Current integrated capabilities, major blockers and next step | [Project status](project-status.md); verify against live GitHub |
+| Private integrated capabilities, older public research and current blockers | [Project status](project-status.md); verify against live GitHub |
 | Requirements, work packages, dependency order and scope changes | [Project plan](project-plan.md) |
 | Accepted VM/host boundaries and architecture hypotheses | [Architecture](architecture.md) and accepted [ADRs](adr/) |
 | Version-specific Java ME/JVMS source evidence and unresolved gaps | [Specification map](specification-map.md) |
@@ -22,14 +24,14 @@ Start with [AGENTS.md](../AGENTS.md), the relevant source/tests and [current sta
 | Scope | Evidence / document | Authority |
 | --- | --- | --- |
 | Existing bounded execution, typed values and closed class bundles | [WP02 execution contract](wp02-execution-contract.md) | Actual **partial** implementation contract; compare with source |
-| CLDC library type inventory, member gaps and UTF-16/String support | [Library coverage](cldc-library-coverage.md) | Version-labelled API evidence, unpublished backends and bounded guest String binding; full CLDC remains open |
+| CLDC library type inventory, member gaps and UTF-16/String support | [Library coverage](cldc-library-coverage.md) | Version-labelled API evidence and bounded private guest/backend bindings; full CLDC remains open |
 | Method lookup optimization | [WP02 evidence](wp02-method-lookup-evidence.md) | Experiment-specific evidence |
-| Reference/exception prerequisites | [WP02 reference/exception research](wp02-reference-exception-research.md) | Research, **not** accepted runtime capability |
-| Virtual concurrency, monitors, closed-bundle scheduler and restore | [WP05 concurrency contract](wp05-concurrency-contract.md) | Bounded private scheduler experiment; no Java Thread API or passed G4 gate |
-| Single-MIDlet lifecycle, notifications and restore | [Local lifecycle controller](wp05-concurrency-contract.md#local-midlet-lifecycle-controller) | Unpublished partial AMS experiment; full suite management remains open |
-| Local core checkpoint experiment | [Contract](wp03-checkpoint-contract.md), [evidence](wp03-checkpoint-evidence.md) | Unpublished bounded versioned experiment |
-| Local host request and v2 checkpoint experiment | [Contract](wp04-host-feasibility-contract.md), [evidence](wp04-host-evidence.md) | Unpublished bounded experiment |
-| CPU graphics and render/presentation boundaries | [Graphics and LCDUI contract](graphics-lcdui-contract.md) | Unpublished Rust backend and bounded offscreen and Canvas/display guest bindings; full LCDUI remains open |
+| Reference/exception prerequisites | [WP02 reference/exception research](wp02-reference-exception-research.md) | Historical research evidence; compare with the integrated private reference/exception subset |
+| Virtual concurrency, monitors, closed-bundle scheduler and restore | [WP05 concurrency contract](wp05-concurrency-contract.md) | Bounded scheduler integrated here; no general Java Thread API or accepted G4 gate |
+| Single-MIDlet lifecycle, notifications and restore | [Local lifecycle controller](wp05-concurrency-contract.md#local-midlet-lifecycle-controller) | Bounded integration here; full suite management remains open |
+| Local core checkpoint experiment | [Contract](wp03-checkpoint-contract.md), [evidence](wp03-checkpoint-evidence.md) | Bounded versioned recovery integrated here; not general save states |
+| Local host request and v2 checkpoint experiment | [Contract](wp04-host-feasibility-contract.md), [evidence](wp04-host-evidence.md) | Bounded host-event recovery integrated here |
+| CPU graphics and render/presentation boundaries | [Graphics and LCDUI contract](graphics-lcdui-contract.md) | CPU backend and bounded Canvas/display bindings integrated here; full LCDUI remains open |
 | Fixture provenance and bounded tests | [Fixture README](../tests/fixtures/README.md) and related fixture notes | Test evidence, not Java certification |
 
 **Authority distinction:** a requirement says what is needed; an ADR records an accepted consequential decision; a proposal describes a possible design; a successful experiment provides bounded evidence; only integrated implementation plus relevant verification supports a capability claim. Do not infer that all proposals are approved simply because they are in `docs/`.

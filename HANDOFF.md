@@ -1,6 +1,6 @@
 # Kilox — development handoff
 
-The project is now named **Kilox**. The Rust crate and source imports use `kilox`; the GitHub repository URLs, historical evidence, snapshot signatures and compiled guest fixture identities are retained for compatibility and provenance.
+**Dated handoff record (2026-11-12).** This preserves the original workspace transfer and WIP warnings; it is not the live status page. See [project status](docs/project-status.md) for the integrated private baseline. The project and Rust crate are now **Kilox**; historical URLs, snapshot signatures and guest fixture identities are retained for compatibility and provenance.
 
 Development was paused at the maintainer's request on 2026-11-12. This private
 repository preserves the integrated implementation, unfinished work and local
@@ -135,4 +135,4 @@ not change that branch. Issue #30 still tracks unresolved specification-use and
 publication basis; clean-room authorship, GPL or green tests do not clear it.
 Keep runtime work private until the applicable gate is resolved. Preserve the
 no-unsafe, original-code, provenance and no-private-corpus rules in AGENTS.md.
-GitHub Actions are disabled on this backup to keep unfinished branches archival.
+GitHub Actions were disabled at the time of this handoff. They have since been enabled; consult current workflow results instead of using this historical note as CI status.

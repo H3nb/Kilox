@@ -14,7 +14,7 @@ Risk is determined by consequences, **not diff size**. High-risk cases justify c
 
 ## Before and during implementation
 
-Establish the behavior, relevant code path, owner/lifecycle, failure modes and applicable version-specific contract. Read **only needed** sources. Compare alternatives when there is a real architectural trade-off; do not create comparison matrices or research documents for minor changes.
+Before changing code, establish the requirement, existing control/data flow, affected contracts, state ownership, invariants, failure modes and relevant checks. Read **only needed** sources. The preferred design is the simplest one that expresses the required behavior clearly—not the shortest code. Compare alternatives only when there is a real trade-off; do not create research documents for minor changes.
 
 Prefer direct, complete solutions over:
 - speculative traits, crates, caches, flags, adapters or fallback paths without a current consumer;

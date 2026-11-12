@@ -1,8 +1,29 @@
-# Current project status
+# Kilox project status
 
-**Last examined:** 2026-11-06, `main` at `d9a878a58eb227dc5589555dcc00c1272be72925`. Check live GitHub branches, PRs, Issues and CI before resuming.
+This page separates the **integrated private handoff repository** from earlier **public research history**. Verify live GitHub branches, issues, PRs and CI before resuming. Historical evidence below is dated and should not be mistaken for current `main`.
 
-## Implemented on main
+## Integrated private baseline — 2026-11-12
+
+At this documentation review baseline, private `H3nb/J2ME-VM-handoff` `main` is `5e9afeb20325b44f8556e63093854632b42d3a3f` (Kilox crate rename). Its reviewed [post-merge CI](https://github.com/H3nb/J2ME-VM-handoff/actions/runs/43239466306) passed formatting, strict Clippy and Cargo tests; check the latest head before using that result as evidence.
+
+The following are **bounded integrated experiments**, not completed Java ME profiles:
+
+- Class-file and JAR/JAD input, selected guest execution, VM-owned frames and objects, supported arrays, limited exceptions, UTF-16 Strings and partial class-library operations.
+- Virtual scheduling, monitors, callbacks, timers, host requests, pause and execution-rate control.
+- Headless sessions, bounded MIDlet lifecycle, Canvas/display, CPU drawing, PNG, records, resource streams and input timeline.
+- Versioned VM/session checkpoint and recovery exercised in distinct OS processes, including host event and UI cases. Host bitmap text exists, but guest `Font` calls are not implemented.
+
+**Still outside accepted scope:** full CLDC verification, general class loading/initialization, complete Java ME/CLDC libraries and MIDP UI/suite management, broad game compatibility, arbitrary save states or rewind, Android/JNI and JIT. A core snapshot does not capture every host resource or external effect. Green Rust tests are not a Java ME conformance claim.
+
+The unfinished `codex/guest-byte-array-output` branch is **not** integrated into private `main`. It has unresolved intrinsic field-layout and restore-validation questions. Inspect the actual branch and [dated handoff](../HANDOFF.md) rather than treating its draft tests as acceptance. The [public specification-use issue](https://github.com/H3nb/J2ME-VM/issues/30) also remains a publication/rights review boundary.
+
+Next work should follow current assignments and source, reproduce the relevant failure, preserve clean-room and recovery contracts, and verify changes before integration. The [project plan](project-plan.md) describes intended outcomes, not accepted gates.
+
+## Historical public-upstream snapshot — examined 2026-11-06
+
+The following snapshot describes public `H3nb/J2ME-VM` `main` at `d9a878a58eb227dc5589555dcc00c1272be72925`. It predates integration into the private handoff and is retained for provenance, not as today's feature inventory.
+
+### Implemented on public upstream main at that checkpoint
 
 - **G1 structural class-file reader:** bounded CLDC-era class-file parsing, not a bytecode verifier ([PR #1](https://github.com/H3nb/J2ME-VM/pull/1)).
 - **Partial G2 execution proof:** validated limited integer opcodes, locals, branches and stepping; nested/recursive **same-class** `invokestatic`, descriptor-aware lookup and VM-owned frames ([PR #3](https://github.com/H3nb/J2ME-VM/pull/3), [#16](https://github.com/H3nb/J2ME-VM/pull/16), [#23](https://github.com/H3nb/J2ME-VM/pull/23)). [PR #29](https://github.com/H3nb/J2ME-VM/pull/29) bounded repeated method lookup work.
@@ -12,11 +33,11 @@
 
 The last examined [post-merge main CI](https://github.com/H3nb/J2ME-VM/actions/runs/42151718467) passed for `d9a878a`.
 
-## Not implemented or proven
+### Not implemented on public upstream at that checkpoint
 
 On public main, no full CLDC `StackMap` verifier, general class loader/resolver, class initialization, object heap, general reference semantics, exception propagation, MIDP runtime, virtual thread scheduling, complete VM checkpoint/restore, rewind, Android integration, or game compatibility claim. The [architecture](architecture.md), [plan](project-plan.md) and [validation gates](validation-plan.md) describe goals and hypotheses, **not completed capabilities**.
 
-## Active constraints and next work
+### Public-upstream constraints recorded then
 
 - **Issue [#30](https://github.com/H3nb/J2ME-VM/issues/30):** historical specification implementation-use basis remains unresolved. Final/version-specific CLDC technical clauses and terms are also not fully authenticated; former [#12](https://github.com/H3nb/J2ME-VM/issues/12) being closed **does not** establish N01 clearance. [PR #32](https://github.com/H3nb/J2ME-VM/pull/32) records official acquisition routes, not permission or final technical verification.
 - **Issue [#33](https://github.com/H3nb/J2ME-VM/issues/33):** bounded local typed-reference/Object experiment. Do **not** publish or merge that experimental runtime work before the applicable contract/rights review. Check the Issue and its current owner before resuming.
@@ -24,7 +45,7 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 **Continuity:** The [documentation map](README.md) identifies owning contracts. Current Issue/PR contents and live GitHub results supersede these dated pointers. For a completed increment, update this page **only** if supported capability, a material blocker or priority has changed; GitHub already retains the full merge and CI history.
 
-## Local experimental branch (unpublished)
+## Historical local experiments before private handoff integration
 
 The local experiment at `ee217a4b5de8feb2fa94ee99098768c25bf06d42` runs
 explicit roots or a concrete class's no-argument constructor from a JAR in
