@@ -1881,3 +1881,41 @@ loading, continue in different processes using existing array/image records.
 These are bounded guest API and recovery observations, not game/device
 qualification, Java certification, full LCDUI, or resolved implementation-use
 rights. Public CI consumes the original committed JAR without ECJ or SDK access.
+
+## Original MIDlet feature-composition fixture
+
+`midlet-composition-45_3.jar` contains only the original GPL-3.0-only
+`CompositionMidlet` and `CompositionCanvas` classes. It combines the admitted
+String and Image APIs with the Canvas lifecycle instead of testing their heap
+profiles separately. The Canvas interns a char-array String before its equal
+literal is loaded, decodes the original `png/rgb8-opaque.png` bytes, and paints
+three opaque pixels over a solid background. Key 3 changes the background and
+requests a repaint. No font, resource-stream or guest Thread API is used.
+
+Stage the manifest's nine Java inputs into their equivalent
+`target/composition-input/` paths, normalizing to LF, then run:
+
+```sh
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/composition-classes target/composition-input/java/CompositionMidlet.java target/composition-input/java/CompositionCanvas.java target/composition-input/api-canvas/javax/microedition/lcdui/Canvas.java target/composition-input/api-canvas/javax/microedition/lcdui/Display.java target/composition-input/api-canvas/javax/microedition/lcdui/Displayable.java target/composition-input/api-graphics-blit/javax/microedition/lcdui/Graphics.java target/composition-input/api-notifications/javax/microedition/midlet/MIDlet.java target/composition-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/composition-input/api-png/javax/microedition/lcdui/Image.java
+python tests/fixtures/generate_midlet_composition.py target/composition-classes
+```
+
+ECJ 3.26.0 (`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+on Microsoft OpenJDK 17.0.20 produces unpreverified 45.3 classes. The packaging
+script checks the two-class allowlist/version and fixes ZIP timestamps. API
+classes and compiler binaries are excluded. The manifest records normalized
+source/compiler-input, class, JAR and original PNG hashes and expected results.
+
+The host captures phase 1 before the factory and phase 2 after Image storage,
+with paint still active and a key queued for virtual time 7. Pause preserves
+all checkpoint bytes; a 250% host rate scales elapsed times 3 then 1 to virtual
+times 7 then 10. Each sequential producer/restorer pair finishes with phase 45,
+key sum 3 and pixels `[ff000000,ff123456,ffffffff,ff102033,ff102033,ff102033]`.
+The complete lifecycle/session images must also match. Host pause/rate are
+set on the target before restore; they are host policy, not durable guest state.
+
+The basis is the existing CLDC 1.1 String and MIDP 2.0 lifecycle/graphics
+contracts, including the documented PNG range policy. This is bounded local
+composition and different-process recovery evidence, not full MIDP, CLDC
+preverification, game compatibility or resolution of the publication gate.

@@ -2364,6 +2364,92 @@
       "sha256": "10ca51cf878e714e88304f26f58faa9acdba0396010cac53a06488c8e7d8d4fa",
       "expected": "whole/exactEnd/padded/errors return5 and immutable alias pixels [00ff0000,01ff0000,80ff0000,feff0000,ffff0000]; errors=[1,2,2,2,2,2,2,2,2,3,3,3]; composite returns4 and [ff0000ff,ff0100fe,ff80007f,fffe0001,ffff0000]; pressure returns1536 with 512x1024 opaque black image after payload GC while source is live; liveLimit/headerLimit fail ImageLimitExceeded before image commit. Callback load/pressure and independent producer/restorer processes exercise existing image/array records.",
       "generator_sha256": "31048b598cde6a0c72eb23fbce6a4d8e4e2437e52b55ba27dccc5376beb9f125"
+    },
+    {
+      "path": "midlet-composition-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original two-class MIDlet composition fixture, existing original project API declarations and PNG pixels; API/compiler classes excluded from application archive",
+      "sources": [
+        {
+          "path": "java/CompositionMidlet.java",
+          "bytes": 483,
+          "sha256": "c6105f010abfb6caeff8d72c8ff092951fbb76b665bab7fea903f1f0b3e28540",
+          "compiler_input_sha256": "c6105f010abfb6caeff8d72c8ff092951fbb76b665bab7fea903f1f0b3e28540"
+        },
+        {
+          "path": "java/CompositionCanvas.java",
+          "bytes": 1198,
+          "sha256": "d760e380455fb9594aaab9014637a8c03942b99e8e4e8f91bde0c22e2c3c470d",
+          "compiler_input_sha256": "d760e380455fb9594aaab9014637a8c03942b99e8e4e8f91bde0c22e2c3c470d"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Canvas.java",
+          "bytes": 646,
+          "sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a",
+          "compiler_input_sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "bytes": 409,
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2",
+          "compiler_input_sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "bytes": 381,
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70",
+          "compiler_input_sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-graphics-blit/javax/microedition/lcdui/Graphics.java",
+          "bytes": 1094,
+          "sha256": "20280a51638e0a89237e5d53dc47420191afcd9dbe899d8553f6205a027783c5",
+          "compiler_input_sha256": "20280a51638e0a89237e5d53dc47420191afcd9dbe899d8553f6205a027783c5"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "bytes": 572,
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa",
+          "compiler_input_sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "bytes": 266,
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813",
+          "compiler_input_sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "api-png/javax/microedition/lcdui/Image.java",
+          "bytes": 605,
+          "sha256": "8452171246e97e9a9fa1094117ba07e96ada9b50afbef92ddb24da07b6ec94fa",
+          "compiler_input_sha256": "8452171246e97e9a9fa1094117ba07e96ada9b50afbef92ddb24da07b6ec94fa"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; exact compiler inputs staged with these bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/composition-classes target/composition-input/java/CompositionMidlet.java target/composition-input/java/CompositionCanvas.java target/composition-input/api-canvas/javax/microedition/lcdui/Canvas.java target/composition-input/api-canvas/javax/microedition/lcdui/Display.java target/composition-input/api-canvas/javax/microedition/lcdui/Displayable.java target/composition-input/api-graphics-blit/javax/microedition/lcdui/Graphics.java target/composition-input/api-notifications/javax/microedition/midlet/MIDlet.java target/composition-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/composition-input/api-png/javax/microedition/lcdui/Image.java",
+      "packaging": "python tests/fixtures/generate_midlet_composition.py target/composition-classes; two-class 45.3 allowlist, ZIP_STORED, fixed 1980-01-01 timestamps and create_system=0",
+      "packaging_sha256": "e2edf5f7b362ed1bd7e9eab9241b876f6d3373924b06a784a0b3d789953e7609",
+      "original_png": {
+        "path": "png/rgb8-opaque.png",
+        "sha256": "5c6d15521e287bb45af51a10fd138add16afe22f01b954e75881c83d2767456d"
+      },
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "CLDC 1.1 String construction/intern/charAt and UTF-16 contracts; MIDP 2.0 MIDlet, Canvas, Display and Image/Graphics contracts with the documented inclusive-end PNG range policy. Pause, speed scaling, input timing and snapshots are project host policy, not guest platform methods. No full MIDP, CLDC verification, game compatibility or specification-use clearance claim.",
+      "classes": [
+        {
+          "path": "CompositionMidlet.class",
+          "sha256": "6c589ac97187f72dc512b503cef44303a4f552a21cd0c3716944a2e83ba46c98"
+        },
+        {
+          "path": "CompositionCanvas.class",
+          "sha256": "25df4d425416b9a9403217e029875d837a723725161cd1e164fd4a7e0048cfaf"
+        }
+      ],
+      "bytes": 2227,
+      "sha256": "718aee69a7fc85a68e9140312f7f78425a5ecc114c279eb7e89d7214ae404af6",
+      "expected": "startApp selects a 3x2 Canvas. A char-array String is interned before its ME literal is loaded in paint; PNG decode consumes original opaque 3x1 pixels. Phase 1 is before the factory and phase 2 after storing the immutable Image. A queued key 3 triggers repaint. Host pause freezes state, 250% speed scales elapsed 3 then 1 nanoseconds to virtual times 7 then 10. Both producer/restorer pairs reach phase45, keys3 and final pixels [ff000000,ff123456,ffffffff,ff102033,ff102033,ff102033] with identical final lifecycle/session images."
     }
   ]
 }

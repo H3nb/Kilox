@@ -253,8 +253,11 @@ Graphics acquisition, retained color/translation/clip and fillRect, plus
 readback into the guest int[] heap. Exact pixels, target references and state
 survive validated restore and detached forks. Original fresh-process
 continuations cover drawing, caught native faults and generic/MIDlet callbacks.
-The bounded Canvas/display controller is described below; fonts and encoded
-image loading remain open. The
+The byte-array Image factory now decodes bounded PNG data into immutable
+pixels, with range/fault checks and GC preflight. Separate processes restore
+before/after the factory and after caught native faults. The bounded
+Canvas/display controller is described below; fonts and resource/stream image
+factories remain open. The
 [graphics contract](graphics-lcdui-contract.md#bounded-guest-imagegraphics-binding)
 defines this partial binding.
 
@@ -282,7 +285,7 @@ tests and one compile-fail doctest passed. The session JAR uses original
 fixtures with [recorded provenance](../tests/fixtures/README.md).
 
 This branch is unpublished and has no GitHub CI. General class loading,
-class initialization, array kinds beyond int[]/byte[], the CLDC class library, Thread/Runnable,
+class initialization, array kinds beyond int[]/byte[]/char[], the CLDC class library, Thread/Runnable,
 and wait/notify remain open. Manifest/JAD selection, guest resource lookup,
 complete MIDlet/suite lifecycle, full LCDUI coverage and guest RMS operations
 remain pending. Public acceptance still requires the standards/use basis in issue #30.
@@ -323,3 +326,12 @@ payload budget composes with existing arrays/images. Original guest fixtures
 and different-process continuations cover these boundaries; the [library
 coverage](cldc-library-coverage.md#local-utf-16-string-binding-and-backend) owns
 the exact subset and unsupported Object/initialization/encoding behavior.
+
+An [original MIDlet composition fixture](../tests/midlet_composition_tests.rs)
+combines interned Strings, PNG creation, Canvas painting and key-triggered
+repaint. Separate processes restore with paint active before and after the
+factory, then produce identical pixels and complete lifecycle/session images.
+Target-side pause freezes execution/input/time, while a 250% host rate advances
+the same queued key through fractional virtual-time scaling. This checks the
+composition of the admitted APIs and state profiles; high-level LCDUI, guest
+streams and the broader CLDC/MIDP runtime remain incomplete.
