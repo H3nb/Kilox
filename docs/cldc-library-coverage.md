@@ -317,6 +317,47 @@ policy; no OS clock or entropy is consulted. Bounded nextInt, protected next
 admission, float/double output and guest exception behavior are absent. No
 speculative retry/continuation protocol is introduced for the rejection loop.
 
+## Local byte-array output buffer backend
+
+[`class_library::byte_array_output`](../src/class_library/byte_array_output.rs)
+provides independently authored buffer primitives for the baseline
+[ByteArrayOutputStream API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/ByteArrayOutputStream.html),
+version 12/17/01 (CLDC 1.1), and the inherited
+[OutputStream write contract](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/OutputStream.html).
+It is backend-only: the java.io guest column remains missing.
+
+The caller supplies the current signed-byte buffer and valid count. There is
+no hidden authoritative stream object or stored host reference. Initial
+storage is zero-filled; the default capacity is 32. Writes keep the low eight
+bits of int input, or append the selected byte range. Size validates/returns
+the count; reset changes only the caller's count to zero. toByteArray copies
+exactly the valid prefix into separate owned storage. A future guest caller
+must give that result a distinct array identity even when its length is zero.
+
+Writes return either an in-place result or an owned replacement buffer, with
+the new count. In-place writes retain the existing storage; growth leaves
+all old bytes and aliases untouched. The same-buffer range primitive uses
+pre-write source bytes for overlap, without creating aliasing Rust borrows.
+The caller must commit count and any replacement guest array reference together;
+protected buf/count fields remain its source of truth. Subclass dispatch and
+guest array identities are not supplied by these helpers.
+
+The 1 MiB maximum buffer and bounded doubling growth are explicit project
+resource policy, not Java limits or a specified capacity formula. The public
+required_buffer_length helper lets a future caller account for aggregate VM
+allocation before requesting growth; charge the full replacement because old
+aliases may retain the original array. Range, state and limit errors precede
+buffer mutation; allocation is fallible. Backend errors are not Java exception
+objects or an OutOfMemoryError implementation. The
+[original tests](../tests/byte_array_output_backend_tests.rs) exercise low bits,
+in-place/replacement boundaries, overlapping input, independent copies,
+reset reuse and failure atomicity.
+
+Close and charset conversion remain absent; no Java SE close policy is
+imported. Input-stream cursors, stream inheritance/virtual delegation, monitor
+semantics, guest exceptions, heap/GC and checkpoint integration remain separate
+work. The existing specification-use/publication gate remains open.
+
 ## java.io stream binding dependencies
 
 The linked CLDC 1.1 API pages above own these library observations. Current core
