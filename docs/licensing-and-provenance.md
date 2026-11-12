@@ -91,6 +91,51 @@ the dependencies. The target-specific `libc` build script detects compiler
 and platform capabilities. The GitHub Advisory Database check on 2026-11-06
 reported two historical sha2 advisories, both affecting only 0.9.7.
 
+The image backend uses [png 0.18.1](https://docs.rs/png/0.18.1/png/) with
+default features disabled and no unstable/zlib-rs features. Existing DEFLATE
+support does not provide PNG filtering, packing, palettes/tRNS or Adam7; the
+wrapper delegates these to the maintained codec rather than adding another
+format decoder. The admitted PNG closure is:
+
+| Package/version | Offered terms | Upstream MIT notice to preserve |
+| --- | --- | --- |
+| png 0.18.1 | MIT OR Apache-2.0 | `LICENSE-MIT` |
+| bitflags 2.13.2 | MIT OR Apache-2.0 | `LICENSE-MIT` |
+| crc32fast 1.5.5 | MIT OR Apache-2.0 | `LICENSE-MIT` |
+| fdeflate 0.3.7 | MIT OR Apache-2.0 | `LICENSE-MIT` |
+| flate2 1.1.11 | MIT OR Apache-2.0 | `LICENSE-MIT` |
+| miniz_oxide 0.8.9 and 0.9.1 | MIT OR Zlib OR Apache-2.0 | `LICENSE-MIT.md` |
+| simd-adler32 0.3.10 | MIT | `LICENSE.md` |
+| cfg-if 1.0.5 | MIT OR Apache-2.0 | `LICENSE-MIT` |
+| adler2 2.0.1 | 0BSD OR MIT OR Apache-2.0 | `LICENSE-MIT` |
+
+The published manifests, source-package checksums and actual MIT grants/notices
+were inspected on 2026-11-12. Each offers GPL-3.0-compatible MIT terms;
+preserve the full notices when redistributing. The png package records upstream
+commit `2a3f980245e3ae38b82ade96533e7b450e8477bb`. png, fdeflate and miniz_oxide
+forbid unsafe, while crc32fast and simd-adler32 include architecture-specific
+unsafe optimization. The dependency graph is not claimed unsafe-free; project
+code retains `forbid(unsafe_code)`. The PNG closure's highest declared MSRV is
+1.73; several packages declare none. The only build script in this closure,
+crc32fast's, probes local rustc and emits configuration, with no download,
+native library or build dependency. flate2 selects its Rust/miniz backend and
+runtime detection; miniz's SIMD feature is enabled. Exact-version public GitHub
+Advisory Database queries for these ten package/version pairs returned no
+applicable advisories on 2026-11-12; that is not proof of absence of defects.
+Cargo also locks/fetches **zlib-rs 0.6.8** for flate2's weak optional
+`runtime_detection` feature reference. It is absent from the selected build's
+dependency/feature tree (including `--target all`); `png/zlib-rs` is not enabled.
+Its published checksum, actual Zlib `LICENSE` and manifest were separately
+reviewed: GPL-3.0-compatible Zlib terms, MSRV 1.75, no build script and no selected
+dependencies. Preserve its notice if distributing that source. The release is
+not yanked; its exact-version advisory query also returned no applicable
+advisories on 2026-11-12. Lockfile presence does not mean this backend executes it.
+Recheck the resolved graph, features, notices and advisories on upgrades.
+The selected graph compiled and passed focused image tests and strict Clippy
+with stable Rust 1.99.1.
+PNG 1.0 format information comes from RFC 2083; its text is not bundled.
+The codec's MIT terms do not settle the independent MIDP implementation-use gate.
+
 The main manifest reader is a bounded package-data utility. Its inputs
 are independently authored package fixtures and the Apache Ant
 [Manifest task contract](https://ant.apache.org/manual/Tasks/manifest.html)

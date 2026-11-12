@@ -192,9 +192,54 @@ drawing states. The execution binding below supplies those identities and
 recovery for its explicitly admitted subset.
 The runtime must also bound aggregate image count and pixel bytes; a per-image
 pixel bound is not an aggregate guest heap policy.
-Encoded image loading and PNG decoding remain unsupported. The bounded guest
-binding below now owns image identities and versioned graphics recovery;
-backend-only callers still own their own target association and persistence.
+Backend-only callers still own their own target association and persistence.
+
+## PNG image backend
+
+`RasterImage::from_png` decodes an immutable image without VM heap identities
+or guest-native admission. Its format basis is the **MIDP 2.0 Image PNG**
+[requirements](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html)
+and **PNG 1.0**, published as [RFC 2083](https://www.rfc-editor.org/rfc/rfc2083.html),
+especially §§2.3–2.6, 3, 4.1, 4.2.9, 5, 6 and 7. These cover legal
+color/depth combinations, interlace, transparency, chunk structure, zlib and
+filtering. The existing MIDP implementation-use/publication gate remains open;
+PNG specification text and third-party images are not bundled.
+
+The reviewed `png` codec expands all 15 legal color-type/bit-depth combinations,
+palettes and tRNS, the five row filters, DEFLATE and None/Adam7 interlace.
+Transparency matching occurs at original sample precision before conversion.
+The backend retains straight ARGB: 16-bit RGB/gray channels round
+`value * 255 / 65535` to nearest. Source alpha zero and maximum remain exact;
+intermediate 16-bit alpha rounds and clamps to 1..254 so it remains intermediate.
+Resampling is project policy; no gamma/color-management accuracy is claimed.
+
+A bounded envelope pass retains IHDR, PLTE, IDAT, IEND and tRNS, discarding
+other ancillary chunks before the codec can expand metadata or interpret
+animation controls. It preserves original chunk-order checks, including
+consecutive IDATs, IHDR first and terminal IEND, and rejects unknown critical
+chunks or truncated/overflowing chunk ranges. Retained chunk CRCs and the zlib
+Adler checksum are checked. Ignored ancillary payloads and their CRCs are not
+validated. APNG controls do not change decoding of the default IDAT image.
+
+Project resource policy limits encoded input to 4 MiB, dimensions to positive
+signed-32-bit values and at most 1,048,576 pixels, expanded raw output to 8 MiB,
+and final ARGB to 4 MiB. Wrapper buffers use fallible reservation; filtered
+encoding adds at most one input-sized staging buffer. The codec workspace
+limit is 32 MiB and is documented upstream as best effort. Internal library
+allocations are not universally fallible, so these are not a hard process-RSS
+ceiling or universal OOM recovery guarantee. `png_dimensions` checks only the
+signature/IHDR/CRC and image bounds for caller preflight; it does not validate
+the remaining image. Errors distinguish malformed data, resource limits,
+wrapper allocation failure and unexpected decoder/API invariants.
+
+Original generated fixtures cover sample formats, original-depth tRNS
+collisions, alpha endpoints/intermediates, filters/Adam7, split IDAT,
+stored/fixed/dynamic DEFLATE, ignored metadata, corruption and bounds. They
+also verify the maximum-pixel RGBA16 row, immutable readback and compositing;
+see the [fixture recipe](../tests/fixtures/README.md#original-png-images).
+This is a CPU image backend only. Guest byte-array/resource/stream factories,
+aggregate guest image budgets and exception mapping require separate native
+integration. No encoded bytes or codec state are serialized.
 
 ## Solid line and rectangle strokes
 
@@ -315,8 +360,8 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-Fonts, DOTTED strokes, arcs, PNG decoding, high-level screens, serviceRepaints,
-M3G, Mascot Capsule, shaders and their additional state
+Fonts, DOTTED strokes, arcs, guest encoded-image factories, high-level screens,
+serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
 ## Bounded guest Image/Graphics binding

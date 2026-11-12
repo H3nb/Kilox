@@ -1701,3 +1701,39 @@ drawImage/drawRegion/copyArea/drawRGB. Alpha rounding, multiply-invalid argument
 order, nonpositive-region handling and canonical boolean admission are bounded
 project policies. Nonopaque mutable-image copying remains explicitly
 unsupported; no Nokia transparent-image or broader compatibility is implied.
+
+## Original PNG images
+
+`generate_png.py` authors the pixels, sample packing, filters, Adam7 passes and
+PNG chunks independently under GPL-3.0-only, using Python's standard-library
+`struct` and `zlib` for byte layout, DEFLATE and CRC. No upstream PNG test
+images, SDK resources, private game images or third-party sample code are used.
+The source basis is MIDP 2.0 Image's PNG subsection and PNG 1.0 / RFC 2083
+§§2–7; no specification text is redistributed.
+
+Regenerate from the repository root with:
+
+```sh
+python tests/fixtures/generate_png.py
+rustfmt --edition 2021 tests/fixtures/png/cases.rs
+```
+
+The committed `png/manifest.json` records Python/zlib versions, normalized
+source SHA-256, each PNG hash, format/layout and expected straight ARGB pixels
+(or a repeated word for large constant images). `png/cases.rs` is the generated
+Rust index. The recorded toolchain is Python 3.14.4 and zlib 1.3.1.zlib-ng;
+other zlib versions may produce different compressed bytes. CI consumes the
+committed PNGs without running the generator or downloading image inputs.
+
+The 29 cases cover all 15 legal PNG color/depth combinations, palette
+transparency and omitted opaque palette entries, original-depth gray/RGB tRNS
+collisions, 16-bit alpha categories, five filters, Adam7, split IDAT,
+stored/fixed/dynamic DEFLATE, and a maximum-pixel RGBA16 row. One case deliberately
+contains malformed/CRC-damaged unsupported ancillary metadata, including text,
+ICC and APNG controls, to check that ignored content does not change the default
+image. `png_image_tests` additionally mutates original chunks for critical/tRNS
+CRC and zlib Adler failures, truncation, order and resource-limit rejection.
+Expected channel rounding and endpoint-preserving alpha conversion are project
+policy documented in the graphics contract. Readback, immutability and drawing
+are CPU backend evidence; no guest encoded-image API, device/game compatibility,
+MIDP certification or implementation-use clearance is established.

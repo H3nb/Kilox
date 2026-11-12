@@ -5,6 +5,9 @@
 use super::{read_rgb, read_rgb_with, Graphics, GraphicsError, GraphicsState, Region, RgbLayout};
 use crate::surface::{pixel_count, Surface, SurfaceError};
 
+mod png_decode;
+pub use png_decode::{PngDecodeError, MAX_ENCODED_PNG_BYTES};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RasterImage {
     surface: Surface,
