@@ -1816,3 +1816,30 @@ class hashes, the JAR hash, expected results, and the specification basis:
 the Oracle-hosted CLDC 1.1 `java.lang.String` API and JVMS Second Edition
 class-file/constant-loading contracts. These unpreverified fixtures are not a
 CLDC verifier, conformance, certification, or implementation-use-rights claim.
+
+
+## String method-table boundary
+
+`string-method-limit-45_3.jar` contains only the original GPL-3.0-only
+`StringMethodLimitProof` class. Its public constructor, `root()I` and
+`part0()I` through `part61()I` are exactly 64 declared and reachable guest
+methods. The root constructs its own class and uses all four supported String
+constructors before following the helper chain to 42. The prepared program
+therefore has 74 methods: 64 guest, six bootstrap and four generated String
+wrappers. This is a project resource-policy boundary, not a Java method limit.
+The guest String regression checkpoints/restores both the core and a two-root
+scheduler (root plus part61), then verifies the result 42 in both contexts.
+
+Stage the original Java source as LF-normalized UTF-8 in the corresponding
+`target/string-method-limit-input/java` path. Compile with the same ECJ 3.26.0
+and Microsoft OpenJDK 17.0.20 used above, then package deterministically:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/string-method-limit-classes target/string-method-limit-input/java/StringMethodLimitProof.java
+python tests/fixtures/generate_string_method_limit.py target/string-method-limit-classes
+```
+
+The one-class stored JAR uses a fixed timestamp and explicit allowlist;
+`manifest.json` records source, exact compiler-input, class and JAR hashes,
+45.3 version, rights and expected results. No bootstrap/API classes or compiler
+are packaged. CLDC preverification and conformance are not established.

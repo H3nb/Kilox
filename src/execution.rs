@@ -12387,6 +12387,17 @@ enum RequestedFact {
     PendingHost,
 }
 
+fn checkpoint_method_limit(program: &IntProgram) -> usize {
+    MAX_METHODS
+        + 6
+        + if ui::uses_ui(program) { 16 } else { 0 }
+        + if uses_strings(program) {
+            strings::MAX_CONSTRUCTOR_METHODS
+        } else {
+            0
+        }
+}
+
 fn validate_checkpoint_state(
     program: &IntProgram,
     identity: &ProgramIdentity,
@@ -12419,7 +12430,7 @@ fn validate_checkpoint_state(
         || frames.is_empty()
         || frames.len() > MAX_FRAMES
         || objects.len() > MAX_OBJECTS
-        || program.methods.len() > MAX_METHODS + 6 + if ui::uses_ui(program) { 16 } else { 0 }
+        || program.methods.len() > checkpoint_method_limit(program)
         || program.entry >= program.methods.len()
         || identity.entry_name != program.methods[program.entry].name
         || program
@@ -12679,7 +12690,7 @@ fn validate_scheduler_checkpoint_state(
         || contexts.len() > MAX_THREADS
         || objects.len() > MAX_OBJECTS
         || monitors.len() != MAX_OBJECTS
-        || program.methods.len() > MAX_METHODS + 6 + if ui::uses_ui(program) { 16 } else { 0 }
+        || program.methods.len() > checkpoint_method_limit(program)
         || program.fields.len() > MAX_FIELDS
         || program
             .methods

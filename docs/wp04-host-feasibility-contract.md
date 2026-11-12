@@ -585,6 +585,13 @@ The String-only core-image bound is 8 MiB; LCDUI/UI retain 12/16 MiB. Separate
 4 MiB array/image budgets and the 1 MiB String UTF-16-byte budget compose
 within those bounds. Old String-free profiles and bytes remain unchanged.
 
+Guest method admission remains capped at 64. Both checkpoint validators allow
+the six bootstrap methods, the existing UI allowance, and at most four extra
+String constructor wrappers when String capability is prepared. These generated
+wrappers are deduplicated by descriptor and do not consume the guest method
+budget. A valid non-UI program can therefore have 74 prepared methods; programs
+without String retain their previous total-method cap.
+
 Class tag 25 identifies String. Its body is interned:u8 (only 0/1), length:u32,
 then exactly length big-endian u16 units, followed by the existing zero trace
 tag. Reference width follows the selected wire independently. Decode requires

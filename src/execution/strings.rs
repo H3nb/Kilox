@@ -6,6 +6,8 @@ use crate::class_library::string::{JavaString, StringChange, StringError};
 
 // Independent host payload budget, charged in UTF-16 bytes, including intern roots.
 pub(super) const MAX_STRING_BYTES: usize = 1024 * 1024;
+// Each supported constructor descriptor can add one deduplicated wrapper.
+pub(super) const MAX_CONSTRUCTOR_METHODS: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StringCall {
@@ -584,6 +586,10 @@ mod tests {
     fn string_records_require_capability_valid_metadata_and_bounded_payload() {
         let vm = machine(true);
         let features = HeapFeatures::of(&vm.program);
+        assert_eq!(
+            checkpoint_method_limit(&vm.program),
+            MAX_METHODS + 6 + MAX_CONSTRUCTOR_METHODS
+        );
         for (complete, flag, length, used, expected) in [
             (0, 0, 0, 0, CheckpointError::InvalidObjectGraph),
             (1, 2, 0, 0, CheckpointError::InvalidEncoding),
@@ -617,6 +623,7 @@ mod tests {
         }
         let raw = [0, 1, 0, 25, 1, 0, 0, 0, 0, 0, 0];
         let old = machine(false);
+        assert_eq!(checkpoint_method_limit(&old.program), MAX_METHODS + 6);
         assert_eq!(
             decode_object_record(
                 &mut CheckpointReader::new(&raw),

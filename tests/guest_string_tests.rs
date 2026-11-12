@@ -584,6 +584,87 @@ fn string_static_initialization_remains_explicitly_unsupported() {
 }
 
 #[test]
+fn maximum_guest_method_table_restores_with_all_string_constructor_wrappers() {
+    use j2me_vm::execution::SchedulerTerminalOutcome;
+    const LIMIT_JAR: &[u8] = include_bytes!("fixtures/string-method-limit-45_3.jar");
+    const LIMIT_CLASS: &[u8] = b"StringMethodLimitProof";
+    let archive = PackageArchive::open(LIMIT_JAR).unwrap();
+    let bytes = archive
+        .read("StringMethodLimitProof.class")
+        .unwrap()
+        .unwrap();
+    assert_eq!(parse_class(&bytes).unwrap().methods.len(), 64);
+    let create_core = || {
+        IntMachine::new(
+            IntProgram::prepare_class_bundle_from_jar(LIMIT_JAR, LIMIT_CLASS, b"root", b"()I")
+                .unwrap(),
+        )
+    };
+    let mut source = create_core();
+    let owners: Vec<_> = (0..80)
+        .map_while(|id| source.method_owner_name(id))
+        .collect();
+    assert_eq!(owners.len(), 74); // 64 guest + six bootstrap + four String wrappers.
+    assert_eq!(
+        owners
+            .iter()
+            .filter(|owner| **owner == b"java/lang/String")
+            .count(),
+        4
+    );
+    for _ in 0..1_000 {
+        if source.frames().len() == 1
+            && matches!(
+                source.static_field(b"retained", STRING),
+                Some(Value::Object(_))
+            )
+        {
+            break;
+        }
+        assert!(matches!(
+            source.step(),
+            Step::Advanced { .. } | Step::GarbageCollected { .. }
+        ));
+    }
+    assert!(matches!(
+        source.static_field(b"retained", STRING),
+        Some(Value::Object(_))
+    ));
+    let image = source.checkpoint().unwrap();
+    let mut restored = create_core();
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), image);
+    assert_eq!(source.run(2_000), Some(42));
+    assert_eq!(restored.run(2_000), Some(42));
+
+    let create_session = || {
+        HeadlessSession::new(
+            LIMIT_JAR,
+            &[
+                (LIMIT_CLASS, b"root", b"()I"),
+                (LIMIT_CLASS, b"part61", b"()I"),
+            ],
+            Surface::new(1, 1, 0).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut source = create_session();
+    let image = source.checkpoint().unwrap();
+    let mut restored = create_session();
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), image);
+    assert_eq!(source.run(2_000), SchedulerRunStop::Complete);
+    assert_eq!(restored.run(2_000), SchedulerRunStop::Complete);
+    for id in [1, 2] {
+        assert_eq!(
+            restored.scheduler().thread_terminal_outcome(id),
+            Some(SchedulerTerminalOutcome::Returned(42))
+        );
+    }
+    assert_eq!(source.checkpoint().unwrap(), restored.checkpoint().unwrap());
+}
+
+#[test]
 fn string_checkpoint_process_probe() {
     let Ok(mode) = std::env::var("J2ME_STRING_PROCESS_MODE") else {
         return;

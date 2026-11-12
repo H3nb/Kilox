@@ -2281,6 +2281,35 @@
       "bytes": 9770,
       "sha256": "2e5943c861fb0910dfe6ece5bdc6f2ef846321701165cdcd8eb4f9fd595b332a",
       "expected": "arrayThroughObject()I, constructorsAndUnits()I, valueMethods()I, nullAndRangeFailuresAreAtomic()I, checkpointRoot()I, payloadPressure()I, and wideLdc()I return 42 on success. They cover String constructors ()V, (Ljava/lang/String;)V, ([C)V, ([CII)V and length, charAt, equals, compareTo, hashCode, getChars, substring(I)/(II), concat, trim, intern, toString, toCharArray, startsWith(Ljava/lang/String;)/(Ljava/lang/String;I), and endsWith. UTF-16 checks include NUL and separated surrogates; a peer literal checks MUTF8 decoding of the same units. checkpointRoot()I stores canonical/alias/copied Strings, calls checkpointGate()I before its LATE literal, and supports cross-process checkpointing. Public no-argument checkpointCallback()V, pressureCallback()V, and literalCallback()V expose a private callbackResult:I for session tests; constructor sets private constructorLiteral:Ljava/lang/String; to BOOT. payloadPressure()I gates a small interned string, clears guest references before two 300,000-unit allocations, retains the second completed String through pressureSecond/pressureAlias, and gates again after the expected payload GC; intern re-acquisition uses the later KEEP literal. wideLdc()I repeats literal loads from both classes and compares their identities; wideLiteral() uses actual ldc_w constant-pool index 736."
+    },
+    {
+      "path": "string-method-limit-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored maximum guest-method String wrapper/checkpoint boundary fixture; no SDK or vendor classes included",
+      "sources": [
+        {
+          "path": "java/StringMethodLimitProof.java",
+          "bytes": 3781,
+          "sha256": "b8dde628c30807af8db0768b8d23ca2dd9449dc349c68412ec9f6be761213c1a",
+          "compiler_input_sha256": "b8dde628c30807af8db0768b8d23ca2dd9449dc349c68412ec9f6be761213c1a"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; the exact compiler input was staged with those bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/string-method-limit-classes target/string-method-limit-input/java/StringMethodLimitProof.java",
+      "packaging": "python tests/fixtures/generate_string_method_limit.py target/string-method-limit-classes; deterministic ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, one-class allowlist",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "CLDC 1.1 String constructor API contracts; the guest/bootstrap/wrapper method caps and checkpoint allowance are project resource policy, not Java limits",
+      "classes": [
+        {
+          "path": "StringMethodLimitProof.class",
+          "sha256": "d3ecda1309af50e4774a954e880569310c25d40133e84a1ff36baf430fa18dd0"
+        }
+      ],
+      "bytes": 3609,
+      "sha256": "bf19e34fe14dff9b3d50956f804b7f461a564565c15319a4955fb1f2e51ae290",
+      "expected": "Exactly 64 declared and reachable guest methods: public constructor, root()I, and part0()I through part61()I. root reaches its own constructor plus all four supported String constructor wrappers, producing 74 prepared methods with six bootstrap methods. Core and two-root scheduler checkpoints restore and continue to 42; part61()I is the second scheduler root. Guest method admission remains 64."
     }
   ]
 }
