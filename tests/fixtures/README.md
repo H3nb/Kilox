@@ -1183,10 +1183,6 @@ shared/fallthrough helper and nested-loop helper provide shared destinations,
 default edges, and nested backward branches. The bytecode observations verify
 compiler output, not VM support.
 
-The 48.0 standalone class SHA-256 is
-`643f770d990d0bf7cdaae39f6db39b80c68d9d6b92c1106db77fe4277870ecfa`; the
-45.3 JARs retain their existing binary hashes recorded in the manifest.
-
 Rebuild offline after staging the original sources as UTF-8 with LF endings:
 
 ```text
@@ -1208,3 +1204,11 @@ and [`lookupswitch`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instruct
 entries; §7.10 describes compiling switch statements. These fixtures are
 unpreverified class files, not CLDC verification, conformance, or certification
 evidence, and do not resolve specification implementation-use rights.
+
+Rust checks execute both preparation paths and restore frames around dense
+and sparse switches at each instruction. Corrupted saved PCs inside switch
+padding or payload are rejected before target mutation. Separate producer
+and restorer processes resume `select(1)` across its timer in fixed and
+independent callback contexts, retaining `seen=21`, producing `result=26`
+and matching the uninterrupted session image while preserving host pause
+and speed controls.

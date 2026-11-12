@@ -211,6 +211,11 @@ shift forms. Shift distances retain Java masking and int typing, including
 for long operands. The [execution contract](wp02-execution-contract.md#local-bitwise-and-shift-operations)
 owns these arithmetic rules and their unchanged frame/checkpoint format.
 
+Typed execution admits dense and sparse integer switches, including shared
+case targets and fallthrough. The
+[switch execution contract](wp02-execution-contract.md#local-integer-switch-dispatch)
+owns payload/target validation, execution and recoverable frame boundaries.
+
 Typed execution admits `checkcast` and `instanceof` over the closed class and
 interface hierarchy and admitted primitive arrays. Failed casts produce a
 catchable ClassCastException with the original fault PC. The

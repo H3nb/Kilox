@@ -650,6 +650,37 @@ owns the added exception identity and restore checks. Primary API observations
 and this original local experiment do not clear the final CLDC clauses or
 specification-use/publication gate.
 
+### Local integer switch dispatch
+
+Typed single-class and closed-bundle paths admit `tableswitch` and
+`lookupswitch`. Each consumes one int key and selects exactly one target,
+including the default. Dense ranges, signed sparse keys, shared destinations
+and fallthrough follow the actual method bytecode. A switch consumes one
+instruction from the existing execution/scheduler budget.
+
+Preparation checks method-relative four-byte alignment, zero padding,
+complete signed operands, valid table ranges/counts and strictly increasing
+lookup keys. Counts must fit the remaining payload before allocation, within
+the existing 4,096-byte method budget. All case/default offsets are relative
+to the switch opcode and must resolve to instruction boundaries in that
+method. Verification checks every successor, requires an int key and retains
+the existing uninitialized-reference backedge rule. There is no implicit
+fallthrough from a switch to its following instruction.
+
+The instruction contracts are JVMS Second Edition
+[`tableswitch`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc14.html)
+and [`lookupswitch`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html),
+with static operand/target constraints in
+[§4.8.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html).
+This remains the local typed subset; legacy integer-only preparers keep
+these opcodes unsupported, and final CLDC verification/use-rights gaps remain.
+
+Prepared switch tables are immutable data derived from the exact class bytes.
+They add no durable execution record or native identity. Existing wire/runtime
+profiles stay unchanged: restore reconstructs the tables while preparing the
+saved program and validates frame PCs against instruction boundaries. Padding
+and table payload bytes cannot become saved PCs.
+
 ### Local reference type checks
 
 Typed single-class and closed-bundle paths admit `checkcast` and `instanceof`

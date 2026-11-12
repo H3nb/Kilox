@@ -6,8 +6,10 @@
 use std::collections::{BTreeMap, VecDeque};
 
 mod lcdui;
+mod switch;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
+use switch::SwitchProgram;
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::classfile::{parse_class, ClassFile, Code, Constant, Member, ParseError};
@@ -216,6 +218,7 @@ pub enum PrepareErrorKind {
     InvalidLocal,
     UninitializedLocal,
     InvalidBranchTarget,
+    InvalidSwitch,
     InconsistentStackJoin,
     UnreachableInstruction,
     StackUnderflow,
@@ -468,6 +471,7 @@ enum Op {
     ReferenceCompareBranch(Comparison, usize),
     NullBranch(bool, usize),
     Goto(usize),
+    Switch(usize),
     ReturnInt,
     ReturnLong,
     ReturnReference,
@@ -1075,6 +1079,7 @@ struct MethodProgram {
     descriptor: Vec<u8>,
     exception_handlers: Vec<ExceptionHandlerProgram>,
     native_hook: Option<HostOperation>,
+    switches: Vec<SwitchProgram>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1249,6 +1254,7 @@ impl MethodProgram {
         // Decode every byte, including unreachable regions, and record only
         // opcode boundaries. Branch operands are PC-relative to their opcodes.
         let mut instructions = Vec::new();
+        let mut switches = Vec::new();
         let mut pc_to_index = vec![None; bytes.len()];
         let mut pc = 0;
         while pc < bytes.len() {
@@ -1415,6 +1421,13 @@ impl MethodProgram {
                     pc += 2;
                     Op::Goto(branch_target(bytes, at)?)
                 }
+                0xaa | 0xab if allow_reference_ops => {
+                    let (table, end) = SwitchProgram::decode(bytes, at, opcode)?;
+                    pc = end;
+                    let id = switches.len();
+                    switches.push(table);
+                    Op::Switch(id)
+                }
                 0xac => Op::ReturnInt,
                 0xad if allow_reference_ops => Op::ReturnLong,
                 0xb0 if allow_reference_ops => Op::ReturnReference,
@@ -1513,6 +1526,10 @@ impl MethodProgram {
 
         // Replace bytecode targets with indices only after all boundaries are known.
         for instruction in &mut instructions {
+            if let Op::Switch(id) = instruction.op {
+                switches[id].resolve_targets(&pc_to_index, instruction.pc)?;
+                continue;
+            }
             let target = match &mut instruction.op {
                 Op::CompareBranch(_, target)
                 | Op::ZeroBranch(_, target)
@@ -1580,6 +1597,7 @@ impl MethodProgram {
             descriptor: Vec::new(),
             exception_handlers,
             native_hook: None,
+            switches,
         })
     }
 
@@ -1963,6 +1981,19 @@ impl MethodProgram {
                 Op::Goto(target) => {
                     check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
                     vec![target]
+                }
+                Op::Switch(id) => {
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    let table = self
+                        .switches
+                        .get(id)
+                        .ok_or_else(|| error(instruction.pc, PrepareErrorKind::InvalidSwitch))?;
+                    for target in table.targets() {
+                        check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                    }
+                    table.targets().collect()
                 }
                 Op::GetStatic(field_id) => {
                     let field = fields.get(field_id).ok_or_else(|| {
@@ -2729,6 +2760,7 @@ fn bootstrap_super_constructor(owner: ClassId, super_constructor: usize) -> Meth
         descriptor: b"()V".to_vec(),
         exception_handlers: Vec::new(),
         native_hook: None,
+        switches: Vec::new(),
     }
 }
 
@@ -3450,6 +3482,7 @@ impl IntProgram {
             descriptor: VOID_DESCRIPTOR.to_vec(),
             exception_handlers: Vec::new(),
             native_hook: None,
+            switches: Vec::new(),
         };
         let throwable_constructor = MethodProgram {
             instructions: vec![
@@ -3479,6 +3512,7 @@ impl IntProgram {
             descriptor: VOID_DESCRIPTOR.to_vec(),
             exception_handlers: Vec::new(),
             native_hook: None,
+            switches: Vec::new(),
         };
         let mut compiled = vec![None, Some(object_constructor), Some(throwable_constructor)];
         let mut member_to_id = vec![None; class.methods.len()];
@@ -3556,6 +3590,7 @@ impl IntProgram {
                     descriptor: descriptor.to_vec(),
                     exception_handlers: Vec::new(),
                     native_hook: Some(operation),
+                    switches: Vec::new(),
                 });
                 continue;
             }
@@ -5216,6 +5251,7 @@ fn prepare_bundle_program(
         descriptor: b"()V".to_vec(),
         exception_handlers: Vec::new(),
         native_hook: None,
+        switches: Vec::new(),
     };
     let throwable_constructor = MethodProgram {
         instructions: vec![
@@ -5245,6 +5281,7 @@ fn prepare_bundle_program(
         descriptor: b"()V".to_vec(),
         exception_handlers: Vec::new(),
         native_hook: None,
+        switches: Vec::new(),
     };
     let mut methods = vec![None, Some(object_constructor), Some(throwable_constructor)];
     let mut method_ids = BTreeMap::<(ClassId, usize), usize>::new();
@@ -8529,6 +8566,12 @@ impl IntMachine {
                     .expect("validated instance field")[field.slot] = value;
             }
             Op::Goto(target) => frame.position = target,
+            Op::Switch(id) => {
+                let Some(Value::Int(key)) = frame.stack.pop() else {
+                    unreachable!("verified switch key")
+                };
+                frame.position = self.program.methods[frame.method].switches[id].destination(key);
+            }
             Op::ReturnInt
             | Op::ReturnLong
             | Op::ReturnReference
@@ -13458,6 +13501,7 @@ mod tests {
                 catch_class: Some(ClassId::Throwable),
             }],
             native_hook: None,
+            switches: Vec::new(),
         };
 
         // The protected astore replaces local 1's int fact with Throwable.
@@ -13536,6 +13580,7 @@ mod tests {
                 catch_class: Some(ClassId::Throwable),
             }],
             native_hook: None,
+            switches: Vec::new(),
         };
         let methods = program.methods.clone();
         for method in &methods {
@@ -13850,6 +13895,7 @@ mod tests {
                 descriptor: b"()I".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
             MethodProgram {
                 instructions: vec![Instruction {
@@ -13869,6 +13915,7 @@ mod tests {
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
             MethodProgram {
                 instructions: vec![
@@ -13898,6 +13945,7 @@ mod tests {
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
         ];
         for method in &methods {
@@ -14002,6 +14050,7 @@ mod tests {
                 descriptor: b"()I".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
             MethodProgram {
                 instructions: vec![Instruction {
@@ -14021,6 +14070,7 @@ mod tests {
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
             MethodProgram {
                 instructions: vec![
@@ -14058,6 +14108,7 @@ mod tests {
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
         ];
         let fields = vec![FieldProgram {
@@ -14122,6 +14173,7 @@ mod tests {
             descriptor: b"()I".to_vec(),
             exception_handlers: Vec::new(),
             native_hook: None,
+            switches: Vec::new(),
         };
         let fields = vec![FieldProgram {
             owner: ClassId::User(0),
@@ -14193,6 +14245,7 @@ mod tests {
             descriptor: b"()I".to_vec(),
             exception_handlers: Vec::new(),
             native_hook: None,
+            switches: Vec::new(),
         };
         put_method
             .validate(std::slice::from_ref(&put_method), &vm.program.fields)
@@ -14301,6 +14354,7 @@ mod tests {
             descriptor: b"()V".to_vec(),
             exception_handlers: Vec::new(),
             native_hook: None,
+            switches: Vec::new(),
         };
         let instance_field = [FieldProgram {
             owner: ClassId::User(0),
@@ -14346,6 +14400,7 @@ mod tests {
             descriptor: b"()V".to_vec(),
             exception_handlers: Vec::new(),
             native_hook: None,
+            switches: Vec::new(),
         };
         let static_reference_field = [FieldProgram {
             owner: ClassId::User(0),
@@ -14410,6 +14465,7 @@ mod tests {
                 descriptor: b"()I".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
             MethodProgram {
                 instructions: vec![Instruction {
@@ -14429,6 +14485,7 @@ mod tests {
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
             MethodProgram {
                 instructions: vec![
@@ -14462,6 +14519,7 @@ mod tests {
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
             MethodProgram {
                 instructions: vec![
@@ -14495,6 +14553,7 @@ mod tests {
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
             MethodProgram {
                 instructions: vec![
@@ -14524,6 +14583,7 @@ mod tests {
                 descriptor: b"()V".to_vec(),
                 exception_handlers: Vec::new(),
                 native_hook: None,
+                switches: Vec::new(),
             },
         ];
         for method in &methods {
@@ -15336,6 +15396,70 @@ mod tests {
     }
 
     #[test]
+    fn switch_verification_requires_an_int_key_and_checks_every_case() {
+        for bytes in [
+            vec![
+                0x03, 0xaa, 0, 0, 0, 0, 0, 27, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 23, 0, 0, 0, 25,
+                0x04, 0xac, 0x05, 0xac, 0x06, 0xac,
+            ],
+            vec![
+                0x03, 0xab, 0, 0, 0, 0, 0, 31, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 27, 0, 0, 0, 1, 0,
+                0, 0, 29, 0x04, 0xac, 0x05, 0xac, 0x06, 0xac,
+            ],
+        ] {
+            for (key, expected) in [(0x03, 1), (0x04, 2), (0x02, 3)] {
+                let mut code = bytes.clone();
+                code[0] = key;
+                let mut vm = IntMachine::new(primitive_array_program(&code, 1).unwrap());
+                assert_eq!(vm.run(20), Some(expected));
+            }
+            for key in [0x01, 0x09] {
+                let mut code = bytes.clone();
+                code[0] = key;
+                assert_eq!(
+                    primitive_array_program(&code, 2).unwrap_err().kind,
+                    PrepareErrorKind::TypeMismatch
+                );
+            }
+            let mut invalid_case = bytes;
+            let case_one = invalid_case.len() - 4;
+            invalid_case[case_one] = 0x01;
+            assert_eq!(
+                primitive_array_program(&invalid_case, 1).unwrap_err().kind,
+                PrepareErrorKind::TypeMismatch,
+                "the nonselected case must still be verified"
+            );
+        }
+        let code = Code {
+            max_stack: 1,
+            max_locals: 1,
+            instructions: &[
+                0x01, 0x4b, 0x03, 0xaa, 0xff, 0xff, 0xff, 0xfd, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+                21, 0, 0, 0, 23, 0x04, 0xac, 0x05, 0xac,
+            ],
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let mut method = MethodProgram::decode_typed(
+            &code,
+            Vec::new(),
+            ReturnType::Int,
+            ClassId::User(0),
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+        method.validate(&[], &[]).unwrap();
+        method.instructions[0].op = Op::AllocateObject(ClassId::Object);
+        assert_eq!(
+            method.validate(&[], &[]).unwrap_err().kind,
+            PrepareErrorKind::InvalidConstructor,
+            "a switch backedge must not carry an uninitialized object"
+        );
+    }
+
+    #[test]
     fn reference_checks_validate_operands_targets_and_instruction_boundaries() {
         let original = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
         let object = class_index(&original, b"java/lang/Object").to_be_bytes();
@@ -15587,9 +15711,9 @@ mod tests {
 
     #[test]
     fn legacy_preparers_keep_typed_opcodes_outside_their_subset() {
-        for opcode in
-            (0x78..=0x83).chain([0x69, 0x6c, 0x6d, 0x70, 0x71, 0x74, 0x92, 0x93, 0xc0, 0xc1])
-        {
+        for opcode in (0x78..=0x83).chain([
+            0x69, 0x6c, 0x6d, 0x70, 0x71, 0x74, 0x92, 0x93, 0xaa, 0xab, 0xc0, 0xc1,
+        ]) {
             let code = Code {
                 max_stack: 4,
                 max_locals: 0,
