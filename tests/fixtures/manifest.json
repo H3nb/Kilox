@@ -2098,6 +2098,152 @@
       "bytes": 2008,
       "sha256": "497e18c4040940d0a688591184f619faa05c6aab96d5c58a611f29ec4d94fd3a",
       "expected": "ScalarArrayProof.staticFields()I returns 31 with independent flags for static B/S/C/Z fields, matching echo helpers, and the combined (BSCZ)I helper. falseBooleanField()I returns 0. constructAndCallback()I constructs ScalarArrayCell with descriptor (BSCZ[C)V and returns 255 with independent flags for the four instance fields, three retained char[] code units, and combined helper result after checking the same char[] alias. Helpers use (B)B, (S)S, (C)C, (Z)Z, and (BSCZ)I descriptors."
+    },
+    {
+      "path": "graphics-blit-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored blit applications and minimal compile-only API declarations; no API/SDK classes in fixture archives",
+      "sources": [
+        {
+          "path": "java/GraphicsBlitProof.java",
+          "sha256": "64cbb5c6150c44ccc1513edd386a294b72c3f7631954c130aa26bd1815a0f654"
+        },
+        {
+          "path": "java/GraphicsBlitCanvas.java",
+          "sha256": "3beb721ce7dc296e58b14b74bcd4c98686b0d96ad81c8b34314af8d361c61be6"
+        },
+        {
+          "path": "java/GraphicsBlitMidlet.java",
+          "sha256": "eb5bef5b386078afbb103d60dfbea19b66b949a9d18846d3f7070cfcdf4578a2"
+        },
+        {
+          "path": "api-graphics-blit/javax/microedition/lcdui/Graphics.java",
+          "sha256": "20280a51638e0a89237e5d53dc47420191afcd9dbe899d8553f6205a027783c5"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Canvas.java",
+          "sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/graphics-blit-classes target/graphics-blit-input/java/GraphicsBlitProof.java target/graphics-blit-input/java/GraphicsBlitCanvas.java target/graphics-blit-input/java/GraphicsBlitMidlet.java target/graphics-blit-input/api-graphics-blit/javax/microedition/lcdui/Graphics.java target/graphics-blit-input/api-lcdui/javax/microedition/lcdui/Image.java target/graphics-blit-input/api-canvas/javax/microedition/lcdui/Displayable.java target/graphics-blit-input/api-canvas/javax/microedition/lcdui/Canvas.java target/graphics-blit-input/api-canvas/javax/microedition/lcdui/Display.java target/graphics-blit-input/api-notifications/javax/microedition/midlet/MIDlet.java target/graphics-blit-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/graphics-blit-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_graphics_blit.py target/graphics-blit-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamps and create_system=0; explicit original application/probe allowlists",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "MIDP 2.0 Graphics.drawImage, drawRegion, copyArea and drawRGB; Sprite transform constants used as numeric interoperability values without bundling Sprite; Image factory/readback contracts. drawRegion forbids identical source/destination, while drawImage self-drawing is undefined and explicitly unsupported here. copyArea on the display throws IllegalStateException. Null/range/anchor faults use existing guest exceptions. Alpha rounding, multiply-invalid argument order, nonpositive-region policy and canonical 0/1 boolean admission follow the documented bounded backend/binding policies. SessionClock is a private original probe; no MIDP/Nokia conformance or rights-clearance claim.",
+      "classes": [
+        {
+          "path": "GraphicsBlitProof.class",
+          "sha256": "1e8cb84c22fbe26c3473e299b3eba9f47095198391d9949e7159ae82b19f5973"
+        }
+      ],
+      "bytes": 3052,
+      "sha256": "2c13984e52bdb0878a8b2f02adefcff720498bd56fec10e49a856bbec189d321",
+      "expected": "GraphicsBlitProof.run creates a 5x4 target and two sources, draws image/anchored region, then RGB arrays with negative and overlapping source strides and both alpha settings, and copies an overlapping area using the original source pixels. It returns 42 and exact pixels in graphics_blit_guest_tests, retaining source/array data and drawing state. transforms returns 42 with eight 3x3 readbacks in results[72]. failures returns 12 while the fully clipped target stays white, including self-region and invalid layout checks. nullReceivers returns 4. selfImage is an explicit host rejection. The badBoolean entry is mutated in memory from false to raw2 by the original Rust test; no malformed binary is packaged. finish() is an active checkpoint boundary."
+    },
+    {
+      "path": "graphics-blit-canvas-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored blit applications and minimal compile-only API declarations; no API/SDK classes in fixture archives",
+      "sources": [
+        {
+          "path": "java/GraphicsBlitProof.java",
+          "sha256": "64cbb5c6150c44ccc1513edd386a294b72c3f7631954c130aa26bd1815a0f654"
+        },
+        {
+          "path": "java/GraphicsBlitCanvas.java",
+          "sha256": "3beb721ce7dc296e58b14b74bcd4c98686b0d96ad81c8b34314af8d361c61be6"
+        },
+        {
+          "path": "java/GraphicsBlitMidlet.java",
+          "sha256": "eb5bef5b386078afbb103d60dfbea19b66b949a9d18846d3f7070cfcdf4578a2"
+        },
+        {
+          "path": "api-graphics-blit/javax/microedition/lcdui/Graphics.java",
+          "sha256": "20280a51638e0a89237e5d53dc47420191afcd9dbe899d8553f6205a027783c5"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Canvas.java",
+          "sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/graphics-blit-classes target/graphics-blit-input/java/GraphicsBlitProof.java target/graphics-blit-input/java/GraphicsBlitCanvas.java target/graphics-blit-input/java/GraphicsBlitMidlet.java target/graphics-blit-input/api-graphics-blit/javax/microedition/lcdui/Graphics.java target/graphics-blit-input/api-lcdui/javax/microedition/lcdui/Image.java target/graphics-blit-input/api-canvas/javax/microedition/lcdui/Displayable.java target/graphics-blit-input/api-canvas/javax/microedition/lcdui/Canvas.java target/graphics-blit-input/api-canvas/javax/microedition/lcdui/Display.java target/graphics-blit-input/api-notifications/javax/microedition/midlet/MIDlet.java target/graphics-blit-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/graphics-blit-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_graphics_blit.py target/graphics-blit-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamps and create_system=0; explicit original application/probe allowlists",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "MIDP 2.0 Graphics.drawImage, drawRegion, copyArea and drawRGB; Sprite transform constants used as numeric interoperability values without bundling Sprite; Image factory/readback contracts. drawRegion forbids identical source/destination, while drawImage self-drawing is undefined and explicitly unsupported here. copyArea on the display throws IllegalStateException. Null/range/anchor faults use existing guest exceptions. Alpha rounding, multiply-invalid argument order, nonpositive-region policy and canonical 0/1 boolean admission follow the documented bounded backend/binding policies. SessionClock is a private original probe; no MIDP/Nokia conformance or rights-clearance claim.",
+      "classes": [
+        {
+          "path": "GraphicsBlitProof.class",
+          "sha256": "1e8cb84c22fbe26c3473e299b3eba9f47095198391d9949e7159ae82b19f5973"
+        },
+        {
+          "path": "GraphicsBlitCanvas.class",
+          "sha256": "ec000748f457c655f8967ae573173aa8217d3e69451936751326a98997992a33"
+        },
+        {
+          "path": "GraphicsBlitMidlet.class",
+          "sha256": "990e4509709956d76349e2dc4bc4c01130c78123db58723b154f0f6154bdc85c"
+        },
+        {
+          "path": "org/j2mevm/probe/SessionClock.class",
+          "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
+        }
+      ],
+      "bytes": 4942,
+      "sha256": "e9eefb39720e1f755255585aa49df9847ba0039472513d19aadd00f89847dbe9",
+      "expected": "The 5x4 Canvas executes the same first-phase image/region blits, records result 1 and suspends paint for 10 virtual nanoseconds. After RGB drawing it catches IllegalStateException from an empty screen copy and retains result 42; exact pre-copy pixels differ from the offscreen overlap-copy result. Keys 1/2/3/4 deliberately use expired screen Graphics for image/region/copy/RGB calls and must fail the lease before source/no-op/screen-copy validation. Producer/restorer processes compare final complete lifecycle/session bytes and pixels, including the caught native fault trace."
     }
   ]
 }

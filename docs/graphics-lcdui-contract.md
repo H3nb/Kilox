@@ -36,8 +36,9 @@ A zero-sized valid region draws nothing; negative sizes are rejected by local
 region policy. Clipping preserves the source-to-destination mapping.
 Coordinate arithmetic remains widened
 through anchoring and translation, including near signed-integer limits.
-The Rust borrowing boundary excludes self-drawing. Guest bindings must reject
-equal logical image identities as required by `drawRegion`.
+The Rust borrowing boundary excludes self-drawing. The guest binding below
+distinguishes undefined drawImage self-drawing from forbidden drawRegion
+source/destination identity.
 
 `copy_image_area` applies translation to source and destination, validates the
 whole source, and clips only the destination. It reuses `Surface::copy_within`
@@ -45,7 +46,7 @@ to preserve original source pixels under overlap without a second image buffer.
 Nonopaque source pixels are refused with `UnsupportedAlphaCopy`: MIDP defines
 an exact copy for opaque mutable images, while the applicable copy semantics
 for Nokia's transparent mutable extension remain unresolved in this subset.
-The operation is exclusively for mutable images; guest admission must enforce
+The operation is exclusively for mutable images; the guest binding enforces
 the MIDP `copyArea` prohibition on display targets. The raw Rust drawing borrow
 does not itself establish an image/screen identity.
 
@@ -326,11 +327,12 @@ isMutable. Graphics admits fillRect(IIII), drawLine(IIII), drawRect(IIII),
 fillTriangle(IIIIII), setColor(I), setColor(III),
 setGrayScale(I), translate(II), setClip(IIII), clipRect(IIII), getColor,
 getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y and
-getClipX/Y/Width/Height. Return descriptors are the standard Image/Graphics references,
+getClipX/Y/Width/Height, drawImage, drawRegion, copyArea and drawRGB.
+Return descriptors are the standard Image/Graphics references,
 int, boolean or void. Other overloads, constructors and guest subclassing of
 these platform classes are explicitly unsupported. Application definitions
-cannot shadow the bootstrap identities. These calls address offscreen images;
-the controller below creates separate paint-scoped screen Graphics.
+cannot shadow the bootstrap identities. Image methods address owned offscreen
+images; Graphics methods also address the paint-scoped screen targets below.
 
 The host can pass a timeline-scoped Graphics handle to an exact prepared guest
 callback, including an inherited protected implementation. The
@@ -368,6 +370,40 @@ not change color, translation or clip and introduces no heap/codec records.
 `graphics_drawing_guest_tests` exercise exact image/screen pixels, reversed
 clipped lines, degenerate rectangles/triangles, signed-int extremes, null
 receivers, active-paint recovery, expired leases and separate-process restore.
+
+drawImage and drawRegion borrow the original source image and the selected
+target without cloning a raster. Region transforms and anchors use the
+validated backend values above, with widened coordinate arithmetic. Drawing
+from the same logical image is rejected before acquiring the borrows:
+drawRegion throws IllegalArgumentException, while drawImage reports
+UnsupportedClassOperation for the API's undefined self-draw case. Null sources
+throw NullPointerException; invalid anchors/transforms/source regions throw
+IllegalArgumentException. Receiver and paint-lease validation comes first,
+then source identity, alias checks and backend argument validation. This
+ordering for multiply invalid arguments is an explicit binding policy.
+
+drawRGB reads the VM int[] in place through an i32 adapter to the same checked
+layout/compositing path used by the u32 backend. Signed/overlapping scanlines
+and source alpha retain their backend behavior. A nonpositive width or height
+does not access array elements; the source must still be nonnull and the
+boolean must satisfy the existing canonical 0/1 input restriction. For a
+nonempty region, all source indexes are validated before any drawing, even
+with an empty clip. Bad indexes throw ArrayIndexOutOfBoundsException.
+
+copyArea is admitted only on mutable image targets, preserving original source
+pixels under overlap and applying translation to both areas. After receiver/
+lease validation, a screen target throws IllegalStateException before
+geometry validation, including for an empty copy. Invalid source bounds or
+anchor throw IllegalArgumentException. The backend's UnsupportedAlphaCopy
+remains an explicit UnsupportedClassOperation host failure; there is no
+successful fallback for nonopaque source copying. Guest mutable images are
+currently opaque; Nokia transparent mutable-image admission remains separate.
+
+These operations do not allocate VM objects or change retained drawing state,
+object identities or checkpoint layouts. `graphics_blit_guest_tests` execute
+alpha composition, all eight transform values, negative stride, overlapping
+source rows/copies, atomic failures, screen-copy prohibition, expired leases
+and separate-process recovery with identical final pixels/session bytes.
 
 Each Image ObjectId owns one RasterImage. RGB factories copy from the real
 int[] heap body, retaining ARGB bits when requested; later array writes cannot

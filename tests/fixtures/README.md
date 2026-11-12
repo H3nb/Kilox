@@ -1643,3 +1643,61 @@ not claim CLDC verification, certification, or implementation-use rights.
 | --- | ---: | --- |
 | `cldc-char-array-45_3.jar` | 1725 | `8f514be592971544ff73e7a13f93b422276bddae2f9610f3fc715e9adc934fe6` |
 | `cldc-scalars-45_3.jar` | 2008 | `497e18c4040940d0a688591184f619faa05c6aab96d5c58a611f29ec4d94fd3a` |
+
+## Graphics image, region, copy and RGB blit fixtures
+
+`graphics-blit-45_3.jar` contains only original `GraphicsBlitProof` bytecode.
+The Canvas archive adds original `GraphicsBlitCanvas`, `GraphicsBlitMidlet`
+and project-owned `SessionClock`. A separate original `api-graphics-blit`
+declaration supplies compile-time Graphics signatures; API/SDK classes are
+excluded from the explicit packaging allowlists. Earlier fixture inputs and
+binaries remain unchanged.
+
+The offscreen application draws image/anchored-region alpha data to a 5x4
+blue target, then uses drawRGB with negative and overlapping source strides,
+both alpha settings, and an overlapping copyArea. The copied source must be
+the raster immediately before the copy. Return is `42`; the exact intermediate,
+image-final and screen-final pixels are specified in `graphics_blit_guest_tests`.
+Source image/array bytes and drawing state remain unchanged by blits. The
+active `finish()` entry is a checkpoint boundary. A second entry records all
+eight region transform values in a 72-element array. The failure entry catches
+12 errors while an empty clip keeps the target white; null receiver checks
+catch four more. Valid empty/nonpositive drawRGB calls do not access array
+elements, while null source validation still precedes empty geometry.
+
+`selfImage` deliberately uses the target image as its drawImage source;
+MIDP leaves this undefined and the binding returns an explicit unsupported
+host failure. drawRegion self-source instead throws IllegalArgumentException,
+including for empty geometry. The Rust test also changes the original
+`badBoolean` method's false constant to raw integer 2 in memory, verifying the
+existing canonical 0/1 native-input restriction without distributing a
+malformed fixture. Failed host calls preserve their instruction and pixels.
+
+The Canvas suspends for 10 virtual nanoseconds between image/region and RGB
+blits. It then catches IllegalStateException from an empty screen copyArea.
+After paint returns, keys 1/2/3/4 attempt image/region/copy/RGB calls through
+the expired Graphics; lease rejection must precede null, empty-geometry and
+screen-copy checks. Emulator pause preserves the suspended raster. Separate
+producer/restorer processes continue to identical final pixels and complete
+lifecycle/session bytes, including the caught screen-copy fault trace.
+
+| Archive | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `graphics-blit-45_3.jar` | 3052 | `2c13984e52bdb0878a8b2f02adefcff720498bd56fec10e49a856bbec189d321` |
+| `graphics-blit-canvas-45_3.jar` | 4942 | `e9eefb39720e1f755255585aa49df9847ba0039472513d19aadd00f89847dbe9` |
+
+All sources are GPL-3.0-only and class files are unpreverified version 45.3.
+`manifest.json` records LF-normalized source hashes, class hashes, expectations
+and the complete command. ECJ 3.26.0 (`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+runs on Microsoft OpenJDK 17.0.20 with
+`-1.3 -g:none -warn:-unused -warn:-serial`. Stage the listed inputs under
+`target/graphics-blit-input` with LF endings, run the recorded command, then
+run `python tests/fixtures/generate_graphics_blit.py target/graphics-blit-classes`.
+Python 3.14.4 uses ZIP_STORED, 1980-01-01 timestamps and create_system=0.
+The API basis is MIDP 2.0
+[Graphics](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
+drawImage/drawRegion/copyArea/drawRGB. Alpha rounding, multiply-invalid argument
+order, nonpositive-region handling and canonical boolean admission are bounded
+project policies. Nonopaque mutable-image copying remains explicitly
+unsupported; no Nokia transparent-image or broader compatibility is implied.

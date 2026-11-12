@@ -567,6 +567,27 @@ impl<'a> Graphics<'a> {
         region: Region,
         process_alpha: bool,
     ) -> Result<(), GraphicsError> {
+        self.draw_rgb_with(data, layout, region, process_alpha, |pixel| pixel)
+    }
+
+    pub(crate) fn draw_rgb_int(
+        &mut self,
+        data: &[i32],
+        layout: RgbLayout,
+        region: Region,
+        process_alpha: bool,
+    ) -> Result<(), GraphicsError> {
+        self.draw_rgb_with(data, layout, region, process_alpha, |pixel| pixel as u32)
+    }
+
+    fn draw_rgb_with<T: Copy>(
+        &mut self,
+        data: &[T],
+        layout: RgbLayout,
+        region: Region,
+        process_alpha: bool,
+        decode: impl Fn(T) -> u32,
+    ) -> Result<(), GraphicsError> {
         if region.width <= 0 || region.height <= 0 {
             return Ok(());
         }
@@ -587,7 +608,7 @@ impl<'a> Graphics<'a> {
                 + (source_y + i64::from(y)) * i64::from(layout.scanlength);
             let to = (area.origin.y as usize + y as usize) * stride + area.origin.x as usize;
             for x in 0..area.width as usize {
-                let source = data[from as usize + x];
+                let source = decode(data[from as usize + x]);
                 target[to + x] = if process_alpha {
                     source_over(source, target[to + x])
                 } else {

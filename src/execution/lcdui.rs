@@ -6,7 +6,8 @@ use super::{
     ObjectId, ObjectRecord, Value, ValueType, MAX_OBJECTS,
 };
 use crate::graphics::{
-    image::RasterImage, Graphics, GraphicsError, GraphicsState, Region, RgbLayout,
+    image::RasterImage, Graphics, GraphicsError, GraphicsState, ImageAnchor, ImageTransform,
+    Region, RgbLayout,
 };
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
 
@@ -38,6 +39,10 @@ pub(super) enum LcduiCall {
     DrawLine,
     DrawRect,
     FillTriangle,
+    DrawImage,
+    DrawRegion,
+    CopyArea,
+    DrawRgb,
     SetColor,
     SetRgbColor,
     SetGrayScale,
@@ -101,6 +106,24 @@ impl LcduiCall {
             }
             (b"javax/microedition/lcdui/Graphics", b"fillTriangle", b"(IIIIII)V", false) => {
                 Some(Self::FillTriangle)
+            }
+            (
+                b"javax/microedition/lcdui/Graphics",
+                b"drawImage",
+                b"(Ljavax/microedition/lcdui/Image;III)V",
+                false,
+            ) => Some(Self::DrawImage),
+            (
+                b"javax/microedition/lcdui/Graphics",
+                b"drawRegion",
+                b"(Ljavax/microedition/lcdui/Image;IIIIIIII)V",
+                false,
+            ) => Some(Self::DrawRegion),
+            (b"javax/microedition/lcdui/Graphics", b"copyArea", b"(IIIIIII)V", false) => {
+                Some(Self::CopyArea)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"drawRGB", b"([IIIIIIIZ)V", false) => {
+                Some(Self::DrawRgb)
             }
             (b"javax/microedition/lcdui/Graphics", b"setColor", b"(I)V", false) => {
                 Some(Self::SetColor)
@@ -186,6 +209,29 @@ impl LcduiCall {
                 &[Int, Int, Int, Int]
             }
             Self::FillTriangle => &[Int, Int, Int, Int, Int, Int],
+            Self::DrawImage => &[Reference(ClassId::Image), Int, Int, Int],
+            Self::DrawRegion => &[
+                Reference(ClassId::Image),
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+            ],
+            Self::CopyArea => &[Int, Int, Int, Int, Int, Int, Int],
+            Self::DrawRgb => &[
+                Reference(ClassId::IntArray),
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+            ],
             Self::SetColor | Self::SetGrayScale => &[Int],
             Self::SetRgbColor => &[Int, Int, Int],
             _ => &[],
@@ -205,11 +251,14 @@ impl LcduiCall {
                     | Self::GetRgb
                     | Self::SetRgbColor
                     | Self::SetGrayScale
+                    | Self::DrawImage
+                    | Self::DrawRegion
+                    | Self::CopyArea
             ),
             ClassId::ArrayIndexOutOfBoundsException => {
-                matches!(self, Self::CreateRgbImage | Self::GetRgb)
+                matches!(self, Self::CreateRgbImage | Self::GetRgb | Self::DrawRgb)
             }
-            ClassId::IllegalStateException => self == Self::GetGraphics,
+            ClassId::IllegalStateException => matches!(self, Self::GetGraphics | Self::CopyArea),
             _ => false,
         }
     }
@@ -277,6 +326,52 @@ fn draw(call: LcduiCall, graphics: &mut Graphics<'_>, arguments: &[Value]) {
     }
 }
 
+fn blit(
+    call: LcduiCall,
+    graphics: &mut Graphics<'_>,
+    source: &ObjectBody,
+    arguments: &[Value],
+) -> Result<(), LcduiFault> {
+    match (call, source) {
+        (LcduiCall::DrawImage, ObjectBody::Image(image)) => graphics.draw_image(
+            image.surface(),
+            Point {
+                x: int(arguments[1]),
+                y: int(arguments[2]),
+            },
+            ImageAnchor::try_from(int(arguments[3])).map_err(graphics_error)?,
+        ),
+        (LcduiCall::DrawRegion, ObjectBody::Image(image)) => graphics.draw_region(
+            image.surface(),
+            region(&arguments[1..]),
+            ImageTransform::try_from(int(arguments[5])).map_err(graphics_error)?,
+            Point {
+                x: int(arguments[6]),
+                y: int(arguments[7]),
+            },
+            ImageAnchor::try_from(int(arguments[8])).map_err(graphics_error)?,
+        ),
+        (LcduiCall::DrawRgb, ObjectBody::IntArray(data)) => {
+            let alpha = match int(arguments[7]) {
+                0 => false,
+                1 => true,
+                _ => return Err(ExecutionError::UnsupportedClassOperation.into()),
+            };
+            graphics.draw_rgb_int(
+                data,
+                RgbLayout {
+                    offset: int(arguments[1]),
+                    scanlength: int(arguments[2]),
+                },
+                region(&arguments[3..]),
+                alpha,
+            )
+        }
+        _ => unreachable!("validated blit source"),
+    }
+    .map_err(graphics_error)
+}
+
 fn surface_error(error: SurfaceError) -> LcduiFault {
     match error {
         SurfaceError::AllocationFailed => ExecutionError::AllocationFailed.into(),
@@ -284,11 +379,12 @@ fn surface_error(error: SurfaceError) -> LcduiFault {
     }
 }
 
-fn readback_error(error: GraphicsError) -> LcduiFault {
+fn graphics_error(error: GraphicsError) -> LcduiFault {
     match error {
-        GraphicsError::InvalidRegion | GraphicsError::InvalidScanlength => {
-            LcduiFault::Guest(ClassId::IllegalArgumentException)
-        }
+        GraphicsError::InvalidRegion
+        | GraphicsError::InvalidScanlength
+        | GraphicsError::InvalidAnchor
+        | GraphicsError::InvalidTransform => LcduiFault::Guest(ClassId::IllegalArgumentException),
         GraphicsError::ArrayBounds => LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException),
         _ => ExecutionError::UnsupportedClassOperation.into(),
     }
@@ -499,7 +595,7 @@ impl IntMachine {
                 };
                 image
                     .read_rgb_int(data, layout, region)
-                    .map_err(readback_error)?;
+                    .map_err(graphics_error)?;
                 Ok(None)
             }
             LcduiCall::GetColor
@@ -554,6 +650,94 @@ impl IntMachine {
                     LcduiCall::ClipRect => state.clip_rect(region(&arguments[1..])),
                     _ => state.set_clip(region(&arguments[1..])),
                 }
+                Ok(None)
+            }
+            LcduiCall::DrawImage | LcduiCall::DrawRegion | LcduiCall::DrawRgb => {
+                let source_class = if call == LcduiCall::DrawRgb {
+                    ClassId::IntArray
+                } else {
+                    ClassId::Image
+                };
+                let source = self.lcdui_index(arguments[1], source_class)?;
+                let ObjectBody::Graphics { target, .. } = &self.objects[receiver].body else {
+                    unreachable!("validated Graphics");
+                };
+                let target = match target {
+                    GraphicsTarget::Image(id) => {
+                        Some(self.lcdui_index(Value::Object(*id), ClassId::Image)?)
+                    }
+                    GraphicsTarget::Screen { .. } => None,
+                };
+                if target == Some(source) {
+                    // MIDP leaves drawImage self-drawing undefined, while
+                    // drawRegion explicitly requires an argument exception.
+                    return Err(if call == LcduiCall::DrawRegion {
+                        LcduiFault::Guest(ClassId::IllegalArgumentException)
+                    } else {
+                        ExecutionError::UnsupportedClassOperation.into()
+                    });
+                }
+                if let Some(target) = target {
+                    let [graphics, image, source] = self
+                        .objects
+                        .get_disjoint_mut([receiver, target, source])
+                        .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+                    let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(image)) =
+                        (&mut graphics.body, &mut image.body)
+                    else {
+                        unreachable!("validated Graphics target");
+                    };
+                    let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
+                    blit(call, &mut graphics, &source.body, &arguments[1..])?;
+                } else {
+                    let [graphics, source] = self
+                        .objects
+                        .get_disjoint_mut([receiver, source])
+                        .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+                    let ObjectBody::Graphics { state, .. } = &mut graphics.body else {
+                        unreachable!("validated Graphics");
+                    };
+                    let mut graphics = Graphics::bind(
+                        &mut self.ui.as_mut().expect("validated screen").screen,
+                        state,
+                    )
+                    .map_err(graphics_error)?;
+                    blit(call, &mut graphics, &source.body, &arguments[1..])?;
+                }
+                Ok(None)
+            }
+            LcduiCall::CopyArea => {
+                let ObjectBody::Graphics { target, .. } = &self.objects[receiver].body else {
+                    unreachable!("validated Graphics");
+                };
+                let target = match target {
+                    GraphicsTarget::Image(id) => {
+                        self.lcdui_index(Value::Object(*id), ClassId::Image)?
+                    }
+                    GraphicsTarget::Screen { .. } => {
+                        return Err(LcduiFault::Guest(ClassId::IllegalStateException))
+                    }
+                };
+                let anchor = ImageAnchor::try_from(int(arguments[7])).map_err(graphics_error)?;
+                let (graphics, image) =
+                    super::distinct_objects_mut(&mut self.objects, receiver, target);
+                let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(image)) =
+                    (&mut graphics.body, &mut image.body)
+                else {
+                    unreachable!("validated Graphics target");
+                };
+                image
+                    .bind_graphics(state)
+                    .map_err(graphics_error)?
+                    .copy_image_area(
+                        region(&arguments[1..]),
+                        Point {
+                            x: int(arguments[5]),
+                            y: int(arguments[6]),
+                        },
+                        anchor,
+                    )
+                    .map_err(graphics_error)?;
                 Ok(None)
             }
             LcduiCall::FillRect
