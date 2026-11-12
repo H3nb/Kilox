@@ -86,9 +86,9 @@ directory name or advertise complete version support from a backend subset.
 
 | API version | Current source basis and limit |
 | --- | --- |
-| 1.0 | The inspected 1.1 and 1.4 Javadocs mark the five short formats and short draw/getPixels as `Since: 1.0`. A separate 1.0 release copy has not been verified; these tags establish declared introduction, not a comparison with that release. |
+| 1.0 | The inspected 1.1 and 1.4 Javadocs mark the five short formats, short draw/getPixels and triangle operations as `Since: 1.0`. A separate 1.0 release copy has not been verified; these tags establish declared introduction, not a comparison with that release. |
 | 1.1 | Nokia-branded Javadoc generated 6 April 2004, described below; current drawing baseline. |
-| 1.4 | Nokia-branded Javadoc generated 23 June 2010, whose overview identifies v1.4. The five short-format definitions and short draw/getPixels contracts agree with 1.1 after accounting for Javadoc's omission of implicit public interface modifiers. Original release authenticity/use rights remain unverified. |
+| 1.4 | Nokia-branded Javadoc generated 23 June 2010, whose overview identifies v1.4. The five short-format definitions, short draw/getPixels and triangle contracts agree with 1.1 after accounting for Javadoc's omission of implicit public interface modifiers. Original release authenticity/use rights remain unverified. |
 | 2.0 | The collection's [2.0 reference entry](https://github.com/nikita36078/J2ME_Docs/blob/master/index.md) points to [this overview](https://nikita36078.github.io/J2ME_Docs/docs/nokiaapi2/overview-summary.html). Its own title does not establish a version; its footer labels the document confidential and limits use to an existing license/NDA for Series 40 application development. No such authority is established here, so this copy supplies no implementation behavior. A permitted, version-authenticated source remains needed. |
 
 The 2.0 SDK documentation inspected for provenance has the same restrictive
@@ -98,8 +98,9 @@ work on the already bounded drawing baseline.
 
 The inspected **Nokia UI API v1.1** Javadoc identifies Nokia and a generation
 date of 6 April 2004. The selected interoperability behavior is described in `DirectGraphics`
-(`setARGBColor`, `getAlphaComponent`, `drawImage`, integer/short `drawPixels` and
-`getPixels`, plus the class-level manipulation and alpha notes).
+(`setARGBColor`, `getAlphaComponent`, `drawImage`, integer/short `drawPixels`
+and `getPixels`, `drawTriangle`, `fillTriangle`, plus the class-level
+manipulation and alpha notes).
 Its [API text is mirrored here](https://nikita36078.github.io/J2ME_Docs/docs/Nokia_UI_API_1_1/com/nokia/mid/ui/DirectGraphics.html).
 The [overview](https://nikita36078.github.io/J2ME_Docs/docs/Nokia_UI_API_1_1/overview-summary.html)
 identifies version 1.1 and a Nokia 2002–2004 all-rights-reserved notice.
@@ -148,7 +149,7 @@ only when transparency is enabled. The API does not specify this rounding.
 The short-format tests check channel placement, transparency, quantization,
 negative strides, transformed/clipped drawing and atomic invalid layouts.
 
-Byte formats, polygons, triangles, FullCanvas,
+Byte formats, polygons, FullCanvas,
 DeviceControl and sound remain unsupported. There are no guest Nokia classes,
 device-version properties, or saved Nokia drawing-state records. Supporting
 these pixel formats is not support for the whole Nokia UI API.
@@ -218,6 +219,31 @@ clip and source-over rule on opaque or mutable ARGB image targets.
 Only solid strokes are supported; stroke-style selection and DOTTED remain
 unimplemented. These methods do not alter logical size, presentation, clock,
 or host pause/speed controls.
+
+## Triangle drawing
+
+The Rust backend `fill_triangle` uses the current color and includes the
+three connecting lines, following MIDP 2.0
+[Graphics.fillTriangle](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html#fillTriangle(int,%20int,%20int,%20int,%20int,%20int)).
+`draw_nokia_triangle` and `fill_nokia_triangle` use their explicit ARGB color
+without changing drawing state; the Nokia 1.1/1.4 DirectGraphics triangle
+contracts above are their API basis. These are backend methods, not admitted
+guest native calls or a claim of complete Nokia version support.
+
+The raster policy combines integer pixel positions in the closed geometric
+interior with the samples of all three original solid lines. Outlines use
+only those line samples. Each covered pixel is composited once per triangle,
+including shared vertices, overlapping edges and zero-area triangles. A
+zero-area triangle reduces to its connecting lines; coincident vertices can
+reduce it to one pixel. Reordering vertices leaves coverage unchanged.
+
+Translation and clipping apply without changing the original samples. Cross
+products use i128; line sampling retains its existing widened arithmetic.
+There is no allocation or floating-point conversion. Work is bounded by the
+intersection of the vertex bounding box and the clip, at most the target's
+1,048,576 pixels, rather than guest coordinate span. The triangle tests cover
+known pixels, line inclusion, vertex order, clipped translation, signed-int
+coordinate extremes, degenerate shapes, ARGB compositing and state retention.
 
 ## Logical dimensions, render resolution, and presentation
 

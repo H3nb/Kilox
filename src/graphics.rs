@@ -8,6 +8,7 @@ use crate::surface::{pixel_count, Point, Rect, Surface};
 
 pub mod image;
 pub mod nokia;
+mod triangle;
 
 /// Signed extents preserve the empty-rectangle behavior of LCDUI operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,39 +398,27 @@ impl<'a> Graphics<'a> {
             point.0 += i64::from(self.state.translation.x);
             point.1 += i64::from(self.state.translation.y);
         }
-        let steep = (to.1 - from.1).abs() > (to.0 - from.0).abs();
-        if steep {
-            std::mem::swap(&mut from.0, &mut from.1);
-            std::mem::swap(&mut to.0, &mut to.1);
-        }
-        if from.0 > to.0 {
-            std::mem::swap(&mut from, &mut to);
-        }
-        let (major_start, major_size, minor_start, minor_size) = if steep {
+        let line = RasterLine::new(from, to);
+        let (major_start, major_size, minor_start, minor_size) = if line.steep {
             (clip.origin.y, clip.height, clip.origin.x, clip.width)
         } else {
             (clip.origin.x, clip.width, clip.origin.y, clip.height)
         };
-        let first = from.0.max(i64::from(major_start));
-        let end = (to.0 + 1).min(i64::from(major_start) + i64::from(major_size));
+        let first = line.from.0.max(i64::from(major_start));
+        let end = (line.to.0 + 1).min(i64::from(major_start) + i64::from(major_size));
         let minor_start = i64::from(minor_start);
         let minor_end = minor_start + i64::from(minor_size);
-        let length = (to.0 - from.0) as u128;
-        let rise = (to.1 - from.1).unsigned_abs() as u128;
-        let sign = if to.1 < from.1 { -1 } else { 1 };
         let stride = self.target.dimensions().0 as usize;
         let color = self.state.color;
         let pixels = self.target.pixels_mut();
         // Evaluate original-line samples directly, rather than restarting a
         // rasterizer at clipped endpoints. Work is bounded by the clip extent.
         for major in first..end {
-            let step = (major - from.0) as u128;
-            let offset = (rise * step + length / 2).checked_div(length).unwrap_or(0);
-            let minor = from.1 + sign * offset as i64;
+            let minor = line.minor(major);
             if !(minor_start..minor_end).contains(&minor) {
                 continue;
             }
-            let (x, y) = if steep {
+            let (x, y) = if line.steep {
                 (minor, major)
             } else {
                 (major, minor)
@@ -607,6 +596,44 @@ impl<'a> Graphics<'a> {
             }
         }
         Ok(())
+    }
+}
+
+struct RasterLine {
+    from: (i64, i64),
+    to: (i64, i64),
+    steep: bool,
+}
+
+impl RasterLine {
+    fn new(mut from: (i64, i64), mut to: (i64, i64)) -> Self {
+        let steep = (to.1 - from.1).abs() > (to.0 - from.0).abs();
+        if steep {
+            std::mem::swap(&mut from.0, &mut from.1);
+            std::mem::swap(&mut to.0, &mut to.1);
+        }
+        if from.0 > to.0 {
+            std::mem::swap(&mut from, &mut to);
+        }
+        Self { from, to, steep }
+    }
+
+    fn minor(&self, major: i64) -> i64 {
+        let length = (self.to.0 - self.from.0) as u128;
+        let rise = self.to.1.abs_diff(self.from.1) as u128;
+        let step = (major - self.from.0) as u128;
+        let offset = (rise * step + length / 2).checked_div(length).unwrap_or(0);
+        let sign = if self.to.1 < self.from.1 { -1 } else { 1 };
+        self.from.1 + sign * offset as i64
+    }
+
+    fn contains(&self, point: (i64, i64)) -> bool {
+        let (major, minor) = if self.steep {
+            (point.1, point.0)
+        } else {
+            point
+        };
+        (self.from.0..=self.to.0).contains(&major) && self.minor(major) == minor
     }
 }
 

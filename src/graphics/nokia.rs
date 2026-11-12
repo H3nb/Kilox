@@ -154,6 +154,16 @@ impl TryFrom<i32> for Manipulation {
 }
 
 impl Graphics<'_> {
+    /// Draws the union of three solid edges without changing the current color.
+    pub fn draw_nokia_triangle(&mut self, a: Point, b: Point, c: Point, argb: u32) {
+        self.raster_triangle([a, b, c], argb, false);
+    }
+
+    /// Fills with the explicit Nokia ARGB color, preserving drawing state.
+    pub fn fill_nokia_triangle(&mut self, a: Point, b: Point, c: Point, argb: u32) {
+        self.raster_triangle([a, b, c], argb, true);
+    }
+
     pub fn draw_nokia_image(
         &mut self,
         image: &Surface,
