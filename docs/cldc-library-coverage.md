@@ -184,7 +184,31 @@ and String payload roots/GC. `StringChange::Unchanged` returns the receiver;
 no heap slot, host pointer, thread, handle, or external resource. A future
 codec must bound and validate its unit count and bytes before replacing state;
 String serialization/restore is not implemented by this increment. Character
-case conversion, byte encodings, numeric formatting and StringBuffer remain
+case conversion, byte encodings and StringBuffer remain
 absent. The original Rust [backend tests](../tests/string_backend_tests.rs)
 exercise the listed behavior without claiming guest API execution or CLDC
 conformance.
+
+## Local integral formatting backend
+
+[`class_library::integral`](../src/class_library/integral.rs) implements the
+String-producing calculations for the CLDC 1.1
+[`Integer`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Integer.html)
+and [`Long`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Long.html)
+formatting member contracts. Signed values use lowercase radix 2–36 digits,
+minus followed by magnitude for negatives, and decimal when the supplied radix
+is outside that range. The CLDC 1.1
+[Character constants](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/constant-values.html#java.lang.Character.MIN_RADIX)
+establish the radix endpoints. Minimum int/long values retain their complete magnitude.
+Integer hexadecimal/octal/binary formatting reinterprets exactly 32 bits as
+unsigned; it does not emit a sign or redundant leading zeroes. Zero emits one
+zero digit. Long unsigned-format methods are not imported from Java SE.
+
+The original helper uses at most 65 stack UTF-16 units and then the String
+backend's fallible allocation. It introduces no crate or host resource. The
+[original Rust tests](../tests/integral_backend_tests.rs) check boundary
+magnitudes, radices, invalid-radix fallback and signed/unsigned distinctions.
+These are **backend-only** operations: guest Integer/Long objects and bindings,
+String.valueOf bindings, parsing, Character.digit, floating-point formatting
+and wrapper conversions are still absent. The same source/rights and
+publication limitations apply as above.
