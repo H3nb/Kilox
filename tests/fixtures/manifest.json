@@ -1385,6 +1385,89 @@
       "sha256": "9216047bb6febd671292708be4c74399f4b105ab2c4161f7eab754855ce01220",
       "expected": "The static root expectations match reference-types-45_3.jar. suspendedCastFailure()I returns 0 after the 10ns delay and caught ClassCastException; castTick(7) on a fresh receiver resumes with callbackResult=49 and savedFailure containing the caught ClassCastException. uncaughtCastFailure()I throws ClassCastException at checkcast PC 10. mixedImageGraphicsCasts()I requires host Image/Graphics API support.",
       "specification": "JVMS Second Edition Chapter 6 checkcast and instanceof; §§2.8.3, 2.13.2, and 2.15 for class, interface, and array type relations; CLDC 1.1 ClassCastException extends RuntimeException API contract; MIDP 2.0 Image/Graphics public contracts for the mixed native root. Bounded unpreverified fixture; no CLDC/MIDP conformance or use-rights claim."
+    },
+    {
+      "path": "compiled/SwitchProof.class",
+      "source": "java/SwitchProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored switch opcode fixture",
+      "source_bytes_normalized": 2565,
+      "source_sha256": "afba9d1a8288fc35a141534ad9b7270bea3ebdebf705546763ed05e4c087dd31",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; exact bytes were used as the compiler input.",
+      "compiler_input_bytes": 2565,
+      "compiler_input_sha256": "afba9d1a8288fc35a141534ad9b7270bea3ebdebf705546763ed05e4c087dd31",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/switch-proof-classes target/switch-input/java/SwitchProof.java",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "sha256": "fcbfcfe69110fe81386a52721048ca14a78589175e945445f5a414fde6fe6c06",
+      "expected": "denseRoot()I, sparseRoot()I, sharedFallthroughRoot()I and nestedLoopRoot()I return 0. Public denseValue(I)I maps -2,-1,0,1,2 to 11,13,17,19,23 and defaults to 29. Private sparseValue(I)I maps Integer.MIN_VALUE,-10000,17,Integer.MAX_VALUE to 31,37,41,43 and defaults to 47. Private sharedFallthroughValue(I)I returns 8 for -1 via fallthrough into case 0, 5 for 0, 7 for shared cases 5 and 8, and 11 by default. Private nestedLoopValue(2) returns 11 and nonpositive counts return 0. javap reports tableswitch PC 1 in denseValue(I)I, lookupswitch PC 1 in sparseValue(I)I, tableswitch PC 3 in sharedFallthroughValue(I)I, and nested-loop backedges to PCs 54 and 61.",
+      "specification": "JVMS Second Edition Chapter 6 tableswitch and lookupswitch; §7.10 compilation of switch statements. The fixture records source-level expectations and compiler-emitted bytecode only; class files are unpreverified and do not establish CLDC conformance."
+    },
+    {
+      "path": "switches-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored switch opcode class; app-only archive",
+      "sources": [
+        {
+          "path": "java/SwitchProof.java",
+          "bytes": 2565,
+          "sha256": "afba9d1a8288fc35a141534ad9b7270bea3ebdebf705546763ed05e4c087dd31"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; exact bytes were used as the compiler input.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/switch-proof-classes target/switch-input/java/SwitchProof.java",
+      "packaging": "python tests/fixtures/generate_switches.py target/switch-proof-classes target/switch-callback-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, explicit class allowlists",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "SwitchProof.class",
+          "sha256": "fcbfcfe69110fe81386a52721048ca14a78589175e945445f5a414fde6fe6c06"
+        }
+      ],
+      "bytes": 1136,
+      "sha256": "83fc09b6239c660ecbeb52131ae991b3e49e70e724ec7330654d7e85b60d1720",
+      "expected": "Contains only SwitchProof.class. denseRoot()I, sparseRoot()I, sharedFallthroughRoot()I and nestedLoopRoot()I are expected to return 0; exact helper values and switch PCs are documented in the README and standalone-class record.",
+      "specification": "JVMS Second Edition Chapter 6 tableswitch and lookupswitch; §7.10 compilation of switch statements. The fixture records source-level expectations and compiler-emitted bytecode only; class files are unpreverified and do not establish CLDC conformance."
+    },
+    {
+      "path": "switch-callback-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored suspended switch callback plus original project-owned SessionClock native declaration",
+      "sources": [
+        {
+          "path": "java/SwitchCallbackProof.java",
+          "bytes": 942,
+          "sha256": "5197bcc287e14e92b765de470a137feeb5644214dcb56de1a2a4ba37eb0b20ba"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "bytes": 156,
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; exact bytes were used as compiler inputs.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/switch-callback-classes target/switch-input/java/SwitchCallbackProof.java target/switch-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_switches.py target/switch-proof-classes target/switch-callback-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, explicit class allowlists",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "SwitchCallbackProof.class",
+          "sha256": "0bdaf96600938ec47b6533493ce58427413cc70e346afbddd97095ad17132933"
+        },
+        {
+          "path": "org/j2mevm/probe/SessionClock.class",
+          "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
+        }
+      ],
+      "bytes": 924,
+      "sha256": "e32508272f5a35bc1834c9797d8dc81b8c021122dd4a64d637efaf5838342983",
+      "expected": "On a fresh SwitchCallbackProof, select(1) stores seen=21 before SessionClock.delayNanos(10), then executes a lookupswitch whose default weight is 5 and stores result=26. The callback tableswitch is at PC 1 and its post-delay lookupswitch is at PC 80. SessionClock is an original project probe declaration, not a Java ME API.",
+      "specification": "JVMS Second Edition Chapter 6 tableswitch and lookupswitch; §7.10 compilation of switch statements. The fixture records source-level expectations and compiler-emitted bytecode only; class files are unpreverified and do not establish CLDC conformance."
     }
   ]
 }

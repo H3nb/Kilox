@@ -1142,3 +1142,60 @@ and [Graphics](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr11
 contracts. These unpreverified Java 1.3 class files are bounded fixtures, not
 CLDC verification, MIDP conformance, or certification evidence, and do not
 resolve specification implementation-use rights.
+
+## Original JVM switch fixtures
+
+`compiled/SwitchProof.class` is the standalone class-path form of the same
+application class in `switches-45_3.jar`. That app-only archive contains only
+`SwitchProof.class`. `switch-callback-45_3.jar` contains
+`SwitchCallbackProof.class` and the original project-owned
+`org/j2mevm/probe/SessionClock.class` declaration; it contains no Java ME or
+vendor classes.
+
+Expected source outcomes:
+
+- `denseRoot()I`, `sparseRoot()I`, `sharedFallthroughRoot()I`, and
+  `nestedLoopRoot()I` return `0` when their case and default results match.
+- Public `denseValue(I)I` returns 11, 13, 17, 19, and 23 for keys -2 through
+  2, respectively, and 29 outside that range. Private `sparseValue(I)I`
+  returns 31 for `Integer.MIN_VALUE`, 37 for -10000, 41 for 17, 43 for
+  `Integer.MAX_VALUE`, and 47 by default.
+- Private `sharedFallthroughValue(I)I` returns 8 for -1 through fallthrough
+  into case 0, 5 for 0, 7 for the shared labels 5 and 8, and 11 by default.
+  Private `nestedLoopValue(2)` returns 11; nonpositive counts return 0.
+- On a fresh `SwitchCallbackProof`, `select(1)` stores `seen=21` before
+  suspending for 10 virtual nanoseconds, then its sparse switch uses the
+  default weight 5 and stores `result=26`. Both private fields are `int`.
+
+ECJ 3.26.0 (`v20210609-0549`, JAR SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) on
+Microsoft OpenJDK 17.0.20 compiles UTF-8/LF source using
+`-1.3 -g:none -warn:-unused -warn:-serial`, producing version 45.3 without
+CLDC preverification. `javap -c -p` shows `SwitchProof.denseValue(I)I` has a
+`tableswitch` at PC 1 and `sparseValue(I)I` a `lookupswitch` at PC 1. In the
+callback, `select(I)V` has its dense `tableswitch` at PC 1; the sparse
+`lookupswitch` is at PC 80, after `SessionClock.delayNanos` at PC 75. The
+shared/fallthrough helper and nested-loop helper provide shared destinations,
+default edges, and nested backward branches. The bytecode observations verify
+compiler output, not VM support.
+
+Rebuild offline after staging the original sources as UTF-8 with LF endings:
+
+```text
+python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/switch-input'); proof=Path('target/switch-proof-classes'); callback=Path('target/switch-callback-classes'); files=['java/SwitchProof.java','java/SwitchCallbackProof.java','java/org/j2mevm/probe/SessionClock.java']; proof.mkdir(parents=True,exist_ok=True); callback.mkdir(parents=True,exist_ok=True); [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in files]; [(target/name).write_bytes((source/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\r',b'\n')) for name in files]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/switch-proof-classes target/switch-input/java/SwitchProof.java
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/switch-callback-classes target/switch-input/java/SwitchCallbackProof.java target/switch-input/java/org/j2mevm/probe/SessionClock.java
+python tests/fixtures/generate_switches.py target/switch-proof-classes target/switch-callback-classes
+```
+
+The generator copies the standalone application class to `compiled/` and
+packages explicit class allowlists using `ZIP_STORED`, a fixed 1980-01-01
+timestamp, and `create_system=0`. Source, class, and JAR hashes, compiler
+recipe, target version, and expected behavior are in [manifest.json](manifest.json).
+The opcode clauses are in the JVMS Second Edition Chapter 6
+[`tableswitch`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc14.html)
+and [`lookupswitch`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc8.html)
+entries; §7.10 describes compiling switch statements. These fixtures are
+unpreverified Java 1.3 class files, not CLDC verification, conformance, or
+certification evidence, and do not resolve specification implementation-use
+rights.
