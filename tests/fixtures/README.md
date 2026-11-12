@@ -1212,3 +1212,89 @@ and restorer processes resume `select(1)` across its timer in fixed and
 independent callback contexts, retaining `seen=21`, producing `result=26`
 and matching the uninterrupted session image while preserving host pause
 and speed controls.
+
+## Original constructor-argument fixtures
+
+`constructor-arguments-45_3.jar` is a closed application bundle containing
+only `ConstructorBase`, `ConstructorDerived`, `ConstructorFailure`, and
+`ConstructorProof`. `constructor-callback-45_3.jar` contains only
+`ConstructorBase`, `ConstructorDerived`, `ConstructorCallbackProof`, and the
+original project-owned `org/j2mevm/probe/SessionClock` declaration. That
+native declaration is included because the callback invokes it. Neither JAR
+contains Java library, Java ME API, or vendor implementation classes.
+
+Expected source outcomes:
+
+- `ConstructorProof.constructorArgumentsRoot()I` returns `42` when the public
+  no-argument and integer overloads delegate with `this(...)`, the canonical
+  `(IJLjava/lang/Object;[I)V` constructor calls the protected superclass
+  `(IJLjava/lang/Object;)V` constructor, and the getters observe the expected
+  values. The full call passes `0x1122334455667788L`, an external `Object`
+  alias, and an `int[]`; both constructor layers preserve reference identity.
+  The superclass sees `value + 1`; the derived fields are assigned after the
+  superclass constructor returns. The root returns `0` if any check fails.
+- `ConstructorProof.throwableConstructorRoot()I` allocates
+  `ConstructorFailure` before entering its `try` range. Its public no-argument
+  constructor delegates to `(I)V`, which calls `RuntimeException()V` before
+  saving marker `73`. The root throws that same object, catches it as
+  `RuntimeException`, and returns `42` only if identity and marker are retained;
+  otherwise it returns `0`.
+- On a fresh `ConstructorCallbackProof`, `constructAndWait(7)` finishes the
+  complete `ConstructorDerived` chain, saves the constructed receiver and its
+  external alias, then waits for 10 virtual nanoseconds. After resumption it
+  reads the saved object and alias fields; `result()I` is expected to return
+  `42`, with `constructed:LConstructorDerived;`,
+  `savedAlias:Ljava/lang/Object;`, and `result:I` holding the callback state.
+
+`javap -c -p` places the canonical `ConstructorDerived` direct-super
+`invokespecial` at PC 7, its no-argument and integer `this(...)` calls at PCs
+26 and 24, respectively, and the `ConstructorFailure` `this(I)V` and
+`RuntimeException()V` calls at PCs 3 and 1. In `constructAndWait(I)V`, the
+derived-constructor call is at PC 32, the constructed receiver and alias are
+stored at PCs 35 and 40, and the clock call is at PC 45. The throwable root
+allocates and constructs the failure at PCs 0 and 4, before its protected
+range at PCs 10-12.
+
+The original GPL-3.0-only sources are compiled with ECJ 3.26.0
+(`v20210609-0549`, compiler JAR SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) on
+Microsoft OpenJDK 17.0.20. The class files are version 45.3 and unpreverified.
+Python 3.14.4 packages the allowlists with `ZIP_STORED`, a fixed 1980-01-01
+timestamp, and `create_system=0`.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `java/ConstructorBase.java` | 516 | `c7c456b201c0f657740d7eb0396a7d33d0e6de972a9fde7ba9804e9f902dceee` |
+| `java/ConstructorDerived.java` | 968 | `da9cf015981ff2e211c40c06fca21c255316a4e22b573ccc78b0000c6fbac094` |
+| `java/ConstructorProof.java` | 1715 | `ae9c3074f667d1af20f660ad6f3079fbaaa02d936005b69d8465efa11910525b` |
+| `java/ConstructorFailure.java` | 339 | `d0297dd9c6250c9cbd105715f872bcc9281ec6c5f4ad818ff5c4579c413f7856` |
+| `java/ConstructorCallbackProof.java` | 1221 | `8584ff1461a2a9114204371afe63d0e3af0e31135eec1f60eeba483a7143a168` |
+| `java/org/j2mevm/probe/SessionClock.java` | 156 | `0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf` |
+| `ConstructorBase.class` | 420 | `f018cd225a27137c59cead7d6e7f7a87b373926d2a235565e703045764841049` |
+| `ConstructorDerived.class` | 691 | `5e9e90ff94053e425d9ddd6768e2b32892f8ed28bcad008f9d3b7c0b68872ca5` |
+| `ConstructorFailure.class` | 266 | `76251d836898c736caa4f8b46b3de270be270e58c1e7e09c5f9f09fc2f6cd839` |
+| `ConstructorProof.class` | 879 | `2f8cab539e6aaca53484469badcc78dfcdfe8b7384816b6f94a30388d364f517` |
+| `ConstructorCallbackProof.class` | 941 | `b7fc608f82c6dcfb3ae0e5b010cd8785f0c10ce7fe37a1411ab7ae972d33553f` |
+| `org/j2mevm/probe/SessionClock.class` | 172 | `04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb` |
+| `constructor-arguments-45_3.jar` | 2764 | `1ec8b16f51253f0fcd613b52fce47b93e394478bc332e54d6f03ffcb1787e760` |
+| `constructor-callback-45_3.jar` | 2770 | `281c35b9f135a86ed95da357ca720447a38fe4ebffbef484a375ee3cf3b02c2c` |
+
+Rebuild offline after staging source files with LF line endings:
+
+```text
+python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/constructor-argument-input'); names=['java/ConstructorBase.java','java/ConstructorDerived.java','java/ConstructorProof.java','java/ConstructorFailure.java','java/ConstructorCallbackProof.java','java/org/j2mevm/probe/SessionClock.java']; [Path(name).mkdir(parents=True,exist_ok=True) for name in ('target/constructor-static-classes','target/constructor-session-classes')]; [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in names]; [(target/name).write_bytes((source/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\r',b'\n')) for name in names]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/constructor-static-classes target/constructor-argument-input/java/ConstructorBase.java target/constructor-argument-input/java/ConstructorDerived.java target/constructor-argument-input/java/ConstructorFailure.java target/constructor-argument-input/java/ConstructorProof.java
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/constructor-session-classes target/constructor-argument-input/java/ConstructorBase.java target/constructor-argument-input/java/ConstructorDerived.java target/constructor-argument-input/java/ConstructorCallbackProof.java target/constructor-argument-input/java/org/j2mevm/probe/SessionClock.java
+python tests/fixtures/generate_constructor_arguments.py target/constructor-static-classes target/constructor-session-classes
+```
+
+The generator packages explicit class allowlists; the callback archive includes
+the `SessionClock` class because `constructAndWait` calls its native method.
+The fixture records source expectations and compiler output, not an accepted VM
+implementation claim. Relevant JVMS Second Edition references are §3.9
+[instance initialization methods](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html),
+Chapter 6 [`invokespecial`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html),
+and §§7.6 and 7.8 for [receiving arguments and working with class instances](https://docs.oracle.com/javase/specs/jvms/se6/html/Compiling.doc.html).
+These are bounded, unpreverified Java 1.3-format fixtures, not CLDC
+verification, conformance, or certification evidence, and they do not resolve
+specification implementation-use rights.

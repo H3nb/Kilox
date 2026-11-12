@@ -1468,6 +1468,117 @@
       "sha256": "e32508272f5a35bc1834c9797d8dc81b8c021122dd4a64d637efaf5838342983",
       "expected": "On a fresh SwitchCallbackProof, select(1) stores seen=21 before SessionClock.delayNanos(10), then executes a lookupswitch whose default weight is 5 and stores result=26. The callback tableswitch is at PC 1 and its post-delay lookupswitch is at PC 80. SessionClock is an original project probe declaration, not a Java ME API.",
       "specification": "JVMS Second Edition Chapter 6 tableswitch and lookupswitch; §7.10 compilation of switch statements. The fixture records source-level expectations and compiler-emitted bytecode only; class files are unpreverified and do not establish CLDC conformance."
+    },
+    {
+      "path": "constructor-arguments-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored constructor argument, chaining, and throwable application classes.",
+      "sources": [
+        {
+          "path": "java/ConstructorBase.java",
+          "bytes": 516,
+          "sha256": "c7c456b201c0f657740d7eb0396a7d33d0e6de972a9fde7ba9804e9f902dceee"
+        },
+        {
+          "path": "java/ConstructorDerived.java",
+          "bytes": 968,
+          "sha256": "da9cf015981ff2e211c40c06fca21c255316a4e22b573ccc78b0000c6fbac094"
+        },
+        {
+          "path": "java/ConstructorFailure.java",
+          "bytes": 339,
+          "sha256": "d0297dd9c6250c9cbd105715f872bcc9281ec6c5f4ad818ff5c4579c413f7856"
+        },
+        {
+          "path": "java/ConstructorProof.java",
+          "bytes": 1715,
+          "sha256": "ae9c3074f667d1af20f660ad6f3079fbaaa02d936005b69d8465efa11910525b"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; these exact staged bytes were compiler inputs.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/constructor-static-classes target/constructor-argument-input/java/ConstructorBase.java target/constructor-argument-input/java/ConstructorDerived.java target/constructor-argument-input/java/ConstructorFailure.java target/constructor-argument-input/java/ConstructorProof.java",
+      "packaging": "python tests/fixtures/generate_constructor_arguments.py target/constructor-static-classes target/constructor-session-classes; Python 3.14.4 ZIP_STORED, explicit class allowlist, fixed 1980-01-01 timestamp, create_system=0",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ConstructorBase.class",
+          "sha256": "f018cd225a27137c59cead7d6e7f7a87b373926d2a235565e703045764841049"
+        },
+        {
+          "path": "ConstructorDerived.class",
+          "sha256": "5e9e90ff94053e425d9ddd6768e2b32892f8ed28bcad008f9d3b7c0b68872ca5"
+        },
+        {
+          "path": "ConstructorFailure.class",
+          "sha256": "76251d836898c736caa4f8b46b3de270be270e58c1e7e09c5f9f09fc2f6cd839"
+        },
+        {
+          "path": "ConstructorProof.class",
+          "sha256": "2f8cab539e6aaca53484469badcc78dfcdfe8b7384816b6f94a30388d364f517"
+        }
+      ],
+      "bytes": 2764,
+      "sha256": "1ec8b16f51253f0fcd613b52fce47b93e394478bc332e54d6f03ffcb1787e760",
+      "expected": "constructorArgumentsRoot()I returns 42 after checks of int/long/Object/int[] arguments, this-constructor chaining, protected direct-super chaining, and inherited/derived fields. throwableConstructorRoot()I returns 42 after noarg-to-int-to-RuntimeException construction, throwing/catching as RuntimeException, identity, and marker checks; otherwise each root returns 0.",
+      "specification": "JVMS Second Edition \u00a7\u00a73.9 and 3.10, Chapter 6 invokespecial, and \u00a7\u00a77.6 and 7.8. Source expectations and compiler output only; unpreverified fixtures do not establish CLDC conformance."
+    },
+    {
+      "path": "constructor-callback-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored constructor callback plus the original project-owned SessionClock native declaration.",
+      "sources": [
+        {
+          "path": "java/ConstructorBase.java",
+          "bytes": 516,
+          "sha256": "c7c456b201c0f657740d7eb0396a7d33d0e6de972a9fde7ba9804e9f902dceee"
+        },
+        {
+          "path": "java/ConstructorDerived.java",
+          "bytes": 968,
+          "sha256": "da9cf015981ff2e211c40c06fca21c255316a4e22b573ccc78b0000c6fbac094"
+        },
+        {
+          "path": "java/ConstructorCallbackProof.java",
+          "bytes": 1221,
+          "sha256": "8584ff1461a2a9114204371afe63d0e3af0e31135eec1f60eeba483a7143a168"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "bytes": 156,
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; these exact staged bytes were compiler inputs.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/constructor-session-classes target/constructor-argument-input/java/ConstructorBase.java target/constructor-argument-input/java/ConstructorDerived.java target/constructor-argument-input/java/ConstructorCallbackProof.java target/constructor-argument-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_constructor_arguments.py target/constructor-static-classes target/constructor-session-classes; Python 3.14.4 ZIP_STORED, explicit class allowlist, fixed 1980-01-01 timestamp, create_system=0",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ConstructorBase.class",
+          "sha256": "f018cd225a27137c59cead7d6e7f7a87b373926d2a235565e703045764841049"
+        },
+        {
+          "path": "ConstructorDerived.class",
+          "sha256": "5e9e90ff94053e425d9ddd6768e2b32892f8ed28bcad008f9d3b7c0b68872ca5"
+        },
+        {
+          "path": "ConstructorCallbackProof.class",
+          "sha256": "b7fc608f82c6dcfb3ae0e5b010cd8785f0c10ce7fe37a1411ab7ae972d33553f"
+        },
+        {
+          "path": "org/j2mevm/probe/SessionClock.class",
+          "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
+        }
+      ],
+      "bytes": 2770,
+      "sha256": "281c35b9f135a86ed95da357ca720447a38fe4ebffbef484a375ee3cf3b02c2c",
+      "expected": "On a fresh receiver, constructAndWait(7) completes the ConstructorDerived this/super chain before storing the receiver and alias and suspending for 10 ns. After resumption, result()I returns 42 if int, long, Object identity, int[] identity, and inherited fields match; otherwise it returns 0.",
+      "specification": "JVMS Second Edition \u00a7\u00a73.9 and 3.10, Chapter 6 invokespecial, and \u00a7\u00a77.6 and 7.8. Source expectations and compiler output only; unpreverified fixtures do not establish CLDC conformance.",
+      "compiler_input_note": "SessionClock is an original project probe declaration, included as a class because this callback invokes its native method; no Java API classes are used."
     }
   ]
 }
