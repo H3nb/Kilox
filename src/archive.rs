@@ -109,12 +109,9 @@ impl<'a> PackageArchive<'a> {
             ) {
                 return Err(ArchiveError::UnsupportedFormat);
             }
-            // Permit data descriptors, the UTF-8 flag and DEFLATE option bits.
-            let allowed_flags = if method == CompressionMethod::DEFLATE {
-                0x080e
-            } else {
-                0x0808
-            };
+            // Stored payloads can retain compression option bits; the method
+            // still determines their bytes, bounds and CRC validation.
+            let allowed_flags = 0x080e;
             if flags.bits() & !allowed_flags != 0 {
                 return Err(ArchiveError::UnsupportedFormat);
             }

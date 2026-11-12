@@ -23,6 +23,50 @@ fn reads_stored_class_and_deflated_resource_from_streamed_package() {
 }
 
 #[test]
+fn stored_entries_tolerate_compression_options_without_masking_other_flags() {
+    let [local_name, central_name] = name_offsets(b"MinimalClass.class");
+    let local_flags = local_name - 24;
+    let central_flags = central_name - 38;
+    let original = u16::from_le_bytes(
+        PACKAGE[central_flags..central_flags + 2]
+            .try_into()
+            .unwrap(),
+    );
+    let set_flags = |bytes: &mut [u8], flags: u16| {
+        for at in [local_flags, central_flags] {
+            bytes[at..at + 2].copy_from_slice(&flags.to_le_bytes());
+        }
+    };
+    for options in [2, 4, 6] {
+        let mut bytes = PACKAGE.to_vec();
+        set_flags(&mut bytes, original | options);
+        let archive = PackageArchive::open(&bytes).unwrap();
+        assert_eq!(
+            archive
+                .read("MinimalClass.class")
+                .unwrap()
+                .unwrap()
+                .as_ref(),
+            CLASS
+        );
+    }
+    for forbidden in [1, 0x40, 0x2000, 0x4000] {
+        let mut bytes = PACKAGE.to_vec();
+        set_flags(&mut bytes, original | 2 | forbidden);
+        assert_eq!(
+            PackageArchive::open(&bytes).unwrap_err(),
+            ArchiveError::UnsupportedFormat
+        );
+    }
+    let mut mismatch = PACKAGE.to_vec();
+    mismatch[local_flags..local_flags + 2].copy_from_slice(&(original | 2).to_le_bytes());
+    assert_eq!(
+        PackageArchive::open(&mismatch).unwrap_err(),
+        ArchiveError::Malformed
+    );
+}
+
+#[test]
 fn rejects_local_name_mismatch_duplicates_and_noncanonical_names() {
     let name = b"data/second.txt";
     let [local, central] = name_offsets(name);

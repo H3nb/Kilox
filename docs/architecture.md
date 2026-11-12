@@ -39,6 +39,10 @@ expansion, 4,096 entries and 1,024 bytes per name.
 The accepted layout follows [PKWARE APPNOTE 6.3.10](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT)
 §§4.3.7–4.3.9, 4.3.12, 4.3.16, and 4.4.4–4.4.5. Package policy excludes ZIP64,
 encryption, multi-volume archives, path normalization and filesystem extraction.
+APPNOTE §4.4.4 leaves bits 1 and 2 undefined for stored entries. The reader
+tolerates those compression options as package policy; payload interpretation
+still follows the method field. Local and central flags must match exactly,
+and unsupported flags, including encryption, remain rejected.
 For legacy packages with stored data, the reader accepts up to three trailing
 zero bytes in a local extra field when they align the data to four bytes.
 This package policy permits padding after complete extra records. Central
