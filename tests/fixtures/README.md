@@ -1641,5 +1641,5 @@ not claim CLDC verification, certification, or implementation-use rights.
 
 | Archive | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `cldc-char-array-45_3.jar` | 1725 | `4015ce35a66d7249cb75dff5b760e7397ad3a477d8bf8771ce3fcc0dbadbcd67` |
-| `cldc-scalars-45_3.jar` | 2008 | `94119dc7529f9d1105b13422da53f010e9893444b9fb5cd0cba4de7d749dbde6` |
+| `cldc-char-array-45_3.jar` | 1725 | `8f514be592971544ff73e7a13f93b422276bddae2f9610f3fc715e9adc934fe6` |
+| `cldc-scalars-45_3.jar` | 2008 | `497e18c4040940d0a688591184f619faa05c6aab96d5c58a611f29ec4d94fd3a` |

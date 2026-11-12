@@ -5,7 +5,7 @@ public final class ScalarArrayProof {
     private static char staticChar;
     private static boolean staticBoolean;
 
-    private ScalarArrayProof() {
+    public ScalarArrayProof() {
         super();
     }
 
@@ -78,7 +78,7 @@ final class ScalarArrayCell {
     private boolean booleanValue;
     private char[] units;
 
-    ScalarArrayCell(byte b, short s, char c, boolean z, char[] value) {
+    public ScalarArrayCell(byte b, short s, char c, boolean z, char[] value) {
         super();
         byteValue = b;
         shortValue = s;

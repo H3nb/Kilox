@@ -2048,7 +2048,7 @@
       "sources": [
         {
           "path": "java/CharArrayProof.java",
-          "sha256": "6135d815fe580c47197fad0c360d16f718bb939210948d92a5cd717f522eb188"
+          "sha256": "1d8411ead419c2cdbc4f9a334f46522ec364096b443f6499f92a4b2d18223160"
         }
       ],
       "source_sha256_normalization": "UTF-8 source normalized to LF; hash matches the staged compiler input",
@@ -2061,11 +2061,11 @@
       "classes": [
         {
           "path": "CharArrayProof.class",
-          "sha256": "d3a067130e77a9a10b8dc3b30aa4b29e63a6959b169d82c7e1af18fe36f88c0e"
+          "sha256": "733ad46e2f5f4f0e2f24698c44c03c04894e7469b0c463f4e9ec0868ff02df3b"
         }
       ],
       "bytes": 1725,
-      "sha256": "4015ce35a66d7249cb75dff5b760e7397ad3a477d8bf8771ce3fcc0dbadbcd67",
+      "sha256": "8f514be592971544ff73e7a13f93b422276bddae2f9610f3fc715e9adc934fe6",
       "expected": "CharArrayProof.aliasAndCopy()I returns 295473 after checking zero-filled char[] elements, unsigned 16-bit reads, 0xD800/0xDFFF surrogate code units, alias identity, and an independent System.arraycopy copy after a write through the alias. nullCharLoad() and nullCharStore() throw NullPointerException; negativeCharLoad() and upperCharStore() throw ArrayIndexOutOfBoundsException. overlappingCopy()I returns 42 only for [1,2,3,3] after same-array copies in both directions. copyFailuresAreAtomic()I returns 42 after catching ArrayStoreException for an int[] to char[] kind mismatch and IndexOutOfBoundsException for an invalid range, with destination [7,8,9] unchanged after both. payloadPressure()I allocates four 1,048,576-element char[] arrays, retains only the latest through two aliases, and returns 1048579."
     },
     {
@@ -2075,7 +2075,7 @@
       "sources": [
         {
           "path": "java/ScalarArrayProof.java",
-          "sha256": "8e87f376e820e207bb93d977102eea8513b291ed71cc9f9d67d3eeddb1c6acf8"
+          "sha256": "82b654ca9cbee2520fa5c53d94d8696a196c0ffb700c37655d206bdb4d1219a9"
         }
       ],
       "source_sha256_normalization": "UTF-8 source normalized to LF; hash matches the staged compiler input",
@@ -2088,15 +2088,15 @@
       "classes": [
         {
           "path": "ScalarArrayProof.class",
-          "sha256": "fb98896c19df2c91bcfde6dc7e52b67a04e71aa7a34e8aa8480dde37a293893d"
+          "sha256": "465c845f850966e0c1ab3f733c6ee61ab2f2888088facd0ebe4bbb3de5576b55"
         },
         {
           "path": "ScalarArrayCell.class",
-          "sha256": "a598add30be44bf5d4742532e6fcfc1e3575a8dec39d6700c631129ced9f5de9"
+          "sha256": "9a2e4672944ad2f8d524fda1da24201c12e0115328e538cbd0caf64172cc3273"
         }
       ],
       "bytes": 2008,
-      "sha256": "94119dc7529f9d1105b13422da53f010e9893444b9fb5cd0cba4de7d749dbde6",
+      "sha256": "497e18c4040940d0a688591184f619faa05c6aab96d5c58a611f29ec4d94fd3a",
       "expected": "ScalarArrayProof.staticFields()I returns 31 with independent flags for static B/S/C/Z fields, matching echo helpers, and the combined (BSCZ)I helper. falseBooleanField()I returns 0. constructAndCallback()I constructs ScalarArrayCell with descriptor (BSCZ[C)V and returns 255 with independent flags for the four instance fields, three retained char[] code units, and combined helper result after checking the same char[] alias. Helpers use (B)B, (S)S, (C)C, (Z)Z, and (BSCZ)I descriptors."
     }
   ]

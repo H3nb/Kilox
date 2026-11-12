@@ -3,7 +3,7 @@ public final class CharArrayProof {
     private static char[] retained;
     private static char[] copied;
 
-    private CharArrayProof() {
+    public CharArrayProof() {
         super();
     }
 
