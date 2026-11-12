@@ -612,10 +612,84 @@ must end at a `checkcast` instruction, rather than an arbitrary reference
 operation or `instanceof`.
 
 This capability supersedes lower runtime tokens while retaining the existing
-wire 7/8/9 records and 1/8/12 MiB limits. Array, arraycopy, arithmetic and LCDUI
-record gates remain independent. Type-check targets participate in those
+wire and size profile: 7/8/9 with 1/8/12 MiB, or wire 10 with 16 MiB for UI.
+Array, arraycopy, arithmetic and LCDUI record gates remain independent. Type-check targets participate in those
 feature checks, including targets named only by an instruction. Runtime 24
 also admits validated independent callback contexts without changing its
 token. Programs without reference checks or ClassCastException types retain
 their previous profiles. Full candidate validation still precedes target
 replacement or host-identity reservation; no host type or pointer is saved.
+
+## Canvas screen and UI checkpoint capability
+
+Prepared UI classes/callbacks select wire 10 and scheduler runtime 23, with
+core semantic reservation 12. Reference-check capability supersedes these
+semantic tokens with core 13 and scheduler 24 while retaining wire 10 and
+its size limit. UI is admitted through MIDlet sessions, not a
+new standalone core launch mode. The core image cap is 16 MiB: arrays and
+offscreen images keep their separate 4 MiB payload budgets, and the canonical
+opaque screen has the existing 1,048,576-pixel bound. Earlier programs retain
+wire 7/8/9, semantic profiles and byte layouts. Arithmetic, arraycopy, array
+and LCDUI record gates remain independent when composed with UI.
+
+Class tags 20/21/22 identify Display/Displayable/Canvas. Only Display is a
+concrete platform heap body; its common id/class/complete prefix is followed
+by owner MIDlet:u16 and zero trace tag. User Canvas instances retain the
+ordinary user field-vector layout. The graph requires exactly one metadata
+record for every completed user Canvas and at most one Display with its typed
+MIDlet owner. Abstract platform Displayable/Canvas instances remain invalid.
+
+In wire 10, Graphics bodies prefix their old state with target_kind:u8:
+0 followed by Image:u16, or 1 followed by Canvas:u16 and paint_context:u64.
+The following dimensions, opaque color, translation and physical clip retain
+the established encoding and backend invariants. Image target checks are
+unchanged. Screen state must match the canonical screen dimensions. Each
+paint context issues one Graphics identity; expired identities retain their
+spent context ID and are never renewed by another paint. A live lease must
+match the active paint, its Canvas, its Graphics object and the executing
+context. Initial dirty bounds do not restrict later legal setClip expansion.
+
+After the object records and before monitor records, the UI block contains:
+
+- Screen width, height and pixel count as u32, then big-endian ARGB:u32 words.
+- Optional Display/current IDs as u16, with zero meaning absent; pending tag
+  0 means no request, 1 background request, and 2 carries a Canvas:u16.
+- Committed foreground and application foreground-interest bytes, then
+  Canvas-count:u16. Each Canvas has id:u16, sized/shown bytes and optional
+  dirty rectangle (presence:u8, x/y:i32, width/height:u32).
+- Active tag:u8; when present, context:u64, Canvas:u16, callback-kind:u8
+  (size/show/paint/press/release/hide = 0..5) and optional Graphics:u16.
+- A canonical 0/1 startup latch, set by the lifecycle controller's first
+  accepted start request and retained independently of later lifecycle pause.
+
+The completion record can remain until the next controller boundary; a
+terminal context has no executing frame and cannot use its paint lease.
+Restore validates dimensions/counts/opacity, unique Canvas and paint IDs,
+current/pending types, visibility/phase consistency, exact prepared callbacks,
+active context/receiver/Graphics links, drawing state and scheduler bounds
+before any target mutation or host identity reservation. General callback
+activation cannot bypass the Canvas event lane. Constructor-in-progress
+images retain the earlier explicit unsupported-state boundary.
+
+UI sessions use outer J2MSES version 5. Its raster width/height fields are
+both zero and no duplicate raster follows the core image. Timeline data is
+followed by streams-present:u8 (0/1), optional used-stream state, records and
+the usual CRC. Legacy envelopes keep their original private probe raster
+layout. UI screens are read-only through the public host surface accessor;
+surface_mut returns None, while legacy sessions return Some.
+
+The explicit host foreground override is an external control, like emulator
+pause/rate; restore preserves the target override rather than serializing an
+OS-window grant. Only the lifecycle controller enables automatic AMS admission from the saved
+startup latch. Raw scheduler/headless targets deny foreground by default,
+including after restoring a started image; an explicit host grant is required. Application setCurrent can express interest but cannot revoke
+a target host denial. Lifecycle restore also checks the startup latch against
+the selected hook/state. Rendering output, filter history, GPU handles and
+host callback authority are not guest screen identities in this block.
+
+Original producer/restorer processes continue first paint, clipped repaint
+and foreground-show suspensions to exact final lifecycle/session images and
+pixels. In-process host-request recovery proves fresh host authority while
+retaining the active paint lease, and correctly checksummed hostile UI graphs
+are rejected before reserving that authority. This does not establish device
+AMS behavior, complete game-save state, 3D rendering or MIDP conformance.

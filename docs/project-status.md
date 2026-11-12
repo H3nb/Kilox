@@ -236,7 +236,8 @@ define this unpublished subset and its preserved failure/recovery boundaries.
 Host callback activation also accepts exact two-int and Graphics-reference
 signatures, including inherited protected methods. Graphics arguments are
 validated against the owned heap before activation; these remain explicit
-host callbacks on offscreen images, with Canvas/display dispatch still open.
+host callbacks on offscreen images; the Canvas controller below separately
+owns screen leases and event dispatch.
 
 The standard System.arraycopy signature now copies those primitive arrays,
 including overlap and validated failure paths. Typed helper calls use the
@@ -251,7 +252,8 @@ Graphics acquisition, retained color/translation/clip and fillRect, plus
 readback into the guest int[] heap. Exact pixels, target references and state
 survive validated restore and detached forks. Original fresh-process
 continuations cover drawing, caught native faults and generic/MIDlet callbacks.
-Canvas/display lifecycle, fonts and encoded image loading remain open; the
+The bounded Canvas/display controller is described below; fonts and encoded
+image loading remain open. The
 [graphics contract](graphics-lcdui-contract.md#bounded-guest-imagegraphics-binding)
 defines this partial binding.
 
@@ -281,5 +283,28 @@ fixtures with [recorded provenance](../tests/fixtures/README.md).
 This branch is unpublished and has no GitHub CI. General class loading,
 class initialization, array kinds beyond int[]/byte[], the CLDC class library, Thread/Runnable,
 and wait/notify remain open. Manifest/JAD selection, guest resource lookup,
-complete MIDlet/suite lifecycle, guest LCDUI input dispatch, and guest RMS operations are
-pending. Public acceptance still requires the standards/use basis in issue #30.
+complete MIDlet/suite lifecycle, full LCDUI coverage and guest RMS operations
+remain pending. Public acceptance still requires the standards/use basis in issue #30.
+
+### Local Canvas/display increment
+
+The unpublished runtime executes an original MIDlet with a guest Canvas,
+constructor-time dimension queries, inherited size/show/paint/key/hide
+callbacks and a VM-owned opaque logical screen. Repaint coalescing, fresh
+paint Graphics, timer/host suspension, queued input, foreground authority and
+expired Graphics use have bounded executable checks. UI startup stays in
+background until AMS start or an explicit host grant; guest selection cannot
+override a host denial. The host screen accessor is read-only for UI sessions.
+The [graphics contract](graphics-lcdui-contract.md#bounded-canvasdisplay-controller)
+and [screen codec](wp04-host-feasibility-contract.md#canvas-screen-and-ui-checkpoint-capability)
+define the exact subset and policies.
+
+Separate producer/restorer processes continue first paint, clipped repaint
+and foreground-show suspensions to identical final lifecycle/session bytes
+and pixels. Invalid UI graphs are rejected atomically before host authority
+reservation. CPU drawing remains at logical resolution; presentation/output
+size remains separate. No vendor 3D, shader, M3G or Mascot Capsule capability
+is implied. serviceRepaints, general high-level UI, fonts, dynamic resizing and
+GC remain open; the unchanged 64-object heap limits repeated painting. These
+local checks do not establish device/game compatibility, full MIDP, public CI
+or resolution of issue #30.

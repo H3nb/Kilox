@@ -24,8 +24,7 @@ use crate::execution::{
     CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
     HostTerminalOutcome, HostToken, IntProgram, MidletNotification, ObjectId, PackageProgramError,
     PrepareError, SchedulerActivationError, SchedulerMachine, SchedulerRunStop, SchedulerStep,
-    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_LCDUI_CHECKPOINT_BYTES,
-    MAX_VIRTUAL_NANOS,
+    SessionCallOutcome, SessionService, SessionServiceHandler, MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 use pacing::Pacing;
@@ -36,16 +35,18 @@ const LEGACY_VERSION: u16 = 1;
 const RECORDS_VERSION: u16 = 2;
 const TIMELINE_VERSION: u16 = 3;
 const STREAMS_VERSION: u16 = 4;
+const UI_VERSION: u16 = 5;
 const HEADER_BYTES: usize = 54;
 const WORD_BYTES: usize = 4;
 const CHECKSUM_BYTES: usize = 4;
 const MAX_IMAGE_BYTES: usize = HEADER_BYTES
-    + MAX_LCDUI_CHECKPOINT_BYTES
+    + crate::execution::MAX_UI_CHECKPOINT_BYTES
     + MAX_PIXELS * WORD_BYTES
     + records::MAX_WIRE_BYTES
     + timeline::MAX_WIRE_BYTES
     + resource_streams::MAX_WIRE_BYTES
-    + CHECKSUM_BYTES;
+    + CHECKSUM_BYTES
+    + 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionError {
@@ -72,7 +73,7 @@ pub struct HeadlessSession<'a> {
     archive: PackageArchive<'a>,
     package_digest: [u8; 32],
     scheduler: SchedulerMachine,
-    surface: Surface,
+    surface: Option<Surface>,
     records: SessionRecords,
     timeline: SessionTimeline,
     streams: ResourceStreams<'a>,
@@ -149,7 +150,8 @@ impl<'a> HeadlessSession<'a> {
         program: IntProgram,
         surface: Surface,
     ) -> Result<Self, SessionError> {
-        let scheduler = SchedulerMachine::new(program).map_err(SessionError::Scheduler)?;
+        let mut scheduler = SchedulerMachine::new(program).map_err(SessionError::Scheduler)?;
+        let surface = scheduler.configure_ui(surface);
         Ok(Self {
             archive,
             package_digest: Sha256::digest(jar).into(),
@@ -177,6 +179,12 @@ impl<'a> HeadlessSession<'a> {
     /// Releases an open stream and its share of the expanded byte budget.
     pub fn close_resource_stream(&mut self, handle: i32) -> Result<(), ResourceStreamError> {
         self.streams.close(handle)
+    }
+
+    /// Sets the host foreground grant at the next UI callback boundary.
+    /// A denial remains binding across guest requests and restore; pause defers delivery.
+    pub fn set_foreground(&mut self, foreground: bool) -> Result<(), SchedulerActivationError> {
+        self.scheduler.set_ui_foreground(foreground)
     }
 
     pub fn scheduler(&self) -> &SchedulerMachine {
@@ -230,11 +238,15 @@ impl<'a> HeadlessSession<'a> {
     }
 
     pub fn surface(&self) -> &Surface {
-        &self.surface
+        self.surface
+            .as_ref()
+            .unwrap_or_else(|| self.scheduler.ui_surface().expect("UI surface"))
     }
 
-    pub fn surface_mut(&mut self) -> &mut Surface {
-        &mut self.surface
+    /// Borrows the private probe raster. Canvas screens are read-only to hosts;
+    /// logical pixels can be changed only through their VM-owned target bindings.
+    pub fn surface_mut(&mut self) -> Option<&mut Surface> {
+        self.surface.as_mut()
     }
 
     pub fn records(&self) -> &SessionRecords {
@@ -452,10 +464,10 @@ impl<'a> HeadlessSession<'a> {
             return SchedulerStep::Paused;
         }
         let mut services = ServiceState {
-            surface: &mut self.surface,
+            surface: self.surface.as_mut(),
             records: &mut self.records,
             streams: &mut self.streams,
-            now_nanos: self.timeline.now_nanos(),
+            timeline: &mut self.timeline,
             midlet,
         };
         self.scheduler.step_with_session(Some(&mut services))
@@ -474,10 +486,10 @@ impl<'a> HeadlessSession<'a> {
             return SchedulerRunStop::Paused;
         }
         let mut services = ServiceState {
-            surface: &mut self.surface,
+            surface: self.surface.as_mut(),
             records: &mut self.records,
             streams: &mut self.streams,
-            now_nanos: self.timeline.now_nanos(),
+            timeline: &mut self.timeline,
             midlet,
         };
         self.scheduler.run_with_session(budget, &mut services)
@@ -489,9 +501,20 @@ impl<'a> HeadlessSession<'a> {
             .scheduler
             .checkpoint()
             .map_err(SessionError::CoreCheckpoint)?;
-        let (width, height) = self.surface.dimensions();
-        let pixels = self.surface.pixels();
-        let (version, streams_len) = if self.streams.was_used() {
+        let ((width, height), pixels) = self
+            .surface
+            .as_ref()
+            .map_or(((0, 0), &[][..]), |s| (s.dimensions(), s.pixels()));
+        let (version, streams_len) = if self.surface.is_none() {
+            (
+                UI_VERSION,
+                1 + if self.streams.was_used() {
+                    self.streams.wire_len()
+                } else {
+                    0
+                },
+            )
+        } else if self.streams.was_used() {
             (STREAMS_VERSION, self.streams.wire_len())
         } else {
             (TIMELINE_VERSION, 0)
@@ -529,7 +552,10 @@ impl<'a> HeadlessSession<'a> {
             image.extend_from_slice(&pixel.to_be_bytes());
         }
         self.timeline.encode_into(&mut image);
-        if version == STREAMS_VERSION {
+        if version == UI_VERSION {
+            image.push(u8::from(self.streams.was_used()));
+        }
+        if version == STREAMS_VERSION || version == UI_VERSION && self.streams.was_used() {
             self.streams.encode_into(&mut image);
         }
         self.records.encode_into(&mut image);
@@ -559,6 +585,9 @@ impl<'a> HeadlessSession<'a> {
         provider: Option<&mut dyn HostIdentityProvider>,
     ) -> Result<(), SessionError> {
         let candidate = decode_image(image, &self.package_digest, &self.archive)?;
+        if candidate.surface.is_some() != self.surface.is_some() {
+            return Err(SessionError::InvalidImage);
+        }
         self.scheduler
             .restore_checkpoint_with_context(
                 candidate.scheduler,
@@ -576,10 +605,10 @@ impl<'a> HeadlessSession<'a> {
 }
 
 struct ServiceState<'a, 'jar> {
-    surface: &'a mut Surface,
+    surface: Option<&'a mut Surface>,
     records: &'a mut SessionRecords,
     streams: &'a mut ResourceStreams<'jar>,
-    now_nanos: u64,
+    timeline: &'a mut SessionTimeline,
     midlet: Option<&'a mut midlet::Lifecycle>,
 }
 
@@ -593,7 +622,16 @@ impl SessionServiceHandler for ServiceState<'_, '_> {
         Ok(())
     }
     fn now_nanos(&self) -> u64 {
-        self.now_nanos
+        self.timeline.now_nanos()
+    }
+    fn ui_input(&self) -> Option<(bool, i32)> {
+        self.timeline.ready_input().map(|input| match input.key {
+            KeyInput::Pressed(code) => (true, code),
+            KeyInput::Released(code) => (false, code),
+        })
+    }
+    fn consume_ui_input(&mut self) {
+        self.timeline.pop_ready();
     }
 
     fn call(
@@ -606,11 +644,15 @@ impl SessionServiceHandler for ServiceState<'_, '_> {
         match service {
             SessionService::SetPixel => {
                 let [x, y, color] = args;
-                let (width, height) = self.surface.dimensions();
+                let surface = self
+                    .surface
+                    .as_deref_mut()
+                    .ok_or(ExecutionError::SessionServiceUnavailable)?;
+                let (width, height) = surface.dimensions();
                 if !(0..width as i32).contains(&x) || !(0..height as i32).contains(&y) {
                     return Err(rejected);
                 }
-                self.surface.fill(
+                surface.fill(
                     Rect {
                         origin: Point { x, y },
                         width: 1,
@@ -647,7 +689,8 @@ impl SessionServiceHandler for ServiceState<'_, '_> {
                     return Ok(SessionCallOutcome::Returned(0));
                 }
                 let deadline = self
-                    .now_nanos
+                    .timeline
+                    .now_nanos()
                     .checked_add(delta)
                     .filter(|time| *time <= MAX_VIRTUAL_NANOS)
                     .ok_or(rejected)?;
@@ -661,7 +704,7 @@ impl SessionServiceHandler for ServiceState<'_, '_> {
 
 struct Candidate<'image, 'jar> {
     scheduler: &'image [u8],
-    surface: Surface,
+    surface: Option<Surface>,
     records: SessionRecords,
     timeline: SessionTimeline,
     streams: ResourceStreams<'jar>,
@@ -687,7 +730,7 @@ fn decode_image<'image, 'jar>(
     let version = u16::from_be_bytes([header[8], header[9]]);
     if !matches!(
         version,
-        LEGACY_VERSION | RECORDS_VERSION | TIMELINE_VERSION | STREAMS_VERSION
+        LEGACY_VERSION | RECORDS_VERSION | TIMELINE_VERSION | STREAMS_VERSION | UI_VERSION
     ) {
         return Err(SessionError::UnsupportedVersion);
     }
@@ -699,12 +742,19 @@ fn decode_image<'image, 'jar>(
     }
     let scheduler_len =
         usize::try_from(read_word(&header[42..46])).map_err(|_| SessionError::InvalidImage)?;
-    if scheduler_len > MAX_LCDUI_CHECKPOINT_BYTES {
+    if scheduler_len > crate::execution::MAX_UI_CHECKPOINT_BYTES {
         return Err(SessionError::InvalidImage);
     }
     let width = read_word(&header[46..50]);
     let height = read_word(&header[50..54]);
-    let count = pixel_count(width, height).map_err(SessionError::Surface)?;
+    let count = if version == UI_VERSION {
+        if width != 0 || height != 0 {
+            return Err(SessionError::InvalidImage);
+        }
+        0
+    } else {
+        pixel_count(width, height).map_err(SessionError::Surface)?
+    };
     let (scheduler, session_payload) = payload
         .split_at_checked(scheduler_len)
         .ok_or(SessionError::InvalidImage)?;
@@ -716,7 +766,16 @@ fn decode_image<'image, 'jar>(
     } else {
         (SessionTimeline::default(), runtime_state)
     };
-    let (streams, records) = if version == STREAMS_VERSION {
+    let (has_streams, rest) = if version == UI_VERSION {
+        match rest.split_first() {
+            Some((0, rest)) => (false, rest),
+            Some((1, rest)) => (true, rest),
+            _ => return Err(SessionError::InvalidImage),
+        }
+    } else {
+        (version == STREAMS_VERSION, rest)
+    };
+    let (streams, records) = if has_streams {
         ResourceStreams::decode(rest, archive).map_err(SessionError::ResourceStream)?
     } else {
         (ResourceStreams::default(), rest)
@@ -741,8 +800,14 @@ fn decode_image<'image, 'jar>(
             .copied()
             .map(u32::from_be_bytes),
     );
-    let surface = Surface::from_pixels(width, height, words.into_boxed_slice())
-        .map_err(SessionError::Surface)?;
+    let surface = if version == UI_VERSION {
+        None
+    } else {
+        Some(
+            Surface::from_pixels(width, height, words.into_boxed_slice())
+                .map_err(SessionError::Surface)?,
+        )
+    };
     Ok(Candidate {
         scheduler,
         surface,

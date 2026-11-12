@@ -1042,4 +1042,5 @@ The index widths and pushed int behavior follow
 Legal float/string ldc categories remain explicitly unsupported; bad indexes
 and incompatible pool-entry kinds fail before execution. The legacy
 integer-only preparer keeps its previous opcode exclusions. These additions do not establish a complete
-class library, CLDC verifier, Canvas runtime or MIDP acceptance.
+class library, CLDC verifier or MIDP acceptance. The bounded Canvas/display
+increment is defined in the [graphics contract](graphics-lcdui-contract.md#bounded-canvasdisplay-controller).

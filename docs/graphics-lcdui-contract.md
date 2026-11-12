@@ -1,8 +1,8 @@
 # Local graphics backend and LCDUI integration boundary
 
-**Status:** unpublished CPU backend and bounded offscreen LCDUI binding.
+**Status:** unpublished CPU backend and bounded LCDUI image/Canvas binding.
 `graphics` and `presentation` are callable Rust code; the execution heap also
-binds the Image/Graphics subset below. Canvas/display dispatch remains open.
+binds the Image/Graphics and Canvas/display subsets below.
 This does not establish MIDP, Nokia UI, M3G or Mascot Capsule compatibility.
 The runtime publication restriction in [issue #30](https://github.com/H3nb/J2ME-VM/issues/30)
 remains in force.
@@ -215,8 +215,8 @@ scheduler or clock dependency. They cannot advance guest time during pause.
 
 The integrator can use `GraphicsState::new`, `Graphics::bind`, and `read_rgb`
 without changing the interpreter. The execution binding owns the image-target
-identities and retained state listed below. Screen identities, the Canvas paint
-lifetime and broader method admission remain open. Equal dimensions do not
+identities and retained state listed below. Canvas screen identities and paint
+leases use the bounded controller below; broader method admission remains open. Equal dimensions do not
 establish target identity; the embedding must bind each
 Graphics state to its owning target. A screen painting borrow is valid only
 for its paint activation. A mutable-image Graphics state must survive between
@@ -230,9 +230,10 @@ distinct-resolution render target needs an explicit logical readback policy
 before admission. No 3D/vendor API, render graph, backend trait, or GPU crate
 is introduced by this increment.
 
-The session checkpoint captures its raw surface and, through the execution
-heap, the admitted Image/Graphics records below. It does not capture
-presentation settings or unimplemented screen/3D state. Future guest targets
+The session checkpoint captures its private probe raster for legacy sessions.
+Canvas sessions instead retain one canonical screen in the execution core,
+alongside Image/Graphics records and UI controller state. Presentation settings
+and unimplemented 3D state are excluded. Future guest targets
 must extend the owning codec with versioned bounded records, validate them
 before mutation, and prove continuation in a different process. Restore/resize
 must invalidate host render caches and recreate them from retained logical
@@ -254,8 +255,8 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-Fonts, DOTTED strokes, arcs, PNG decoding, Canvas/display lifecycle,
-guest event dispatch, M3G, Mascot Capsule, shaders and their additional state
+Fonts, DOTTED strokes, arcs, PNG decoding, high-level screens, serviceRepaints,
+M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
 ## Bounded guest Image/Graphics binding
@@ -266,15 +267,15 @@ isMutable. Graphics admits fillRect(IIII), setColor(I), translate(II) and
 setClip(IIII). Return descriptors are the standard Image/Graphics references,
 int, boolean or void. Other overloads, constructors and guest subclassing of
 these platform classes are explicitly unsupported. Application definitions
-cannot shadow the bootstrap identities. These are offscreen image targets;
-no Canvas or display Graphics is created.
+cannot shadow the bootstrap identities. These calls address offscreen images;
+the controller below creates separate paint-scoped screen Graphics.
 
 The host can pass an owned Graphics reference to an exact prepared guest
 callback, including an inherited protected implementation. The
 [typed callback contract](wp05-concurrency-contract.md#host-callback-activation)
 defines argument validation and recovery. This passes the existing image
-Graphics identity with retained state; Canvas/display dispatch and screen
-Graphics lifetime remain open.
+Graphics identity with retained state. It does not create a screen paint lease
+or authorize another context to draw through a retained screen Graphics.
 
 Each Image ObjectId owns one RasterImage. RGB factories copy from the real
 int[] heap body, retaining ARGB bits when requested; later array writes cannot
@@ -313,3 +314,101 @@ producer/restorer processes exercise these boundaries, including a combined
 array/image checkpoint exceeding 8 MiB. The API basis remains the MIDP 2.0 Image and
 Graphics contracts linked above; full CLDC/MIDP clauses, distribution rights
 and the existing publication gate remain unresolved.
+
+## Bounded Canvas/display controller
+
+The MIDlet bundle admits Display.getDisplay(MIDlet), getCurrent and
+setCurrent(Displayable); Displayable.getWidth/getHeight/isShown; Canvas
+construction and both repaint overloads. User Canvas objects retain ordinary
+instance fields. Their public/protected constructors use the existing typed
+argument and delegation subset, reaching VM-owned Canvas/Displayable
+no-argument superconstructors. Direct user
+subclasses of Display/Displayable and guest Display constructors are rejected.
+The optional Image/Graphics binding above composes with these screen targets.
+
+One completed Display object retains the selected MIDlet identity;
+getDisplay(null) throws NullPointerException at the guest invocation PC.
+Repeated calls return the same object. getCurrent reports the committed
+selection, independently of visibility. setCurrent replaces a pending request;
+it does not queue every intermediate screen. A null request keeps current
+and requests background. Selection can occur in the MIDlet constructor;
+dimensions are available after Canvas.super() even before the user constructor
+returns. UI callbacks wait for both MIDlet and Canvas construction to finish.
+The existing completed-object checkpoint restriction still applies.
+
+Geometry is a fixed logical drawable area with no title, ticker, commands or
+system-screen occlusion. The initial host-supplied RGB raster becomes opaque
+when adopted as the canonical screen. HeadlessSession.surface() borrows it
+read-only. surface_mut() returns Some only for legacy private probe rasters
+and None for UI sessions; hosts cannot replace UI geometry or write arbitrary
+alpha through that API. The private setPixel probe is unavailable for UI
+screens. Native guest drawing owns screen mutations.
+
+Under the default AMS policy, construction and initial Paused state remain
+background. MidletRuntime.request_start marks the UI as started before the
+start hook. This latch survives checkpoint restore; subsequent lifecycle
+pause/resume does not itself change foreground. The host can explicitly call
+set_foreground on the lifecycle controller or raw headless session. A host
+denial remains binding until a host grant, across application requests and
+restore. Host grants override application background interest. The target's
+explicit host setting is retained during restore, like pause/rate controls;
+it is not an OS-window identity in the image. Raw MIDlet sessions require an
+explicit grant, including after restoring a started lifecycle image. The
+saved startup latch alone cannot grant foreground to a raw target.
+Foreground changes take effect at a UI callback boundary,
+including when requested during emulator pause.
+
+Every concrete Canvas has its exact sizeChanged(II), showNotify(),
+paint(Graphics), keyPressed(I), keyReleased(I) and hideNotify() implementations
+prepared automatically, including inherited protected methods unreachable by
+ordinary bytecode calls. Native methods and normative empty defaults are
+enqueued lazily through class-environment resolution. User overrides keep
+normal virtual selection; paint requires a concrete guest implementation.
+General host callback APIs cannot directly activate these Canvas events.
+
+One UI event activation remains active across virtual timer or pure host
+request suspension. Size is delivered before first show; shown becomes true
+after showNotify returns and false before hideNotify starts. Each show
+invalidates the whole screen. Dirty rectangles coalesce; requests made during
+paint remain pending for the next paint. Nonpositive/offscreen or hidden
+repaint requests do nothing. Key input uses the existing logical timeline;
+due input is discarded in background and retained during emulator pause.
+When both input and dirty paint remain pending, the controller alternates
+after completed input/paint activations. This host scheduling policy prevents
+continuous repainting or queued input from starving the other. A key can
+precede a first repaint after show; MIDP does not promise paint-first ordering.
+
+Every paint receives a new Graphics identity with black opaque color, zero
+translation, the dirty clip and fixed solid/default non-text drawing state.
+setClip may enlarge that initial clip within target bounds; dirty is not a
+permanent clipping ceiling. Every screen Graphics operation checks its target,
+paint lease and currently executing scheduler context before mutation. The
+lease remains valid while that paint is suspended, and cannot be used after
+its context terminates or by a different context. A retained expired Graphics
+causes UnsupportedClassOperation at the failed instruction; MIDP defines
+after-return use as undefined, rather than requiring an invented Java exception.
+Later paints never renew its identity. The 64-object heap has no GC, so paint
+allocation eventually reports ObjectLimitExceeded without recycling aliases.
+
+serviceRepaints is rejected during preparation; there is no successful stub.
+Its synchronous/reentrant exception to event serialization requires a real
+continuation mechanism before admission. High-level screens, input mappings
+to game actions, resizing, fonts/text, commands, full-screen mode, pointer
+events and general device AMS behavior remain outside this slice.
+
+The behavior basis is MIDP 2.0 [Display](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Display.html),
+[Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),
+[Canvas](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html)
+and [Graphics clipping](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html).
+AMS startup/grant handling, fairness, resource bounds and undefined-use failure
+are explicit project policies. The API documentation's terms and issue #30
+remain separate from this bounded implementation evidence.
+
+`cargo test --offline --locked --test canvas_runtime_tests` executes the
+original scene, inherited/default callbacks, queued keys, self-repainting
+fairness, foreground/startup authority, pause at 200% speed, expired Graphics,
+host-request suspension, combined reference-check/UI restore and hostile
+image rejection. Producer/restorer child
+processes continue timer, clipped repaint and foreground-show images and
+compare exact final lifecycle/session bytes and pixels. This is a bounded
+headless proof, not device, commercial-game, full MIDP or Nokia UI qualification.

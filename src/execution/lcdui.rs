@@ -2,8 +2,8 @@
 //! Synchronous LCDUI image bindings on the VM-owned heap.
 
 use super::{
-    ClassId, ExecutionError, IntMachine, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
-    MAX_OBJECTS,
+    ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody, ObjectId, ObjectRecord, Value,
+    ValueType, MAX_OBJECTS,
 };
 use crate::graphics::{image::RasterImage, GraphicsError, GraphicsState, Region, RgbLayout};
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
@@ -24,6 +24,7 @@ pub(super) fn is_lcdui_class(class: ClassId) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LcduiCall {
+    Ui(super::ui::UiCall),
     CreateImage,
     CreateRgbImage,
     GetGraphics,
@@ -88,11 +89,15 @@ impl LcduiCall {
     }
 
     pub(super) fn is_static(self) -> bool {
-        matches!(self, Self::CreateImage | Self::CreateRgbImage)
+        matches!(
+            self,
+            Self::CreateImage | Self::CreateRgbImage | Self::Ui(super::ui::UiCall::GetDisplay)
+        )
     }
 
     pub(super) fn owner(self) -> ClassId {
         match self {
+            Self::Ui(call) => call.owner(),
             Self::FillRect | Self::SetColor | Self::Translate | Self::SetClip => ClassId::Graphics,
             _ => ClassId::Image,
         }
@@ -101,6 +106,7 @@ impl LcduiCall {
     pub(super) fn parameters(self) -> &'static [ValueType] {
         use ValueType::{Int, Reference};
         match self {
+            Self::Ui(call) => call.parameters(),
             Self::CreateImage | Self::Translate => &[Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
             Self::GetRgb => &[Reference(ClassId::IntArray), Int, Int, Int, Int, Int, Int],
@@ -111,6 +117,9 @@ impl LcduiCall {
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
+        if matches!(self, Self::Ui(_)) {
+            return class == ClassId::NullPointerException;
+        }
         match class {
             ClassId::NullPointerException => !self.is_static() || self == Self::CreateRgbImage,
             ClassId::IllegalArgumentException => matches!(
@@ -127,6 +136,7 @@ impl LcduiCall {
 
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
+            Self::Ui(call) => call.result(),
             Self::CreateImage | Self::CreateRgbImage => Some(ValueType::Reference(ClassId::Image)),
             Self::GetGraphics => Some(ValueType::Reference(ClassId::Graphics)),
             Self::Width | Self::Height | Self::IsMutable => Some(ValueType::Int),
@@ -190,7 +200,10 @@ impl IntMachine {
     /// Returns the image identity retained by this image-target Graphics object.
     pub fn graphics_target(&self, id: ObjectId) -> Option<ObjectId> {
         match &self.objects.get(id.0.checked_sub(1)?)?.body {
-            ObjectBody::Graphics { target, .. } => Some(*target),
+            ObjectBody::Graphics {
+                target: GraphicsTarget::Image(id),
+                ..
+            } => Some(*id),
             _ => None,
         }
     }
@@ -273,7 +286,11 @@ impl IntMachine {
         &mut self,
         call: LcduiCall,
         arguments: &[Value],
+        context_id: Option<u64>,
     ) -> Result<Option<Value>, LcduiFault> {
+        if let LcduiCall::Ui(call) = call {
+            return self.call_ui(call, arguments);
+        }
         if call.is_static() {
             let (width, height) = if call == LcduiCall::CreateImage {
                 (int(arguments[0]), int(arguments[1]))
@@ -321,6 +338,9 @@ impl IntMachine {
             ));
         }
         let receiver = self.lcdui_index(arguments[0], call.owner())?;
+        if call.owner() == ClassId::Graphics {
+            self.validate_screen_graphics(receiver, context_id)?;
+        }
         match call {
             LcduiCall::GetGraphics => {
                 let ObjectBody::Image(image) = &self.objects[receiver].body else {
@@ -337,7 +357,7 @@ impl IntMachine {
                 Ok(Some(self.commit_lcdui_object(
                     ClassId::Graphics,
                     ObjectBody::Graphics {
-                        target: ObjectId(receiver + 1),
+                        target: GraphicsTarget::Image(ObjectId(receiver + 1)),
                         state,
                     },
                 )))
@@ -392,6 +412,22 @@ impl IntMachine {
                 let ObjectBody::Graphics { target, .. } = &self.objects[receiver].body else {
                     unreachable!("validated Graphics")
                 };
+                if matches!(target, GraphicsTarget::Screen { .. }) {
+                    let ObjectBody::Graphics { state, .. } = &mut self.objects[receiver].body
+                    else {
+                        unreachable!("Graphics")
+                    };
+                    crate::graphics::Graphics::bind(
+                        &mut self.ui.as_mut().expect("validated screen").screen,
+                        state,
+                    )
+                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?
+                    .fill_rect(region(&arguments[1..]));
+                    return Ok(None);
+                }
+                let GraphicsTarget::Image(target) = target else {
+                    unreachable!("image target")
+                };
                 let target = self.lcdui_index(Value::Object(*target), ClassId::Image)?;
                 let (graphics, image) =
                     super::distinct_objects_mut(&mut self.objects, receiver, target);
@@ -414,6 +450,7 @@ impl IntMachine {
 pub(super) fn encode_body(
     writer: &mut super::CheckpointWriter,
     body: &ObjectBody,
+    ui: bool,
 ) -> Result<(), super::CheckpointError> {
     match body {
         ObjectBody::Image(image) => {
@@ -427,7 +464,20 @@ pub(super) fn encode_body(
             }
         }
         ObjectBody::Graphics { target, state } => {
-            writer.u16(target.0)?;
+            match target {
+                GraphicsTarget::Image(target) => {
+                    if ui {
+                        writer.u8(0)?;
+                    }
+                    writer.u16(target.0)?;
+                }
+                GraphicsTarget::Screen { canvas, lease } if ui => {
+                    writer.u8(1)?;
+                    writer.u16(canvas.0)?;
+                    writer.u64(*lease)?;
+                }
+                _ => return Err(super::CheckpointError::UnsupportedState),
+            }
             let (width, height) = state.target_dimensions();
             writer.u32(width as usize)?;
             writer.u32(height as usize)?;
@@ -450,6 +500,7 @@ pub(super) fn decode_body(
     reader: &mut super::CheckpointReader<'_>,
     class: ClassId,
     image_bytes: &mut usize,
+    ui: bool,
 ) -> Result<ObjectBody, super::CheckpointError> {
     use super::CheckpointError;
     use crate::surface::{pixel_count, Rect, Surface};
@@ -490,7 +541,18 @@ pub(super) fn decode_body(
             )))
         }
         ClassId::Graphics => {
-            let target = ObjectId(reader.u16()?);
+            let target = if ui {
+                match reader.u8()? {
+                    0 => GraphicsTarget::Image(ObjectId(reader.u16()?)),
+                    1 => GraphicsTarget::Screen {
+                        canvas: ObjectId(reader.u16()?),
+                        lease: reader.u64()?,
+                    },
+                    _ => return Err(CheckpointError::InvalidObjectGraph),
+                }
+            } else {
+                GraphicsTarget::Image(ObjectId(reader.u16()?))
+            };
             let dimensions = (reader.u32()? as u32, reader.u32()? as u32);
             let color = u32::from_be_bytes(reader.take(4)?.try_into().expect("four bytes"));
             if color >> 24 != 255 {
@@ -543,6 +605,15 @@ pub(super) fn validate_body(
                 .ok_or(CheckpointError::InputTooLarge)?;
         }
         (ObjectBody::Graphics { target, state }, ClassId::Graphics) => {
+            if matches!(target, GraphicsTarget::Screen { .. }) {
+                if object.class != ClassId::Graphics || state.alpha() != 255 {
+                    return Err(CheckpointError::InvalidObjectGraph);
+                }
+                return Ok(()); // Screen ownership and active leases are checked with the UI graph.
+            }
+            let GraphicsTarget::Image(target) = target else {
+                unreachable!("image target")
+            };
             let image = target
                 .0
                 .checked_sub(1)
@@ -684,7 +755,12 @@ mod tests {
         wire.extend_from_slice(&2u32.to_be_bytes());
         let mut used = MAX_IMAGE_PAYLOAD_BYTES - 4;
         assert_eq!(
-            decode_body(&mut CheckpointReader::new(&wire), ClassId::Image, &mut used),
+            decode_body(
+                &mut CheckpointReader::new(&wire),
+                ClassId::Image,
+                &mut used,
+                false
+            ),
             Err(CheckpointError::InputTooLarge)
         );
         let vm = stopped_drawing();
@@ -697,6 +773,7 @@ mod tests {
         let mut budget = HeapDecodeBudget::default();
         let old = HeapFeatures {
             reference_checks: false,
+            ui: false,
             arithmetic_faults: false,
             arrays: true,
             arraycopy: false,

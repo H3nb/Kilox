@@ -1049,11 +1049,11 @@ and `create_system=0`. MIDP API and SDK classes are excluded, and rebuilding
 requires no download. These fixtures make no claim
 of CLDC/MIDP conformance or resolved specification implementation-use rights.
 
-## Planned Canvas/display scene fixture
+## Original Canvas/display scene fixture
 
-`canvas-scene-45_3.jar` is original GPL-3.0-only test input for a planned
-Canvas/display increment. Compilation and byte reproducibility do not prove
-Canvas execution, screen ownership, event dispatch, or checkpoint support.
+`canvas-scene-45_3.jar` is original GPL-3.0-only input for the bounded
+Canvas/display controller. `canvas_runtime_tests` executes the scene and
+separate-process continuations; compilation alone is not runtime evidence.
 The JAR contains `CanvasSceneBase.class`, `CanvasScene.class`,
 `CanvasSceneMidlet.class`, and the original project-owned native declaration
 `org/j2mevm/probe/SessionClock.class`, in that order. All MIDP API and SDK
@@ -1075,7 +1075,7 @@ dimensions before visibility. Callback log digits identify `sizeChanged=1`,
 `showNotify=2`, `paint=3`, `keyPressed=4`, `keyReleased=5`, and `hideNotify=6`.
 Each callback appends its digit as `log*10+digit`.
 
-For the proposed 3x2 logical screen policy, initial dimensions are `(3,2)`
+For the configured 3x2 logical screen policy, initial dimensions are `(3,2)`
 and the first size/show/paint sequence leaves `log=123`, `width=3`,
 `height=2`, `paintCount=1`, and `shownDuringPaint=1`. Paint retains its
 Graphics argument, also saving the first argument separately. It fills the
@@ -1089,11 +1089,11 @@ Press code 49 requests a 1x1 repaint. Code 50 requests background through
 `setCurrent(null)`; the intended host policy retains current and hides the
 scene, with a full repaint upon a later foreground grant. Code 51 deliberately
 uses `firstGraphics` after its paint has returned. Such use is undefined by
-MIDP; the proposed VM policy is an explicit unsupported host failure, never
+MIDP; this VM reports an explicit unsupported host failure, never
 renewed authority when another paint starts. Both press and release save
-`keyValue`. These are test expectations for the planned controller, including
+`keyValue`. These are tested expectations for the bounded controller, including
 serial input/hide delivery while paint is suspended and fresh Graphics state
-for each paint. They are not accepted runtime capability or full conformance.
+for each paint. They do not establish device or full MIDP conformance.
 
 The original minimal declarations under `api-canvas/` follow MIDP 2.0
 [Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),

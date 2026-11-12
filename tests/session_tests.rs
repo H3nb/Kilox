@@ -370,7 +370,7 @@ fn package_scheduler_pixels_and_records_continue_from_one_image() {
             .try_into()
             .unwrap(),
     );
-    original.surface_mut().fill(
+    original.surface_mut().unwrap().fill(
         Rect {
             origin: Point { x: 1, y: 0 },
             width: 2,

@@ -109,8 +109,9 @@ pub struct MidletRuntime<'a> {
 
 impl<'a> MidletRuntime<'a> {
     pub fn new(jar: &'a [u8], class: &[u8], surface: Surface) -> Result<Self, MidletError> {
-        let session =
+        let mut session =
             HeadlessSession::new_for_midlet(jar, class, surface).map_err(MidletError::Session)?;
+        session.scheduler.enable_lifecycle_ui_control();
         let mut owned_class = Vec::new();
         owned_class
             .try_reserve_exact(class.len())
@@ -129,6 +130,15 @@ impl<'a> MidletRuntime<'a> {
             },
             fault: None,
         })
+    }
+
+    /// Requests an AMS foreground change at the next UI event boundary.
+    /// This does not invoke MIDlet pause/start hooks; system-screen occlusion is outside this slice.
+    pub fn set_foreground(&mut self, foreground: bool) -> Result<(), MidletError> {
+        self.check_fault()?;
+        self.session
+            .set_foreground(foreground)
+            .map_err(MidletError::Activation)
     }
 
     /// Read-only access prevents bypassing lifecycle ordering through raw hooks.
@@ -161,6 +171,7 @@ impl<'a> MidletRuntime<'a> {
             return Err(MidletError::InvalidState);
         }
         self.begin(MidletOperation::Start)?;
+        self.session.scheduler.mark_ui_started();
         // MIDP 2.0 package lifecycle: Active immediately before startApp.
         self.lifecycle.state = Some(MidletState::Active);
         self.lifecycle.resume_requested = false;
@@ -228,6 +239,11 @@ impl<'a> MidletRuntime<'a> {
 
     pub fn resume(&mut self) {
         self.session.resume();
+    }
+
+    /// Queues logical key input; emulator pause preserves it without delivery.
+    pub fn enqueue_input(&mut self, input: super::TimedInput) -> Result<(), TimelineError> {
+        self.session.enqueue_input(input)
     }
 
     pub fn set_speed_percent(&mut self, percent: u16) -> Result<(), SpeedError> {
@@ -466,6 +482,9 @@ impl<'a> MidletRuntime<'a> {
         if self.session.is_paused() {
             candidate.pause();
         }
+        candidate
+            .scheduler
+            .preserve_ui_host_control(&self.session.scheduler);
         self.session = candidate;
         self.lifecycle = lifecycle;
         self.fault = None;
@@ -594,12 +613,24 @@ fn validate_lifecycle(
     lifecycle: Lifecycle,
 ) -> Result<(), MidletError> {
     let scheduler = session.scheduler();
-    if scheduler.thread_count() != 1 || scheduler.midlet_instance_count() != 1 {
+    if !scheduler.lifecycle_ui_contexts_only() || scheduler.midlet_instance_count() != 1 {
         return Err(MidletError::InvalidImage);
     }
     let (name, descriptor) = scheduler
         .launch_method_signature(0)
         .ok_or(MidletError::InvalidImage)?;
+    if scheduler.ui_started().is_some_and(|started| {
+        started && name == b"<init>"
+            || !started
+                && (lifecycle.state == Some(MidletState::Active)
+                    || matches!(
+                        lifecycle.pending,
+                        Some(MidletOperation::Start | MidletOperation::Pause)
+                    )
+                    || matches!(name, b"startApp" | b"pauseApp"))
+    }) {
+        return Err(MidletError::InvalidImage);
+    }
     let id = scheduler.thread_id_at(0).ok_or(MidletError::InvalidImage)?;
     let terminal = scheduler.thread_terminal_outcome(id);
     let expected_descriptor = if name == b"destroyApp" {

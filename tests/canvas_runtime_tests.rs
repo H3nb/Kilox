@@ -1,0 +1,920 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use j2me_vm::{
+    archive::PackageArchive,
+    classfile::parse_class,
+    execution::{ExecutionError, ObjectId, SchedulerRunStop, Value},
+    session::{KeyInput, MidletError, MidletFault, MidletRuntime, TimedInput},
+    surface::Surface,
+};
+use std::io::Write;
+
+const JAR: &[u8] = include_bytes!("fixtures/canvas-scene-45_3.jar");
+
+fn open() -> MidletRuntime<'static> {
+    from_jar(JAR)
+}
+
+fn from_jar(jar: &[u8]) -> MidletRuntime<'_> {
+    MidletRuntime::new(
+        jar,
+        b"CanvasSceneMidlet",
+        Surface::new(3, 2, 0xff00_0000).unwrap(),
+    )
+    .unwrap()
+}
+
+fn changed_jar(mut change: impl FnMut(&str, &mut Vec<u8>) -> Option<String>) -> Vec<u8> {
+    let archive = PackageArchive::open(JAR).unwrap();
+    let mut writer = rawzip::ZipArchiveWriter::new(Vec::new());
+    for name in archive.names() {
+        let mut bytes = archive.read(name).unwrap().unwrap().into_owned();
+        let renamed = change(name, &mut bytes);
+        let (entry, config) = writer
+            .new_file(renamed.as_deref().unwrap_or(name))
+            .start()
+            .unwrap();
+        let mut content = config.wrap(entry);
+        content.write_all(&bytes).unwrap();
+        let (entry, descriptor) = content.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    writer.finish().unwrap()
+}
+
+fn rename_utf8(bytes: &mut Vec<u8>, old: &[u8], new: &[u8]) {
+    let at = bytes
+        .windows(old.len())
+        .position(|part| part == old)
+        .unwrap();
+    assert_eq!(&bytes[at - 2..at], (old.len() as u16).to_be_bytes());
+    let mut replacement = (new.len() as u16).to_be_bytes().to_vec();
+    replacement.extend_from_slice(new);
+    bytes.splice(at - 2..at + old.len(), replacement);
+}
+
+fn replace_code(bytes: &mut Vec<u8>, name: &[u8], instructions: &[u8], max_stack: u16) {
+    let class = parse_class(bytes).unwrap();
+    let code = class
+        .methods
+        .iter()
+        .find(|m| class.utf8_bytes(m.name_index) == Some(name))
+        .unwrap()
+        .code
+        .as_ref()
+        .unwrap();
+    assert!(code.exceptions.is_empty() && code.attributes.is_empty());
+    let offset = code.instructions.as_ptr() as usize - bytes.as_ptr() as usize;
+    let old_len = code.instructions.len();
+    let mut body = max_stack.to_be_bytes().to_vec();
+    body.extend_from_slice(&code.max_locals.to_be_bytes());
+    body.extend_from_slice(&(instructions.len() as u32).to_be_bytes());
+    body.extend_from_slice(instructions);
+    body.extend_from_slice(&[0; 4]);
+    bytes[offset - 12..offset - 8].copy_from_slice(&(body.len() as u32).to_be_bytes());
+    bytes.splice(offset - 8..offset + old_len + 4, body);
+}
+
+fn scene(vm: &MidletRuntime<'_>) -> ObjectId {
+    let scheduler = vm.session().scheduler();
+    let midlet = scheduler.launch_receiver().unwrap();
+    let Some(Value::Object(canvas)) = scheduler.instance_field(midlet, b"canvas", b"LCanvasScene;")
+    else {
+        panic!("scene");
+    };
+    canvas
+}
+
+fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+    let Some(Value::Int(value)) = vm
+        .session()
+        .scheduler()
+        .instance_field(scene(vm), name, b"I")
+    else {
+        panic!("field");
+    };
+    value
+}
+
+fn reference(vm: &MidletRuntime<'_>, name: &[u8]) -> ObjectId {
+    let Some(Value::Object(id)) = vm.session().scheduler().instance_field(
+        scene(vm),
+        name,
+        b"Ljavax/microedition/lcdui/Graphics;",
+    ) else {
+        panic!("Graphics field");
+    };
+    id
+}
+
+fn started() -> MidletRuntime<'static> {
+    let mut vm = open();
+    vm.run(1_000).unwrap();
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    vm
+}
+
+fn input(vm: &mut MidletRuntime<'_>, key: KeyInput) {
+    vm.enqueue_input(TimedInput {
+        at_nanos: vm.session().timeline().now_nanos(),
+        key,
+    })
+    .unwrap();
+}
+
+#[test]
+fn inherited_canvas_callbacks_paint_the_canonical_screen_across_timer_suspension() {
+    let mut vm = open();
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(field(&vm, b"initialWidth"), 3);
+    assert_eq!(field(&vm, b"initialHeight"), 2);
+    assert_eq!(field(&vm, b"log"), 123);
+    assert_eq!(field(&vm, b"shownDuringPaint"), 1);
+    assert_eq!(vm.session().surface().pixels(), &[0xff12_3456; 6]);
+    let image = vm.checkpoint().unwrap();
+    let mut restored = open();
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), image);
+    assert_eq!(
+        restored.drive(10, 1_000).unwrap(),
+        SchedulerRunStop::Complete
+    );
+    assert_eq!(vm.drive(10, 1_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(field(&vm, b"marker"), 42);
+    assert_eq!(field(&vm, b"paintCount"), 1);
+    assert_eq!(
+        vm.session().surface().pixels(),
+        &[
+            0xff34_5678,
+            0xff12_3456,
+            0xff12_3456,
+            0xff12_3456,
+            0xff12_3456,
+            0xff12_3456
+        ]
+    );
+    assert_eq!(restored.checkpoint().unwrap(), vm.checkpoint().unwrap());
+}
+
+#[test]
+fn canvas_reference_checks_keep_ui_wire_state_with_the_newer_semantic_profile() {
+    let jar = changed_jar(|name, bytes| {
+        if name == "CanvasSceneBase.class" {
+            let class = parse_class(bytes).unwrap();
+            let paint = class
+                .methods
+                .iter()
+                .find(|m| class.utf8_bytes(m.name_index) == Some(b"paint"))
+                .unwrap()
+                .code
+                .as_ref()
+                .unwrap();
+            // Prefix this original fixture's paint with an identity-preserving cast.
+            let mut code = vec![0x2a, 0xc0];
+            code.extend_from_slice(&class.this_class.to_be_bytes());
+            code.push(0x57);
+            code.extend_from_slice(paint.instructions);
+            let max_stack = paint.max_stack;
+            replace_code(bytes, b"paint", &code, max_stack);
+        }
+        None
+    });
+    let mut source = from_jar(&jar);
+    source.run(1_000).unwrap();
+    source.request_start().unwrap();
+    assert_eq!(source.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    let core = source.session().scheduler().checkpoint().unwrap();
+    assert_eq!(&core[8..12], &[0, 10, 0, 24]);
+    let image = source.checkpoint().unwrap();
+    let mut restored = from_jar(&jar);
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), image);
+    source.drive(10, 1_000).unwrap();
+    restored.drive(10, 1_000).unwrap();
+    assert_eq!(field(&restored, b"marker"), 42);
+    assert_eq!(restored.session().surface(), source.session().surface());
+    assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
+}
+
+#[test]
+fn queued_keys_repaint_with_fresh_state_and_background_keeps_the_current_scene() {
+    let mut vm = started();
+    let canvas = scene(&vm);
+    let display = vm.session().scheduler().display_object().unwrap();
+    input(&mut vm, KeyInput::Pressed(49));
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(field(&vm, b"log"), 123);
+    assert_eq!(field(&vm, b"keyValue"), 0);
+    vm.drive(10, 1_000).unwrap();
+    assert_eq!(field(&vm, b"log"), 12343);
+    assert_eq!(field(&vm, b"paintCount"), 2);
+    assert_ne!(
+        reference(&vm, b"retained"),
+        reference(&vm, b"firstGraphics")
+    );
+    assert_eq!(vm.session().surface().pixels(), &[0xff12_3456; 6]);
+    input(&mut vm, KeyInput::Released(49));
+    input(&mut vm, KeyInput::Pressed(50));
+    let suspended = vm.checkpoint().unwrap();
+    let mut restored = open();
+    restored.restore_checkpoint(&suspended).unwrap();
+    assert_eq!(restored.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(field(&restored, b"log"), 12343);
+    assert_eq!(
+        restored.drive(10, 1_000).unwrap(),
+        SchedulerRunStop::Complete
+    );
+    assert_eq!(field(&restored, b"log"), 12343546);
+    assert_eq!(field(&restored, b"keyValue"), 50);
+    assert_eq!(
+        restored.session().scheduler().current_canvas(),
+        Some(canvas)
+    );
+    assert_eq!(
+        restored.session().scheduler().display_object(),
+        Some(display)
+    );
+    assert!(!restored.session().scheduler().canvas_is_shown(canvas));
+    restored.set_foreground(true).unwrap();
+    assert_eq!(restored.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(field(&restored, b"paintCount"), 3);
+    assert_eq!(restored.session().surface().pixels(), &[0xff12_3456; 6]);
+    assert_eq!(
+        restored.drive(10, 1_000).unwrap(),
+        SchedulerRunStop::Complete
+    );
+    let pixels = restored.session().surface().pixels().to_vec();
+    input(&mut restored, KeyInput::Pressed(51));
+    let queued = restored.checkpoint().unwrap();
+    assert_eq!(restored.run(0).unwrap(), SchedulerRunStop::BudgetExhausted);
+    assert_eq!(restored.checkpoint().unwrap(), queued);
+    assert!(
+        matches!(restored.run(1_000), Err(MidletError::Fault(MidletFault::Execution(failure))) if failure.reason == ExecutionError::UnsupportedClassOperation)
+    );
+    assert_eq!(restored.session().surface().pixels(), pixels);
+}
+
+#[test]
+fn foreground_and_keys_wait_for_paint_and_emulator_pause_preserves_scaled_time() {
+    let mut vm = started();
+    let canvas = scene(&vm);
+    vm.set_speed_percent(200).unwrap();
+    vm.pause();
+    input(&mut vm, KeyInput::Pressed(49));
+    let image = vm.checkpoint().unwrap();
+    assert_eq!(vm.drive(100, 1_000).unwrap(), SchedulerRunStop::Paused);
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    vm.resume();
+    vm.set_foreground(false).unwrap();
+    assert_eq!(vm.drive(4, 1_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(vm.session().timeline().now_nanos(), 8);
+    assert_eq!(field(&vm, b"log"), 123);
+    assert!(vm.session().scheduler().canvas_is_shown(canvas));
+    assert_eq!(vm.drive(1, 1_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(field(&vm, b"log"), 1236);
+    assert_eq!(field(&vm, b"keyValue"), 0);
+    assert!(!vm.session().scheduler().canvas_is_shown(canvas));
+    assert_eq!(vm.session().timeline().now_nanos(), 10);
+    assert!(vm.session().timeline().ready_input().is_none());
+}
+
+#[test]
+fn default_empty_callback_is_prepared_and_restored_without_a_guest_override() {
+    let jar = changed_jar(|name, bytes| {
+        if name == "CanvasSceneBase.class" {
+            rename_utf8(bytes, b"showNotify", b"unusedShow");
+        }
+        None
+    });
+    let mut source = from_jar(&jar);
+    source.run(1_000).unwrap();
+    source.request_start().unwrap();
+    for _ in 0..1_000 {
+        if matches!(
+            source.step().unwrap(),
+            j2me_vm::execution::SchedulerStep::ReturnedVoid { pc: 0, .. }
+        ) {
+            assert_eq!(field(&source, b"log"), 1);
+            let image = source.checkpoint().unwrap();
+            let mut target = from_jar(&jar);
+            target.restore_checkpoint(&image).unwrap();
+            assert_eq!(target.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+            assert_eq!(field(&target, b"log"), 13);
+            assert_eq!(target.drive(10, 1_000).unwrap(), SchedulerRunStop::Complete);
+            assert_eq!(field(&target, b"marker"), 42);
+            return;
+        }
+    }
+    panic!("default callback was not entered");
+}
+
+#[test]
+fn get_display_null_fault_keeps_the_guest_invocation_pc_and_can_be_restored() {
+    let jar = changed_jar(|name, bytes| {
+        if name == "CanvasSceneMidlet.class" {
+            let class = parse_class(bytes).unwrap();
+            let code = class
+                .methods
+                .iter()
+                .find(|m| class.utf8_bytes(m.name_index) == Some(b"startApp"))
+                .unwrap()
+                .code
+                .as_ref()
+                .unwrap()
+                .instructions;
+            assert_eq!(&code[8..10], &[0x2a, 0xb8]);
+            let offset = code.as_ptr() as usize - bytes.as_ptr() as usize;
+            bytes[offset + 8] = 0x01; // Original fixture: pass null instead of this.
+        }
+        None
+    });
+    let mut vm = from_jar(&jar);
+    vm.run(1_000).unwrap();
+    vm.request_start().unwrap();
+    for _ in 0..1_000 {
+        if matches!(vm.step().unwrap(), j2me_vm::execution::SchedulerStep::Uncaught { pc: 9, object, .. }
+            if vm.session().scheduler().exception_class_name(object) == Some("java.lang.NullPointerException"))
+        {
+            let image = vm.checkpoint().unwrap();
+            let mut restored = from_jar(&jar);
+            restored.restore_checkpoint(&image).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), image);
+            return;
+        }
+    }
+    panic!("getDisplay(null) did not throw at its invocation");
+}
+
+fn repaint_no_arguments(bytes: &mut [u8], method_name: &[u8]) -> u16 {
+    use j2me_vm::classfile::Constant;
+    let class = parse_class(bytes).unwrap();
+    let void = class
+        .constant_pool
+        .iter()
+        .enumerate()
+        .find_map(|(i, c)| matches!(c, Constant::Utf8(b"()V")).then_some(i as u16))
+        .unwrap();
+    let (nt, name, descriptor) = class
+        .constant_pool
+        .iter()
+        .enumerate()
+        .find_map(|(i, c)| match c {
+            Constant::NameAndType {
+                name_index,
+                descriptor_index,
+            } if class.utf8_bytes(*name_index) == Some(method_name) => {
+                Some((i as u16, *name_index, *descriptor_index))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let method = class.constant_pool.iter().enumerate().find_map(|(i,c)| matches!(c, Constant::Methodref { name_and_type_index, .. } if *name_and_type_index == nt).then_some(i as u16)).unwrap();
+    let code = class
+        .methods
+        .iter()
+        .find(|m| class.utf8_bytes(m.name_index) == Some(b"keyPressed"))
+        .unwrap()
+        .code
+        .as_ref()
+        .unwrap()
+        .instructions;
+    assert_eq!(&code[25..29], &[0x03, 0x03, 0x04, 0x04]);
+    let code_offset = code.as_ptr() as usize - bytes.as_ptr() as usize;
+    let mut pattern = vec![12];
+    pattern.extend_from_slice(&name.to_be_bytes());
+    pattern.extend_from_slice(&descriptor.to_be_bytes());
+    let offset = bytes
+        .windows(pattern.len())
+        .position(|v| v == pattern)
+        .unwrap();
+    bytes[offset + 3..offset + 5].copy_from_slice(&void.to_be_bytes());
+    // Preserve code length and branch targets while removing four arguments.
+    bytes[code_offset + 25..code_offset + 29].copy_from_slice(&[0x03, 0x57, 0x03, 0x57]);
+    method
+}
+
+#[test]
+fn service_repaints_is_rejected_during_preparation() {
+    let jar = changed_jar(|name, bytes| {
+        if name == "CanvasSceneBase.class" {
+            rename_utf8(bytes, b"repaint", b"serviceRepaints");
+            repaint_no_arguments(bytes, b"serviceRepaints");
+        }
+        None
+    });
+    assert!(matches!(
+        MidletRuntime::new(&jar, b"CanvasSceneMidlet", Surface::new(3, 2, 0).unwrap()),
+        Err(MidletError::Session(
+            j2me_vm::session::SessionError::Program(
+                j2me_vm::execution::PackageProgramError::Program(
+                    j2me_vm::execution::ReferenceProgramError::Prepare(
+                        j2me_vm::execution::PrepareError {
+                            pc: 29,
+                            kind: j2me_vm::execution::PrepareErrorKind::UnresolvedMethod
+                        }
+                    )
+                )
+            )
+        ))
+    ));
+}
+
+#[test]
+fn continuously_dirty_paint_and_pending_keys_both_make_progress() {
+    let jar = changed_jar(|name, bytes| {
+        if name == "CanvasSceneBase.class" {
+            let repaint = repaint_no_arguments(bytes, b"repaint");
+            let class = parse_class(bytes).unwrap();
+            let code = class
+                .methods
+                .iter()
+                .find(|m| class.utf8_bytes(m.name_index) == Some(b"paint"))
+                .unwrap()
+                .code
+                .as_ref()
+                .unwrap()
+                .instructions;
+            let end = code.len() - 7;
+            assert_eq!(&code[end..end + 4], &[0x2b, 0x04, 0x03, 0xb6]);
+            let offset = code.as_ptr() as usize - bytes.as_ptr() as usize + end;
+            // Replace the terminal translate with repaint() on the same Canvas.
+            bytes[offset..offset + 6].copy_from_slice(&[
+                0x2a,
+                0x03,
+                0x57,
+                0xb6,
+                (repaint >> 8) as u8,
+                repaint as u8,
+            ]);
+        }
+        None
+    });
+    let mut vm = from_jar(&jar);
+    vm.run(1_000).unwrap();
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    for code in [7, 8, 9] {
+        input(&mut vm, KeyInput::Pressed(code));
+    }
+    for (code, paints) in [(7, 2), (8, 3), (9, 4)] {
+        let mut stop = vm.drive(10, 1).unwrap();
+        for _ in 0..1_000 {
+            if stop != SchedulerRunStop::BudgetExhausted {
+                break;
+            }
+            stop = vm.run(1).unwrap();
+        }
+        assert_eq!(stop, SchedulerRunStop::Quiescent);
+        assert_eq!(field(&vm, b"keyValue"), code);
+        assert_eq!(field(&vm, b"paintCount"), paints);
+        let image = vm.checkpoint().unwrap();
+        let mut restored = from_jar(&jar);
+        restored.restore_checkpoint(&image).unwrap();
+        vm = restored;
+    }
+}
+
+#[test]
+fn constructor_selection_waits_for_ams_start_and_preserves_the_startup_phase_on_restore() {
+    let jar = changed_jar(|name, bytes| {
+        if name == "CanvasSceneMidlet.class" {
+            let class = parse_class(bytes).unwrap();
+            let start = class
+                .methods
+                .iter()
+                .find(|m| class.utf8_bytes(m.name_index) == Some(b"startApp"))
+                .unwrap()
+                .code
+                .as_ref()
+                .unwrap();
+            let stack = start.max_stack;
+            let mut constructor = class
+                .methods
+                .iter()
+                .find(|m| class.utf8_bytes(m.name_index) == Some(b"<init>"))
+                .unwrap()
+                .code
+                .as_ref()
+                .unwrap()
+                .instructions[..4]
+                .to_vec();
+            constructor.extend_from_slice(start.instructions);
+            replace_code(bytes, b"<init>", &constructor, stack);
+            replace_code(bytes, b"startApp", &[0xb1], 0);
+        }
+        None
+    });
+    let mut vm = from_jar(&jar);
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(field(&vm, b"initialWidth"), 3);
+    assert_eq!(field(&vm, b"initialHeight"), 2);
+    assert_eq!(field(&vm, b"log"), 0);
+    assert!(!vm.session().scheduler().canvas_is_shown(scene(&vm)));
+    let image = vm.checkpoint().unwrap();
+    let mut restored = from_jar(&jar);
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(restored.run(1_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(field(&restored, b"log"), 0);
+    restored.request_start().unwrap();
+    assert_eq!(restored.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(field(&restored, b"log"), 123);
+}
+
+#[test]
+fn raw_session_restore_cannot_acquire_the_lifecycle_controllers_foreground_grant() {
+    let mut source = started();
+    source.drive(10, 1_000).unwrap();
+    source.set_foreground(false).unwrap();
+    source.run(1_000).unwrap();
+    let canvas = scene(&source);
+    assert!(!source.session().scheduler().canvas_is_shown(canvas));
+    let image = source.session().checkpoint().unwrap();
+    let mut target = j2me_vm::session::HeadlessSession::new_for_midlet(
+        JAR,
+        b"CanvasSceneMidlet",
+        Surface::new(3, 2, 0xff00_0000).unwrap(),
+    )
+    .unwrap();
+    target.restore_checkpoint(&image).unwrap();
+    assert_eq!(target.run(1_000), SchedulerRunStop::Complete);
+    assert!(!target.scheduler().canvas_is_shown(canvas));
+    assert_eq!(
+        target
+            .scheduler()
+            .instance_field(canvas, b"paintCount", b"I"),
+        Some(Value::Int(1))
+    );
+    target.set_foreground(true).unwrap();
+    assert_eq!(target.run(1_000), SchedulerRunStop::Quiescent);
+    assert!(target.scheduler().canvas_is_shown(canvas));
+    assert_eq!(
+        target
+            .scheduler()
+            .instance_field(canvas, b"paintCount", b"I"),
+        Some(Value::Int(2))
+    );
+}
+
+#[test]
+fn host_background_denial_survives_restore_and_is_not_a_guest_foreground_request() {
+    let source = started();
+    let image = source.checkpoint().unwrap();
+    let mut target = open();
+    target.run(1_000).unwrap();
+    target.pause();
+    target.set_foreground(false).unwrap();
+    target.restore_checkpoint(&image).unwrap();
+    assert_eq!(target.checkpoint().unwrap(), image);
+    target.resume();
+    assert_eq!(target.drive(10, 1_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(field(&target, b"log"), 1236);
+    assert!(!target.session().scheduler().canvas_is_shown(scene(&target)));
+    target.request_pause().unwrap();
+    target.run(1_000).unwrap();
+    target.request_start().unwrap(); // startApp requests the non-null Canvas again.
+    target.run(1_000).unwrap();
+    assert_eq!(field(&target, b"paintCount"), 1);
+    assert!(!target.session().scheduler().canvas_is_shown(scene(&target)));
+    target.set_foreground(true).unwrap();
+    assert_eq!(target.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(field(&target, b"paintCount"), 2);
+}
+
+fn screen_offset(image: &[u8]) -> usize {
+    let mut pattern = Vec::new();
+    for word in [3u32, 2, 6].into_iter().chain([0xff12_3456; 6]) {
+        pattern.extend_from_slice(&word.to_be_bytes());
+    }
+    let offsets = image
+        .windows(pattern.len())
+        .enumerate()
+        .filter_map(|(i, p)| (p == pattern).then_some(i))
+        .collect::<Vec<_>>();
+    assert_eq!(offsets.len(), 1);
+    offsets[0]
+}
+
+fn repair_checksums(image: &mut [u8]) {
+    let session = image.windows(8).position(|p| p == b"J2MSES\0\0").unwrap();
+    let core = session + 54;
+    assert_eq!(&image[core..core + 8], b"J2MECP\0\0");
+    let core_len =
+        u32::from_be_bytes(image[session + 42..session + 46].try_into().unwrap()) as usize;
+    let crc =
+        rawzip::crc32(&[&image[core..core + 16], &image[core + 20..core + core_len]].concat());
+    image[core + 16..core + 20].copy_from_slice(&crc.to_be_bytes());
+    let end = image.len() - usize::from(session != 0) * 4;
+    let crc = rawzip::crc32(&image[session..end - 4]);
+    image[end - 4..end].copy_from_slice(&crc.to_be_bytes());
+    if session != 0 {
+        let crc = rawzip::crc32(&image[..end]);
+        image[end..].copy_from_slice(&crc.to_be_bytes());
+    }
+}
+
+#[test]
+fn invalid_screen_identity_visibility_lease_and_profiles_restore_atomically() {
+    let source = started();
+    let image = source.checkpoint().unwrap();
+    let screen = screen_offset(&image);
+    let tail = screen + 36;
+    // This fixture has one Canvas, no next dirty region, and one suspended paint.
+    assert_eq!(&image[tail + 4..tail + 9], &[0, 1, 1, 0, 1]);
+    assert_eq!(&image[tail + 11..tail + 15], &[1, 1, 0, 1]);
+    let mut target = open();
+    target.run(1_000).unwrap();
+    target.pause();
+    target.set_speed_percent(200).unwrap();
+    let before = target.checkpoint().unwrap();
+    let session = image.windows(8).position(|p| p == b"J2MSES\0\0").unwrap();
+    let core = session + 54;
+    for (offset, value) in [
+        (screen + 12, 0), // Screen alpha must remain opaque.
+        (screen + 3, 0),  // Zero width.
+        (screen + 11, 7), // Pixel count mismatch.
+        (tail + 1, 0),    // Display ID absent while heap Display exists.
+        (tail + 3, 0),    // Current ID no longer selects the active Canvas.
+        (tail + 10, 0),   // Missing Canvas metadata identity.
+        (tail + 12, 0),   // Paint cannot target a hidden Canvas.
+        (tail + 22, 1),   // Lease refers to a fixed/absent context.
+        (tail + 25, 3),   // Paint Graphics attached to a key activation.
+        (tail + 27, 0),   // Active Graphics identity missing.
+        (session + 9, 3), // Legacy envelope cannot omit a UI-owned raster.
+        (core + 9, 9),    // Legacy heap layout cannot carry screen targets.
+        (core + 11, 21),  // UI state requires its semantic profile.
+    ] {
+        let mut invalid = image.clone();
+        invalid[offset] = value;
+        repair_checksums(&mut invalid);
+        assert!(
+            target.restore_checkpoint(&invalid).is_err(),
+            "offset {offset}"
+        );
+        assert_eq!(target.checkpoint().unwrap(), before);
+        assert!(target.session().is_paused());
+        assert_eq!(target.session().speed_percent(), 200);
+    }
+}
+
+struct Ids {
+    seed: u8,
+    calls: usize,
+}
+impl j2me_vm::execution::HostIdentityProvider for Ids {
+    fn reserve_owner(
+        &mut self,
+    ) -> Result<j2me_vm::execution::HostIdentity, j2me_vm::execution::HostIdentityError> {
+        self.calls += 1;
+        Ok(j2me_vm::execution::HostIdentity::new([self.seed; 16]))
+    }
+    fn reserve_activation(
+        &mut self,
+        _: j2me_vm::execution::HostIdentity,
+    ) -> Result<j2me_vm::execution::HostIdentity, j2me_vm::execution::HostIdentityError> {
+        self.calls += 1;
+        Ok(j2me_vm::execution::HostIdentity::new(
+            [self.seed.wrapping_add(self.calls as u8); 16],
+        ))
+    }
+}
+
+#[test]
+fn host_suspended_paint_serializes_input_and_validates_ui_before_reserving_host_authority() {
+    use j2me_vm::{
+        execution::{CallbackArgument, SchedulerActivationError},
+        session::HeadlessSession,
+    };
+    // Retarget the original private probe, preserving its (I)I stack shape.
+    let jar = changed_jar(|name, bytes| {
+        if matches!(
+            name,
+            "CanvasSceneBase.class" | "org/j2mevm/probe/SessionClock.class"
+        ) {
+            rename_utf8(
+                bytes,
+                b"org/j2mevm/probe/SessionClock",
+                b"org/j2mevm/probe/SessionHost",
+            );
+            rename_utf8(bytes, b"delayNanos", b"echo");
+        }
+        (name == "org/j2mevm/probe/SessionClock.class")
+            .then(|| "org/j2mevm/probe/SessionHost.class".to_owned())
+    });
+    let open = || {
+        HeadlessSession::new_for_midlet(&jar, b"CanvasSceneMidlet", Surface::new(3, 2, 0).unwrap())
+            .unwrap()
+    };
+    let mut source = open();
+    assert!(source.surface_mut().is_none());
+    assert_eq!(source.surface().pixels(), &[0xff00_0000; 6]);
+    source.run(1_000);
+    source.set_foreground(true).unwrap();
+    source.bind_host(&mut Ids { seed: 10, calls: 0 }).unwrap();
+    let midlet = source.scheduler().launch_receiver().unwrap();
+    source
+        .activate_typed_callback(0, midlet, b"startApp", CallbackArgument::None)
+        .unwrap();
+    assert_eq!(source.run(1_000), SchedulerRunStop::Quiescent);
+    let canvas = source.scheduler().current_canvas().unwrap();
+    source
+        .enqueue_input(TimedInput {
+            at_nanos: 0,
+            key: KeyInput::Pressed(49),
+        })
+        .unwrap();
+    let image = source.checkpoint().unwrap();
+    assert_eq!(
+        source.activate_callback(0, canvas, b"keyPressed", Some(49)),
+        Err(SchedulerActivationError::InvalidContext)
+    );
+    assert_eq!(
+        source.spawn_callback(canvas, b"keyPressed", Some(49)),
+        Err(SchedulerActivationError::InvalidContext)
+    );
+    assert_eq!(source.checkpoint().unwrap(), image);
+    let old_token = source
+        .scheduler()
+        .pending_host_requests()
+        .next()
+        .unwrap()
+        .1
+        .token;
+    let mut target = open();
+    target.run(1_000);
+    target.set_foreground(true).unwrap();
+    target.pause();
+    let before = target.checkpoint().unwrap();
+    let mut invalid = image.clone();
+    let offset = screen_offset(&invalid) + 12;
+    invalid[offset] = 0;
+    repair_checksums(&mut invalid);
+    let mut ids = Ids { seed: 50, calls: 0 };
+    assert!(target
+        .restore_checkpoint_with_provider(&invalid, &mut ids)
+        .is_err());
+    assert_eq!(ids.calls, 0);
+    assert_eq!(target.checkpoint().unwrap(), before);
+    target
+        .restore_checkpoint_with_provider(&image, &mut ids)
+        .unwrap();
+    assert_eq!(ids.calls, 2);
+    target.resume();
+    assert!(target.complete_host_request(old_token, 10).is_err());
+    assert_eq!(target.run(1_000), SchedulerRunStop::Quiescent);
+    assert_eq!(
+        target.scheduler().instance_field(canvas, b"log", b"I"),
+        Some(Value::Int(123))
+    );
+    for session in [&mut source, &mut target] {
+        for _ in 0..2 {
+            let token = session
+                .scheduler()
+                .pending_host_requests()
+                .next()
+                .unwrap()
+                .1
+                .token;
+            session.complete_host_request(token, 10).unwrap();
+            session.run(1_000);
+        }
+    }
+    assert_eq!(source.checkpoint().unwrap(), target.checkpoint().unwrap());
+    assert_eq!(
+        target
+            .scheduler()
+            .instance_field(canvas, b"paintCount", b"I"),
+        Some(Value::Int(2))
+    );
+}
+
+#[test]
+fn screen_graphics_identities_are_not_recycled_when_the_bounded_heap_is_full() {
+    let mut vm = started();
+    vm.drive(10, 1_000).unwrap();
+    let first = reference(&vm, b"firstGraphics");
+    for _ in 0..60 {
+        input(&mut vm, KeyInput::Pressed(49));
+        vm.run(1_000).unwrap();
+        vm.drive(10, 1_000).unwrap();
+    }
+    assert_eq!(vm.session().scheduler().object_count(), 64);
+    assert_eq!(reference(&vm, b"firstGraphics"), first);
+    assert_ne!(reference(&vm, b"retained"), first);
+    input(&mut vm, KeyInput::Pressed(49));
+    assert!(
+        matches!(vm.run(1_000), Err(MidletError::Fault(MidletFault::Execution(failure))) if failure.reason == ExecutionError::ObjectLimitExceeded)
+    );
+    assert_eq!(vm.session().scheduler().object_count(), 64);
+}
+
+fn process_phase(phase: &str) -> MidletRuntime<'static> {
+    let mut vm = started();
+    match phase {
+        "timer" => {}
+        "clipped" => {
+            vm.drive(10, 1_000).unwrap();
+            input(&mut vm, KeyInput::Pressed(49));
+            assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+        }
+        "foreground" => {
+            vm.drive(10, 1_000).unwrap();
+            input(&mut vm, KeyInput::Pressed(50));
+            vm.run(1_000).unwrap();
+            vm.set_foreground(true).unwrap();
+            assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+        }
+        _ => panic!("unknown phase"),
+    }
+    vm
+}
+
+#[test]
+fn canvas_process_probe() {
+    let Ok(mode) = std::env::var("J2ME_UI_PROCESS_MODE") else {
+        return;
+    };
+    let phase = std::env::var("J2ME_UI_PROCESS_PHASE").unwrap();
+    let path = std::path::PathBuf::from(std::env::var_os("J2ME_UI_PROCESS_IMAGE").unwrap());
+    let expected = path.with_extension("expected");
+    let producer_pid = path.with_extension("pid");
+    let mut vm = if mode == "produce" {
+        let vm = process_phase(&phase);
+        std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
+        std::fs::write(&producer_pid, std::process::id().to_string()).unwrap();
+        vm
+    } else {
+        assert_eq!(mode, "restore");
+        assert_ne!(
+            std::fs::read_to_string(producer_pid).unwrap(),
+            std::process::id().to_string()
+        );
+        let mut vm = open();
+        vm.restore_checkpoint(&std::fs::read(&path).unwrap())
+            .unwrap();
+        vm
+    };
+    assert_eq!(vm.drive(10, 1_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(field(&vm, b"marker"), 42);
+    assert_eq!(
+        field(&vm, b"paintCount"),
+        if phase == "timer" { 1 } else { 2 }
+    );
+    assert_eq!(
+        vm.session().surface().pixels(),
+        &[
+            0xff34_5678,
+            0xff12_3456,
+            0xff12_3456,
+            0xff12_3456,
+            0xff12_3456,
+            0xff12_3456
+        ]
+    );
+    let final_image = vm.checkpoint().unwrap();
+    if mode == "produce" {
+        std::fs::write(expected, final_image).unwrap();
+    } else {
+        assert_eq!(final_image, std::fs::read(expected).unwrap());
+    }
+}
+
+#[test]
+fn fresh_processes_restore_timer_clipped_repaint_and_foreground_continuations() {
+    let directory = std::env::temp_dir().join(format!(
+        "j2me-ui-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    for phase in ["timer", "clipped", "foreground"] {
+        let image = directory.join(format!("{phase}.image"));
+        for mode in ["produce", "restore"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "canvas_process_probe", "--nocapture"])
+                .env("J2ME_UI_PROCESS_MODE", mode)
+                .env("J2ME_UI_PROCESS_PHASE", phase)
+                .env("J2ME_UI_PROCESS_IMAGE", &image)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{phase} {mode}: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        for path in [
+            image.with_extension("expected"),
+            image.with_extension("pid"),
+            image,
+        ] {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    std::fs::remove_dir(directory).unwrap();
+}

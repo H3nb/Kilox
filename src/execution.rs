@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 mod lcdui;
 mod switch;
+mod ui;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
 use switch::SwitchProgram;
@@ -33,6 +34,10 @@ const SCHEDULER_ARRAYCOPY_RUNTIME_VERSION: u16 = 20;
 const LCDUI_CHECKPOINT_FORMAT_VERSION: u16 = 9;
 const LCDUI_CHECKPOINT_RUNTIME_VERSION: u16 = 10;
 const SCHEDULER_LCDUI_RUNTIME_VERSION: u16 = 21;
+const UI_CHECKPOINT_FORMAT_VERSION: u16 = 10;
+const UI_CHECKPOINT_RUNTIME_VERSION: u16 = 12;
+const SCHEDULER_UI_RUNTIME_VERSION: u16 = 23;
+pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
 const REFERENCE_CHECK_RUNTIME_VERSION: u16 = 13;
@@ -164,6 +169,10 @@ impl SessionService {
 
 pub(crate) trait SessionServiceHandler {
     fn now_nanos(&self) -> u64;
+    fn ui_input(&self) -> Option<(bool, i32)> {
+        None
+    }
+    fn consume_ui_input(&mut self) {}
     fn call(
         &mut self,
         service: SessionService,
@@ -526,6 +535,9 @@ enum ClassId {
     IllegalStateException,
     ArithmeticException,
     ClassCastException,
+    Display,
+    Displayable,
+    Canvas,
     User(u16),
 }
 
@@ -2626,7 +2638,10 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::ByteArray
         | ClassId::Image
         | ClassId::Graphics
+        | ClassId::Display
+        | ClassId::Displayable
         | ClassId::User(_) => Some(ClassId::Object),
+        ClassId::Canvas => Some(ClassId::Displayable),
         ClassId::ArrayIndexOutOfBoundsException => Some(ClassId::IndexOutOfBoundsException),
         ClassId::Exception => Some(ClassId::Throwable),
         ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
@@ -2706,7 +2721,10 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::IllegalArgumentException
         | ClassId::IllegalStateException
         | ClassId::ArithmeticException
-        | ClassId::ClassCastException => None,
+        | ClassId::ClassCastException
+        | ClassId::Display
+        | ClassId::Displayable
+        | ClassId::Canvas => None,
     }
 }
 
@@ -2792,6 +2810,9 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::IllegalStateException => Some("java.lang.IllegalStateException"),
         ClassId::ArithmeticException => Some("java.lang.ArithmeticException"),
         ClassId::ClassCastException => Some("java.lang.ClassCastException"),
+        ClassId::Display => Some("javax.microedition.lcdui.Display"),
+        ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
+        ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
         ClassId::User(_) => None,
     }
 }
@@ -4704,6 +4725,25 @@ fn build_class_environment(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
+    if midlet
+        && class_files.iter().any(|class| {
+            class.constant_pool.iter().any(|constant| match constant {
+                Constant::Class { name_index } => {
+                    class.utf8_bytes(*name_index).is_some_and(|name| {
+                        matches!(
+                            name,
+                            b"javax/microedition/lcdui/Canvas"
+                                | b"javax/microedition/lcdui/Display"
+                                | b"javax/microedition/lcdui/Displayable"
+                        )
+                    })
+                }
+                _ => false,
+            })
+        })
+    {
+        environment.enable_ui();
+    }
     if midlet {
         environment.enable_midlet();
         // Keep the earlier bootstrap/method identity for bundles that do not
@@ -4803,7 +4843,9 @@ fn build_class_environment(
             let parent = environment
                 .id_for_name(name)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
-            if is_lcdui_object_class(parent) {
+            if is_lcdui_object_class(parent)
+                || matches!(parent, ClassId::Display | ClassId::Displayable)
+            {
                 return Err(error(
                     0,
                     PrepareErrorKind::UnsupportedMethod("LCDUI platform subclassing unsupported"),
@@ -5149,8 +5191,10 @@ fn prepare_bundle_program(
         mode,
         BundleMode::ConstructorSession | BundleMode::MidletSession
     );
-    let allow_session_services =
-        matches!(mode, BundleMode::Session | BundleMode::ConstructorSession);
+    let allow_session_services = matches!(
+        mode,
+        BundleMode::Session | BundleMode::ConstructorSession | BundleMode::MidletSession
+    );
     let (mut environment, fields) =
         build_class_environment(class_files, allow_session_services, midlet)?;
     for class in &environment.users {
@@ -5353,6 +5397,8 @@ fn prepare_bundle_program(
             });
     }
 
+    ui::register_methods(&mut environment);
+
     for ((owner, member_index), method_id) in &method_ids {
         let declaration = environment
             .class_mut(*owner)
@@ -5374,6 +5420,25 @@ fn prepare_bundle_program(
     for callback in callbacks {
         let (owner, member_index) = callback_member(queue.environment, callback)?;
         enqueue_bundle_method(owner, member_index, &mut queue, 0)?;
+    }
+    let canvas_classes = queue
+        .environment
+        .users
+        .iter()
+        .filter(|c| {
+            !c.is_abstract
+                && !c.is_interface
+                && queue.environment.is_assignable(c.id, ClassId::Canvas)
+        })
+        .map(|c| c.id)
+        .collect::<Vec<_>>();
+    for class in canvas_classes {
+        for &(name, descriptor) in ui::CALLBACKS {
+            let (owner, index) =
+                select_class_implementation(queue.environment, class, name, descriptor)
+                    .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
+            enqueue_bundle_method(owner, index, &mut queue, 0)?;
+        }
     }
     while let Some((owner, member_index)) = pending.pop_front() {
         let method_id = *method_ids
@@ -5820,10 +5885,16 @@ fn prepare_bundle_program(
                             PrepareErrorKind::InvalidMethodReference,
                         ));
                     }
-                    let (parameters, return_type) =
+                    let (parameters, return_type) = if resolved.0 == ClassId::Displayable
+                        && name == b"isShown"
+                        && descriptor == b"()Z"
+                    {
+                        (Vec::new(), ReturnType::Int)
+                    } else {
                         parse_reference_descriptor_in(descriptor, &environment).ok_or_else(
                             || error(instruction.pc, PrepareErrorKind::InvalidMethodReference),
-                        )?;
+                        )?
+                    };
                     if let Op::InvokeInterface {
                         count, reserved, ..
                     } = instruction.op
@@ -5850,6 +5921,12 @@ fn prepare_bundle_program(
                     let receiver_classes = environment
                         .users
                         .iter()
+                        .chain(
+                            environment
+                                .bootstrap
+                                .iter()
+                                .filter(|c| c.id == ClassId::Display),
+                        )
                         .map(|info| info.id)
                         .collect::<Vec<_>>();
                     for receiver_class in receiver_classes {
@@ -6123,6 +6200,9 @@ fn enqueue_bundle_method(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
+    if ui::is_ui_class(owner) {
+        return ui::enqueue_builtin(owner, member_index, queue, pc);
+    }
     if let Some(id) = queue.method_ids.get(&(owner, member_index)) {
         return Ok(*id);
     }
@@ -6407,13 +6487,22 @@ struct ObjectRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum GraphicsTarget {
+    Image(ObjectId),
+    Screen { canvas: ObjectId, lease: u64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ObjectBody {
     Instance(Vec<Value>),
     IntArray(Box<[i32]>),
     ByteArray(Box<[i8]>),
     Image(RasterImage),
+    Display {
+        midlet: ObjectId,
+    },
     Graphics {
-        target: ObjectId,
+        target: GraphicsTarget,
         state: GraphicsState,
     },
 }
@@ -6450,7 +6539,10 @@ impl ObjectRecord {
 
     fn array_bytes(&self) -> Option<usize> {
         match &self.body {
-            ObjectBody::Instance(_) | ObjectBody::Image(_) | ObjectBody::Graphics { .. } => Some(0),
+            ObjectBody::Instance(_)
+            | ObjectBody::Image(_)
+            | ObjectBody::Graphics { .. }
+            | ObjectBody::Display { .. } => Some(0),
             ObjectBody::IntArray(values) => values.len().checked_mul(4),
             ObjectBody::ByteArray(values) => Some(values.len()),
         }
@@ -6458,7 +6550,10 @@ impl ObjectRecord {
 
     fn array_len(&self) -> Option<usize> {
         match &self.body {
-            ObjectBody::Instance(_) | ObjectBody::Image(_) | ObjectBody::Graphics { .. } => None,
+            ObjectBody::Instance(_)
+            | ObjectBody::Image(_)
+            | ObjectBody::Graphics { .. }
+            | ObjectBody::Display { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
         }
@@ -6573,6 +6668,7 @@ pub struct IntMachine {
     pending_host_call: Option<PendingHostCall>,
     next_request_sequence: u64,
     host_binding: HostBindingState,
+    ui: Option<ui::UiState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -6742,6 +6838,7 @@ pub struct SchedulerMachine {
     remaining_quantum: u8,
     next_thread_id: u64,
     next_timer_sequence: u64,
+    ui_foreground_override: Option<bool>,
     failure: Option<SchedulerFailure>,
 }
 
@@ -6760,6 +6857,7 @@ impl IntMachine {
     /// ([Rust `Clone` and `PartialEq`/`Eq`](https://doc.rust-lang.org/std/clone/trait.Clone.html#clone-and-partialeqeq)).
     pub fn fork_detached(&self) -> Self {
         Self {
+            ui: self.ui.clone(),
             program: self.program.clone(),
             frames: self.frames.clone(),
             objects: self.objects.clone(),
@@ -6802,6 +6900,37 @@ impl IntMachine {
         Self::create(program, &[Value::Int(value)])
     }
 
+    fn step_lcdui(
+        &mut self,
+        current: usize,
+        call: LcduiCall,
+        pc: usize,
+        owns_monitor: bool,
+        context_id: Option<u64>,
+    ) -> Step {
+        let count = call.parameters().len() + usize::from(!call.is_static());
+        let start = self.frames[current].stack.len() - count;
+        let mut arguments = [Value::Null; MAX_LOCALS];
+        arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
+        let result = match self.call_lcdui(call, &arguments[..count], context_id) {
+            Ok(result) => result,
+            Err(LcduiFault::Guest(exception)) => {
+                return self.throw_implicit_exception(exception, pc, owns_monitor)
+            }
+            Err(LcduiFault::Host(reason)) => {
+                self.outcome = MachineOutcome::Failed(reason);
+                return Step::Failed(reason);
+            }
+        };
+        let frame = &mut self.frames[current];
+        frame.stack.truncate(start);
+        if let Some(result) = result {
+            frame.stack.push(result);
+        }
+        frame.position += 1;
+        Step::Advanced { next_pc: self.pc() }
+    }
+
     fn create(program: IntProgram, arguments: &[Value]) -> Self {
         let frame = IntFrame::new(
             program.entry,
@@ -6826,6 +6955,7 @@ impl IntMachine {
             program,
             frames: Vec::new(),
             objects: Vec::new(),
+            ui: None,
             static_fields,
             outcome: MachineOutcome::Running,
             pending_host_call: None,
@@ -7648,6 +7778,15 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
+            if let Some(call) = ui::builtin_call(&self.program.methods[target]) {
+                return self.step_lcdui(
+                    current,
+                    LcduiCall::Ui(call),
+                    instruction.pc,
+                    owns_monitor,
+                    scheduler.as_ref().map(|c| c.thread_id),
+                );
+            }
             if let Some(operation) = self.program.methods[target].native_hook {
                 return self.begin_host_call(current, target, operation, instruction.pc);
             }
@@ -7892,6 +8031,15 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
+            if let Some(call) = ui::builtin_call(callee) {
+                return self.step_lcdui(
+                    current,
+                    LcduiCall::Ui(call),
+                    instruction.pc,
+                    owns_monitor,
+                    scheduler.as_ref().map(|c| c.thread_id),
+                );
+            }
             if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
                 self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
                 return Step::Failed(ExecutionError::CallDepthExceeded);
@@ -8058,6 +8206,28 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
                 return Step::Failed(ExecutionError::InvalidConstructorState);
             }
+            if method.owner == ClassId::Canvas && method.constructor {
+                let id = active.invocation_receiver.expect("Canvas receiver");
+                let Some(ui) = self.ui.as_mut() else {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                };
+                if ui.canvases.iter().any(|c| c.id == id) {
+                    self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
+                    return Step::Failed(ExecutionError::InvalidConstructorState);
+                }
+                if ui.canvases.try_reserve(1).is_err() {
+                    self.outcome = MachineOutcome::Failed(ExecutionError::AllocationFailed);
+                    return Step::Failed(ExecutionError::AllocationFailed);
+                }
+                ui.canvases.push(ui::CanvasState {
+                    id,
+                    sized: false,
+                    shown: false,
+                    dirty: None,
+                });
+            }
             let returning = self.frames.pop().expect("active frame");
             let method = &self.program.methods[returning.method];
             if method.constructor {
@@ -8097,27 +8267,13 @@ impl IntMachine {
         }
 
         if let Op::Lcdui(call) = instruction.op {
-            let count = call.parameters().len() + usize::from(!call.is_static());
-            let start = self.frames[current].stack.len() - count;
-            let mut arguments = [Value::Null; MAX_LOCALS];
-            arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
-            let result = match self.call_lcdui(call, &arguments[..count]) {
-                Ok(result) => result,
-                Err(LcduiFault::Guest(exception)) => {
-                    return self.throw_implicit_exception(exception, instruction.pc, owns_monitor)
-                }
-                Err(LcduiFault::Host(reason)) => {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    return Step::Failed(reason);
-                }
-            };
-            let frame = &mut self.frames[current];
-            frame.stack.truncate(start);
-            if let Some(result) = result {
-                frame.stack.push(result);
-            }
-            frame.position += 1;
-            return Step::Advanced { next_pc: self.pc() };
+            return self.step_lcdui(
+                current,
+                call,
+                instruction.pc,
+                owns_monitor,
+                scheduler.as_ref().map(|c| c.thread_id),
+            );
         }
         if instruction.op == Op::ArrayCopy {
             let start = self.frames[current].stack.len() - 5;
@@ -8806,6 +8962,7 @@ impl SchedulerMachine {
             remaining_quantum: SCHEDULER_QUANTUM,
             next_thread_id,
             next_timer_sequence: 1,
+            ui_foreground_override: Some(false),
             failure: None,
         })
     }
@@ -8979,6 +9136,21 @@ impl SchedulerMachine {
         argument: CallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
         let (descriptor, arguments, count) = argument.into_frame_arguments();
+        if self.engine.ui.is_some()
+            && ui::CALLBACKS.contains(&(name, descriptor))
+            && self
+                .engine
+                .objects
+                .get(receiver.0.saturating_sub(1))
+                .is_some_and(|o| {
+                    self.engine
+                        .program
+                        .class_environment
+                        .is_assignable(o.class, ClassId::Canvas)
+                })
+        {
+            return Err(SchedulerActivationError::InvalidContext);
+        }
         let method = self.callback_method(receiver, name, descriptor)?;
         self.activate_frame(
             launch_index,
@@ -8989,6 +9161,31 @@ impl SchedulerMachine {
     }
 
     pub(crate) fn spawn_callback(
+        &mut self,
+        receiver: ObjectId,
+        name: &[u8],
+        argument: CallbackArgument,
+    ) -> Result<u64, SchedulerActivationError> {
+        let (descriptor, _, _) = argument.into_frame_arguments();
+        if self.engine.ui.is_some()
+            && ui::CALLBACKS.contains(&(name, descriptor))
+            && self
+                .engine
+                .objects
+                .get(receiver.0.saturating_sub(1))
+                .is_some_and(|o| {
+                    self.engine
+                        .program
+                        .class_environment
+                        .is_assignable(o.class, ClassId::Canvas)
+                })
+        {
+            return Err(SchedulerActivationError::InvalidContext);
+        }
+        self.spawn_callback_inner(receiver, name, argument)
+    }
+
+    fn spawn_callback_inner(
         &mut self,
         receiver: ObjectId,
         name: &[u8],
@@ -9387,13 +9584,25 @@ impl SchedulerMachine {
 
     pub(crate) fn step_with_session(
         &mut self,
-        services: Option<&mut dyn SessionServiceHandler>,
+        mut services: Option<&mut dyn SessionServiceHandler>,
     ) -> SchedulerStep {
         if let Some(failure) = self.failure {
             return SchedulerStep::AlreadyFailed(failure);
         }
         if let Some(handler) = &services {
             self.wake_due_timers(handler.now_nanos());
+        }
+        if let Some(handler) = services.as_deref_mut() {
+            if let Err(reason) = self.pump_ui(handler) {
+                let failure = SchedulerFailure {
+                    thread_id: self.selected.unwrap_or(1),
+                    method_id: self.engine.program.entry,
+                    pc: 0,
+                    reason,
+                };
+                self.failure = Some(failure);
+                return SchedulerStep::ExecutionFailed(failure);
+            }
         }
         let Some(thread_id) = self.selected else {
             return if self
@@ -9560,9 +9769,17 @@ impl SchedulerMachine {
         budget: usize,
         services: &mut dyn SessionServiceHandler,
     ) -> SchedulerRunStop {
-        self.run_with(budget, |machine| {
+        let stop = self.run_with(budget, |machine| {
             machine.step_with_session(Some(&mut *services))
-        })
+        });
+        if stop == SchedulerRunStop::Complete
+            && self.engine.ui.is_some()
+            && services.ui_input().is_some()
+        {
+            SchedulerRunStop::BudgetExhausted
+        } else {
+            stop
+        }
     }
 
     fn run_with(
@@ -9592,6 +9809,8 @@ impl SchedulerMachine {
         }
         if let Some(failure) = self.failure {
             SchedulerRunStop::ExecutionFailed(failure)
+        } else if self.selected.is_none() && self.ui_work_ready() {
+            SchedulerRunStop::BudgetExhausted
         } else if self.selected.is_none() {
             if self
                 .contexts
@@ -9622,6 +9841,7 @@ impl SchedulerMachine {
             &self.engine.program,
             identity,
             SchedulerCheckpointState {
+                ui: self.engine.ui.as_ref(),
                 static_fields: &self.engine.static_fields,
                 objects: &self.engine.objects,
                 monitors: &self.monitors,
@@ -9663,6 +9883,7 @@ impl SchedulerMachine {
             &self.engine.program,
             identity,
             SchedulerCheckpointState {
+                ui: candidate.ui.as_ref(),
                 static_fields: &candidate.static_fields,
                 objects: &candidate.objects,
                 monitors: &candidate.monitors,
@@ -9695,6 +9916,7 @@ impl SchedulerMachine {
             .host_binding
             .for_restore(has_pending, provider)?;
 
+        self.engine.ui = candidate.ui;
         self.engine.static_fields = candidate.static_fields;
         self.engine.objects = candidate.objects;
         self.monitors = candidate.monitors;
@@ -10129,6 +10351,7 @@ struct CheckpointCandidate {
 }
 
 struct SchedulerCheckpointCandidate {
+    ui: Option<ui::UiState>,
     static_fields: Vec<Value>,
     objects: Vec<ObjectRecord>,
     monitors: Vec<Option<MonitorRecord>>,
@@ -10151,6 +10374,7 @@ struct CheckpointState<'a> {
 }
 
 struct SchedulerCheckpointState<'a> {
+    ui: Option<&'a ui::UiState>,
     static_fields: &'a [Value],
     objects: &'a [ObjectRecord],
     monitors: &'a [Option<MonitorRecord>],
@@ -10388,6 +10612,9 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::IllegalStateException => 18,
         ClassId::ArithmeticException => 19,
         ClassId::ClassCastException => 23,
+        ClassId::Display => 20,
+        ClassId::Displayable => 21,
+        ClassId::Canvas => 22,
     }
 }
 
@@ -10419,6 +10646,9 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         18 => Ok(ClassId::IllegalStateException),
         19 => Ok(ClassId::ArithmeticException),
         23 => Ok(ClassId::ClassCastException),
+        20 => Ok(ClassId::Display),
+        21 => Ok(ClassId::Displayable),
+        22 => Ok(ClassId::Canvas),
         0x0100..=0x013f => {
             let id = ClassId::User((tag - 0x0100) as u16);
             environment
@@ -10444,15 +10674,19 @@ fn encode_object_record(
         || (!features.arrays && (is_array_class(object.class) || is_array_exception(object.class)))
         || (!features.arraycopy && object.class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(object.class))
+        || (!features.ui && ui::is_ui_class(object.class))
     {
         return Err(CheckpointError::UnsupportedState);
     }
     match &object.body {
+        ObjectBody::Display { midlet } if features.ui && object.class == ClassId::Display => {
+            writer.u16(midlet.0)?;
+        }
         ObjectBody::Image(_) if features.lcdui && object.class == ClassId::Image => {
-            lcdui::encode_body(writer, &object.body)?
+            lcdui::encode_body(writer, &object.body, features.ui)?
         }
         ObjectBody::Graphics { .. } if features.lcdui && object.class == ClassId::Graphics => {
-            lcdui::encode_body(writer, &object.body)?
+            lcdui::encode_body(writer, &object.body, features.ui)?
         }
         ObjectBody::Instance(fields)
             if !is_array_class(object.class) && !is_lcdui_object_class(object.class) =>
@@ -10511,14 +10745,22 @@ fn decode_object_record(
         || (!features.arrays && (is_array_class(class) || is_array_exception(class)))
         || (!features.arraycopy && class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(class))
+        || (!features.ui && ui::is_ui_class(class))
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
-    let body = if is_lcdui_object_class(class) {
+    let body = if class == ClassId::Display {
+        if !features.ui || !construction_complete {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        ObjectBody::Display {
+            midlet: ObjectId(reader.u16()?),
+        }
+    } else if is_lcdui_object_class(class) {
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        lcdui::decode_body(reader, class, &mut budget.image_bytes)?
+        lcdui::decode_body(reader, class, &mut budget.image_bytes, features.ui)?
     } else if is_array_class(class) {
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -10703,6 +10945,7 @@ fn uses_lcdui(program: &IntProgram) -> bool {
 #[derive(Clone, Copy)]
 struct HeapFeatures {
     reference_checks: bool,
+    ui: bool,
     arithmetic_faults: bool,
     arrays: bool,
     arraycopy: bool,
@@ -10713,6 +10956,7 @@ impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
             reference_checks: uses_reference_checks(program),
+            ui: ui::uses_ui(program),
             arithmetic_faults: uses_arithmetic_exceptions(program),
             arrays: uses_arrays(program),
             arraycopy: uses_arraycopy(program),
@@ -10720,7 +10964,9 @@ impl HeapFeatures {
         }
     }
     fn format(self) -> u16 {
-        if self.lcdui {
+        if self.ui {
+            UI_CHECKPOINT_FORMAT_VERSION
+        } else if self.lcdui {
             LCDUI_CHECKPOINT_FORMAT_VERSION
         } else if self.arrays {
             ARRAY_CHECKPOINT_FORMAT_VERSION
@@ -10731,6 +10977,8 @@ impl HeapFeatures {
     fn runtime(self) -> u16 {
         if self.reference_checks {
             REFERENCE_CHECK_RUNTIME_VERSION
+        } else if self.ui {
+            UI_CHECKPOINT_RUNTIME_VERSION
         } else if self.arithmetic_faults {
             ARITHMETIC_CHECKPOINT_RUNTIME_VERSION
         } else if self.lcdui {
@@ -10744,7 +10992,9 @@ impl HeapFeatures {
         }
     }
     fn limit(self) -> usize {
-        if self.lcdui {
+        if self.ui {
+            MAX_UI_CHECKPOINT_BYTES
+        } else if self.lcdui {
             MAX_LCDUI_CHECKPOINT_BYTES
         } else if self.arrays {
             MAX_ARRAY_CHECKPOINT_BYTES
@@ -10763,6 +11013,8 @@ struct HeapDecodeBudget {
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
     if uses_reference_checks(program) {
         SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
+    } else if ui::uses_ui(program) {
+        SCHEDULER_UI_RUNTIME_VERSION
     } else if uses_arithmetic_exceptions(program) {
         SCHEDULER_ARITHMETIC_RUNTIME_VERSION
     } else if uses_lcdui(program) {
@@ -10826,6 +11078,7 @@ fn encode_scheduler_checkpoint(
     encode_program_identity(&mut payload, identity)?;
     let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
     let runtime_version = if is_midlet_runtime_version(expected_runtime)
+        || features.ui
         || features.arrays
         || features.lcdui
         || features.reference_checks
@@ -10862,6 +11115,16 @@ fn encode_scheduler_checkpoint(
     payload.u16(machine.engine.objects.len())?;
     for (index, object) in machine.engine.objects.iter().enumerate() {
         encode_object_record(&mut payload, index + 1, object, features)?;
+    }
+    if features.ui {
+        ui::encode(
+            &mut payload,
+            machine
+                .engine
+                .ui
+                .as_ref()
+                .ok_or(CheckpointError::UnsupportedState)?,
+        )?;
     }
     let active_monitors = machine
         .monitors
@@ -11015,6 +11278,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_LCDUI_RUNTIME_VERSION
             | SCHEDULER_ARITHMETIC_RUNTIME_VERSION
             | SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
+            | SCHEDULER_UI_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -11030,7 +11294,8 @@ fn decode_scheduler_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = scheduler_runtime_version(program, identity);
-    let fixed_profile = features.arrays
+    let fixed_profile = features.ui
+        || features.arrays
         || features.lcdui
         || features.reference_checks
         || features.arithmetic_faults;
@@ -11041,6 +11306,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_LCDUI_RUNTIME_VERSION
             | SCHEDULER_ARITHMETIC_RUNTIME_VERSION
             | SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
+            | SCHEDULER_UI_RUNTIME_VERSION
     );
     if (fixed_profile && runtime_version != expected_runtime)
         || (!fixed_profile && extended_runtime)
@@ -11050,6 +11316,7 @@ fn decode_scheduler_checkpoint(
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
     let flexible_contexts = is_midlet_runtime_version(runtime_version)
+        || features.ui
         || features.arrays
         || features.lcdui
         || features.reference_checks
@@ -11125,6 +11392,11 @@ fn decode_scheduler_checkpoint(
             &mut budget,
         )?);
     }
+    let ui = if features.ui {
+        Some(ui::decode(&mut reader)?)
+    } else {
+        None
+    };
     let monitor_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
     let mut monitors = Vec::new();
     monitors
@@ -11300,6 +11572,7 @@ fn decode_scheduler_checkpoint(
     }
     reader.finish()?;
     Ok(SchedulerCheckpointCandidate {
+        ui,
         static_fields,
         objects,
         monitors,
@@ -11364,7 +11637,7 @@ fn validate_checkpoint_state(
         || frames.is_empty()
         || frames.len() > MAX_FRAMES
         || objects.len() > MAX_OBJECTS
-        || program.methods.len() > MAX_METHODS + 6
+        || program.methods.len() > MAX_METHODS + 6 + if ui::uses_ui(program) { 16 } else { 0 }
         || program.entry >= program.methods.len()
         || identity.entry_name != program.methods[program.entry].name
         || program
@@ -11602,6 +11875,7 @@ fn validate_scheduler_checkpoint_state(
     state: SchedulerCheckpointState<'_>,
 ) -> Result<(), CheckpointError> {
     let SchedulerCheckpointState {
+        ui,
         static_fields,
         objects,
         monitors,
@@ -11623,7 +11897,7 @@ fn validate_scheduler_checkpoint_state(
         || contexts.len() > MAX_THREADS
         || objects.len() > MAX_OBJECTS
         || monitors.len() != MAX_OBJECTS
-        || program.methods.len() > MAX_METHODS + 6
+        || program.methods.len() > MAX_METHODS + 6 + if ui::uses_ui(program) { 16 } else { 0 }
         || program.fields.len() > MAX_FIELDS
         || program
             .methods
@@ -11653,6 +11927,7 @@ fn validate_scheduler_checkpoint_state(
     }
 
     validate_object_graph(program, static_fields, objects)?;
+    ui::validate(ui, program, objects, contexts, next_thread_id)?;
     if let Some(constructor) = launch_constructor {
         if objects
             .first()
@@ -11757,7 +12032,7 @@ fn validate_scheduler_checkpoint_state(
                 .methods
                 .get(frame.method)
                 .ok_or(CheckpointError::InvalidFrame)?;
-            if !matches!(method.owner, ClassId::User(_))
+            if !(matches!(method.owner, ClassId::User(_)) || is_prepared_callback(method))
                 || method.constructor
                 || method.native_hook.is_some()
                 || frame.constructor_super_initialized
@@ -12167,8 +12442,15 @@ fn validate_throwable_trace(
                 && matches!(instruction.op, Op::CheckCast(_));
             let implicit_arithmetic_fault = object_class == ClassId::ArithmeticException
                 && is_division_or_remainder(instruction.op);
-            let implicit_lcdui_fault =
-                matches!(instruction.op, Op::Lcdui(call) if call.can_throw(object_class));
+            let implicit_lcdui_fault = match instruction.op {
+                Op::Lcdui(call) => call.can_throw(object_class),
+                Op::Call(target) => program
+                    .methods
+                    .get(target)
+                    .and_then(ui::builtin_call)
+                    .is_some_and(|call| LcduiCall::Ui(call).can_throw(object_class)),
+                _ => false,
+            };
             let implicit_copy_fault = instruction.op == Op::ArrayCopy
                 && matches!(
                     object_class,
@@ -12239,6 +12521,27 @@ fn validate_object_graph(
             .class_environment
             .class(object.class)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if object.class == ClassId::Display {
+            let ObjectBody::Display { midlet } = object.body else {
+                return Err(CheckpointError::InvalidObjectGraph);
+            };
+            if !features.ui
+                || object.throwable_trace.is_some()
+                || midlet
+                    .0
+                    .checked_sub(1)
+                    .and_then(|i| objects.get(i))
+                    .is_none_or(|owner| {
+                        !owner.construction_complete
+                            || !program
+                                .class_environment
+                                .is_assignable(owner.class, ClassId::Midlet)
+                    })
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            continue;
+        }
         if is_lcdui_object_class(object.class) {
             if !features.lcdui || object.throwable_trace.is_some() {
                 return Err(CheckpointError::InvalidObjectGraph);
@@ -12523,7 +12826,9 @@ fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(),
 }
 
 fn is_prepared_callback(method: &MethodProgram) -> bool {
-    matches!(method.owner, ClassId::User(_))
+    (matches!(method.owner, ClassId::User(_))
+        || method.owner == ClassId::Canvas
+            && ui::CALLBACKS.contains(&(method.name.as_slice(), method.descriptor.as_slice())))
         && !method.is_static
         && is_host_callback_access(method.access_flags)
         && !method.constructor
@@ -13116,6 +13421,7 @@ mod tests {
             &env,
             HeapFeatures {
                 reference_checks: false,
+                ui: false,
                 arithmetic_faults: false,
                 arrays: true,
                 arraycopy: false,
@@ -13179,6 +13485,7 @@ mod tests {
                     &env,
                     HeapFeatures {
                         reference_checks: false,
+                        ui: false,
                         arithmetic_faults: false,
                         arrays: allowed,
                         arraycopy: false,
@@ -15695,6 +16002,7 @@ mod tests {
         let environment = ClassEnvironment::test_environment();
         let features = HeapFeatures {
             reference_checks: false,
+            ui: false,
             arithmetic_faults: false,
             arrays: false,
             arraycopy: false,

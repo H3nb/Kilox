@@ -521,7 +521,9 @@ The pair and Graphics shapes are prerequisites for the MIDP 2.0
 and [Canvas.paint](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html)
 signatures. Current host callbacks use the offscreen image Graphics described
 in the [graphics contract](graphics-lcdui-contract.md#bounded-guest-imagegraphics-binding).
-They do not supply a Canvas screen target or event/visibility ordering.
+These general activation APIs do not create a screen paint lease. Automatic
+Canvas callbacks use the separate controller below and cannot be activated
+through these APIs to bypass its event lane.
 Restored callbacks use the same exact descriptor and inherited implementation
 checks. Their arguments occupy existing int/reference local slots, so no new
 wire layout is introduced: image Graphics keep the existing LCDUI profile,
@@ -771,3 +773,46 @@ full G4, G5, G3 acceptance or rights.
   native/service operation. No scheduler-only result can establish G5.
 - Close the applicable JSR implementation-use review before public conformance
   claims or distribution. This document is not a legal determination.
+
+## Local Canvas event lane
+
+MIDlet bundles can now run the bounded [Canvas/display controller](graphics-lcdui-contract.md#bounded-canvasdisplay-controller).
+Exact inherited protected callbacks are prepared automatically from concrete
+Canvas classes, with only normative empty platform defaults. The controller
+starts them as independent scheduler contexts and retires completed UI
+contexts; it retains one active UI completion/lease record across timer or
+host-request suspension. Other scheduler contexts do not acquire that lease.
+Generic callback activation is rejected for these Canvas event signatures,
+before consuming an activation ID or changing a queue.
+
+Default startup remains background, even when a MIDlet constructor selects
+a Canvas. The lifecycle controller marks UI startup with its first accepted
+start request; dimensions remain queryable during user construction after
+super initialization. A raw headless MIDlet session needs an explicit
+set_foreground grant. Host foreground override, emulator pause and rate are
+separate controls: a host denial persists across guest setCurrent requests
+and target restore; foreground changes are applied at a UI callback boundary.
+The target override is not serialized as a guest/native identity. Initial
+Paused versus started state is retained in the UI image and validated against
+the lifecycle hook/state. Later lifecycle pause is not an implicit foreground
+revocation. System-screen occlusion and a full device AMS remain unimplemented.
+
+Press/release input comes from the existing timeline. Hidden due input is
+discarded; emulator pause retains pending input and does not advance timers.
+When input and repaint are both pending, a completed input activation gives
+paint the next turn, and a completed paint gives input the next turn. The
+already saved active callback kind supplies this policy across restore; no
+extra timing source or generic scheduling framework is introduced. Requests
+made during paint remain dirty for a later activation. Visibility transitions
+take priority at the next available UI boundary.
+
+Screen Graphics checks the current executing context and issued paint lease
+on every operation. A suspended paint retains its lease; a terminated context
+cannot execute under it, and later contexts never renew retained Graphics IDs.
+Unsupported exits remain explicit host failures rather than invented Java
+exceptions or continuation stubs. serviceRepaints is not admitted: its
+synchronous exception to event serialization requires further implementation.
+The fixed 64-object heap/no-GC bound limits repeated painting and is exercised
+without alias recycling. Owning [wire-10/session-v5 documentation](wp04-host-feasibility-contract.md#canvas-screen-and-ui-checkpoint-capability)
+defines complete staged restore validation. This is a headless LCDUI slice,
+not a passed G4/G5 gate, complete MIDP runtime or rights clearance.
