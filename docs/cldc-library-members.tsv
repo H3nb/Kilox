@@ -651,3 +651,41 @@ java.util.Vector	method	setSize	(I)V	public			none	missing
 java.util.Vector	method	size	()I	public			none	missing
 java.util.Vector	method	toString	()Ljava/lang/String;	public			none	missing
 java.util.Vector	method	trimToSize	()V	public			none	missing
+javax.microedition.io.Connection	method	close	()V	public	java.io.IOException		none	missing
+javax.microedition.io.ConnectionNotFoundException	constructor	<init>	()V	public			none	missing
+javax.microedition.io.ConnectionNotFoundException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+javax.microedition.io.Connector	field	READ	I	public static final		1	none	missing
+javax.microedition.io.Connector	field	READ_WRITE	I	public static final		3	none	missing
+javax.microedition.io.Connector	field	WRITE	I	public static final		2	none	missing
+javax.microedition.io.Connector	method	open	(Ljava/lang/String;)Ljavax/microedition/io/Connection;	public static	java.io.IOException		none	missing
+javax.microedition.io.Connector	method	open	(Ljava/lang/String;I)Ljavax/microedition/io/Connection;	public static	java.io.IOException		none	missing
+javax.microedition.io.Connector	method	open	(Ljava/lang/String;IZ)Ljavax/microedition/io/Connection;	public static	java.io.IOException		none	missing
+javax.microedition.io.Connector	method	openDataInputStream	(Ljava/lang/String;)Ljava/io/DataInputStream;	public static	java.io.IOException		none	missing
+javax.microedition.io.Connector	method	openDataOutputStream	(Ljava/lang/String;)Ljava/io/DataOutputStream;	public static	java.io.IOException		none	missing
+javax.microedition.io.Connector	method	openInputStream	(Ljava/lang/String;)Ljava/io/InputStream;	public static	java.io.IOException		none	missing
+javax.microedition.io.Connector	method	openOutputStream	(Ljava/lang/String;)Ljava/io/OutputStream;	public static	java.io.IOException		none	missing
+javax.microedition.io.ContentConnection	method	getEncoding	()Ljava/lang/String;	public			none	missing
+javax.microedition.io.ContentConnection	method	getLength	()J	public			none	missing
+javax.microedition.io.ContentConnection	method	getType	()Ljava/lang/String;	public			none	missing
+javax.microedition.io.Datagram	method	getAddress	()Ljava/lang/String;	public			none	missing
+javax.microedition.io.Datagram	method	getData	()[B	public			none	missing
+javax.microedition.io.Datagram	method	getLength	()I	public			none	missing
+javax.microedition.io.Datagram	method	getOffset	()I	public			none	missing
+javax.microedition.io.Datagram	method	reset	()V	public			none	missing
+javax.microedition.io.Datagram	method	setAddress	(Ljava/lang/String;)V	public	java.io.IOException		none	missing
+javax.microedition.io.Datagram	method	setAddress	(Ljavax/microedition/io/Datagram;)V	public			none	missing
+javax.microedition.io.Datagram	method	setData	([BII)V	public			none	missing
+javax.microedition.io.Datagram	method	setLength	(I)V	public			none	missing
+javax.microedition.io.DatagramConnection	method	getMaximumLength	()I	public	java.io.IOException		none	missing
+javax.microedition.io.DatagramConnection	method	getNominalLength	()I	public	java.io.IOException		none	missing
+javax.microedition.io.DatagramConnection	method	newDatagram	(I)Ljavax/microedition/io/Datagram;	public	java.io.IOException		none	missing
+javax.microedition.io.DatagramConnection	method	newDatagram	(ILjava/lang/String;)Ljavax/microedition/io/Datagram;	public	java.io.IOException		none	missing
+javax.microedition.io.DatagramConnection	method	newDatagram	([BI)Ljavax/microedition/io/Datagram;	public	java.io.IOException		none	missing
+javax.microedition.io.DatagramConnection	method	newDatagram	([BILjava/lang/String;)Ljavax/microedition/io/Datagram;	public	java.io.IOException		none	missing
+javax.microedition.io.DatagramConnection	method	receive	(Ljavax/microedition/io/Datagram;)V	public	java.io.IOException		none	missing
+javax.microedition.io.DatagramConnection	method	send	(Ljavax/microedition/io/Datagram;)V	public	java.io.IOException		none	missing
+javax.microedition.io.InputConnection	method	openDataInputStream	()Ljava/io/DataInputStream;	public	java.io.IOException		none	missing
+javax.microedition.io.InputConnection	method	openInputStream	()Ljava/io/InputStream;	public	java.io.IOException		none	missing
+javax.microedition.io.OutputConnection	method	openDataOutputStream	()Ljava/io/DataOutputStream;	public	java.io.IOException		none	missing
+javax.microedition.io.OutputConnection	method	openOutputStream	()Ljava/io/OutputStream;	public	java.io.IOException		none	missing
+javax.microedition.io.StreamConnectionNotifier	method	acceptAndOpen	()Ljavax/microedition/io/StreamConnection;	public	java.io.IOException		none	missing

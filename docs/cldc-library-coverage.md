@@ -1,11 +1,11 @@
 # CLDC 1.1 library surface and runtime coverage
 
 This page records the baseline API type identities and the current runtime
-boundary. It is not a CLDC conformance claim. API member signatures are **not
-yet inventoried exhaustively**: 71 primary API type surfaces have been reviewed; 10 baseline types remain
-unreviewed at member level. StringBuffer has 26 explicitly unverified throws
-clauses because its official page is truncated. See the source and rights
-limitations below.
+boundary. It is not a CLDC conformance claim. Member names and descriptors are
+recorded for all 81 baseline types. StringBuffer still has 26 explicitly
+unverified throws clauses because its official page is truncated; declaration
+coverage is not complete semantic or final-edition verification. See the source
+and rights limitations below.
 
 ## Baseline type inventory
 
@@ -35,7 +35,7 @@ The linked all-classes page is the cross-check for the overall type set: [CLDC 1
 The supporting [member inventory](cldc-library-members.tsv) records declared
 public/protected fields, constructors and methods, with JVM descriptors,
 observed access modifiers, declared throws clauses and constant values where
-verified. Inherited members are excluded. The current 651 declaration entries
+verified. Inherited members are excluded. The current 689 declaration entries
 cover the groups below; counts measure interface facts, not implemented APIs.
 
 | Package | Reviewed / baseline types | Fields | Constructors | Methods | Entries |
@@ -44,7 +44,11 @@ cover the groups below; counts measure interface facts, not implemented APIs.
 | java.lang | 41 / 41 | 31 | 76 | 224 | 331 |
 | java.lang.ref | 2 / 2 | 0 | 1 | 4 | 5 |
 | java.util | 10 / 10 | 38 | 15 | 76 | 129 |
-| javax.microedition.io | 0 / 10 | — | — | — | — |
+| javax.microedition.io | 10 / 10 | 3 | 2 | 33 | 38 |
+
+StreamConnection declares no members: it inherits InputConnection and
+OutputConnection. It contributes a reviewed type but no invented TSV row, so
+the ledger contains 80 distinct member-owning type names for 81 type identities.
 
 Each type's primary page is under the Oracle CLDC 1.1 API root
 `https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/`, followed
@@ -71,7 +75,7 @@ page fills the gap. This also leaves detailed mutation, exception and reverse
 behavior unverified for those members.
 
 The [CLDC 1.1 constant-values page](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/constant-values.html)
-provides the 59 recorded primitive constant values. Java expressions such as
+provides the 62 recorded primitive constant values. Java expressions such as
 `0f/0f` retain the source representation. Final object-reference fields such as
 Boolean.TRUE and System.out have no compile-time constant value in this ledger.
 These records contain interface facts, not reproduced API descriptions or
@@ -342,9 +346,9 @@ Keep these CLDC 1.1 API ambiguities visible before binding the affected cases:
   the actual UTFDataFormatException type; the declared throws clause is
   IOException. These wording defects do not add a new API type or method.
 
-The declared-member set does not add Java SE FilterInputStream/FilterOutputStream,
+The java.io declared-member set does not add Java SE FilterInputStream/FilterOutputStream,
 DataInput.readLine, DataOutput.writeBytes, DataOutputStream.written/size, encoding
-getters or newer print/append overloads. Inherited write(byte[]) is not a
+getters on Reader/Writer bridges or newer print/append overloads. Inherited write(byte[]) is not a
 DataOutputStream declaration.
 
 After the allocator/GC/codec contract is implemented, a small byte-array-only
@@ -373,7 +377,7 @@ The ledger records the actual primitive-wrapper surface, including Float's
 float and double constructors and Double's double constructor; it does not
 import Java SE Number or primitive Class TYPE fields.
 
-Two source limitations need resolution before affected behavior is claimed:
+Remaining source limitations need resolution before affected behavior is claimed:
 Float.toString's scientific-notation paragraph has inconsistent inequalities,
 while the same-version Double paragraph gives coherent ones. Do not silently
 repair it from a later JDK. Thread.sleep's page documents InterruptedException
@@ -384,9 +388,9 @@ implementation code or by a final-CLDC certification claim.
 
 ## java.util binding dependencies
 
-The remaining util declarations complete the ten-type baseline surface,
-including the seeded Random helper above. All added members still have no
-backend or guest binding.
+The nine util types other than Random contribute 120 declarations with no
+backend or guest binding. Random retains the four backend-only calculations
+described above; together these inventories cover the ten-type baseline.
 
 | Scope / primary API | Required integration and limits |
 | --- | --- |
@@ -403,3 +407,26 @@ capacity/increment constructor; that missing case is not filled from Java SE.
 The ledger does not add List, Map, Collection, Iterator, Dictionary or newer
 calendar/collection members. No util backend, clock source, locale or time-zone
 implementation is added by this inventory.
+
+## Generic Connection Framework binding dependencies
+
+The ten baseline [javax.microedition.io types](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/package-summary.html)
+contribute 38 declarations, all still missing backend and guest bindings.
+Datagram inherits DataInput/DataOutput; stream interfaces inherit their parent
+connection members. Those inherited declarations are not duplicated.
+
+| Scope / primary API | Required integration and limits |
+| --- | --- |
+| [Connector](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/Connector.html) | Define protocol-handler availability, access policy, requested mode/timeout handling and VM-owned connection identity. Its convenience methods also need java.io wrappers and correct underlying connection dispatch. No real host resource is opened by the inventory. |
+| [Datagram](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/Datagram.html) / [DatagramConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/DatagramConnection.html) | Model byte[] data, offsets, length, address and data-input/output cursor with bounded validation and documented sharing/copy behavior. Concrete protocol/address syntax is profile-defined; declaration availability does not implement any transport. Inherited DataInput/DataOutput contracts, including data UTF, still apply. |
+| [InputConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/InputConnection.html) / [OutputConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/OutputConnection.html) / [ContentConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/ContentConnection.html) | Supply guest stream/String identities and connection-backed lifecycle. ContentConnection declares getType/getEncoding/getLength independently of java.io Reader/Writer. [StreamConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/StreamConnection.html) combines the input/output interfaces with zero own members. Its single-stream example is descriptive, rather than a universal requirement. |
+| [StreamConnectionNotifier](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/StreamConnectionNotifier.html) / [Connection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/Connection.html) | acceptAndOpen and receive can block. Stream/send/close operations can produce external effects. Define suspension, partial transfer, cancellation/timeout and host recovery/replay before claiming checkpoint continuation. Native connections/OS descriptors are not durable guest identities. |
+
+The baseline Connector page already documents SecurityException for prohibited
+handler access. That does not add the permission classes proposed in the
+1.1.1 maintenance record or settle the final maintenance mechanism. Checked
+clauses name IOException; subclasses such as ConnectionNotFoundException and
+unchecked security failures do not contradict that declaration. Protocol
+support and access rights require their own applicable profile/host contracts.
+No MIDP HttpConnection/SocketConnection, file API or 1.1.1 permission surface is
+silently added to this CLDC 1.1 inventory.
