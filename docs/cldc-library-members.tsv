@@ -484,7 +484,7 @@ java.lang.StringIndexOutOfBoundsException	constructor	<init>	(I)V	public			none	
 java.lang.StringIndexOutOfBoundsException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.System	field	err	Ljava/io/PrintStream;	public static final			none	missing
 java.lang.System	field	out	Ljava/io/PrintStream;	public static final			none	missing
-java.lang.System	method	arraycopy	(Ljava/lang/Object;ILjava/lang/Object;II)V	public static			arraycopy-int-byte-only	partial
+java.lang.System	method	arraycopy	(Ljava/lang/Object;ILjava/lang/Object;II)V	public static			arraycopy-int-byte-char-only	partial
 java.lang.System	method	currentTimeMillis	()J	public static			none	missing
 java.lang.System	method	exit	(I)V	public static			none	missing
 java.lang.System	method	gc	()V	public static			none	missing
