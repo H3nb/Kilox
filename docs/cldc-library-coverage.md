@@ -2,9 +2,9 @@
 
 This page records the baseline API type identities and the current runtime
 boundary. It is not a CLDC conformance claim. API member signatures are **not
-yet inventoried exhaustively**: the available version-correct source/use basis
-does not support claiming a complete CLDC 1.1 member list (see the rights and
-revision notes below).
+yet inventoried exhaustively**: five targeted primary API pages have been
+reviewed member by member; the other 76 baseline types remain unreviewed at that
+level. See the rights and revision notes below.
 
 ## Baseline type inventory
 
@@ -32,15 +32,39 @@ The linked all-classes page is the cross-check for the overall type set: [CLDC 1
 ### Member-signature inventory status
 
 The class-name inventory above is not a substitute for per-type declarations.
-No exhaustive list of declared public/protected fields, constructors, and
-methods is claimed here. In particular, member details taken from the only
-available local Javadoc tree would be CLDC **1.1.1**, not the requested 1.1
-baseline. The Oracle-hosted 1.1 pages point to site License Terms; the legacy
+The supporting [member inventory](cldc-library-members.tsv) records the
+declared public/protected fields, constructors and methods of the five
+CLDC 1.1 primary pages below, with JVM descriptors, declared throws clauses,
+constant values where present, and distinct backend/guest statuses. Inherited
+members are excluded. There are 105 declaration entries, not 105 supported
+guest APIs. All five types currently lack guest bindings. `backend=none`
+means no dedicated backend; other backend labels describe only the relevant
+calculation/content helper, with object allocation, dispatch, null checks and
+exception mapping still pending. The access column records visibility/static
+and final fields, not every possible class-file flag. The applicable monitor
+requirements for Random are discussed below.
+
+| Reviewed CLDC 1.1 primary page | Fields | Constructors | Methods |
+| --- | ---: | ---: | ---: |
+| [Character](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Character.html) | 4 | 1 | 10 |
+| [Integer](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Integer.html) | 2 | 1 | 18 |
+| [Long](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Long.html) | 2 | 1 | 10 |
+| [String](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html) | 0 | 9 | 38 |
+| [Random](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Random.html) | 0 | 2 | 7 |
+
+The [CLDC 1.1 constant-values page](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/constant-values.html)
+provides the eight field values. These are original interface-fact records,
+not reproduced API descriptions or implementation code. Targeted page review
+does not authenticate the final CLDC VM clauses or create distribution rights.
+No exhaustive member list for the remaining baseline types is claimed.
+In particular, member details taken from the separately reviewed local
+Javadoc artifact would be CLDC **1.1.1**, not the requested 1.1 baseline.
+The Oracle-hosted 1.1 pages point to site License Terms; the legacy
 link currently redirects to Oracle's general Java page. Oracle's current
 [Terms of Use](https://www.oracle.com/legal/terms/) place restrictions on
 redistributing site materials and automated retrieval. No automated crawl or
-gated JSR download was used. The member-by-member baseline remains open until
-an applicable source and use basis are confirmed. Do not infer that the
+gated JSR download was used. Completing the member-by-member baseline requires
+an applicable source and use basis for the remaining types. Do not infer that the
 public-interface exception in the repository guidance resolves external
 access or reuse terms.
 
@@ -212,3 +236,32 @@ These are **backend-only** operations: guest Integer/Long objects and bindings,
 String.valueOf bindings, parsing, Character.digit, floating-point formatting
 and wrapper conversions are still absent. The same source/rights and
 publication limitations apply as above.
+
+## Local seeded Random integral backend
+
+[`class_library::random`](../src/class_library/random.rs) supplies the
+calculations for exactly `Random(long)`, `setSeed(long)`, `nextInt()` and
+`nextLong()` of the [CLDC 1.1 Random API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Random.html).
+That API explicitly mandates the default generator's portable algorithms.
+The independently authored Rust implementation reduces its state modulo
+2^48, transforms user seeds separately from raw recurrence state, and composes
+nextLong from two signed int draws. In particular, the low draw is
+sign-extended before addition; concatenating two unsigned halves is incorrect.
+
+The payload is one bounded integer with no guest reference, allocation, pointer
+or host resource. `from_state_bits` rejects values above 48 bits and does not
+apply the user-seed transformation again. This helper supplies no snapshot
+format or restore transaction. The [original tests](../tests/random_backend_tests.rs)
+use vectors derived independently from the prescribed mathematics, including
+reset, minimum state, high seed bits and mixed int/long calls; no other VM
+implementation or test suite was used as an oracle or design source.
+
+This is **backend-only**. The direct consumer is a future seeded Random guest
+binding after heap payload ownership and codec integration. Core bindings
+must supply the relevant guest monitor semantics: the prescribed setSeed/next
+primitives synchronize on the generator, while Rust exclusive borrowing is
+not Java monitor ownership. Subclass virtual next/setSeed dispatch remains
+unsupported. The zero-argument constructor still needs the VM-controlled time
+policy; no OS clock or entropy is consulted. Bounded nextInt, protected next
+admission, float/double output and guest exception behavior are absent. No
+speculative retry/continuation protocol is introduced for the rejection loop.

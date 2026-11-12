@@ -3,4 +3,5 @@
 //! bind guest classes, establish object identity, or provide Java ME conformance.
 
 pub mod integral;
+pub mod random;
 pub mod string;
