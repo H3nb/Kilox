@@ -25,6 +25,30 @@ passed. Guest integration/fresh-process tests, strict Clippy and the full suite
 were not run on the final checkpoint. The branch's new coverage/docs describe
 intended WIP and must be verified against actual runtime behavior.
 
+## Working on another computer and returning
+
+The maintainer intends to continue on another computer, then return to the
+original workspace after quota reset. GitHub is the source of the handoff;
+changes made on another computer must be committed and pushed here, not left
+only in a chat, local worktree, ignored target directory or filesystem patch.
+
+Clone this private repository and read this file. Normal builds use the
+committed original fixtures and bundled font inputs; the original laptop's
+private SDK/docs/sample folders are not required. On a fresh machine with Rust
+installed, use cargo commands without --offline so the locked reviewed crates
+can be fetched. Java/ECJ is needed only for deliberate fixture regeneration,
+not the standard Rust test suite. Follow docs/development.md for toolchain use.
+
+Preserve unfinished work on its named branch. Publish tested integrations and
+an updated handoff to this private repository; keep public-upstream restrictions
+intact. State the tested SHA and remaining WIP honestly.
+
+Before resuming in the original chat/workspace, fetch this repository's latest
+main and work branches, inspect divergence and local status, then reconcile
+against the latest remote work without overwriting unrelated changes. Do not
+resume from the older local checkpoint or force-push over the other agent.
+This handoff does not resume the paused development goal by itself.
+
 ## Immediate unresolved BAOS work
 
 - Reproduce a review finding: an admitted helper parameter/return signature can
