@@ -521,7 +521,8 @@ reject all five new class tags.
 
 Decode checks per-array length, checked payload arithmetic and the aggregate
 4 MiB array budget before allocating each body. The candidate graph must
-retain typed references, dense unique IDs and exact bodies. Restore validates
+retain typed references, unique IDs and exact bodies. IDs follow the selected
+wire profile's dense or explicit-ID rules. Restore validates
 the whole candidate before replacing live state, preserving aliases and the
 next object identity. The array token is orthogonal to preparation mode:
 generic scheduler and MIDlet programs keep their distinct mode identities.
@@ -551,6 +552,25 @@ creation trace for an implicit arraycopy fault ends at the original guest
 invokestatic PC. Original separate-process continuations covered before/after
 copy, caught ArrayStoreException state, wide invocation frames, an independent
 callback and a notifying MIDlet, without serializing a host continuation.
+
+### Char-array capability
+
+Prepared `[C` types, `newarray` atype 5, `caload` or `castore` select core
+runtime 15 and scheduler runtime 26. They supersede lower capability tokens
+while retaining the feature-selected wire format and size limits. Programs
+without char arrays retain their previous profiles. Class tag 24 identifies
+char[]; its array body stores length:u32 followed by big-endian u16 units and
+a zero trace tag. Decode charges two bytes per element to the existing checked
+array budget before allocating the body. Char arrays require the prepared
+char capability independently of bootstrap metadata; int[]/byte[] admission
+does not admit a char[] record.
+
+After collection or non-dense ID history, char programs use wire 11 and keep
+runtime 15/26. Other explicit-ID programs retain 14/25. The reference width
+is selected by wire format independently of the primitive payload width.
+The same staged graph/type/budget validation applies to core and scheduler
+restore. This does not admit scalar C method/field descriptors, other new
+primitive arrays or String APIs.
 
 ## LCDUI image heap codec
 
@@ -706,8 +726,9 @@ AMS behavior, complete game-save state, 3D rendering or MIDP conformance.
 
 When record IDs or allocation history cannot be represented by the original
 dense sequence, checkpoints use wire 11, core runtime 14 or scheduler runtime
-25. Dense heaps with the original next-ID state keep their prior profile and
-byte layout. Prepared feature/body validation and the existing 1/8/12/16 MiB
+25 for programs without newer prepared capabilities; char arrays use 15/26.
+Dense heaps with the original next-ID state keep their prior profile and byte
+layout. Prepared feature/body validation and the existing 1/8/12/16 MiB
 size limits remain independent of the new identity representation; wire 11
 does not admit APIs or object kinds absent from the prepared program.
 

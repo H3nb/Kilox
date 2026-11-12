@@ -166,7 +166,10 @@ impl<'a> Marker<'a> {
                     GraphicsTarget::Screen { canvas, .. } => self.object(*canvas)?,
                 },
                 ObjectBody::Display { midlet } => self.object(*midlet)?,
-                ObjectBody::IntArray(_) | ObjectBody::ByteArray(_) | ObjectBody::Image(_) => {}
+                ObjectBody::IntArray(_)
+                | ObjectBody::ByteArray(_)
+                | ObjectBody::CharArray(_)
+                | ObjectBody::Image(_) => {}
             }
         }
         let reclaimed = self.marked.iter().filter(|marked| !**marked).count();
@@ -411,7 +414,10 @@ mod tests {
                     GraphicsTarget::Image(image) => image.0 += 1,
                     GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
                 },
-                ObjectBody::IntArray(_) | ObjectBody::ByteArray(_) | ObjectBody::Image(_) => {}
+                ObjectBody::IntArray(_)
+                | ObjectBody::ByteArray(_)
+                | ObjectBody::CharArray(_)
+                | ObjectBody::Image(_) => {}
             }
         }
         for value in &mut machine.engine.static_fields {

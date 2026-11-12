@@ -42,6 +42,8 @@ const SCHEDULER_UI_RUNTIME_VERSION: u16 = 23;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
+const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
+const SCHEDULER_CHAR_ARRAY_RUNTIME_VERSION: u16 = 26;
 const EXPLICIT_HEAP_FORMAT_VERSION: u16 = 11;
 const EXPLICIT_HEAP_RUNTIME_VERSION: u16 = 14;
 const SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION: u16 = 25;
@@ -565,6 +567,7 @@ enum ClassId {
     MidletStateChangeException,
     IntArray,
     ByteArray,
+    CharArray,
     IndexOutOfBoundsException,
     ArrayIndexOutOfBoundsException,
     NegativeArraySizeException,
@@ -585,6 +588,7 @@ enum ClassId {
 enum ArrayKind {
     Int,
     Byte,
+    Char,
 }
 
 impl ArrayKind {
@@ -592,18 +596,23 @@ impl ArrayKind {
         match self {
             Self::Int => ClassId::IntArray,
             Self::Byte => ClassId::ByteArray,
+            Self::Char => ClassId::CharArray,
         }
     }
     fn element_bytes(self) -> usize {
         match self {
             Self::Int => 4,
             Self::Byte => 1,
+            Self::Char => 2,
         }
     }
 }
 
 fn is_array_class(class: ClassId) -> bool {
-    matches!(class, ClassId::IntArray | ClassId::ByteArray)
+    matches!(
+        class,
+        ClassId::IntArray | ClassId::ByteArray | ClassId::CharArray
+    )
 }
 
 fn is_array_exception(class: ClassId) -> bool {
@@ -616,7 +625,7 @@ fn is_array_exception(class: ClassId) -> bool {
     )
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 18;
+const BOOTSTRAP_CLASS_COUNT: usize = 19;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -679,6 +688,7 @@ impl ClassEnvironment {
             ),
             (ClassId::IntArray, b"[I".as_slice(), Some(ClassId::Object)),
             (ClassId::ByteArray, b"[B".as_slice(), Some(ClassId::Object)),
+            (ClassId::CharArray, b"[C".as_slice(), Some(ClassId::Object)),
             (
                 ClassId::IndexOutOfBoundsException,
                 b"java/lang/IndexOutOfBoundsException".as_slice(),
@@ -1385,8 +1395,10 @@ impl MethodProgram {
                 0x4b..=0x4e if allow_reference_ops => Op::StoreReference((opcode - 0x4b) as usize),
                 0x2e if allow_reference_ops => Op::ArrayLoad(ArrayKind::Int),
                 0x33 if allow_reference_ops => Op::ArrayLoad(ArrayKind::Byte),
+                0x34 if allow_reference_ops => Op::ArrayLoad(ArrayKind::Char),
                 0x4f if allow_reference_ops => Op::ArrayStore(ArrayKind::Int),
                 0x54 if allow_reference_ops => Op::ArrayStore(ArrayKind::Byte),
+                0x55 if allow_reference_ops => Op::ArrayStore(ArrayKind::Char),
                 0x91 if allow_reference_ops => Op::IntToByte,
                 0x92 if allow_reference_ops => Op::IntToChar,
                 0x93 if allow_reference_ops => Op::IntToShort,
@@ -1394,6 +1406,7 @@ impl MethodProgram {
                     let atype = operand(bytes, at, pc)?;
                     pc += 1;
                     Op::NewArray(match atype {
+                        5 => ArrayKind::Char,
                         8 => ArrayKind::Byte,
                         10 => ArrayKind::Int,
                         _ => {
@@ -1899,7 +1912,9 @@ impl MethodProgram {
                     if !matches!(
                         reference,
                         VerificationValue::Null
-                            | VerificationValue::Reference(ClassId::IntArray | ClassId::ByteArray)
+                            | VerificationValue::Reference(
+                                ClassId::IntArray | ClassId::ByteArray | ClassId::CharArray
+                            )
                     ) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
@@ -2676,6 +2691,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Midlet
         | ClassId::IntArray
         | ClassId::ByteArray
+        | ClassId::CharArray
         | ClassId::Image
         | ClassId::Graphics
         | ClassId::Display
@@ -2722,6 +2738,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/IllegalMonitorStateException" => Some(ClassId::IllegalMonitorStateException),
         b"[I" => Some(ClassId::IntArray),
         b"[B" => Some(ClassId::ByteArray),
+        b"[C" => Some(ClassId::CharArray),
         b"java/lang/IndexOutOfBoundsException" => Some(ClassId::IndexOutOfBoundsException),
         b"java/lang/ArrayIndexOutOfBoundsException" => {
             Some(ClassId::ArrayIndexOutOfBoundsException)
@@ -2752,6 +2769,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::User(_)
         | ClassId::IntArray
         | ClassId::ByteArray
+        | ClassId::CharArray
         | ClassId::IndexOutOfBoundsException
         | ClassId::ArrayIndexOutOfBoundsException
         | ClassId::NegativeArraySizeException
@@ -2840,6 +2858,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         }
         ClassId::IntArray => Some("[I"),
         ClassId::ByteArray => Some("[B"),
+        ClassId::CharArray => Some("[C"),
         ClassId::IndexOutOfBoundsException => Some("java.lang.IndexOutOfBoundsException"),
         ClassId::ArrayIndexOutOfBoundsException => Some("java.lang.ArrayIndexOutOfBoundsException"),
         ClassId::NegativeArraySizeException => Some("java.lang.NegativeArraySizeException"),
@@ -4367,6 +4386,7 @@ fn parse_reference_descriptor_type_in(
             let class = match signature.get(*at + 1)? {
                 b'I' => ClassId::IntArray,
                 b'B' => ClassId::ByteArray,
+                b'C' => ClassId::CharArray,
                 _ => return None,
             };
             *at += 2;
@@ -4397,6 +4417,7 @@ fn parse_field_descriptor(descriptor: &[u8], environment: &ClassEnvironment) -> 
         b"J" => Some(ValueType::Long),
         b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
         b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
+        b"[C" => Some(ValueType::Reference(ClassId::CharArray)),
         _ if !descriptor.contains(&b'[')
             && descriptor.first() == Some(&b'L')
             && descriptor.last() == Some(&b';') =>
@@ -4428,6 +4449,7 @@ fn parse_reference_descriptor_type(
             let class = match signature.get(*at + 1)? {
                 b'I' => ClassId::IntArray,
                 b'B' => ClassId::ByteArray,
+                b'C' => ClassId::CharArray,
                 _ => return None,
             };
             *at += 2;
@@ -4456,6 +4478,7 @@ fn parse_guest_field_descriptor(descriptor: &[u8], guest_name: &[u8]) -> Option<
         b"J" => Some(ValueType::Long),
         b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
         b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
+        b"[C" => Some(ValueType::Reference(ClassId::CharArray)),
         _ if !descriptor.contains(&b'[')
             && descriptor.first() == Some(&b'L')
             && descriptor.last() == Some(&b';') =>
@@ -6578,6 +6601,7 @@ enum ObjectBody {
     Instance(Vec<Value>),
     IntArray(Box<[i32]>),
     ByteArray(Box<[i8]>),
+    CharArray(Box<[u16]>),
     Image(RasterImage),
     Display {
         midlet: ObjectId,
@@ -6645,6 +6669,7 @@ impl ObjectRecord {
             | ObjectBody::Display { .. } => Some(0),
             ObjectBody::IntArray(values) => values.len().checked_mul(4),
             ObjectBody::ByteArray(values) => Some(values.len()),
+            ObjectBody::CharArray(values) => values.len().checked_mul(2),
         }
     }
 
@@ -6656,6 +6681,7 @@ impl ObjectRecord {
             | ObjectBody::Display { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
+            ObjectBody::CharArray(values) => Some(values.len()),
         }
     }
 }
@@ -7171,6 +7197,9 @@ impl IntMachine {
                 ObjectBody::ByteArray(values) => {
                     values.copy_within(source_offset..source_end, destination_offset)
                 }
+                ObjectBody::CharArray(values) => {
+                    values.copy_within(source_offset..source_end, destination_offset)
+                }
                 _ => unreachable!("validated arraycopy kind"),
             }
         } else {
@@ -7181,6 +7210,9 @@ impl IntMachine {
                     [destination_offset..destination_end]
                     .copy_from_slice(&from[source_offset..source_end]),
                 (ObjectBody::ByteArray(from), ObjectBody::ByteArray(to)) => to
+                    [destination_offset..destination_end]
+                    .copy_from_slice(&from[source_offset..source_end]),
+                (ObjectBody::CharArray(from), ObjectBody::CharArray(to)) => to
                     [destination_offset..destination_end]
                     .copy_from_slice(&from[source_offset..source_end]),
                 _ => unreachable!("validated matching arraycopy kinds"),
@@ -7232,6 +7264,14 @@ impl IntMachine {
                 values.resize(length, 0);
                 ObjectBody::ByteArray(values.into_boxed_slice())
             }
+            ArrayKind::Char => {
+                let mut values = Vec::new();
+                values
+                    .try_reserve_exact(length)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                values.resize(length, 0);
+                ObjectBody::CharArray(values.into_boxed_slice())
+            }
         };
         let id = self.available_object_id()?;
         self.objects.push(ObjectRecord {
@@ -7257,6 +7297,13 @@ impl IntMachine {
     pub fn byte_array(&self, id: ObjectId) -> Option<&[i8]> {
         match &heap_object(&self.objects, id)?.body {
             ObjectBody::ByteArray(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    pub fn char_array(&self, id: ObjectId) -> Option<&[u16]> {
+        match &heap_object(&self.objects, id)?.body {
+            ObjectBody::CharArray(values) => Some(values),
             _ => None,
         }
     }
@@ -8607,6 +8654,10 @@ impl IntMachine {
                     ObjectBody::ByteArray(values) => Some(i32::from(values[index])),
                     _ => unreachable!("verified byte array"),
                 },
+                Op::ArrayLoad(ArrayKind::Char) => match &object.body {
+                    ObjectBody::CharArray(values) => Some(i32::from(values[index])),
+                    _ => unreachable!("verified char array"),
+                },
                 Op::ArrayStore(kind) => {
                     let Value::Int(value) = self.frames[current].stack[start + 2] else {
                         unreachable!("verified array store")
@@ -8620,6 +8671,9 @@ impl IntMachine {
                         (ArrayKind::Int, ObjectBody::IntArray(values)) => values[index] = value,
                         (ArrayKind::Byte, ObjectBody::ByteArray(values)) => {
                             values[index] = value as i8
+                        }
+                        (ArrayKind::Char, ObjectBody::CharArray(values)) => {
+                            values[index] = value as u16
                         }
                         _ => unreachable!("verified typed array"),
                     }
@@ -9766,6 +9820,11 @@ impl SchedulerMachine {
         self.engine.byte_array(self.object_id(handle)?)
     }
 
+    pub fn char_array(&self, handle: HostObjectHandle) -> Option<&[u16]> {
+        self.engine
+            .char_array(self.engine.resolve_host_handle(handle)?)
+    }
+
     pub fn static_field(&self, name: &[u8], descriptor: &[u8]) -> Option<Value> {
         self.engine.static_field(name, descriptor)
     }
@@ -10587,7 +10646,7 @@ fn encode_checkpoint(
     image.push(&format_version.to_be_bytes())?;
     image.push(
         &(if explicit_ids {
-            EXPLICIT_HEAP_RUNTIME_VERSION
+            features.runtime().max(EXPLICIT_HEAP_RUNTIME_VERSION)
         } else {
             features.runtime()
         })
@@ -10770,7 +10829,7 @@ fn decode_checkpoint(
     let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
     if runtime_version
         != if explicit_ids {
-            EXPLICIT_HEAP_RUNTIME_VERSION
+            features.runtime().max(EXPLICIT_HEAP_RUNTIME_VERSION)
         } else {
             features.runtime()
         }
@@ -10980,6 +11039,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::MidletStateChangeException => 8,
         ClassId::IntArray => 9,
         ClassId::ByteArray => 10,
+        ClassId::CharArray => 24,
         ClassId::IndexOutOfBoundsException => 11,
         ClassId::ArrayIndexOutOfBoundsException => 12,
         ClassId::NegativeArraySizeException => 13,
@@ -11014,6 +11074,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .ok_or(CheckpointError::InvalidObjectGraph),
         9 => Ok(ClassId::IntArray),
         10 => Ok(ClassId::ByteArray),
+        24 => Ok(ClassId::CharArray),
         11 => Ok(ClassId::IndexOutOfBoundsException),
         12 => Ok(ClassId::ArrayIndexOutOfBoundsException),
         13 => Ok(ClassId::NegativeArraySizeException),
@@ -11053,6 +11114,7 @@ fn encode_object_record(
     if (!features.reference_checks && object.class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
         || (!features.arrays && (is_array_class(object.class) || is_array_exception(object.class)))
+        || (!features.char_arrays && object.class == ClassId::CharArray)
         || (!features.arraycopy && object.class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(object.class))
         || (!features.ui && ui::is_ui_class(object.class))
@@ -11087,6 +11149,14 @@ fn encode_object_record(
             writer.u32(values.len())?;
             for value in values {
                 writer.u8(*value as u8)?;
+            }
+        }
+        ObjectBody::CharArray(values)
+            if features.char_arrays && object.class == ClassId::CharArray =>
+        {
+            writer.u32(values.len())?;
+            for value in values {
+                writer.u16(usize::from(*value))?;
             }
         }
         _ => return Err(CheckpointError::InvalidObjectGraph),
@@ -11125,6 +11195,7 @@ fn decode_object_record(
     if (!features.reference_checks && class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && class == ClassId::ArithmeticException)
         || (!features.arrays && (is_array_class(class) || is_array_exception(class)))
+        || (!features.char_arrays && class == ClassId::CharArray)
         || (!features.arraycopy && class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(class))
         || (!features.ui && ui::is_ui_class(class))
@@ -11148,7 +11219,11 @@ fn decode_object_record(
             return Err(CheckpointError::InvalidObjectGraph);
         }
         let length = bounded_count(reader.u32()?, MAX_ARRAY_ELEMENTS)?;
-        let element_bytes = if class == ClassId::IntArray { 4 } else { 1 };
+        let element_bytes = match class {
+            ClassId::IntArray => 4,
+            ClassId::CharArray => 2,
+            _ => 1,
+        };
         let bytes = length
             .checked_mul(element_bytes)
             .ok_or(CheckpointError::InputTooLarge)?;
@@ -11167,6 +11242,15 @@ fn decode_object_record(
                 values.push(i32::from_be_bytes(*chunk));
             }
             ObjectBody::IntArray(values.into_boxed_slice())
+        } else if class == ClassId::CharArray {
+            let mut values = Vec::new();
+            values
+                .try_reserve_exact(length)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for chunk in raw.as_chunks::<2>().0 {
+                values.push(u16::from_be_bytes(*chunk));
+            }
+            ObjectBody::CharArray(values.into_boxed_slice())
         } else {
             let mut values = Vec::new();
             values
@@ -11325,8 +11409,25 @@ fn uses_lcdui(program: &IntProgram) -> bool {
             .any(|instruction| matches!(instruction.op, Op::Lcdui(_)))
 }
 
+fn uses_char_arrays(program: &IntProgram) -> bool {
+    program_references_class(program, |class| class == ClassId::CharArray)
+        || program
+            .methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| {
+                matches!(
+                    instruction.op,
+                    Op::NewArray(ArrayKind::Char)
+                        | Op::ArrayLoad(ArrayKind::Char)
+                        | Op::ArrayStore(ArrayKind::Char)
+                )
+            })
+}
+
 #[derive(Clone, Copy)]
 struct HeapFeatures {
+    char_arrays: bool,
     reference_checks: bool,
     ui: bool,
     arithmetic_faults: bool,
@@ -11338,6 +11439,7 @@ struct HeapFeatures {
 impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
+            char_arrays: uses_char_arrays(program),
             reference_checks: uses_reference_checks(program),
             ui: ui::uses_ui(program),
             arithmetic_faults: uses_arithmetic_exceptions(program),
@@ -11358,7 +11460,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.reference_checks {
+        if self.char_arrays {
+            CHAR_ARRAY_RUNTIME_VERSION
+        } else if self.reference_checks {
             REFERENCE_CHECK_RUNTIME_VERSION
         } else if self.ui {
             UI_CHECKPOINT_RUNTIME_VERSION
@@ -11394,7 +11498,9 @@ struct HeapDecodeBudget {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_reference_checks(program) {
+    if uses_char_arrays(program) {
+        SCHEDULER_CHAR_ARRAY_RUNTIME_VERSION
+    } else if uses_reference_checks(program) {
         SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
     } else if ui::uses_ui(program) {
         SCHEDULER_UI_RUNTIME_VERSION
@@ -11469,7 +11575,7 @@ fn encode_scheduler_checkpoint(
     encode_program_identity(&mut payload, identity)?;
     let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
     let runtime_version = if explicit_ids {
-        SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
+        expected_runtime.max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else if is_midlet_runtime_version(expected_runtime)
         || features.ui
         || features.arrays
@@ -11684,10 +11790,11 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
             | SCHEDULER_UI_RUNTIME_VERSION
             | SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
+            | SCHEDULER_CHAR_ARRAY_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
-    if explicit_ids != (runtime_version == SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION) {
+    if !explicit_ids && runtime_version == SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
     let payload_len = u32::from_be_bytes(image[12..16].try_into().expect("header slice")) as usize;
@@ -11703,7 +11810,7 @@ fn decode_scheduler_checkpoint(
     reader.explicit_ids = explicit_ids;
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = if explicit_ids {
-        SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
+        scheduler_runtime_version(program, identity).max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else {
         scheduler_runtime_version(program, identity)
     };
@@ -12975,11 +13082,13 @@ fn validate_object_graph(
         }
         if is_array_class(object.class) {
             if !features.arrays
+                || (!features.char_arrays && object.class == ClassId::CharArray)
                 || object.throwable_trace.is_some()
                 || !matches!(
                     (&object.body, object.class),
                     (ObjectBody::IntArray(_), ClassId::IntArray)
                         | (ObjectBody::ByteArray(_), ClassId::ByteArray)
+                        | (ObjectBody::CharArray(_), ClassId::CharArray)
                 )
                 || object
                     .array_len()
@@ -13683,6 +13792,60 @@ mod tests {
     }
 
     #[test]
+    fn char_store_truncates_and_load_zero_extends_independent_of_i2c() {
+        // JVMS Second Edition caload/castore: unsigned char load, low 16-bit store.
+        for (push, expected) in [
+            (&[0x02][..], 65535),
+            (&[0x11, 0xd8, 0x00][..], 55296),
+            (&[0x03][..], 0),
+        ] {
+            let mut bytes = vec![0x04, 0xbc, 5, 0x59, 0x03];
+            bytes.extend_from_slice(push);
+            bytes.extend_from_slice(&[0x55, 0x03, 0x34, 0xac]);
+            let mut vm = IntMachine::new(primitive_array_program(&bytes, 4).unwrap());
+            assert_eq!(vm.run(20), Some(expected));
+            assert_eq!(
+                vm.char_array(ObjectId(1)),
+                Some([expected as u16].as_slice())
+            );
+            assert_eq!(vm.byte_array(ObjectId(1)), None);
+            assert_eq!(vm.objects[0].array_bytes(), Some(2));
+
+            let features = HeapFeatures::of(&vm.program);
+            assert_eq!(features.runtime(), CHAR_ARRAY_RUNTIME_VERSION);
+            let mut writer = CheckpointWriter::new(100);
+            encode_object_record(&mut writer, 1, &vm.objects[0], features).unwrap();
+            let mut reader = CheckpointReader::new(&writer.bytes);
+            let mut budget = HeapDecodeBudget::default();
+            let record = decode_object_record(
+                &mut reader,
+                1,
+                &vm.program.class_environment,
+                features,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(record, vm.objects[0]);
+            assert_eq!(budget.array_bytes, 2);
+            reader.finish().unwrap();
+            let old = HeapFeatures {
+                char_arrays: false,
+                ..features
+            };
+            assert_eq!(
+                decode_object_record(
+                    &mut CheckpointReader::new(&writer.bytes),
+                    1,
+                    &vm.program.class_environment,
+                    old,
+                    &mut HeapDecodeBudget::default()
+                ),
+                Err(CheckpointError::InvalidObjectGraph)
+            );
+        }
+    }
+
+    #[test]
     fn typed_integer_ldc_forms_resolve_only_integer_constants() {
         let original = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
         let entry = original
@@ -13804,6 +13967,9 @@ mod tests {
         for code in [
             &[0x04, 0xbc, 8, 0x03, 0x2e, 0xac][..],
             &[0x04, 0xbc, 10, 0x03, 0x33, 0xac][..],
+            &[0x04, 0xbc, 5, 0x03, 0x33, 0xac][..],
+            &[0x04, 0xbc, 8, 0x03, 0x34, 0xac][..],
+            &[0x04, 0xbc, 10, 0x03, 0x03, 0x55, 0x03, 0xac][..],
             &[0x03, 0xbe, 0xac][..],
             &[0x04, 0xbc, 10, 0x03, 0x09, 0x4f, 0x03, 0xac][..],
         ] {
@@ -13834,6 +14000,43 @@ mod tests {
     }
 
     #[test]
+    fn char_record_budget_is_checked_before_reading_or_allocating_its_payload() {
+        let program = primitive_array_program(&[0x04, 0xbc, 5, 0x03, 0x34, 0xac], 2).unwrap();
+        let features = HeapFeatures::of(&program);
+        for (length, used, expected) in [
+            (
+                MAX_ARRAY_ELEMENTS as u32 + 1,
+                0,
+                CheckpointError::InputTooLarge,
+            ),
+            (
+                1,
+                MAX_ARRAY_PAYLOAD_BYTES - 1,
+                CheckpointError::InputTooLarge,
+            ),
+            (2, 0, CheckpointError::InvalidLength),
+        ] {
+            let mut bytes = vec![0, 1, 0, 24, 1];
+            bytes.extend_from_slice(&length.to_be_bytes());
+            bytes.extend_from_slice(&[0xd8, 0, 0]);
+            let mut budget = HeapDecodeBudget {
+                array_bytes: used,
+                image_bytes: 0,
+            };
+            assert_eq!(
+                decode_object_record(
+                    &mut CheckpointReader::new(&bytes),
+                    1,
+                    &program.class_environment,
+                    features,
+                    &mut budget
+                ),
+                Err(expected)
+            );
+        }
+    }
+
+    #[test]
     fn array_record_decode_checks_budget_and_metadata_before_payload_allocation() {
         let env = ClassEnvironment::bootstrap();
         let record = |tag: u16, complete: u8, length: u32, payload: &[u8], trace: u8| {
@@ -13853,6 +14056,7 @@ mod tests {
             1,
             &env,
             HeapFeatures {
+                char_arrays: false,
                 reference_checks: false,
                 ui: false,
                 arithmetic_faults: false,
@@ -13917,6 +14121,7 @@ mod tests {
                     1,
                     &env,
                     HeapFeatures {
+                        char_arrays: false,
                         reference_checks: false,
                         ui: false,
                         arithmetic_faults: false,
@@ -16488,6 +16693,7 @@ mod tests {
         assert_eq!(exhausted.objects, objects);
         assert_eq!(exhausted.next_object_id, next_object_id);
         let old_features = HeapFeatures {
+            char_arrays: false,
             reference_checks: false,
             ..HeapFeatures::of(&vm.program)
         };
@@ -16530,6 +16736,7 @@ mod tests {
         let mut budget = HeapDecodeBudget::default();
         let environment = ClassEnvironment::test_environment();
         let features = HeapFeatures {
+            char_arrays: false,
             reference_checks: false,
             ui: false,
             arithmetic_faults: false,

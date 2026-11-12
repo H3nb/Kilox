@@ -199,11 +199,12 @@ Nokia objects and their additional state remain pending; the
 Nokia API mirror's authenticity/use basis remains unresolved as documented
 in that contract.
 
-The local typed heap also owns int[] and byte[] with stable aliases, zero
-initialization, signed byte access and catchable null/bounds/negative-size
-faults. The [array execution subset](wp02-execution-contract.md#local-primitive-array-execution-subset)
+The local typed heap also owns int[], byte[] and char[] with stable aliases,
+zero initialization, signed byte and unsigned char access, and catchable
+null/bounds/negative-size faults. The [array execution subset](wp02-execution-contract.md#local-primitive-array-execution-subset)
 and [wire-8 extension](wp04-host-feasibility-contract.md#primitive-array-checkpoint-extension)
-own the limits and recovery rules. These arrays now back the bounded LCDUI
+own the limits and recovery rules. Char-array helpers and post-collection
+checkpoints continue in separate processes. Int arrays back the bounded LCDUI
 readback below; broader LCDUI and resource APIs remain separate work.
 
 Typed execution also supports int/long bitwise AND, OR, XOR and all three

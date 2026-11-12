@@ -954,19 +954,22 @@ This remains unpublished local evidence under issue #30's rights review.
 ## Local primitive-array execution subset
 
 The unpublished typed reference and closed-bundle paths admit exact `int[]`
-(`[I`) and `byte[]` (`[B`) field, parameter and
+(`[I`), `byte[]` (`[B`) and `char[]` (`[C`) field, parameter and
 return types. Arrays share the ordinary VM-owned ObjectId namespace, are
 complete immediately after allocation, and have zero-initialized elements.
 References preserve identity through locals, fields, calls and checkpoints.
 They are assignable to their exact array type and Object. Array interfaces,
-reference/multidimensional arrays, other primitive arrays and scalar byte
-fields/returns remain outside this subset. Ordinary `new` and subclassing
+reference/multidimensional arrays, other primitive arrays and general scalar
+B/S/C/Z declarations remain outside this subset. Ordinary `new` and subclassing
 cannot create an array.
 
-The executable operations are `newarray` atypes 8 and 10, `arraylength`,
-`iaload`/`iastore`, `baload`/`bastore`, and `i2b`. Byte stores retain the low
-8 bits; byte loads and `i2b` sign-extend to int. Null access throws an implicit
-NullPointerException before checking the index. Negative sizes throw
+The executable operations are `newarray` atypes 5, 8 and 10, `arraylength`,
+`iaload`/`iastore`, `baload`/`bastore`, `caload`/`castore`, and integer
+narrowing instructions. Byte stores retain the low 8 bits; byte loads and
+`i2b` sign-extend to int. Char stores retain the low 16 bits, including without
+a preceding `i2c`; char loads zero-extend to int. A char payload contains
+unsigned 16-bit units, including isolated surrogates, without Rust Unicode
+scalar validation. Null access throws an implicit NullPointerException before checking the index. Negative sizes throw
 NegativeArraySizeException; negative or past-end indexes throw
 ArrayIndexOutOfBoundsException. The latter extends IndexOutOfBoundsException,
 which extends RuntimeException. NegativeArraySizeException extends
@@ -978,6 +981,7 @@ Normative inputs are JVMS Second Edition chapter 6 instruction definitions
 ([newarray](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc10.html),
 [arraylength](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html),
 [byte operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc1.html),
+[char operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc2.html),
 [int operations and i2b](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html))
 and the Oracle-hosted CLDC 1.1
 [ArrayIndexOutOfBoundsException hierarchy](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ArrayIndexOutOfBoundsException.html).
@@ -986,8 +990,8 @@ excluded from the design. The final CLDC clauses and specification-use basis
 remain unresolved under the existing publication gate.
 
 Host policy bounds each array to 1,048,576 elements and the combined array
-payload to 4 MiB, within the existing 64-object heap. A 240 by 320 int pixel
-buffer fits. Exceeding either array bound reports ArrayLimitExceeded;
+payload to 4 MiB, within the existing 64-live-object heap. Char elements are
+charged two bytes each. A 240 by 320 int pixel buffer fits. Exceeding either array bound reports ArrayLimitExceeded;
 allocation failure reports AllocationFailed. These are terminal host resource
 failures, not guest negative-size or OutOfMemoryError behavior. The failed
 instruction preserves PC, operands and heap contents. Read-only Rust array
@@ -1004,7 +1008,7 @@ Guest definitions of `java/lang/System` are rejected in both preparers so
 application bytecode cannot shadow the intrinsic owner. Other System methods
 and general class-library/native binding remain unsupported.
 
-Within the available int[]/byte[] types, null operands raise
+Within the available int[]/byte[]/char[] types, null operands raise
 NullPointerException first. Non-array objects or different primitive component
 types then raise ArrayStoreException, a RuntimeException subclass. Only after
 those checks do negative/out-of-range offsets or lengths raise
