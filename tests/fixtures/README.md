@@ -1531,3 +1531,54 @@ MIDP 2.0 `Image.createImage(int,int)`, `getWidth()`, and `getHeight()`; the
 exact 64-object cap and collection checkpoints are project test policy.
 The MIDP 2.0 Image API contract states that every pixel in the new mutable
 image is white: [Image API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html).
+
+## Graphics line, rectangle and triangle fixtures
+
+`graphics-drawing-45_3.jar` contains only the original `GraphicsDrawingProof`.
+The Canvas archive adds original `GraphicsDrawingCanvas`,
+`GraphicsDrawingMidlet` and project-owned `SessionClock` classes. The separate
+original `api-graphics-drawing` declaration supplies compile-time signatures;
+no API/SDK classes are packaged and earlier fixture inputs remain unchanged.
+
+The application draws a 7x6 image in two phases. The first fills white, then
+uses translation (1,1) and a physical clip at (1,1) sized 5x4. It draws the
+same line forward/backward, a rectangle with width 3 and height 2, a negative
+width no-op, and a zero-size rectangle point. The `finish()` helper is an
+active offscreen checkpoint boundary. The second phase checks retained state,
+fills a six-argument triangle and a point triangle, then draws a diagonal
+between both signed-int coordinate extremes. Return value is `42`; the exact
+phase/final pixel matrices are literal expectations in
+`graphics_drawing_guest_tests`. Separate `extremeTriangle` creates a 2x2 image
+and fills all four pixels `ff123456` using extreme vertices. `nullFailures`
+catches three NullPointerExceptions, including before no-op geometry.
+
+The Canvas runs the same application drawing, with a 10-virtual-nanosecond
+paint suspension between phases. Result changes from 1 to 42. Emulator pause
+preserves the first-phase raster and virtual time. Keys 1/2/3 deliberately
+use the expired paint Graphics for line/rectangle/triangle calls; each must
+fail the context lease before any drawing, including an otherwise empty
+rectangle. This failure is project policy for undefined after-paint use.
+Producer/restorer processes compare exact final screen pixels and complete
+lifecycle/session bytes. Default solid drawing is the only admitted style.
+
+| Archive | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `graphics-drawing-45_3.jar` | 1753 | `ea15a804a8232ac01d1d085546c41147871bad82b8c2c0068cae1d3074408ab1` |
+| `graphics-drawing-canvas-45_3.jar` | 3601 | `817f859469a169989cf1877495bebc7e92a3e18872ff15f1d00b9de39597c3d8` |
+
+The GPL-3.0-only sources and per-class hashes are recorded in `manifest.json`,
+with all LF-normalized inputs and the exact compiler command. Compilation uses
+ECJ 3.26.0 (`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+on Microsoft OpenJDK 17.0.20 with `-1.3 -g:none -warn:-unused -warn:-serial`.
+Stage the listed inputs under `target/graphics-drawing-input` with LF endings,
+run that command, then run
+`python tests/fixtures/generate_graphics_drawing.py target/graphics-drawing-classes`.
+Python 3.14.4 packages explicit allowlists with ZIP_STORED, fixed 1980-01-01
+timestamps and create_system=0. Class-file version is 45.3, unpreverified.
+The API basis is MIDP 2.0
+[Graphics](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
+drawLine/drawRect/fillTriangle and coordinate/clipping contracts. Diagonal
+sampling, triangle boundary union and expired-use failure remain explicit
+project policies. These local checks imply no device pixel identity, full
+MIDP/Nokia compatibility, certification or implementation-use rights.

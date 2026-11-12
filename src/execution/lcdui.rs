@@ -5,7 +5,9 @@ use super::{
     heap_object, object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody,
     ObjectId, ObjectRecord, Value, ValueType, MAX_OBJECTS,
 };
-use crate::graphics::{image::RasterImage, GraphicsError, GraphicsState, Region, RgbLayout};
+use crate::graphics::{
+    image::RasterImage, Graphics, GraphicsError, GraphicsState, Region, RgbLayout,
+};
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
 
 pub(super) const MAX_IMAGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
@@ -33,6 +35,9 @@ pub(super) enum LcduiCall {
     Height,
     IsMutable,
     FillRect,
+    DrawLine,
+    DrawRect,
+    FillTriangle,
     SetColor,
     SetRgbColor,
     SetGrayScale,
@@ -87,6 +92,15 @@ impl LcduiCall {
             }
             (b"javax/microedition/lcdui/Graphics", b"fillRect", b"(IIII)V", false) => {
                 Some(Self::FillRect)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"drawLine", b"(IIII)V", false) => {
+                Some(Self::DrawLine)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"drawRect", b"(IIII)V", false) => {
+                Some(Self::DrawRect)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"fillTriangle", b"(IIIIII)V", false) => {
+                Some(Self::FillTriangle)
             }
             (b"javax/microedition/lcdui/Graphics", b"setColor", b"(I)V", false) => {
                 Some(Self::SetColor)
@@ -168,7 +182,10 @@ impl LcduiCall {
             Self::CreateImage | Self::Translate => &[Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
             Self::GetRgb => &[Reference(ClassId::IntArray), Int, Int, Int, Int, Int, Int],
-            Self::FillRect | Self::SetClip | Self::ClipRect => &[Int, Int, Int, Int],
+            Self::FillRect | Self::DrawLine | Self::DrawRect | Self::SetClip | Self::ClipRect => {
+                &[Int, Int, Int, Int]
+            }
+            Self::FillTriangle => &[Int, Int, Int, Int, Int, Int],
             Self::SetColor | Self::SetGrayScale => &[Int],
             Self::SetRgbColor => &[Int, Int, Int],
             _ => &[],
@@ -243,6 +260,20 @@ fn region(arguments: &[Value]) -> Region {
         y: int(arguments[1]),
         width: int(arguments[2]),
         height: int(arguments[3]),
+    }
+}
+
+fn draw(call: LcduiCall, graphics: &mut Graphics<'_>, arguments: &[Value]) {
+    let point = |offset| Point {
+        x: int(arguments[offset]),
+        y: int(arguments[offset + 1]),
+    };
+    match call {
+        LcduiCall::FillRect => graphics.fill_rect(region(arguments)),
+        LcduiCall::DrawRect => graphics.draw_rect(region(arguments)),
+        LcduiCall::DrawLine => graphics.draw_line(point(0), point(2)),
+        LcduiCall::FillTriangle => graphics.fill_triangle(point(0), point(2), point(4)),
+        _ => unreachable!("verified drawing operation"),
     }
 }
 
@@ -525,7 +556,10 @@ impl IntMachine {
                 }
                 Ok(None)
             }
-            LcduiCall::FillRect => {
+            LcduiCall::FillRect
+            | LcduiCall::DrawLine
+            | LcduiCall::DrawRect
+            | LcduiCall::FillTriangle => {
                 let ObjectBody::Graphics { target, .. } = &self.objects[receiver].body else {
                     unreachable!("validated Graphics")
                 };
@@ -534,12 +568,12 @@ impl IntMachine {
                     else {
                         unreachable!("Graphics")
                     };
-                    crate::graphics::Graphics::bind(
+                    let mut graphics = Graphics::bind(
                         &mut self.ui.as_mut().expect("validated screen").screen,
                         state,
                     )
-                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?
-                    .fill_rect(region(&arguments[1..]));
+                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+                    draw(call, &mut graphics, &arguments[1..]);
                     return Ok(None);
                 }
                 let GraphicsTarget::Image(target) = target else {
@@ -553,10 +587,10 @@ impl IntMachine {
                 else {
                     unreachable!("validated Graphics target")
                 };
-                image
+                let mut graphics = image
                     .bind_graphics(state)
-                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?
-                    .fill_rect(region(&arguments[1..]));
+                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+                draw(call, &mut graphics, &arguments[1..]);
                 Ok(None)
             }
             _ => unreachable!("static LCDUI calls handled above"),

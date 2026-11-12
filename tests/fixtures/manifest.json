@@ -1894,6 +1894,152 @@
       "bytes": 1481,
       "sha256": "ef789912e4a82c0a19b52e7ed0bacc0a8eeac8e7f53337980bc037e5fafb4717",
       "expected": "The constructor creates retained(value=7), alias=retained, values=[7,11], retainedWide=0x1122334455667788, and a two-node cycle reachable only through discarded. tick(128) clears discarded, allocates 128 short-lived nodes, changes retained.value to 18, then waits for 10 virtual nanoseconds. After resumption marker is 42; retained and alias still identify the same node and the array and long field survive. The cleared cycle is eligible for reclamation once constructor locals and tick execution state no longer retain it. The timer creates a process-restore boundary; runtime restore behavior is tested separately."
+    },
+    {
+      "path": "graphics-drawing-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored drawing application and minimal compile-only API declarations; all API/SDK classes excluded from archives",
+      "sources": [
+        {
+          "path": "java/GraphicsDrawingProof.java",
+          "sha256": "92943833eb91b45fb1b21f13adfb375f0158da3b3dea2fd0255e2281b7c724da"
+        },
+        {
+          "path": "java/GraphicsDrawingCanvas.java",
+          "sha256": "3dd91e3a0e0520d5462e38cdcbdd94c69034a93b7c976b11d4b3be17e1a4176c"
+        },
+        {
+          "path": "java/GraphicsDrawingMidlet.java",
+          "sha256": "2b51646e1815422cffc75fd60b2ef93152b2ee7edf83ab53c59d7dfe35fbae75"
+        },
+        {
+          "path": "api-graphics-drawing/javax/microedition/lcdui/Graphics.java",
+          "sha256": "1aa700eca0a164cdd3cad980988018e579ef0b9005b7ec9d6bde4698ca33fec3"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Canvas.java",
+          "sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/graphics-drawing-classes target/graphics-drawing-input/java/GraphicsDrawingProof.java target/graphics-drawing-input/java/GraphicsDrawingCanvas.java target/graphics-drawing-input/java/GraphicsDrawingMidlet.java target/graphics-drawing-input/api-graphics-drawing/javax/microedition/lcdui/Graphics.java target/graphics-drawing-input/api-lcdui/javax/microedition/lcdui/Image.java target/graphics-drawing-input/api-canvas/javax/microedition/lcdui/Displayable.java target/graphics-drawing-input/api-canvas/javax/microedition/lcdui/Canvas.java target/graphics-drawing-input/api-canvas/javax/microedition/lcdui/Display.java target/graphics-drawing-input/api-notifications/javax/microedition/midlet/MIDlet.java target/graphics-drawing-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/graphics-drawing-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_graphics_drawing.py target/graphics-drawing-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamps and create_system=0; explicit original application/probe allowlists",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "MIDP 2.0 Graphics.drawLine, drawRect, fillTriangle and common coordinates/clipping contracts. Rectangle extent is width+1 by height+1; negative extents draw nothing. fillTriangle includes the connecting lines. Exact solid diagonal sampling, triangle boundary union and expired-paint-use failure are documented project policies. SessionClock.delayNanos is a project-private probe; no MIDP conformance or implementation-use-rights claim.",
+      "classes": [
+        {
+          "path": "GraphicsDrawingProof.class",
+          "sha256": "f3d0bd07ea1b5c8c73a64fa22c9dd2844d1c4f550ed7311706d5cb86ff907084"
+        }
+      ],
+      "bytes": 1753,
+      "sha256": "ea15a804a8232ac01d1d085546c41147871bad82b8c2c0068cae1d3074408ab1",
+      "expected": "GraphicsDrawingProof.run creates one 7x6 mutable image, draws a translated/clipped line twice in reversed order, a rectangle with width3/height2 plus a negative-width no-op and zero-size point, then finishes with a six-argument triangle and extreme signed-int diagonal. It returns42 with the exact phase/final pixel matrices in graphics_drawing_guest_tests. The active finish() entry is a checkpoint boundary. extremeTriangle returns 42 with all four 2x2 pixels ff123456. nullFailures catches three NullPointerExceptions, including negative rectangle geometry."
+    },
+    {
+      "path": "graphics-drawing-canvas-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored drawing application and minimal compile-only API declarations; all API/SDK classes excluded from archives",
+      "sources": [
+        {
+          "path": "java/GraphicsDrawingProof.java",
+          "sha256": "92943833eb91b45fb1b21f13adfb375f0158da3b3dea2fd0255e2281b7c724da"
+        },
+        {
+          "path": "java/GraphicsDrawingCanvas.java",
+          "sha256": "3dd91e3a0e0520d5462e38cdcbdd94c69034a93b7c976b11d4b3be17e1a4176c"
+        },
+        {
+          "path": "java/GraphicsDrawingMidlet.java",
+          "sha256": "2b51646e1815422cffc75fd60b2ef93152b2ee7edf83ab53c59d7dfe35fbae75"
+        },
+        {
+          "path": "api-graphics-drawing/javax/microedition/lcdui/Graphics.java",
+          "sha256": "1aa700eca0a164cdd3cad980988018e579ef0b9005b7ec9d6bde4698ca33fec3"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Canvas.java",
+          "sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-notifications/javax/microedition/midlet/MIDlet.java",
+          "sha256": "673b3eb76bbc7810b5adcf0ca2630f98770cefc9fba5edf32dad02e0940c1eaa"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/org/j2mevm/probe/SessionClock.java",
+          "sha256": "0c249237476eb4818e733d279e571dc9236417c576b4134ec6f1cd9343e8bbdf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/graphics-drawing-classes target/graphics-drawing-input/java/GraphicsDrawingProof.java target/graphics-drawing-input/java/GraphicsDrawingCanvas.java target/graphics-drawing-input/java/GraphicsDrawingMidlet.java target/graphics-drawing-input/api-graphics-drawing/javax/microedition/lcdui/Graphics.java target/graphics-drawing-input/api-lcdui/javax/microedition/lcdui/Image.java target/graphics-drawing-input/api-canvas/javax/microedition/lcdui/Displayable.java target/graphics-drawing-input/api-canvas/javax/microedition/lcdui/Canvas.java target/graphics-drawing-input/api-canvas/javax/microedition/lcdui/Display.java target/graphics-drawing-input/api-notifications/javax/microedition/midlet/MIDlet.java target/graphics-drawing-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/graphics-drawing-input/java/org/j2mevm/probe/SessionClock.java",
+      "packaging": "python tests/fixtures/generate_graphics_drawing.py target/graphics-drawing-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamps and create_system=0; explicit original application/probe allowlists",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "MIDP 2.0 Graphics.drawLine, drawRect, fillTriangle and common coordinates/clipping contracts. Rectangle extent is width+1 by height+1; negative extents draw nothing. fillTriangle includes the connecting lines. Exact solid diagonal sampling, triangle boundary union and expired-paint-use failure are documented project policies. SessionClock.delayNanos is a project-private probe; no MIDP conformance or implementation-use-rights claim.",
+      "classes": [
+        {
+          "path": "GraphicsDrawingProof.class",
+          "sha256": "f3d0bd07ea1b5c8c73a64fa22c9dd2844d1c4f550ed7311706d5cb86ff907084"
+        },
+        {
+          "path": "GraphicsDrawingCanvas.class",
+          "sha256": "7792ffa1d95bfa093c0dd1ab44faea054f17b6eadf2a376682d7b0706d440784"
+        },
+        {
+          "path": "GraphicsDrawingMidlet.class",
+          "sha256": "667b09a940ad0ec65cf6322d286d528d710b5e1c4a6a6fc7a9046b407a2cffb1"
+        },
+        {
+          "path": "org/j2mevm/probe/SessionClock.class",
+          "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
+        }
+      ],
+      "bytes": 3601,
+      "sha256": "817f859469a169989cf1877495bebc7e92a3e18872ff15f1d00b9de39597c3d8",
+      "expected": "The 7x6 Canvas draws the same first phase, saves result 1 and suspends paint for 10 virtual nanoseconds before completing triangle/diagonal and result 42. Exact pixels equal the offscreen fixture. Emulator pause preserves phase1 pixels and time. After paint, keys 1/2/3 deliberately use the retained Graphics for drawLine/drawRect/fillTriangle; each must fail its expired lease before accessing even no-op geometry. Separate producer/restorer processes match complete final lifecycle/session bytes and pixels."
     }
   ]
 }

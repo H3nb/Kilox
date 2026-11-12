@@ -227,8 +227,9 @@ three connecting lines, following MIDP 2.0
 [Graphics.fillTriangle](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html#fillTriangle(int,%20int,%20int,%20int,%20int,%20int)).
 `draw_nokia_triangle` and `fill_nokia_triangle` use their explicit ARGB color
 without changing drawing state; the Nokia 1.1/1.4 DirectGraphics triangle
-contracts above are their API basis. These are backend methods, not admitted
-guest native calls or a claim of complete Nokia version support.
+contracts above are their API basis. LCDUI fillTriangle is bound below;
+the Nokia triangle methods remain backend-only and imply no complete Nokia
+version support.
 
 The raster policy combines integer pixel positions in the closed geometric
 interior with the samples of all three original solid lines. Outlines use
@@ -321,7 +322,8 @@ remain outside this increment.
 
 The closed-bundle paths admit exact standard calls to Image.createImage(II),
 createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
-isMutable. Graphics admits fillRect(IIII), setColor(I), setColor(III),
+isMutable. Graphics admits fillRect(IIII), drawLine(IIII), drawRect(IIII),
+fillTriangle(IIIIII), setColor(I), setColor(III),
 setGrayScale(I), translate(II), setClip(IIII), clipRect(IIII), getColor,
 getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y and
 getClipX/Y/Width/Height. Return descriptors are the standard Image/Graphics references,
@@ -346,13 +348,26 @@ rectangle to setClip without translating again preserves the physical clip.
 clipRect intersects the existing clip and cannot enlarge it. These methods
 reuse retained GraphicsState fields and do not change heap allocation or any
 checkpoint layout. getGrayScale remains unsupported: no RGB-to-gray policy
-has been admitted by this increment. Stroke/font and additional drawing
+has been admitted by this increment. Stroke/font and other drawing
 bindings remain separate work.
 
 The MIDP 2.0 Graphics member contracts linked above are the behavior basis.
 Original `graphics_state_guest_tests` exercise colors, failure atomicity,
 independent image Graphics, translated clipping, suspended paint restore,
 expired-lease getter/setter rejection and continuation in a separate process.
+
+Line, rectangle and triangle natives use the same validated target path as
+fillRect. Image drawing binds the mutable image to its retained GraphicsState;
+screen drawing validates the executing paint lease before binding the
+canonical logical screen. Arguments retain their complete signed-int range.
+The solid line sampling and triangle raster rules above remain project
+policies, not historical device pixel claims. drawRect covers width+1 by
+height+1; negative extents draw nothing and zero extents collapse to a line
+or point. The target/lease check precedes even no-op geometry. Drawing does
+not change color, translation or clip and introduces no heap/codec records.
+`graphics_drawing_guest_tests` exercise exact image/screen pixels, reversed
+clipped lines, degenerate rectangles/triangles, signed-int extremes, null
+receivers, active-paint recovery, expired leases and separate-process restore.
 
 Each Image ObjectId owns one RasterImage. RGB factories copy from the real
 int[] heap body, retaining ARGB bits when requested; later array writes cannot
