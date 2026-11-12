@@ -211,6 +211,11 @@ shift forms. Shift distances retain Java masking and int typing, including
 for long operands. The [execution contract](wp02-execution-contract.md#local-bitwise-and-shift-operations)
 owns these arithmetic rules and their unchanged frame/checkpoint format.
 
+Closed bundles admit typed constructor arguments and same-class `this(...)`
+delegation, preserving references, long local words and completion of the
+outermost allocation. The [closed-bundle contract](wp02-execution-contract.md#w21-bounded-closed-class-bundle)
+owns exact constructor lookup and the remaining access/snapshot limits.
+
 Typed execution admits dense and sparse integer switches, including shared
 case targets and fallthrough. The
 [switch execution contract](wp02-execution-contract.md#local-integer-switch-dispatch)

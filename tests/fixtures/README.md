@@ -1298,3 +1298,13 @@ and §§7.6 and 7.8 for [receiving arguments and working with class instances](h
 These are bounded, unpreverified Java 1.3-format fixtures, not CLDC
 verification, conformance, or certification evidence, and they do not resolve
 specification implementation-use rights.
+
+Rust execution checks cover both constructor chains, wide argument/local
+ordering, object/array aliases, and a creation trace captured once at the
+outermost Throwable constructor. An inner `this(...)` return leaves the
+outer allocation incomplete. Completed graphs resume from instruction-level
+checkpoints; active constructor frames remain unsupported. Separate producer
+and restorer processes continue the finished constructor graph across the
+callback timer in fixed and independent contexts, retaining aliases and long
+fields and matching the uninterrupted final image under host pause/speed
+controls.

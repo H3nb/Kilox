@@ -816,16 +816,31 @@ version acceptance open.
 
 This path admits public guest classes, superclass chains, public abstract
 interfaces, supported inherited and hidden instance/static fields, stepped
-no-argument constructors, cross-class static calls, virtual calls, private
-same-class calls, superclass calls, and interface calls through
+constructors with supported scalar/reference arguments, cross-class static
+calls, virtual calls, private same-class calls, superclass calls, and interface calls through
 `invokeinterface`. Instance field access checks the receiver against the
 symbolic owner and uses the declaring owner's field slot. Superclass calls
 resolve the symbolic method before applying `ACC_SUPER` selection, following
 JVMS Second Edition §4.8.2 and chapter 6 (`invokespecial`).
-Protected no-argument constructors are admitted for direct superclass
-initialization from a constructor. Both the symbolic caller relationship and
-the uninitialized receiver are checked. Other protected constructor uses
-remain unsupported, and constructor launch still requires a public entry.
+
+Constructor descriptors must return void and resolve to the exact declaration
+in the symbolic owner; constructors are not inherited, and a missing overload
+cannot fall back to a bootstrap no-argument constructor. A long argument uses
+one logical operand and two local words, like ordinary typed calls.
+A constructor may delegate through `this(...)` or its direct superclass.
+Protected constructors are admitted only for these initialization calls with
+an uninitialized `this`; other protected constructor uses remain unsupported.
+The symbolic relationship and receiver token are both checked. Delegation
+initializes the caller's `this`, while allocation-site aliases become usable
+only when the outermost constructor returns. A Throwable's creation trace is
+captured once at the outermost invocation, across same-class and super calls.
+These rules follow JVMS Second Edition [§4.8.2 and §4.9.4](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
+and [`invokespecial`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html).
+
+Constructor launch still requires a public no-argument entry. The existing
+frame/local/heap limits apply, and constructor invocations under exception
+handlers and snapshots of active constructor frames remain unsupported.
+
 Virtual dispatch uses the completed receiver's actual class; interface calls
 also check that actual class at runtime. A reference join uses its common
 superclass; where that fact cannot establish interface compatibility, the

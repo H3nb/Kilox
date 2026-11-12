@@ -826,6 +826,10 @@ impl ClassEnvironment {
         false
     }
 
+    fn is_constructor_delegation(&self, owner: ClassId, target: ClassId) -> bool {
+        owner == target || self.class(owner).and_then(|class| class.superclass) == Some(target)
+    }
+
     fn common_superclass(&self, left: ClassId, right: ClassId) -> ClassId {
         let mut current = Some(left);
         while let Some(class) = current {
@@ -2197,8 +2201,10 @@ impl MethodProgram {
                                 Some((token, VerificationValue::Reference(class)))
                             }
                             VerificationValue::UninitializedThis(class)
-                                if environment.class(class).and_then(|info| info.superclass)
-                                    == Some(callee.owner) =>
+                                if self.constructor
+                                    && class == self.owner
+                                    && environment
+                                        .is_constructor_delegation(class, callee.owner) =>
                             {
                                 Some((
                                     VerificationValue::UninitializedThis(class),
@@ -2216,10 +2222,8 @@ impl MethodProgram {
                     if self.constructor
                         && out.stack.get(base).is_some_and(|receiver| {
                             matches!(receiver, VerificationValue::UninitializedThis(class)
-                                if environment
-                                    .class(*class)
-                                    .and_then(|info| info.superclass)
-                                    == Some(callee.owner))
+                                if *class == self.owner
+                                    && environment.is_constructor_delegation(*class, callee.owner))
                         })
                     {
                         out.constructor_super_initialized = true;
@@ -4969,14 +4973,15 @@ fn build_class_environment(
             }
             if is_constructor {
                 if owner_is_interface
-                    || descriptor != b"()V"
+                    || parse_reference_descriptor_in(descriptor, &environment)
+                        .is_none_or(|(_, result)| result != ReturnType::Void)
                     || !matches!(member.access_flags, ACC_PUBLIC | ACC_PROTECTED)
                     || member.code.is_none()
                 {
                     return Err(error(
                         0,
                         PrepareErrorKind::UnsupportedMethod(
-                            "only public or protected concrete <init>()V is supported",
+                            "constructor outside supported public/protected void subset",
                         ),
                     ));
                 }
@@ -5612,7 +5617,9 @@ fn prepare_bundle_program(
                         ));
                     }
                     if name == b"<init>" {
-                        if descriptor != b"()V" {
+                        if parse_reference_descriptor_in(descriptor, &environment)
+                            .is_none_or(|(_, result)| result != ReturnType::Void)
+                        {
                             return Err(error(
                                 instruction.pc,
                                 PrepareErrorKind::InvalidConstructor,
@@ -5622,8 +5629,7 @@ fn prepare_bundle_program(
                             .declared_method(symbolic_owner, name, descriptor)
                             .is_some_and(|method| method.access_flags & 0x0004 != 0)
                             && (!is_constructor
-                                || environment.class(owner).and_then(|info| info.superclass)
-                                    != Some(symbolic_owner))
+                                || !environment.is_constructor_delegation(owner, symbolic_owner))
                         {
                             return Err(error(
                                 instruction.pc,
@@ -5635,10 +5641,6 @@ fn prepare_bundle_program(
                         let target = if let Some(id) = environment
                             .declared_method(symbolic_owner, name, descriptor)
                             .and_then(|method| method.program_method)
-                        {
-                            id
-                        } else if let Some(id) =
-                            exception_constructor_id(symbolic_owner, roots.len())
                         {
                             id
                         } else if let Some(member_index) =
@@ -6044,19 +6046,20 @@ fn bundle_method_shape(
     let descriptor = class
         .utf8_bytes(member.descriptor_index)
         .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
-    let (parameters, return_type) = if constructor {
-        if descriptor != b"()V" {
-            return Err(error(0, PrepareErrorKind::InvalidConstructor));
-        }
-        (Vec::new(), ReturnType::Void)
-    } else {
-        parse_reference_descriptor_in(descriptor, environment).ok_or_else(|| {
+    let (parameters, return_type) = parse_reference_descriptor_in(descriptor, environment)
+        .ok_or_else(|| {
             error(
                 0,
-                PrepareErrorKind::UnsupportedMethod("descriptor outside bundle subset"),
+                if constructor {
+                    PrepareErrorKind::InvalidConstructor
+                } else {
+                    PrepareErrorKind::UnsupportedMethod("descriptor outside bundle subset")
+                },
             )
-        })?
-    };
+        })?;
+    if constructor && return_type != ReturnType::Void {
+        return Err(error(0, PrepareErrorKind::InvalidConstructor));
+    }
     let code = member
         .code
         .as_ref()
@@ -7713,9 +7716,8 @@ impl IntMachine {
                     .objects
                     .get(id.0 - 1)
                     .expect("exception constructor allocation exists");
-                if object.class == callee.owner {
+                if object.class == callee.owner && object.throwable_trace.is_none() {
                     debug_assert!(!object.construction_complete);
-                    debug_assert!(object.throwable_trace.is_none());
                     Some((id, self.creation_trace(instruction.pc)))
                 } else {
                     None
@@ -8062,18 +8064,16 @@ impl IntMachine {
                 let id = returning
                     .invocation_receiver
                     .expect("constructor frame retains original receiver identity");
-                let returns_to_direct_super = self.frames.last().is_some_and(|caller| {
+                let returns_to_delegating_constructor = self.frames.last().is_some_and(|caller| {
                     let caller_method = &self.program.methods[caller.method];
                     caller_method.constructor
                         && caller.invocation_receiver == Some(id)
                         && self
                             .program
                             .class_environment
-                            .class(caller_method.owner)
-                            .and_then(|class| class.superclass)
-                            == Some(method.owner)
+                            .is_constructor_delegation(caller_method.owner, method.owner)
                 });
-                if returns_to_direct_super {
+                if returns_to_delegating_constructor {
                     let caller = self
                         .frames
                         .last_mut()
@@ -15393,6 +15393,86 @@ mod tests {
                 "a pushed constant cannot be an arithmetic fault origin",
             );
         }
+    }
+
+    #[test]
+    fn constructor_resolution_requires_its_exact_declared_void_signature() {
+        let archive = PackageArchive::open(include_bytes!(
+            "../tests/fixtures/constructor-arguments-45_3.jar"
+        ))
+        .unwrap();
+        let bytes = [
+            "ConstructorBase.class",
+            "ConstructorDerived.class",
+            "ConstructorFailure.class",
+            "ConstructorProof.class",
+        ]
+        .map(|name| archive.read(name).unwrap().unwrap());
+        let original = bytes
+            .iter()
+            .map(|bytes| parse_class(bytes).unwrap())
+            .collect::<Vec<_>>();
+        let roots = [(
+            b"ConstructorProof".as_slice(),
+            b"constructorArgumentsRoot".as_slice(),
+            b"()I".as_slice(),
+        )];
+        prepare_bundle_program(&original, &roots, &[], BundleMode::Singleton).unwrap();
+        let mut missing_overload = original.clone();
+        let base = &mut missing_overload[0];
+        let replacement = base
+            .methods
+            .iter()
+            .find(|method| base.utf8_bytes(method.name_index) == Some(b"<init>".as_slice()))
+            .unwrap()
+            .descriptor_index;
+        let Constant::Methodref {
+            name_and_type_index,
+            ..
+        } = base.constant_pool[object_constructor_index(base) as usize]
+        else {
+            panic!("Object constructor reference");
+        };
+        let Constant::NameAndType {
+            descriptor_index, ..
+        } = &mut base.constant_pool[name_and_type_index as usize]
+        else {
+            panic!("constructor name and type");
+        };
+        *descriptor_index = replacement;
+        assert_eq!(
+            prepare_bundle_program(&missing_overload, &roots, &[], BundleMode::Singleton)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::UnresolvedMethod,
+            "Object.<init>(IJObject)V must not fall back to Object.<init>()V"
+        );
+        let mut nonvoid = original;
+        let derived = &mut nonvoid[1];
+        let replacement = derived
+            .methods
+            .iter()
+            .find(|method| derived.utf8_bytes(method.name_index) == Some(b"value".as_slice()))
+            .unwrap()
+            .descriptor_index;
+        let constructor = derived
+            .methods
+            .iter()
+            .position(|method| {
+                derived.utf8_bytes(method.name_index) == Some(b"<init>".as_slice())
+                    && derived.utf8_bytes(method.descriptor_index) == Some(b"()V".as_slice())
+            })
+            .unwrap();
+        derived.methods[constructor].descriptor_index = replacement;
+        assert!(
+            matches!(
+                prepare_bundle_program(&nonvoid, &roots, &[], BundleMode::Singleton)
+                    .unwrap_err()
+                    .kind,
+                PrepareErrorKind::UnsupportedMethod(_)
+            ),
+            "a constructor cannot return an int"
+        );
     }
 
     #[test]
