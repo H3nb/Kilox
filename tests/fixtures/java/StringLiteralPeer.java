@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 public final class StringLiteralPeer {
-    private StringLiteralPeer() {
+    public StringLiteralPeer() {
         super();
     }
 

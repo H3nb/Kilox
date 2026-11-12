@@ -1758,10 +1758,13 @@ fixed 1980-01-01 timestamp, and `create_system=0`. It checks the class-file
 version and parses both classes' literal-return methods. It requires
 `wideLiteral()Ljava/lang/String;` to contain an actual
 `ldc_w` of `WIDE_MARKER` through a constant-pool index greater than 255.
-The recorded `ldc_w` index is 729. It also checks the peer's distinct constant
+The recorded `ldc_w` index is 736. It also checks the peer's distinct constant
 pool entry for `WIDE_MARKER` and the class-file modified UTF-8 bytes for NUL,
 U+D800, and U+DC00 in a string literal. No compiler or API class is
-redistributed.
+redistributed. It also checks that `arrayThroughObject()I` reaches a
+`char[]` only through the `String.toCharArray()[C` method reference: the
+entry has no array load/store, allocation, or cast opcode, and guest field
+and method descriptors expose no `[C`; the result is stored only as Object.
 
 `constructorsAndUnits()I`, `valueMethods()I`,
 `nullAndRangeFailuresAreAtomic()I`, `checkpointRoot()I`, `payloadPressure()I`,
@@ -1772,7 +1775,9 @@ both `substring` overloads, `concat`, `trim`, `intern`, `toString`,
 `toCharArray`, both `startsWith` overloads, and `endsWith`. The UTF-16 checks
 include NUL and separated surrogate code units. Invalid source and destination
 ranges catch `IndexOutOfBoundsException`, and failed `getChars` copies must
-leave the destination unchanged.
+leave the destination unchanged. `arrayThroughObject()I` returns 42 after
+keeping the converted array in an Object field and checking reference identity
+and its length without guest char-array metadata or array access bytecodes.
 
 `checkpointRoot()I` explicitly interns a char-array-built value before its
 `"LATE"` literal is executed. It stores canonical, alias, and copied strings

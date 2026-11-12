@@ -8,6 +8,7 @@ public final class StringGuestProof {
     private static String pressureAlias;
     private static String pressureInternAlias;
     private static String padding;
+    private static Object objectArray;
     private int callbackResult;
     private String constructorLiteral;
 
@@ -64,6 +65,13 @@ public final class StringGuestProof {
         String late = "LATE";
         return late == canonical && checkpointAlias == checkpointCanonical
                 && checkpointCopied != checkpointCanonical ? 42 : 0;
+    }
+
+    public static int arrayThroughObject() {
+        char[] units = "AB".toCharArray();
+        Object alias = units;
+        objectArray = alias;
+        return alias == units && units.length == 2 ? 42 : 0;
     }
 
     public static int constructorsAndUnits() {
