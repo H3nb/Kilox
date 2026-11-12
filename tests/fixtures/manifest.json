@@ -2244,6 +2244,43 @@
       "bytes": 4942,
       "sha256": "e9eefb39720e1f755255585aa49df9847ba0039472513d19aadd00f89847dbe9",
       "expected": "The 5x4 Canvas executes the same first-phase image/region blits, records result 1 and suspends paint for 10 virtual nanoseconds. After RGB drawing it catches IllegalStateException from an empty screen copy and retains result 42; exact pre-copy pixels differ from the offscreen overlap-copy result. Keys 1/2/3/4 deliberately use expired screen Graphics for image/region/copy/RGB calls and must fail the lease before source/no-op/screen-copy validation. Producer/restorer processes compare final complete lifecycle/session bytes and pixels, including the caught native fault trace."
+    },
+    {
+      "path": "guest-strings-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored guest String behavior and literal-constant fixture; no Java API, SDK, or vendor class included",
+      "sources": [
+        {
+          "path": "java/StringGuestProof.java",
+          "bytes": 18313,
+          "sha256": "8b9cd3c6eadc87cbe90f2de0883c183ebe38fdf277791c5da2ffc531fbad135c"
+        },
+        {
+          "path": "java/StringLiteralPeer.java",
+          "bytes": 375,
+          "sha256": "5a095abf9b6e019c77a068b6badd2d7158b550da641e270d2c24c70748a314cf"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to staged compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/string-guest-classes target/string-guest-input/java/StringGuestProof.java target/string-guest-input/java/StringLiteralPeer.java",
+      "packaging": "python tests/fixtures/generate_string_guest.py target/string-guest-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamps, create_system=0, explicit two-class allowlist; generator verifies class versions, modified UTF-8 literal units, and actual ldc_w index",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "Oracle-hosted CLDC 1.1 java.lang.String constructors/method contracts and JVMS Second Edition §§4.4.7 and Chapter 6 ldc_w. Original unpreverified fixture assertions; no CLDC verifier, certification, or implementation-use-rights claim.",
+      "classes": [
+        {
+          "path": "StringGuestProof.class",
+          "sha256": "8e3f75087f7f77b868f18d2c475b519b2ac3820770c7313088327ea9a75652f2"
+        },
+        {
+          "path": "StringLiteralPeer.class",
+          "sha256": "df08b9a373c493fdd12e64a43372e33d745a6726aab8d83ff93155f5ab1aab7a"
+        }
+      ],
+      "bytes": 9628,
+      "sha256": "71a0c570066af3f55d411b93e0e4b220b3419324a3e4798f3e66cd5516965f5d",
+      "expected": "constructorsAndUnits()I, valueMethods()I, nullAndRangeFailuresAreAtomic()I, checkpointRoot()I, payloadPressure()I, and wideLdc()I return 42 on success. They cover String constructors ()V, (Ljava/lang/String;)V, ([C)V, ([CII)V and length, charAt, equals, compareTo, hashCode, getChars, substring(I)/(II), concat, trim, intern, toString, toCharArray, startsWith(Ljava/lang/String;)/(Ljava/lang/String;I), and endsWith. UTF-16 checks include NUL and separated surrogates; a peer literal checks MUTF8 decoding of the same units. checkpointRoot()I stores canonical/alias/copied Strings, calls checkpointGate()I before its LATE literal, and supports cross-process checkpointing. Public no-argument checkpointCallback()V, pressureCallback()V, and literalCallback()V expose a private callbackResult:I for session tests; constructor sets private constructorLiteral:Ljava/lang/String; to BOOT. payloadPressure()I gates a small interned string, clears guest references before two 300,000-unit allocations, retains the second completed String through pressureSecond/pressureAlias, and gates again after the expected payload GC; intern re-acquisition uses the later KEEP literal. wideLdc()I repeats literal loads from both classes and compares their identities; wideLiteral() uses actual ldc_w constant-pool index 729."
     }
   ]
 }

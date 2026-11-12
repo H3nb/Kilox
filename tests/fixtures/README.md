@@ -1737,3 +1737,77 @@ Expected channel rounding and endpoint-preserving alpha conversion are project
 policy documented in the graphics contract. Readback, immutability and drawing
 are CPU backend evidence; no guest encoded-image API, device/game compatibility,
 MIDP certification or implementation-use clearance is established.
+
+## CLDC String guest fixture
+
+`guest-strings-45_3.jar` contains only the original
+`StringGuestProof.class` and `StringLiteralPeer.class`; it bundles no Java
+API, CLDC, SDK, or vendor classes. The sources and JAR are
+GPL-3.0-only. ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) on
+Microsoft OpenJDK 17.0.20 compiles it to class-file version 45.3 without
+preverification. Stage the source as UTF-8 with LF endings, then run:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/string-guest-classes target/string-guest-input/java/StringGuestProof.java target/string-guest-input/java/StringLiteralPeer.java
+python tests/fixtures/generate_string_guest.py target/string-guest-classes
+```
+
+The generator writes a stored JAR with two explicit class allowlist entries,
+fixed 1980-01-01 timestamp, and `create_system=0`. It checks the class-file
+version and parses both classes' literal-return methods. It requires
+`wideLiteral()Ljava/lang/String;` to contain an actual
+`ldc_w` of `WIDE_MARKER` through a constant-pool index greater than 255.
+The recorded `ldc_w` index is 729. It also checks the peer's distinct constant
+pool entry for `WIDE_MARKER` and the class-file modified UTF-8 bytes for NUL,
+U+D800, and U+DC00 in a string literal. No compiler or API class is
+redistributed.
+
+`constructorsAndUnits()I`, `valueMethods()I`,
+`nullAndRangeFailuresAreAtomic()I`, `checkpointRoot()I`, `payloadPressure()I`,
+and `wideLdc()I` return 42 when their checks pass. The constructors cover
+`()V`, `(Ljava/lang/String;)V`, `([C)V`, and `([CII)V`; method references
+exercise `length`, `charAt`, `equals`, `compareTo`, `hashCode`, `getChars`,
+both `substring` overloads, `concat`, `trim`, `intern`, `toString`,
+`toCharArray`, both `startsWith` overloads, and `endsWith`. The UTF-16 checks
+include NUL and separated surrogate code units. Invalid source and destination
+ranges catch `IndexOutOfBoundsException`, and failed `getChars` copies must
+leave the destination unchanged.
+
+`checkpointRoot()I` explicitly interns a char-array-built value before its
+`"LATE"` literal is executed. It stores canonical, alias, and copied strings
+in private static fields, calls the integer-only `checkpointGate()I`, then
+loads the literal. The public no-argument launch constructor calls the peer's
+`launchValue()Ljava/lang/String;` to set its private `constructorLiteral`
+field to `"BOOT"`. The public instance `root()I` entry returns the
+checkpoint-root result.
+
+The public no-argument callbacks `checkpointCallback()V`,
+`pressureCallback()V`, and `literalCallback()V` store their integer results
+in private `callbackResult:I`. The literal-only callback reaches
+`wideLdc()I`, the two literal-return methods, and the launch literal without
+reaching any char-array code.
+
+`payloadPressure()I` retains a small interned value in a static field, then
+offers a gate where a Rust test can capture its identity. It clears the guest
+field and locals so the intern pool is the only guest root. A helper constructs
+and drops a temporary 300,000-unit String; a second helper constructs another
+300,000-unit String and stores it in private static `pressureSecond` and
+`pressureAlias` fields. The second construction crosses the 1 MiB aggregate
+UTF-16 payload threshold and should collect the first temporary String. A
+second `checkpointGate()I` occurs only after the constructor completes. After
+that gate, the `"KEEP"` literal and a duplicate char-array String are
+interned, and private `pressureInternAlias` retains the canonical result.
+Rust can compare its ID with the one captured at the first gate to verify the
+intern-table root survived collection. The entry returns 42 if the second
+String is intact and the literal resolves to that retained canonical object.
+Collection timing is project heap policy, not a Java-specified schedule.
+
+`wideLdc()I` executes repeated loads of `WIDE_MARKER` in each class and
+requires the canonical object identity to match across their constant pools.
+
+`manifest.json` records normalized source/compiler-input bytes, compiler and
+class hashes, the JAR hash, expected results, and the specification basis:
+the Oracle-hosted CLDC 1.1 `java.lang.String` API and JVMS Second Edition
+class-file/constant-loading contracts. These unpreverified fixtures are not a
+CLDC verifier, conformance, certification, or implementation-use-rights claim.
