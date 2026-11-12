@@ -74,6 +74,7 @@ fn invalid_guest_service_preserves_operands_and_session_data() {
         let frames = session.scheduler().thread_frames(1).unwrap().to_vec();
         let pc = session.scheduler().thread_frame_pc(1, 0);
         match session.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced { .. } => {}
             SchedulerStep::ExecutionFailed(failure) => {
                 assert_eq!(failure.reason, ExecutionError::SessionServiceRejected);

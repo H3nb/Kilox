@@ -701,3 +701,38 @@ pixels. In-process host-request recovery proves fresh host authority while
 retaining the active paint lease, and correctly checksummed hostile UI graphs
 are rejected before reserving that authority. This does not establish device
 AMS behavior, complete game-save state, 3D rendering or MIDP conformance.
+
+## Explicit heap identities and collection
+
+When record IDs or allocation history cannot be represented by the original
+dense sequence, checkpoints use wire 11, core runtime 14 or scheduler runtime
+25. Dense heaps with the original next-ID state keep their prior profile and
+byte layout. Prepared feature/body validation and the existing 1/8/12/16 MiB
+size limits remain independent of the new identity representation; wire 11
+does not admit APIs or object kinds absent from the prepared program.
+
+The explicit-ID profile widens every object reference and record/monitor key
+to a big-endian u64. Immediately after object_count:u16 it stores
+next_object_id:u64. Heap records carry their actual logical ID, ordered
+strictly increasingly; monitor keys resolve that ID to the aligned record.
+All references, including UI selections, Graphics targets, invocation receivers
+and uncaught outcomes, use the same width. Existing field/body/frame encodings
+otherwise retain their meaning. No host pointer, handle scope or resource
+identity is serialized.
+
+Decode rejects zero, duplicate or descending record IDs, dangling references,
+a zero counter, and any record ID greater than or equal to that counter.
+The exhausted counter u64::MAX is representable; a subsequent allocation
+fails explicitly. Validation completes before replacing state or refreshing
+host authority/scope. Restore of old dense profiles reconstructs the next ID
+as object_count + 1; explicit images preserve it even after all prior records
+were collected. Counter values and IDs above u16 are exercised directly.
+
+Collection itself is not a partially executed instruction or a serialized
+pending operation. A snapshot at a supported instruction boundary after
+collection contains the compacted graph and counter. Constructor-in-progress
+checkpoint rejection remains unchanged. Separate producer/restorer processes
+continue post-collection callback timers and active paints to identical final
+session/lifecycle bytes and pixels. These proofs cover VM-owned state, not
+external effects or a complete game save. The collection/root contract is in
+the [execution contract](wp02-execution-contract.md#explicit-heap-identities).

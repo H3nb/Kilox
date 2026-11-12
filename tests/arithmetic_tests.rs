@@ -98,6 +98,7 @@ fn arithmetic_and_caught_fault_frames_resume_at_each_instruction() {
                 assert_eq!(restored.run(2_000), Some(42));
                 assert_eq!(restored, reference);
                 match source.step() {
+                    Step::GarbageCollected { .. } => continue,
                     Step::Advanced { .. } => {}
                     Step::Returned(42) => break,
                     step => panic!("unexpected arithmetic execution stop: {step:?}"),

@@ -110,6 +110,7 @@ fn narrowed_references_and_cast_faults_restore_with_array_and_image_profiles() {
                 error => panic!("unexpected checkpoint result: {error:?}"),
             }
             match source.step() {
+                Step::GarbageCollected { .. } => continue,
                 Step::Advanced { .. } => {}
                 Step::Returned(0) => break,
                 step => panic!("unexpected type-check stop: {step:?}"),

@@ -464,8 +464,11 @@ lease remains valid while that paint is suspended, and cannot be used after
 its context terminates or by a different context. A retained expired Graphics
 causes UnsupportedClassOperation at the failed instruction; MIDP defines
 after-return use as undefined, rather than requiring an invented Java exception.
-Later paints never renew its identity. The 64-object heap has no GC, so paint
-allocation eventually reports ObjectLimitExceeded without recycling aliases.
+Later paints never renew its identity. Allocation pressure can reclaim
+unreachable Graphics records while preserving retained expired aliases;
+512 repaint cycles exercise this behavior. The heap remains bounded at 64
+live records and fails explicitly when they are all reachable. See the
+[collection contract](wp02-execution-contract.md#explicit-heap-identities).
 
 serviceRepaints is rejected during preparation; there is no successful stub.
 Its synchronous/reentrant exception to event serialization requires a real

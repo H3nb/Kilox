@@ -192,6 +192,7 @@ fn continue_and_report(machine: &mut IntMachine, expected: Option<i32>) -> Strin
         let pre_pc = machine.frame_pc(top).expect("next instruction PC");
         let step = machine.step();
         let step_name = match step {
+            Step::GarbageCollected { .. } => continue,
             Step::Advanced { .. } => "advanced".to_owned(),
             Step::MonitorBlocked(_) | Step::TimerBlocked { .. } => {
                 panic!("singleton executor blocked")

@@ -211,6 +211,7 @@ fn return_order(session: &mut HeadlessSession<'_>) -> Vec<(u64, i32)> {
     let mut results = Vec::new();
     for _ in 0..200 {
         match session.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced { .. } => {}
             SchedulerStep::Returned {
                 thread_id, value, ..

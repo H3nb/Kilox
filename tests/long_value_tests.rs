@@ -72,6 +72,7 @@ fn int_continuation(vm: &mut IntMachine) -> Vec<(usize, usize, Step)> {
         let pc = vm.pc();
         let step = vm.step();
         match step {
+            Step::GarbageCollected { .. } => continue,
             Step::Advanced { .. } => trace.push((method, pc, step)),
             Step::Returned(_) => {
                 trace.push((method, pc, step));
@@ -370,6 +371,7 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
     let mut report = String::new();
     for _ in 0..10_000 {
         match vm.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced {
                 thread_id,
                 method_id,

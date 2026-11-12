@@ -551,8 +551,10 @@ field before the reader consumes it. Separate `frameLimit` checks cover
 aggregate frame exhaustion and a valid checkpoint with suspended caller PC 5
 and callee PC 0. The finite `helperResult` root checkpoints with three nested
 frames, including caller operand prefix `5`, restores the same continuation,
-and returns `5`. `allocateUntilLimit` exercises aggregate object exhaustion; a
-checkpoint immediately after `new` is refused while the allocation is
+and returns `5`. `allocateUntilLimit` returns 65 after unreachable objects are
+collected, without spending the selected scheduler quantum. The separate
+`GcProof.retainAll` fixture exercises live-object exhaustion. A checkpoint
+immediately after `new` is refused while the allocation is
 uninitialized.
 
 This is a private launch-plan backend experiment, not Java `Thread` or
@@ -1524,7 +1526,7 @@ python tests/fixtures/generate_gc_fixtures.py target/gc-proof-classes target/gc-
 
 `manifest.json` records all normalized compiler-input hashes, packaged class
 hashes, expected outcomes, and the command. The behavior references are JVMS
-Second Edition §2.5.3 (heap allocation and automatic storage management) and
+Second Edition §3.5.3 (heap allocation and automatic storage management) and
 MIDP 2.0 `Image.createImage(int,int)`, `getWidth()`, and `getHeight()`; the
 exact 64-object cap and collection checkpoints are project test policy.
 The MIDP 2.0 Image API contract states that every pixel in the new mutable

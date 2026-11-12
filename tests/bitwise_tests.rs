@@ -57,6 +57,7 @@ fn bitwise_frames_resume_at_each_instruction_without_changing_final_state() {
                 assert_eq!(restored.run(2_000), Some(expected));
                 assert_eq!(restored, reference);
                 match source.step() {
+                    Step::GarbageCollected { .. } => continue,
                     Step::Advanced { .. } => {}
                     Step::Returned(result) => {
                         assert_eq!(result, expected);

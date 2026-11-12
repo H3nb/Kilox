@@ -1240,6 +1240,7 @@ fn recursive_frames_budget_and_call_depth_are_vm_owned() {
     loop {
         let frames_before_call = too_deep.frames().to_vec();
         match too_deep.step() {
+            Step::GarbageCollected { .. } => continue,
             Step::Failed(ExecutionError::CallDepthExceeded) => {
                 assert_eq!(too_deep.frames(), frames_before_call);
                 break;

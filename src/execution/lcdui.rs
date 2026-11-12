@@ -314,7 +314,7 @@ impl IntMachine {
         if self.objects.len() >= MAX_OBJECTS {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
-        self.next_object_id()?;
+        self.available_object_id()?;
         self.objects
             .try_reserve(1)
             .map_err(|_| ExecutionError::AllocationFailed)?;
@@ -322,7 +322,9 @@ impl IntMachine {
     }
 
     fn commit_lcdui_object(&mut self, class: ClassId, body: ObjectBody) -> Value {
-        let id = self.next_object_id().expect("reserved object identity");
+        let id = self
+            .available_object_id()
+            .expect("reserved object identity");
         self.objects.push(ObjectRecord {
             id,
             class,
@@ -330,6 +332,7 @@ impl IntMachine {
             throwable_trace: None,
             body,
         });
+        self.consume_object_id(id);
         Value::Object(id)
     }
 
@@ -657,15 +660,15 @@ pub(super) fn decode_body(
         ClassId::Graphics => {
             let target = if ui {
                 match reader.u8()? {
-                    0 => GraphicsTarget::Image(ObjectId(reader.u16()? as u64)),
+                    0 => GraphicsTarget::Image(reader.object_id()?),
                     1 => GraphicsTarget::Screen {
-                        canvas: ObjectId(reader.u16()? as u64),
+                        canvas: reader.object_id()?,
                         lease: reader.u64()?,
                     },
                     _ => return Err(CheckpointError::InvalidObjectGraph),
                 }
             } else {
-                GraphicsTarget::Image(ObjectId(reader.u16()? as u64))
+                GraphicsTarget::Image(reader.object_id()?)
             };
             let dimensions = (reader.u32()? as u32, reader.u32()? as u32);
             let color = u32::from_be_bytes(reader.take(4)?.try_into().expect("four bytes"));

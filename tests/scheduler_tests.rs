@@ -21,7 +21,6 @@ const ROOTS: &[(&[u8], &[u8])] = &[
 const OBJECT_ROOTS: &[(&[u8], &[u8])] = &[(b"objectReader", b"()I"), (b"objectPublisher", b"()I")];
 const FRAME_LIMIT_ROOTS: &[(&[u8], &[u8])] = &[(b"frameLimit", b"()I"), (b"busy", b"()I")];
 const HELPER_ROOTS: &[(&[u8], &[u8])] = &[(b"helperResult", b"()I"), (b"busy", b"()I")];
-const OBJECT_LIMIT_ROOTS: &[(&[u8], &[u8])] = &[(b"allocateUntilLimit", b"()I"), (b"busy", b"()I")];
 
 struct TempDir(PathBuf);
 
@@ -118,6 +117,7 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
     let mut restored_continuation = Vec::new();
     for _ in 0..10_000 {
         match vm.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced {
                 thread_id,
                 method_id,
@@ -150,6 +150,7 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
             }
         }
         match restored.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced {
                 thread_id,
                 method_id,
@@ -405,6 +406,7 @@ fn scheduler_steps_until_complete(vm: &mut SchedulerMachine) -> Vec<SchedulerSte
     for _ in 0..10_000 {
         let step = vm.step();
         match step {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced { .. }
             | SchedulerStep::Returned { .. }
             | SchedulerStep::Uncaught { .. } => steps.push(step),
@@ -437,11 +439,58 @@ fn aggregate_frame_limit_failure_is_atomic_and_freezes_peers() {
 
 #[test]
 fn object_limit_failure_is_atomic_and_freezes_peers() {
-    let program =
-        IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, OBJECT_LIMIT_ROOTS)
-            .expect("prepare shared object-limit roots");
+    let program = IntProgram::prepare_scheduler_bundle_from_jar(
+        include_bytes!("fixtures/gc-proof-45_3.jar"),
+        &[
+            (b"GcProof", b"retainAll", b"()I"),
+            (b"GcProof", b"makeGarbage", b"()I"),
+        ],
+    )
+    .expect("prepare live-chain and allocation peer roots");
     let mut vm = SchedulerMachine::new(program).unwrap();
     assert_scheduler_failure_atomic(&mut vm, ExecutionError::ObjectLimitExceeded, 64);
+}
+
+#[test]
+fn unreachable_allocations_collect_without_spending_the_selected_quantum() {
+    let program = IntProgram::prepare_scheduler_program_from_bytes(
+        SCHEDULER_PROOF,
+        &[(b"allocateUntilLimit", b"()I"), (b"busy", b"()I")],
+    )
+    .unwrap();
+    let mut vm = SchedulerMachine::new(program).unwrap();
+    let mut collected = false;
+    for _ in 0..10_000 {
+        let selected = vm.selected_thread_id();
+        let ready = vm.ready_order().collect::<Vec<_>>();
+        let quantum = vm.remaining_quantum();
+        let frames = [
+            vm.thread_frames(1).unwrap().to_vec(),
+            vm.thread_frames(2).unwrap().to_vec(),
+        ];
+        match vm.step() {
+            SchedulerStep::GarbageCollected { objects } => {
+                assert!(objects > 0);
+                assert_eq!(vm.selected_thread_id(), selected);
+                assert_eq!(vm.ready_order().collect::<Vec<_>>(), ready);
+                assert_eq!(vm.remaining_quantum(), quantum);
+                assert_eq!(vm.thread_frames(1).unwrap(), frames[0]);
+                assert_eq!(vm.thread_frames(2).unwrap(), frames[1]);
+                collected = true;
+            }
+            SchedulerStep::Advanced { .. } | SchedulerStep::Returned { .. } => {}
+            SchedulerStep::Complete => {
+                assert!(collected);
+                assert_eq!(
+                    vm.thread_terminal_outcome(1),
+                    Some(SchedulerTerminalOutcome::Returned(65))
+                );
+                return;
+            }
+            step => panic!("unexpected allocation/peer stop: {step:?}"),
+        }
+    }
+    panic!("allocation/peer roots did not complete");
 }
 
 fn assert_scheduler_failure_atomic(
@@ -460,8 +509,11 @@ fn assert_scheduler_failure_atomic(
         let objects_before = vm.object_count();
         let published_before = vm.static_field(b"published", b"I");
         let shared_before = vm.static_field(b"shared", b"LSchedulerProof;");
+        let retained_count = vm.static_field(b"retainedCount", b"I");
+        let retained_head = vm.static_field(b"retainedHead", b"LGcNode;");
 
         match vm.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced { .. } | SchedulerStep::Returned { .. } => {}
             SchedulerStep::Uncaught { .. } => panic!("resource fixture threw unexpectedly"),
             SchedulerStep::ExecutionFailed(failure) => {
@@ -478,6 +530,8 @@ fn assert_scheduler_failure_atomic(
                     vm.static_field(b"shared", b"LSchedulerProof;"),
                     shared_before
                 );
+                assert_eq!(vm.static_field(b"retainedCount", b"I"), retained_count);
+                assert_eq!(vm.static_field(b"retainedHead", b"LGcNode;"), retained_head);
                 assert_eq!(vm.object_count(), expected_objects);
                 if expected_reason == ExecutionError::CallDepthExceeded {
                     assert_eq!(
@@ -757,6 +811,7 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
     use std::fmt::Write as _;
     for _ in 0..10_000 {
         let (thread_id, method_id, pc, outcome) = match vm.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced {
                 thread_id,
                 method_id,

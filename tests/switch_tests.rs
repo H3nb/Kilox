@@ -46,6 +46,7 @@ fn frames_before_and_after_switches_restore_at_every_instruction() {
                 assert_eq!(restored.run(2_000), Some(0));
                 assert_eq!(restored, expected);
                 match source.step() {
+                    Step::GarbageCollected { .. } => continue,
                     Step::Advanced { .. } => {}
                     Step::Returned(0) => break,
                     step => panic!("unexpected switch stop: {step:?}"),

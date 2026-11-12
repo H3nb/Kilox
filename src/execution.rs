@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod gc;
 mod lcdui;
 mod switch;
 mod ui;
@@ -41,6 +42,9 @@ const SCHEDULER_UI_RUNTIME_VERSION: u16 = 23;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
+const EXPLICIT_HEAP_FORMAT_VERSION: u16 = 11;
+const EXPLICIT_HEAP_RUNTIME_VERSION: u16 = 14;
+const SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION: u16 = 25;
 const REFERENCE_CHECK_RUNTIME_VERSION: u16 = 13;
 const SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION: u16 = 24;
 pub(crate) const MAX_LCDUI_CHECKPOINT_BYTES: usize = 12 * 1024 * 1024;
@@ -6509,6 +6513,8 @@ fn runtime_value_assignable(
 pub enum ExecutionError {
     CallDepthExceeded,
     ObjectLimitExceeded,
+    ObjectIdExhausted,
+    InvalidHeapState,
     ArrayLimitExceeded,
     AllocationFailed,
     ImageLimitExceeded,
@@ -6757,6 +6763,7 @@ pub struct IntMachine {
     program: IntProgram,
     frames: Vec<IntFrame>,
     objects: Vec<ObjectRecord>,
+    next_object_id: u64,
     static_fields: Vec<Value>,
     outcome: MachineOutcome,
     pending_host_call: Option<PendingHostCall>,
@@ -6771,6 +6778,7 @@ impl PartialEq for IntMachine {
         self.program == other.program
             && self.frames == other.frames
             && self.objects == other.objects
+            && self.next_object_id == other.next_object_id
             && self.static_fields == other.static_fields
             && self.outcome == other.outcome
             && self.pending_host_call == other.pending_host_call
@@ -6784,6 +6792,10 @@ impl Eq for IntMachine {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
+    /// Completed a collection safepoint without executing or advancing an instruction.
+    GarbageCollected {
+        objects: usize,
+    },
     Advanced {
         next_pc: usize,
     },
@@ -6845,6 +6857,10 @@ pub struct SchedulerHostPrecondition {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SchedulerStep {
+    /// Global collection leaves guest PCs, virtual time and the selected quantum unchanged.
+    GarbageCollected {
+        objects: usize,
+    },
     Advanced {
         thread_id: u64,
         method_id: usize,
@@ -6972,6 +6988,7 @@ impl IntMachine {
             program: self.program.clone(),
             frames: self.frames.clone(),
             objects: self.objects.clone(),
+            next_object_id: self.next_object_id,
             static_fields: self.static_fields.clone(),
             outcome: self.outcome,
             pending_host_call: self.pending_host_call,
@@ -6985,13 +7002,25 @@ impl IntMachine {
         }
     }
 
-    fn next_object_id(&self) -> Result<ObjectId, ExecutionError> {
-        self.objects
-            .last()
-            .map_or(0, |object| object.id.0)
+    fn available_object_id(&self) -> Result<ObjectId, ExecutionError> {
+        self.next_object_id
             .checked_add(1)
-            .map(ObjectId)
-            .ok_or(ExecutionError::ObjectLimitExceeded)
+            .ok_or(ExecutionError::ObjectIdExhausted)?;
+        Ok(ObjectId(self.next_object_id))
+    }
+
+    fn consume_object_id(&mut self, id: ObjectId) {
+        debug_assert_eq!(self.next_object_id, id.0);
+        self.next_object_id = id.0.checked_add(1).expect("reserved object identity");
+    }
+
+    fn needs_explicit_heap_ids(&self) -> bool {
+        self.next_object_id != self.objects.len() as u64 + 1
+            || self
+                .objects
+                .iter()
+                .enumerate()
+                .any(|(index, object)| object.id.0 != index as u64 + 1)
     }
 
     fn host_handle(&self, id: ObjectId) -> HostObjectHandle {
@@ -7084,6 +7113,7 @@ impl IntMachine {
             program,
             frames: Vec::new(),
             objects: Vec::new(),
+            next_object_id: 1,
             ui: None,
             static_fields,
             outcome: MachineOutcome::Running,
@@ -7203,7 +7233,7 @@ impl IntMachine {
                 ObjectBody::ByteArray(values.into_boxed_slice())
             }
         };
-        let id = self.next_object_id()?;
+        let id = self.available_object_id()?;
         self.objects.push(ObjectRecord {
             id,
             class: kind.class(),
@@ -7211,6 +7241,7 @@ impl IntMachine {
             throwable_trace: None,
             body,
         });
+        self.consume_object_id(id);
         Ok(id)
     }
 
@@ -7248,7 +7279,7 @@ impl IntMachine {
                 .ok_or(ExecutionError::UnsupportedClassOperation)?;
             fields.push(default_value(field.value_type));
         }
-        let id = self.next_object_id()?;
+        let id = self.available_object_id()?;
         self.objects.push(ObjectRecord {
             id,
             class,
@@ -7256,6 +7287,7 @@ impl IntMachine {
             throwable_trace: None,
             body: ObjectBody::Instance(fields),
         });
+        self.consume_object_id(id);
         Ok(id)
     }
 
@@ -7546,6 +7578,7 @@ impl IntMachine {
 
         self.static_fields = candidate.static_fields;
         self.objects = candidate.objects;
+        self.next_object_id = candidate.next_object_id;
         self.frames = candidate.frames;
         self.pending_host_call = candidate.pending_host_call;
         self.next_request_sequence = candidate.next_request_sequence;
@@ -7693,7 +7726,7 @@ impl IntMachine {
             return Step::Failed(ExecutionError::ObjectLimitExceeded);
         }
         let trace = self.creation_trace(fault_pc).into_boxed_slice();
-        let id = match self.next_object_id() {
+        let id = match self.available_object_id() {
             Ok(id) => id,
             Err(reason) => {
                 self.outcome = MachineOutcome::Failed(reason);
@@ -7707,6 +7740,7 @@ impl IntMachine {
             throwable_trace: Some(trace),
             body: ObjectBody::Instance(Vec::new()),
         });
+        self.consume_object_id(id);
         self.dispatch_throw(id, fault_pc, owns_monitor)
     }
 
@@ -7879,6 +7913,26 @@ impl IntMachine {
     }
 
     fn step_with_reserved_frames(&mut self, reserved_frames: usize) -> Step {
+        if self.outcome == MachineOutcome::Running
+            && self
+                .frames
+                .last()
+                .and_then(|frame| gc::allocation_need(&self.program, frame))
+                .is_some_and(|need| gc::under_pressure(self, need))
+        {
+            match self.plan_collection(&[], &[]) {
+                Ok(plan) if plan.reclaimed > 0 => {
+                    let objects = plan.reclaimed;
+                    self.apply_collection(plan, &mut []);
+                    return Step::GarbageCollected { objects };
+                }
+                Ok(_) => {}
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
+        }
         self.step_with_scheduler_context(reserved_frames, None)
     }
 
@@ -8025,15 +8079,17 @@ impl IntMachine {
             }
             let valid_receiver = match receiver {
                 // Constructor launch reserves the sole admitted MIDlet as object 1.
-                Value::Object(ObjectId(1)) => self.objects.first().is_some_and(|object| {
-                    self.program
-                        .class_environment
-                        .is_assignable(object.class, owner)
-                        && self
-                            .program
+                Value::Object(ObjectId(1)) => {
+                    heap_object(&self.objects, ObjectId(1)).is_some_and(|object| {
+                        self.program
                             .class_environment
-                            .is_class_assignable(object.class, ClassId::Midlet)
-                }),
+                            .is_assignable(object.class, owner)
+                            && self
+                                .program
+                                .class_environment
+                                .is_class_assignable(object.class, ClassId::Midlet)
+                    })
+                }
                 _ => false,
             };
             if !valid_receiver {
@@ -8922,7 +8978,7 @@ impl IntMachine {
                 | Step::MonitorBlocked(_)
                 | Step::TimerBlocked { .. }
                 | Step::AlreadyUncaught(_) => return None,
-                Step::Advanced { .. } => {}
+                Step::Advanced { .. } | Step::GarbageCollected { .. } => {}
             }
         }
         None
@@ -9218,7 +9274,7 @@ impl SchedulerMachine {
     pub(crate) fn launch_receiver_id(&self) -> Option<ObjectId> {
         let owner = self.engine.program.launch_constructor()?.owner;
         // Constructor launch reserves the first heap object before executing guest code.
-        let object = self.engine.objects.first()?;
+        let object = heap_object(&self.engine.objects, ObjectId(1))?;
         (object.class == owner && object.construction_complete).then_some(ObjectId(1))
     }
 
@@ -9811,6 +9867,43 @@ impl SchedulerMachine {
         if let Some(failure) = self.failure {
             return SchedulerStep::AlreadyFailed(failure);
         }
+        let need = self
+            .selected
+            .and_then(|id| self.context(id))
+            .and_then(|context| context.frames.last())
+            .and_then(|frame| gc::allocation_need(&self.engine.program, frame));
+        let pressure = need.is_some_and(|need| gc::under_pressure(&self.engine, need))
+            || services.is_some()
+                && self.ui_work_ready()
+                && gc::under_pressure(&self.engine, gc::AllocationNeed::Object);
+        if pressure {
+            match self.engine.plan_collection(&self.contexts, &self.monitors) {
+                Ok(plan) if plan.reclaimed > 0 => {
+                    let objects = plan.reclaimed;
+                    self.engine.apply_collection(plan, &mut self.monitors);
+                    return SchedulerStep::GarbageCollected { objects };
+                }
+                Ok(_) => {}
+                Err(reason) => {
+                    let thread_id = self.selected.unwrap_or(1);
+                    let frame = self
+                        .context(thread_id)
+                        .and_then(|context| context.frames.last());
+                    let method_id = frame.map_or(self.engine.program.entry, |frame| frame.method);
+                    let pc = frame.map_or(0, |frame| {
+                        self.engine.program.methods[frame.method].instructions[frame.position].pc
+                    });
+                    let failure = SchedulerFailure {
+                        thread_id,
+                        method_id,
+                        pc,
+                        reason,
+                    };
+                    self.failure = Some(failure);
+                    return SchedulerStep::ExecutionFailed(failure);
+                }
+            }
+        }
         if let Some(handler) = &services {
             self.wake_due_timers(handler.now_nanos());
         }
@@ -9970,7 +10063,8 @@ impl SchedulerMachine {
                     reason,
                 })
             }
-            Step::AwaitingHost
+            Step::GarbageCollected { .. }
+            | Step::AwaitingHost
             | Step::HostTerminated(_)
             | Step::AlreadyHostTerminated(_)
             | Step::AlreadyReturned(_)
@@ -10011,7 +10105,8 @@ impl SchedulerMachine {
     ) -> SchedulerRunStop {
         for _ in 0..budget.min(MAX_RUN_STEPS) {
             match step(self) {
-                SchedulerStep::Advanced { .. }
+                SchedulerStep::GarbageCollected { .. }
+                | SchedulerStep::Advanced { .. }
                 | SchedulerStep::Returned { .. }
                 | SchedulerStep::ReturnedVoid { .. }
                 | SchedulerStep::Uncaught { .. }
@@ -10141,6 +10236,7 @@ impl SchedulerMachine {
         self.engine.ui = candidate.ui;
         self.engine.static_fields = candidate.static_fields;
         self.engine.objects = candidate.objects;
+        self.engine.next_object_id = candidate.next_object_id;
         self.monitors = candidate.monitors;
         self.contexts = candidate.contexts;
         self.ready = candidate.ready;
@@ -10245,6 +10341,7 @@ impl SchedulerMachine {
 struct CheckpointWriter {
     bytes: Vec<u8>,
     limit: usize,
+    explicit_ids: bool,
 }
 
 impl CheckpointWriter {
@@ -10252,6 +10349,7 @@ impl CheckpointWriter {
         Self {
             bytes: Vec::new(),
             limit,
+            explicit_ids: false,
         }
     }
 
@@ -10276,8 +10374,12 @@ impl CheckpointWriter {
     }
 
     fn object_id(&mut self, id: ObjectId) -> Result<(), CheckpointError> {
-        let encoded = u16::try_from(id.0).map_err(|_| CheckpointError::UnsupportedState)?;
-        self.u16(usize::from(encoded))
+        if self.explicit_ids {
+            self.u64(id.0)
+        } else {
+            let encoded = u16::try_from(id.0).map_err(|_| CheckpointError::UnsupportedState)?;
+            self.u16(usize::from(encoded))
+        }
     }
 
     fn u16(&mut self, value: usize) -> Result<(), CheckpointError> {
@@ -10409,7 +10511,15 @@ fn encode_checkpoint(
     }
     let features = HeapFeatures::of(&machine.program);
     let limit = features.limit();
+    validate_heap_counter(&machine.objects, machine.next_object_id)?;
+    let explicit_ids = machine.needs_explicit_heap_ids();
+    let format_version = if explicit_ids {
+        EXPLICIT_HEAP_FORMAT_VERSION
+    } else {
+        features.format()
+    };
     let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
+    payload.explicit_ids = explicit_ids;
     encode_program_identity(&mut payload, identity)?;
     let pending = match machine.outcome {
         MachineOutcome::Running if machine.pending_host_call.is_none() => None,
@@ -10432,6 +10542,9 @@ fn encode_checkpoint(
         encode_value(&mut payload, Some(*value))?;
     }
     payload.u16(machine.objects.len())?;
+    if explicit_ids {
+        payload.u64(machine.next_object_id)?;
+    }
     for (index, object) in machine.objects.iter().enumerate() {
         encode_object_record(&mut payload, index + 1, object, features)?;
     }
@@ -10471,8 +10584,15 @@ fn encode_checkpoint(
 
     let mut image = CheckpointWriter::new(limit);
     image.push(CHECKPOINT_MAGIC)?;
-    image.push(&features.format().to_be_bytes())?;
-    image.push(&features.runtime().to_be_bytes())?;
+    image.push(&format_version.to_be_bytes())?;
+    image.push(
+        &(if explicit_ids {
+            EXPLICIT_HEAP_RUNTIME_VERSION
+        } else {
+            features.runtime()
+        })
+        .to_be_bytes(),
+    )?;
     image.u32(payload.bytes.len())?;
     image.push(&[0, 0, 0, 0])?;
     image.push(&payload.bytes)?;
@@ -10507,11 +10627,24 @@ fn encode_value(
 struct CheckpointReader<'a> {
     bytes: &'a [u8],
     offset: usize,
+    explicit_ids: bool,
 }
 
 impl<'a> CheckpointReader<'a> {
     fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, offset: 0 }
+        Self {
+            bytes,
+            offset: 0,
+            explicit_ids: false,
+        }
+    }
+
+    fn object_id(&mut self) -> Result<ObjectId, CheckpointError> {
+        if self.explicit_ids {
+            self.u64().map(ObjectId)
+        } else {
+            self.u16().map(|value| ObjectId(value as u64))
+        }
     }
 
     fn take(&mut self, count: usize) -> Result<&'a [u8], CheckpointError> {
@@ -10572,6 +10705,7 @@ impl<'a> CheckpointReader<'a> {
 struct CheckpointCandidate {
     static_fields: Vec<Value>,
     objects: Vec<ObjectRecord>,
+    next_object_id: u64,
     frames: Vec<IntFrame>,
     outcome: MachineOutcome,
     pending_host_call: Option<PendingHostCall>,
@@ -10582,6 +10716,7 @@ struct SchedulerCheckpointCandidate {
     ui: Option<ui::UiState>,
     static_fields: Vec<Value>,
     objects: Vec<ObjectRecord>,
+    next_object_id: u64,
     monitors: Vec<Option<MonitorRecord>>,
     contexts: Vec<SchedulerContext>,
     ready: VecDeque<u64>,
@@ -10628,11 +10763,18 @@ fn decode_checkpoint(
         return Err(CheckpointError::InvalidHeader);
     }
     let format_version = u16::from_be_bytes(image[8..10].try_into().expect("header slice"));
-    if format_version != features.format() {
+    let explicit_ids = format_version == EXPLICIT_HEAP_FORMAT_VERSION;
+    if !explicit_ids && format_version != features.format() {
         return Err(CheckpointError::UnsupportedFormatVersion);
     }
     let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
-    if runtime_version != features.runtime() {
+    if runtime_version
+        != if explicit_ids {
+            EXPLICIT_HEAP_RUNTIME_VERSION
+        } else {
+            features.runtime()
+        }
+    {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
     let payload_len = u32::from_be_bytes(image[12..16].try_into().expect("header slice")) as usize;
@@ -10645,6 +10787,7 @@ fn decode_checkpoint(
     }
 
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
+    reader.explicit_ids = explicit_ids;
     verify_program_identity(&mut reader, identity)?;
     let outcome_tag = reader.u8()?;
     let next_request_sequence = reader.u64()?;
@@ -10682,6 +10825,11 @@ fn decode_checkpoint(
     }
 
     let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+    let next_object_id = if explicit_ids {
+        reader.u64()?
+    } else {
+        object_count as u64 + 1
+    };
     let mut objects = Vec::new();
     objects
         .try_reserve_exact(object_count)
@@ -10696,6 +10844,7 @@ fn decode_checkpoint(
             &mut budget,
         )?);
     }
+    validate_heap_counter(&objects, next_object_id)?;
     let frame_count = bounded_count(reader.u16()?, MAX_FRAMES)?;
     if frame_count == 0 {
         return Err(CheckpointError::InvalidFrame);
@@ -10722,7 +10871,7 @@ fn decode_checkpoint(
         };
         let invocation_receiver = match reader.u8()? {
             0 => None,
-            1 => Some(ObjectId(reader.u16()? as u64)),
+            1 => Some(reader.object_id()?),
             _ => return Err(CheckpointError::InvalidEncoding),
         };
         let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
@@ -10787,6 +10936,7 @@ fn decode_checkpoint(
     Ok(CheckpointCandidate {
         static_fields,
         objects,
+        next_object_id,
         frames,
         outcome,
         pending_host_call,
@@ -10811,7 +10961,7 @@ fn decode_value(
         0 => Err(CheckpointError::InvalidEncoding),
         1 => Ok(Some(Value::Int(reader.i32()?))),
         2 => Ok(Some(Value::Null)),
-        3 => Ok(Some(Value::Object(ObjectId(reader.u16()? as u64)))),
+        3 => Ok(Some(Value::Object(reader.object_id()?))),
         4 => Ok(Some(Value::Long(reader.i64()?))),
         _ => Err(CheckpointError::InvalidEncoding),
     }
@@ -10894,10 +11044,10 @@ fn encode_object_record(
     object: &ObjectRecord,
     features: HeapFeatures,
 ) -> Result<(), CheckpointError> {
-    if object.id.0 != id as u64 {
+    if !writer.explicit_ids && object.id.0 != id as u64 {
         return Err(CheckpointError::UnsupportedState);
     }
-    writer.u16(id)?;
+    writer.object_id(object.id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
     if (!features.reference_checks && object.class == ClassId::ClassCastException)
@@ -10962,7 +11112,8 @@ fn decode_object_record(
     features: HeapFeatures,
     budget: &mut HeapDecodeBudget,
 ) -> Result<ObjectRecord, CheckpointError> {
-    if reader.u16()? != expected_id {
+    let id = reader.object_id()?;
+    if id.0 == 0 || (!reader.explicit_ids && id.0 != expected_id as u64) {
         return Err(CheckpointError::InvalidObjectGraph);
     }
     let class = class_from_tag(reader.u16()?, environment)?;
@@ -10985,7 +11136,7 @@ fn decode_object_record(
             return Err(CheckpointError::InvalidObjectGraph);
         }
         ObjectBody::Display {
-            midlet: ObjectId(reader.u16()? as u64),
+            midlet: reader.object_id()?,
         }
     } else if is_lcdui_object_class(class) {
         if !construction_complete {
@@ -11054,7 +11205,7 @@ fn decode_object_record(
         _ => return Err(CheckpointError::InvalidEncoding),
     };
     Ok(ObjectRecord {
-        id: ObjectId(expected_id as u64),
+        id,
         class,
         construction_complete,
         throwable_trace,
@@ -11306,10 +11457,20 @@ fn encode_scheduler_checkpoint(
     }
     let features = HeapFeatures::of(&machine.engine.program);
     let limit = features.limit();
+    validate_heap_counter(&machine.engine.objects, machine.engine.next_object_id)?;
+    let explicit_ids = machine.engine.needs_explicit_heap_ids();
+    let format_version = if explicit_ids {
+        EXPLICIT_HEAP_FORMAT_VERSION
+    } else {
+        features.format()
+    };
     let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
+    payload.explicit_ids = explicit_ids;
     encode_program_identity(&mut payload, identity)?;
     let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
-    let runtime_version = if is_midlet_runtime_version(expected_runtime)
+    let runtime_version = if explicit_ids {
+        SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
+    } else if is_midlet_runtime_version(expected_runtime)
         || features.ui
         || features.arrays
         || features.lcdui
@@ -11345,6 +11506,9 @@ fn encode_scheduler_checkpoint(
         encode_value(&mut payload, Some(*value))?;
     }
     payload.u16(machine.engine.objects.len())?;
+    if explicit_ids {
+        payload.u64(machine.engine.next_object_id)?;
+    }
     for (index, object) in machine.engine.objects.iter().enumerate() {
         encode_object_record(&mut payload, index + 1, object, features)?;
     }
@@ -11374,7 +11538,14 @@ fn encode_scheduler_checkpoint(
         if monitor.reentry_count == 0 {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        payload.u16(index + 1)?;
+        payload.object_id(
+            machine
+                .engine
+                .objects
+                .get(index)
+                .ok_or(CheckpointError::InvalidObjectGraph)?
+                .id,
+        )?;
         payload.u64(owner)?;
         payload.u32(
             usize::try_from(monitor.reentry_count).map_err(|_| CheckpointError::InvalidEncoding)?,
@@ -11464,7 +11635,7 @@ fn encode_scheduler_checkpoint(
 
     let mut image = CheckpointWriter::new(limit);
     image.push(CHECKPOINT_MAGIC)?;
-    image.push(&features.format().to_be_bytes())?;
+    image.push(&format_version.to_be_bytes())?;
     image.push(&runtime_version.to_be_bytes())?;
     image.u32(payload.bytes.len())?;
     image.push(&[0, 0, 0, 0])?;
@@ -11487,7 +11658,8 @@ fn decode_scheduler_checkpoint(
         return Err(CheckpointError::InvalidHeader);
     }
     let format_version = u16::from_be_bytes(image[8..10].try_into().expect("header slice"));
-    if format_version != features.format() {
+    let explicit_ids = format_version == EXPLICIT_HEAP_FORMAT_VERSION;
+    if !explicit_ids && format_version != features.format() {
         return Err(CheckpointError::UnsupportedFormatVersion);
     }
     let runtime_version = u16::from_be_bytes(image[10..12].try_into().expect("header slice"));
@@ -11511,7 +11683,11 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_ARITHMETIC_RUNTIME_VERSION
             | SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
             | SCHEDULER_UI_RUNTIME_VERSION
+            | SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
     ) {
+        return Err(CheckpointError::UnsupportedRuntimeVersion);
+    }
+    if explicit_ids != (runtime_version == SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
     let payload_len = u32::from_be_bytes(image[12..16].try_into().expect("header slice")) as usize;
@@ -11524,9 +11700,15 @@ fn decode_scheduler_checkpoint(
     }
 
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
+    reader.explicit_ids = explicit_ids;
     verify_program_identity(&mut reader, identity)?;
-    let expected_runtime = scheduler_runtime_version(program, identity);
-    let fixed_profile = features.ui
+    let expected_runtime = if explicit_ids {
+        SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
+    } else {
+        scheduler_runtime_version(program, identity)
+    };
+    let fixed_profile = explicit_ids
+        || features.ui
         || features.arrays
         || features.lcdui
         || features.reference_checks
@@ -11547,7 +11729,8 @@ fn decode_scheduler_checkpoint(
         return Err(CheckpointError::ProgramMismatch);
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
-    let flexible_contexts = is_midlet_runtime_version(runtime_version)
+    let flexible_contexts = explicit_ids
+        || is_midlet_runtime_version(runtime_version)
         || features.ui
         || features.arrays
         || features.lcdui
@@ -11610,6 +11793,11 @@ fn decode_scheduler_checkpoint(
     }
 
     let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+    let next_object_id = if explicit_ids {
+        reader.u64()?
+    } else {
+        object_count as u64 + 1
+    };
     let mut objects = Vec::new();
     objects
         .try_reserve_exact(object_count)
@@ -11624,6 +11812,7 @@ fn decode_scheduler_checkpoint(
             &mut budget,
         )?);
     }
+    validate_heap_counter(&objects, next_object_id)?;
     let ui = if features.ui {
         Some(ui::decode(&mut reader)?)
     } else {
@@ -11637,11 +11826,9 @@ fn decode_scheduler_checkpoint(
     monitors.resize_with(MAX_OBJECTS, || None);
     let mut queued_context_count = 0usize;
     for _ in 0..monitor_count {
-        let object_id = reader.u16()?;
-        let object_index = object_id
-            .checked_sub(1)
-            .filter(|index| *index < object_count)
-            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        let object_id = reader.object_id()?;
+        let object_index =
+            object_index(&objects, object_id).ok_or(CheckpointError::InvalidObjectGraph)?;
         if monitors[object_index].is_some() {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -11696,9 +11883,7 @@ fn decode_scheduler_checkpoint(
         let terminal = match reader.u8()? {
             0 => None,
             1 => Some(SchedulerTerminalOutcome::Returned(reader.i32()?)),
-            2 => Some(SchedulerTerminalOutcome::Uncaught(ObjectId(
-                reader.u16()? as u64
-            ))),
+            2 => Some(SchedulerTerminalOutcome::Uncaught(reader.object_id()?)),
             3 if runtime_version >= SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION => {
                 Some(SchedulerTerminalOutcome::ReturnedVoid)
             }
@@ -11715,7 +11900,7 @@ fn decode_scheduler_checkpoint(
         };
         let blocked = match reader.u8()? {
             0 => None,
-            1 => Some(SchedulerBlock::Monitor(ObjectId(reader.u16()? as u64))),
+            1 => Some(SchedulerBlock::Monitor(reader.object_id()?)),
             2 if runtime_version >= SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION => {
                 Some(SchedulerBlock::Timer {
                     deadline: reader.u64()?,
@@ -11761,7 +11946,7 @@ fn decode_scheduler_checkpoint(
             };
             let invocation_receiver = match reader.u8()? {
                 0 => None,
-                1 => Some(ObjectId(reader.u16()? as u64)),
+                1 => Some(reader.object_id()?),
                 _ => return Err(CheckpointError::InvalidEncoding),
             };
             let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
@@ -11809,6 +11994,7 @@ fn decode_scheduler_checkpoint(
         ui,
         static_fields,
         objects,
+        next_object_id,
         monitors,
         contexts,
         ready,
@@ -12163,9 +12349,7 @@ fn validate_scheduler_checkpoint_state(
     validate_object_graph(program, static_fields, objects)?;
     ui::validate(ui, program, objects, contexts, next_thread_id)?;
     if let Some(constructor) = launch_constructor {
-        if objects
-            .first()
-            .is_none_or(|object| object.class != constructor.owner)
+        if heap_object(objects, ObjectId(1)).is_none_or(|object| object.class != constructor.owner)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -12217,7 +12401,8 @@ fn validate_scheduler_checkpoint_state(
         }
         if let Some(outcome) = context.terminal {
             if matches!(outcome, SchedulerTerminalOutcome::HostTerminated(_))
-                && next_request_sequence < 2
+                && (next_request_sequence < 2
+                    || !uses_session_service(program, SessionService::HostEcho))
             {
                 return Err(CheckpointError::InvalidEncoding);
             }
@@ -12713,6 +12898,17 @@ fn validate_throwable_trace(
     }
     Ok(())
 }
+fn validate_heap_counter(objects: &[ObjectRecord], next_id: u64) -> Result<(), CheckpointError> {
+    if next_id == 0
+        || objects.first().is_some_and(|object| object.id.0 == 0)
+        || objects.windows(2).any(|pair| pair[0].id.0 >= pair[1].id.0)
+        || objects.last().is_some_and(|object| object.id.0 >= next_id)
+    {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
+    Ok(())
+}
+
 fn validate_object_graph(
     program: &IntProgram,
     static_fields: &[Value],
@@ -13213,6 +13409,7 @@ mod tests {
     struct HostMachineSnapshot {
         frames: Vec<IntFrame>,
         objects: Vec<ObjectRecord>,
+        next_object_id: u64,
         static_fields: Vec<Value>,
         outcome: MachineOutcome,
         pending_host_call: Option<PendingHostCall>,
@@ -13224,6 +13421,7 @@ mod tests {
         HostMachineSnapshot {
             frames: machine.frames.clone(),
             objects: machine.objects.clone(),
+            next_object_id: machine.next_object_id,
             static_fields: machine.static_fields.clone(),
             outcome: machine.outcome,
             pending_host_call: machine.pending_host_call,
@@ -14353,8 +14551,25 @@ mod tests {
         let mut class = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
         let object_class = class_index(&class, b"java/lang/Object");
         let constructor = object_constructor_index(&class);
-        let mut bytes = vec![0x03, 0x3c]; // iconst_0; istore_1
-        let loop_pc = bytes.len();
+        let mut bytes = Vec::new();
+        // Distinct live locals keep every successful allocation reachable at the cap.
+        for local in 0..MAX_OBJECTS {
+            bytes.extend_from_slice(&[
+                0xbb,
+                (object_class >> 8) as u8,
+                object_class as u8,
+                0x59,
+                0xb7,
+                (constructor >> 8) as u8,
+                constructor as u8,
+            ]);
+            if local < 4 {
+                bytes.push(0x4b + local as u8); // astore_0 .. astore_3
+            } else {
+                bytes.extend_from_slice(&[0x3a, local as u8]); // astore index
+            }
+        }
+        let failing_new_pc = bytes.len();
         bytes.extend_from_slice(&[
             0xbb,
             (object_class >> 8) as u8,
@@ -14363,68 +14578,69 @@ mod tests {
             0xb7,
             (constructor >> 8) as u8,
             constructor as u8,
-            0x4b, // astore_0
-            0x84,
-            0x01,
-            0x01, // iinc 1, 1
-            0x1b, // iload_1
-            0x10,
-            (MAX_OBJECTS + 1) as u8,
-        ]);
-        let branch_pc = bytes.len();
-        let branch_offset = (loop_pc as i32 - branch_pc as i32) as i16;
-        bytes.extend_from_slice(&[
-            0xa1,
-            branch_offset.to_be_bytes()[0],
-            branch_offset.to_be_bytes()[1], // if_icmplt loop
+            0x57,
             0x03,
-            0xac, // iconst_0; ireturn
+            0xac,
         ]);
-        replace_evaluate_code(&mut class, &bytes, 2, 2);
+        replace_evaluate_code(&mut class, &bytes, 2, MAX_OBJECTS as u16);
         let program = prepare_reference(&class).unwrap();
         let mut vm = IntMachine::new(program);
 
-        while vm.object_count() < MAX_OBJECTS || vm.pc() != loop_pc {
-            assert!(matches!(vm.step(), Step::Advanced { .. }));
+        while vm.pc() != failing_new_pc {
+            assert!(matches!(
+                vm.step(),
+                Step::Advanced { .. } | Step::GarbageCollected { .. }
+            ));
         }
-        assert_eq!(vm.pc(), loop_pc);
+        assert_eq!(vm.object_count(), MAX_OBJECTS);
+        assert_eq!(vm.next_object_id, MAX_OBJECTS as u64 + 1);
+        assert_eq!(vm.pc(), failing_new_pc);
         assert_eq!(vm.operand_stack(), &[] as &[Value]);
+        assert_eq!(
+            &vm.locals()[..MAX_OBJECTS],
+            &(0..MAX_OBJECTS)
+                .map(|index| Some(Value::Object(ObjectId(index as u64 + 1))))
+                .collect::<Vec<_>>(),
+        );
         let before_pc = vm.pc();
         let before_stack = vm.operand_stack().to_vec();
         let before_locals = vm.locals().to_vec();
         let before_object_count = vm.object_count();
+        let before_next_object_id = vm.next_object_id;
 
         assert_eq!(vm.step(), Step::Failed(ExecutionError::ObjectLimitExceeded));
         assert_eq!(vm.pc(), before_pc);
         assert_eq!(vm.operand_stack(), before_stack);
         assert_eq!(vm.locals(), before_locals);
         assert_eq!(vm.object_count(), before_object_count);
+        assert_eq!(vm.next_object_id, before_next_object_id);
         assert_eq!(vm.failure(), Some(ExecutionError::ObjectLimitExceeded));
     }
 
     #[test]
     fn guest_object_limit_failure_leaves_the_failing_new_transition_atomic() {
         let mut entry_instructions = Vec::new();
-        for (pc, op) in [
-            Op::Push(0),
-            Op::StoreInt(1),
+        for local in 0..MAX_OBJECTS {
+            for op in [
+                Op::AllocateObject(ClassId::User(0)),
+                Op::Duplicate,
+                Op::Call(2),
+                Op::StoreReference(local),
+            ] {
+                let pc = entry_instructions.len();
+                entry_instructions.push(Instruction { pc, op });
+            }
+        }
+        let failing_new_pc = entry_instructions.len();
+        for op in [
             Op::AllocateObject(ClassId::User(0)),
             Op::Duplicate,
             Op::Call(2),
-            Op::StoreReference(0),
-            Op::LoadInt(1),
-            Op::Push(1),
-            Op::Add,
-            Op::StoreInt(1),
-            Op::LoadInt(1),
-            Op::Push((MAX_OBJECTS + 1) as i32),
-            Op::CompareBranch(Comparison::Less, 2),
+            Op::Pop,
             Op::Push(0),
             Op::ReturnInt,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ] {
+            let pc = entry_instructions.len();
             entry_instructions.push(Instruction { pc, op });
         }
         let methods = vec![
@@ -14432,7 +14648,7 @@ mod tests {
                 code_len: entry_instructions.len(),
                 instructions: entry_instructions,
                 max_stack: 2,
-                max_locals: 2,
+                max_locals: MAX_OBJECTS,
                 parameters: Vec::new(),
                 return_type: ReturnType::Int,
                 owner: ClassId::User(0),
@@ -14509,22 +14725,29 @@ mod tests {
             checkpoint_identity: None,
         });
 
-        while vm.object_count() < MAX_OBJECTS || vm.frames().len() != 1 || vm.frame_pc(0) != Some(2)
-        {
-            assert!(matches!(vm.step(), Step::Advanced { .. }));
+        while vm.frames().len() != 1 || vm.frame_pc(0) != Some(failing_new_pc) {
+            assert!(matches!(
+                vm.step(),
+                Step::Advanced { .. } | Step::GarbageCollected { .. }
+            ));
         }
         let frames_before = vm.frames().to_vec();
         let objects_before = vm.objects.clone();
-        assert_eq!(vm.pc(), 2);
         assert_eq!(
-            vm.frames()[0].locals()[1],
-            Some(Value::Int(MAX_OBJECTS as i32))
+            &vm.frames()[0].locals()[..MAX_OBJECTS],
+            &(0..MAX_OBJECTS)
+                .map(|index| Some(Value::Object(ObjectId(index as u64 + 1))))
+                .collect::<Vec<_>>(),
         );
+        assert_eq!(vm.object_count(), MAX_OBJECTS);
+        assert_eq!(vm.next_object_id, MAX_OBJECTS as u64 + 1);
+        let next_object_id_before = vm.next_object_id;
         assert_eq!(vm.step(), Step::Failed(ExecutionError::ObjectLimitExceeded));
         assert_eq!(vm.frames(), frames_before);
-        assert_eq!(vm.pc(), 2);
+        assert_eq!(vm.frame_pc(0), Some(failing_new_pc));
         assert_eq!(vm.objects, objects_before);
         assert_eq!(vm.object_count(), MAX_OBJECTS);
+        assert_eq!(vm.next_object_id, next_object_id_before);
     }
 
     #[test]
@@ -15918,9 +16141,15 @@ mod tests {
             &[0x0a, 0x09, 0x6d, 0x88, 0xac][..],
             &[0x0a, 0x09, 0x71, 0x88, 0xac][..],
         ] {
-            let mut vm = IntMachine::new(primitive_array_program(bytes, 4).unwrap());
+            let mut program = primitive_array_program(bytes, 4).unwrap();
+            program.methods[0].max_locals = MAX_OBJECTS;
+            program.methods[0]
+                .validate(&program.methods, &program.fields)
+                .unwrap();
+            let mut vm = IntMachine::new(program);
             assert!(matches!(vm.step(), Step::Advanced { .. }));
             assert!(matches!(vm.step(), Step::Advanced { .. }));
+            // Valid local references keep the synthetic heap records live at the faulting opcode.
             vm.objects = (0..MAX_OBJECTS)
                 .map(|index| ObjectRecord {
                     id: ObjectId(index as u64 + 1),
@@ -15930,11 +16159,17 @@ mod tests {
                     body: ObjectBody::Instance(Vec::new()),
                 })
                 .collect();
+            vm.next_object_id = MAX_OBJECTS as u64 + 1;
+            for (index, local) in vm.frames[0].locals.iter_mut().enumerate() {
+                *local = Some(Value::Object(ObjectId(index as u64 + 1)));
+            }
             let frames = vm.frames.clone();
             let objects = vm.objects.clone();
+            let next_object_id = vm.next_object_id;
             assert_eq!(vm.step(), Step::Failed(ExecutionError::ObjectLimitExceeded));
             assert_eq!(vm.frames, frames);
             assert_eq!(vm.objects, objects);
+            assert_eq!(vm.next_object_id, next_object_id);
         }
     }
 
@@ -16212,20 +16447,46 @@ mod tests {
             Some("java.lang.ClassCastException")
         );
         assert_eq!(validate_object_graph(&vm.program, &[], &vm.objects), Ok(()));
-        let mut exhausted = IntMachine::new(vm.program.clone());
+        let mut exhausted_program = vm.program.clone();
+        let entry_method = exhausted_program.entry;
+        exhausted_program.methods[entry_method].max_locals = MAX_OBJECTS - 1;
+        exhausted_program.methods[entry_method]
+            .validate(&exhausted_program.methods, &exhausted_program.fields)
+            .unwrap();
+        let mut exhausted = IntMachine::new(exhausted_program);
         assert!(matches!(exhausted.step(), Step::Advanced { .. }));
         assert!(matches!(exhausted.step(), Step::Advanced { .. }));
-        exhausted
-            .objects
-            .resize(MAX_OBJECTS, exhausted.objects[0].clone());
+        let Value::Object(array_id) = exhausted.operand_stack()[0] else {
+            panic!("the int array remains rooted on the checkcast operand stack")
+        };
+        let mut objects = Vec::with_capacity(MAX_OBJECTS);
+        objects.push(exhausted.objects[0].clone());
+        objects.extend((2..=MAX_OBJECTS).map(|id| ObjectRecord {
+            id: ObjectId(id as u64),
+            class: ClassId::Object,
+            construction_complete: true,
+            throwable_trace: None,
+            body: ObjectBody::Instance(Vec::new()),
+        }));
+        exhausted.objects = objects;
+        exhausted.next_object_id = MAX_OBJECTS as u64 + 1;
+        // Local slots root IDs 2..64 while the cast array remains on the operand stack.
+        for (index, local) in exhausted.frames[0].locals.iter_mut().enumerate() {
+            *local = Some(Value::Object(ObjectId(index as u64 + 2)));
+        }
+        assert_eq!(array_id, ObjectId(1));
+        assert_eq!(exhausted.object_count(), MAX_OBJECTS);
+        assert_eq!(exhausted.next_object_id, MAX_OBJECTS as u64 + 1);
         let frames = exhausted.frames.clone();
         let objects = exhausted.objects.clone();
+        let next_object_id = exhausted.next_object_id;
         assert_eq!(
             exhausted.step(),
             Step::Failed(ExecutionError::ObjectLimitExceeded)
         );
         assert_eq!(exhausted.frames, frames);
         assert_eq!(exhausted.objects, objects);
+        assert_eq!(exhausted.next_object_id, next_object_id);
         let old_features = HeapFeatures {
             reference_checks: false,
             ..HeapFeatures::of(&vm.program)
@@ -16785,6 +17046,7 @@ mod tests {
             let method_name = std::str::from_utf8(method.0).unwrap().to_owned();
             let pc = machine.frame_pc(depth).unwrap();
             match machine.step() {
+                Step::GarbageCollected { .. } => continue,
                 Step::Advanced { .. } => trace.push(format!("{method_name}@{pc}")),
                 Step::Returned(value) => {
                     trace.push(format!("{method_name}@{pc}"));
@@ -16880,6 +17142,7 @@ mod tests {
             throwable_trace: None,
             body: ObjectBody::Instance(fields),
         });
+        machine.engine.next_object_id = 2;
         machine.monitors[0] = Some(MonitorRecord {
             owner_thread: Some(1),
             reentry_count,

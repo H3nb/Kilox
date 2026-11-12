@@ -1064,13 +1064,40 @@ Frames, fields, monitor lookup, Image targets and screen leases use this
 identity resolution. Host handles still add a separate VM-timeline scope and
 remain non-rooting.
 
-This is a prerequisite for collection, not an implemented collector. The current
-allocator remains append-only with a 64-object bound. Existing checkpoint
-profiles still encode their original dense u16 identity sequence; encoding
-rejects records that do not match that sequence. Restore reconstructs explicit
-record identities from the validated sequence. No sparse heap, allocation
-counter, payload reclamation or expanded checkpoint format is admitted here.
-Monitor records remain aligned with storage slots; a collector must move that
-associated state together with the heap records. Before collection is enabled,
-its allocation bookkeeping and roots need bounded staged validation and
-different-process recovery evidence.
+The local collector reclaims unreachable records at allocation pressure, retaining
+at most 64 live records and the existing independent 4 MiB array/image payload
+budgets. This is a bounded host policy, not a Java ME heap-size guarantee.
+Automatic reclamation follows JVMS Second Edition
+[§3.5.3](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html);
+the marking algorithm and collection timing are independently chosen.
+
+Collection is an explicit `GarbageCollected { objects }` step before retrying
+an allocation-capable instruction or issuing a screen Graphics record. It
+executes no guest instruction, leaves PCs, scheduler quantum and virtual time
+unchanged, and consumes one bounded run-loop work unit. Pause prevents this
+transition. Planning validates referenced IDs and reserves bounded marking
+storage before mutation; applying a successful plan is non-fallible. A full
+live heap still reports `ObjectLimitExceeded` without changing the failing
+instruction's frames, heap or allocation counter. Payload and host allocation
+failures retain their explicit existing errors rather than claiming complete
+Java `OutOfMemoryError` behavior.
+
+Roots include every context's frames and immutable invocation receiver,
+including references in verifier-unusable locals, static fields, the launched
+receiver, uncaught outcomes, blocked monitor references and owned/queued
+monitors. UI Display/current/pending selections and active Canvas/Graphics
+leases are roots. Traversal follows instance fields, Display's MIDlet and
+Graphics image/screen targets. The Canvas metadata registry is weak and is
+pruned with collected records. Monitor storage moves with its retained object.
+Host inspection handles do not root objects; collecting their target expires
+them without changing the timeline scope.
+
+A durable monotonic next-ID counter starts at 1 and advances only when an
+allocation commits. Collection never recycles IDs. Counter exhaustion fails
+explicitly instead of wrapping. Checkpoints preserve this counter and sparse
+identities through the [explicit-ID profile](wp04-host-feasibility-contract.md#explicit-heap-identities-and-collection).
+Original fixtures exercise cyclic garbage, alias/array/long preservation,
+payload pressure, a fully reachable heap, repeated painting, and timer/paint
+continuations restored in different processes. This remains an unpublished
+execution experiment; it does not add weak-reference/finalizer APIs or clear
+the specification-use gate.

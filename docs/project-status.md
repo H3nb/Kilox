@@ -305,6 +305,10 @@ and pixels. Invalid UI graphs are rejected atomically before host authority
 reservation. CPU drawing remains at logical resolution; presentation/output
 size remains separate. No vendor 3D, shader, M3G or Mascot Capsule capability
 is implied. serviceRepaints, general high-level UI, fonts, dynamic resizing and
-GC remain open; the unchanged 64-object heap limits repeated painting. These
-local checks do not establish device/game compatibility, full MIDP, public CI
-or resolution of issue #30.
+full CLDC class-library coverage remain open. Local GC now reclaims unreachable
+records under object/payload pressure with monotonic IDs and explicit-ID
+checkpoints; the heap remains bounded at 64 live records. Cyclic garbage,
+retained aliases and post-collection timer/paint recovery have original checks.
+The [execution contract](wp02-execution-contract.md#explicit-heap-identities)
+owns roots and limitations. These local checks do not establish device/game
+compatibility, full MIDP, public CI or resolution of issue #30.

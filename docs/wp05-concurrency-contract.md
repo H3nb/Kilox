@@ -826,7 +826,9 @@ cannot execute under it, and later contexts never renew retained Graphics IDs.
 Unsupported exits remain explicit host failures rather than invented Java
 exceptions or continuation stubs. serviceRepaints is not admitted: its
 synchronous exception to event serialization requires further implementation.
-The fixed 64-object heap/no-GC bound limits repeated painting and is exercised
-without alias recycling. Owning [wire-10/session-v5 documentation](wp04-host-feasibility-contract.md#canvas-screen-and-ui-checkpoint-capability)
+The collector reclaims unreachable paint records without recycling logical
+IDs; the fixed 64-live-object bound still applies. Collection roots every
+context and owned/queued monitor and preserves aligned monitor storage; see
+the [execution contract](wp02-execution-contract.md#explicit-heap-identities). Owning [wire-10/session-v5 documentation](wp04-host-feasibility-contract.md#canvas-screen-and-ui-checkpoint-capability)
 defines complete staged restore validation. This is a headless LCDUI slice,
 not a passed G4/G5 gate, complete MIDP runtime or rights clearance.

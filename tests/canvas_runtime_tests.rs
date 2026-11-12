@@ -806,23 +806,27 @@ fn host_suspended_paint_serializes_input_and_validates_ui_before_reserving_host_
 }
 
 #[test]
-fn screen_graphics_identities_are_not_recycled_when_the_bounded_heap_is_full() {
+fn repeated_paint_collects_unreachable_graphics_without_recycling_retained_ids() {
     let mut vm = started();
     vm.drive(10, 1_000).unwrap();
     let first = reference(&vm, b"firstGraphics");
-    for _ in 0..60 {
+    for _ in 0..512 {
         input(&mut vm, KeyInput::Pressed(49));
-        vm.run(1_000).unwrap();
+        assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
         vm.drive(10, 1_000).unwrap();
+        assert!(vm.session().scheduler().object_count() <= 64);
     }
-    assert_eq!(vm.session().scheduler().object_count(), 64);
     assert_eq!(reference(&vm, b"firstGraphics"), first);
-    assert_ne!(reference(&vm, b"retained"), first);
-    input(&mut vm, KeyInput::Pressed(49));
+    let latest = reference(&vm, b"retained");
+    assert!(latest.logical_id() > 512);
+    assert_ne!(latest, first);
+    let core = vm.session().scheduler().checkpoint().unwrap();
+    assert_eq!(&core[8..12], &[0, 11, 0, 25]);
+    input(&mut vm, KeyInput::Pressed(51));
     assert!(
-        matches!(vm.run(1_000), Err(MidletError::Fault(MidletFault::Execution(failure))) if failure.reason == ExecutionError::ObjectLimitExceeded)
+        matches!(vm.run(1_000), Err(MidletError::Fault(MidletFault::Execution(failure)))
+        if failure.reason == ExecutionError::UnsupportedClassOperation)
     );
-    assert_eq!(vm.session().scheduler().object_count(), 64);
 }
 
 fn process_phase(phase: &str) -> MidletRuntime<'static> {
@@ -833,6 +837,16 @@ fn process_phase(phase: &str) -> MidletRuntime<'static> {
             vm.drive(10, 1_000).unwrap();
             input(&mut vm, KeyInput::Pressed(49));
             assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+        }
+        "collected" => {
+            vm.drive(10, 1_000).unwrap();
+            for index in 0..128 {
+                input(&mut vm, KeyInput::Pressed(49));
+                assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+                if index < 127 {
+                    vm.drive(10, 1_000).unwrap();
+                }
+            }
         }
         "foreground" => {
             vm.drive(10, 1_000).unwrap();
@@ -875,7 +889,13 @@ fn canvas_process_probe() {
     assert_eq!(field(&vm, b"marker"), 42);
     assert_eq!(
         field(&vm, b"paintCount"),
-        if phase == "timer" { 1 } else { 2 }
+        if phase == "timer" {
+            1
+        } else if phase == "collected" {
+            129
+        } else {
+            2
+        }
     );
     assert_eq!(
         vm.session().surface().pixels(),
@@ -907,7 +927,7 @@ fn fresh_processes_restore_timer_clipped_repaint_and_foreground_continuations() 
             .as_nanos()
     ));
     std::fs::create_dir(&directory).unwrap();
-    for phase in ["timer", "clipped", "foreground"] {
+    for phase in ["timer", "clipped", "foreground", "collected"] {
         let image = directory.join(format!("{phase}.image"));
         for mode in ["produce", "restore"] {
             let output = std::process::Command::new(std::env::current_exe().unwrap())

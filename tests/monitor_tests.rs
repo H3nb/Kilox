@@ -65,6 +65,7 @@ fn reach_reentrant_contender_block(vm: &mut SchedulerMachine) {
             return;
         }
         match vm.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced { .. }
             | SchedulerStep::Returned { .. }
             | SchedulerStep::Uncaught { .. }
@@ -91,6 +92,7 @@ fn finish(vm: &mut SchedulerMachine) -> Vec<SchedulerStep> {
     let mut steps = Vec::new();
     for _ in 0..20_000 {
         match vm.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Complete => return steps,
             SchedulerStep::Quiescent => panic!("unexpected blocked scheduler quiescence"),
             SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
@@ -278,6 +280,7 @@ fn all_contexts_blocked_on_monitors_is_checkpointable_quiescence() {
     let mut blocked = Vec::new();
     for _ in 0..10_000 {
         match source.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::MonitorBlocked {
                 thread_id, object, ..
             } => blocked.push((thread_id, object)),

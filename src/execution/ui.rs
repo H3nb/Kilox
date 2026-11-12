@@ -446,7 +446,7 @@ impl IntMachine {
                 self.objects
                     .try_reserve(1)
                     .map_err(|_| ExecutionError::AllocationFailed)?;
-                let id = self.next_object_id()?;
+                let id = self.available_object_id()?;
                 self.objects.push(ObjectRecord {
                     id,
                     class: ClassId::Display,
@@ -454,6 +454,7 @@ impl IntMachine {
                     body: ObjectBody::Display { midlet: receiver },
                     throwable_trace: None,
                 });
+                self.consume_object_id(id);
                 self.ui.as_mut().expect("UI").display = Some(id);
                 Ok(Some(Value::Object(id)))
             }
@@ -799,7 +800,7 @@ impl SchedulerMachine {
                 .objects
                 .try_reserve(1)
                 .map_err(|_| ExecutionError::AllocationFailed)?;
-            let graphics = self.engine.next_object_id()?;
+            let graphics = self.engine.available_object_id()?;
             let state = GraphicsState::from_parts(
                 ui.screen.dimensions(),
                 Point { x: 0, y: 0 },
@@ -827,6 +828,7 @@ impl SchedulerMachine {
                 self.engine.objects.pop();
                 return Err(error);
             }
+            self.engine.consume_object_id(graphics);
             ui.canvases
                 .iter_mut()
                 .find(|c| c.id == current)
@@ -914,9 +916,9 @@ fn boolean(reader: &mut CheckpointReader<'_>) -> Result<bool, CheckpointError> {
     }
 }
 fn optional_id(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, CheckpointError> {
-    Ok(match reader.u16()? {
-        0 => None,
-        id => Some(ObjectId(id as u64)),
+    Ok(match reader.object_id()? {
+        ObjectId(0) => None,
+        id => Some(id),
     })
 }
 
@@ -947,7 +949,7 @@ pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<UiState, Check
     let pending = match reader.u8()? {
         0 => None,
         1 => Some(None),
-        2 => Some(Some(ObjectId(reader.u16()? as u64))),
+        2 => Some(Some(reader.object_id()?)),
         _ => return Err(CheckpointError::InvalidEncoding),
     };
     let foreground = boolean(reader)?;
@@ -958,7 +960,7 @@ pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<UiState, Check
         .try_reserve_exact(count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for _ in 0..count {
-        let id = ObjectId(reader.u16()? as u64);
+        let id = reader.object_id()?;
         let sized = boolean(reader)?;
         let shown = boolean(reader)?;
         let dirty = if boolean(reader)? {
@@ -983,7 +985,7 @@ pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<UiState, Check
     let active = if boolean(reader)? {
         Some(UiActivation {
             context: reader.u64()?,
-            canvas: ObjectId(reader.u16()? as u64),
+            canvas: reader.object_id()?,
             kind: reader.u8()?,
             graphics: optional_id(reader)?,
         })

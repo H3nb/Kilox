@@ -104,6 +104,7 @@ fn completed_constructor_graph_and_outer_throwable_trace_restore() {
                 error => panic!("unexpected constructor checkpoint result: {error:?}"),
             }
             match source.step() {
+                Step::GarbageCollected { .. } => continue,
                 Step::Advanced { .. } => {}
                 Step::Returned(42) => break,
                 step => panic!("unexpected constructor stop: {step:?}"),

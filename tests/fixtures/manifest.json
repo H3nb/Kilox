@@ -186,7 +186,7 @@
       "preverified": false,
       "bytes": 982,
       "sha256": "993b3380a3c53f90e97578077faa837bc1d4e9572037740af20a817ba67e52f7",
-      "expected": "Ordered roots reader, thrower, publisher, busy reach one shared method table and heap. The producer checkpoint witness follows 44 instructions with thrower uncaught, publisher selected at PC 9 with 28 quantum instructions remaining, Ready IDs [4,1], reader at PC 0, published=1 and result=41. Fresh-process B matches the producer continuation; fresh-process C reads a valid-checksum saved result changed to 99. The two-root objectReader/objectPublisher case publishes one constructed Guest object through volatile SchedulerProof.shared, preserves its payload field through a version-7 checkpoint, and returns 73. frameLimit and allocateUntilLimit reach the aggregate frame and object resource failures. The finite helperResult root checkpoints while nested descend calls are suspended with caller prefix 5, restores the same continuation, and returns 5.",
+      "expected": "Ordered roots reader, thrower, publisher, busy reach one shared method table and heap. The producer checkpoint witness follows 44 instructions with thrower uncaught, publisher selected at PC 9 with 28 quantum instructions remaining, Ready IDs [4,1], reader at PC 0, published=1 and result=41. Fresh-process B matches the producer continuation; fresh-process C reads a valid-checksum saved result changed to 99. The two-root objectReader/objectPublisher case publishes one constructed Guest object through volatile SchedulerProof.shared, preserves its payload field through a version-7 checkpoint, and returns 73. frameLimit reaches the aggregate frame resource failure. allocateUntilLimit returns 65 after collecting unreachable objects without spending the selected scheduler quantum; live-object exhaustion is covered by GcProof.retainAll. The finite helperResult root checkpoints while nested descend calls are suspended with caller prefix 5, restores the same continuation, and returns 5.",
       "specification": "JVMS Second Edition §§2.5.1,4.5,4.6,4.7.3,4.8.2,4.9.4 and ch. 6 getstatic, putstatic, getfield, putfield, new, invokespecial, invokestatic, if_acmp*, if*, iinc; official CLDC 1.1 Throwable API. Volatile visibility follows the project sequential instruction order; the CLDC memory-model crosswalk remains unresolved. No CLDC StackMap, Thread API, MIDP, or certification claim"
     },
     {
@@ -1833,7 +1833,7 @@
       ],
       "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/gc-proof-classes target/gc-fixture-input/java/GcNode.java target/gc-fixture-input/java/GcProof.java target/gc-fixture-input/java/GcImageProof.java target/gc-fixture-input/api-lcdui/javax/microedition/lcdui/Image.java target/gc-fixture-input/api-lcdui/javax/microedition/lcdui/Graphics.java",
       "packaging": "python tests/fixtures/generate_gc_fixtures.py target/gc-proof-classes target/gc-session-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0; explicit application-class allowlist only",
-      "specification": "JVMS Second Edition \u00a72.5.3 heap allocation and automatic storage management. GC timing and the 64-live-node cap are project test policy, not a Java ME conformance claim. MIDP 2.0 Image.createImage(int,int), getWidth(), and getHeight(); each pixel of a new mutable image is white. Compile-only API declarations are excluded from the archive. No specification implementation-use rights determination.",
+      "specification": "JVMS Second Edition \u00a73.5.3 heap allocation and automatic storage management. GC timing and the 64-live-node cap are project test policy, not a Java ME conformance claim. MIDP 2.0 Image.createImage(int,int), getWidth(), and getHeight(); each pixel of a new mutable image is white. Compile-only API declarations are excluded from the archive. No specification implementation-use rights determination.",
       "classes": [
         {
           "path": "GcNode.class",
@@ -1876,7 +1876,7 @@
       ],
       "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/gc-session-classes target/gc-fixture-input/java/GcNode.java target/gc-fixture-input/java/GcSessionProof.java target/gc-fixture-input/java/org/j2mevm/probe/SessionClock.java",
       "packaging": "python tests/fixtures/generate_gc_fixtures.py target/gc-proof-classes target/gc-session-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0; original application and project probe allowlist only",
-      "specification": "JVMS Second Edition \u00a72.5.3 heap allocation and automatic storage management; the 64-live-node cap and collection timing are project test policy. SessionClock.delayNanos is a private original project probe, not a Java ME API. No specification implementation-use rights determination.",
+      "specification": "JVMS Second Edition \u00a73.5.3 heap allocation and automatic storage management; the 64-live-node cap and collection timing are project test policy. SessionClock.delayNanos is a private original project probe, not a Java ME API. No specification implementation-use rights determination.",
       "classes": [
         {
           "path": "GcNode.class",

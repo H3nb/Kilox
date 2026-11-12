@@ -207,6 +207,7 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
     for _ in 0..20 {
         let before = session.checkpoint().unwrap();
         match session.step() {
+            SchedulerStep::GarbageCollected { .. } => continue,
             SchedulerStep::Advanced { .. } => {}
             SchedulerStep::HostPrecondition(stopped) => {
                 assert_eq!(stopped.thread_id, 1);

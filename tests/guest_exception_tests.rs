@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use j2me_vm::classfile::{parse_class, Constant};
 use j2me_vm::execution::{
-    CheckpointError, ExecutionError, IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop,
-    SchedulerStep, SchedulerTerminalOutcome, Step, Value,
+    CheckpointError, IntMachine, IntProgram, SchedulerMachine, SchedulerRunStop, SchedulerStep,
+    SchedulerTerminalOutcome, Step, Value,
 };
 
 const GUEST_EXCEPTION: &[u8] = include_bytes!("fixtures/compiled/GuestExceptionProof.class");
@@ -218,39 +218,31 @@ fn checkpoint_round_trip_preserves_implicit_npe_class_and_trace_atomically() {
 }
 
 #[test]
-fn null_exception_resource_failure_preserves_faulting_state() {
+fn null_exception_allocation_reclaims_unreachable_objects_before_throwing() {
     let mut machine = prepare(b"objectLimitNull");
+    let mut collected = false;
     for _ in 0..20_000 {
-        if machine.object_count() == 64 && machine.operand_stack() == [Value::Null] {
-            break;
+        let before = machine.frames().to_vec();
+        match machine.step() {
+            Step::GarbageCollected { objects } => {
+                assert!(objects > 0);
+                assert_eq!(machine.frames(), before);
+                collected = true;
+            }
+            Step::Advanced { .. } => {}
+            Step::Uncaught(id) => {
+                assert!(collected);
+                assert_eq!(
+                    machine.exception_class_name(id),
+                    Some("java.lang.NullPointerException")
+                );
+                assert!(machine.object_count() < 64);
+                return;
+            }
+            step => panic!("unexpected null-throw stop: {step:?}"),
         }
-        assert!(matches!(machine.step(), Step::Advanced { .. }));
     }
-    assert_eq!(machine.object_count(), 64);
-    assert_eq!(machine.operand_stack(), &[Value::Null]);
-    let frames = machine.frames().to_vec();
-    let pc = machine.frame_pc(0);
-    let statics = [
-        machine.static_field(b"saved", b"Ljava/lang/Throwable;"),
-        machine.static_field(b"published", b"Ljava/lang/Throwable;"),
-        machine.static_field(b"ready", b"I"),
-    ];
-    assert_eq!(
-        machine.step(),
-        Step::Failed(ExecutionError::ObjectLimitExceeded)
-    );
-    assert_eq!(machine.frames(), frames);
-    assert_eq!(machine.frame_pc(0), pc);
-    assert_eq!(machine.operand_stack(), &[Value::Null]);
-    assert_eq!(machine.object_count(), 64);
-    assert_eq!(
-        [
-            machine.static_field(b"saved", b"Ljava/lang/Throwable;"),
-            machine.static_field(b"published", b"Ljava/lang/Throwable;"),
-            machine.static_field(b"ready", b"I"),
-        ],
-        statics
-    );
+    panic!("null throw did not finish");
 }
 
 #[test]

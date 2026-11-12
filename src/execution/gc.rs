@@ -1,0 +1,809 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Collection at VM-owned instruction boundaries; no host handles are roots.
+
+use super::*;
+
+pub(super) enum AllocationNeed {
+    Object,
+    Array(usize),
+    Image(usize),
+}
+
+pub(super) fn allocation_need(program: &IntProgram, frame: &IntFrame) -> Option<AllocationNeed> {
+    let instruction = program
+        .methods
+        .get(frame.method)?
+        .instructions
+        .get(frame.position)?;
+    match instruction.op {
+        Op::NewArray(kind) => {
+            let Some(Value::Int(length)) = frame.stack.last() else {
+                return None;
+            };
+            if *length <= 0 {
+                return Some(AllocationNeed::Object);
+            }
+            Some(AllocationNeed::Array(
+                (*length as usize).saturating_mul(kind.element_bytes()),
+            ))
+        }
+        Op::Lcdui(call) => {
+            if matches!(call, LcduiCall::CreateImage | LcduiCall::CreateRgbImage) {
+                let count = call.parameters().len();
+                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
+                let first = usize::from(call == LcduiCall::CreateRgbImage);
+                if let (Value::Int(width), Value::Int(height)) = (args[first], args[first + 1]) {
+                    if width > 0 && height > 0 {
+                        return Some(AllocationNeed::Image(
+                            (width as usize)
+                                .saturating_mul(height as usize)
+                                .saturating_mul(4),
+                        ));
+                    }
+                }
+            }
+            Some(AllocationNeed::Object)
+        }
+        Op::AllocateObject(_)
+        | Op::New(_)
+        | Op::Divide
+        | Op::Remainder
+        | Op::DivideLong
+        | Op::RemainderLong
+        | Op::ArrayLength
+        | Op::ArrayLoad(_)
+        | Op::ArrayStore(_)
+        | Op::ArrayCopy
+        | Op::Call(_)
+        | Op::CallInstance(_)
+        | Op::GetField(_, _)
+        | Op::PutField(_, _)
+        | Op::MonitorEnter
+        | Op::MonitorExit
+        | Op::Throw
+        | Op::CheckCast(_)
+        | Op::MidletNotify(_, _) => Some(AllocationNeed::Object),
+        _ => None,
+    }
+}
+
+pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool {
+    if engine.objects.len() >= MAX_OBJECTS {
+        return true;
+    }
+    match need {
+        AllocationNeed::Object => false,
+        AllocationNeed::Array(requested) => engine
+            .objects
+            .iter()
+            .try_fold(0usize, |sum, object| sum.checked_add(object.array_bytes()?))
+            .and_then(|used| used.checked_add(requested))
+            .is_none_or(|total| total > MAX_ARRAY_PAYLOAD_BYTES),
+        AllocationNeed::Image(requested) => engine
+            .objects
+            .iter()
+            .try_fold(0usize, |sum, object| {
+                let bytes = match &object.body {
+                    ObjectBody::Image(image) => image.surface().pixels().len().checked_mul(4)?,
+                    _ => 0,
+                };
+                sum.checked_add(bytes)
+            })
+            .and_then(|used| used.checked_add(requested))
+            .is_none_or(|total| total > lcdui::MAX_IMAGE_PAYLOAD_BYTES),
+    }
+}
+
+pub(super) struct CollectionPlan {
+    marked: Vec<bool>,
+    pub reclaimed: usize,
+}
+
+struct Marker<'a> {
+    objects: &'a [ObjectRecord],
+    marked: Vec<bool>,
+    pending: Vec<usize>,
+}
+
+impl<'a> Marker<'a> {
+    fn new(objects: &'a [ObjectRecord]) -> Result<Self, ExecutionError> {
+        let mut marked = Vec::new();
+        marked
+            .try_reserve_exact(objects.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        marked.resize(objects.len(), false);
+        let mut pending = Vec::new();
+        pending
+            .try_reserve_exact(objects.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        Ok(Self {
+            objects,
+            marked,
+            pending,
+        })
+    }
+
+    fn object(&mut self, id: ObjectId) -> Result<(), ExecutionError> {
+        let index = object_index(self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
+        if !self.marked[index] {
+            self.marked[index] = true;
+            self.pending.push(index);
+        }
+        Ok(())
+    }
+
+    fn value(&mut self, value: Value) -> Result<(), ExecutionError> {
+        match value {
+            Value::Object(id) | Value::UninitializedObject(id) => self.object(id),
+            Value::Int(_) | Value::Long(_) | Value::Null => Ok(()),
+        }
+    }
+
+    fn frames(&mut self, frames: &[IntFrame]) -> Result<(), ExecutionError> {
+        for frame in frames {
+            if let Some(id) = frame.invocation_receiver {
+                self.object(id)?;
+            }
+            // Even verifier-unusable locals can contain saved references.
+            for value in frame.locals.iter().flatten().chain(&frame.stack) {
+                self.value(*value)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<CollectionPlan, ExecutionError> {
+        let objects = self.objects;
+        while let Some(index) = self.pending.pop() {
+            match &objects[index].body {
+                ObjectBody::Instance(fields) => {
+                    for value in fields {
+                        self.value(*value)?;
+                    }
+                }
+                ObjectBody::Graphics { target, .. } => match target {
+                    GraphicsTarget::Image(image) => self.object(*image)?,
+                    GraphicsTarget::Screen { canvas, .. } => self.object(*canvas)?,
+                },
+                ObjectBody::Display { midlet } => self.object(*midlet)?,
+                ObjectBody::IntArray(_) | ObjectBody::ByteArray(_) | ObjectBody::Image(_) => {}
+            }
+        }
+        let reclaimed = self.marked.iter().filter(|marked| !**marked).count();
+        Ok(CollectionPlan {
+            marked: self.marked,
+            reclaimed,
+        })
+    }
+}
+
+impl IntMachine {
+    pub(super) fn plan_collection(
+        &self,
+        contexts: &[SchedulerContext],
+        monitors: &[Option<MonitorRecord>],
+    ) -> Result<CollectionPlan, ExecutionError> {
+        let mut marker = Marker::new(&self.objects)?;
+        marker.frames(&self.frames)?;
+        for value in &self.static_fields {
+            marker.value(*value)?;
+        }
+        if self.program.launch_constructor().is_some() {
+            marker.object(ObjectId(1))?;
+        }
+        if let MachineOutcome::Uncaught(id) = self.outcome {
+            marker.object(id)?;
+        }
+        for context in contexts {
+            marker.frames(&context.frames)?;
+            if let Some(SchedulerTerminalOutcome::Uncaught(id)) = context.terminal {
+                marker.object(id)?;
+            }
+            if let Some(SchedulerBlock::Monitor(id)) = context.blocked {
+                marker.object(id)?;
+            }
+        }
+        for (index, monitor) in monitors.iter().enumerate() {
+            if monitor.as_ref().is_some_and(|monitor| {
+                monitor.owner_thread.is_some() || !monitor.entry_queue.is_empty()
+            }) {
+                marker.object(
+                    self.objects
+                        .get(index)
+                        .ok_or(ExecutionError::InvalidHeapState)?
+                        .id,
+                )?;
+            }
+        }
+        if let Some(ui) = &self.ui {
+            for id in [ui.display, ui.current, ui.pending.flatten()]
+                .into_iter()
+                .flatten()
+            {
+                marker.object(id)?;
+            }
+            if let Some(active) = ui.active {
+                marker.object(active.canvas)?;
+                if let Some(graphics) = active.graphics {
+                    marker.object(graphics)?;
+                }
+            }
+        }
+        marker.finish()
+    }
+
+    pub(super) fn apply_collection(
+        &mut self,
+        plan: CollectionPlan,
+        monitors: &mut [Option<MonitorRecord>],
+    ) {
+        debug_assert_eq!(plan.marked.len(), self.objects.len());
+        if !monitors.is_empty() {
+            let mut destination = 0;
+            for (source, marked) in plan.marked.iter().copied().enumerate() {
+                if marked {
+                    if source != destination {
+                        monitors[destination] = monitors[source].take();
+                    }
+                    destination += 1;
+                } else {
+                    monitors[source] = None;
+                }
+            }
+            for monitor in &mut monitors[destination..] {
+                *monitor = None;
+            }
+        }
+        let mut index = 0;
+        self.objects.retain(|_| {
+            let keep = plan.marked[index];
+            index += 1;
+            keep
+        });
+        // Canvas registry entries are weak; current/pending/active selections are roots.
+        if let Some(ui) = &mut self.ui {
+            ui.canvases
+                .retain(|canvas| heap_object(&self.objects, canvas.id).is_some());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::archive::PackageArchive;
+    use crate::surface::Surface;
+
+    const MONITOR_PROOF: &[u8] = include_bytes!("../../tests/fixtures/compiled/MonitorProof.class");
+    const MONITOR_ROOTS: &[(&[u8], &[u8])] = &[
+        (b"owner", b"()I"),
+        (b"contender", b"()I"),
+        (b"busy", b"()I"),
+    ];
+
+    fn machine() -> IntMachine {
+        IntMachine::new(
+            IntProgram::prepare_class_bundle_from_jar(
+                include_bytes!("../../tests/fixtures/gc-proof-45_3.jar"),
+                b"GcProof",
+                b"makeGarbage",
+                b"()I",
+            )
+            .unwrap(),
+        )
+    }
+
+    fn collected_machine() -> IntMachine {
+        let mut vm = machine();
+        let mut collected = false;
+        for _ in 0..2_000 {
+            if collected && vm.checkpoint().is_ok() {
+                return vm;
+            }
+            match vm.step() {
+                Step::GarbageCollected { .. } => collected = true,
+                Step::Advanced { .. } => {}
+                step => panic!("unexpected collection setup: {step:?}"),
+            }
+        }
+        panic!("no complete post-collection object");
+    }
+
+    fn heap_offsets(vm: &IntMachine, image: &[u8]) -> (usize, Vec<usize>) {
+        let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
+        reader.explicit_ids = true;
+        verify_program_identity(
+            &mut reader,
+            vm.program.checkpoint_identity.as_ref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reader.u8().unwrap(), 0);
+        reader.u64().unwrap();
+        for _ in 0..reader.u16().unwrap() {
+            decode_value(&mut reader, false).unwrap();
+        }
+        let count = reader.u16().unwrap();
+        let counter = CHECKPOINT_HEADER_LEN + reader.offset;
+        reader.u64().unwrap();
+        let mut records = Vec::new();
+        let mut budget = HeapDecodeBudget::default();
+        for index in 0..count {
+            records.push(CHECKPOINT_HEADER_LEN + reader.offset);
+            decode_object_record(
+                &mut reader,
+                index + 1,
+                &vm.program.class_environment,
+                HeapFeatures::of(&vm.program),
+                &mut budget,
+            )
+            .unwrap();
+        }
+        (counter, records)
+    }
+
+    fn rechecksum(image: &mut [u8]) {
+        let checksum = crc32_parts(&image[..16], &image[CHECKPOINT_HEADER_LEN..]);
+        image[16..20].copy_from_slice(&checksum.to_be_bytes());
+    }
+
+    fn append_monitor_object(machine: &mut SchedulerMachine, class: ClassId) -> ObjectId {
+        let fields = machine
+            .engine
+            .program
+            .fields
+            .iter()
+            .filter(|field| !field.is_static)
+            .map(|field| default_value(field.value_type))
+            .collect();
+        let id = machine.engine.available_object_id().unwrap();
+        machine.engine.objects.push(ObjectRecord {
+            id,
+            class,
+            construction_complete: true,
+            throwable_trace: None,
+            body: ObjectBody::Instance(fields),
+        });
+        machine.engine.consume_object_id(id);
+        id
+    }
+
+    fn reach_queued_monitor(machine: &mut SchedulerMachine) -> ObjectId {
+        for _ in 0..10_000 {
+            if let Some(Value::Object(lock)) =
+                machine.engine.static_field(b"lock", b"LMonitorProof;")
+            {
+                let handle = machine.engine.host_handle(lock);
+                if machine.monitor_owner(handle).is_some()
+                    && machine.monitor_reentry_count(handle) == Some(2)
+                    && machine.monitor_entry_order(handle).as_deref() == Some(&[2][..])
+                {
+                    return lock;
+                }
+            }
+            match machine.step() {
+                SchedulerStep::Advanced { .. }
+                | SchedulerStep::Returned { .. }
+                | SchedulerStep::MonitorBlocked { .. } => {}
+                step => panic!("unexpected monitor fixture transition: {step:?}"),
+            }
+        }
+        panic!("monitor fixture did not reach owner plus queued contender");
+    }
+
+    fn shift_value_id(value: &mut Value) {
+        match value {
+            Value::Object(id) | Value::UninitializedObject(id) => id.0 += 1,
+            Value::Int(_) | Value::Long(_) | Value::Null => {}
+        }
+    }
+
+    fn shift_scheduler_heap_ids(machine: &mut SchedulerMachine) {
+        for object in &mut machine.engine.objects {
+            object.id.0 += 1;
+            match &mut object.body {
+                ObjectBody::Instance(fields) => {
+                    for value in fields {
+                        shift_value_id(value);
+                    }
+                }
+                ObjectBody::Display { midlet } => midlet.0 += 1,
+                ObjectBody::Graphics { target, .. } => match target {
+                    GraphicsTarget::Image(image) => image.0 += 1,
+                    GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
+                },
+                ObjectBody::IntArray(_) | ObjectBody::ByteArray(_) | ObjectBody::Image(_) => {}
+            }
+        }
+        for value in &mut machine.engine.static_fields {
+            shift_value_id(value);
+        }
+        for frame in &mut machine.engine.frames {
+            for value in frame.locals.iter_mut().flatten().chain(&mut frame.stack) {
+                shift_value_id(value);
+            }
+            if let Some(id) = &mut frame.invocation_receiver {
+                id.0 += 1;
+            }
+        }
+        for context in &mut machine.contexts {
+            for frame in &mut context.frames {
+                for value in frame.locals.iter_mut().flatten().chain(&mut frame.stack) {
+                    shift_value_id(value);
+                }
+                if let Some(id) = &mut frame.invocation_receiver {
+                    id.0 += 1;
+                }
+            }
+            if let Some(SchedulerBlock::Monitor(id)) = &mut context.blocked {
+                id.0 += 1;
+            }
+            if let Some(SchedulerTerminalOutcome::Uncaught(id)) = &mut context.terminal {
+                id.0 += 1;
+            }
+        }
+        assert!(machine.engine.ui.is_none());
+        machine.engine.next_object_id += 1;
+    }
+
+    #[test]
+    fn malformed_explicit_heap_ids_and_counter_are_rejected_before_restore_mutation() {
+        let mut source = collected_machine();
+        // Keep a second complete record so duplicate and descending IDs are meaningful.
+        while source.objects.len() < 2 || source.checkpoint().is_err() {
+            assert!(matches!(source.step(), Step::Advanced { .. }));
+        }
+        let image = source.checkpoint().unwrap();
+        let (counter, records) = heap_offsets(&source, &image);
+        let mut target = machine();
+        let before = target.checkpoint().unwrap();
+        let scope = target.host_object_scope;
+        for (offset, value) in [
+            (counter, 0),
+            (counter, source.objects.last().unwrap().id.0),
+            (records[0], 0),
+            (records[1], source.objects[0].id.0),
+            (records[1], source.objects[0].id.0 - 1),
+            (records[1], source.next_object_id),
+        ] {
+            let mut invalid = image.clone();
+            invalid[offset..offset + 8].copy_from_slice(&value.to_be_bytes());
+            rechecksum(&mut invalid);
+            assert_eq!(
+                target.restore_checkpoint(&invalid),
+                Err(CheckpointError::InvalidObjectGraph)
+            );
+            assert_eq!(target.checkpoint().unwrap(), before);
+            assert_eq!(target.host_object_scope, scope);
+        }
+        target.restore_checkpoint(&image).unwrap();
+        assert_eq!(target, source);
+    }
+
+    #[test]
+    fn allocation_counter_survives_large_ids_and_exhaustion_without_reuse() {
+        let mut vm = collected_machine();
+        vm.next_object_id = 70_000;
+        for _ in 0..100 {
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+            if vm.objects.last().unwrap().id.0 == 70_000 && vm.checkpoint().is_ok() {
+                break;
+            }
+        }
+        assert_eq!(vm.objects.last().unwrap().id.0, 70_000);
+        let image = vm.checkpoint().unwrap();
+        let mut restored = machine();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        assert_eq!(restored, vm);
+
+        vm.next_object_id = u64::MAX;
+        let image = vm.checkpoint().unwrap();
+        restored.restore_checkpoint(&image).unwrap();
+        for _ in 0..100 {
+            let frames = restored.frames.clone();
+            let objects = restored.objects.clone();
+            match restored.step() {
+                Step::Advanced { .. } => {}
+                Step::Failed(ExecutionError::ObjectIdExhausted) => {
+                    assert_eq!(restored.frames, frames);
+                    assert_eq!(restored.objects, objects);
+                    assert_eq!(restored.next_object_id, u64::MAX);
+                    return;
+                }
+                step => panic!("unexpected exhausted-counter stop: {step:?}"),
+            }
+        }
+        panic!("allocation counter wrapped or was reused");
+    }
+
+    #[test]
+    fn suspended_context_root_and_monitor_slots_survive_compaction() {
+        let program =
+            IntProgram::prepare_scheduler_program_from_bytes(MONITOR_PROOF, MONITOR_ROOTS).unwrap();
+        let mut machine = SchedulerMachine::new(program).unwrap();
+        let monitor_class = machine
+            .engine
+            .program
+            .class_environment
+            .id_for_name(b"MonitorProof")
+            .unwrap();
+        let dead_prefix = append_monitor_object(&mut machine, monitor_class);
+        assert_eq!(dead_prefix, ObjectId(1));
+        let dead_handle = machine.engine.host_handle(dead_prefix);
+
+        let lock = reach_queued_monitor(&mut machine);
+        assert_eq!(lock, ObjectId(2));
+        let lock_handle = machine.engine.host_handle(lock);
+        let owner_method = machine
+            .engine
+            .program
+            .methods
+            .iter()
+            .position(|method| {
+                method.name == b"nested" && method.descriptor == b"(LMonitorProof;)I"
+            })
+            .unwrap();
+        let frame_root = append_monitor_object(&mut machine, monitor_class);
+        let method = &machine.engine.program.methods[owner_method];
+        assert!(method.is_static);
+        assert_eq!(method.parameters, [ValueType::Reference(monitor_class)]);
+        let mut locals = vec![None; method.max_locals];
+        locals[0] = Some(Value::Object(frame_root));
+        let context_id = machine.next_thread_id;
+        machine.next_thread_id += 1;
+        machine.next_timer_sequence = 2;
+        machine.contexts.push(SchedulerContext {
+            id: context_id,
+            root_method: owner_method,
+            frames: vec![IntFrame {
+                method: owner_method,
+                position: 0,
+                call_site_pc: None,
+                invocation_receiver: None,
+                constructor_super_initialized: false,
+                stack: Vec::new(),
+                locals,
+            }],
+            blocked: Some(SchedulerBlock::Timer {
+                deadline: 10,
+                sequence: 1,
+            }),
+            terminal: None,
+        });
+
+        // Remove alternate references so the active monitor state itself keeps
+        // the held and queued object alive; the timer context roots frame_root.
+        for value in &mut machine.engine.static_fields {
+            if *value == Value::Object(lock) {
+                *value = Value::Null;
+            }
+        }
+        for context in &mut machine.contexts {
+            for frame in &mut context.frames {
+                for value in frame.locals.iter_mut().flatten().chain(&mut frame.stack) {
+                    if *value == Value::Object(lock) {
+                        *value = Value::Null;
+                    }
+                }
+                if frame.invocation_receiver == Some(lock) {
+                    frame.invocation_receiver = None;
+                }
+            }
+            if context.blocked == Some(SchedulerBlock::Monitor(lock)) {
+                context.blocked = None;
+            }
+        }
+        while machine.engine.objects.len() < MAX_OBJECTS {
+            append_monitor_object(&mut machine, monitor_class);
+        }
+        assert_eq!(machine.engine.objects.len(), MAX_OBJECTS);
+        assert!(machine.monitors[1].is_some(), "ID 1 precedes the lock slot");
+
+        let selected = machine.selected_thread_id();
+        let quantum = machine.remaining_quantum();
+        let plan = machine
+            .engine
+            .plan_collection(&machine.contexts, &machine.monitors)
+            .unwrap();
+        assert_eq!(plan.reclaimed, MAX_OBJECTS - 2);
+        machine.engine.apply_collection(plan, &mut machine.monitors);
+
+        assert_eq!(
+            machine
+                .engine
+                .objects
+                .iter()
+                .map(|object| object.id.0)
+                .collect::<Vec<_>>(),
+            [lock.0, frame_root.0]
+        );
+        assert_eq!(machine.engine.next_object_id, 65);
+        assert_eq!(machine.object_class_name(dead_handle), None);
+        assert!(machine.object_class_name(lock_handle).is_some());
+        assert_eq!(machine.monitor_owner(lock_handle), Some(1));
+        assert_eq!(machine.monitor_reentry_count(lock_handle), Some(2));
+        assert_eq!(
+            machine.monitor_entry_order(lock_handle).as_deref(),
+            Some(&[2][..])
+        );
+        assert_eq!(machine.monitors[0].as_ref().unwrap().owner_thread, Some(1));
+        assert!(machine.monitors[1].is_none());
+        assert_eq!(
+            machine.context(context_id).unwrap().frames[0].locals[0],
+            Some(Value::Object(frame_root))
+        );
+        assert_eq!(
+            machine.thread_state(context_id),
+            Some(SchedulerThreadState::WaitingForTimer { deadline: 10 })
+        );
+        assert_eq!(machine.selected_thread_id(), selected);
+        assert_eq!(machine.remaining_quantum(), quantum);
+    }
+
+    #[test]
+    fn collected_monitor_graph_restores_large_ids_and_continues_the_queue() {
+        let program =
+            IntProgram::prepare_scheduler_program_from_bytes(MONITOR_PROOF, MONITOR_ROOTS).unwrap();
+        let mut source = SchedulerMachine::new(program.clone()).unwrap();
+        let class = source
+            .engine
+            .program
+            .class_environment
+            .id_for_name(b"MonitorProof")
+            .unwrap();
+        append_monitor_object(&mut source, class);
+        source.engine.next_object_id = 70_000;
+        let lock = reach_queued_monitor(&mut source);
+        assert_eq!(lock, ObjectId(70_000));
+        let plan = source
+            .engine
+            .plan_collection(&source.contexts, &source.monitors)
+            .unwrap();
+        assert_eq!(plan.reclaimed, 1);
+        source.engine.apply_collection(plan, &mut source.monitors);
+        let image = source.checkpoint().unwrap();
+        assert_eq!(&image[8..12], &[0, 11, 0, 25]);
+        let mut restored = SchedulerMachine::new(program).unwrap();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        assert_eq!(source.run(10_000), SchedulerRunStop::Complete);
+        assert_eq!(restored.run(10_000), SchedulerRunStop::Complete);
+        assert_eq!(restored.checkpoint().unwrap(), source.checkpoint().unwrap());
+    }
+
+    #[test]
+    fn explicit_id_profile_does_not_admit_termination_without_a_host_call() {
+        let program = IntProgram::prepare_scheduler_bundle_from_jar(
+            include_bytes!("../../tests/fixtures/gc-proof-45_3.jar"),
+            &[
+                (b"GcProof", b"makeGarbage", b"()I"),
+                (b"GcProof", b"retainAll", b"()I"),
+            ],
+        )
+        .unwrap();
+        let mut vm = SchedulerMachine::new(program).unwrap();
+        vm.engine.next_object_id = 2;
+        vm.engine.next_request_sequence = 2;
+        vm.contexts[0].frames.clear();
+        vm.contexts[0].terminal = Some(SchedulerTerminalOutcome::HostTerminated(
+            HostTerminalOutcome::Cancelled,
+        ));
+        vm.selected = Some(2);
+        vm.ready.clear();
+        assert_eq!(vm.checkpoint(), Err(CheckpointError::InvalidEncoding));
+    }
+
+    #[test]
+    fn owned_graphics_and_display_edges_mark_their_heap_targets() {
+        let midlet = ObjectId(1);
+        let display = ObjectId(2);
+        let image_id = ObjectId(3);
+        let image_graphics = ObjectId(4);
+        let canvas = ObjectId(5);
+        let screen_graphics = ObjectId(6);
+        let garbage = ObjectId(7);
+        let image = RasterImage::new_mutable(1, 1).unwrap();
+        let image_state = GraphicsState::new(image.surface());
+        let screen = Surface::new(1, 1, 0xff00_0000).unwrap();
+        let screen_state = GraphicsState::new(&screen);
+        let objects = vec![
+            ObjectRecord {
+                id: midlet,
+                class: ClassId::Midlet,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::Instance(Vec::new()),
+            },
+            ObjectRecord {
+                id: display,
+                class: ClassId::Display,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::Display { midlet },
+            },
+            ObjectRecord {
+                id: image_id,
+                class: ClassId::Image,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::Image(image),
+            },
+            ObjectRecord {
+                id: image_graphics,
+                class: ClassId::Graphics,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::Graphics {
+                    target: GraphicsTarget::Image(image_id),
+                    state: image_state,
+                },
+            },
+            ObjectRecord {
+                id: canvas,
+                class: ClassId::Canvas,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::Instance(Vec::new()),
+            },
+            ObjectRecord {
+                id: screen_graphics,
+                class: ClassId::Graphics,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::Graphics {
+                    target: GraphicsTarget::Screen { canvas, lease: 1 },
+                    state: screen_state,
+                },
+            },
+            ObjectRecord {
+                id: garbage,
+                class: ClassId::Object,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::Instance(Vec::new()),
+            },
+        ];
+        let mut marker = Marker::new(&objects).unwrap();
+        marker.object(display).unwrap();
+        marker.object(image_graphics).unwrap();
+        marker.object(screen_graphics).unwrap();
+        let plan = marker.finish().unwrap();
+        assert_eq!(plan.marked, [true, true, true, true, true, true, false]);
+        assert_eq!(plan.reclaimed, 1);
+    }
+
+    #[test]
+    fn constructor_checkpoint_requires_the_launch_object_at_id_one() {
+        let archive =
+            PackageArchive::open(include_bytes!("../../tests/fixtures/gc-session-45_3.jar"))
+                .unwrap();
+        let program = IntProgram::prepare_constructor_bundle_from_archive(
+            &archive,
+            b"GcSessionProof",
+            &[CallbackEntry {
+                receiver_class: b"GcSessionProof",
+                name: b"tick",
+                descriptor: b"(I)V",
+            }],
+        )
+        .unwrap();
+        let mut machine = SchedulerMachine::new(program).unwrap();
+        assert_eq!(machine.run(500), SchedulerRunStop::Complete);
+        assert!(machine.checkpoint().is_ok());
+        assert_eq!(machine.launch_receiver().unwrap().logical_id(), 1);
+
+        // Preserve a sorted, internally consistent explicit-ID graph while
+        // removing only the reserved launch identity.
+        shift_scheduler_heap_ids(&mut machine);
+        assert_eq!(
+            machine.engine.objects[0].class,
+            machine.engine.program.launch_constructor().unwrap().owner
+        );
+        assert_ne!(machine.engine.objects[0].id, ObjectId(1));
+        assert!(machine.launch_receiver().is_none());
+        assert_eq!(
+            machine.checkpoint(),
+            Err(CheckpointError::InvalidObjectGraph)
+        );
+    }
+}
