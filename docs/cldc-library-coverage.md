@@ -57,9 +57,9 @@ provide navigation. Examples and consequential contracts are linked in the
 feature sections below. All reviewed pages identify the CLDC 1.1 API; that
 label is not authentication of the full final VM specification.
 
-`guest=partial` is limited to the six no-argument bootstrap constructors and
-primitive System.arraycopy described below. All other entries are missing
-guest bindings. `backend=none` means no dedicated helper; other backend labels
+`guest=partial` covers the six no-argument bootstrap constructors, primitive
+System.arraycopy and the bounded String members described below. Other
+entries are missing guest bindings. `backend=none` means no dedicated helper; other backend labels
 cover only the stated calculation/content or bounded bootstrap behavior.
 Object allocation, dispatch, null checks and exception mapping may still be
 pending. Access modifiers are observed declarations, not a complete class-file
@@ -147,9 +147,8 @@ the CLDC class library. The distinctions below are source-level observations.
   to the VM's array-copy operation. That single intrinsic does not implement
   the rest of `System`.
 - The represented primitive arrays are `int[]`, `byte[]` and `char[]`; this is not
-  the full CLDC array/class behavior. String constants are rejected by the
-  bounded `ldc` path. No CLDC `String` or `StringBuffer` guest method binding
-  is present in `execution.rs` or its execution submodules.
+  the full CLDC array/class behavior. The bounded String/literal bindings below
+  preserve code units and guest identities. StringBuffer remains unbound.
 - `java.io` and `javax.microedition.io` have no class-library bindings. The
   project-specific `SessionServices`, `PackageStreams`, `SessionClock`, and
   `SessionHost` calls are private probe hooks, not Generic Connection Framework
@@ -159,14 +158,14 @@ the CLDC class library. The distinctions below are source-level observations.
   [owning contract](graphics-lcdui-contract.md) records that partial surface;
   it does not add these types to the CLDC 1.1 baseline.
 
-Within the baseline above, the executable guest library surface is exactly
+Within the baseline above, the executable guest library surface includes
 the six constructors `Object.<init>()V`, `Throwable.<init>()V`,
 `Exception.<init>()V`, `RuntimeException.<init>()V`,
 `NullPointerException.<init>()V`, `IllegalMonitorStateException.<init>()V`,
 and the intrinsic
 `System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V` restricted to
-the available int[]/byte[]/char[] kinds. The remaining declared baseline members
-have no guest bindings. `IndexOutOfBoundsException`,
+the available int[]/byte[]/char[] kinds, plus the String subset below. Other
+declared baseline members have no guest bindings. `IndexOutOfBoundsException`,
 `ArrayIndexOutOfBoundsException`, `NegativeArraySizeException`,
 `ArrayStoreException`, `IllegalArgumentException`, `ArithmeticException`,
 and `ClassCastException` have bootstrap identities/error roles without
@@ -181,10 +180,11 @@ also requires numeric wrappers/`Math`, threads, collections/date-time, streams,
 and the Generic Connection Framework. API identity alone does not imply runtime
 support.
 
-## Local UTF-16 String backend
+## Local UTF-16 String binding and backend
 
 [`class_library::string`](../src/class_library/string.rs) is an independently
-authored Rust backend, **not a guest String binding**. Its primary API source is
+authored Rust backend used by the local guest binding in
+[`execution::strings`](../src/execution/strings.rs). Its primary API source is
 the Oracle-hosted [CLDC 1.1 String member contracts](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html).
 Modified UTF-8 decoding follows
 [JVMS Second Edition §4.4.7](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html#7963).
@@ -194,15 +194,15 @@ were inspected; the existing implementation-use/publication gate remains open.
 No specification archive, implementation source, SDK runtime, or external test
 suite supplies the implementation. No third-party artifact is redistributed.
 
-| Backend operation | Implemented observable contract | Remaining guest dependency |
+| Backend operation | Implemented observable contract | Guest binding boundary |
 | --- | --- | --- |
-| `from_units`, `from_units_range`, `as_units` | Copies/borrows exact u16 units, preserving NUL and unpaired surrogates | String heap payloads and constructors |
-| `from_modified_utf8` | Decodes 1–3-byte units and encoded NUL; rejects raw NUL, other overlong forms, bad/truncated continuations and 4-byte UTF-8 | `ldc` String preparation/interning; parser admission is unchanged |
-| `length`, `char_at`, equality, `compare_to`, `hash_code` | UTF-16 unit length/indexing, exact unsigned-unit/length difference, wrapping Java int polynomial hash | Typed receiver/reference bindings, equals type/null handling |
-| `get_chars`, `substring` | Complete range checks before copying/allocation; failed getChars leaves destination unchanged | Char-array guest transfer and Java exception mapping |
-| `starts_with`, `ends_with`, character search | Unit-based matching, signed from-index rules, no supplementary-codepoint substitution | Null checks and method dispatch |
+| `from_units`, `from_units_range`, `as_units` | Copies/borrows exact u16 units, preserving NUL and unpaired surrogates | Four constructors bound below |
+| `from_modified_utf8` | Decodes 1–3-byte units and encoded NUL; rejects raw NUL, other overlong forms, bad/truncated continuations and 4-byte UTF-8 | `ldc`/`ldc_w` literal preparation and lazy interning |
+| `length`, `char_at`, equality, `compare_to`, `hash_code` | UTF-16 unit length/indexing, exact unsigned-unit/length difference, wrapping Java int polynomial hash | Exact String-owned calls, including equals type/null handling |
+| `get_chars`, `substring` | Complete range checks before copying/allocation; failed getChars leaves destination unchanged | Char-array transfer and IndexOutOfBoundsException mapping |
+| `starts_with`, `ends_with`, character search | Unit-based matching, signed from-index rules, no supplementary-codepoint substitution | startsWith/endsWith bound; character searches remain backend-only |
 | `index_of` | Linear-time substring search with bounded fallible prefix workspace; the start is clamped to [0,length] | Resolve the empty-needle wording conflict below before full guest binding |
-| `concat`, `replace`, `trim` | Distinguishes return-receiver from new-payload outcomes; trim removes only units <= U+0020 | Atomic guest allocation and return identity |
+| `concat`, `replace`, `trim` | Distinguishes return-receiver from new-payload outcomes; trim removes only units <= U+0020 | concat/trim bound; replace remains backend-only |
 
 The String API's `indexOf(String,int)` prose both describes the earliest
 matching startsWith position and says an out-of-range start is clamped to the
@@ -220,17 +220,49 @@ not fabricated Java exceptions. The caller must decide Java error mapping and
 account for aggregate heap payload before committing an instruction. The
 backend implements neither aggregate heap budgets nor guest OutOfMemoryError.
 
-Integration requires a protected bootstrap String identity and descriptors,
-pure method/constructor dispatch, literal interning with VM-owned references,
-and String payload roots/GC. `StringChange::Unchanged` returns the receiver;
-`New` requires an independently allocated String identity. Storage contains
-no heap slot, host pointer, thread, handle, or external resource. A future
-codec must bound and validate its unit count and bytes before replacing state;
-String serialization/restore is not implemented by this increment. Character
-case conversion, byte encodings and StringBuffer remain
-absent. The original Rust [backend tests](../tests/string_backend_tests.rs)
-exercise the listed behavior without claiming guest API execution or CLDC
-conformance.
+The local typed singleton and closed-bundle preparers recognize final bootstrap
+String and four public constructors: `()V`, `(Ljava/lang/String;)V`, `([C)V`
+and `([CII)V`. Exact String-owned virtual calls bind length, charAt, equals,
+compareTo, hashCode, getChars, both substring forms, concat, trim, intern,
+toString, toCharArray, both startsWith forms and endsWith. The charAt `C` and
+boolean results use exact computational-int adapters; general B/S/C/Z guest
+field/method descriptors remain unsupported. Calls symbolically owned by
+Object remain outside this binding; no default Object.toString/hash/equality
+implementation is implied.
+
+`ldc` and `ldc_w` preserve original modified-UTF8 code units, including NUL and
+unpaired surrogates. Preparation retains immutable literal data without heap
+allocation. The first executed load returns or creates the canonical guest
+identity, shared across class constant pools and explicit intern calls.
+Constructor launch reserves receiver ID 1 first. `new String` always creates
+a distinct identity; char-array inputs are copied. substring creates a distinct
+String even for a full/empty slice, as the baseline API describes. Empty-argument
+concat, unchanged trim and toString retain their specified receiver identity.
+Null operands produce NullPointerException, except equals(null/non-String)
+returns false. Range failures use the API-declared IndexOutOfBoundsException;
+failed getChars does not modify its destination.
+
+Canonical membership is a flag on each String heap record. These records are
+strong GC roots with unique interned contents; there is no second host pool.
+The heap charges a separate 1 MiB aggregate UTF-16-byte budget, including
+canonical records, within the existing 64-live-record limit. Resource exhaustion
+is an explicit host StringLimitExceeded, not guest OutOfMemoryError. Constructor
+wrappers call Object's existing partial constructor before installing payloads;
+only needed wrappers are prepared. Caught String constructor failures trigger
+the shared full-root collector at safe boundaries so unreachable incomplete
+records do not permanently block snapshots. Live/in-progress construction
+remains unsupported for checkpointing. ConstantValue and `<clinit>` admission
+remain explicitly rejected; general class initialization is not implemented.
+
+String bodies, canonical membership and monotonic IDs are restored through the
+[bounded codec](wp04-host-feasibility-contract.md#string-capability). Original
+[guest tests](../tests/guest_string_tests.rs) cover identities, original UTF-16,
+allocation-pressure and incomplete-record cleanup, hostile decode, constructor
+launch, and core/session continuations in different processes. Encoding/case
+conversion, searches, replace, StringBuffer and valueOf remain unbound. The
+existing [backend tests](../tests/string_backend_tests.rs) cover additional
+content helpers only. This is unpublished local execution research under the
+existing rights gate, not CLDC conformance.
 
 ## Local integral formatting backend
 

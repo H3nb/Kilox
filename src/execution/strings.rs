@@ -1,0 +1,752 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! CLDC 1.1 String bindings. UTF-16 values and canonical identities are VM state.
+
+use super::*;
+use crate::class_library::string::{JavaString, StringChange, StringError};
+
+// Independent host payload budget, charged in UTF-16 bytes, including intern roots.
+pub(super) const MAX_STRING_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StringCall {
+    Length,
+    CharAt,
+    Equals,
+    CompareTo,
+    HashCode,
+    GetChars,
+    Substring,
+    SubstringRange,
+    Concat,
+    Trim,
+    Intern,
+    ToString,
+    ToCharArray,
+    StartsWith,
+    StartsWithOffset,
+    EndsWith,
+}
+
+impl StringCall {
+    pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        if owner != b"java/lang/String" {
+            return None;
+        }
+        Some(match (name, descriptor) {
+            (b"length", b"()I") => Self::Length,
+            (b"charAt", b"(I)C") => Self::CharAt,
+            (b"equals", b"(Ljava/lang/Object;)Z") => Self::Equals,
+            (b"compareTo", b"(Ljava/lang/String;)I") => Self::CompareTo,
+            (b"hashCode", b"()I") => Self::HashCode,
+            (b"getChars", b"(II[CI)V") => Self::GetChars,
+            (b"substring", b"(I)Ljava/lang/String;") => Self::Substring,
+            (b"substring", b"(II)Ljava/lang/String;") => Self::SubstringRange,
+            (b"concat", b"(Ljava/lang/String;)Ljava/lang/String;") => Self::Concat,
+            (b"trim", b"()Ljava/lang/String;") => Self::Trim,
+            (b"intern", b"()Ljava/lang/String;") => Self::Intern,
+            (b"toString", b"()Ljava/lang/String;") => Self::ToString,
+            (b"toCharArray", b"()[C") => Self::ToCharArray,
+            (b"startsWith", b"(Ljava/lang/String;)Z") => Self::StartsWith,
+            (b"startsWith", b"(Ljava/lang/String;I)Z") => Self::StartsWithOffset,
+            (b"endsWith", b"(Ljava/lang/String;)Z") => Self::EndsWith,
+            _ => return None,
+        })
+    }
+    pub(super) fn parameters(self) -> &'static [ValueType] {
+        use ValueType::{Int, Reference};
+        match self {
+            Self::CharAt | Self::Substring => &[Int],
+            Self::SubstringRange => &[Int, Int],
+            Self::Equals => &[Reference(ClassId::Object)],
+            Self::CompareTo | Self::Concat | Self::StartsWith | Self::EndsWith => {
+                &[Reference(ClassId::String)]
+            }
+            Self::StartsWithOffset => &[Reference(ClassId::String), Int],
+            Self::GetChars => &[Int, Int, Reference(ClassId::CharArray), Int],
+            _ => &[],
+        }
+    }
+    pub(super) fn result(self) -> Option<ValueType> {
+        Some(match self {
+            Self::GetChars => return None,
+            Self::Substring
+            | Self::SubstringRange
+            | Self::Concat
+            | Self::Trim
+            | Self::Intern
+            | Self::ToString => ValueType::Reference(ClassId::String),
+            Self::ToCharArray => ValueType::Reference(ClassId::CharArray),
+            _ => ValueType::Int,
+        })
+    }
+    pub(super) fn can_throw(self, class: ClassId) -> bool {
+        class == ClassId::NullPointerException
+            || (class == ClassId::IndexOutOfBoundsException
+                && matches!(
+                    self,
+                    Self::CharAt | Self::GetChars | Self::Substring | Self::SubstringRange
+                ))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StringConstructor {
+    Empty,
+    Copy,
+    Chars,
+    CharsRange,
+}
+
+impl StringConstructor {
+    pub(super) fn can_throw(self, class: ClassId) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Copy | Self::Chars => class == ClassId::NullPointerException,
+            Self::CharsRange => matches!(
+                class,
+                ClassId::NullPointerException | ClassId::IndexOutOfBoundsException
+            ),
+        }
+    }
+
+    pub(super) fn resolve(descriptor: &[u8]) -> Option<Self> {
+        match descriptor {
+            b"()V" => Some(Self::Empty),
+            b"(Ljava/lang/String;)V" => Some(Self::Copy),
+            b"([C)V" => Some(Self::Chars),
+            b"([CII)V" => Some(Self::CharsRange),
+            _ => None,
+        }
+    }
+    pub(super) fn parameters(self) -> Vec<ValueType> {
+        match self {
+            Self::Empty => vec![],
+            Self::Copy => vec![ValueType::Reference(ClassId::String)],
+            Self::Chars => vec![ValueType::Reference(ClassId::CharArray)],
+            Self::CharsRange => vec![
+                ValueType::Reference(ClassId::CharArray),
+                ValueType::Int,
+                ValueType::Int,
+            ],
+        }
+    }
+    pub(super) fn method(self, descriptor: &[u8]) -> MethodProgram {
+        let mut method = bootstrap_super_constructor(ClassId::String, 1);
+        method.parameters = self.parameters();
+        method.max_locals = 1 + method.parameters.len();
+        method.descriptor = descriptor.to_vec();
+        method.instructions.insert(
+            2,
+            Instruction {
+                pc: 4,
+                op: Op::StringInit(self),
+            },
+        );
+        method.instructions[3].pc = 5;
+        method.code_len = 6;
+        method
+    }
+}
+
+pub(super) fn literal(
+    class: &ClassFile<'_>,
+    cp: u16,
+    values: &mut Vec<JavaString>,
+    pc: usize,
+) -> Result<Op, PrepareError> {
+    let Some(Constant::String { string_index }) = class.constant_pool.get(usize::from(cp)) else {
+        return Err(error(pc, PrepareErrorKind::InvalidConstantReference));
+    };
+    let bytes = class
+        .utf8_bytes(*string_index)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidConstantReference))?;
+    let value = JavaString::from_modified_utf8(bytes)
+        .map_err(|_| error(pc, PrepareErrorKind::InvalidConstantReference))?;
+    if let Some(index) = values.iter().position(|v| v == &value) {
+        return Ok(Op::StringLiteral(index));
+    }
+    let total = values.iter().map(|v| v.as_units().len() * 2).sum::<usize>();
+    if total + value.as_units().len() * 2 > MAX_STRING_BYTES {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("String literal payload limit"),
+        ));
+    }
+    values
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    values.push(value);
+    Ok(Op::StringLiteral(values.len() - 1))
+}
+
+pub(super) fn constructor_target(
+    descriptor: &[u8],
+    methods: &mut Vec<Option<MethodProgram>>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    let constructor = StringConstructor::resolve(descriptor).ok_or_else(|| {
+        error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("String constructor outside subset"),
+        )
+    })?;
+    if let Some(id) = methods.iter().position(|method| {
+        method.as_ref().is_some_and(|method| {
+            method.owner == ClassId::String && method.descriptor == descriptor
+        })
+    }) {
+        return Ok(id);
+    }
+    methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let id = methods.len();
+    methods.push(Some(constructor.method(descriptor)));
+    Ok(id)
+}
+
+#[derive(Debug)]
+pub(super) enum StringFault {
+    Guest(ClassId),
+    Host(ExecutionError),
+}
+
+impl From<ExecutionError> for StringFault {
+    fn from(e: ExecutionError) -> Self {
+        Self::Host(e)
+    }
+}
+impl From<StringError> for StringFault {
+    fn from(e: StringError) -> Self {
+        match e {
+            StringError::IndexOutOfBounds => Self::Guest(ClassId::IndexOutOfBoundsException),
+            StringError::AllocationFailed => Self::Host(ExecutionError::AllocationFailed),
+            _ => Self::Host(ExecutionError::StringLimitExceeded),
+        }
+    }
+}
+
+fn integer(value: Value) -> i32 {
+    let Value::Int(value) = value else {
+        unreachable!("verified String integer")
+    };
+    value
+}
+
+pub(super) fn allocation_need(
+    program: &IntProgram,
+    frame: &IntFrame,
+    objects: &[ObjectRecord],
+) -> gc::AllocationNeed {
+    let units = |value| match value {
+        Value::Object(id) => heap_object(objects, id).and_then(|o| match &o.body {
+            ObjectBody::String { value, .. } => Some(value.as_units().len()),
+            ObjectBody::CharArray(value) => Some(value.len()),
+            _ => None,
+        }),
+        _ => None,
+    };
+    let requested = match program.methods[frame.method].instructions[frame.position].op {
+        Op::StringInit(ctor) => match ctor {
+            StringConstructor::Empty => 0,
+            StringConstructor::Copy | StringConstructor::Chars => {
+                frame.locals[1].and_then(units).unwrap_or(0)
+            }
+            StringConstructor::CharsRange => match frame.locals[3] {
+                Some(Value::Int(n)) => usize::try_from(n).unwrap_or(0),
+                _ => 0,
+            },
+        },
+        Op::StringCall(call) => {
+            let start = frame.stack.len() - call.parameters().len() - 1;
+            let args = &frame.stack[start..];
+            let length = units(args[0]).unwrap_or(0);
+            match call {
+                StringCall::ToCharArray => return gc::AllocationNeed::Array(length * 2),
+                StringCall::Substring => length.saturating_sub(integer(args[1]).max(0) as usize),
+                StringCall::SubstringRange => {
+                    integer(args[2]).saturating_sub(integer(args[1])).max(0) as usize
+                }
+                StringCall::Concat => length.saturating_add(units(args[1]).unwrap_or(0)),
+                StringCall::Trim => length,
+                _ => return gc::AllocationNeed::Object,
+            }
+        }
+        _ => 0,
+    };
+    gc::AllocationNeed::String(requested.saturating_mul(2))
+}
+
+impl IntMachine {
+    pub(super) fn string_value(&self, value: Value) -> Result<&JavaString, StringFault> {
+        if value == Value::Null {
+            return Err(StringFault::Guest(ClassId::NullPointerException));
+        }
+        let Value::Object(id) = value else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        match heap_object(&self.objects, id) {
+            Some(ObjectRecord {
+                class: ClassId::String,
+                construction_complete: true,
+                body: ObjectBody::String { value, .. },
+                ..
+            }) => Ok(value),
+            _ => Err(ExecutionError::InvalidHeapState.into()),
+        }
+    }
+    pub(super) fn string_budget(&self, bytes: usize) -> Result<(), StringFault> {
+        let used = self.objects.iter().try_fold(0usize, |sum, o| {
+            sum.checked_add(match &o.body {
+                ObjectBody::String { value, .. } => value.as_units().len() * 2,
+                _ => 0,
+            })
+        });
+        if used
+            .and_then(|n| n.checked_add(bytes))
+            .is_none_or(|n| n > MAX_STRING_BYTES)
+        {
+            return Err(ExecutionError::StringLimitExceeded.into());
+        }
+        Ok(())
+    }
+    pub(super) fn canonical_string(&self, units: &[u16]) -> Option<ObjectId> {
+        self.objects.iter().find_map(|o| match &o.body {
+            ObjectBody::String {
+                value,
+                interned: true,
+            } if value.as_units() == units => Some(o.id),
+            _ => None,
+        })
+    }
+    pub(super) fn allocate_string(
+        &mut self,
+        value: JavaString,
+        interned: bool,
+    ) -> Result<ObjectId, StringFault> {
+        self.string_budget(value.as_units().len() * 2)?;
+        if self.objects.len() >= MAX_OBJECTS {
+            return Err(ExecutionError::ObjectLimitExceeded.into());
+        }
+        self.objects
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        let id = self.available_object_id()?;
+        self.objects.push(ObjectRecord {
+            id,
+            class: ClassId::String,
+            construction_complete: true,
+            throwable_trace: None,
+            body: ObjectBody::String { value, interned },
+        });
+        self.consume_object_id(id);
+        Ok(id)
+    }
+    pub(super) fn initialize_string(
+        &mut self,
+        current: usize,
+        constructor: StringConstructor,
+    ) -> Result<(), StringFault> {
+        let frame = &self.frames[current];
+        let receiver = frame
+            .invocation_receiver
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        let value = match constructor {
+            StringConstructor::Empty => JavaString::empty(),
+            StringConstructor::Copy => {
+                let source = self.string_value(frame.locals[1].expect("String argument"))?;
+                self.string_budget(source.as_units().len() * 2)?;
+                JavaString::from_units(source.as_units())?
+            }
+            StringConstructor::Chars | StringConstructor::CharsRange => {
+                let arg = frame.locals[1].expect("char[] argument");
+                if arg == Value::Null {
+                    return Err(StringFault::Guest(ClassId::NullPointerException));
+                }
+                let Value::Object(id) = arg else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let units = self
+                    .char_array(id)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let (offset, count) = if constructor == StringConstructor::Chars {
+                    (0, units.len() as i32)
+                } else {
+                    (
+                        integer(frame.locals[2].unwrap()),
+                        integer(frame.locals[3].unwrap()),
+                    )
+                };
+                if offset < 0
+                    || count < 0
+                    || offset as usize > units.len()
+                    || count as usize > units.len() - offset as usize
+                {
+                    return Err(StringError::IndexOutOfBounds.into());
+                }
+                self.string_budget(count as usize * 2)?;
+                JavaString::from_units_range(units, offset, count)?
+            }
+        };
+        self.string_budget(value.as_units().len() * 2)?;
+        let object =
+            heap_object_mut(&mut self.objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
+        if object.class != ClassId::String || object.construction_complete {
+            return Err(ExecutionError::InvalidConstructorState.into());
+        }
+        object.body = ObjectBody::String {
+            value,
+            interned: false,
+        };
+        Ok(())
+    }
+    pub(super) fn call_string(
+        &mut self,
+        call: StringCall,
+        args: &[Value],
+    ) -> Result<Option<Value>, StringFault> {
+        let receiver = args[0];
+        let source = self.string_value(receiver)?;
+        let new_value = match call {
+            StringCall::Length => return Ok(Some(Value::Int(source.length()))),
+            StringCall::CharAt => {
+                return Ok(Some(Value::Int(i32::from(
+                    source.char_at(integer(args[1]))?,
+                ))))
+            }
+            StringCall::HashCode => return Ok(Some(Value::Int(source.hash_code()))),
+            StringCall::Equals => {
+                return Ok(Some(Value::Int(i32::from(
+                    self.string_value(args[1]).is_ok_and(|v| v == source),
+                ))))
+            }
+            StringCall::CompareTo => {
+                return Ok(Some(Value::Int(
+                    source.compare_to(self.string_value(args[1])?),
+                )))
+            }
+            StringCall::StartsWith | StringCall::StartsWithOffset => {
+                return Ok(Some(Value::Int(i32::from(source.starts_with(
+                    self.string_value(args[1])?,
+                    if call == StringCall::StartsWith {
+                        0
+                    } else {
+                        integer(args[2])
+                    },
+                )))))
+            }
+            StringCall::EndsWith => {
+                return Ok(Some(Value::Int(i32::from(
+                    source.ends_with(self.string_value(args[1])?),
+                ))))
+            }
+            StringCall::ToString => return Ok(Some(receiver)),
+            StringCall::Intern => {
+                let Value::Object(id) = receiver else {
+                    unreachable!()
+                };
+                if let Some(canonical) = self.canonical_string(source.as_units()) {
+                    return Ok(Some(Value::Object(canonical)));
+                }
+                let ObjectBody::String { interned, .. } =
+                    &mut heap_object_mut(&mut self.objects, id).unwrap().body
+                else {
+                    unreachable!()
+                };
+                *interned = true;
+                return Ok(Some(receiver));
+            }
+            StringCall::Substring | StringCall::SubstringRange => {
+                let begin = integer(args[1]);
+                let end = if call == StringCall::Substring {
+                    source.length()
+                } else {
+                    integer(args[2])
+                };
+                if begin < 0 || end < begin || end > source.length() {
+                    return Err(StringError::IndexOutOfBounds.into());
+                }
+                self.string_budget((end - begin) as usize * 2)?;
+                StringChange::New(source.substring(begin, end)?)
+            }
+            StringCall::Concat => {
+                let argument = self.string_value(args[1])?;
+                if argument.length() != 0 {
+                    self.string_budget((source.as_units().len() + argument.as_units().len()) * 2)?;
+                }
+                source.concat(argument)?
+            }
+            StringCall::Trim => {
+                let units = source.as_units();
+                let start = units.iter().position(|u| *u > 0x20).unwrap_or(units.len());
+                let end = units
+                    .iter()
+                    .rposition(|u| *u > 0x20)
+                    .map_or(start, |i| i + 1);
+                if start != 0 || end != units.len() {
+                    self.string_budget((end - start) * 2)?;
+                }
+                source.trim()?
+            }
+            StringCall::ToCharArray => {
+                let length = source.length();
+                let id = self.allocate_array(ArrayKind::Char, length as usize)?;
+                let Value::Object(source_id) = receiver else {
+                    unreachable!()
+                };
+                let a = object_index(&self.objects, source_id).unwrap();
+                let b = object_index(&self.objects, id).unwrap();
+                let (source, destination) = distinct_objects_mut(&mut self.objects, a, b);
+                let (ObjectBody::String { value, .. }, ObjectBody::CharArray(units)) =
+                    (&source.body, &mut destination.body)
+                else {
+                    unreachable!()
+                };
+                units.copy_from_slice(value.as_units());
+                return Ok(Some(Value::Object(id)));
+            }
+            StringCall::GetChars => {
+                if args[3] == Value::Null {
+                    return Err(StringFault::Guest(ClassId::NullPointerException));
+                }
+                let (Value::Object(a), Value::Object(b)) = (receiver, args[3]) else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let a = object_index(&self.objects, a).ok_or(ExecutionError::InvalidHeapState)?;
+                let b = object_index(&self.objects, b).ok_or(ExecutionError::InvalidHeapState)?;
+                if a == b {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                }
+                let (source, destination) = distinct_objects_mut(&mut self.objects, a, b);
+                let (ObjectBody::String { value, .. }, ObjectBody::CharArray(units)) =
+                    (&source.body, &mut destination.body)
+                else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                value.get_chars(integer(args[1]), integer(args[2]), units, integer(args[4]))?;
+                return Ok(None);
+            }
+        };
+        Ok(Some(match new_value {
+            StringChange::Unchanged => receiver,
+            StringChange::New(value) => Value::Object(self.allocate_string(value, false)?),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine(strings: bool) -> IntMachine {
+        let mut program = IntProgram::prepare_class_bundle_from_jar(
+            include_bytes!("../../tests/fixtures/cldc-char-array-45_3.jar"),
+            b"CharArrayProof",
+            b"overlappingCopy",
+            b"()I",
+        )
+        .unwrap();
+        if strings {
+            // These tests exercise private heap/codec state, without executing this frame.
+            program.string_literals.push(JavaString::empty());
+            program.methods[program.entry].instructions[0].op = Op::StringLiteral(0);
+        }
+        IntMachine::new(program)
+    }
+
+    #[test]
+    fn canonical_roots_survive_collection_without_reusing_identity() {
+        let mut vm = machine(true);
+        let dead = vm
+            .allocate_string(JavaString::from_units(&[65]).unwrap(), false)
+            .unwrap();
+        let canonical = vm
+            .allocate_string(
+                JavaString::from_units(&[0, 0xd800, 65, 0xdc00]).unwrap(),
+                true,
+            )
+            .unwrap();
+        let next = vm.next_object_id;
+        let plan = vm.plan_collection(&[], &[]).unwrap();
+        assert_eq!(plan.reclaimed, 1);
+        vm.apply_collection(plan, &mut []);
+        assert!(heap_object(&vm.objects, dead).is_none());
+        assert_eq!(
+            vm.canonical_string(&[0, 0xd800, 65, 0xdc00]),
+            Some(canonical)
+        );
+        assert_eq!(vm.next_object_id, next);
+        let new = vm.allocate_string(JavaString::empty(), false).unwrap();
+        assert_eq!(new.0, next);
+    }
+
+    #[test]
+    fn string_records_require_capability_valid_metadata_and_bounded_payload() {
+        let vm = machine(true);
+        let features = HeapFeatures::of(&vm.program);
+        for (complete, flag, length, used, expected) in [
+            (0, 0, 0, 0, CheckpointError::InvalidObjectGraph),
+            (1, 2, 0, 0, CheckpointError::InvalidEncoding),
+            (
+                1,
+                0,
+                MAX_STRING_BYTES / 2 + 1,
+                0,
+                CheckpointError::InputTooLarge,
+            ),
+            (1, 0, 1, MAX_STRING_BYTES, CheckpointError::InputTooLarge),
+            (1, 0, 2, 0, CheckpointError::InvalidLength),
+        ] {
+            let mut raw = vec![0, 1, 0, 25, complete, flag];
+            raw.extend_from_slice(&(length as u32).to_be_bytes());
+            raw.extend_from_slice(&[0xd8, 0]);
+            let mut budget = HeapDecodeBudget {
+                string_bytes: used,
+                ..HeapDecodeBudget::default()
+            };
+            assert_eq!(
+                decode_object_record(
+                    &mut CheckpointReader::new(&raw),
+                    1,
+                    &vm.program.class_environment,
+                    features,
+                    &mut budget
+                ),
+                Err(expected)
+            );
+        }
+        let raw = [0, 1, 0, 25, 1, 0, 0, 0, 0, 0, 0];
+        let old = machine(false);
+        assert_eq!(
+            decode_object_record(
+                &mut CheckpointReader::new(&raw),
+                1,
+                &old.program.class_environment,
+                HeapFeatures::of(&old.program),
+                &mut HeapDecodeBudget::default()
+            ),
+            Err(CheckpointError::InvalidObjectGraph)
+        );
+    }
+
+    #[test]
+    fn codec_preserves_units_and_canonical_membership_and_rejects_duplicates() {
+        let mut vm = machine(true);
+        let value = [0, 0xd800, 65, 0xdc00];
+        let first = vm
+            .allocate_string(JavaString::from_units(&value).unwrap(), true)
+            .unwrap();
+        vm.allocate_string(JavaString::from_units(&value).unwrap(), false)
+            .unwrap();
+        validate_object_graph(&vm.program, &vm.static_fields, &vm.objects).unwrap();
+        let features = HeapFeatures::of(&vm.program);
+        let mut writer = CheckpointWriter::new(100);
+        encode_object_record(&mut writer, 1, &vm.objects[0], features).unwrap();
+        let decoded = decode_object_record(
+            &mut CheckpointReader::new(&writer.bytes),
+            1,
+            &vm.program.class_environment,
+            features,
+            &mut HeapDecodeBudget::default(),
+        )
+        .unwrap();
+        assert_eq!(decoded, vm.objects[0]);
+        let ObjectBody::String { interned, .. } = &mut vm.objects[1].body else {
+            unreachable!()
+        };
+        *interned = true;
+        assert_eq!(
+            validate_object_graph(&vm.program, &vm.static_fields, &vm.objects),
+            Err(CheckpointError::InvalidObjectGraph)
+        );
+        assert_eq!(vm.canonical_string(&value), Some(first));
+    }
+
+    #[test]
+    fn aggregate_string_budget_fails_without_installing_another_record() {
+        let mut vm = machine(true);
+        let units = vec![0xd800; MAX_STRING_BYTES / 2];
+        vm.allocate_string(JavaString::from_units(&units).unwrap(), false)
+            .unwrap();
+        let next = vm.next_object_id;
+        assert!(matches!(
+            vm.allocate_string(JavaString::from_units(&[65]).unwrap(), false),
+            Err(StringFault::Host(ExecutionError::StringLimitExceeded))
+        ));
+        assert_eq!(vm.objects.len(), 1);
+        assert_eq!(vm.next_object_id, next);
+    }
+
+    #[test]
+    fn protected_string_construction_still_rejects_uninitialized_local_aliases() {
+        let vm = machine(true);
+        let mut methods = vm.program.methods.clone();
+        let target = methods.len();
+        methods.push(StringConstructor::Copy.method(b"(Ljava/lang/String;)V"));
+        let mut method = methods[vm.program.entry].clone();
+        method.instructions = [
+            Op::AllocateObject(ClassId::String),
+            Op::Duplicate,
+            Op::StoreReference(0),
+            Op::PushNull,
+            Op::Call(target),
+            Op::Push(42),
+            Op::ReturnInt,
+            Op::Pop,
+            Op::Push(42),
+            Op::ReturnInt,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(pc, op)| Instruction { pc, op })
+        .collect();
+        method.max_locals = 1;
+        method.max_stack = 2;
+        method.code_len = 10;
+        method.exception_handlers = vec![ExceptionHandlerProgram {
+            start_pc: 4,
+            end_pc: 5,
+            handler_index: 7,
+            catch_class: Some(ClassId::NullPointerException),
+        }];
+        assert_eq!(
+            method
+                .validate_with_environment(
+                    &methods,
+                    &vm.program.fields,
+                    &vm.program.class_environment,
+                    &[]
+                )
+                .err()
+                .expect("uninitialized constructor alias must be rejected")
+                .kind,
+            PrepareErrorKind::InvalidExceptionHandler
+        );
+    }
+
+    #[test]
+    fn incomplete_cleanup_keeps_live_uninitialized_aliases_and_reclaims_only_orphans() {
+        let mut vm = machine(true);
+        let live = vm.allocate_object(ClassId::String).unwrap();
+        let orphan = vm.allocate_object(ClassId::String).unwrap();
+        vm.frames
+            .last_mut()
+            .unwrap()
+            .stack
+            .push(Value::UninitializedObject(live));
+        assert!(gc::incomplete_cleanup(&vm));
+        let pc = vm.pc();
+        assert_eq!(vm.step(), Step::GarbageCollected { objects: 1 });
+        assert_eq!(vm.pc(), pc);
+        assert!(heap_object(&vm.objects, orphan).is_none());
+        assert!(
+            !heap_object(&vm.objects, live)
+                .unwrap()
+                .construction_complete
+        );
+        assert_eq!(
+            vm.frames.last().unwrap().stack.last(),
+            Some(&Value::UninitializedObject(live))
+        );
+    }
+}

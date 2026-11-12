@@ -399,44 +399,44 @@ java.lang.Short	method	parseShort	(Ljava/lang/String;)S	public static	java.lang.
 java.lang.Short	method	parseShort	(Ljava/lang/String;I)S	public static	java.lang.NumberFormatException		none	missing
 java.lang.Short	method	shortValue	()S	public			none	missing
 java.lang.Short	method	toString	()Ljava/lang/String;	public			none	missing
-java.lang.String	constructor	<init>	()V	public			empty-content	missing
-java.lang.String	constructor	<init>	(Ljava/lang/String;)V	public			copy-units	missing
+java.lang.String	constructor	<init>	()V	public			empty-content	partial
+java.lang.String	constructor	<init>	(Ljava/lang/String;)V	public			copy-units	partial
 java.lang.String	constructor	<init>	(Ljava/lang/StringBuffer;)V	public			none	missing
 java.lang.String	constructor	<init>	([B)V	public			none	missing
 java.lang.String	constructor	<init>	([BII)V	public			none	missing
 java.lang.String	constructor	<init>	([BIILjava/lang/String;)V	public	java.io.UnsupportedEncodingException		none	missing
 java.lang.String	constructor	<init>	([BLjava/lang/String;)V	public	java.io.UnsupportedEncodingException		none	missing
-java.lang.String	constructor	<init>	([C)V	public			copy-units	missing
-java.lang.String	constructor	<init>	([CII)V	public			copy-range	missing
-java.lang.String	method	charAt	(I)C	public			unit-index	missing
-java.lang.String	method	compareTo	(Ljava/lang/String;)I	public			unit-compare	missing
-java.lang.String	method	concat	(Ljava/lang/String;)Ljava/lang/String;	public			concat-content	missing
-java.lang.String	method	endsWith	(Ljava/lang/String;)Z	public			unit-suffix	missing
-java.lang.String	method	equals	(Ljava/lang/Object;)Z	public			unit-equality-only	missing
+java.lang.String	constructor	<init>	([C)V	public			copy-units	partial
+java.lang.String	constructor	<init>	([CII)V	public			copy-range	partial
+java.lang.String	method	charAt	(I)C	public			unit-index	partial
+java.lang.String	method	compareTo	(Ljava/lang/String;)I	public			unit-compare	partial
+java.lang.String	method	concat	(Ljava/lang/String;)Ljava/lang/String;	public			concat-content	partial
+java.lang.String	method	endsWith	(Ljava/lang/String;)Z	public			unit-suffix	partial
+java.lang.String	method	equals	(Ljava/lang/Object;)Z	public			unit-equality-only	partial
 java.lang.String	method	equalsIgnoreCase	(Ljava/lang/String;)Z	public			none	missing
 java.lang.String	method	getBytes	()[B	public			none	missing
 java.lang.String	method	getBytes	(Ljava/lang/String;)[B	public	java.io.UnsupportedEncodingException		none	missing
-java.lang.String	method	getChars	(II[CI)V	public			copy-range	missing
-java.lang.String	method	hashCode	()I	public			java-hash	missing
+java.lang.String	method	getChars	(II[CI)V	public			copy-range	partial
+java.lang.String	method	hashCode	()I	public			java-hash	partial
 java.lang.String	method	indexOf	(I)I	public			unit-char-search	missing
 java.lang.String	method	indexOf	(II)I	public			unit-char-search	missing
 java.lang.String	method	indexOf	(Ljava/lang/String;)I	public			unit-substring-search	missing
 java.lang.String	method	indexOf	(Ljava/lang/String;I)I	public			unit-search-empty-case-unresolved	missing
-java.lang.String	method	intern	()Ljava/lang/String;	public			none	missing
+java.lang.String	method	intern	()Ljava/lang/String;	public			none	partial
 java.lang.String	method	lastIndexOf	(I)I	public			unit-char-search	missing
 java.lang.String	method	lastIndexOf	(II)I	public			unit-char-search	missing
-java.lang.String	method	length	()I	public			unit-length	missing
+java.lang.String	method	length	()I	public			unit-length	partial
 java.lang.String	method	regionMatches	(ZILjava/lang/String;II)Z	public			none	missing
 java.lang.String	method	replace	(CC)Ljava/lang/String;	public			replace-units	missing
-java.lang.String	method	startsWith	(Ljava/lang/String;)Z	public			unit-prefix	missing
-java.lang.String	method	startsWith	(Ljava/lang/String;I)Z	public			unit-prefix	missing
-java.lang.String	method	substring	(I)Ljava/lang/String;	public			copy-range	missing
-java.lang.String	method	substring	(II)Ljava/lang/String;	public			copy-range	missing
-java.lang.String	method	toCharArray	()[C	public			none	missing
+java.lang.String	method	startsWith	(Ljava/lang/String;)Z	public			unit-prefix	partial
+java.lang.String	method	startsWith	(Ljava/lang/String;I)Z	public			unit-prefix	partial
+java.lang.String	method	substring	(I)Ljava/lang/String;	public			copy-range	partial
+java.lang.String	method	substring	(II)Ljava/lang/String;	public			copy-range	partial
+java.lang.String	method	toCharArray	()[C	public			none	partial
 java.lang.String	method	toLowerCase	()Ljava/lang/String;	public			none	missing
-java.lang.String	method	toString	()Ljava/lang/String;	public			none	missing
+java.lang.String	method	toString	()Ljava/lang/String;	public			none	partial
 java.lang.String	method	toUpperCase	()Ljava/lang/String;	public			none	missing
-java.lang.String	method	trim	()Ljava/lang/String;	public			trim-ascii-controls	missing
+java.lang.String	method	trim	()Ljava/lang/String;	public			trim-ascii-controls	partial
 java.lang.String	method	valueOf	(C)Ljava/lang/String;	public static			copy-units	missing
 java.lang.String	method	valueOf	(D)Ljava/lang/String;	public static			none	missing
 java.lang.String	method	valueOf	(F)Ljava/lang/String;	public static			none	missing

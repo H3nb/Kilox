@@ -22,7 +22,7 @@ pub enum StringError {
     InvalidModifiedUtf8,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JavaString {
     units: Vec<u16>,
 }
@@ -36,6 +36,13 @@ pub enum StringChange {
 }
 
 impl JavaString {
+    pub(crate) fn from_owned_units(units: Vec<u16>) -> Result<Self, StringError> {
+        if units.len() > MAX_STRING_UNITS {
+            return Err(StringError::LimitExceeded);
+        }
+        Ok(Self { units })
+    }
+
     pub fn empty() -> Self {
         Self { units: Vec::new() }
     }

@@ -572,6 +572,38 @@ The same staged graph/type/budget validation applies to core and scheduler
 restore. This does not admit scalar C method/field descriptors, other new
 primitive arrays or String APIs.
 
+
+## String capability
+
+Reachable String literal/call/constructor operations or guest String type
+references select core runtime 16 and scheduler runtime 27, superseding char
+15/26 and lower capabilities. Wrappers are installed only when called; unused
+bootstrap metadata cannot enable the feature or shift String-free method IDs.
+The wire is 8 for String-only/array programs, 9 with LCDUI images and 10 with
+UI; sparse/allocation-history heaps use 11 and preserve runtime 16/27.
+The String-only core-image bound is 8 MiB; LCDUI/UI retain 12/16 MiB. Separate
+4 MiB array/image budgets and the 1 MiB String UTF-16-byte budget compose
+within those bounds. Old String-free profiles and bytes remain unchanged.
+
+Class tag 25 identifies String. Its body is interned:u8 (only 0/1), length:u32,
+then exactly length big-endian u16 units, followed by the existing zero trace
+tag. Reference width follows the selected wire independently. Decode requires
+prepared String capability and completed construction, and charges checked
+length*2 to the aggregate String budget before reading/allocating payload.
+Candidate graph validation requires exact class/body pairing, no String
+Throwable trace, valid IDs/references and unique contents among interned
+records. Noninterned equal Strings remain distinct valid objects. Membership
+lives only in these heap records; no host pool, pointer or scope is serialized.
+
+Restore validates the entire candidate before replacing live state or renewing
+host authority. Canonical roots, aliases, copied units, sparse IDs and the next-ID
+counter survive both core and constructor-launched session recovery in different
+processes. Scheduler 27 remains fixed for independent callbacks; dynamic context
+count cannot downgrade it. Runtime downgrade, malformed flags/lengths and
+canonical duplicates are rejected before mutation. Caught constructor failures
+are reclaimed by the shared safe-boundary collector once unreachable; active
+construction and reachable incomplete records remain unsupported for snapshots.
+
 ## LCDUI image heap codec
 
 Prepared LCDUI operations or Image/Graphics/IllegalArgumentException/
@@ -726,7 +758,8 @@ AMS behavior, complete game-save state, 3D rendering or MIDP conformance.
 
 When record IDs or allocation history cannot be represented by the original
 dense sequence, checkpoints use wire 11, core runtime 14 or scheduler runtime
-25 for programs without newer prepared capabilities; char arrays use 15/26.
+25 for programs without newer prepared capabilities; char arrays use 15/26
+and String uses 16/27.
 Dense heaps with the original next-ID state keep their prior profile and byte
 layout. Prepared feature/body validation and the existing 1/8/12/16 MiB
 size limits remain independent of the new identity representation; wire 11

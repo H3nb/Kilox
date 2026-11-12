@@ -174,7 +174,7 @@ state and destroy(true) completes even when the hook changes its parameter
 local. Completed destroy refusal images retain the original request in a v2
 lifecycle envelope. New runtime-17 bundles and earlier runtime-16 images
 continued in fresh processes; checked tests reject checksummed outcome and
-runtime downgrades before target mutation. String-based class-library APIs
+runtime downgrades before target mutation. String-message exception constructors and broader class-library APIs
 remain unavailable.
 
 Guest `notifyPaused`, `notifyDestroyed` and `resumeRequest` now update the
@@ -313,3 +313,13 @@ retained aliases and post-collection timer/paint recovery have original checks.
 The [execution contract](wp02-execution-contract.md#explicit-heap-identities)
 owns roots and limitations. These local checks do not establish device/game
 compatibility, full MIDP, public CI or resolution of issue #30.
+
+
+The local String slice now binds four UTF-16 constructors, immutable String
+operations and ldc/ldc_w literals. Lazy canonical identities and explicit intern
+membership survive GC and bounded core/session restore; char-array construction
+copies its input and preserves unpaired code units. A separate 1 MiB String
+payload budget composes with existing arrays/images. Original guest fixtures
+and different-process continuations cover these boundaries; the [library
+coverage](cldc-library-coverage.md#local-utf-16-string-binding-and-backend) owns
+the exact subset and unsupported Object/initialization/encoding behavior.

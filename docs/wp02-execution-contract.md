@@ -847,8 +847,9 @@ These rules follow JVMS Second Edition [§4.8.2 and §4.9.4](https://docs.oracle
 and [`invokespecial`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html).
 
 Constructor launch still requires a public no-argument entry. The existing
-frame/local/heap limits apply, and constructor invocations under exception
-handlers and snapshots of active constructor frames remain unsupported.
+frame/local/heap limits apply. General guest constructor invocations under
+exception handlers and snapshots of active constructor frames remain
+unsupported; the bounded String constructor exception is described below.
 
 Virtual dispatch uses the completed receiver's actual class; interface calls
 also check that actual class at runtime. A reference join uses its common
@@ -1068,7 +1069,8 @@ Frames, fields, monitor lookup, Image targets and screen leases use this
 identity resolution. Host handles still add a separate VM-timeline scope and
 remain non-rooting.
 
-The local collector reclaims unreachable records at allocation pressure, retaining
+The local collector reclaims unreachable records at allocation pressure (and,
+for the String capability below, at incomplete-record cleanup boundaries), retaining
 at most 64 live records and the existing independent 4 MiB array/image payload
 budgets. This is a bounded host policy, not a Java ME heap-size guarantee.
 Automatic reclamation follows JVMS Second Edition
@@ -1105,3 +1107,46 @@ payload pressure, a fully reachable heap, repeated painting, and timer/paint
 continuations restored in different processes. This remains an unpublished
 execution experiment; it does not add weak-reference/finalizer APIs or clear
 the specification-use gate.
+
+
+## Guest String execution
+
+The local typed reference and closed-bundle experiments bind final bootstrap
+java/lang/String. The [library coverage](cldc-library-coverage.md#local-utf-16-string-binding-and-backend)
+owns the exact constructor/member subset and primary API links. Literal
+CONSTANT_String derivation follows [JVMS Second Edition section 5.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html):
+ldc and ldc_w return canonical instances by original UTF-16 contents, including
+when explicit intern precedes the first literal load. Preparing a program
+allocates no guest String; launch construction still reserves ID 1 first.
+Strings have immutable VM-owned code units and a persisted canonical-membership
+flag. Canonical records are strong roots, with unique canonical contents.
+Monotonic IDs and the 64-live-record heap bound continue to apply. String
+payloads have a separate 1 MiB aggregate byte limit; allocation checks precede
+payload installation and exhaustion is host StringLimitExceeded. Each char
+unit is charged two bytes; no Rust Unicode scalar normalization is performed.
+
+Trusted String constructor wrappers execute Object's partial constructor and
+then copy validated input units before normal constructor completion. They may
+be called from protected exception ranges; the existing verifier still rejects
+uninitialized references in protected locals. Other guest constructor-handler
+admission is unchanged. Null/range String faults use existing catchable
+NullPointerException/IndexOutOfBoundsException identities with creation-time
+traces, including the linked terminal String initialization frame. Generic
+C/Z declarations are not admitted by charAt/boolean result adapters.
+
+For prepared String-capable programs, an incomplete heap record also requests
+the shared collection plan at an instruction boundary. That plan traces all
+core/scheduler frames, statics, intern records, owned monitors and UI roots;
+only unreachable objects are removed. This clears abandoned constructor
+records after caught faults without completing them or discarding live aliases.
+It may also reclaim other unreachable records. A collection step leaves the
+fault-continuation PC, scheduler quantum and virtual time unchanged; pause
+prevents the step. Active/live incomplete records remain roots and snapshots
+remain UnsupportedState during active construction. String-free programs retain
+the previous pressure-only policy and checkpoint profiles.
+
+ConstantValue and class initialization remain explicitly unsupported, including
+String-valued fields requiring those mechanisms. Literal binding does not
+supply general linking, Object/Class methods, String-message exception APIs,
+character encodings or CLDC verification. Original guest fixtures and staged
+restore tests are described by [testing](../tests/fixtures/README.md#cldc-string-guest-fixture).

@@ -8,10 +8,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod gc;
 mod lcdui;
+mod strings;
 mod switch;
 mod ui;
+use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
+use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
 
 use crate::archive::{ArchiveError, PackageArchive};
@@ -42,6 +45,8 @@ const SCHEDULER_UI_RUNTIME_VERSION: u16 = 23;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
+const STRING_RUNTIME_VERSION: u16 = 16;
+const SCHEDULER_STRING_RUNTIME_VERSION: u16 = 27;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
 const SCHEDULER_CHAR_ARRAY_RUNTIME_VERSION: u16 = 26;
 const EXPLICIT_HEAP_FORMAT_VERSION: u16 = 11;
@@ -474,6 +479,9 @@ enum Op {
     PushLong(i64),
     LongConstant(u16),
     IntConstant(u16),
+    StringLiteral(usize),
+    StringCall(StringCall),
+    StringInit(StringConstructor),
     LoadInt(usize),
     StoreInt(usize),
     LoadLong(usize),
@@ -558,6 +566,7 @@ enum Op {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ClassId {
     Object,
+    String,
     Throwable,
     Exception,
     RuntimeException,
@@ -662,6 +671,11 @@ impl ClassEnvironment {
         let names = [
             (ClassId::Object, b"java/lang/Object".as_slice(), None),
             (
+                ClassId::String,
+                b"java/lang/String".as_slice(),
+                Some(ClassId::Object),
+            ),
+            (
                 ClassId::Throwable,
                 b"java/lang/Throwable".as_slice(),
                 Some(ClassId::Object),
@@ -746,7 +760,11 @@ impl ClassEnvironment {
             bootstrap.push(ClassInfo {
                 id,
                 name: name.to_vec(),
-                access_flags: if is_array_class(id) { 0x0011 } else { 0x0001 },
+                access_flags: if is_array_class(id) || id == ClassId::String {
+                    0x0011
+                } else {
+                    0x0001
+                },
                 superclass,
                 interfaces: Vec::new(),
                 is_interface: false,
@@ -1185,6 +1203,7 @@ pub struct IntProgram {
     fields: Vec<FieldProgram>,
     call_sites: Vec<CallSiteProgram>,
     class_environment: ClassEnvironment,
+    string_literals: Vec<JavaString>,
     checkpoint_identity: Option<ProgramIdentity>,
 }
 
@@ -1694,8 +1713,10 @@ impl MethodProgram {
             let end = self
                 .instructions
                 .partition_point(|instruction| instruction.pc < handler.end_pc);
+            // Built-in String constructors can throw to the caller; the analysis
+            // below still rejects protected uninitialized local aliases.
             if self.instructions[start..end].iter().any(|instruction| {
-                matches!(instruction.op, Op::Call(id) if methods.get(id).is_some_and(|method| method.constructor))
+                matches!(instruction.op, Op::Call(id) if methods.get(id).is_some_and(|method| method.constructor && method.owner != ClassId::String))
             }) {
                 return Err(error(
                     handler.start_pc,
@@ -1871,6 +1892,42 @@ impl MethodProgram {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(VerificationValue::Reference(kind.class()));
+                    vec![index + 1]
+                }
+                Op::StringLiteral(_) => {
+                    out.stack
+                        .push(VerificationValue::Reference(ClassId::String));
+                    vec![index + 1]
+                }
+                Op::StringInit(_) => {
+                    if !self.constructor
+                        || self.owner != ClassId::String
+                        || !out.constructor_super_initialized
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
+                    }
+                    vec![index + 1]
+                }
+                Op::StringCall(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(ClassId::String),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
                     vec![index + 1]
                 }
                 Op::Lcdui(call) => {
@@ -2692,6 +2749,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::IntArray
         | ClassId::ByteArray
         | ClassId::CharArray
+        | ClassId::String
         | ClassId::Image
         | ClassId::Graphics
         | ClassId::Display
@@ -2731,6 +2789,7 @@ fn is_throwable_class(class: ClassId) -> bool {
 fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
     match name {
         b"java/lang/Object" => Some(ClassId::Object),
+        b"java/lang/String" => Some(ClassId::String),
         b"java/lang/Throwable" => Some(ClassId::Throwable),
         b"java/lang/Exception" => Some(ClassId::Exception),
         b"java/lang/RuntimeException" => Some(ClassId::RuntimeException),
@@ -2770,6 +2829,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::IntArray
         | ClassId::ByteArray
         | ClassId::CharArray
+        | ClassId::String
         | ClassId::IndexOutOfBoundsException
         | ClassId::ArrayIndexOutOfBoundsException
         | ClassId::NegativeArraySizeException
@@ -2847,6 +2907,7 @@ fn bootstrap_super_constructor(owner: ClassId, super_constructor: usize) -> Meth
 fn class_name(class: ClassId) -> Option<&'static str> {
     match class {
         ClassId::Object => Some("java.lang.Object"),
+        ClassId::String => Some("java.lang.String"),
         ClassId::Throwable => Some("java.lang.Throwable"),
         ClassId::Exception => Some("java.lang.Exception"),
         ClassId::RuntimeException => Some("java.lang.RuntimeException"),
@@ -3202,6 +3263,7 @@ impl IntProgram {
             fields: Vec::new(),
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::bootstrap(),
+            string_literals: Vec::new(),
             checkpoint_identity: None,
         })
     }
@@ -3358,6 +3420,7 @@ impl IntProgram {
             fields: Vec::new(),
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::bootstrap(),
+            string_literals: Vec::new(),
             checkpoint_identity: None,
         })
     }
@@ -3636,6 +3699,7 @@ impl IntProgram {
             ClassId::IllegalMonitorStateException,
             exception_constructor + 1,
         )));
+        let mut string_literals = Vec::new();
         let mut pending = pending_roots;
         let mut guest_method_count = root_members.len();
 
@@ -3729,11 +3793,17 @@ impl IntProgram {
                     Op::IntConstant(cp_index) => {
                         instruction.op = match class.constant_pool.get(cp_index as usize) {
                             Some(Constant::Integer(value)) => Op::Push(*value),
-                            Some(Constant::Float(_) | Constant::String { .. }) => {
+                            Some(Constant::String { .. }) => strings::literal(
+                                class,
+                                cp_index,
+                                &mut string_literals,
+                                instruction.pc,
+                            )?,
+                            Some(Constant::Float(_)) => {
                                 return Err(error(
                                     instruction.pc,
                                     PrepareErrorKind::UnsupportedMethod(
-                                        "ldc supports integer constants only",
+                                        "ldc floating-point constants unsupported",
                                     ),
                                 ))
                             }
@@ -3826,6 +3896,20 @@ impl IntProgram {
                             _ => unreachable!(),
                         };
                     }
+                    Op::InvokeVirtual(cp) => {
+                        let (owner, name, descriptor) =
+                            method_reference(class, cp, instruction.pc)?;
+                        let call =
+                            StringCall::resolve(owner, name, descriptor).ok_or_else(|| {
+                                error(
+                                    instruction.pc,
+                                    PrepareErrorKind::UnsupportedMethod(
+                                        "virtual call outside String subset",
+                                    ),
+                                )
+                            })?;
+                        instruction.op = Op::StringCall(call);
+                    }
                     Op::Invoke(cp_index) => {
                         let (owner, target_name, descriptor) =
                             method_reference(class, cp_index, instruction.pc)?;
@@ -3896,6 +3980,14 @@ impl IntProgram {
                                     "only bootstrap constructor invocation is supported",
                                 ),
                             ));
+                        }
+                        if owner == b"java/lang/String" {
+                            instruction.op = Op::Call(strings::constructor_target(
+                                descriptor,
+                                &mut compiled,
+                                instruction.pc,
+                            )?);
+                            continue;
                         }
                         if descriptor != VOID_DESCRIPTOR {
                             return Err(error(
@@ -4011,6 +4103,7 @@ impl IntProgram {
             fields,
             call_sites: Vec::new(),
             class_environment,
+            string_literals,
             checkpoint_identity: None,
         })
     }
@@ -5470,6 +5563,7 @@ fn prepare_bundle_program(
         declaration.program_method = Some(*method_id);
     }
 
+    let mut string_literals = Vec::new();
     let mut call_sites = Vec::new();
     let mut user_method_count = root_members.len();
     let mut queue = BundleMethodQueue {
@@ -5560,11 +5654,14 @@ fn prepare_bundle_program(
                 Op::IntConstant(cp) => {
                     instruction.op = match class.constant_pool.get(cp as usize) {
                         Some(Constant::Integer(value)) => Op::Push(*value),
-                        Some(Constant::Float(_) | Constant::String { .. }) => {
+                        Some(Constant::String { .. }) => {
+                            strings::literal(class, cp, &mut string_literals, instruction.pc)?
+                        }
+                        Some(Constant::Float(_)) => {
                             return Err(error(
                                 instruction.pc,
                                 PrepareErrorKind::UnsupportedMethod(
-                                    "ldc supports integer constants only",
+                                    "ldc floating-point constants unsupported",
                                 ),
                             ))
                         }
@@ -5743,6 +5840,14 @@ fn prepare_bundle_program(
                             instruction.pc,
                             PrepareErrorKind::InvalidMethodReference,
                         ));
+                    }
+                    if symbolic_owner == ClassId::String && name == b"<init>" {
+                        instruction.op = Op::Call(strings::constructor_target(
+                            descriptor,
+                            &mut methods,
+                            instruction.pc,
+                        )?);
+                        continue;
                     }
                     if name == b"<init>" {
                         if parse_reference_descriptor_in(descriptor, &environment)
@@ -5925,6 +6030,11 @@ fn prepare_bundle_program(
                         ));
                     }
                     if !is_interface_instruction {
+                        if let Some(call) = StringCall::resolve(target_owner_name, name, descriptor)
+                        {
+                            instruction.op = Op::StringCall(call);
+                            continue;
+                        }
                         if let Some(call) =
                             LcduiCall::resolve(target_owner_name, name, descriptor, false)
                         {
@@ -6084,6 +6194,7 @@ fn prepare_bundle_program(
         fields,
         call_sites,
         class_environment: environment,
+        string_literals,
         checkpoint_identity: None,
     })
 }
@@ -6539,6 +6650,7 @@ pub enum ExecutionError {
     ObjectIdExhausted,
     InvalidHeapState,
     ArrayLimitExceeded,
+    StringLimitExceeded,
     AllocationFailed,
     ImageLimitExceeded,
     GraphicsStateLimitExceeded,
@@ -6602,6 +6714,10 @@ enum ObjectBody {
     IntArray(Box<[i32]>),
     ByteArray(Box<[i8]>),
     CharArray(Box<[u16]>),
+    String {
+        value: JavaString,
+        interned: bool,
+    },
     Image(RasterImage),
     Display {
         midlet: ObjectId,
@@ -6664,6 +6780,7 @@ impl ObjectRecord {
     fn array_bytes(&self) -> Option<usize> {
         match &self.body {
             ObjectBody::Instance(_)
+            | ObjectBody::String { .. }
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
             | ObjectBody::Display { .. } => Some(0),
@@ -6676,6 +6793,7 @@ impl ObjectRecord {
     fn array_len(&self) -> Option<usize> {
         match &self.body {
             ObjectBody::Instance(_)
+            | ObjectBody::String { .. }
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
             | ObjectBody::Display { .. } => None,
@@ -7332,7 +7450,14 @@ impl IntMachine {
             class,
             construction_complete: false,
             throwable_trace: None,
-            body: ObjectBody::Instance(fields),
+            body: if class == ClassId::String {
+                ObjectBody::String {
+                    value: JavaString::empty(),
+                    interned: false,
+                }
+            } else {
+                ObjectBody::Instance(fields)
+            },
         });
         self.consume_object_id(id);
         Ok(id)
@@ -7960,15 +8085,14 @@ impl IntMachine {
     }
 
     fn step_with_reserved_frames(&mut self, reserved_frames: usize) -> Step {
-        if self.outcome == MachineOutcome::Running
-            && self
-                .frames
-                .last()
-                .and_then(|frame| gc::allocation_need(&self.program, frame))
-                .is_some_and(|need| gc::under_pressure(self, need))
-        {
+        let pressure = self
+            .frames
+            .last()
+            .and_then(|frame| gc::allocation_need(&self.program, frame, &self.objects))
+            .is_some_and(|need| gc::under_pressure(self, need));
+        if self.outcome == MachineOutcome::Running && (pressure || gc::incomplete_cleanup(self)) {
             match self.plan_collection(&[], &[]) {
-                Ok(plan) if plan.reclaimed > 0 => {
+                Ok(plan) if plan.reclaimed > 0 && (pressure || plan.reclaims_incomplete) => {
                     let objects = plan.reclaimed;
                     self.apply_collection(plan, &mut []);
                     return Step::GarbageCollected { objects };
@@ -8498,6 +8622,56 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
 
+        if matches!(
+            instruction.op,
+            Op::StringLiteral(_) | Op::StringCall(_) | Op::StringInit(_)
+        ) {
+            let result: Result<Option<Value>, StringFault> = match instruction.op {
+                Op::StringLiteral(index) => {
+                    let value = &self.program.string_literals[index];
+                    if let Some(id) = self.canonical_string(value.as_units()) {
+                        Ok(Some(Value::Object(id)))
+                    } else {
+                        self.string_budget(value.as_units().len() * 2)
+                            .and_then(|()| {
+                                JavaString::from_units(value.as_units()).map_err(StringFault::from)
+                            })
+                            .and_then(|v| self.allocate_string(v, true))
+                            .map(|id| Some(Value::Object(id)))
+                    }
+                }
+                Op::StringCall(call) => {
+                    let count = call.parameters().len() + 1;
+                    let stack = &self.frames[current].stack;
+                    let mut args = [Value::Null; 5];
+                    args[..count].copy_from_slice(&stack[stack.len() - count..]);
+                    self.call_string(call, &args[..count])
+                }
+                Op::StringInit(ctor) => self.initialize_string(current, ctor).map(|()| None),
+                _ => unreachable!(),
+            };
+            let result = match result {
+                Ok(value) => value,
+                Err(StringFault::Guest(class)) => {
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                }
+                Err(StringFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let frame = &mut self.frames[current];
+            if let Op::StringCall(call) = instruction.op {
+                frame
+                    .stack
+                    .truncate(frame.stack.len() - call.parameters().len() - 1);
+            }
+            if let Some(value) = result {
+                frame.stack.push(value);
+            }
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if let Op::Lcdui(call) = instruction.op {
             return self.step_lcdui(
                 current,
@@ -8997,6 +9171,9 @@ impl IntMachine {
             | Op::ArrayLoad(_)
             | Op::ArrayStore(_)
             | Op::ArrayCopy
+            | Op::StringLiteral(_)
+            | Op::StringCall(_)
+            | Op::StringInit(_)
             | Op::Lcdui(_) => {
                 unreachable!("handled or rejected before execution")
             }
@@ -9930,14 +10107,16 @@ impl SchedulerMachine {
             .selected
             .and_then(|id| self.context(id))
             .and_then(|context| context.frames.last())
-            .and_then(|frame| gc::allocation_need(&self.engine.program, frame));
+            .and_then(|frame| {
+                gc::allocation_need(&self.engine.program, frame, &self.engine.objects)
+            });
         let pressure = need.is_some_and(|need| gc::under_pressure(&self.engine, need))
             || services.is_some()
                 && self.ui_work_ready()
                 && gc::under_pressure(&self.engine, gc::AllocationNeed::Object);
-        if pressure {
+        if pressure || gc::incomplete_cleanup(&self.engine) {
             match self.engine.plan_collection(&self.contexts, &self.monitors) {
-                Ok(plan) if plan.reclaimed > 0 => {
+                Ok(plan) if plan.reclaimed > 0 && (pressure || plan.reclaims_incomplete) => {
                     let objects = plan.reclaimed;
                     self.engine.apply_collection(plan, &mut self.monitors);
                     return SchedulerStep::GarbageCollected { objects };
@@ -11040,6 +11219,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::IntArray => 9,
         ClassId::ByteArray => 10,
         ClassId::CharArray => 24,
+        ClassId::String => 25,
         ClassId::IndexOutOfBoundsException => 11,
         ClassId::ArrayIndexOutOfBoundsException => 12,
         ClassId::NegativeArraySizeException => 13,
@@ -11075,6 +11255,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         9 => Ok(ClassId::IntArray),
         10 => Ok(ClassId::ByteArray),
         24 => Ok(ClassId::CharArray),
+        25 => Ok(ClassId::String),
         11 => Ok(ClassId::IndexOutOfBoundsException),
         12 => Ok(ClassId::ArrayIndexOutOfBoundsException),
         13 => Ok(ClassId::NegativeArraySizeException),
@@ -11111,9 +11292,13 @@ fn encode_object_record(
     writer.object_id(object.id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
-    if (!features.reference_checks && object.class == ClassId::ClassCastException)
+    if (!features.strings && object.class == ClassId::String)
+        || (!features.reference_checks && object.class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
-        || (!features.arrays && (is_array_class(object.class) || is_array_exception(object.class)))
+        || (!features.arrays
+            && (is_array_class(object.class)
+                || (is_array_exception(object.class)
+                    && !(features.strings && object.class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && object.class == ClassId::CharArray)
         || (!features.arraycopy && object.class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(object.class))
@@ -11122,6 +11307,15 @@ fn encode_object_record(
         return Err(CheckpointError::UnsupportedState);
     }
     match &object.body {
+        ObjectBody::String { value, interned }
+            if features.strings && object.class == ClassId::String =>
+        {
+            writer.u8(u8::from(*interned))?;
+            writer.u32(value.as_units().len())?;
+            for unit in value.as_units() {
+                writer.u16(usize::from(*unit))?;
+            }
+        }
         ObjectBody::Display { midlet } if features.ui && object.class == ClassId::Display => {
             writer.object_id(*midlet)?;
         }
@@ -11192,9 +11386,13 @@ fn decode_object_record(
         1 => true,
         _ => return Err(CheckpointError::InvalidEncoding),
     };
-    if (!features.reference_checks && class == ClassId::ClassCastException)
+    if (!features.strings && class == ClassId::String)
+        || (!features.reference_checks && class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && class == ClassId::ArithmeticException)
-        || (!features.arrays && (is_array_class(class) || is_array_exception(class)))
+        || (!features.arrays
+            && (is_array_class(class)
+                || (is_array_exception(class)
+                    && !(features.strings && class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && class == ClassId::CharArray)
         || (!features.arraycopy && class == ClassId::ArrayStoreException)
         || (!features.lcdui && is_lcdui_class(class))
@@ -11202,7 +11400,36 @@ fn decode_object_record(
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
-    let body = if class == ClassId::Display {
+    let body = if class == ClassId::String {
+        if !features.strings || !construction_complete {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        let interned = match reader.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(CheckpointError::InvalidEncoding),
+        };
+        let length = bounded_count(reader.u32()?, strings::MAX_STRING_BYTES / 2)?;
+        let bytes = length
+            .checked_mul(2)
+            .ok_or(CheckpointError::InputTooLarge)?;
+        budget.string_bytes = budget
+            .string_bytes
+            .checked_add(bytes)
+            .filter(|n| *n <= strings::MAX_STRING_BYTES)
+            .ok_or(CheckpointError::InputTooLarge)?;
+        let raw = reader.take(bytes)?;
+        let mut units = Vec::new();
+        units
+            .try_reserve_exact(length)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for pair in raw.as_chunks::<2>().0 {
+            units.push(u16::from_be_bytes(*pair));
+        }
+        let value =
+            JavaString::from_owned_units(units).map_err(|_| CheckpointError::InvalidObjectGraph)?;
+        ObjectBody::String { value, interned }
+    } else if class == ClassId::Display {
         if !features.ui || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -11365,7 +11592,8 @@ fn uses_arrays(program: &IntProgram) -> bool {
         .any(|instruction| {
             matches!(
                 instruction.op,
-                Op::NewArray(_)
+                Op::StringCall(StringCall::ToCharArray | StringCall::GetChars)
+                    | Op::NewArray(_)
                     | Op::ArrayLength
                     | Op::ArrayLoad(_)
                     | Op::ArrayStore(_)
@@ -11409,6 +11637,20 @@ fn uses_lcdui(program: &IntProgram) -> bool {
             .any(|instruction| matches!(instruction.op, Op::Lcdui(_)))
 }
 
+fn uses_strings(program: &IntProgram) -> bool {
+    program_references_class(program, |class| class == ClassId::String)
+        || program
+            .methods
+            .iter()
+            .flat_map(|m| &m.instructions)
+            .any(|i| {
+                matches!(
+                    i.op,
+                    Op::StringLiteral(_) | Op::StringCall(_) | Op::StringInit(_)
+                )
+            })
+}
+
 fn uses_char_arrays(program: &IntProgram) -> bool {
     program_references_class(program, |class| class == ClassId::CharArray)
         || program
@@ -11418,7 +11660,8 @@ fn uses_char_arrays(program: &IntProgram) -> bool {
             .any(|instruction| {
                 matches!(
                     instruction.op,
-                    Op::NewArray(ArrayKind::Char)
+                    Op::StringCall(StringCall::ToCharArray | StringCall::GetChars)
+                        | Op::NewArray(ArrayKind::Char)
                         | Op::ArrayLoad(ArrayKind::Char)
                         | Op::ArrayStore(ArrayKind::Char)
                 )
@@ -11427,6 +11670,7 @@ fn uses_char_arrays(program: &IntProgram) -> bool {
 
 #[derive(Clone, Copy)]
 struct HeapFeatures {
+    strings: bool,
     char_arrays: bool,
     reference_checks: bool,
     ui: bool,
@@ -11439,6 +11683,7 @@ struct HeapFeatures {
 impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
+            strings: uses_strings(program),
             char_arrays: uses_char_arrays(program),
             reference_checks: uses_reference_checks(program),
             ui: ui::uses_ui(program),
@@ -11453,14 +11698,16 @@ impl HeapFeatures {
             UI_CHECKPOINT_FORMAT_VERSION
         } else if self.lcdui {
             LCDUI_CHECKPOINT_FORMAT_VERSION
-        } else if self.arrays {
+        } else if self.arrays || self.strings {
             ARRAY_CHECKPOINT_FORMAT_VERSION
         } else {
             CHECKPOINT_FORMAT_VERSION
         }
     }
     fn runtime(self) -> u16 {
-        if self.char_arrays {
+        if self.strings {
+            STRING_RUNTIME_VERSION
+        } else if self.char_arrays {
             CHAR_ARRAY_RUNTIME_VERSION
         } else if self.reference_checks {
             REFERENCE_CHECK_RUNTIME_VERSION
@@ -11483,7 +11730,7 @@ impl HeapFeatures {
             MAX_UI_CHECKPOINT_BYTES
         } else if self.lcdui {
             MAX_LCDUI_CHECKPOINT_BYTES
-        } else if self.arrays {
+        } else if self.arrays || self.strings {
             MAX_ARRAY_CHECKPOINT_BYTES
         } else {
             MAX_CHECKPOINT_BYTES
@@ -11495,10 +11742,13 @@ impl HeapFeatures {
 struct HeapDecodeBudget {
     array_bytes: usize,
     image_bytes: usize,
+    string_bytes: usize,
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_char_arrays(program) {
+    if uses_strings(program) {
+        SCHEDULER_STRING_RUNTIME_VERSION
+    } else if uses_char_arrays(program) {
         SCHEDULER_CHAR_ARRAY_RUNTIME_VERSION
     } else if uses_reference_checks(program) {
         SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
@@ -11578,6 +11828,7 @@ fn encode_scheduler_checkpoint(
         expected_runtime.max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else if is_midlet_runtime_version(expected_runtime)
         || features.ui
+        || features.strings
         || features.arrays
         || features.lcdui
         || features.reference_checks
@@ -11791,6 +12042,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_UI_RUNTIME_VERSION
             | SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
             | SCHEDULER_CHAR_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_STRING_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -11816,13 +12068,15 @@ fn decode_scheduler_checkpoint(
     };
     let fixed_profile = explicit_ids
         || features.ui
+        || features.strings
         || features.arrays
         || features.lcdui
         || features.reference_checks
         || features.arithmetic_faults;
     let extended_runtime = matches!(
         runtime_version,
-        SCHEDULER_ARRAY_RUNTIME_VERSION
+        SCHEDULER_STRING_RUNTIME_VERSION
+            | SCHEDULER_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
             | SCHEDULER_LCDUI_RUNTIME_VERSION
             | SCHEDULER_ARITHMETIC_RUNTIME_VERSION
@@ -11839,6 +12093,7 @@ fn decode_scheduler_checkpoint(
     let flexible_contexts = explicit_ids
         || is_midlet_runtime_version(runtime_version)
         || features.ui
+        || features.strings
         || features.arrays
         || features.lcdui
         || features.reference_checks
@@ -12912,7 +13167,11 @@ fn validate_throwable_trace(
             .iter()
             .find(|instruction| instruction.pc == frame.pc)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
-        if !matches!(method.owner, ClassId::User(_)) {
+        let string_constructor_fault = method.owner == ClassId::String
+            && method.constructor
+            && index + 1 == trace.len()
+            && matches!(instruction.op, Op::StringInit(_));
+        if !matches!(method.owner, ClassId::User(_)) && !string_constructor_fault {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if let Some(next) = trace.get(index + 1) {
@@ -12970,6 +13229,11 @@ fn validate_throwable_trace(
                     .is_some_and(|call| LcduiCall::Ui(call).can_throw(object_class)),
                 _ => false,
             };
+            let implicit_string_fault = match instruction.op {
+                Op::StringCall(call) => call.can_throw(object_class),
+                Op::StringInit(constructor) => constructor.can_throw(object_class),
+                _ => false,
+            };
             let implicit_copy_fault = instruction.op == Op::ArrayCopy
                 && matches!(
                     object_class,
@@ -12979,6 +13243,7 @@ fn validate_throwable_trace(
                 && !implicit_null_fault
                 && !implicit_monitor_fault
                 && !implicit_array_fault
+                && !implicit_string_fault
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
                 && !implicit_arithmetic_fault
@@ -13042,6 +13307,7 @@ fn validate_object_graph(
     }
     let features = HeapFeatures::of(program);
     let mut array_bytes = 0usize;
+    let mut string_bytes = 0usize;
     let mut image_bytes = 0usize;
     for object in objects {
         if (object.class == ClassId::ClassCastException && !features.reference_checks)
@@ -13056,6 +13322,20 @@ fn validate_object_graph(
             .class_environment
             .class(object.class)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if object.class == ClassId::String {
+            let ObjectBody::String { value, interned } = &object.body else {
+                return Err(CheckpointError::InvalidObjectGraph);
+            };
+            if !features.strings || object.throwable_trace.is_some() {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            string_bytes = string_bytes
+                .checked_add(value.as_units().len() * 2)
+                .filter(|n| *n <= strings::MAX_STRING_BYTES)
+                .ok_or(CheckpointError::InputTooLarge)?;
+            if *interned && objects.iter().any(|other| other.id.0 < object.id.0 && matches!(&other.body, ObjectBody::String { value: previous, interned: true } if previous == value)) { return Err(CheckpointError::InvalidObjectGraph); }
+            continue;
+        }
         if object.class == ClassId::Display {
             let ObjectBody::Display { midlet } = object.body else {
                 return Err(CheckpointError::InvalidObjectGraph);
@@ -13770,6 +14050,7 @@ mod tests {
             fields: Vec::new(),
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::test_environment(),
+            string_literals: Vec::new(),
             checkpoint_identity: None,
         })
     }
@@ -13829,6 +14110,7 @@ mod tests {
             assert_eq!(budget.array_bytes, 2);
             reader.finish().unwrap();
             let old = HeapFeatures {
+                strings: false,
                 char_arrays: false,
                 ..features
             };
@@ -14020,6 +14302,7 @@ mod tests {
             bytes.extend_from_slice(&length.to_be_bytes());
             bytes.extend_from_slice(&[0xd8, 0, 0]);
             let mut budget = HeapDecodeBudget {
+                string_bytes: 0,
                 array_bytes: used,
                 image_bytes: 0,
             };
@@ -14056,6 +14339,7 @@ mod tests {
             1,
             &env,
             HeapFeatures {
+                strings: false,
                 char_arrays: false,
                 reference_checks: false,
                 ui: false,
@@ -14112,6 +14396,7 @@ mod tests {
             ),
         ] {
             let mut budget = HeapDecodeBudget {
+                string_bytes: 0,
                 array_bytes: used,
                 image_bytes: 0,
             };
@@ -14121,6 +14406,7 @@ mod tests {
                     1,
                     &env,
                     HeapFeatures {
+                        strings: false,
                         char_arrays: false,
                         reference_checks: false,
                         ui: false,
@@ -14927,6 +15213,7 @@ mod tests {
             fields: Vec::new(),
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::test_environment(),
+            string_literals: Vec::new(),
             checkpoint_identity: None,
         });
 
@@ -15106,6 +15393,7 @@ mod tests {
             fields,
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::test_environment(),
+            string_literals: Vec::new(),
             checkpoint_identity: None,
         };
         let mut vm = IntMachine::new(program);
@@ -15170,6 +15458,7 @@ mod tests {
             fields,
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::test_environment(),
+            string_literals: Vec::new(),
             checkpoint_identity: None,
         });
         assert_eq!(vm.step(), Step::Advanced { next_pc: 1 });
@@ -15233,6 +15522,7 @@ mod tests {
             fields: vm.program.fields.clone(),
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::test_environment(),
+            string_literals: Vec::new(),
             checkpoint_identity: None,
         });
         assert_eq!(put_vm.step(), Step::Advanced { next_pc: 1 });
@@ -15572,6 +15862,7 @@ mod tests {
             fields: Vec::new(),
             call_sites: Vec::new(),
             class_environment: ClassEnvironment::test_environment(),
+            string_literals: Vec::new(),
             checkpoint_identity: None,
         });
 
@@ -15628,6 +15919,7 @@ mod tests {
                 fields: Vec::new(),
                 call_sites: Vec::new(),
                 class_environment: ClassEnvironment::test_environment(),
+                string_literals: Vec::new(),
                 checkpoint_identity: None,
             })
             .run(10),
@@ -15710,6 +16002,7 @@ mod tests {
                 fields: Vec::new(),
                 call_sites: Vec::new(),
                 class_environment: ClassEnvironment::test_environment(),
+                string_literals: Vec::new(),
                 checkpoint_identity: None,
             })
             .run(10),
@@ -16693,6 +16986,7 @@ mod tests {
         assert_eq!(exhausted.objects, objects);
         assert_eq!(exhausted.next_object_id, next_object_id);
         let old_features = HeapFeatures {
+            strings: false,
             char_arrays: false,
             reference_checks: false,
             ..HeapFeatures::of(&vm.program)
@@ -16736,6 +17030,7 @@ mod tests {
         let mut budget = HeapDecodeBudget::default();
         let environment = ClassEnvironment::test_environment();
         let features = HeapFeatures {
+            strings: false,
             char_arrays: false,
             reference_checks: false,
             ui: false,

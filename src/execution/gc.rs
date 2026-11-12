@@ -6,16 +6,38 @@ use super::*;
 pub(super) enum AllocationNeed {
     Object,
     Array(usize),
+    String(usize),
     Image(usize),
 }
 
-pub(super) fn allocation_need(program: &IntProgram, frame: &IntFrame) -> Option<AllocationNeed> {
+pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
+    // String's newer semantics admit caught constructor failures. Reuse the
+    // complete root plan; an incomplete record may still be live in any context.
+    // Older prepared capabilities retain their pressure-only collection policy.
+    engine
+        .objects
+        .iter()
+        .any(|object| !object.construction_complete)
+        && uses_strings(&engine.program)
+}
+
+pub(super) fn allocation_need(
+    program: &IntProgram,
+    frame: &IntFrame,
+    objects: &[ObjectRecord],
+) -> Option<AllocationNeed> {
     let instruction = program
         .methods
         .get(frame.method)?
         .instructions
         .get(frame.position)?;
     match instruction.op {
+        Op::StringLiteral(index) => Some(AllocationNeed::String(
+            program.string_literals.get(index)?.as_units().len() * 2,
+        )),
+        Op::StringCall(_) | Op::StringInit(_) => {
+            Some(super::strings::allocation_need(program, frame, objects))
+        }
         Op::NewArray(kind) => {
             let Some(Value::Int(length)) = frame.stack.last() else {
                 return None;
@@ -73,6 +95,17 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
     }
     match need {
         AllocationNeed::Object => false,
+        AllocationNeed::String(requested) => engine
+            .objects
+            .iter()
+            .try_fold(0usize, |sum, o| {
+                sum.checked_add(match &o.body {
+                    ObjectBody::String { value, .. } => value.as_units().len() * 2,
+                    _ => 0,
+                })
+            })
+            .and_then(|used| used.checked_add(requested))
+            .is_none_or(|n| n > super::strings::MAX_STRING_BYTES),
         AllocationNeed::Array(requested) => engine
             .objects
             .iter()
@@ -97,6 +130,7 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
 pub(super) struct CollectionPlan {
     marked: Vec<bool>,
     pub reclaimed: usize,
+    pub reclaims_incomplete: bool,
 }
 
 struct Marker<'a> {
@@ -166,16 +200,22 @@ impl<'a> Marker<'a> {
                     GraphicsTarget::Screen { canvas, .. } => self.object(*canvas)?,
                 },
                 ObjectBody::Display { midlet } => self.object(*midlet)?,
-                ObjectBody::IntArray(_)
+                ObjectBody::String { .. }
+                | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
                 | ObjectBody::CharArray(_)
                 | ObjectBody::Image(_) => {}
             }
         }
         let reclaimed = self.marked.iter().filter(|marked| !**marked).count();
+        let reclaims_incomplete = objects
+            .iter()
+            .zip(&self.marked)
+            .any(|(object, marked)| !marked && !object.construction_complete);
         Ok(CollectionPlan {
             marked: self.marked,
             reclaimed,
+            reclaims_incomplete,
         })
     }
 }
@@ -187,6 +227,11 @@ impl IntMachine {
         monitors: &[Option<MonitorRecord>],
     ) -> Result<CollectionPlan, ExecutionError> {
         let mut marker = Marker::new(&self.objects)?;
+        for object in &self.objects {
+            if matches!(object.body, ObjectBody::String { interned: true, .. }) {
+                marker.object(object.id)?;
+            }
+        }
         marker.frames(&self.frames)?;
         for value in &self.static_fields {
             marker.value(*value)?;
@@ -414,7 +459,8 @@ mod tests {
                     GraphicsTarget::Image(image) => image.0 += 1,
                     GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
                 },
-                ObjectBody::IntArray(_)
+                ObjectBody::String { .. }
+                | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
                 | ObjectBody::CharArray(_)
                 | ObjectBody::Image(_) => {}
