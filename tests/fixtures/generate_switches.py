@@ -6,10 +6,12 @@ from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 proof_classes = Path(argv[1])
 callback_classes = Path(argv[2])
+standalone_classes = Path(argv[3])
 root = Path(__file__).resolve().parent
 
-proof = (proof_classes / "SwitchProof.class").read_bytes()
-(root / "compiled" / "SwitchProof.class").write_bytes(proof)
+(root / "compiled" / "SwitchProof.class").write_bytes(
+    (standalone_classes / "SwitchProof.class").read_bytes()
+)
 
 def write_jar(jar_name, classes, names):
     with ZipFile(root / jar_name, "w", allowZip64=False) as archive:

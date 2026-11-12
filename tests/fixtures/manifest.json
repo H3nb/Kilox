@@ -1397,10 +1397,10 @@
       "compiler_input_bytes": 2565,
       "compiler_input_sha256": "afba9d1a8288fc35a141534ad9b7270bea3ebdebf705546763ed05e4c087dd31",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/switch-proof-classes target/switch-input/java/SwitchProof.java",
-      "class_file_version": "45.3",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/switch-standalone-classes target/switch-input/java/SwitchProof.java",
+      "class_file_version": "48.0",
       "preverified": false,
-      "sha256": "fcbfcfe69110fe81386a52721048ca14a78589175e945445f5a414fde6fe6c06",
+      "sha256": "643f770d990d0bf7cdaae39f6db39b80c68d9d6b92c1106db77fe4277870ecfa",
       "expected": "denseRoot()I, sparseRoot()I, sharedFallthroughRoot()I and nestedLoopRoot()I return 0. Public denseValue(I)I maps -2,-1,0,1,2 to 11,13,17,19,23 and defaults to 29. Private sparseValue(I)I maps Integer.MIN_VALUE,-10000,17,Integer.MAX_VALUE to 31,37,41,43 and defaults to 47. Private sharedFallthroughValue(I)I returns 8 for -1 via fallthrough into case 0, 5 for 0, 7 for shared cases 5 and 8, and 11 by default. Private nestedLoopValue(2) returns 11 and nonpositive counts return 0. javap reports tableswitch PC 1 in denseValue(I)I, lookupswitch PC 1 in sparseValue(I)I, tableswitch PC 3 in sharedFallthroughValue(I)I, and nested-loop backedges to PCs 54 and 61.",
       "specification": "JVMS Second Edition Chapter 6 tableswitch and lookupswitch; §7.10 compilation of switch statements. The fixture records source-level expectations and compiler-emitted bytecode only; class files are unpreverified and do not establish CLDC conformance."
     },
