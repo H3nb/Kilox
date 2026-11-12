@@ -1582,3 +1582,64 @@ drawLine/drawRect/fillTriangle and coordinate/clipping contracts. Diagonal
 sampling, triangle boundary union and expired-use failure remain explicit
 project policies. These local checks imply no device pixel identity, full
 MIDP/Nokia compatibility, certification or implementation-use rights.
+
+## CLDC scalar and char-array fixtures
+
+`cldc-char-array-45_3.jar` contains only the original `CharArrayProof` class.
+It has no byte, short, scalar-char or boolean fields/descriptors, so the array
+proof can be prepared on its own. `aliasAndCopy()I` checks zero-filled `char[]`
+elements, 16-bit unsigned reads, `0xD800`/`0xDFFF` surrogate code units, alias
+identity, and an independent `System.arraycopy` copy after a write through the
+alias. Its expected return is `295473`. `nullCharLoad()` and
+`nullCharStore()` are expected to throw `NullPointerException`;
+`negativeCharLoad()` and `upperCharStore()` are expected to throw
+`ArrayIndexOutOfBoundsException`. `overlappingCopy()I` exercises same-array
+copying in both directions and returns `42` only for the final units
+`[1,2,3,3]`. `copyFailuresAreAtomic()I` checks that primitive-kind and range
+rejections leave destination `[7,8,9]` unchanged; it returns `42` when the
+expected `ArrayStoreException` and `IndexOutOfBoundsException` are caught.
+`payloadPressure()I` allocates four 1,048,576-element arrays in sequence,
+retains only the latest through two aliases, and returns `1048579` (last
+element `3` plus length). Its four 2 MiB allocations are a project GC pressure
+probe; collection timing is not specified by the fixture. The char-only
+archive has no scalar `B`, `S`, `C`, or `Z` descriptors. `javap` confirms
+`newarray`, `caload`, `castore`, and `i2c` in its own class file; this is a
+narrow executable fixture, not a CLDC verifier or conformance claim.
+
+`cldc-scalars-45_3.jar` contains only the original `ScalarArrayProof` and
+`ScalarArrayCell` classes. It records static and instance `B`, `S`, `C`, and
+`Z` fields, `echoByte(B)B`, `echoShort(S)S`, `echoChar(C)C`,
+`echoBoolean(Z)Z`, a combined `(BSCZ)I` helper, and a constructor with
+descriptor `(BSCZ[C)V`. `staticFields()I` returns `31` with one independent
+flag for each scalar field/helper and one for the combined `(BSCZ)I` result;
+`falseBooleanField()I` returns `0`. `constructAndCallback()I` returns `255`
+with independent flags for the four instance fields, three retained code
+units, and combined helper result after the constructed object confirms the
+same `char[]` alias. `javap` confirms the helper descriptors and `i2b`, `i2s`,
+and `i2c` instructions. The original source uses valid Java narrowing
+conversions and only `true`/`false`; it does not assert behavior for malformed
+bytecode or noncanonical boolean values.
+
+Both sources are original GPL-3.0-only project work. ECJ 3.26.0
+(`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) on
+Microsoft OpenJDK 17.0.20 compiles each source separately as class-file
+version 45.3 without preverification:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/cldc-char-array-classes target/cldc-scalars-input/java/CharArrayProof.java
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/cldc-scalars-only-classes target/cldc-scalars-input/java/ScalarArrayProof.java
+python tests/fixtures/generate_cldc_scalars.py target/cldc-char-array-classes target/cldc-scalars-only-classes
+```
+
+Stage the two UTF-8 sources under `target/cldc-scalars-input/java/` with LF
+line endings before compiling. Python 3.14.4 packages fixed allowlists using
+ZIP_STORED, 1980-01-01 timestamps, and `create_system=0`; no Java API or SDK
+class is included. `manifest.json` records source, class, and archive hashes,
+compiler details, commands, and expected behavior. The fixture evidence does
+not claim CLDC verification, certification, or implementation-use rights.
+
+| Archive | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `cldc-char-array-45_3.jar` | 1725 | `4015ce35a66d7249cb75dff5b760e7397ad3a477d8bf8771ce3fcc0dbadbcd67` |
+| `cldc-scalars-45_3.jar` | 2008 | `94119dc7529f9d1105b13422da53f010e9893444b9fb5cd0cba4de7d749dbde6` |

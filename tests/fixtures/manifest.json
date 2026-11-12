@@ -2040,6 +2040,64 @@
       "bytes": 3601,
       "sha256": "817f859469a169989cf1877495bebc7e92a3e18872ff15f1d00b9de39597c3d8",
       "expected": "The 7x6 Canvas draws the same first phase, saves result 1 and suspends paint for 10 virtual nanoseconds before completing triangle/diagonal and result 42. Exact pixels equal the offscreen fixture. Emulator pause preserves phase1 pixels and time. After paint, keys 1/2/3 deliberately use the retained Graphics for drawLine/drawRect/fillTriangle; each must fail its expired lease before accessing even no-op geometry. Separate producer/restorer processes match complete final lifecycle/session bytes and pixels."
+    },
+    {
+      "path": "cldc-char-array-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored char-array proof; no Java API or SDK classes included",
+      "sources": [
+        {
+          "path": "java/CharArrayProof.java",
+          "sha256": "6135d815fe580c47197fad0c360d16f718bb939210948d92a5cd717f522eb188"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; hash matches the staged compiler input",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/cldc-char-array-classes target/cldc-scalars-input/java/CharArrayProof.java",
+      "packaging": "python tests/fixtures/generate_cldc_scalars.py target/cldc-char-array-classes target/cldc-scalars-only-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0; explicit CharArrayProof.class allowlist",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "JVMS Second Edition §§2.3.1 and 4.3.2, and Chapter 6 newarray, caload, and castore; caload zero-extends char values and castore stores the low 16 bits. The source uses valid Java expressions. Array-copy overlap, primitive-kind and range behavior follow the public System.arraycopy contract; null and invalid array indexes exercise the array bytecodes. The four 2 MiB allocations are project GC pressure policy, not a specified collection schedule. No CLDC verifier or implementation-use-rights claim.",
+      "classes": [
+        {
+          "path": "CharArrayProof.class",
+          "sha256": "d3a067130e77a9a10b8dc3b30aa4b29e63a6959b169d82c7e1af18fe36f88c0e"
+        }
+      ],
+      "bytes": 1725,
+      "sha256": "4015ce35a66d7249cb75dff5b760e7397ad3a477d8bf8771ce3fcc0dbadbcd67",
+      "expected": "CharArrayProof.aliasAndCopy()I returns 295473 after checking zero-filled char[] elements, unsigned 16-bit reads, 0xD800/0xDFFF surrogate code units, alias identity, and an independent System.arraycopy copy after a write through the alias. nullCharLoad() and nullCharStore() throw NullPointerException; negativeCharLoad() and upperCharStore() throw ArrayIndexOutOfBoundsException. overlappingCopy()I returns 42 only for [1,2,3,3] after same-array copies in both directions. copyFailuresAreAtomic()I returns 42 after catching ArrayStoreException for an int[] to char[] kind mismatch and IndexOutOfBoundsException for an invalid range, with destination [7,8,9] unchanged after both. payloadPressure()I allocates four 1,048,576-element char[] arrays, retains only the latest through two aliases, and returns 1048579."
+    },
+    {
+      "path": "cldc-scalars-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored scalar descriptor and constructor callback proof; no Java API or SDK classes included",
+      "sources": [
+        {
+          "path": "java/ScalarArrayProof.java",
+          "sha256": "8e87f376e820e207bb93d977102eea8513b291ed71cc9f9d67d3eeddb1c6acf8"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; hash matches the staged compiler input",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/cldc-scalars-only-classes target/cldc-scalars-input/java/ScalarArrayProof.java",
+      "packaging": "python tests/fixtures/generate_cldc_scalars.py target/cldc-char-array-classes target/cldc-scalars-only-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0; explicit ScalarArrayProof.class and ScalarArrayCell.class allowlist",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "JVMS Second Edition §§2.11.2, 4.3.2, 4.3.3, and 4.5, and Chapter 6 i2b, i2s, i2c, field access, invocation, and return instructions. The source uses valid Java narrowing expressions and only canonical true/false values; it makes no claim for malformed bytecode or unnormalized values. No CLDC verifier or implementation-use-rights claim.",
+      "classes": [
+        {
+          "path": "ScalarArrayProof.class",
+          "sha256": "fb98896c19df2c91bcfde6dc7e52b67a04e71aa7a34e8aa8480dde37a293893d"
+        },
+        {
+          "path": "ScalarArrayCell.class",
+          "sha256": "a598add30be44bf5d4742532e6fcfc1e3575a8dec39d6700c631129ced9f5de9"
+        }
+      ],
+      "bytes": 2008,
+      "sha256": "94119dc7529f9d1105b13422da53f010e9893444b9fb5cd0cba4de7d749dbde6",
+      "expected": "ScalarArrayProof.staticFields()I returns 31 with independent flags for static B/S/C/Z fields, matching echo helpers, and the combined (BSCZ)I helper. falseBooleanField()I returns 0. constructAndCallback()I constructs ScalarArrayCell with descriptor (BSCZ[C)V and returns 255 with independent flags for the four instance fields, three retained char[] code units, and combined helper result after checking the same char[] alias. Helpers use (B)B, (S)S, (C)C, (Z)Z, and (BSCZ)I descriptors."
     }
   ]
 }
