@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `74e1ba8` passed formatting,
-strict all-target Clippy and 541 tests in the locked offline Cargo suite on
+runtime. The application and test code at `a1de9a0` passed formatting,
+strict all-target Clippy and 544 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -30,6 +30,9 @@ Windows MSVC.
 - [Double conversion](cldc-library-coverage.md#scalar-double-conversion)
   binds the two static CLDC decimal methods. A fresh process restores a
   formatted guest String and a caught parse exception with its guest trace.
+  Closed bundles also admit `new NumberFormatException()`. The constructor
+  fixture throws, catches and restores the same exception with its trace
+  in a program without floating-point operations.
 - The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores registered
