@@ -18,7 +18,7 @@ java.io.ByteArrayOutputStream	constructor	<init>	()V	public			byte-buffer-defaul
 java.io.ByteArrayOutputStream	constructor	<init>	(I)V	public			byte-buffer-initial-size	partial
 java.io.ByteArrayOutputStream	field	buf	[B	protected			none	partial
 java.io.ByteArrayOutputStream	field	count	I	protected			none	partial
-java.io.ByteArrayOutputStream	method	close	()V	public	java.io.IOException		none	missing
+java.io.ByteArrayOutputStream	method	close	()V	public	java.io.IOException		guest-stream-lifecycle	partial
 java.io.ByteArrayOutputStream	method	reset	()V	public			caller-count-reset	partial
 java.io.ByteArrayOutputStream	method	size	()I	public			validated-count	partial
 java.io.ByteArrayOutputStream	method	toByteArray	()[B	public			copy-valid-prefix	partial
@@ -65,35 +65,35 @@ java.io.DataInputStream	method	readUnsignedShort	()I	public final	java.io.IOExce
 java.io.DataInputStream	method	reset	()V	public	java.io.IOException		guest-data-input	partial
 java.io.DataInputStream	method	skip	(J)J	public	java.io.IOException		guest-data-input	partial
 java.io.DataInputStream	method	skipBytes	(I)I	public final	java.io.IOException		guest-data-input	partial
-java.io.DataOutput	method	write	(I)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	write	([B)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	write	([BII)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeBoolean	(Z)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeByte	(I)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeChar	(I)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeChars	(Ljava/lang/String;)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeDouble	(D)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeFloat	(F)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeInt	(I)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeLong	(J)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeShort	(I)V	public	java.io.IOException		none	missing
-java.io.DataOutput	method	writeUTF	(Ljava/lang/String;)V	public	java.io.IOException		none	missing
-java.io.DataOutputStream	constructor	<init>	(Ljava/io/OutputStream;)V	public			none	missing
-java.io.DataOutputStream	field	out	Ljava/io/OutputStream;	protected			none	missing
-java.io.DataOutputStream	method	close	()V	public	java.io.IOException		none	missing
-java.io.DataOutputStream	method	flush	()V	public	java.io.IOException		none	missing
-java.io.DataOutputStream	method	write	(I)V	public	java.io.IOException		none	missing
-java.io.DataOutputStream	method	write	([BII)V	public	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeBoolean	(Z)V	public final	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeByte	(I)V	public final	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeChar	(I)V	public final	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeChars	(Ljava/lang/String;)V	public final	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeDouble	(D)V	public final	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeFloat	(F)V	public final	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeInt	(I)V	public final	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeLong	(J)V	public final	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeShort	(I)V	public final	java.io.IOException		none	missing
-java.io.DataOutputStream	method	writeUTF	(Ljava/lang/String;)V	public final	java.io.IOException		none	missing
+java.io.DataOutput	method	write	(I)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	write	([B)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	write	([BII)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeBoolean	(Z)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeByte	(I)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeChar	(I)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeChars	(Ljava/lang/String;)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeDouble	(D)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeFloat	(F)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeInt	(I)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeLong	(J)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeShort	(I)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutput	method	writeUTF	(Ljava/lang/String;)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	constructor	<init>	(Ljava/io/OutputStream;)V	public			guest-data-output	partial
+java.io.DataOutputStream	field	out	Ljava/io/OutputStream;	protected			guest-data-output	partial
+java.io.DataOutputStream	method	close	()V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	flush	()V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	write	(I)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	write	([BII)V	public	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeBoolean	(Z)V	public final	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeByte	(I)V	public final	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeChar	(I)V	public final	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeChars	(Ljava/lang/String;)V	public final	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeDouble	(D)V	public final	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeFloat	(F)V	public final	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeInt	(I)V	public final	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeLong	(J)V	public final	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeShort	(I)V	public final	java.io.IOException		guest-data-output	partial
+java.io.DataOutputStream	method	writeUTF	(Ljava/lang/String;)V	public final	java.io.IOException		guest-data-output	partial
 java.io.EOFException	constructor	<init>	()V	public			throwable-constructor	partial
 java.io.EOFException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-constructor	partial
 java.io.IOException	constructor	<init>	()V	public			throwable-constructor	partial
@@ -122,8 +122,8 @@ java.io.InterruptedIOException	constructor	<init>	()V	public			none	missing
 java.io.InterruptedIOException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.io.InterruptedIOException	field	bytesTransferred	I	public			none	missing
 java.io.OutputStream	constructor	<init>	()V	public			none	partial
-java.io.OutputStream	method	close	()V	public	java.io.IOException		none	missing
-java.io.OutputStream	method	flush	()V	public	java.io.IOException		none	missing
+java.io.OutputStream	method	close	()V	public	java.io.IOException		guest-stream-lifecycle	partial
+java.io.OutputStream	method	flush	()V	public	java.io.IOException		guest-stream-lifecycle	partial
 java.io.OutputStream	method	write	(I)V	public abstract	java.io.IOException		none	partial
 java.io.OutputStream	method	write	([B)V	public	java.io.IOException		none	partial
 java.io.OutputStream	method	write	([BII)V	public	java.io.IOException		none	partial

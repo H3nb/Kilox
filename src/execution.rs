@@ -13,6 +13,7 @@ mod byte_io;
 mod choice;
 mod command;
 mod data_input;
+mod data_output;
 mod double_text;
 mod form;
 mod form_binding;
@@ -653,6 +654,7 @@ enum Op {
     ByteIoInit(IoMethod),
     ByteInputInit(byte_input::Constructor),
     DataInputDecode(data_input::Decode),
+    DataOutputEncode(data_output::Encode),
     JavaThread(ThreadCall),
     ThreadInit(ThreadConstructor),
     GameCanvas(GameCanvasCall),
@@ -828,6 +830,8 @@ enum ClassId {
     ByteArrayInputStream,
     DataInput,
     DataInputStream,
+    DataOutput,
+    DataOutputStream,
     RecordStore,
     RecordStoreException,
     RecordStoreNotFoundException,
@@ -1329,6 +1333,10 @@ impl ClassEnvironment {
         let data_input_types = self.bootstrap.iter().filter(|class| {
             data_input::is_class(class.id) || class.id == ClassId::UtfDataFormatException
         });
+        let data_output_types = self
+            .bootstrap
+            .iter()
+            .filter(|class| data_output::is_class(class.id));
         // Append new platform components to preserve existing typed-array tags.
         for component in self
             .bootstrap
@@ -1338,6 +1346,7 @@ impl ClassEnvironment {
                 !io_exception::is_class(component.id)
                     && !byte_input::is_class(component.id)
                     && !data_input::is_class(component.id)
+                    && !data_output::is_class(component.id)
                     && !matches!(
                         component.id,
                         ClassId::NumberFormatException | ClassId::StringBuffer
@@ -1348,6 +1357,7 @@ impl ClassEnvironment {
             .chain(io_exceptions)
             .chain(input_streams)
             .chain(data_input_types)
+            .chain(data_output_types)
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
@@ -2374,6 +2384,7 @@ impl MethodProgram {
                         && !byte_io::is_class(method.owner)
                         && !byte_input::is_class(method.owner)
                         && method.owner != ClassId::DataInputStream
+                        && method.owner != ClassId::DataOutputStream
                 }))
             }) {
                 return Err(error(
@@ -2780,6 +2791,20 @@ impl MethodProgram {
                 Op::DataInputDecode(kind) => {
                     let (input, output) = kind.types();
                     if self.owner != ClassId::DataInputStream
+                        || !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            input,
+                            environment,
+                        )
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(verification_value_type(output));
+                    vec![index + 1]
+                }
+                Op::DataOutputEncode(kind) => {
+                    let (input, output) = kind.types();
+                    if self.owner != ClassId::DataOutputStream
                         || !assignable_to(
                             pop_type(&mut out.stack, instruction.pc)?,
                             input,
@@ -3834,7 +3859,7 @@ fn merge_reference(
 
 fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
-        ClassId::Object | ClassId::Runnable | ClassId::DataInput => None,
+        ClassId::Object | ClassId::Runnable | ClassId::DataInput | ClassId::DataOutput => None,
         ClassId::Throwable
         | ClassId::Midlet
         | ClassId::IntArray
@@ -3865,6 +3890,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::InputStream => Some(ClassId::Object),
         ClassId::ByteArrayInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
+        ClassId::DataOutputStream => Some(ClassId::OutputStream),
         ClassId::RecordStoreException => Some(ClassId::Exception),
         ClassId::RecordStoreNotFoundException
         | ClassId::RecordStoreNotOpenException
@@ -4018,6 +4044,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::ByteArrayInputStream
         | ClassId::DataInput
         | ClassId::DataInputStream
+        | ClassId::DataOutput
+        | ClassId::DataOutputStream
         | ClassId::RecordStore
         | ClassId::RecordStoreException
         | ClassId::RecordStoreNotFoundException
@@ -4203,6 +4231,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::ByteArrayInputStream => Some("java.io.ByteArrayInputStream"),
         ClassId::DataInput => Some("java.io.DataInput"),
         ClassId::DataInputStream => Some("java.io.DataInputStream"),
+        ClassId::DataOutput => Some("java.io.DataOutput"),
+        ClassId::DataOutputStream => Some("java.io.DataOutputStream"),
         ClassId::RecordStore => Some("javax.microedition.rms.RecordStore"),
         ClassId::RecordStoreException => Some("javax.microedition.rms.RecordStoreException"),
         ClassId::RecordStoreNotFoundException => {
@@ -6294,6 +6324,7 @@ fn build_class_environment(
     byte_io::register_classes(&mut environment);
     byte_input::register_classes(&mut environment);
     data_input::register(&mut environment);
+    data_output::register(&mut environment);
     io_exception::register(&mut environment);
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
@@ -6794,6 +6825,16 @@ fn build_class_environment(
         })
     }) {
         data_input::ensure_field(&mut environment, &mut fields, 0)?;
+    }
+    if class_files.iter().any(|class| {
+        class.constant_pool.iter().any(|constant| {
+            matches!(
+                constant, Constant::Class { name_index }
+                    if class.utf8_bytes(*name_index) == Some(data_output::STREAM_NAME)
+            )
+        })
+    }) {
+        data_output::ensure_field(&mut environment, &mut fields, 0)?;
     }
     Ok((environment, fields))
 }
@@ -7813,6 +7854,8 @@ fn prepare_bundle_program(
                                     && byte_input::has_layout(&environment))
                                 || (c.id == ClassId::DataInputStream
                                     && data_input::has_layout(&environment))
+                                || (c.id == ClassId::DataOutputStream
+                                    && data_output::has_layout(&environment))
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
                                 || (io_exception::is_getter(name, descriptor)
                                     && environment.is_throwable(c.id))
@@ -8138,6 +8181,9 @@ fn enqueue_bundle_method(
     }
     if owner == ClassId::DataInputStream {
         return data_input::enqueue(member_index, queue, pc);
+    }
+    if owner == ClassId::DataOutputStream {
+        return data_output::enqueue(member_index, queue, pc);
     }
     if io_exception::is_class(owner) || owner == ClassId::Throwable {
         return io_exception::enqueue(owner, member_index, queue, pc);
@@ -10807,12 +10853,20 @@ impl IntMachine {
         if let Op::ByteIo(call) = instruction.op {
             return self.step_byte_io(current, call, instruction.pc, owns_monitor);
         }
-        if let Op::DataInputDecode(kind) = instruction.op {
+        if matches!(
+            instruction.op,
+            Op::DataInputDecode(_) | Op::DataOutputEncode(_)
+        ) {
             let value = *self.frames[current]
                 .stack
                 .last()
                 .expect("validated decode argument");
-            match self.decode_data_input(kind, value) {
+            let conversion = match instruction.op {
+                Op::DataInputDecode(kind) => self.decode_data_input(kind, value),
+                Op::DataOutputEncode(kind) => self.encode_data_output(kind, value),
+                _ => unreachable!(),
+            };
+            match conversion {
                 Ok(decoded) => {
                     let frame = &mut self.frames[current];
                     *frame.stack.last_mut().unwrap() = decoded;
@@ -11570,6 +11624,7 @@ impl IntMachine {
             | Op::ByteIoInit(_)
             | Op::ByteInputInit(_)
             | Op::DataInputDecode(_)
+            | Op::DataOutputEncode(_)
             | Op::JavaThread(_)
             | Op::ThreadInit(_)
             | Op::GameCanvas(_)
@@ -13740,6 +13795,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::DataInputStream => 54,
         ClassId::DataInput => 55,
         ClassId::UtfDataFormatException => 56,
+        ClassId::DataOutputStream => 57,
+        ClassId::DataOutput => 58,
         ClassId::Screen | ClassId::Item | ClassId::ItemStateListener | ClassId::Choice => {
             unreachable!("abstract types have no heap objects")
         }
@@ -13816,7 +13873,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::StringBuffer)
             .map(|_| ClassId::StringBuffer)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        50..=56 => {
+        50..=58 => {
             let class = match tag {
                 50 => ClassId::IoException,
                 51 => ClassId::EofException,
@@ -13824,7 +13881,9 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 53 => ClassId::ByteArrayInputStream,
                 54 => ClassId::DataInputStream,
                 55 => ClassId::DataInput,
-                _ => ClassId::UtfDataFormatException,
+                56 => ClassId::UtfDataFormatException,
+                57 => ClassId::DataOutputStream,
+                _ => ClassId::DataOutput,
             };
             environment
                 .class(class)
@@ -15506,6 +15565,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
             .iter()
             .filter(|method| method.owner == ClassId::DataInputStream)
             .count()
+        + program
+            .methods
+            .iter()
+            .filter(|method| method.owner == ClassId::DataOutputStream)
+            .count()
         + if java_thread::uses(program) {
             java_thread::METHOD_ALLOWANCE
         } else {
@@ -15608,6 +15672,7 @@ fn validate_checkpoint_state(
             || byte_io::resumable_frame(method)
             || byte_input::resumable_frame(method)
             || method.owner == ClassId::DataInputStream
+            || method.owner == ClassId::DataOutputStream
             || string_buffer::generated(method)
             || io_exception::is_generated_getter(method)
             || command::resumable_frame(method)
@@ -16008,6 +16073,7 @@ fn validate_scheduler_checkpoint_state(
                 || byte_io::resumable_frame(method)
                 || byte_input::resumable_frame(method)
                 || method.owner == ClassId::DataInputStream
+                || method.owner == ClassId::DataOutputStream
                 || string_buffer::generated(method)
                 || io_exception::is_generated_getter(method)
                 || command::resumable_frame(method)
@@ -16407,6 +16473,7 @@ fn validate_throwable_trace(
             && !byte_io::generated(method)
             && !byte_input::is_class(method.owner)
             && method.owner != ClassId::DataInputStream
+            && method.owner != ClassId::DataOutputStream
             && !string_buffer::generated(method)
             && !game_canvas_binding::generated(method)
             && !java_thread::generated(method)
@@ -16500,7 +16567,8 @@ fn validate_throwable_trace(
                 Op::ByteIo(call) => call.can_throw(object_class),
                 Op::ByteIoInit(constructor) => constructor.can_throw(object_class),
                 Op::ByteInputInit(constructor) => constructor.can_throw(object_class),
-                Op::DataInputDecode(data_input::Decode::ModifiedUtf) => matches!(
+                Op::DataInputDecode(data_input::Decode::ModifiedUtf)
+                | Op::DataOutputEncode(data_output::Encode::ModifiedUtf) => matches!(
                     object_class,
                     ClassId::UtfDataFormatException | ClassId::NullPointerException
                 ),
@@ -16602,9 +16670,10 @@ fn validate_object_graph(
     let byte_array_output_layout_ready = program
         .class_environment
         .class(ClassId::ByteArrayOutputStream)
-        .is_some_and(|class| class.instance_layout.len() == 2);
+        .is_some_and(|class| class.declared_fields.len() == 2);
     let byte_array_input_layout_ready = byte_input::has_layout(&program.class_environment);
     let data_input_layout_ready = data_input::has_layout(&program.class_environment);
+    let data_output_layout_ready = data_output::has_layout(&program.class_environment);
     let mut array_bytes = 0usize;
     let mut string_bytes = 0usize;
     let mut string_buffer_bytes = 0usize;
@@ -16657,6 +16726,13 @@ fn validate_object_graph(
             && program
                 .class_environment
                 .is_class_assignable(object.class, ClassId::DataInputStream)
+        {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        if !data_output_layout_ready
+            && program
+                .class_environment
+                .is_class_assignable(object.class, ClassId::DataOutputStream)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }

@@ -3997,6 +3997,23 @@
       "sha256": "c580fee0856768b932811e39076891d8a38bc65d37800185eaeeb47c58d3f46a",
       "expected": "answer()I returns 42 after checking inherited stream operations, signed and unsigned reads, signed zero and binary64, static and instance DataInput UTF decoding, skipBytes handling of EOF, and retained destination bytes on EOF. The scheduler restores a partially assembled readInt() in a separate process.",
       "specification": "CLDC 1.1 DataInput and DataInputStream Method Detail, including the stream modified UTF-8 grouping rules. JVMS Second Edition i2b/i2c/i2s."
+    },
+    {
+      "path": "compiled/BinaryOutputProof.class",
+      "source": "java/BinaryOutputProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC DataOutputStream and DataInputStream round-trip fixture",
+      "source_sha256": "38bac0825e0b44f696ab114cda245d03b1d7465c4388d74f8c25b7bf07127d24",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "ECJ resolves public API signatures from the installed OpenJDK boot API. Only the original application class is in the fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/BinaryOutputProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2128,
+      "sha256": "36d8911005a9dbd103ff99c96cc3228056553b4a0fbeba5fc3f253d74f9c7eb6",
+      "expected": "answer()I returns 42 after a binary round-trip with signed values, signed zero, canonical NaN, modified UTF and array writes. Oversized UTF is rejected before writing. Close invokes flush and seals the byte-array output. The Rust test resumes mid-write in a distinct process, then verifies that a restored closed buffer still rejects writes.",
+      "specification": "CLDC 1.1 DataOutput, DataOutputStream and ByteArrayOutputStream Method Detail. The close assertion follows the CLDC byte-array stream contract."
     }
   ]
 }

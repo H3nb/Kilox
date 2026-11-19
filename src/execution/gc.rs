@@ -52,6 +52,9 @@ pub(super) fn allocation_need(
             };
             Some(AllocationNeed::String(bytes))
         }
+        Op::DataOutputEncode(data_output::Encode::ModifiedUtf) => {
+            Some(data_output::allocation_need(machine, frame))
+        }
         Op::StringLiteral(index) => Some(AllocationNeed::String(
             program.string_literals.get(index)?.as_units().len() * 2,
         )),

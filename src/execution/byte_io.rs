@@ -12,6 +12,9 @@ pub(super) enum IoMethod {
     WriteArray,
     DefaultWriteRange,
     AbstractWriteByte,
+    BaseFlush,
+    BaseClose,
+    Close,
     WriteByte,
     WriteRange,
     Size,
@@ -26,6 +29,9 @@ const METHODS: &[IoMethod] = &[
     IoMethod::WriteArray,
     IoMethod::DefaultWriteRange,
     IoMethod::AbstractWriteByte,
+    IoMethod::BaseFlush,
+    IoMethod::BaseClose,
+    IoMethod::Close,
     IoMethod::WriteByte,
     IoMethod::WriteRange,
     IoMethod::Size,
@@ -40,6 +46,8 @@ impl IoMethod {
             Self::OutputConstructor
             | Self::WriteArray
             | Self::DefaultWriteRange
+            | Self::BaseFlush
+            | Self::BaseClose
             | Self::AbstractWriteByte => ClassId::OutputStream,
             _ => ClassId::ByteArrayOutputStream,
         }
@@ -51,6 +59,8 @@ impl IoMethod {
             Self::WriteArray => (b"write", b"([B)V"),
             Self::DefaultWriteRange | Self::WriteRange => (b"write", b"([BII)V"),
             Self::AbstractWriteByte | Self::WriteByte => (b"write", b"(I)V"),
+            Self::BaseFlush => (b"flush", b"()V"),
+            Self::BaseClose | Self::Close => (b"close", b"()V"),
             Self::Size => (b"size", b"()I"),
             Self::Reset => (b"reset", b"()V"),
             Self::Copy => (b"toByteArray", b"()[B"),
@@ -66,6 +76,7 @@ impl IoMethod {
         Some(match self {
             Self::WriteByte => IoCall::WriteByte,
             Self::WriteRange => IoCall::WriteRange,
+            Self::Close => IoCall::Close,
             Self::Size => IoCall::Size,
             Self::Reset => IoCall::Reset,
             Self::Copy => IoCall::Copy,
@@ -219,7 +230,12 @@ pub(super) fn native_call(method: &MethodProgram) -> Option<IoCall> {
 pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
     matches!(
         method_kind(method),
-        Some(IoMethod::WriteArray | IoMethod::DefaultWriteRange)
+        Some(
+            IoMethod::WriteArray
+                | IoMethod::DefaultWriteRange
+                | IoMethod::BaseFlush
+                | IoMethod::BaseClose
+        )
     )
 }
 
@@ -255,6 +271,9 @@ pub(super) fn enqueue_builtin(
     }
     if kind.owner() == ClassId::ByteArrayOutputStream {
         ensure_fields(queue.environment, queue.fields, pc)?;
+        if kind == IoMethod::Close {
+            ensure_closed_field(queue.environment, queue.fields, pc)?;
+        }
     }
     let id = queue.methods.len();
     queue
@@ -287,6 +306,7 @@ pub(super) fn virtual_site(
                 ClassId::ByteArrayInputStream
                     | ClassId::ByteArrayOutputStream
                     | ClassId::DataInputStream
+                    | ClassId::DataOutputStream
             ) && !class.declared_fields.is_empty()
         }))
         .map(|class| class.id)
@@ -378,6 +398,7 @@ fn build_method(
     let (parameters, return_type) =
         parse_reference_descriptor_in(descriptor, queue.environment).unwrap();
     let ops = match kind {
+        IoMethod::BaseFlush | IoMethod::BaseClose => vec![Op::ReturnVoid],
         IoMethod::WriteArray => {
             let site = virtual_site(queue, ClassId::OutputStream, b"write", b"([BII)V", pc)?;
             vec![
@@ -466,6 +487,7 @@ pub(super) enum IoCall {
     Input(byte_input::Call),
     WriteByte,
     WriteRange,
+    Close,
     Size,
     Reset,
     Copy,
@@ -509,6 +531,7 @@ impl IoCall {
         class == ClassId::NullPointerException
             || class == ClassId::IndexOutOfBoundsException
                 && matches!(self, Self::WriteRange | Self::CheckRange)
+            || class == ClassId::IoException && matches!(self, Self::WriteByte | Self::WriteRange)
     }
 }
 
@@ -543,6 +566,50 @@ fn stream_slots(program: &IntProgram) -> Result<(usize, usize), ExecutionError> 
             .ok_or(ExecutionError::InvalidHeapState)
     };
     Ok((slot(b"buf")?, slot(b"count")?))
+}
+
+fn closed_slot(environment: &ClassEnvironment) -> Option<usize> {
+    let layout = &environment
+        .class(ClassId::ByteArrayOutputStream)?
+        .instance_layout;
+    (layout.len() == 3).then_some(2)
+}
+
+fn ensure_closed_field(
+    environment: &mut ClassEnvironment,
+    fields: &mut Vec<FieldProgram>,
+    pc: usize,
+) -> Result<(), PrepareError> {
+    if closed_slot(environment).is_some() {
+        return Ok(());
+    }
+    if fields.len() >= environment.bundle_limits().fields {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("field count limit"),
+        ));
+    }
+    fields
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let field = fields.len();
+    fields.push(FieldProgram {
+        owner: ClassId::ByteArrayOutputStream,
+        name: b"closed".to_vec(),
+        descriptor: b"Z".to_vec(),
+        value_type: ValueType::Int,
+        constant_value: None,
+        access_flags: 0x0002,
+        is_static: false,
+        slot: 2,
+    });
+    // This VM-owned bit is present only in programs that link byte-array close.
+    let class = environment
+        .class_mut(ClassId::ByteArrayOutputStream)
+        .unwrap();
+    class.instance_layout.push(field);
+    class.instance_field_count += 1;
+    rebuild_instance_layouts(environment, fields)
 }
 
 impl IntMachine {
@@ -654,6 +721,23 @@ impl IntMachine {
             return Ok(None);
         }
         let (storage, count) = self.stream_fields(receiver)?;
+        if let Some(slot) = closed_slot(&self.program.class_environment) {
+            let fields = heap_object_mut(&mut self.objects, receiver)
+                .and_then(ObjectRecord::instance_fields_mut)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let closed = fields
+                .get_mut(slot)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            if call == IoCall::Close {
+                *closed = Value::Int(1);
+                return Ok(None);
+            }
+            if matches!(call, IoCall::WriteByte | IoCall::WriteRange) && *closed == Value::Int(1) {
+                return Err(IoFault::Guest(ClassId::IoException));
+            }
+        } else if call == IoCall::Close {
+            return Err(ExecutionError::InvalidHeapState.into());
+        }
         match call {
             IoCall::Size => return Ok(Some(Value::Int(count))),
             IoCall::Reset => {

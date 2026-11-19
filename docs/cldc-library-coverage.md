@@ -151,8 +151,8 @@ the CLDC class library. The distinctions below are source-level observations.
   `Object[]` subset described in the [execution contract](wp02-execution-contract.md#local-reference-array-execution).
   The bounded String and StringBuffer bindings below preserve code units
   and guest identities.
-- `java.io` has [byte input](#guest-byte-input), [memory-only output](#memory-only-byte-array-output)
-  and [checked exception bindings](#checked-io-exceptions). Generic Connection
+- `java.io` has [byte input](#guest-byte-input), [memory-only output](#memory-only-byte-array-output),
+  [data streams](#data-input) and [checked exception bindings](#checked-io-exceptions). Generic Connection
   Framework APIs remain unbound. The `SessionServices`, `PackageStreams`,
   `SessionClock`, and `SessionHost` calls are private probe hooks.
 - Separate MIDP/UI experiments recognize bounded `Image`, `Graphics`,
@@ -409,8 +409,11 @@ owns definition contexts, protected access, checkpoint semantics and limits.
 and [guest tests](../tests/byte_array_output_guest.rs) cover alias/growth/copy,
 protected fields, virtual delegation, source mutation, partial failure and
 fresh-process continuation. Compile-only API declarations are excluded from
-the packaged fixture. Output close/flush, charset conversion and external I/O
-remain unbound. The existing
+the packaged fixture. The default `OutputStream.flush()` and
+`OutputStream.close()` are no-ops. `ByteArrayOutputStream.close()` preserves
+the bytes already written and rejects subsequent writes with `IOException`.
+Its closed state is a private, checkpointed instance field. Charset
+conversion and external I/O remain unbound. The existing
 specification-use/publication gate remains open.
 
 ## Guest byte input
@@ -472,6 +475,24 @@ accumulated bytes and the original underlying stream. [Guest data input tests](.
 [CLDC 1.1 DataInput](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataInput.html),
 [CLDC 1.1 DataInputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataInputStream.html)
 
+## Data output
+
+`DataOutputStream` retains its underlying `OutputStream` in the protected
+`out` field. Ordinary writes and flush dispatch to that stream. Close invokes
+the wrapper's flush before delegating close. Primitive writes emit big-endian
+bytes. Floating-point writes preserve signed zero and canonicalize NaN bits
+according to the CLDC conversions. The `DataOutput` interface uses the same
+linked dispatch.
+
+`writeChars` emits two bytes per UTF-16 code unit. `writeUTF` emits the
+16-bit encoded-byte count and canonical modified UTF-8. It rejects oversized
+values before writing. The [guest tests](../tests/data_output_guest.rs) resume
+`writeInt` after its first byte in a fresh process, verify the output through
+`DataInputStream`, and restore a closed buffer before testing a later write.
+[CLDC 1.1 DataOutput](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataOutput.html),
+[CLDC 1.1 DataOutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataOutputStream.html),
+[CLDC 1.1 ByteArrayOutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/ByteArrayOutputStream.html)
+
 ## java.io stream binding dependencies
 
 The linked CLDC 1.1 API pages above own these library observations. Current core
@@ -481,9 +502,7 @@ subset above is bound; the remaining dependencies below are unimplemented.
 
 | Library scope | Required integration before guest support |
 | --- | --- |
-| Byte-array streams | Memory input and output are bound as described above. BAOS close and character conversion remain unbound. |
-| Primitive data IO | Data input binds big-endian widths, signed and unsigned reads, and bit-preserving float and double conversion. Data output needs the corresponding writers, including int parameters for writeByte, writeShort and writeChar. |
-| Data stream wrappers and interfaces | Data output still needs DataOutput and DataOutputStream with a protected out reference and virtual delegation. |
+| Byte-array streams | Memory input and output are bound as described above. BAOS character conversion needs the platform's default charset. |
 | Character streams | Bind String and char-array operations, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object, not necessarily the stream receiver, governs guest synchronization. Named/default encodings need a version-correct encoding contract and VM policy; Rust UTF-8 decoding or a host default charset is not an established choice. |
 | IO exceptions | InterruptedIOException and UnsupportedEncodingException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
 | PrintStream | Preserve its error flag and protected setError. Its IOExceptions are recorded rather than propagated, and checkError flushes before returning status. Default encoding, String.valueOf/virtual toString and the line.separator property are dependencies; float/double overloads remain blocked by their numeric prerequisites. Its only constructor takes OutputStream and does not enable automatic flushing. |
@@ -517,9 +536,7 @@ declared byte count produces EOFException.
 Keep these CLDC 1.1 API ambiguities visible before binding the affected cases:
 
 - The public BAIS reset and zero-length read wording conflicts are described
-  under [guest byte input](#guest-byte-input). BAOS.close says output cannot
-  resume after closing. The primary page leaves the exact close implementation
-  open.
+  under [guest byte input](#guest-byte-input).
 - DataOutput.writeLong contains a four-byte prose claim beside an eight-byte
   expression; DataOutputStream.writeLong explicitly specifies eight bytes.
   DataOutputStream's writeUTF summary says UTF-8, while the interface specifies
