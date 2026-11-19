@@ -1462,12 +1462,19 @@ struct FieldProgram {
     name: Vec<u8>,
     descriptor: Vec<u8>,
     value_type: ValueType,
+    constant_value: Option<Value>,
     access_flags: u16,
     is_static: bool,
     slot: usize,
 }
 
 impl FieldProgram {
+    fn initial_value(&self) -> Value {
+        self.constant_value
+            .map(|value| self.normalize_store_value(value))
+            .unwrap_or_else(|| default_value(self.value_type))
+    }
+
     fn normalize_store_value(&self, value: Value) -> Value {
         match (self.descriptor.as_slice(), value) {
             (b"Z", Value::Int(raw)) => Value::Int(raw & 1),
@@ -4238,6 +4245,7 @@ impl IntProgram {
                 name: name.to_vec(),
                 descriptor: descriptor.to_vec(),
                 value_type,
+                constant_value: None,
                 access_flags: member.access_flags,
                 is_static,
                 slot,
@@ -5559,6 +5567,45 @@ fn check_class_admission(class: &ClassFile<'_>) -> Result<(), PrepareError> {
     Ok(())
 }
 
+fn primitive_constant_value(
+    class: &ClassFile<'_>,
+    member: &Member<'_>,
+    descriptor: &[u8],
+    is_static: bool,
+) -> Result<Option<Value>, PrepareError> {
+    let mut attributes = member
+        .attributes
+        .iter()
+        .filter(|attribute| class.utf8_bytes(attribute.name_index) == Some(b"ConstantValue"));
+    let Some(attribute) = attributes.next() else {
+        return Ok(None);
+    };
+    let invalid = || error(0, PrepareErrorKind::InvalidConstantReference);
+    let index = <[u8; 2]>::try_from(attribute.info).map_err(|_| invalid())?;
+    if attributes.next().is_some() {
+        return Err(invalid());
+    }
+    if !is_static {
+        return Ok(None);
+    }
+    let constant = class
+        .constant_pool
+        .get(usize::from(u16::from_be_bytes(index)));
+    let value = match (descriptor, constant) {
+        (b"I" | b"Z", Some(Constant::Integer(value))) => Value::Int(*value),
+        (b"J", Some(Constant::Long(value))) => Value::Long(*value),
+        (b"F", Some(Constant::Float(bits))) => Value::Float(*bits),
+        (b"Ljava/lang/String;", Some(Constant::String { .. })) => {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("String ConstantValue unsupported"),
+            ));
+        }
+        _ => return Err(invalid()),
+    };
+    Ok(Some(value))
+}
+
 fn build_class_environment(
     class_files: &[ClassFile<'_>],
     allow_session_services: bool,
@@ -5805,14 +5852,6 @@ fn build_class_environment(
                     PrepareErrorKind::UnsupportedMethod("interface fields unsupported"),
                 ));
             }
-            if member.attributes.iter().any(|attribute| {
-                class.utf8_bytes(attribute.name_index) == Some(b"ConstantValue".as_slice())
-            }) {
-                return Err(error(
-                    0,
-                    PrepareErrorKind::UnsupportedMethod("ConstantValue unsupported"),
-                ));
-            }
             if fields.iter().any(|field: &FieldProgram| {
                 field.owner == owner && field.name == name && field.descriptor == descriptor
             }) {
@@ -5820,6 +5859,7 @@ fn build_class_environment(
             }
             let field_id = fields.len();
             let is_static = member.access_flags & ACC_STATIC != 0;
+            let constant_value = primitive_constant_value(class, member, descriptor, is_static)?;
             let slot = if is_static {
                 let slot = static_slot;
                 static_slot += 1;
@@ -5832,6 +5872,7 @@ fn build_class_environment(
                 name: name.to_vec(),
                 descriptor: descriptor.to_vec(),
                 value_type,
+                constant_value,
                 access_flags: member.access_flags,
                 is_static,
                 slot,
@@ -8279,7 +8320,7 @@ impl IntMachine {
             .fields
             .iter()
             .filter(|field| field.is_static)
-            .map(|field| default_value(field.value_type))
+            .map(FieldProgram::initial_value)
             .collect();
         Self {
             program,
@@ -16023,6 +16064,68 @@ mod tests {
     }
 
     #[test]
+    fn constant_value_initializes_scalar_fields_read_by_guest_getstatic() {
+        let producer = include_bytes!("../tests/fixtures/compiled/ConstantValueProof.class");
+        let reader = include_bytes!("../tests/fixtures/compiled/ConstantValueReader.class");
+        let program = IntProgram::prepare_class_bundle_from_bytes(
+            &[producer, reader],
+            b"ConstantValueReader",
+            b"answer",
+            b"()I",
+        )
+        .unwrap();
+        let mut source = IntMachine::new(program.clone());
+        for _ in 0..3 {
+            assert!(matches!(source.step(), Step::Advanced { .. }));
+        }
+        assert_eq!(source.operand_stack(), &[Value::Int(42)]);
+        let image = source.checkpoint().unwrap();
+        let mut restored = IntMachine::new(program);
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.run(300), Some(42));
+    }
+
+    #[test]
+    fn constant_value_rejects_malformed_static_metadata_and_ignores_instance_values() {
+        let bytes = include_bytes!("../tests/fixtures/compiled/ConstantValueProof.class");
+        let class = parse_class(bytes).unwrap();
+        let original = class
+            .fields
+            .iter()
+            .find(|field| class.utf8_bytes(field.descriptor_index) == Some(b"I"))
+            .unwrap();
+        assert_eq!(
+            primitive_constant_value(&class, original, b"I", false).unwrap(),
+            None
+        );
+        assert_eq!(
+            primitive_constant_value(&class, original, b"I", true).unwrap(),
+            Some(Value::Int(42))
+        );
+        assert_eq!(
+            primitive_constant_value(&class, original, b"J", true)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidConstantReference
+        );
+
+        let mut malformed = original.clone();
+        let attribute = malformed
+            .attributes
+            .iter()
+            .find(|attribute| class.utf8_bytes(attribute.name_index) == Some(b"ConstantValue"))
+            .unwrap()
+            .clone();
+        malformed.attributes.push(attribute);
+        assert_eq!(
+            primitive_constant_value(&class, &malformed, b"I", true)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidConstantReference
+        );
+    }
+
+    #[test]
     fn package_private_class_cannot_be_a_host_entrypoint() {
         let mut classes = bundle_fixture_classes();
         let root = classes
@@ -17735,6 +17838,7 @@ mod tests {
             name: b"other".to_vec(),
             descriptor: b"LGuestStateGraph;".to_vec(),
             value_type: ValueType::Reference(ClassId::User(0)),
+            constant_value: None,
             access_flags: 0x0002,
             is_static: true,
             slot: 0,
@@ -17800,6 +17904,7 @@ mod tests {
             name: b"payload".to_vec(),
             descriptor: b"I".to_vec(),
             value_type: ValueType::Int,
+            constant_value: None,
             access_flags: 0x0002,
             is_static: false,
             slot: 0,
@@ -17983,6 +18088,7 @@ mod tests {
             name: b"payload".to_vec(),
             descriptor: b"I".to_vec(),
             value_type: ValueType::Int,
+            constant_value: None,
             access_flags: 0x0002,
             is_static: false,
             slot: 0,
@@ -18029,6 +18135,7 @@ mod tests {
             name: b"root".to_vec(),
             descriptor: b"LGuestStateGraph;".to_vec(),
             value_type: ValueType::Reference(ClassId::User(0)),
+            constant_value: None,
             access_flags: 0x0002,
             is_static: true,
             slot: 0,

@@ -854,6 +854,15 @@ Stores keep the low bit, the explicit rule in
 Checkpoint validation rejects other stored representations before restore.
 This increment covers field descriptors.
 
+The closed bundle initializes primitive static fields from `ConstantValue`
+for the admitted `I`, `Z`, `J`, and `F` descriptors. The fixed-width
+attribute must occur at most once per field and reference the matching
+constant-pool kind. A well-formed instance-field attribute has no effect.
+This follows [JVMS Second Edition §4.7.2](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
+within the current bundle model, which excludes executable class
+initializers. Static String constants require a separate initialization path
+for interned objects.
+
 Scalar `float` (`F`) fields, parameters and returns use one stack or local
 word and preserve IEEE 754 binary32 bits. Fields default to positive zero.
 Typed execution admits float constants and local accesses, arithmetic,
@@ -922,7 +931,7 @@ instructions.
 The initial access subset is public guest members and private members declared
 in the caller class. The host can prepare public or protected callbacks.
 Protected ordinary guest calls and package access, interface default/static
-methods, interface fields, `ConstantValue`, arrays, reflection, `Class`,
+methods, interface fields, reflection, `Class`,
 general linkage errors and their timing, `<clinit>`, native hooks, and other
 unsupported forms remain excluded. A non-implementing interface receiver or
 unavailable/abstract call target stops atomically with an explicit execution
@@ -1204,8 +1213,8 @@ prevents the step. Active/live incomplete records remain roots and snapshots
 remain UnsupportedState during active construction. Programs without String or byte-output capability retain
 the previous pressure-only policy and checkpoint profiles.
 
-ConstantValue and class initialization remain explicitly unsupported, including
-String-valued fields requiring those mechanisms. Literal binding does not
+String-valued ConstantValue and general class initialization remain outside
+this slice. Literal binding does not
 supply general linking, Object/Class methods, String-message exception APIs,
 character encodings or CLDC verification. Original guest fixtures and staged
 restore tests are described by [testing](../tests/fixtures/README.md#cldc-string-guest-fixture).

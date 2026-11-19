@@ -177,6 +177,7 @@ pub(super) fn ensure_fields(
             name: name.to_vec(),
             descriptor: descriptor.to_vec(),
             value_type,
+            constant_value: None,
             access_flags: 4,
             is_static: false,
             slot,
