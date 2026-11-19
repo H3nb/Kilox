@@ -2,6 +2,22 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/StackOpsProof.class",
+      "source": "java/StackOpsProof.java",
+      "source_sha256": "469828bdff846865b243ba7cef4e8d30e0e3803a0f1c805c6629965d125b1c82",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original field and array assignment fixture. No external Java ME declarations are used.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -d target/stack-op-classes tests/fixtures/java/StackOpsProof.java; copy StackOpsProof.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 409,
+      "sha256": "fcce8670bbf2b7affe4450203fae070d1bccdab10c0b11d406b87be597453095",
+      "expected": "Runs emitted dup_x1, dup_x2, dup2_x1 and dup2_x2 for object fields and array stores. Restores immediately after dup2_x2 in a separate process, verifies reference identity and each completed store, and returns 42.",
+      "specification": "JVMS Second Edition sections 3.6.2 and 3.11.1 and the Chapter 6 dup instructions."
+    },
+    {
       "path": "compiled/CanvasKeysMidlet.class",
       "bytes": 640,
       "sha256": "1c007ab984dc0d196f42b569445d39fdb6b0675a9ffd0894a4bfed4176dd68f9",

@@ -799,6 +799,8 @@ enum Op {
     Pop,
     Duplicate,
     Duplicate2,
+    DuplicateUnder { words: u8, beneath: u8 },
+    Swap,
     Pop2,
     PushNull,
     Call(usize),
@@ -2004,6 +2006,54 @@ fn runtime_stack_words(stack: &[Value]) -> usize {
         .sum()
 }
 
+fn stack_group_start<T>(
+    stack: &[T],
+    mut words: u8,
+    is_wide: impl Fn(&T) -> bool,
+) -> Result<usize, PrepareErrorKind> {
+    let mut start = stack.len();
+    while words != 0 {
+        start = start
+            .checked_sub(1)
+            .ok_or(PrepareErrorKind::StackUnderflow)?;
+        let width = 1 + u8::from(is_wide(&stack[start]));
+        words = words
+            .checked_sub(width)
+            .ok_or(PrepareErrorKind::TypeMismatch)?;
+    }
+    Ok(start)
+}
+
+fn apply_stack_operation<T: Copy>(
+    op: Op,
+    stack: &mut Vec<T>,
+    is_wide: impl Fn(&T) -> bool,
+) -> Result<(), PrepareErrorKind> {
+    // JVM stack instructions address one- or two-word groups. A group boundary
+    // may fall between values but may never split a long or double.
+    let (words, beneath) = match op {
+        Op::Pop | Op::Duplicate => (1, 0),
+        Op::Pop2 | Op::Duplicate2 => (2, 0),
+        Op::DuplicateUnder { words, beneath } => (words, beneath),
+        Op::Swap => (1, 1),
+        _ => unreachable!("typed stack operation"),
+    };
+    let top = stack_group_start(stack, words, &is_wide)?;
+    let base = stack_group_start(&stack[..top], beneath, is_wide)?;
+    match op {
+        Op::Pop | Op::Pop2 => stack.truncate(top),
+        Op::Swap => stack.swap(base, top),
+        _ => {
+            let copied = stack.len() - top;
+            stack.extend_from_within(top..);
+            if base != top {
+                stack[base..].rotate_right(copied);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn operand(bytes: &[u8], at: usize, offset: usize) -> Result<u8, PrepareError> {
     bytes
         .get(offset)
@@ -2429,7 +2479,24 @@ impl MethodProgram {
                 0x57 if allow_reference_ops => Op::Pop,
                 0x58 if allow_reference_ops => Op::Pop2,
                 0x59 if allow_reference_ops => Op::Duplicate,
+                0x5a if allow_reference_ops => Op::DuplicateUnder {
+                    words: 1,
+                    beneath: 1,
+                },
+                0x5b if allow_reference_ops => Op::DuplicateUnder {
+                    words: 1,
+                    beneath: 2,
+                },
                 0x5c if allow_reference_ops => Op::Duplicate2,
+                0x5d if allow_reference_ops => Op::DuplicateUnder {
+                    words: 2,
+                    beneath: 1,
+                },
+                0x5e if allow_reference_ops => Op::DuplicateUnder {
+                    words: 2,
+                    beneath: 2,
+                },
+                0x5f if allow_reference_ops => Op::Swap,
                 0x01 if allow_reference_ops => Op::PushNull,
                 0xc6..=0xc7 if allow_reference_ops => {
                     pc += 2;
@@ -3584,59 +3651,14 @@ impl MethodProgram {
                     });
                     vec![index + 1]
                 }
-                Op::Pop => {
-                    if pop_type(&mut out.stack, instruction.pc)?.is_wide() {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    vec![index + 1]
-                }
-                Op::Duplicate => {
-                    let value = *out
-                        .stack
-                        .last()
-                        .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
-                    if value.is_wide() {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    out.stack.push(value);
-                    vec![index + 1]
-                }
-                Op::Duplicate2 => {
-                    let len = out.stack.len();
-                    let top = *out
-                        .stack
-                        .last()
-                        .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
-                    if top.is_wide() {
-                        out.stack.push(top);
-                    } else {
-                        if len < 2 {
-                            return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
-                        }
-                        if out.stack[len - 2].is_wide() {
-                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                        }
-                        out.stack.extend_from_within(len - 2..len);
-                    }
-                    vec![index + 1]
-                }
-                Op::Pop2 => {
-                    let len = out.stack.len();
-                    let top = *out
-                        .stack
-                        .last()
-                        .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
-                    if top.is_wide() {
-                        out.stack.pop();
-                    } else {
-                        if len < 2 {
-                            return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
-                        }
-                        if out.stack[len - 2].is_wide() {
-                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                        }
-                        out.stack.truncate(len - 2);
-                    }
+                Op::Pop
+                | Op::Pop2
+                | Op::Duplicate
+                | Op::Duplicate2
+                | Op::DuplicateUnder { .. }
+                | Op::Swap => {
+                    apply_stack_operation(instruction.op, &mut out.stack, |value| value.is_wide())
+                        .map_err(|kind| error(instruction.pc, kind))?;
                     vec![index + 1]
                 }
                 Op::MidletNotify(_, owner) => {
@@ -12008,35 +12030,14 @@ impl IntMachine {
                 store_runtime_local(&mut frame.locals, local, value, 2);
             }
             Op::PushNull => frame.stack.push(Value::Null),
-            Op::Pop => {
-                frame.stack.pop().expect("verified category-1 pop");
-            }
-            Op::Duplicate => {
-                let value = *frame.stack.last().expect("validated dup");
-                debug_assert!(!value.is_wide());
-                frame.stack.push(value);
-            }
-            Op::Duplicate2 => {
-                let len = frame.stack.len();
-                if frame.stack.last().is_some_and(|value| value.is_wide()) {
-                    let value = *frame.stack.last().expect("validated dup2");
-                    frame.stack.push(value);
-                } else {
-                    let first = frame.stack[len - 2];
-                    let second = frame.stack[len - 1];
-                    debug_assert!(!first.is_wide() && !second.is_wide());
-                    frame.stack.push(first);
-                    frame.stack.push(second);
-                }
-            }
-            Op::Pop2 => {
-                let len = frame.stack.len();
-                if frame.stack.last().is_some_and(|value| value.is_wide()) {
-                    frame.stack.pop();
-                } else {
-                    debug_assert!(!frame.stack[len - 2].is_wide());
-                    frame.stack.truncate(len - 2);
-                }
+            Op::Pop
+            | Op::Pop2
+            | Op::Duplicate
+            | Op::Duplicate2
+            | Op::DuplicateUnder { .. }
+            | Op::Swap => {
+                apply_stack_operation(instruction.op, &mut frame.stack, |value| value.is_wide())
+                    .expect("verified stack operand layout");
             }
             Op::Increment(local, amount) => {
                 let Some(Value::Int(value)) = frame.locals[local] else {
@@ -22879,7 +22880,8 @@ mod tests {
     #[test]
     fn legacy_preparers_keep_typed_opcodes_outside_their_subset() {
         for opcode in (0x78..=0x83).chain([
-            0x69, 0x6c, 0x6d, 0x70, 0x71, 0x74, 0x92, 0x93, 0xaa, 0xab, 0xc0, 0xc1,
+            0x5a, 0x5b, 0x5d, 0x5e, 0x5f, 0x69, 0x6c, 0x6d, 0x70, 0x71, 0x74, 0x92, 0x93, 0xaa,
+            0xab, 0xc0, 0xc1,
         ]) {
             let code = Code {
                 max_stack: 4,
@@ -22894,6 +22896,91 @@ mod tests {
                     PrepareErrorKind::UnsupportedOpcode(opcode),
                 );
             }
+        }
+    }
+
+    #[test]
+    fn stack_permutations_preserve_order_for_each_jvms_category_form() {
+        const A: Value = Value::Int(1);
+        const B: Value = Value::Int(2);
+        const C: Value = Value::Int(3);
+        const D: Value = Value::Int(4);
+        const W: Value = Value::Long(1);
+        const X: Value = Value::Double(1.0f64.to_bits());
+        let cases: &[(u8, &[u8], &[Value])] = &[
+            (0x5a, &[4, 5], &[B, A, B]),
+            (0x5b, &[4, 5, 6], &[C, A, B, C]),
+            (0x5b, &[0x0a, 4], &[A, W, A]),
+            (0x5d, &[4, 5, 6], &[B, C, A, B, C]),
+            (0x5d, &[4, 0x0f], &[X, A, X]),
+            (0x5e, &[4, 5, 6, 7], &[C, D, A, B, C, D]),
+            (0x5e, &[4, 5, 0x0a], &[W, A, B, W]),
+            (0x5e, &[0x0a, 4, 5], &[A, B, W, A, B]),
+            (0x5e, &[0x0a, 0x0f], &[X, W, X]),
+            (0x5f, &[4, 5], &[B, A]),
+        ];
+        let class = parse_class(include_bytes!(
+            "../tests/fixtures/compiled/StackOpsProof.class"
+        ))
+        .unwrap();
+        let entry = class
+            .methods
+            .iter()
+            .position(|method| class.utf8_bytes(method.name_index) == Some(b"answer"))
+            .unwrap();
+        for &(opcode, prefix, expected) in cases {
+            let mut bytes = vec![0x02]; // Keep an unrelated operand underneath the permutation.
+            bytes.extend_from_slice(prefix);
+            bytes.push(opcode);
+            let stop = bytes.len();
+            bytes.extend(
+                expected
+                    .iter()
+                    .rev()
+                    .map(|value| if value.is_wide() { 0x58 } else { 0x57 }),
+            );
+            bytes.push(0xac); // Return the low sentinel.
+            let mut class = class.clone();
+            let code = class.methods[entry].code.as_mut().unwrap();
+            code.instructions = &bytes;
+            code.max_stack = 7;
+            let program = prepare_bundle_program(
+                &[class],
+                &[(b"StackOpsProof", b"answer", b"()I")],
+                &[],
+                BundleMode::Singleton,
+            )
+            .unwrap();
+            let mut vm = IntMachine::new(program);
+            for _ in 0..stop {
+                assert!(matches!(vm.step(), Step::Advanced { .. }));
+            }
+            assert_eq!(vm.operand_stack()[0], Value::Int(-1));
+            assert_eq!(&vm.operand_stack()[1..], expected, "opcode 0x{opcode:02x}");
+            assert_eq!(vm.run(16), Some(-1));
+        }
+    }
+
+    #[test]
+    fn stack_permutation_verifier_rejects_partial_words_underflow_and_overflow() {
+        let cases: &[(&[u8], u16, PrepareErrorKind)] = &[
+            (&[0x0a, 0x04, 0x5a], 4, PrepareErrorKind::TypeMismatch),
+            (&[0x04, 0x0a, 0x5b], 4, PrepareErrorKind::TypeMismatch),
+            (&[0x04, 0x04, 0x5b], 4, PrepareErrorKind::StackUnderflow),
+            (&[0x0a, 0x04, 0x5d], 4, PrepareErrorKind::TypeMismatch),
+            (&[0x0a, 0x0a, 0x5d], 4, PrepareErrorKind::TypeMismatch),
+            (&[0x04, 0x0a, 0x5e], 4, PrepareErrorKind::StackUnderflow),
+            (&[0x0a, 0x04, 0x0a, 0x5e], 6, PrepareErrorKind::TypeMismatch),
+            (&[0x04, 0x0f, 0x5f], 4, PrepareErrorKind::TypeMismatch),
+            (&[0x04, 0x05, 0x5a], 2, PrepareErrorKind::StackOverflow),
+        ];
+        for (prefix, limit, expected) in cases {
+            let mut bytes = prefix.to_vec();
+            bytes.push(0xac);
+            let error =
+                verify_typed_test_code(&bytes, *limit, 0, Vec::new(), ReturnType::Int).unwrap_err();
+            assert_eq!(error.pc, prefix.len() - 1);
+            assert_eq!(error.kind, *expected, "{prefix:02x?}");
         }
     }
 

@@ -991,6 +991,20 @@ Fixtures and bounded execution/snapshot tests are recorded in
 cover the closed-bundle execution described here. See the
 [project status](project-status.md) for later integration and conformance limits.
 
+### Operand stack permutations
+
+The typed executor supports `pop`, `pop2`, `dup`, `dup_x1`, `dup_x2`,
+`dup2`, `dup2_x1`, `dup2_x2`, and `swap`. Duplication and insertion each
+operate on whole one- or two-word operand groups. A long or double stays one
+value in a two-word group. The type check rejects a split value, missing
+operands, and use beyond the method's declared stack size. Copied references
+retain their identity, including the allocation-site identity of uninitialized
+references. The checkpoint format stores the resulting typed operands in order.
+An original fixture suspends after `dup2_x2` with a long and array reference
+still on the operand stack and finishes the store in a fresh process.
+[JVMS Second Edition dup family](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc3.html)
+[JVMS Second Edition swap](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc13.html)
+
 ### Local class initialization
 
 The closed-bundle and MIDlet entry points run an admitted guest `<clinit>()V`
