@@ -912,6 +912,13 @@ field slot. Superclass calls resolve the symbolic method before applying
 `ACC_SUPER` selection, following JVMS Second Edition §4.8.2 and chapter 6
 (`invokespecial`).
 
+Protected field declarations are admitted in closed bundles. Across runtime
+packages, access must originate in a subclass of the declaring class. The
+instance receiver must also be an instance of the accessing class or one of
+its subclasses. The verifier and runtime both enforce that receiver
+constraint. See JVMS Second Edition
+[§4.5 and §4.8.2](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html).
+
 Constructor descriptors must return void and resolve to the exact declaration
 in the symbolic owner; constructors are not inherited, and a missing overload
 cannot fall back to a bootstrap no-argument constructor. A long argument uses

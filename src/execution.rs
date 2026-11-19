@@ -6645,7 +6645,6 @@ fn build_class_environment(
             let final_volatile = ACC_FINAL | ACC_VOLATILE;
             if (member.access_flags & visibility).count_ones() > 1
                 || member.access_flags & !allowed != 0
-                || member.access_flags & ACC_PROTECTED != 0
                 || member.access_flags & final_volatile == final_volatile
             {
                 return Err(error(0, PrepareErrorKind::InvalidFieldAccessFlags));
@@ -17648,7 +17647,7 @@ mod tests {
         }
     }
 
-    fn bundle_fixture_classes() -> Vec<ClassFile<'static>> {
+    fn bundle_fixture_classes<'a>() -> Vec<ClassFile<'a>> {
         [
             include_bytes!("../tests/fixtures/compiled/BundleAction.class").as_slice(),
             include_bytes!("../tests/fixtures/compiled/BundleBase.class").as_slice(),
@@ -17664,7 +17663,7 @@ mod tests {
         .collect()
     }
 
-    fn rename_fixture_class(class: &mut ClassFile<'static>, old: &[u8], new: &'static [u8]) {
+    fn rename_fixture_class(class: &mut ClassFile<'_>, old: &[u8], new: &'static [u8]) {
         let Some(Constant::Utf8(name)) = class
             .constant_pool
             .iter_mut()
@@ -17782,6 +17781,126 @@ mod tests {
                 .unwrap_err()
                 .kind,
             PrepareErrorKind::InvalidFieldReference
+        );
+    }
+
+    #[test]
+    fn protected_guest_fields_admit_subclasses_and_reject_unrelated_access() {
+        let mut classes = bundle_fixture_classes();
+        let base = classes
+            .iter_mut()
+            .find(|class| class.class_name_bytes() == Some(b"BundleBase".as_slice()))
+            .unwrap();
+        for field in &mut base.fields {
+            field.access_flags = (field.access_flags & !0x0007) | 0x0004;
+        }
+        let left = classes
+            .iter_mut()
+            .find(|class| class.class_name_bytes() == Some(b"BundleLeft".as_slice()))
+            .unwrap();
+        // Both existing field references now resolve to the protected declarations.
+        left.fields.clear();
+        for class in &mut classes {
+            if class
+                .constant_pool
+                .iter()
+                .any(|entry| matches!(entry, Constant::Utf8(name) if *name == b"BundleLeft"))
+            {
+                rename_fixture_class(class, b"BundleLeft", b"child/BundleLeft");
+            }
+        }
+
+        let roots = [(
+            b"BundleRoot".as_slice(),
+            b"virtual".as_slice(),
+            b"()I".as_slice(),
+        )];
+        let program = prepare_bundle_program(&classes, &roots, &[], BundleMode::Singleton).unwrap();
+        let mut vm = IntMachine::new(program);
+        assert_eq!(vm.run(20_000), Some(40));
+        assert_eq!(
+            vm.static_field_for_class(b"BundleBase", b"count", b"I"),
+            Some(Value::Int(2))
+        );
+
+        let root = classes
+            .iter_mut()
+            .find(|class| class.class_name_bytes() == Some(b"BundleRoot".as_slice()))
+            .unwrap();
+        rename_fixture_class(root, b"BundleRoot", b"unrelated/BundleRoot");
+        let roots = [(
+            b"unrelated/BundleRoot".as_slice(),
+            b"hiddenFieldsAndStatics".as_slice(),
+            b"()I".as_slice(),
+        )];
+        assert_eq!(
+            prepare_bundle_program(&classes, &roots, &[], BundleMode::Singleton)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidFieldReference
+        );
+
+        let left_index = classes
+            .iter()
+            .position(|class| class.class_name_bytes() == Some(b"child/BundleLeft".as_slice()))
+            .unwrap();
+        let left = &mut classes[left_index];
+        let class_index = |class: &ClassFile<'_>, name: &[u8]| {
+            class.constant_pool.iter().position(|entry| {
+                matches!(entry, Constant::Class { name_index } if class.utf8_bytes(*name_index) == Some(name))
+            }).unwrap() as u16
+        };
+        let [middle_hi, middle_lo] = class_index(left, b"BundleMiddle").to_be_bytes();
+        let [ctor_hi, ctor_lo] =
+            method_reference_index(left, b"BundleMiddle", b"<init>", b"()V").to_be_bytes();
+        let name_and_type_index = left
+            .constant_pool
+            .iter()
+            .find_map(|entry| {
+                let Constant::Fieldref {
+                    name_and_type_index,
+                    ..
+                } = *entry
+                else {
+                    return None;
+                };
+                let Constant::NameAndType { name_index, .. } =
+                    left.constant_pool[name_and_type_index as usize]
+                else {
+                    return None;
+                };
+                (left.utf8_bytes(name_index) == Some(b"item")).then_some(name_and_type_index)
+            })
+            .unwrap();
+        let class_index = class_index(left, b"BundleBase");
+        let [field_hi, field_lo] = (left.constant_pool.len() as u16).to_be_bytes();
+        left.constant_pool.push(Constant::Fieldref {
+            class_index,
+            name_and_type_index,
+        });
+        // Construct a sibling and access Base.item through the sibling receiver.
+        let wrong_receiver = [
+            0xbb, middle_hi, middle_lo, 0x59, 0xb7, ctor_hi, ctor_lo, 0xb4, field_hi, field_lo,
+            0xac,
+        ];
+        let mut forged_classes = classes;
+        replace_method_code(
+            &mut forged_classes[left_index],
+            b"value",
+            &wrong_receiver,
+            2,
+            1,
+        );
+        let roots = [(
+            b"unrelated/BundleRoot".as_slice(),
+            b"virtual".as_slice(),
+            b"()I".as_slice(),
+        )];
+        assert_eq!(
+            prepare_bundle_program(&forged_classes, &roots, &[], BundleMode::Singleton)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::TypeMismatch
         );
     }
 
