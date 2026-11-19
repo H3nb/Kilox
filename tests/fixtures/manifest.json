@@ -4082,6 +4082,40 @@
       "sha256": "fe20bc4855541d049771436456a9d6e61030f81cd5d986bf026954a9895fb42a",
       "expected": "Checks all three List modes, reference-array construction and copied display pixels, guest Choice dispatch, automatic and custom select command identity, empty-list behavior, and ordinary commands on List. A fresh process restores the queued default select callback and runs the same keyboard and multiple-selection actions to an identical final checkpoint.",
       "specification": "MIDP 2.1 List and Choice public API. Key mapping and headless rendering follow the Kilox LCDUI host contract."
+    },
+    {
+      "path": "compiled/WaveMidlet.class",
+      "source": "java/WaveMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP audio fixture",
+      "source_sha256": "6b09e228ad4c1a098262fafa86268600a6afc3eb96713c591f62a56d666d16df",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "The original compile-only media and MIDlet declarations are excluded from the fixture JAR. The Rust test authors the WAV bytes.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/wave-classes tests/fixtures/java/WaveMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java tests/fixtures/api-media/javax/microedition/media/control/VolumeControl.java; copy audio/WaveMidlet.class to tests/fixtures/compiled/WaveMidlet.class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2719,
+      "sha256": "13e00bacb4dc22f1675b6efb34ff685e94dc34cbf69b71af2a43c01cd6c7cc14",
+      "expected": "Reads an authored PCM WAVE asset through a guest short-read InputStream. Verifies Player phases, seeking, looping, gain and mute, resource locators, capability queries, unsupported media, and one stream close. The test restores partial reads and active playback in a new process with identical PCM and final checkpoint.",
+      "specification": "MIDP 2.1 Media, Manager and Player contracts; IBM/Microsoft RIFF WAVE PCM."
+    },
+    {
+      "path": "compiled/ShortReads.class",
+      "source": "java/WaveMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP audio fixture",
+      "source_sha256": "6b09e228ad4c1a098262fafa86268600a6afc3eb96713c591f62a56d666d16df",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "The original compile-only media and MIDlet declarations are excluded from the fixture JAR. The Rust test authors the WAV bytes.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/wave-classes tests/fixtures/java/WaveMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java tests/fixtures/api-media/javax/microedition/media/control/VolumeControl.java; copy audio/ShortReads.class to tests/fixtures/compiled/ShortReads.class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 541,
+      "sha256": "906930df5980c8d1d237d6dac79a515c35149fa23cbd91d470486ee9bdeeb12d",
+      "expected": "Reads an authored PCM WAVE asset through a guest short-read InputStream. Verifies Player phases, seeking, looping, gain and mute, resource locators, capability queries, unsupported media, and one stream close. The test restores partial reads and active playback in a new process with identical PCM and final checkpoint.",
+      "specification": "MIDP 2.1 Media, Manager and Player contracts; IBM/Microsoft RIFF WAVE PCM."
     }
   ]
 }

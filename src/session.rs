@@ -333,6 +333,18 @@ impl<'a> HeadlessSession<'a> {
         &mut self.records
     }
 
+    /// PCM voices at the current virtual clock instant. Copy sample data into
+    /// host buffers as needed and reacquire the voices after restoring a session.
+    pub fn playing_audio(&self) -> impl Iterator<Item = crate::execution::PlayingAudio<'_>> {
+        self.scheduler
+            .playing_audio(self.timeline.now_nanos())
+            .filter(|_| !self.is_paused())
+    }
+
+    fn stop_audio(&mut self) {
+        self.scheduler.stop_audio(self.timeline.now_nanos());
+    }
+
     pub fn timeline(&self) -> &SessionTimeline {
         &self.timeline
     }

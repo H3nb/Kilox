@@ -1251,6 +1251,7 @@ mod tests {
             commands: false,
             rms: false,
             timers: false,
+            media: false,
             threads: false,
             char_arrays: false,
             object_arrays: false,

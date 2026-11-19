@@ -259,6 +259,37 @@ guest-visible effects during validation. Coordinate storage and runtime commit
 so failures cannot expose a half-restored session. These properties need tests,
 not an assumption that swapping a heap alone is atomic.
 
+### Package PCM playback
+
+MIDP audio accepts RIFF/WAVE PCM with mono or stereo unsigned 8-bit
+or signed 16-bit samples. `Manager.createPlayer(InputStream, String)`
+reads the guest stream through ordinary virtual calls, including short
+reads from guest subclasses. The stream path consumes the source before
+returning an unrealized `Player`. It preserves that stream for `close()`.
+The project-defined `resource:/` locator reads from the current suite JAR.
+The capability queries report the supported WAV type and resource protocol.
+
+The VM owns decoded interleaved samples, the lifecycle phase, the offset,
+the clock anchor, the remaining passes, volume and mute. Playback advances
+from explicit nanosecond clock input and reports media time in microseconds.
+A finite player advertises its completion deadline to the session driver.
+The stream input limit is 1 MiB and decoded clips share a 4 MiB sample
+budget. These are project limits. MIDI, encoded audio, tone generation
+and asynchronous PlayerListener delivery remain open.
+
+`HeadlessSession::playing_audio` exposes active PCM voices and their
+current frame offsets. The host can render a bounded chunk through
+`write_interleaved`, which applies gain and loop count. The host owns its
+device and any queued output. After restore, it discards its old queued
+audio and reacquires PCM from the new timeline.
+
+An original MIDP 2.1 fixture recovers first from a suspended stream read
+and then from playback during its second pass, in a different process.
+The test verifies sample values, output gain, the offset and identical final
+checkpoint bytes. [MIDP Player contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/media/Player.html),
+[MIDP Manager contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/media/Manager.html),
+[IBM and Microsoft RIFF/WAVE format](https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/WAVE/Docs/riffmci.pdf)
+
 ## 10. Host requests and effect policy
 
 The local W15 [host contract](wp04-host-feasibility-contract.md) and

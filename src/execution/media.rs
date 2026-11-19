@@ -1,0 +1,1010 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! MIDP audio Player bindings and guest-owned playback state.
+
+mod player;
+mod wave;
+
+use super::{byte_io::integer, *};
+use player::Phase;
+pub(super) use player::{decode, encode, Player};
+
+const MANAGER: ClassId = ClassId::MediaManager;
+const INPUT: ClassId = ClassId::InputStream;
+const PLAYER: ClassId = ClassId::Player;
+const PCM: ClassId = ClassId::PcmPlayer;
+const CONTROL: ClassId = ClassId::MediaControl;
+const LISTENER: ClassId = ClassId::PlayerListener;
+const VOLUME: ClassId = ClassId::VolumeControl;
+const MEDIA_ERROR: ClassId = ClassId::MediaException;
+const WAV: &str = "audio/x-wav";
+const LOCATOR: &str = "resource";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Call {
+    CheckStream,
+    Accumulate,
+    CheckEnd,
+    CreateStream,
+    CreateLocator,
+    ContentTypes,
+    Protocols,
+    Realize,
+    Prefetch,
+    Start,
+    Stop,
+    Deallocate,
+    Close,
+    State,
+    Seek,
+    Position,
+    Duration,
+    ContentType,
+    GetControl,
+    GetControls,
+    SetLevel,
+    GetLevel,
+    SetMute,
+    IsMuted,
+    SetLoops,
+}
+
+const FACTORIES: &[Call] = &[
+    Call::CreateStream,
+    Call::CreateLocator,
+    Call::ContentTypes,
+    Call::Protocols,
+];
+const OPERATIONS: &[Call] = &[
+    Call::Realize,
+    Call::Prefetch,
+    Call::Start,
+    Call::Stop,
+    Call::Deallocate,
+    Call::Close,
+    Call::State,
+    Call::Seek,
+    Call::Position,
+    Call::Duration,
+    Call::ContentType,
+    Call::SetLoops,
+];
+const CONTROLS: &[Call] = &[Call::GetControl, Call::GetControls];
+const VOLUME_OPS: &[Call] = &[Call::SetLevel, Call::GetLevel, Call::SetMute, Call::IsMuted];
+
+impl Call {
+    fn signature(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Self::CreateStream => (
+                b"createPlayer",
+                b"(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;",
+            ),
+            Self::CreateLocator => (
+                b"createPlayer",
+                b"(Ljava/lang/String;)Ljavax/microedition/media/Player;",
+            ),
+            Self::ContentTypes => (
+                b"getSupportedContentTypes",
+                b"(Ljava/lang/String;)[Ljava/lang/String;",
+            ),
+            Self::Protocols => (
+                b"getSupportedProtocols",
+                b"(Ljava/lang/String;)[Ljava/lang/String;",
+            ),
+            Self::Realize => (b"realize", b"()V"),
+            Self::Prefetch => (b"prefetch", b"()V"),
+            Self::Start => (b"start", b"()V"),
+            Self::Stop => (b"stop", b"()V"),
+            Self::Deallocate => (b"deallocate", b"()V"),
+            Self::Close => (b"close", b"()V"),
+            Self::State => (b"getState", b"()I"),
+            Self::Seek => (b"setMediaTime", b"(J)J"),
+            Self::Position => (b"getMediaTime", b"()J"),
+            Self::Duration => (b"getDuration", b"()J"),
+            Self::ContentType => (b"getContentType", b"()Ljava/lang/String;"),
+            Self::GetControl => (
+                b"getControl",
+                b"(Ljava/lang/String;)Ljavax/microedition/media/Control;",
+            ),
+            Self::GetControls => (b"getControls", b"()[Ljavax/microedition/media/Control;"),
+            Self::SetLevel => (b"setLevel", b"(I)I"),
+            Self::GetLevel => (b"getLevel", b"()I"),
+            Self::SetMute => (b"setMute", b"(Z)V"),
+            Self::IsMuted => (b"isMuted", b"()Z"),
+            Self::SetLoops => (b"setLoopCount", b"(I)V"),
+            Self::CheckStream | Self::Accumulate | Self::CheckEnd => {
+                unreachable!("internal media instruction")
+            }
+        }
+    }
+
+    pub(super) fn operands(self) -> &'static [ValueType] {
+        use ValueType::{Int, Long, Reference};
+        match self {
+            Self::CheckStream => &[Reference(INPUT), Reference(ClassId::String)],
+            Self::Accumulate => &[Int, Int],
+            Self::CheckEnd => &[Int],
+            Self::CreateStream => &[Reference(INPUT), Reference(ClassId::ByteArray), Int],
+            Self::CreateLocator | Self::ContentTypes | Self::Protocols => {
+                &[Reference(ClassId::String)]
+            }
+            Self::GetControl => &[Reference(PCM), Reference(ClassId::String)],
+            Self::Seek => &[Reference(PCM), Long],
+            Self::SetLevel | Self::SetMute | Self::SetLoops => &[Reference(PCM), Int],
+            _ => &[Reference(PCM)],
+        }
+    }
+
+    pub(super) fn result(self, env: &ClassEnvironment) -> Option<ValueType> {
+        use ValueType::{Int, Long, Reference};
+        match self {
+            Self::CreateStream | Self::CreateLocator => Some(Reference(PLAYER)),
+            Self::Close => Some(Reference(INPUT)),
+            Self::ContentType => Some(Reference(ClassId::String)),
+            Self::GetControl => Some(Reference(CONTROL)),
+            Self::GetControls => env.reference_array_of(CONTROL).map(Reference),
+            Self::ContentTypes | Self::Protocols => {
+                env.reference_array_of(ClassId::String).map(Reference)
+            }
+            Self::State | Self::GetLevel | Self::SetLevel | Self::IsMuted | Self::Accumulate => {
+                Some(Int)
+            }
+            Self::Seek | Self::Position | Self::Duration => Some(Long),
+            _ => None,
+        }
+    }
+
+    pub(super) fn can_throw(self, class: ClassId) -> bool {
+        match class {
+            ClassId::IllegalStateException => {
+                OPERATIONS.contains(&self) || CONTROLS.contains(&self) || VOLUME_OPS.contains(&self)
+            }
+            ClassId::IllegalArgumentException => matches!(
+                self,
+                Self::CheckStream | Self::CreateLocator | Self::SetLoops | Self::GetControl
+            ),
+            ClassId::IoException => matches!(self, Self::Accumulate | Self::CreateLocator),
+            MEDIA_ERROR => matches!(
+                self,
+                Self::CheckStream | Self::CheckEnd | Self::CreateStream | Self::CreateLocator
+            ),
+            _ => false,
+        }
+    }
+}
+
+pub(super) fn referenced(classes: &[ClassFile<'_>]) -> bool {
+    form::references(
+        classes,
+        &[
+            b"javax/microedition/media/Manager",
+            b"javax/microedition/media/Player",
+            b"javax/microedition/media/PlayerListener",
+            b"javax/microedition/media/Control",
+            b"javax/microedition/media/MediaException",
+            b"javax/microedition/media/Controllable",
+            b"javax/microedition/media/control/VolumeControl",
+        ],
+    )
+}
+
+pub(super) fn uses(program: &IntProgram) -> bool {
+    program.class_environment.class(PCM).is_some()
+}
+
+pub(super) fn register(env: &mut ClassEnvironment) {
+    for (id, name, flags, superclass, interfaces, calls) in [
+        (
+            MANAGER,
+            b"javax/microedition/media/Manager".as_slice(),
+            0x0011,
+            ClassId::Object,
+            &[][..],
+            FACTORIES,
+        ),
+        (
+            PLAYER,
+            b"javax/microedition/media/Player".as_slice(),
+            0x0601,
+            ClassId::Object,
+            &[ClassId::Controllable][..],
+            OPERATIONS,
+        ),
+        (
+            LISTENER,
+            b"javax/microedition/media/PlayerListener".as_slice(),
+            0x0601,
+            ClassId::Object,
+            &[][..],
+            &[][..],
+        ),
+        (
+            MEDIA_ERROR,
+            b"javax/microedition/media/MediaException".as_slice(),
+            1,
+            ClassId::Exception,
+            &[][..],
+            &[][..],
+        ),
+        (
+            ClassId::Controllable,
+            b"javax/microedition/media/Controllable".as_slice(),
+            0x0601,
+            ClassId::Object,
+            &[][..],
+            CONTROLS,
+        ),
+        (
+            CONTROL,
+            b"javax/microedition/media/Control".as_slice(),
+            0x0601,
+            ClassId::Object,
+            &[][..],
+            &[][..],
+        ),
+        (
+            VOLUME,
+            b"javax/microedition/media/control/VolumeControl".as_slice(),
+            0x0601,
+            ClassId::Object,
+            &[CONTROL][..],
+            VOLUME_OPS,
+        ),
+        (
+            PCM,
+            b"kilox/internal/PcmPlayer".as_slice(),
+            0x0010,
+            ClassId::Object,
+            &[PLAYER, VOLUME][..],
+            &[][..],
+        ),
+    ] {
+        let is_interface = flags & 0x0200 != 0;
+        let methods = calls
+            .iter()
+            .map(|call| declaration(*call, if id == MANAGER { 9 } else { 0x0401 }))
+            .collect();
+        env.by_name.insert(name.to_vec(), id);
+        env.bootstrap.push(ClassInfo {
+            id,
+            name: name.to_vec(),
+            access_flags: flags,
+            superclass: Some(superclass),
+            interfaces: interfaces.to_vec(),
+            is_interface,
+            is_abstract: is_interface,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods,
+        });
+    }
+    env.class_mut(PCM).expect("PCM class").methods.extend(
+        OPERATIONS
+            .iter()
+            .chain(CONTROLS)
+            .chain(VOLUME_OPS)
+            .map(|&call| declaration(call, 1)),
+    );
+    env.class_mut(LISTENER)
+        .expect("PlayerListener")
+        .methods
+        .push(MethodDeclaration {
+            name: b"playerUpdate".to_vec(),
+            descriptor: b"(Ljavax/microedition/media/Player;Ljava/lang/String;Ljava/lang/Object;)V"
+                .to_vec(),
+            access_flags: 0x0401,
+            program_method: None,
+        });
+}
+
+fn declaration(call: Call, access_flags: u16) -> MethodDeclaration {
+    let (name, descriptor) = call.signature();
+    MethodDeclaration {
+        name: name.to_vec(),
+        descriptor: descriptor.to_vec(),
+        access_flags,
+        program_method: None,
+    }
+}
+
+pub(super) fn generated(method: &MethodProgram) -> bool {
+    matches!(method.owner, MANAGER | PCM)
+}
+
+pub(super) fn enqueue(
+    owner: ClassId,
+    index: usize,
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    let declaration = &queue
+        .environment
+        .class(owner)
+        .expect("media wrapper class")
+        .methods[index];
+    if let Some(method) = declaration.program_method {
+        return Ok(method);
+    }
+    let name = declaration.name.clone();
+    let descriptor = declaration.descriptor.clone();
+    let access_flags = declaration.access_flags;
+    let call = FACTORIES
+        .iter()
+        .chain(OPERATIONS)
+        .chain(CONTROLS)
+        .chain(VOLUME_OPS)
+        .copied()
+        .find(|call| call.signature() == (&name, &descriptor))
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+    let (parameters, return_type) =
+        parse_reference_descriptor_in(&descriptor, queue.environment)
+            .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    let is_static = owner == MANAGER;
+    let mut handlers = Vec::new();
+    let locals =
+        usize::from(!is_static) + parameters.iter().map(|ty| ty.local_slots()).sum::<usize>();
+    let (ops, max_locals, max_stack) = match call {
+        Call::CreateStream => (stream_factory(queue, pc)?, 5, 5),
+        Call::Close => {
+            let close = byte_io::virtual_site(queue, INPUT, b"close", b"()V", pc)?;
+            handlers.push(ExceptionHandlerProgram {
+                start_pc: 4,
+                end_pc: 5,
+                handler_index: 6,
+                catch_class: Some(ClassId::IoException),
+            });
+            (
+                vec![
+                    Op::LoadReference(0),
+                    Op::Media(call),
+                    Op::Duplicate,
+                    Op::NullBranch(true, 6),
+                    Op::CallInstance(close),
+                    Op::ReturnVoid,
+                    Op::Pop,
+                    Op::ReturnVoid,
+                ],
+                locals,
+                2,
+            )
+        }
+        _ => {
+            let mut ops = Vec::new();
+            if !is_static {
+                ops.push(Op::LoadReference(0));
+            }
+            let mut local = usize::from(!is_static);
+            for parameter in &parameters {
+                ops.push(match parameter {
+                    ValueType::Int => Op::LoadInt(local),
+                    ValueType::Long => Op::LoadLong(local),
+                    ValueType::Reference(_) => Op::LoadReference(local),
+                    _ => unreachable!("media parameter"),
+                });
+                local += parameter.local_slots();
+            }
+            ops.push(Op::Media(call));
+            ops.push(match return_type {
+                ReturnType::Int => Op::ReturnInt,
+                ReturnType::Long => Op::ReturnLong,
+                ReturnType::Reference(_) => Op::ReturnReference,
+                ReturnType::Void => Op::ReturnVoid,
+                _ => unreachable!("media return"),
+            });
+            (ops, locals, locals.max(2))
+        }
+    };
+    let method = queue.methods.len();
+    queue.methods.push(Some(MethodProgram {
+        code_len: ops.len(),
+        instructions: ops
+            .into_iter()
+            .enumerate()
+            .map(|(pc, op)| Instruction { pc, op })
+            .collect(),
+        max_stack,
+        max_locals,
+        parameters,
+        return_type,
+        owner,
+        access_flags,
+        is_static,
+        constructor: false,
+        name,
+        descriptor,
+        exception_handlers: handlers,
+        native_hook: None,
+        switches: Vec::new(),
+    }));
+    queue
+        .environment
+        .class_mut(owner)
+        .expect("media wrapper class")
+        .methods[index]
+        .program_method = Some(method);
+    Ok(method)
+}
+
+fn stream_factory(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<Vec<Op>, PrepareError> {
+    let bulk = byte_io::virtual_site(queue, INPUT, b"read", b"([BII)I", pc)?;
+    let single = byte_io::virtual_site(queue, INPUT, b"read", b"()I", pc)?;
+    let limit = wave::MAX_WAVE_BYTES as i32;
+    const LOOP: usize = 8;
+    const AT_LIMIT: usize = 27;
+    const FINISH: usize = 30;
+    Ok(vec![
+        Op::LoadReference(0),
+        Op::LoadReference(1),
+        Op::Media(Call::CheckStream),
+        Op::Push(limit),
+        Op::NewArray(ArrayKind::Byte),
+        Op::StoreReference(2),
+        Op::Push(0),
+        Op::StoreInt(3),
+        Op::LoadInt(3),
+        Op::Push(limit),
+        Op::CompareBranch(Comparison::Equal, AT_LIMIT),
+        Op::LoadReference(0),
+        Op::LoadReference(2),
+        Op::LoadInt(3),
+        Op::Push(limit),
+        Op::LoadInt(3),
+        Op::Subtract,
+        Op::CallInstance(bulk),
+        Op::StoreInt(4),
+        Op::LoadInt(4),
+        Op::Push(-1),
+        Op::CompareBranch(Comparison::Equal, FINISH),
+        Op::LoadInt(4),
+        Op::LoadInt(3),
+        Op::Media(Call::Accumulate),
+        Op::StoreInt(3),
+        Op::Goto(LOOP),
+        Op::LoadReference(0),
+        Op::CallInstance(single),
+        Op::Media(Call::CheckEnd),
+        Op::LoadReference(0),
+        Op::LoadReference(2),
+        Op::LoadInt(3),
+        Op::Media(Call::CreateStream),
+        Op::ReturnReference,
+    ])
+}
+
+const INVALID: StringFault = StringFault::Guest(ClassId::IllegalArgumentException);
+const WRONG_STATE: StringFault = StringFault::Guest(ClassId::IllegalStateException);
+const UNSUPPORTED: StringFault = StringFault::Guest(MEDIA_ERROR);
+
+fn text_matches(text: &JavaString, ascii: &str) -> bool {
+    text.as_units().iter().copied().eq(ascii.encode_utf16())
+}
+
+fn text_matches_ascii_case(text: &JavaString, ascii: &str) -> bool {
+    text.as_units().len() == ascii.len()
+        && text
+            .as_units()
+            .iter()
+            .zip(ascii.bytes())
+            .all(|(&unit, byte)| {
+                u8::try_from(unit).is_ok_and(|unit| unit.eq_ignore_ascii_case(&byte))
+            })
+}
+
+fn wav_type(text: &JavaString) -> bool {
+    text_matches_ascii_case(text, WAV) || text_matches_ascii_case(text, "audio/wav")
+}
+
+fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&Player> {
+    match &heap_object(objects, id)?.body {
+        ObjectBody::Player(state) => Some(state),
+        _ => None,
+    }
+}
+
+pub(super) fn player_deadlines(objects: &[ObjectRecord]) -> impl Iterator<Item = u64> + '_ {
+    objects.iter().filter_map(|object| {
+        if let ObjectBody::Player(player) = &object.body {
+            player.deadline()
+        } else {
+            None
+        }
+    })
+}
+
+pub(super) fn finish_due(objects: &mut [ObjectRecord], now: u64) {
+    for object in objects {
+        if let ObjectBody::Player(player) = &mut object.body {
+            if player.deadline().is_some_and(|deadline| deadline <= now) {
+                player.sync(now);
+            }
+        }
+    }
+}
+
+pub(super) fn has_playing(objects: &[ObjectRecord]) -> bool {
+    objects.iter().any(|object| matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started))
+}
+
+pub(super) fn valid_clock(objects: &[ObjectRecord], now: u64) -> bool {
+    objects.iter().all(|object| {
+        !matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started && player.anchor > now)
+    })
+}
+
+/// Interleaved PCM and the current playback offset on the session clock.
+pub struct PlayingAudio<'a> {
+    pub player: HostObjectHandle,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
+    pub samples: &'a [i16],
+    pub frame: usize,
+    /// Remaining passes, including the current one. -1 means looping indefinitely.
+    pub remaining_passes: i32,
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+}
+
+impl PlayingAudio<'_> {
+    /// Copies whole frames from the current offset, applying gain and loop count.
+    /// Returns the number of interleaved samples copied into `output`.
+    pub fn write_interleaved(&self, output: &mut [i16]) -> usize {
+        let channels = usize::from(self.channels);
+        if channels == 0 || self.samples.is_empty() || !self.samples.len().is_multiple_of(channels)
+        {
+            return 0;
+        }
+        let start = self.frame.saturating_mul(channels).min(self.samples.len());
+        let whole_samples = output.len() / channels * channels;
+        let available = if self.remaining_passes == -1 {
+            usize::MAX
+        } else if self.remaining_passes > 0 {
+            self.samples
+                .len()
+                .saturating_mul(self.remaining_passes as usize)
+                .saturating_sub(start)
+        } else {
+            0
+        };
+        let count = whole_samples.min(available);
+        let gain = self.volume.clamp(0, 100);
+        let samples = self.samples[start..]
+            .iter()
+            .chain(self.samples.iter().cycle());
+        for (slot, &sample) in output[..count].iter_mut().zip(samples) {
+            *slot = (i32::from(sample) * gain / 100) as i16;
+        }
+        count
+    }
+}
+
+impl SchedulerMachine {
+    pub(crate) fn playing_audio(&self, now: u64) -> impl Iterator<Item = PlayingAudio<'_>> {
+        self.engine.objects.iter().filter_map(move |object| {
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (position, remaining_passes, active) = player.project(now);
+            let clip = player.clip.as_ref().filter(|_| active)?;
+            Some(PlayingAudio {
+                player: self.engine.host_handle(object.id),
+                sample_rate_hz: clip.rate,
+                channels: clip.channels,
+                samples: &clip.samples,
+                frame: clip.frame_at(position),
+                remaining_passes,
+                volume: if player.muted { 0 } else { player.volume },
+            })
+        })
+    }
+
+    pub(crate) fn stop_audio(&mut self, now: u64) {
+        for object in &mut self.engine.objects {
+            if let ObjectBody::Player(player) = &mut object.body {
+                player.stop(now);
+            }
+        }
+    }
+}
+
+pub(super) fn audio_bytes(objects: &[ObjectRecord]) -> usize {
+    objects
+        .iter()
+        .filter_map(|object| {
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            Some(player.clip.as_ref()?.samples.len() * 2)
+        })
+        .sum()
+}
+
+pub(super) fn allocation_need(
+    call: Call,
+    frame: &IntFrame,
+    services: Option<&dyn SessionServiceHandler>,
+    machine: &IntMachine,
+) -> gc::AllocationNeed {
+    match call {
+        Call::CreateStream => {
+            let len = frame.stack.last().copied().map_or(0, integer).max(0) as usize;
+            gc::AllocationNeed::Audio(len.saturating_mul(2))
+        }
+        Call::CreateLocator => {
+            let size = frame
+                .stack
+                .last()
+                .and_then(|value| machine.locator_path(*value).ok())
+                .and_then(|path| services?.resource_size(&path))
+                .unwrap_or(0);
+            gc::AllocationNeed::Audio(size.saturating_mul(2))
+        }
+        Call::ContentType => gc::AllocationNeed::String(WAV.len() * 2),
+        Call::ContentTypes | Call::Protocols => gc::AllocationNeed::ArrayBatch {
+            objects: 2,
+            bytes: ArrayKind::Reference.element_bytes(),
+        },
+        _ => gc::AllocationNeed::Object,
+    }
+}
+
+impl IntMachine {
+    fn install_player(
+        &mut self,
+        bytes: &[u8],
+        source: Option<ObjectId>,
+    ) -> Result<Value, StringFault> {
+        if self.objects.len() >= MAX_OBJECTS {
+            return Err(ExecutionError::ObjectLimitExceeded.into());
+        }
+        let clip = wave::decode(bytes).map_err(|reason| match reason {
+            wave::WaveError::Invalid => UNSUPPORTED,
+            wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        })?;
+        if audio_bytes(&self.objects) + clip.samples.len() * 2 > wave::MAX_PCM_BYTES {
+            return Err(UNSUPPORTED);
+        }
+        self.objects
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        let id = self.available_object_id()?;
+        self.objects.push(ObjectRecord {
+            id,
+            class: PCM,
+            construction_complete: true,
+            throwable_trace: None,
+            body: ObjectBody::Player(Player::new(clip, source)),
+        });
+        self.consume_object_id(id);
+        Ok(Value::Object(id))
+    }
+
+    fn locator_path(&self, value: Value) -> Result<String, StringFault> {
+        if value == Value::Null {
+            return Err(INVALID);
+        }
+        let locator =
+            String::from_utf16(self.string_value(value)?.as_units()).map_err(|_| UNSUPPORTED)?;
+        let path = locator
+            .strip_prefix("resource:/")
+            .filter(|path| {
+                !path.is_empty()
+                    && !path.ends_with(".class")
+                    && path.len() <= crate::archive::MAX_NAME_BYTES
+            })
+            .ok_or(UNSUPPORTED)?;
+        Ok(path.to_owned())
+    }
+
+    fn query_media(&mut self, call: Call, value: Value) -> Result<Value, StringFault> {
+        let argument = if value == Value::Null {
+            None
+        } else {
+            Some(self.string_value(value)?)
+        };
+        let supported = match call {
+            Call::ContentTypes => argument.is_none_or(|arg| text_matches(arg, LOCATOR)),
+            Call::Protocols => argument.is_none_or(wav_type),
+            _ => unreachable!("capability query"),
+        };
+        let class = self
+            .program
+            .class_environment
+            .reference_array_of(ClassId::String)
+            .expect("String[]");
+        let id = self.allocate_array(class, usize::from(supported))?;
+        if supported {
+            let result = if call == Call::ContentTypes {
+                WAV
+            } else {
+                LOCATOR
+            };
+            let text = self.media_string(result)?;
+            let ObjectBody::ReferenceArray(values) = &mut heap_object_mut(&mut self.objects, id)
+                .expect("String[]")
+                .body
+            else {
+                unreachable!("reference array");
+            };
+            values[0] = text;
+        }
+        Ok(Value::Object(id))
+    }
+
+    fn media_string(&mut self, text: &str) -> Result<ObjectId, StringFault> {
+        let java = JavaString::from_modified_utf8(text.as_bytes())?;
+        self.allocate_string(java, false)
+    }
+
+    fn media_player_call(
+        &mut self,
+        call: Call,
+        receiver: ObjectId,
+        argument: Value,
+        now: u64,
+    ) -> Result<Option<Value>, StringFault> {
+        let state = get(&self.objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
+        if state.phase == Phase::Closed {
+            return match call {
+                Call::State => Ok(Some(Value::Int(Phase::Closed.guest_code()))),
+                Call::Close => Ok(Some(Value::Null)),
+                _ => Err(WRONG_STATE),
+            };
+        }
+        if state.phase == Phase::Unrealized
+            && matches!(
+                call,
+                Call::Seek | Call::ContentType | Call::GetControl | Call::GetControls
+            )
+        {
+            return Err(WRONG_STATE);
+        }
+        match call {
+            Call::ContentType => return Ok(Some(Value::Object(self.media_string(WAV)?))),
+            Call::GetControl => {
+                if argument == Value::Null {
+                    return Err(INVALID);
+                }
+                let name = self.string_value(argument)?;
+                let supported = text_matches(name, "VolumeControl")
+                    || text_matches(name, "javax.microedition.media.control.VolumeControl");
+                return Ok(Some(if supported {
+                    Value::Object(receiver)
+                } else {
+                    Value::Null
+                }));
+            }
+            Call::GetControls => {
+                let class = self
+                    .program
+                    .class_environment
+                    .reference_array_of(CONTROL)
+                    .expect("Control[]");
+                let id = self.allocate_array(class, 1)?;
+                let ObjectBody::ReferenceArray(values) =
+                    &mut heap_object_mut(&mut self.objects, id)
+                        .expect("Control[]")
+                        .body
+                else {
+                    unreachable!("reference array");
+                };
+                values[0] = receiver;
+                return Ok(Some(Value::Object(id)));
+            }
+            _ => {}
+        }
+        let ObjectBody::Player(state) = &mut heap_object_mut(&mut self.objects, receiver)
+            .expect("validated Player")
+            .body
+        else {
+            unreachable!("PCM Player record");
+        };
+        state.sync(now);
+        let value = match call {
+            Call::Realize => {
+                if state.phase == Phase::Unrealized {
+                    state.phase = Phase::Realized;
+                }
+                None
+            }
+            Call::Prefetch => {
+                if matches!(state.phase, Phase::Unrealized | Phase::Realized) {
+                    state.phase = Phase::Prefetched;
+                }
+                None
+            }
+            Call::Start => {
+                state.start(now);
+                None
+            }
+            Call::Stop => {
+                state.stop(now);
+                None
+            }
+            Call::Deallocate => {
+                state.stop(now);
+                if state.phase == Phase::Prefetched {
+                    state.phase = Phase::Realized;
+                }
+                None
+            }
+            Call::Close => {
+                let source = state.source.map_or(Value::Null, Value::Object);
+                *state = player::closed();
+                Some(source)
+            }
+            Call::State => Some(Value::Int(state.phase.guest_code())),
+            Call::Seek => {
+                let Value::Long(micros) = argument else {
+                    unreachable!("verified media time");
+                };
+                Some(Value::Long(state.seek(micros)))
+            }
+            Call::Position => Some(Value::Long((state.position / 1_000) as i64)),
+            Call::Duration => Some(Value::Long((state.duration() / 1_000) as i64)),
+            Call::SetLoops => {
+                let loops = integer(argument);
+                if state.phase == Phase::Started {
+                    return Err(WRONG_STATE);
+                }
+                if loops == 0 || loops < -1 {
+                    return Err(INVALID);
+                }
+                state.loops = loops;
+                state.remaining = loops;
+                None
+            }
+            Call::SetLevel => {
+                state.volume = integer(argument).clamp(0, 100);
+                Some(Value::Int(state.volume))
+            }
+            Call::GetLevel => Some(Value::Int(state.volume)),
+            Call::SetMute => {
+                state.muted = integer(argument) & 1 != 0;
+                None
+            }
+            Call::IsMuted => Some(Value::Int(i32::from(state.muted))),
+            _ => unreachable!("instance media operation"),
+        };
+        Ok(value)
+    }
+
+    fn call_media(
+        &mut self,
+        call: Call,
+        args: [Value; 3],
+        services: Option<&dyn SessionServiceHandler>,
+    ) -> Result<Option<Value>, StringFault> {
+        let result = match call {
+            Call::CheckStream => {
+                if args[0] == Value::Null {
+                    return Err(INVALID);
+                }
+                if args[1] != Value::Null && !wav_type(self.string_value(args[1])?) {
+                    return Err(UNSUPPORTED);
+                }
+                None
+            }
+            Call::Accumulate => {
+                let count = integer(args[0]);
+                let offset = integer(args[1]);
+                let next = offset
+                    .checked_add(count)
+                    .filter(|&n| count > 0 && offset >= 0 && n <= wave::MAX_WAVE_BYTES as i32)
+                    .ok_or(StringFault::Guest(ClassId::IoException))?;
+                Some(Value::Int(next))
+            }
+            Call::CheckEnd => {
+                if args[0] != Value::Int(-1) {
+                    return Err(UNSUPPORTED);
+                }
+                None
+            }
+            Call::CreateStream => {
+                let (Value::Object(source), Value::Object(buffer), Value::Int(len)) =
+                    (args[0], args[1], args[2])
+                else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let bytes = self
+                    .byte_array(buffer)
+                    .and_then(|bytes| bytes.get(..usize::try_from(len).ok()?))
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let mut owned = Vec::new();
+                owned
+                    .try_reserve_exact(bytes.len())
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                owned.extend(bytes.iter().map(|&byte| byte as u8));
+                Some(self.install_player(&owned, Some(source))?)
+            }
+            Call::CreateLocator => {
+                let path = self.locator_path(args[0])?;
+                let services = services.ok_or(ExecutionError::SessionServiceUnavailable)?;
+                let bytes = services
+                    .read_resource(&path, wave::MAX_WAVE_BYTES)
+                    .map_err(|error| match error {
+                        ExecutionError::ArrayLimitExceeded => UNSUPPORTED,
+                        ExecutionError::SessionServiceRejected => {
+                            StringFault::Guest(ClassId::IoException)
+                        }
+                        _ => error.into(),
+                    })?
+                    .ok_or(StringFault::Guest(ClassId::IoException))?;
+                Some(self.install_player(&bytes, None)?)
+            }
+            Call::ContentTypes | Call::Protocols => Some(self.query_media(call, args[0])?),
+            _ => {
+                let Value::Object(receiver) = args[0] else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let now = services
+                    .ok_or(ExecutionError::SessionServiceUnavailable)?
+                    .now_nanos();
+                self.media_player_call(call, receiver, args[1], now)?
+            }
+        };
+        Ok(result)
+    }
+
+    pub(super) fn step_media(
+        &mut self,
+        current: usize,
+        call: Call,
+        pc: usize,
+        owns_monitor: bool,
+        services: Option<&dyn SessionServiceHandler>,
+    ) -> Step {
+        let stack = &self.frames[current].stack;
+        let start = stack.len() - call.operands().len();
+        let mut arguments = [Value::Null; 3];
+        arguments[..call.operands().len()].copy_from_slice(&stack[start..]);
+        match self.call_media(call, arguments, services) {
+            Ok(result) => {
+                let frame = &mut self.frames[current];
+                frame.stack.truncate(start);
+                frame.stack.extend(result);
+                frame.position += 1;
+                Step::Advanced { next_pc: self.pc() }
+            }
+            Err(StringFault::Guest(class)) => {
+                self.throw_implicit_exception(class, pc, owns_monitor)
+            }
+            Err(StringFault::Host(reason)) => {
+                self.outcome = MachineOutcome::Failed(reason);
+                Step::Failed(reason)
+            }
+        }
+    }
+}
+
+pub(super) fn active_player(object: &ObjectRecord) -> bool {
+    matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started)
+}
+
+pub(super) fn audio_under_pressure(objects: &[ObjectRecord], requested: usize) -> bool {
+    audio_bytes(objects).saturating_add(requested) > wave::MAX_PCM_BYTES
+}
+
+pub(super) fn within_budget(objects: &[ObjectRecord]) -> bool {
+    !audio_under_pressure(objects, 0)
+}
+
+pub(super) fn valid_player(
+    object: &ObjectRecord,
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+) -> bool {
+    let ObjectBody::Player(player) = &object.body else {
+        return false;
+    };
+    object.throwable_trace.is_none()
+        && player.valid()
+        && player.source.is_none_or(|id| {
+            heap_object(objects, id).is_some_and(|source| {
+                source.construction_complete
+                    && program.class_environment.is_assignable(source.class, INPUT)
+            })
+        })
+}

@@ -26,6 +26,7 @@ mod io_exception;
 mod java_thread;
 mod lcdui;
 mod list;
+mod media;
 mod rms;
 mod rms_binding;
 mod stack_map;
@@ -45,6 +46,7 @@ use command::{CommandCall, CommandConstructor};
 use game_canvas_binding::GameCanvasCall;
 use java_thread::{ThreadCall, ThreadConstructor};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
+pub use media::PlayingAudio;
 pub(crate) use rms::{RmsMutation, RmsServiceError};
 use rms_binding::RmsCall;
 use strings::{StringCall, StringConstructor, StringFault};
@@ -714,6 +716,7 @@ enum Op {
     RmsCall(RmsCall),
     ClassCall(ClassCall),
     TimerCall(timer::Call),
+    Media(media::Call),
     TimerPoll,
     TimerFinish,
     AddLong,
@@ -803,6 +806,14 @@ enum ClassId {
     ClassNotFoundException,
     Timer,
     TimerTask,
+    MediaManager,
+    Player,
+    PcmPlayer,
+    PlayerListener,
+    MediaException,
+    Controllable,
+    MediaControl,
+    VolumeControl,
     Thread,
     String,
     Throwable,
@@ -2956,6 +2967,27 @@ impl MethodProgram {
                     out.stack.push(verification_value_type(call.result()));
                     vec![index + 1]
                 }
+                Op::Media(call) => {
+                    if !media::generated(self) {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
+                    for &parameter in call.operands().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if let Some(result) = call.result(environment) {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
                 Op::TimerCall(call) => {
                     for parameter in call
                         .parameters()
@@ -3946,7 +3978,15 @@ fn merge_reference(
 
 fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
-        ClassId::Object | ClassId::Runnable | ClassId::DataInput | ClassId::DataOutput => None,
+        ClassId::Object
+        | ClassId::Runnable
+        | ClassId::DataInput
+        | ClassId::DataOutput
+        | ClassId::Player
+        | ClassId::PlayerListener
+        | ClassId::Controllable
+        | ClassId::MediaControl
+        | ClassId::VolumeControl => None,
         ClassId::Throwable
         | ClassId::Midlet
         | ClassId::IntArray
@@ -3960,6 +4000,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Class
         | ClassId::Timer
         | ClassId::TimerTask
+        | ClassId::MediaManager
+        | ClassId::PcmPlayer
         | ClassId::Image
         | ClassId::Graphics
         | ClassId::Thread
@@ -3990,7 +4032,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::NumberFormatException => Some(ClassId::IllegalArgumentException),
         ClassId::IllegalThreadStateException => Some(ClassId::IllegalArgumentException),
         ClassId::Exception => Some(ClassId::Throwable),
-        ClassId::IoException => Some(ClassId::Exception),
+        ClassId::IoException | ClassId::MediaException => Some(ClassId::Exception),
         ClassId::EofException | ClassId::UtfDataFormatException => Some(ClassId::IoException),
         ClassId::InterruptedException | ClassId::ClassNotFoundException => Some(ClassId::Exception),
         ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
@@ -4141,6 +4183,14 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::ClassNotFoundException
         | ClassId::Timer
         | ClassId::TimerTask
+        | ClassId::MediaManager
+        | ClassId::Player
+        | ClassId::PcmPlayer
+        | ClassId::PlayerListener
+        | ClassId::MediaException
+        | ClassId::Controllable
+        | ClassId::MediaControl
+        | ClassId::VolumeControl
         | ClassId::RecordStore
         | ClassId::RecordStoreException
         | ClassId::RecordStoreNotFoundException
@@ -4275,6 +4325,14 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
         ClassId::Timer => Some("java.util.Timer"),
         ClassId::TimerTask => Some("java.util.TimerTask"),
+        ClassId::MediaManager => Some("javax.microedition.media.Manager"),
+        ClassId::Player => Some("javax.microedition.media.Player"),
+        ClassId::PcmPlayer => Some("kilox.internal.PcmPlayer"),
+        ClassId::PlayerListener => Some("javax.microedition.media.PlayerListener"),
+        ClassId::MediaException => Some("javax.microedition.media.MediaException"),
+        ClassId::Controllable => Some("javax.microedition.media.Controllable"),
+        ClassId::MediaControl => Some("javax.microedition.media.Control"),
+        ClassId::VolumeControl => Some("javax.microedition.media.control.VolumeControl"),
         ClassId::String => Some("java.lang.String"),
         ClassId::StringBuffer => Some("java.lang.StringBuffer"),
         ClassId::Throwable => Some("java.lang.Throwable"),
@@ -6430,6 +6488,10 @@ fn build_class_environment(
     rms_binding::register_classes(&mut environment);
     class_reflection::register_classes(&mut environment);
     timer::register(&mut environment);
+    let media = allow_session_services && media::referenced(class_files);
+    if media {
+        media::register(&mut environment);
+    }
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
     let lists = midlet && form::references(class_files, &[list::NAME]);
@@ -6915,7 +6977,8 @@ fn build_class_environment(
     } else {
         rebuild_instance_layouts(&mut environment, &mut fields)?;
     }
-    if allow_session_services && class_reflection::resource_referenced(class_files)
+    if media
+        || allow_session_services && class_reflection::resource_referenced(class_files)
         || class_files.iter().any(|class| {
             class.constant_pool.iter().any(|constant| {
                 matches!(
@@ -7398,7 +7461,10 @@ fn prepare_bundle_program(
                     }
                     if info.is_interface
                         || info.is_abstract
-                        || allocated == ClassId::Class
+                        || matches!(
+                            allocated,
+                            ClassId::Class | ClassId::PcmPlayer | ClassId::MediaManager
+                        )
                         || is_array_class(allocated)
                         || is_lcdui_object_class(allocated)
                     {
@@ -7997,6 +8063,7 @@ fn prepare_bundle_program(
                             matches!(
                                 c.id,
                                 ClassId::StringBuffer
+                                    | ClassId::PcmPlayer
                                     | ClassId::Display
                                     | ClassId::Form
                                     | ClassId::StringItem
@@ -8342,6 +8409,9 @@ fn enqueue_bundle_method(
     }
     if timer::is_class(owner) {
         return timer::enqueue(owner, member_index, queue, pc);
+    }
+    if matches!(owner, ClassId::MediaManager | ClassId::PcmPlayer) {
+        return media::enqueue(owner, member_index, queue, pc);
     }
     if owner == ClassId::DataOutputStream {
         return data_output::enqueue(member_index, queue, pc);
@@ -8720,6 +8790,7 @@ enum ObjectBody {
     TextField(form::TextFieldState),
     ChoiceGroup(choice::ChoiceGroupState),
     List(list::State),
+    Player(media::Player),
     Alert(alert::AlertState),
     RecordStore {
         name: String,
@@ -8804,6 +8875,7 @@ impl ObjectRecord {
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
             | ObjectBody::List(_)
+            | ObjectBody::Player(_)
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
@@ -8827,6 +8899,7 @@ impl ObjectRecord {
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
             | ObjectBody::List(_)
+            | ObjectBody::Player(_)
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
@@ -10557,6 +10630,12 @@ impl IntMachine {
             self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
             return Step::Failed(ExecutionError::SessionServiceUnavailable);
         }
+        if let Op::Media(call) = instruction.op {
+            let services = scheduler
+                .as_ref()
+                .and_then(|context| context.session_services.as_deref());
+            return self.step_media(current, call, instruction.pc, owns_monitor, services);
+        }
         if let Op::ClassCall(call) = instruction.op {
             let services = scheduler
                 .as_ref()
@@ -11804,6 +11883,7 @@ impl IntMachine {
             | Op::CommandInit(_)
             | Op::RmsCall(_)
             | Op::ClassCall(_)
+            | Op::Media(_)
             | Op::TimerCall(_)
             | Op::TimerPoll
             | Op::TimerFinish
@@ -12645,6 +12725,7 @@ impl SchedulerMachine {
                 _ => None,
             })
             .chain(self.alert_deadline())
+            .chain(media::player_deadlines(&self.engine.objects))
             .min()
     }
 
@@ -12829,7 +12910,11 @@ impl SchedulerMachine {
             }
         }
         if let Some(handler) = &services {
-            self.wake_due_timers(handler.now_nanos());
+            let now = handler.now_nanos();
+            self.wake_due_timers(now);
+            if media::uses(&self.engine.program) {
+                media::finish_due(&mut self.engine.objects, now);
+            }
         }
         if let Some(handler) = services.as_deref_mut() {
             if let Err(reason) = self.pump_ui(handler) {
@@ -12848,6 +12933,7 @@ impl SchedulerMachine {
                 .contexts
                 .iter()
                 .all(|context| context.terminal.is_some())
+                && !media::has_playing(&self.engine.objects)
             {
                 SchedulerStep::Complete
             } else {
@@ -13093,6 +13179,7 @@ impl SchedulerMachine {
                 .contexts
                 .iter()
                 .all(|context| context.terminal.is_some())
+                && !media::has_playing(&self.engine.objects)
             {
                 SchedulerRunStop::Complete
             } else {
@@ -13178,6 +13265,9 @@ impl SchedulerMachine {
 
         if let Some(now) = now_nanos {
             ui::validate_alert_clock(candidate.ui.as_ref(), &candidate.objects, now)?;
+            if !media::valid_clock(&candidate.objects, now) {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
             for context in &candidate.contexts {
                 if let Some(SchedulerBlock::Timer { deadline, .. }) = context.blocked {
                     if deadline.saturating_sub(now) > i32::MAX as u64
@@ -14022,6 +14112,14 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Timer => 66,
         ClassId::TimerTask => 67,
         ClassId::List => 68,
+        ClassId::MediaManager => 69,
+        ClassId::Player => 70,
+        ClassId::PcmPlayer => 71,
+        ClassId::PlayerListener => 72,
+        ClassId::MediaException => 73,
+        ClassId::Controllable => 74,
+        ClassId::MediaControl => 75,
+        ClassId::VolumeControl => 76,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -14138,7 +14236,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::Command)
             .map(|_| ClassId::Command)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        30 | 59..=68 => {
+        30 | 59..=76 => {
             let id = match tag {
                 30 => ClassId::CommandListener,
                 59 => ClassId::Class,
@@ -14150,7 +14248,15 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 65 => ClassId::Choice,
                 66 => ClassId::Timer,
                 67 => ClassId::TimerTask,
-                _ => ClassId::List,
+                68 => ClassId::List,
+                69 => ClassId::MediaManager,
+                70 => ClassId::Player,
+                71 => ClassId::PcmPlayer,
+                72 => ClassId::PlayerListener,
+                73 => ClassId::MediaException,
+                74 => ClassId::Controllable,
+                75 => ClassId::MediaControl,
+                _ => ClassId::VolumeControl,
             };
             environment
                 .class(id)
@@ -14248,9 +14354,13 @@ fn encode_object_record(
             && object.class == ClassId::ArrayStoreException)
         || (!features.lcdui
             && is_lcdui_class(object.class)
-            && !((features.byte_io || features.rms || features.text_fields || features.timers)
+            && !((features.byte_io
+                || features.rms
+                || features.text_fields
+                || features.timers
+                || features.media)
                 && object.class == ClassId::IllegalArgumentException)
-            && !((features.forms || features.timers)
+            && !((features.forms || features.timers || features.media)
                 && object.class == ClassId::IllegalStateException))
         || (!features.ui && ui::is_ui_class(object.class))
     {
@@ -14293,6 +14403,9 @@ fn encode_object_record(
             if features.forms =>
         {
             form::encode(writer, &object.body, features)?;
+        }
+        ObjectBody::Player(player) if features.media && object.class == ClassId::PcmPlayer => {
+            media::encode(writer, player)?;
         }
         ObjectBody::RecordStore { name, opens }
             if features.rms && object.class == ClassId::RecordStore =>
@@ -14404,9 +14517,14 @@ fn decode_object_record(
         || (!features.arraycopy && !features.typed_arrays && class == ClassId::ArrayStoreException)
         || (!features.lcdui
             && is_lcdui_class(class)
-            && !((features.byte_io || features.rms || features.text_fields || features.timers)
+            && !((features.byte_io
+                || features.rms
+                || features.text_fields
+                || features.timers
+                || features.media)
                 && class == ClassId::IllegalArgumentException)
-            && !((features.forms || features.timers) && class == ClassId::IllegalStateException))
+            && !((features.forms || features.timers || features.media)
+                && class == ClassId::IllegalStateException))
         || (!features.ui && ui::is_ui_class(class))
     {
         return Err(CheckpointError::InvalidObjectGraph);
@@ -14484,6 +14602,11 @@ fn decode_object_record(
             .instance_layout
             .len();
         form::decode(reader, base, features, field_limit)?
+    } else if class == ClassId::PcmPlayer {
+        if !features.media || !construction_complete {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        ObjectBody::Player(media::decode(reader, &mut budget.audio_bytes)?)
     } else if class == ClassId::RecordStore {
         if !features.rms || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -14645,6 +14768,12 @@ fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) 
                         | Op::NewTypedArray(class)
                         | Op::CheckCast(class)
                         | Op::InstanceOf(class) => matches(class),
+                        Op::Media(call) => {
+                            call.operands().iter().copied().any(matches_type)
+                                || call
+                                    .result(&program.class_environment)
+                                    .is_some_and(matches_type)
+                        }
                         Op::ClassCall(call) => {
                             call.parameters().iter().copied().any(matches_type)
                                 || matches_type(call.result())
@@ -14823,6 +14952,7 @@ struct HeapFeatures {
     lcdui: bool,
     rms: bool,
     timers: bool,
+    media: bool,
 }
 
 impl HeapFeatures {
@@ -14862,6 +14992,7 @@ impl HeapFeatures {
             lcdui: uses_lcdui(program),
             rms: rms_binding::uses(program),
             timers: timer::uses(program),
+            media: media::uses(program),
         }
     }
     fn format(self) -> u16 {
@@ -14925,7 +15056,7 @@ impl HeapFeatures {
         }
     }
     fn limit(self, identity: &ProgramIdentity) -> usize {
-        if self.ui || identity.is_midlet() {
+        if self.ui || self.media || identity.is_midlet() {
             MAX_UI_CHECKPOINT_BYTES
         } else if self.lcdui {
             MAX_LCDUI_CHECKPOINT_BYTES
@@ -14943,6 +15074,7 @@ struct HeapDecodeBudget {
     image_bytes: usize,
     string_bytes: usize,
     string_buffer_bytes: usize,
+    audio_bytes: usize,
 }
 
 fn uses_floats(program: &IntProgram) -> bool {
@@ -15818,7 +15950,9 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
             .methods
             .iter()
             .filter(|method| {
-                method.owner == ClassId::DataOutputStream || timer::is_class(method.owner)
+                method.owner == ClassId::DataOutputStream
+                    || timer::is_class(method.owner)
+                    || media::generated(method)
             })
             .count()
         + if java_thread::uses(program) {
@@ -16333,7 +16467,8 @@ fn validate_scheduler_checkpoint_state(
                 || form_binding::resumable_frame(method)
                 || game_canvas_binding::resumable_frame(method)
                 || java_thread::resumable_frame(method)
-                || timer::resumable_frame(method))
+                || timer::resumable_frame(method)
+                || media::generated(method))
                 || method.constructor
                 || method.native_hook.is_some()
                 || frame.constructor_super_initialized
@@ -16739,6 +16874,7 @@ fn validate_throwable_trace(
             && !game_canvas_binding::generated(method)
             && !java_thread::generated(method)
             && !timer::resumable_frame(method)
+            && !media::generated(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -16825,6 +16961,7 @@ fn validate_throwable_trace(
                 Op::RmsCall(call) => call.can_throw(object_class),
                 Op::ClassCall(call) => call.can_throw(object_class),
                 Op::TimerCall(call) => call.can_throw(object_class),
+                Op::Media(call) => call.can_throw(object_class),
                 _ => false,
             };
             let implicit_io_fault = match instruction.op {
@@ -16935,6 +17072,9 @@ fn validate_object_graph(
         validate_field_value(value, field, program, objects)?;
     }
     let features = HeapFeatures::of(program);
+    if !media::within_budget(objects) {
+        return Err(CheckpointError::InputTooLarge);
+    }
     let byte_array_output_layout_ready = program
         .class_environment
         .class(ClassId::ByteArrayOutputStream)
@@ -17052,6 +17192,15 @@ fn validate_object_graph(
                 return Err(CheckpointError::InvalidObjectGraph);
             }
             continue;
+        }
+        if object.class == ClassId::PcmPlayer {
+            if !features.media || !media::valid_player(object, program, objects) {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            continue;
+        }
+        if matches!(object.body, ObjectBody::Player(_)) {
+            return Err(CheckpointError::InvalidObjectGraph);
         }
         if object.class == ClassId::RecordStore {
             if !features.rms || !rms::valid_body(object, objects) {
@@ -18923,6 +19072,7 @@ mod tests {
                 string_bytes: 0,
                 array_bytes: used,
                 image_bytes: 0,
+                audio_bytes: 0,
             };
             assert_eq!(
                 decode_object_record(
@@ -18981,6 +19131,7 @@ mod tests {
                 lcdui: false,
                 rms: false,
                 timers: false,
+                media: false,
             },
             &mut budget,
         )
@@ -19034,6 +19185,7 @@ mod tests {
                 string_bytes: 0,
                 array_bytes: used,
                 image_bytes: 0,
+                audio_bytes: 0,
             };
             assert_eq!(
                 decode_object_record(
@@ -19065,6 +19217,7 @@ mod tests {
                         lcdui: false,
                         rms: false,
                         timers: false,
+                        media: false,
                     },
                     &mut budget
                 ),
@@ -21678,6 +21831,7 @@ mod tests {
             lcdui: false,
             rms: false,
             timers: false,
+            media: false,
         };
         assert_eq!(
             decode_object_record(

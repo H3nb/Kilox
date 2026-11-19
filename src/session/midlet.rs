@@ -536,6 +536,7 @@ impl<'a> MidletRuntime<'a> {
             }
             self.lifecycle.pending = None;
             self.lifecycle.destroy_refusal = None;
+            self.session.stop_audio();
             return Ok(());
         }
         let state = match outcome {
@@ -592,6 +593,7 @@ impl<'a> MidletRuntime<'a> {
         self.lifecycle.state = Some(state);
         self.lifecycle.pending = None;
         if state == MidletState::Destroyed {
+            self.session.stop_audio();
             self.lifecycle.notified_state = None;
             self.lifecycle.resume_requested = false;
         }
@@ -604,6 +606,7 @@ impl<'a> MidletRuntime<'a> {
     }
 
     fn fail<T>(&mut self, fault: MidletFault) -> Result<T, MidletError> {
+        self.session.stop_audio();
         self.fault = Some(fault);
         Err(MidletError::Fault(fault))
     }

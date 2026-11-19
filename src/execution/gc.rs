@@ -8,6 +8,7 @@ pub(super) enum AllocationNeed {
     Array(usize),
     ArrayBatch { objects: usize, bytes: usize },
     String(usize),
+    Audio(usize),
     StringBuffer(usize),
     Image(usize),
     ImageBatch { objects: usize, bytes: usize },
@@ -71,6 +72,7 @@ pub(super) fn allocation_need(
             Some(AllocationNeed::String(32 * 2))
         }
         Op::TimerCall(_) => Some(AllocationNeed::Object),
+        Op::Media(call) => Some(media::allocation_need(call, frame, services, machine)),
         Op::ClassCall(call) => Some(class_reflection::allocation_need(
             machine, frame, call, services,
         )),
@@ -155,6 +157,7 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
     }
     match need {
         AllocationNeed::Object => false,
+        AllocationNeed::Audio(bytes) => media::audio_under_pressure(&engine.objects, bytes),
         AllocationNeed::String(requested) => engine
             .objects
             .iter()
@@ -360,6 +363,11 @@ impl<'a> Marker<'a> {
                         }
                     }
                 }
+                ObjectBody::Player(player) => {
+                    if let Some(id) = player.source {
+                        self.object(id)?;
+                    }
+                }
                 ObjectBody::Instance(_)
                 | ObjectBody::String { .. }
                 | ObjectBody::StringBuffer(_)
@@ -394,6 +402,7 @@ impl IntMachine {
         for object in &self.objects {
             if matches!(object.body, ObjectBody::String { interned: true, .. })
                 || matches!(object.body, ObjectBody::RecordStore { opens, .. } if opens != 0)
+                || media::active_player(object)
             {
                 marker.object(object.id)?;
             }
@@ -716,6 +725,11 @@ mod tests {
                         {
                             id.0 += 1;
                         }
+                    }
+                }
+                ObjectBody::Player(player) => {
+                    if let Some(id) = &mut player.source {
+                        id.0 += 1;
                     }
                 }
                 ObjectBody::Instance(_)
