@@ -2072,3 +2072,41 @@ contracts, plus the MIDP 2.0 long-label constructor and getter
 ([Command](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Command.html),
 [Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),
 [CommandListener](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CommandListener.html)). These are API references, not implementation source or a determination of implementation-use rights. The fixture is not a conformance claim.
+
+## MIDP RecordStore integration fixture
+
+`midp-rms-45_3.jar` contains only the original `RmsProof` application class.
+The local declarations under `api-rms/` exist only to compile its calls and
+checked exceptions; the RMS declarations and compiler are not packaged. The
+fixture uses the Oracle-hosted MIDP 2.0 `RecordStore` Javadoc for public method
+and exception signatures only: [RecordStore](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordStore.html).
+Its linked [documentation license](https://docs.oracle.com/javame/license.html)
+describes evaluation and a limited compliant-implementation grant; its
+application to distributing this original fixture remains unresolved. This
+fixture leaves the repository's RMS specification-use gate open and does not
+claim distribution rights for specification material or Java ME conformance.
+
+Compile with ECJ 3.26.0 (`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) and
+Microsoft OpenJDK 17.0.20, targeting unpreverified class-file version 45.3:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/rms-classes tests/fixtures/java/RmsProof.java tests/fixtures/api-rms/javax/microedition/rms/RecordStore.java tests/fixtures/api-rms/javax/microedition/rms/RecordStoreException.java tests/fixtures/api-rms/javax/microedition/rms/RecordStoreFullException.java tests/fixtures/api-rms/javax/microedition/rms/RecordStoreNotFoundException.java tests/fixtures/api-rms/javax/microedition/rms/RecordStoreNotOpenException.java tests/fixtures/api-rms/javax/microedition/rms/InvalidRecordIDException.java
+python tests/fixtures/generate_midp_rms.py target/rms-classes
+```
+
+`prepare()I` returns `15` after opening the named store twice, checking object
+identity, adding the bytes `[0x12,0x23,0x34]` from an array slice plus a
+zero-length record under distinct positive IDs, and closing one open reference
+while retaining the other; the retained reference still reports two records.
+The checkpoint boundary is after `prepare()I` and before `finish()I`.
+`finish()I` returns `127` when all checks pass: count is two and copied record
+data is `[0x12,0x23,0x34]`; mutating the returned copy leaves stored bytes
+unchanged; the zero-length record reads as null; an offset update stores
+`[0x44,0x55]`; deleting its positive ID leaves count one and a later read
+raises `InvalidRecordIDException`; closing makes `getNumRecords()` raise
+`RecordStoreNotOpenException`; reopening reports one record, then deleting it
+leaves count zero; after close and `deleteRecordStore`, opening with
+`createIfNecessary=false` raises `RecordStoreNotFoundException`. Failure paths
+return negative stage codes. These results are fixture expectations, not
+conformance evidence.

@@ -2800,6 +2800,72 @@
       "sha256": "118616c0c3c32cecbaa71241b5f12920d5f4a95c574a6b90af9695c538a8802c",
       "expected": "Contains only ThreadProof.class, ThreadWorker.class, and ThreadAction.class. start()I returns 42; with the worker sleeping to 3,000,000,000 ns and the Runnable callback complete, observe()I returns 45; after worker completion observe()I returns 15 and restart()I returns 42 for the caught duplicate-start exception.",
       "specification": "Official CLDC 1.1 java.lang.Thread and java.lang.Runnable API contracts for constructors ()V and (Ljava/lang/Runnable;)V, start()V, run()V, isAlive()Z, sleep(J)V, yield()V, plus InterruptedException and IllegalThreadStateException. JVMS Second Edition §§4.1, 4.3.2–4.3.3, 4.5–4.6, 4.7.3, 4.9.2–4.9.3 and chapter 6 new, invokespecial, invokevirtual, invokestatic, getstatic, putstatic, conditional branches, and returns. No CLDC StackMap/preverification, certification, or rights-clearance claim."
+    },
+    {
+      "path": "midp-rms-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP RecordStore guest integration fixture; compile-only API signature declarations are excluded from the application archive",
+      "sources": [
+        {
+          "path": "java/RmsProof.java",
+          "bytes": 4403,
+          "sha256": "785cf1e16ce3740c87fda5a0f7ff09be8ceac7501c858b4f69563c541f2b8dc3",
+          "compiler_input_sha256": "785cf1e16ce3740c87fda5a0f7ff09be8ceac7501c858b4f69563c541f2b8dc3"
+        },
+        {
+          "path": "api-rms/javax/microedition/rms/RecordStore.java",
+          "bytes": 1392,
+          "sha256": "9fb2315fd151abcc3fee9e30dabd800b63882c3408136d5ce7c0dc3e364b51f3",
+          "compiler_input_sha256": "9fb2315fd151abcc3fee9e30dabd800b63882c3408136d5ce7c0dc3e364b51f3"
+        },
+        {
+          "path": "api-rms/javax/microedition/rms/RecordStoreException.java",
+          "bytes": 133,
+          "sha256": "080a83c4e39b42e45753c3f5f5786cef20236532343adf34a8fb5803ef12447e",
+          "compiler_input_sha256": "080a83c4e39b42e45753c3f5f5786cef20236532343adf34a8fb5803ef12447e"
+        },
+        {
+          "path": "api-rms/javax/microedition/rms/RecordStoreFullException.java",
+          "bytes": 148,
+          "sha256": "0d16e61b4459e208eae0c248637c3b5c70359b57e3394676437738aca9432b2f",
+          "compiler_input_sha256": "0d16e61b4459e208eae0c248637c3b5c70359b57e3394676437738aca9432b2f"
+        },
+        {
+          "path": "api-rms/javax/microedition/rms/RecordStoreNotFoundException.java",
+          "bytes": 152,
+          "sha256": "39470c2059491ccbd95a6b53b0252eadef862ed9c936c6c30cd108f4505c94ae",
+          "compiler_input_sha256": "39470c2059491ccbd95a6b53b0252eadef862ed9c936c6c30cd108f4505c94ae"
+        },
+        {
+          "path": "api-rms/javax/microedition/rms/RecordStoreNotOpenException.java",
+          "bytes": 151,
+          "sha256": "324b0a45cbf5d392ebb538bf9de396562a6ce5dbdb5309c3b795c8d866b5efb7",
+          "compiler_input_sha256": "324b0a45cbf5d392ebb538bf9de396562a6ce5dbdb5309c3b795c8d866b5efb7"
+        },
+        {
+          "path": "api-rms/javax/microedition/rms/InvalidRecordIDException.java",
+          "bytes": 148,
+          "sha256": "19d6ff81009122c2446ed70338a7b158e586bf94aea7fc04abed5831c4bbe66f",
+          "compiler_input_sha256": "19d6ff81009122c2446ed70338a7b158e586bf94aea7fc04abed5831c4bbe66f"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 LF-normalized source bytes are compiled directly; compiler_input_sha256 matches each source sha256",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/rms-classes tests/fixtures/java/RmsProof.java tests/fixtures/api-rms/javax/microedition/rms/RecordStore.java tests/fixtures/api-rms/javax/microedition/rms/RecordStoreException.java tests/fixtures/api-rms/javax/microedition/rms/RecordStoreFullException.java tests/fixtures/api-rms/javax/microedition/rms/RecordStoreNotFoundException.java tests/fixtures/api-rms/javax/microedition/rms/RecordStoreNotOpenException.java tests/fixtures/api-rms/javax/microedition/rms/InvalidRecordIDException.java",
+      "packaging": "python tests/fixtures/generate_midp_rms.py target/rms-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact one-class allowlist; verifies class-file magic/version and JAR entry list",
+      "generator_sha256": "3541abe1d91db5c8dbbf98351a3f82960695085790276ae05d35ad1cea91c571",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "Oracle-hosted MIDP 2.0 RecordStore Javadoc public method and exception signatures only: https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordStore.html. Its linked documentation license is recorded separately; this entry does not claim specification-material distribution rights or Java ME conformance.",
+      "classes": [
+        {
+          "path": "RmsProof.class",
+          "sha256": "06643d7e9054fa6dedd574ec0a34786319b5148229c356a34edc2926327bd01d"
+        }
+      ],
+      "bytes": 1797,
+      "sha256": "466d2a54496971d605c59659b69fc326d4503e48586d9e112d06e917a0083edc",
+      "expected": "prepare()I returns 15 after opening the named store twice and checking object identity, adding an offset slice containing [0x12,0x23,0x34] and a zero-length record with distinct positive IDs, closing once, and retaining a reference that still reports two records for the checkpoint. After that checkpoint, finish()I returns 127 after checking count two and copied bytes, copy independence, null result for the zero-length record, setRecord offset data [0x44,0x55], positive-ID deletion leaving count one and InvalidRecordIDException, closed-store RecordStoreNotOpenException, reopen with count one, final record deletion leaving count zero, deleteRecordStore, and RecordStoreNotFoundException on a later open. Negative values identify failure stages; not a conformance result."
     }
   ]
 }
