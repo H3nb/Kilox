@@ -2979,6 +2979,40 @@
       "sha256": "f39f9864c42816c407fa43598dfed31ce26b6993a8e34aee78623394b556e25b",
       "expected": "answer()I returns 42 after checking String[] static/instance fields, locals, identity method arguments/returns, allocation with String component type, widening to Object[], typed aaload, compatible covariant aastore, instanceof, and successful/failed checkcast across String[] and TypedReferenceArrayProof[]. An incompatible direct aastore throws ArrayStoreException without changing the existing String[] element. System.arraycopy from Object[] [String, proof object, String] into String[] copies element 0, throws ArrayStoreException at element 1, and preserves the destination suffix. The checkpoint seam is answer()I PC 93 immediately before invokestatic checkpoint([Ljava/lang/Object;[Ljava/lang/String;[LTypedReferenceArrayProof;I)I; at callee entry the arrays are [first, middle, last], the same String[] is held in staticStrings and receiver.instanceStrings, peerValues is [receiver, null], and index is 1. No multidimensional arrays or reflection are used; this is a bounded fixture, not a complete verifier or conformance claim.",
       "specification": "JVMS Second Edition Chapter 6 reference-array instructions anewarray, aaload, aastore, instanceof, and checkcast; Java 1.4 System.arraycopy public API contract."
+    },
+    {
+      "path": "compiled/ConstantValueProof.class",
+      "source": "java/ConstantValueProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored producer for primitive ConstantValue attribute execution",
+      "source_sha256": "4f8513d69426d0c3d781329741f77fd88aa12dd5fa3eb25011ab144af67f76a9",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
+      "compiler_input_note": "The final producer source is compiled after the consumer has been compiled against a staged non-final declaration shape; this final class overwrites the staged producer class.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "stage target/constant-value-final/ConstantValueProof.java as UTF-8 LF from tests/fixtures/java/ConstantValueProof.java; java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled target/constant-value-final/ConstantValueProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 308,
+      "sha256": "a42f9d98c2f7dd962c3235a22c5139e9a2cf2515b3045cf09ee729d316e4656c",
+      "expected": "Declares public static final int 42, long 0x1122334455667788L, float negative zero, and boolean true. All four fields have ConstantValue attributes and the producer has no <clinit>. The CONSTANT_Long entry occupies two constant-pool indexes; the float constant preserves the negative-zero sign bit. No String ConstantValue field is present.",
+      "specification": "JVMS Second Edition ConstantValue attribute and Integer/Long/Float constant-pool entries; the Long entry occupies two constant-pool indexes."
+    },
+    {
+      "path": "compiled/ConstantValueReader.class",
+      "source": "java/ConstantValueReader.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original separate guest consumer for primitive ConstantValue getstatic execution",
+      "source_sha256": "e69cde4560adce3b96c03c573dbeba64632ab4dc0f52e53ad710d8a92ea01b46",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
+      "compiler_input_note": "Compile against a staged ConstantValueProof producer shape with the same I/J/F/Z fields but without final, ensuring getstatic references; then overwrite the producer class with the original final producer output. The consumer is not recompiled against final fields.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "stage target/constant-value-input/ConstantValueProof.java from the producer source with its four static final modifiers removed and stage ConstantValueReader.java as UTF-8 LF; java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled target/constant-value-input/ConstantValueProof.java target/constant-value-input/ConstantValueReader.java; compile target/constant-value-final/ConstantValueProof.java into the same output directory to replace the staged producer class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 369,
+      "sha256": "5275524d1c6417a06838ec1ba0ce6e8fcd3da0c3bbb275b40c14ae8f7711fded",
+      "expected": "answer()I returns 42 only when getstatic loads the int 42, long 0x1122334455667788L, float negative zero (1.0f/value is less than zero), and boolean true. Weights are 1, 2, 4, and 35. The class file contains getstatic instructions for all four fields because this source was compiled against non-final declarations. The installed Java 17 oracle returns 42.",
+      "specification": "JVMS Second Edition Chapter 6 getstatic; field values are supplied by the producer's ConstantValue attributes."
     }
   ]
 }
