@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `e7e3b21` passed formatting,
-strict all-target Clippy and 491 tests in the locked Cargo suite on Windows
+runtime. The application and test code at `d053ed0` passed formatting,
+strict all-target Clippy and 494 tests in the locked Cargo suite on Windows
 MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -24,6 +24,10 @@ MSVC.
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores a queued
   delivery with the original command and displayable identities.
+- [GameCanvas](graphics-lcdui-contract.md#gamecanvas-buffers-and-keys) has
+  per-instance buffers, independent Graphics state and full or clipped
+  flushes. A fresh-process MIDlet test restores a released key's latch
+  together with the buffer and observes the original action once.
 - The [guest Thread slice](wp05-concurrency-contract.md#local-guest-thread-slice)
   runs subclasses and `Thread(Runnable)` targets on the shared scheduler.
   A sleeping guest thread resumes in a fresh process at its virtual
@@ -37,18 +41,21 @@ MSVC.
   and rejection of a checkpoint older than the committed records.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
-preparation. The package probe reports eight invalid class references, two
-field descriptors outside the supported subset and one bundle size limit.
+preparation. The package probe reports seven invalid class references, two
+field descriptors outside the supported subset, one field-access-flag
+rejection and one bundle size limit.
 Since the Thread slice, one pair has advanced from class-reference resolution
 to field-descriptor admission. Its first unsupported field refers to
 `javax.microedition.apdu.APDUConnection` from the optional
 [JSR 177 SATSA API](https://jcp.org/aboutJava/communityprocess/maintenance/jsr177/177Change-1.html).
-Seven pairs declare direct Thread subclasses. Repeating the probe after
-the RecordStore increment produced the same result for each pair. Two of
-the eight remaining class-reference failures first encounter required MIDP
-types (`ItemStateListener` and `GameCanvas`). Six first encounter extension
-API types. The
-[project plan](project-plan.md#1-purpose-and-success) defines runtime
+Seven pairs declare direct Thread subclasses. The GameCanvas increment
+moved one pair from superclass resolution to field-access-flag admission.
+The first rejected field has package-private visibility (`0x0000`) and a
+`Display` descriptor. The field validator currently requires an explicit
+visibility bit.
+Among the seven remaining class-reference failures, one first encounters
+`ItemStateListener` from MIDP and six first encounter extension API types.
+The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
 
