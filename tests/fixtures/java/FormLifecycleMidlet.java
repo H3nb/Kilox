@@ -31,7 +31,7 @@ public final class FormLifecycleMidlet extends MIDlet {
 
     private void startFirst() {
         display = Display.getDisplay(this);
-        form = new Form("Form Probe");
+        form = new FormProbeScreen("Form Probe");
         transferForm = new Form("Transfer");
         status = new StringItem("Status", "Ready");
         phase = new StringItem("Phase", "Initial");
@@ -84,8 +84,11 @@ public final class FormLifecycleMidlet extends MIDlet {
                 && form.size() == 2 && first == status && second == phase
                 && same(first.getLabel(), "Status") && same(status.getText(), "Ready")
                 && same(second.getLabel(), "Phase") && same(phase.getText(), "Initial");
+        FormProbeScreen probe = (FormProbeScreen) form;
+        boolean subclassState = probe.constructorCount == 1
+                && probe.virtualSizeCalls > 0 && same(probe.lifecycleNote, "constructed");
         boolean unchanged = form.size() == 2 && transferForm.size() == 0;
-        initialDiagnostic = visible && contents && unchanged && duplicateInForm
+        initialDiagnostic = visible && contents && subclassState && unchanged && duplicateInForm
                 && duplicateInOtherForm && nullRejected && negativeGetRejected
                 && upperGetRejected && upperDeleteRejected ? 42 : 0;
     }
@@ -96,11 +99,15 @@ public final class FormLifecycleMidlet extends MIDlet {
 
         Item visibleStatus = form.get(0);
         Item visiblePhase = form.get(1);
+        FormProbeScreen probe = (FormProbeScreen) form;
+        probe.lifecycleNote = "paused";
         visibleStatus.setLabel("Paused status");
         visiblePhase.setLabel("Pause phase");
         status.setText("Paused: awaiting resume");
         phase.setText("Paused");
         pauseDiagnostic = display.getCurrent() == form && form.size() == 2
+                && probe.constructorCount == 1 && probe.virtualSizeCalls > 0
+                && same(probe.lifecycleNote, "paused")
                 && form.get(0) == status && form.get(1) == phase
                 && same(visibleStatus.getLabel(), "Paused status")
                 && same(status.getText(), "Paused: awaiting resume")
@@ -109,8 +116,11 @@ public final class FormLifecycleMidlet extends MIDlet {
     }
 
     private void resumeAfterPause() {
+        FormProbeScreen probe = (FormProbeScreen) form;
         boolean pausedContents = display.getCurrent() == form && form.isShown()
                 && same(form.getTitle(), "Form Probe") && form.size() == 2
+                && probe.constructorCount == 1 && probe.virtualSizeCalls > 0
+                && same(probe.lifecycleNote, "paused")
                 && form.get(0) == status && form.get(1) == phase
                 && same(status.getLabel(), "Paused status")
                 && same(status.getText(), "Paused: awaiting resume")
@@ -161,7 +171,10 @@ public final class FormLifecycleMidlet extends MIDlet {
         finalPhase.setLabel("Phase");
         status.setText("Resumed: verified");
         phase.setText("Complete");
+        probe.lifecycleNote = "resumed";
         boolean finalContents = statusIndex == 0 && phaseIndex == 1 && form.size() == 2
+                && probe.constructorCount == 1 && probe.virtualSizeCalls > 0
+                && same(probe.lifecycleNote, "resumed")
                 && finalStatus == status && finalPhase == phase
                 && same(form.getTitle(), "Form Probe") && display.getCurrent() == form
                 && form.isShown() && same(finalStatus.getLabel(), "Status")

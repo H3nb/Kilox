@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Package the original Form lifecycle guest class only."""
+"""Package the original Form lifecycle guest classes only."""
 from pathlib import Path
 from sys import argv
 from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 classes = Path(argv[1])
 root = Path(__file__).resolve().parent
-names = ("FormLifecycleMidlet.class",)
+names = ("FormLifecycleMidlet.class", "FormProbeScreen.class")
 
 with ZipFile(root / "lcdui-form-48_0.jar", "w", allowZip64=False) as archive:
     for name in names:

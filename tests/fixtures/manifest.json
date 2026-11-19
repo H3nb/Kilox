@@ -3017,13 +3017,19 @@
     {
       "path": "lcdui-form-48_0.jar",
       "license": "GPL-3.0-only",
-      "authoring": "Original project-authored display-only MIDlet/Form fixture and compile-only MIDP API declarations; API classes are excluded from the JAR",
+      "authoring": "Original project-authored display-only MIDlet/Form fixture with FormProbeScreen subclass and compile-only MIDP API declarations; API classes are excluded from the JAR",
       "sources": [
         {
           "path": "java/FormLifecycleMidlet.java",
-          "bytes": 7276,
-          "sha256": "f5b9ec80920bb5dba00beba26778d565e44289ed92560f98c537d7ce066ca5e2",
-          "compiler_input_sha256": "f5b9ec80920bb5dba00beba26778d565e44289ed92560f98c537d7ce066ca5e2"
+          "bytes": 8101,
+          "sha256": "a62d98888baa032f30b101b3fcd200f4eaac764390da3154560e7017af3a4fea",
+          "compiler_input_sha256": "a62d98888baa032f30b101b3fcd200f4eaac764390da3154560e7017af3a4fea"
+        },
+        {
+          "path": "java/FormProbeScreen.java",
+          "bytes": 520,
+          "sha256": "e085315487b5abd645357f27a4762023ebce4117a08ae0d6267c8a182204bf10",
+          "compiler_input_sha256": "e085315487b5abd645357f27a4762023ebce4117a08ae0d6267c8a182204bf10"
         },
         {
           "path": "api-form/javax/microedition/lcdui/Displayable.java",
@@ -3076,22 +3082,27 @@
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match compiler input bytes",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/form-48-classes target/form-lifecycle-input/api-form/javax/microedition/lcdui/Displayable.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Screen.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Item.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/StringItem.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Form.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Display.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/form-lifecycle-input/java/FormLifecycleMidlet.java",
-      "packaging": "python tests/fixtures/generate_lcdui_form_lifecycle.py target/form-48-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact one-class allowlist; API stubs excluded",
-      "generator_sha256": "599c844e41c9cbb936f7cb0dfb80f0512a29b32f1be01cbb9aa56ea7f6ace6db",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/form-48-classes target/form-lifecycle-input/api-form/javax/microedition/lcdui/Displayable.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Screen.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Item.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/StringItem.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Form.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Display.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/form-lifecycle-input/java/FormProbeScreen.java target/form-lifecycle-input/java/FormLifecycleMidlet.java",
+      "packaging": "python tests/fixtures/generate_lcdui_form_lifecycle.py target/form-48-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-class allowlist; compile-only API stubs excluded",
+      "generator_sha256": "4c7fef3128b3f14477703c96caf5f221529eedb6b42f1dcedf5b8c17aa24902d",
       "class_file_version": "48.0",
       "preverified": false,
       "specification": "MIDP 2.0 public API signatures for MIDlet lifecycle, Display/Displayable, Screen/Form, Item and StringItem. This is a bounded display-only fixture, not a full MIDP conformance claim.",
       "classes": [
         {
           "path": "FormLifecycleMidlet.class",
-          "bytes": 3740,
-          "sha256": "6c4cba0705d7d065410b5da4259a138f1d42dbb20c42696c647a12027bff2bb6"
+          "bytes": 4079,
+          "sha256": "67d1af9a346ec1a3b50d3d214680dd37a4fea731447e955097121b4986d46141"
+        },
+        {
+          "path": "FormProbeScreen.class",
+          "bytes": 387,
+          "sha256": "fcc63d9a8a9379b69f9a7eea3dae1f3336d17d18dd8ba2bc880369df37c1beb0"
         }
       ],
-      "bytes": 3888,
-      "sha256": "8084511b11be2a2b8a8e71042b7aaf6d83cd159403e4fe4272ad621f8e2b7d8a",
-      "expected": "After startApp(), initialDiagnostic=42 and current Form 'Form Probe' is shown with Status: Ready and Phase: Initial. The first phase checks append(Item) indices, get/size identity, Item labels, StringItem text, getTitle/isShown/getCurrent, duplicate same-Form and cross-Form ownership IllegalStateException, null append NullPointerException, and invalid get/delete IndexOutOfBoundsException. pauseApp() changes visible labels/texts to Paused status, Paused: awaiting resume, Pause phase, and Paused; pauseDiagnostic=42. The next startApp() validates that state, then append(String) creates a real StringItem with null label and text Transfer text; set(0,phase) releases that old StringItem so it can be appended again; insert(1,status) preserves item order; duplicate moved items remain rejected; deleteAll releases items so they can be appended to the main Form again. resumeDiagnostic=42 after restoring the two main items as Status: Resumed: verified and Phase: Complete. All displayed text is ASCII. No Commands, listeners, rich item styles or Form subclass are used."
+      "bytes": 4732,
+      "sha256": "44c33132f91bd941d315a889ee486d55c63290808c1ff27bec56b594c9a28f33",
+      "expected": "After startApp(), initialDiagnostic=42 and current Form 'Form Probe' is shown with Status: Ready and Phase: Initial. The first phase checks append(Item) indices, get/size identity, Item labels, StringItem text, getTitle/isShown/getCurrent, duplicate same-Form and cross-Form ownership IllegalStateException, null append NullPointerException, and invalid get/delete IndexOutOfBoundsException. pauseApp() changes visible labels/texts to Paused status, Paused: awaiting resume, Pause phase, and Paused; pauseDiagnostic=42. The next startApp() validates that state, then append(String) creates a real StringItem with null label and text Transfer text; set(0,phase) releases that old StringItem so it can be appended again; insert(1,status) preserves item order; duplicate moved items remain rejected; deleteAll releases items so they can be appended to the main Form again. resumeDiagnostic=42 after restoring the two main items as Status: Resumed: verified and Phase: Complete. All displayed text is ASCII. Form remains the declared type of the visible field while its instance is FormProbeScreen; the subclass constructor fields and overridden size() are checked through lifecycle phases and virtual calls. The transfer form remains a base Form. No Commands, listeners or rich item styles are used."
     }
   ]
 }
