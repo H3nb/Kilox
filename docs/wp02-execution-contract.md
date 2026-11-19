@@ -927,9 +927,9 @@ These rules follow JVMS Second Edition [§4.8.2 and §4.9.4](https://docs.oracle
 and [`invokespecial`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html).
 
 Constructor launch still requires a public no-argument entry. The existing
-frame/local/heap limits apply. General guest constructor invocations under
-exception handlers and snapshots of active constructor frames remain
-unsupported; the bounded String constructor exception is described below.
+frame/local/heap limits apply. Snapshots of active constructor frames remain
+unsupported. Calls in a protected exception range are limited to the bounded
+String constructors and NumberFormatException's no-argument constructor.
 
 Virtual dispatch uses the completed receiver's actual class; interface calls
 also check that actual class at runtime. A reference join uses its common
@@ -960,8 +960,7 @@ A non-implementing interface receiver or
 unavailable/abstract call target stops atomically with an explicit execution
 failure; no Java linkage error is fabricated. Legacy one-class preparers keep
 their existing admission boundaries. Ordinary private and superclass calls may
-appear in protected ranges. Constructor invocations in those ranges remain
-outside the admitted subset.
+appear in protected ranges.
 
 Objects store their actual class and the full declaring-owner field layout;
 hidden fields and same-named static fields remain distinct. The one heap,

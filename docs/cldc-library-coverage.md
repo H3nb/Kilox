@@ -57,7 +57,7 @@ provide navigation. Examples and consequential contracts are linked in the
 feature sections below. All reviewed pages identify the CLDC 1.1 API; that
 label is not authentication of the full final VM specification.
 
-`guest=partial` covers the six no-argument bootstrap constructors, primitive
+`guest=partial` covers the admitted no-argument bootstrap constructors, primitive
 System.arraycopy, bounded String members, scalar Double conversion and
 memory-only byte output described below. Other entries are missing guest
 bindings. `backend=none` means no dedicated helper. Other labels cover
@@ -310,7 +310,15 @@ special-value spellings. Finite values use Rust's shortest round-trip
 digits. When more than one shortest output satisfies the contract, the
 choice can differ from a specific JDK. The scheduler can recover a
 formatted String and a caught parse failure with its guest trace. Boxed
-Double and guest NumberFormatException constructors are outside this slice.
+Double remains outside this slice.
+
+Closed bundles admit the zero-argument NumberFormatException constructor.
+It uses the IllegalArgumentException superclass chain and captures a guest
+trace before the object can be thrown. An original fixture constructs and
+catches the exception, then restores it in another process using a program
+with no floating-point operations. The message constructor remains outside
+the current binding.
+[CLDC 1.1 NumberFormatException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/NumberFormatException.html)
 
 ## Local seeded Random integral backend
 

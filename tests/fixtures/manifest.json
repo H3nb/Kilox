@@ -3787,6 +3787,23 @@
           "source_sha256": "0920ee2a705505bcdd5764d128dfb2575ddd0b3dbf890f2a1a90473d0ae5878d"
         }
       ]
+    },
+    {
+      "path": "compiled/NumberFormatConstructorProof.class",
+      "source": "java/NumberFormatConstructorProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored no-Double CLDC NumberFormatException constructor fixture",
+      "source_sha256": "9be858f964a429d6c52fd0ee07110b80204ff732181ecd979cd4d26a2f0ba6df",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches committed source text",
+      "compiler_input_note": "ECJ uses only public java.lang signatures from the installed OpenJDK boot API; no Java ME or vendor class files are packaged. The compiler directly emits class-file version 48.0, with no header patch.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "python tests/fixtures/generate_number_format_constructor.py ecj-3.26.0.jar; generator invokes java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 365,
+      "sha256": "6fbd6bfcf40f51d923bc2fd4b75d0f036651e3ae57686588ac4c2c652e984d63",
+      "expected": "answer()I constructs a NumberFormatException with the public no-argument constructor, throws and catches that same instance, retains it in a static field, and returns 42; observer()I returns 17. The fixture contains no Double operations. The fresh-process checkpoint test preserves the retained exception class and its guest trace.",
+      "specification": "Oracle CLDC 1.1 NumberFormatException API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/NumberFormatException.html. The public no-argument constructor creates an exception without a detail message, and NumberFormatException extends IllegalArgumentException. JVMS Second Edition \u00a7\u00a74.7.3, 4.9.2, and 6.5 cover Code/exception-table structure, constructor invocation, and athrow. This original fixture includes no API implementation classes."
     }
   ]
 }

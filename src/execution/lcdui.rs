@@ -1238,6 +1238,7 @@ mod tests {
         let old = HeapFeatures {
             floats: false,
             doubles: false,
+            number_format_exception_constructor: false,
             typed_arrays: false,
             boolean_arrays: false,
             forms: false,

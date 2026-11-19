@@ -366,7 +366,7 @@ java.lang.NoClassDefFoundError	constructor	<init>	()V	public			none	missing
 java.lang.NoClassDefFoundError	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.NullPointerException	constructor	<init>	()V	public			bootstrap-constructor	partial
 java.lang.NullPointerException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
-java.lang.NumberFormatException	constructor	<init>	()V	public			none	missing
+java.lang.NumberFormatException	constructor	<init>	()V	public			bootstrap-constructor	partial
 java.lang.NumberFormatException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.Object	constructor	<init>	()V	public			bootstrap-constructor	partial
 java.lang.Object	method	equals	(Ljava/lang/Object;)Z	public			none	missing

@@ -79,6 +79,8 @@ const BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 25;
 const CHOICE_CHECKPOINT_RUNTIME_VERSION: u16 = 26;
 const ALERT_CHECKPOINT_RUNTIME_VERSION: u16 = 27;
 const DOUBLE_CHECKPOINT_RUNTIME_VERSION: u16 = 28;
+const NUMBER_FORMAT_EXCEPTION_CHECKPOINT_RUNTIME_VERSION: u16 = 29;
+const NUMBER_FORMAT_EXCEPTION_CONSTRUCTOR_METHOD_ALLOWANCE: usize = 2;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -98,6 +100,7 @@ const SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION: u16 = 38;
 const SCHEDULER_CHOICE_RUNTIME_VERSION: u16 = 39;
 const SCHEDULER_ALERT_RUNTIME_VERSION: u16 = 40;
 const SCHEDULER_DOUBLE_RUNTIME_VERSION: u16 = 41;
+const SCHEDULER_NUMBER_FORMAT_EXCEPTION_RUNTIME_VERSION: u16 = 42;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -2264,7 +2267,13 @@ impl MethodProgram {
             if self.instructions[start..end].iter().any(|instruction| {
                 matches!(instruction.op, Op::Call(id) if methods.get(id).is_some_and(|method| {
                     method.constructor
-                        && !matches!(method.owner, ClassId::String | ClassId::TextField | ClassId::ChoiceGroup)
+                        && !matches!(
+                            method.owner,
+                            ClassId::String
+                                | ClassId::TextField
+                                | ClassId::ChoiceGroup
+                                | ClassId::NumberFormatException
+                        )
                         && !byte_io::is_class(method.owner)
                 }))
             }) {
@@ -3904,6 +3913,65 @@ fn bootstrap_super_constructor(owner: ClassId, super_constructor: usize) -> Meth
         native_hook: None,
         switches: Vec::new(),
     }
+}
+
+fn number_format_exception_constructor_target(
+    environment: &mut ClassEnvironment,
+    methods: &mut Vec<Option<MethodProgram>>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    const NAME: &[u8] = b"<init>";
+    const DESCRIPTOR: &[u8] = b"()V";
+
+    if let Some(target) = environment
+        .declared_method(ClassId::NumberFormatException, NAME, DESCRIPTOR)
+        .and_then(|method| method.program_method)
+    {
+        return Ok(target);
+    }
+
+    let runtime_constructor = methods
+        .iter()
+        .position(|method| {
+            method.as_ref().is_some_and(|method| {
+                method.owner == ClassId::RuntimeException
+                    && method.constructor
+                    && method.name == NAME
+                    && method.descriptor == DESCRIPTOR
+            })
+        })
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+    environment
+        .class_mut(ClassId::NumberFormatException)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
+        .methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    methods
+        .try_reserve(2)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+
+    let illegal_argument_constructor = methods.len();
+    let number_format_constructor = illegal_argument_constructor + 1;
+    methods.push(Some(bootstrap_super_constructor(
+        ClassId::IllegalArgumentException,
+        runtime_constructor,
+    )));
+    methods.push(Some(bootstrap_super_constructor(
+        ClassId::NumberFormatException,
+        illegal_argument_constructor,
+    )));
+    environment
+        .class_mut(ClassId::NumberFormatException)
+        .expect("NumberFormatException was checked above")
+        .methods
+        .push(MethodDeclaration {
+            name: NAME.to_vec(),
+            descriptor: DESCRIPTOR.to_vec(),
+            access_flags: 0x0001,
+            program_method: Some(number_format_constructor),
+        });
+    Ok(number_format_constructor)
 }
 
 fn class_name(class: ClassId) -> Option<&'static str> {
@@ -7197,6 +7265,17 @@ fn prepare_bundle_program(
                     if symbolic_owner == ClassId::Command && name == b"<init>" {
                         instruction.op = Op::Call(command::constructor_target(
                             descriptor,
+                            &mut methods,
+                            instruction.pc,
+                        )?);
+                        continue;
+                    }
+                    if symbolic_owner == ClassId::NumberFormatException && name == b"<init>" {
+                        if descriptor != b"()V" {
+                            return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
+                        }
+                        instruction.op = Op::Call(number_format_exception_constructor_target(
+                            &mut environment,
                             &mut methods,
                             instruction.pc,
                         )?);
@@ -13543,7 +13622,8 @@ fn encode_object_record(
         || (!features.strings && object.class == ClassId::String)
         || (!features.reference_checks && object.class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
-        || (!features.doubles && object.class == ClassId::NumberFormatException)
+        || (!features.allows_number_format_exception_objects()
+            && object.class == ClassId::NumberFormatException)
         || (!features.arrays
             && (is_array_class(object.class)
                 || (is_array_exception(object.class)
@@ -13682,7 +13762,8 @@ fn decode_object_record(
         || (!features.strings && class == ClassId::String)
         || (!features.reference_checks && class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && class == ClassId::ArithmeticException)
-        || (!features.doubles && class == ClassId::NumberFormatException)
+        || (!features.allows_number_format_exception_objects()
+            && class == ClassId::NumberFormatException)
         || (!features.arrays
             && (is_array_class(class)
                 || (is_array_exception(class)
@@ -14048,6 +14129,7 @@ fn uses_object_arrays(program: &IntProgram) -> bool {
 struct HeapFeatures {
     floats: bool,
     doubles: bool,
+    number_format_exception_constructor: bool,
     typed_arrays: bool,
     boolean_arrays: bool,
     forms: bool,
@@ -14074,10 +14156,17 @@ impl HeapFeatures {
         self.text_fields || self.choices
     }
 
+    fn allows_number_format_exception_objects(self) -> bool {
+        self.doubles || self.number_format_exception_constructor
+    }
+
     fn of(program: &IntProgram) -> Self {
         Self {
             floats: uses_floats(program),
             doubles: uses_doubles(program),
+            number_format_exception_constructor: uses_explicit_number_format_exception_constructor(
+                program,
+            ),
             typed_arrays: uses_typed_arrays(program),
             boolean_arrays: uses_boolean_arrays(program),
             forms: form::uses(program),
@@ -14111,7 +14200,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.doubles {
+        if self.number_format_exception_constructor {
+            NUMBER_FORMAT_EXCEPTION_CHECKPOINT_RUNTIME_VERSION
+        } else if self.doubles {
             DOUBLE_CHECKPOINT_RUNTIME_VERSION
         } else if self.alerts {
             ALERT_CHECKPOINT_RUNTIME_VERSION
@@ -14241,12 +14332,24 @@ fn uses_doubles(program: &IntProgram) -> bool {
                 })
         })
 }
+
+fn uses_explicit_number_format_exception_constructor(program: &IntProgram) -> bool {
+    program.methods.iter().any(|method| {
+        method.owner == ClassId::NumberFormatException
+            && method.constructor
+            && method.name == b"<init>"
+            && method.descriptor == b"()V"
+    })
+}
+
 fn uses_typed_arrays(program: &IntProgram) -> bool {
     program_references_class(program, |class| matches!(class, ClassId::TypedArray(_)))
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_doubles(program) {
+    if uses_explicit_number_format_exception_constructor(program) {
+        SCHEDULER_NUMBER_FORMAT_EXCEPTION_RUNTIME_VERSION
+    } else if uses_doubles(program) {
         SCHEDULER_DOUBLE_RUNTIME_VERSION
     } else if form::uses_alerts(program) {
         SCHEDULER_ALERT_RUNTIME_VERSION
@@ -14357,6 +14460,7 @@ fn encode_scheduler_checkpoint(
     } else if expected_runtime == SCHEDULER_THREAD_RUNTIME_VERSION
         || features.floats
         || features.doubles
+        || features.number_format_exception_constructor
         || features.rms
         || is_midlet_runtime_version(expected_runtime)
         || features.ui
@@ -14603,6 +14707,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHOICE_RUNTIME_VERSION
             | SCHEDULER_ALERT_RUNTIME_VERSION
             | SCHEDULER_DOUBLE_RUNTIME_VERSION
+            | SCHEDULER_NUMBER_FORMAT_EXCEPTION_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -14629,6 +14734,7 @@ fn decode_scheduler_checkpoint(
     let fixed_profile = explicit_ids
         || features.floats
         || features.doubles
+        || features.number_format_exception_constructor
         || features.rms
         || features.boolean_arrays
         || java_thread::uses(program)
@@ -14655,6 +14761,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CHOICE_RUNTIME_VERSION
             | SCHEDULER_ALERT_RUNTIME_VERSION
             | SCHEDULER_DOUBLE_RUNTIME_VERSION
+            | SCHEDULER_NUMBER_FORMAT_EXCEPTION_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -14674,6 +14781,7 @@ fn decode_scheduler_checkpoint(
     let flexible_contexts = explicit_ids
         || features.floats
         || features.doubles
+        || features.number_format_exception_constructor
         || features.rms
         || features.boolean_arrays
         || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
@@ -15024,6 +15132,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         }
         + if uses_strings(program) {
             strings::MAX_CONSTRUCTOR_METHODS
+        } else {
+            0
+        }
+        + if uses_explicit_number_format_exception_constructor(program) {
+            NUMBER_FORMAT_EXCEPTION_CONSTRUCTOR_METHOD_ALLOWANCE
         } else {
             0
         }
@@ -16070,7 +16183,8 @@ fn validate_object_graph(
     for object in objects {
         if (object.class == ClassId::ClassCastException && !features.reference_checks)
             || (object.class == ClassId::ArithmeticException && !features.arithmetic_faults)
-            || (object.class == ClassId::NumberFormatException && !features.doubles)
+            || (object.class == ClassId::NumberFormatException
+                && !features.allows_number_format_exception_objects())
             || (!features.threads
                 && matches!(
                     object.class,
@@ -17887,6 +18001,7 @@ mod tests {
             HeapFeatures {
                 floats: false,
                 doubles: false,
+                number_format_exception_constructor: false,
                 typed_arrays: false,
                 boolean_arrays: false,
                 forms: false,
@@ -17967,6 +18082,7 @@ mod tests {
                     HeapFeatures {
                         floats: false,
                         doubles: false,
+                        number_format_exception_constructor: false,
                         typed_arrays: false,
                         boolean_arrays: false,
                         forms: false,
@@ -20577,6 +20693,7 @@ mod tests {
         let features = HeapFeatures {
             floats: false,
             doubles: false,
+            number_format_exception_constructor: false,
             typed_arrays: false,
             boolean_arrays: false,
             forms: false,
