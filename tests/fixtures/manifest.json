@@ -2450,6 +2450,84 @@
       "bytes": 2227,
       "sha256": "718aee69a7fc85a68e9140312f7f78425a5ecc114c279eb7e89d7214ae404af6",
       "expected": "startApp selects a 3x2 Canvas. A char-array String is interned before its ME literal is loaded in paint; PNG decode consumes original opaque 3x1 pixels. Phase 1 is before the factory and phase 2 after storing the immutable Image. A queued key 3 triggers repaint. Host pause freezes state, 250% speed scales elapsed 3 then 1 nanoseconds to virtual times 7 then 10. Both producer/restorer pairs reach phase45, keys3 and final pixels [ff000000,ff123456,ffffffff,ff102033,ff102033,ff102033] with identical final lifecycle/session images."
+    },
+    {
+      "path": "byte-array-output-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC 1.1 ByteArrayOutputStream and OutputStream guest proof; compile-only java.io signature declarations are excluded from the application archive",
+      "sources": [
+        {
+          "path": "java/ByteArrayOutputProof.java",
+          "bytes": 8277,
+          "sha256": "57ecb744d6cda4e35c89e748b45d1951f883cb12d5accb5a167c6ac753a26d4c",
+          "compiler_input_sha256": "57ecb744d6cda4e35c89e748b45d1951f883cb12d5accb5a167c6ac753a26d4c"
+        },
+        {
+          "path": "java/ExposedByteArrayOutput.java",
+          "bytes": 885,
+          "sha256": "ae1fbcc92508a1b30446a348e8c8b78919b72c9e1150f626a1fd683729e9f494",
+          "compiler_input_sha256": "ae1fbcc92508a1b30446a348e8c8b78919b72c9e1150f626a1fd683729e9f494"
+        },
+        {
+          "path": "java/CountingOutput.java",
+          "bytes": 812,
+          "sha256": "32a4f353fac518ad1d4f4f33232f756cfbc5d61805a254abf9fd5935ff62b7d9",
+          "compiler_input_sha256": "32a4f353fac518ad1d4f4f33232f756cfbc5d61805a254abf9fd5935ff62b7d9"
+        },
+        {
+          "path": "java/BulkCountingOutput.java",
+          "bytes": 422,
+          "sha256": "4f82d96e92397cd022ca675c9d4ea11d790efcfc87429db287e59bd0c674ea7c",
+          "compiler_input_sha256": "4f82d96e92397cd022ca675c9d4ea11d790efcfc87429db287e59bd0c674ea7c"
+        },
+        {
+          "path": "api-baos/java/io/OutputStream.java",
+          "bytes": 427,
+          "sha256": "7fea04a2bb7f4d3aace2d7899b3bfae06029303b15114f1ea2f8ffec669f8355",
+          "compiler_input_sha256": "7fea04a2bb7f4d3aace2d7899b3bfae06029303b15114f1ea2f8ffec669f8355"
+        },
+        {
+          "path": "api-baos/java/io/ByteArrayOutputStream.java",
+          "bytes": 571,
+          "sha256": "00552e7576ab6771e4cec50eb168a943c8a5e1a466441e2c2bab7005c713a823",
+          "compiler_input_sha256": "00552e7576ab6771e4cec50eb168a943c8a5e1a466441e2c2bab7005c713a823"
+        },
+        {
+          "path": "api-baos/java/io/IOException.java",
+          "bytes": 216,
+          "sha256": "167a36cf8c29607b03ee789aa78dbbd88f01a94696540731d59dac2546379fe2",
+          "compiler_input_sha256": "167a36cf8c29607b03ee789aa78dbbd88f01a94696540731d59dac2546379fe2"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; compiler_input_sha256 matches staged bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/byte-array-output-classes target/byte-array-output-input/java/ByteArrayOutputProof.java target/byte-array-output-input/java/ExposedByteArrayOutput.java target/byte-array-output-input/java/CountingOutput.java target/byte-array-output-input/java/BulkCountingOutput.java target/byte-array-output-input/api-baos/java/io/OutputStream.java target/byte-array-output-input/api-baos/java/io/ByteArrayOutputStream.java target/byte-array-output-input/api-baos/java/io/IOException.java",
+      "packaging": "python tests/fixtures/generate_byte_array_output.py target/byte-array-output-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamps, create_system=0, exact four application-class allowlist; generator verifies class names and versions",
+      "generator_sha256": "7dfffbf9ed7e70553ce289c81cf7f5eb87683b004bceb38398aee01e859e9497",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "Oracle-hosted CLDC 1.1 java.io OutputStream and ByteArrayOutputStream API contracts. Original guest sources and compile-only declarations; no external implementation source or implementation-use-rights claim.",
+      "classes": [
+        {
+          "path": "ByteArrayOutputProof.class",
+          "sha256": "6900b96f94c740dbd13468f382696acc472108c28c1030daf4a3bcc865a03e28"
+        },
+        {
+          "path": "ExposedByteArrayOutput.class",
+          "sha256": "36e86898ba6537fcc76ff2f54296f5ef1424ed0d34b59d7d0b5d3a2055722d35"
+        },
+        {
+          "path": "CountingOutput.class",
+          "sha256": "34458d59fe7c74f38165fe2c7b81c1fdcd32bcd9328a0a1d6485fbe9b797f1a0"
+        },
+        {
+          "path": "BulkCountingOutput.class",
+          "sha256": "8bd186ae65246f2b13e912de0a3a99666e47dcd0f3d4305e8521b0a1a6e82a8b"
+        }
+      ],
+      "bytes": 5845,
+      "sha256": "93a2eaa6066aed26f02e3d89edb07e1934b3532b93399dcb22ba1474a9009caa",
+      "expected": "aliasesAndCopies()I, fieldsBetweenUpdates()I, rawCountAndReset()I, inheritedAndOverriddenWrites()I, defaultWriteReadsEachCurrentSourceByte()I, partialGuestFailure()I, argumentFaultsAreAtomic()I, selfBufferRanges()I, and pressureAndRetainedAliases()I return 42 when checks pass. Coverage includes ByteArrayOutputStream constructors ()V and (I)V, write(I)V and write([BII)V, reset()V, size()I, toByteArray()[B, inherited OutputStream.write([B)V virtual delegation, the default per-byte write([BII)V loop, partial RuntimeException side effects after two bytes, protected buf/count observation, copied/grown/self-overlapping buffers, and invalid argument state atomicity. fieldsBetweenUpdates()I provides a checkpoint boundary after buf changes and before count changes, with count 3 and a one-byte buffer. rawCountAndReset()I suspends with null buf and count -7, checks size()I returns -7, then reset()V yields count 0. pressureAndRetainedAliases()I keeps the output, old backing array, and toByteArray copy in static roots while allocating 80 short-lived arrays and calls checkpointGate()I after object-pressure collection. Public no-argument callbacks store static proof results in private callbackResult:I; the public launch constructor sets launchMarker:I to 42."
     }
   ]
 }

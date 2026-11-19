@@ -226,11 +226,11 @@ impl JavaString {
             prefix[index] = matched;
         }
         matched = 0;
-        for index in start..self.units.len() {
-            while matched > 0 && self.units[index] != needle.units[matched] {
+        for (index, &unit) in self.units.iter().enumerate().skip(start) {
+            while matched > 0 && unit != needle.units[matched] {
                 matched = prefix[matched - 1];
             }
-            if self.units[index] == needle.units[matched] {
+            if unit == needle.units[matched] {
                 matched += 1;
             }
             if matched == needle.units.len() {

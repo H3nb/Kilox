@@ -58,7 +58,7 @@ feature sections below. All reviewed pages identify the CLDC 1.1 API; that
 label is not authentication of the full final VM specification.
 
 `guest=partial` covers the six no-argument bootstrap constructors, primitive
-System.arraycopy and the bounded String members described below. Other
+System.arraycopy, bounded String members and memory-only byte output described below. Other
 entries are missing guest bindings. `backend=none` means no dedicated helper; other backend labels
 cover only the stated calculation/content or bounded bootstrap behavior.
 Object allocation, dispatch, null checks and exception mapping may still be
@@ -317,59 +317,63 @@ policy; no OS clock or entropy is consulted. Bounded nextInt, protected next
 admission, float/double output and guest exception behavior are absent. No
 speculative retry/continuation protocol is introduced for the rejection loop.
 
-## Local byte-array output buffer backend
+## Memory-only byte-array output
 
 [`class_library::byte_array_output`](../src/class_library/byte_array_output.rs)
-provides independently authored buffer primitives for the baseline
+and the [guest binding](../src/execution/byte_io.rs) derive from the baseline
 [ByteArrayOutputStream API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/ByteArrayOutputStream.html),
-version 12/17/01 (CLDC 1.1), and the inherited
+version 12/17/01 (CLDC 1.1), and the
 [OutputStream write contract](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/OutputStream.html).
-It is backend-only: the java.io guest column remains missing.
 
-The caller supplies the current signed-byte buffer and valid count. There is
-no hidden authoritative stream object or stored host reference. Initial
-storage is zero-filled; the default capacity is 32. Writes keep the low eight
-bits of int input, or append the selected byte range. Size validates/returns
-the count; reset changes only the caller's count to zero. toByteArray copies
-exactly the valid prefix into separate owned storage. A future guest caller
-must give that result a distinct array identity even when its length is zero.
+The closed-bundle guest subset is BAOS's two constructors, protected buf/count,
+write(int), write(byte[],int,int), size, reset and toByteArray, plus OutputStream's
+constructor, abstract write(int) dispatch and both default byte-array writes.
+Ordinary subclass fields own storage/count; aliases, low-eight-bit writes,
+reset reuse, overlap and fresh copy identities are observable guest behavior.
+size returns raw count even if a subclass left inconsistent storage; reset only
+sets count to zero. The backend size helper separately validates storage for
+native copying/writing. Typed but inconsistent fields can be checkpointed
+between guest updates; native copy/write then fails explicitly with host
+UnsupportedClassOperation rather than inventing Java exception timing.
 
-Writes return either an in-place result or an owned replacement buffer, with
-the new count. In-place writes retain the existing storage; growth leaves
-all old bytes and aliases untouched. The same-buffer range primitive uses
-pre-write source bytes for overlap, without creating aliasing Rust borrows.
-The caller must commit count and any replacement guest array reference together;
-protected buf/count fields remain its source of truth. Subclass dispatch and
-guest array identities are not supplied by these helpers.
+OutputStream's default range method checks source/range before a recoverable
+VM loop which rereads the source and virtually dispatches each byte. Its array
+method delegates virtually to the range overload. Selected BAOS implementations
+use atomic native buffer operations; invoking through a base symbolic owner
+does not skip an override. Native negative-capacity/null/range faults map to
+IllegalArgumentException, NullPointerException and IndexOutOfBoundsException.
+Default-loop guest failures preserve partial writes and linked fault traces.
 
-The 1 MiB maximum buffer and bounded doubling growth are explicit project
-resource policy, not Java limits or a specified capacity formula. The public
-required_buffer_length helper lets a future caller account for aggregate VM
-allocation before requesting growth; charge the full replacement because old
-aliases may retain the original array. Range, state and limit errors precede
-buffer mutation; allocation is fallible. Backend errors are not Java exception
-objects or an OutOfMemoryError implementation. The
-[original tests](../tests/byte_array_output_backend_tests.rs) exercise low bits,
-in-place/replacement boundaries, overlapping input, independent copies,
-reset reuse and failure atomicity.
+Growth retains the old bytes/identity for aliases and commits a new buffer plus
+count together. The 1 MiB per-buffer limit, bounded doubling and existing
+4 MiB aggregate array/64-object bounds are project resource policy. Allocation
+failure remains an explicit host error, not guest OutOfMemoryError. The shared
+collector traces ordinary stream fields and all existing frame/static/monitor/UI
+roots before retrying allocation; there is no allocator-local collection.
+[Execution contract](wp02-execution-contract.md#memory-only-guest-byte-output)
+owns definition contexts, protected access, checkpoint semantics and limits.
 
-Close and charset conversion remain absent; no Java SE close policy is
-imported. Input-stream cursors, stream inheritance/virtual delegation, monitor
-semantics, guest exceptions, heap/GC and checkpoint integration remain separate
-work. The existing specification-use/publication gate remains open.
+[Backend tests](../tests/byte_array_output_backend_tests.rs),
+[original guest fixtures](../tests/fixtures/README.md#cldc-byte-array-output-stream-fixture)
+and [guest tests](../tests/byte_array_output_guest.rs) cover alias/growth/copy,
+protected fields, virtual delegation, source mutation, partial failure and
+fresh-process continuation. Compile-only API declarations are excluded from
+the packaged fixture. Close/flush, charset conversion, input streams, checked
+IOException objects and real host IO remain absent. The existing
+specification-use/publication gate remains open.
 
 ## java.io stream binding dependencies
 
 The linked CLDC 1.1 API pages above own these library observations. Current core
 support is bounded by the [execution contract](wp02-execution-contract.md) and
-[host contract](wp04-host-feasibility-contract.md); no java.io binding is added
-by this inventory.
+[host contract](wp04-host-feasibility-contract.md). The memory-only output
+subset above is bound; the remaining dependencies below are unimplemented.
 
 | Library scope | Required integration before guest support |
 | --- | --- |
-| Byte-array streams | Trace the original BAIS byte[] reference without copying it. Keep protected buf/count/pos/mark consistent with guest-visible fields. BAOS growth and toByteArray need bounded allocation with correct distinct array identities; protected buf/count cannot be replaced by unrelated hidden Rust state for subclasses. |
+| Byte-array streams | BAIS still needs a traced original byte[] and protected buf/count/pos/mark state. BAOS close and character conversion remain unbound; its memory-only buffer operations are described above. |
 | Primitive data IO | Preserve big-endian widths and signed/unsigned results: InputStream.read is 0..255 or -1, while readByte returns a signed byte. Generic B/S/C/Z method descriptors and normalization are absent from the current I/J/reference subset; existing byte[] operations or LCDUI-specific booleans do not supply them. DataOutput.writeByte/writeShort/writeChar take int parameters. Float/double methods additionally need F/D values and the specified Float/Double bit-conversion contracts. |
-| Data stream wrappers and interfaces | Register the direct InputStream/OutputStream superclass identities, DataInput/DataOutput interfaces and protected in/out references. Delegate to virtual underlying stream methods, including interface dispatch for static DataInputStream.readUTF(DataInput); private package-stream probe calls are not substitutes. |
+| Data stream wrappers and interfaces | Add InputStream, the DataInput/DataOutput interfaces and protected in/out references, reusing the bounded OutputStream identity/dispatch where applicable. Delegate to virtual underlying stream methods, including interface dispatch for static DataInputStream.readUTF(DataInput); private package-stream probe calls are not substitutes. |
 | Character streams | Bind String and char-array operations, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object, not necessarily the stream receiver, governs guest synchronization. Named/default encodings need a version-correct encoding contract and VM policy; Rust UTF-8 decoding or a host default charset is not an established choice. |
 | IO exceptions | Add IOException under Exception, with EOFException, InterruptedIOException, UnsupportedEncodingException and UTFDataFormatException beneath it. Bind constructors/messages and catch matching; InterruptedIOException.bytesTransferred is mutable guest state. Do not turn host service rejection into a guessed Java exception. |
 | PrintStream | Preserve its error flag and protected setError. Its IOExceptions are recorded rather than propagated, and checkError flushes before returning status. Default encoding, String.valueOf/virtual toString and the line.separator property are dependencies; float/double overloads remain blocked by their numeric prerequisites. Its only constructor takes OutputStream and does not enable automatic flushing. |

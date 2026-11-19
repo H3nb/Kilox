@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod byte_io;
 mod gc;
 mod lcdui;
 mod strings;
@@ -13,6 +14,7 @@ mod switch;
 mod ui;
 use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
+use byte_io::{IoCall, IoFault, IoMethod};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
 use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
@@ -47,6 +49,8 @@ const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
 const STRING_RUNTIME_VERSION: u16 = 16;
 const SCHEDULER_STRING_RUNTIME_VERSION: u16 = 27;
+const BYTE_IO_RUNTIME_VERSION: u16 = 18;
+const SCHEDULER_BYTE_IO_RUNTIME_VERSION: u16 = 29;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
 const SCHEDULER_CHAR_ARRAY_RUNTIME_VERSION: u16 = 26;
 const EXPLICIT_HEAP_FORMAT_VERSION: u16 = 11;
@@ -482,6 +486,8 @@ enum Op {
     StringLiteral(usize),
     StringCall(StringCall),
     StringInit(StringConstructor),
+    ByteIo(IoCall),
+    ByteIoInit(IoMethod),
     LoadInt(usize),
     StoreInt(usize),
     LoadLong(usize),
@@ -590,6 +596,8 @@ enum ClassId {
     Display,
     Displayable,
     Canvas,
+    OutputStream,
+    ByteArrayOutputStream,
     User(u16),
 }
 
@@ -632,6 +640,37 @@ fn is_array_exception(class: ClassId) -> bool {
             | ClassId::NegativeArraySizeException
             | ClassId::ArrayStoreException
     )
+}
+
+// The closed bundle has one application definition context, distinct from
+// VM library definitions (JVMS Second Edition §§5.3, 5.4.4).
+fn same_runtime_package(environment: &ClassEnvironment, left: ClassId, right: ClassId) -> bool {
+    if matches!(left, ClassId::User(_)) != matches!(right, ClassId::User(_)) {
+        return false;
+    }
+    let package = |class| {
+        environment.class(class).map(|info| {
+            info.name
+                .iter()
+                .rposition(|byte| *byte == b'/')
+                .map_or(&[][..], |end| &info.name[..end])
+        })
+    };
+    package(left)
+        .zip(package(right))
+        .is_some_and(|(left, right)| left == right)
+}
+
+fn protected_field_receiver(
+    environment: &ClassEnvironment,
+    field: &FieldProgram,
+    caller: ClassId,
+    receiver: ClassId,
+) -> bool {
+    field.access_flags & 4 == 0
+        || same_runtime_package(environment, field.owner, caller)
+        || environment.is_class_assignable(caller, field.owner)
+            && environment.is_class_assignable(receiver, caller)
 }
 
 const BOOTSTRAP_CLASS_COUNT: usize = 19;
@@ -1713,10 +1752,10 @@ impl MethodProgram {
             let end = self
                 .instructions
                 .partition_point(|instruction| instruction.pc < handler.end_pc);
-            // Built-in String constructors can throw to the caller; the analysis
+            // Trusted String/byte-output constructors can throw to the caller; the analysis
             // below still rejects protected uninitialized local aliases.
             if self.instructions[start..end].iter().any(|instruction| {
-                matches!(instruction.op, Op::Call(id) if methods.get(id).is_some_and(|method| method.constructor && method.owner != ClassId::String))
+                matches!(instruction.op, Op::Call(id) if methods.get(id).is_some_and(|method| method.constructor && method.owner != ClassId::String && !byte_io::is_class(method.owner)))
             }) {
                 return Err(error(
                     handler.start_pc,
@@ -1905,6 +1944,38 @@ impl MethodProgram {
                         || !out.constructor_super_initialized
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
+                    }
+                    vec![index + 1]
+                }
+                Op::ByteIoInit(kind) => {
+                    if !self.constructor
+                        || self.owner != ClassId::ByteArrayOutputStream
+                        || !out.constructor_super_initialized
+                        || !matches!(kind, IoMethod::Constructor | IoMethod::SizedConstructor)
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
+                    }
+                    vec![index + 1]
+                }
+                Op::ByteIo(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(call.owner()),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
                     }
                     vec![index + 1]
                 }
@@ -2165,7 +2236,7 @@ impl MethodProgram {
                     let receiver = pop_type(&mut out.stack, instruction.pc)?;
                     if !matches!(receiver, VerificationValue::Null)
                         && !matches!(receiver, VerificationValue::Reference(class)
-                            if environment.is_assignable(class, symbolic_owner))
+                            if environment.is_assignable(class, symbolic_owner) && protected_field_receiver(environment, field, self.owner, class))
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
@@ -2189,7 +2260,7 @@ impl MethodProgram {
                     let receiver = pop_type(&mut out.stack, instruction.pc)?;
                     if !matches!(receiver, VerificationValue::Null)
                         && !matches!(receiver, VerificationValue::Reference(class)
-                            if environment.is_assignable(class, symbolic_owner))
+                            if environment.is_assignable(class, symbolic_owner) && protected_field_receiver(environment, field, self.owner, class))
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
@@ -2756,6 +2827,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Displayable
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Canvas => Some(ClassId::Displayable),
+        ClassId::OutputStream => Some(ClassId::Object),
+        ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
         ClassId::ArrayIndexOutOfBoundsException => Some(ClassId::IndexOutOfBoundsException),
         ClassId::Exception => Some(ClassId::Throwable),
         ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
@@ -2842,7 +2915,9 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::ClassCastException
         | ClassId::Display
         | ClassId::Displayable
-        | ClassId::Canvas => None,
+        | ClassId::Canvas
+        | ClassId::OutputStream
+        | ClassId::ByteArrayOutputStream => None,
     }
 }
 
@@ -2933,6 +3008,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Display => Some("javax.microedition.lcdui.Display"),
         ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
         ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
+        ClassId::OutputStream => Some("java.io.OutputStream"),
+        ClassId::ByteArrayOutputStream => Some("java.io.ByteArrayOutputStream"),
         ClassId::User(_) => None,
     }
 }
@@ -4881,6 +4958,7 @@ fn build_class_environment(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
+    byte_io::register_classes(&mut environment);
     if midlet
         && class_files.iter().any(|class| {
             class.constant_pool.iter().any(|constant| match constant {
@@ -5278,6 +5356,70 @@ fn build_class_environment(
         }
     }
 
+    let allocates_byte_array_output = class_files.iter().enumerate().any(|(index, class)| {
+        let references_class = class.constant_pool.iter().any(|constant| {
+            matches!(constant, Constant::Class { name_index }
+                if class.utf8_bytes(*name_index)
+                    == Some(b"java/io/ByteArrayOutputStream".as_slice()))
+        });
+        references_class
+            && class.methods.iter().any(|member| {
+                let (Some(code), Some(descriptor)) = (
+                    member.code.as_ref(),
+                    class.utf8_bytes(member.descriptor_index),
+                ) else {
+                    return false;
+                };
+                let Some((parameters, return_type)) =
+                    parse_reference_descriptor_in(descriptor, &environment)
+                else {
+                    return false;
+                };
+                MethodProgram::decode_typed_with_admission(
+                    code,
+                    parameters,
+                    return_type,
+                    ClassId::User(index as u16),
+                    class.utf8_bytes(member.name_index) == Some(b"<init>".as_slice()),
+                    OpcodeAdmission {
+                        calls: true,
+                        references: true,
+                        monitors: true,
+                    },
+                    member.access_flags & ACC_STATIC != 0,
+                )
+                .is_ok_and(|method| {
+                    method.instructions.iter().any(|instruction| {
+                        matches!(instruction.op, Op::New(cp)
+                            if referenced_class_name(class, cp, instruction.pc).ok()
+                                == Some(b"java/io/ByteArrayOutputStream".as_slice()))
+                    })
+                })
+            })
+    });
+    if allocates_byte_array_output
+        || environment
+            .users
+            .iter()
+            .any(|class| environment.is_class_assignable(class.id, ClassId::ByteArrayOutputStream))
+        || fields.iter().any(|field| {
+            matches!(
+                field.value_type,
+                ValueType::Reference(ClassId::ByteArrayOutputStream)
+            )
+        })
+    {
+        byte_io::ensure_fields(&mut environment, &mut fields, 0)?;
+    } else {
+        rebuild_instance_layouts(&mut environment, &mut fields)?;
+    }
+    Ok((environment, fields))
+}
+
+fn rebuild_instance_layouts(
+    environment: &mut ClassEnvironment,
+    fields: &mut [FieldProgram],
+) -> Result<(), PrepareError> {
     let mut pending = environment
         .users
         .iter()
@@ -5322,7 +5464,7 @@ fn build_class_environment(
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
     }
-    Ok((environment, fields))
+    Ok(())
 }
 
 fn prepare_bundle_program(
@@ -5351,7 +5493,7 @@ fn prepare_bundle_program(
         mode,
         BundleMode::Session | BundleMode::ConstructorSession | BundleMode::MidletSession
     );
-    let (mut environment, fields) =
+    let (mut environment, mut fields) =
         build_class_environment(class_files, allow_session_services, midlet)?;
     for class in &environment.users {
         if class.is_interface
@@ -5573,6 +5715,8 @@ fn prepare_bundle_program(
         queued: &mut pending,
         method_ids: &mut method_ids,
         user_method_count: &mut user_method_count,
+        fields: &mut fields,
+        call_sites: &mut call_sites,
     };
     for callback in callbacks {
         let (owner, member_index) = callback_member(queue.environment, callback)?;
@@ -5719,6 +5863,9 @@ fn prepare_bundle_program(
                             PrepareErrorKind::InvalidClassReference,
                         ));
                     }
+                    if byte_io::is_class(allocated) {
+                        byte_io::ensure_fields(&mut environment, &mut fields, instruction.pc)?;
+                    }
                     instruction.op = Op::AllocateObject(allocated);
                 }
                 Op::GetField(cp, _)
@@ -5738,6 +5885,9 @@ fn prepare_bundle_program(
                     let is_static = matches!(instruction.op, Op::GetStatic(_) | Op::PutStatic(_));
                     if field.is_static != is_static
                         || field.access_flags & ACC_PRIVATE != 0 && field.owner != owner
+                        || field.access_flags & 4 != 0
+                            && !same_runtime_package(&environment, field.owner, owner)
+                            && !environment.is_class_assignable(owner, field.owner)
                     {
                         return Err(error(
                             instruction.pc,
@@ -5806,6 +5956,8 @@ fn prepare_bundle_program(
                                 queued: &mut pending,
                                 method_ids: &mut method_ids,
                                 user_method_count: &mut user_method_count,
+                                fields: &mut fields,
+                                call_sites: &mut call_sites,
                             };
                             enqueue_bundle_method(
                                 declaring_owner,
@@ -5891,6 +6043,8 @@ fn prepare_bundle_program(
                                     queued: &mut pending,
                                     method_ids: &mut method_ids,
                                     user_method_count: &mut user_method_count,
+                                    fields: &mut fields,
+                                    call_sites: &mut call_sites,
                                 };
                                 enqueue_bundle_method(
                                     symbolic_owner,
@@ -5975,6 +6129,8 @@ fn prepare_bundle_program(
                                         queued: &mut pending,
                                         method_ids: &mut method_ids,
                                         user_method_count: &mut user_method_count,
+                                        fields: &mut fields,
+                                        call_sites: &mut call_sites,
                                     };
                                     enqueue_bundle_method(
                                         target_owner,
@@ -6094,12 +6250,11 @@ fn prepare_bundle_program(
                     let receiver_classes = environment
                         .users
                         .iter()
-                        .chain(
-                            environment
-                                .bootstrap
-                                .iter()
-                                .filter(|c| c.id == ClassId::Display),
-                        )
+                        .chain(environment.bootstrap.iter().filter(|c| {
+                            c.id == ClassId::Display
+                                || (c.id == ClassId::ByteArrayOutputStream
+                                    && !c.declared_fields.is_empty())
+                        }))
                         .map(|info| info.id)
                         .collect::<Vec<_>>();
                     for receiver_class in receiver_classes {
@@ -6144,6 +6299,8 @@ fn prepare_bundle_program(
                                     queued: &mut pending,
                                     method_ids: &mut method_ids,
                                     user_method_count: &mut user_method_count,
+                                    fields: &mut fields,
+                                    call_sites: &mut call_sites,
                                 };
                                 enqueue_bundle_method(
                                     implementation_owner,
@@ -6366,6 +6523,8 @@ struct BundleMethodQueue<'a, 'bytes> {
     queued: &'a mut VecDeque<(ClassId, usize)>,
     method_ids: &'a mut BTreeMap<(ClassId, usize), usize>,
     user_method_count: &'a mut usize,
+    fields: &'a mut Vec<FieldProgram>,
+    call_sites: &'a mut Vec<CallSiteProgram>,
 }
 
 fn enqueue_bundle_method(
@@ -6376,6 +6535,9 @@ fn enqueue_bundle_method(
 ) -> Result<usize, PrepareError> {
     if ui::is_ui_class(owner) {
         return ui::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if byte_io::is_class(owner) {
+        return byte_io::enqueue_builtin(owner, member_index, queue, pc);
     }
     if let Some(id) = queue.method_ids.get(&(owner, member_index)) {
         return Ok(*id);
@@ -7339,11 +7501,11 @@ impl IntMachine {
         Ok(())
     }
 
-    fn allocate_array(
+    fn array_allocation_budget(
         &mut self,
         kind: ArrayKind,
         length: usize,
-    ) -> Result<ObjectId, ExecutionError> {
+    ) -> Result<(), ExecutionError> {
         let bytes = length
             .checked_mul(kind.element_bytes())
             .ok_or(ExecutionError::ArrayLimitExceeded)?;
@@ -7365,6 +7527,30 @@ impl IntMachine {
         self.objects
             .try_reserve(1)
             .map_err(|_| ExecutionError::AllocationFailed)?;
+        self.available_object_id()?;
+        Ok(())
+    }
+
+    fn install_byte_array(&mut self, values: Vec<i8>) -> Result<ObjectId, ExecutionError> {
+        self.array_allocation_budget(ArrayKind::Byte, values.len())?;
+        let id = self.available_object_id()?;
+        self.objects.push(ObjectRecord {
+            id,
+            class: ClassId::ByteArray,
+            construction_complete: true,
+            throwable_trace: None,
+            body: ObjectBody::ByteArray(values.into_boxed_slice()),
+        });
+        self.consume_object_id(id);
+        Ok(id)
+    }
+
+    fn allocate_array(
+        &mut self,
+        kind: ArrayKind,
+        length: usize,
+    ) -> Result<ObjectId, ExecutionError> {
+        self.array_allocation_budget(kind, length)?;
         let body = match kind {
             ArrayKind::Int => {
                 let mut values = Vec::new();
@@ -8401,6 +8587,9 @@ impl IntMachine {
                     scheduler.as_ref().map(|c| c.thread_id),
                 );
             }
+            if let Some(call) = byte_io::native_call(callee) {
+                return self.step_byte_io(current, call, instruction.pc, owns_monitor);
+            }
             if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
                 self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
                 return Step::Failed(ExecutionError::CallDepthExceeded);
@@ -8463,6 +8652,12 @@ impl IntMachine {
                 self.program
                     .class_environment
                     .is_assignable(object.class, symbolic_owner)
+                    && protected_field_receiver(
+                        &self.program.class_environment,
+                        field,
+                        self.program.methods[method_id].owner,
+                        object.class,
+                    )
             });
             if !valid_receiver {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
@@ -8671,6 +8866,24 @@ impl IntMachine {
             }
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
+        }
+        if let Op::ByteIo(call) = instruction.op {
+            return self.step_byte_io(current, call, instruction.pc, owns_monitor);
+        }
+        if let Op::ByteIoInit(kind) = instruction.op {
+            match self.initialize_byte_io(current, kind) {
+                Ok(()) => {
+                    self.frames[current].position += 1;
+                    return Step::Advanced { next_pc: self.pc() };
+                }
+                Err(IoFault::Guest(class)) => {
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                }
+                Err(IoFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
         }
         if let Op::Lcdui(call) = instruction.op {
             return self.step_lcdui(
@@ -9174,6 +9387,8 @@ impl IntMachine {
             | Op::StringLiteral(_)
             | Op::StringCall(_)
             | Op::StringInit(_)
+            | Op::ByteIo(_)
+            | Op::ByteIoInit(_)
             | Op::Lcdui(_) => {
                 unreachable!("handled or rejected before execution")
             }
@@ -11220,6 +11435,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::ByteArray => 10,
         ClassId::CharArray => 24,
         ClassId::String => 25,
+        ClassId::OutputStream => 26,
+        ClassId::ByteArrayOutputStream => 27,
         ClassId::IndexOutOfBoundsException => 11,
         ClassId::ArrayIndexOutOfBoundsException => 12,
         ClassId::NegativeArraySizeException => 13,
@@ -11256,6 +11473,17 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         10 => Ok(ClassId::ByteArray),
         24 => Ok(ClassId::CharArray),
         25 => Ok(ClassId::String),
+        26 | 27 => {
+            let id = if tag == 26 {
+                ClassId::OutputStream
+            } else {
+                ClassId::ByteArrayOutputStream
+            };
+            environment
+                .class(id)
+                .map(|_| id)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         11 => Ok(ClassId::IndexOutOfBoundsException),
         12 => Ok(ClassId::ArrayIndexOutOfBoundsException),
         13 => Ok(ClassId::NegativeArraySizeException),
@@ -11292,7 +11520,8 @@ fn encode_object_record(
     writer.object_id(object.id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
-    if (!features.strings && object.class == ClassId::String)
+    if (!features.byte_io && byte_io::is_class(object.class))
+        || (!features.strings && object.class == ClassId::String)
         || (!features.reference_checks && object.class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
         || (!features.arrays
@@ -11301,7 +11530,9 @@ fn encode_object_record(
                     && !(features.strings && object.class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && object.class == ClassId::CharArray)
         || (!features.arraycopy && object.class == ClassId::ArrayStoreException)
-        || (!features.lcdui && is_lcdui_class(object.class))
+        || (!features.lcdui
+            && is_lcdui_class(object.class)
+            && !(features.byte_io && object.class == ClassId::IllegalArgumentException))
         || (!features.ui && ui::is_ui_class(object.class))
     {
         return Err(CheckpointError::UnsupportedState);
@@ -11386,7 +11617,8 @@ fn decode_object_record(
         1 => true,
         _ => return Err(CheckpointError::InvalidEncoding),
     };
-    if (!features.strings && class == ClassId::String)
+    if (!features.byte_io && byte_io::is_class(class))
+        || (!features.strings && class == ClassId::String)
         || (!features.reference_checks && class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && class == ClassId::ArithmeticException)
         || (!features.arrays
@@ -11395,7 +11627,9 @@ fn decode_object_record(
                     && !(features.strings && class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && class == ClassId::CharArray)
         || (!features.arraycopy && class == ClassId::ArrayStoreException)
-        || (!features.lcdui && is_lcdui_class(class))
+        || (!features.lcdui
+            && is_lcdui_class(class)
+            && !(features.byte_io && class == ClassId::IllegalArgumentException))
         || (!features.ui && ui::is_ui_class(class))
     {
         return Err(CheckpointError::InvalidObjectGraph);
@@ -11583,28 +11817,30 @@ fn uses_arraycopy(program: &IntProgram) -> bool {
 
 fn uses_arrays(program: &IntProgram) -> bool {
     // Bootstrap metadata is always present; the wire profile follows prepared behavior.
-    program_references_class(program, |class| {
-        is_array_class(class) || is_array_exception(class)
-    }) || program
-        .methods
-        .iter()
-        .flat_map(|method| &method.instructions)
-        .any(|instruction| {
-            matches!(
-                instruction.op,
-                Op::StringCall(StringCall::ToCharArray | StringCall::GetChars)
-                    | Op::NewArray(_)
-                    | Op::ArrayLength
-                    | Op::ArrayLoad(_)
-                    | Op::ArrayStore(_)
-                    | Op::ArrayCopy
-                    | Op::Lcdui(
-                        LcduiCall::CreateEncodedImage
-                            | LcduiCall::CreateRgbImage
-                            | LcduiCall::GetRgb
-                    )
-            )
+    byte_io::uses(program)
+        || program_references_class(program, |class| {
+            is_array_class(class) || is_array_exception(class)
         })
+        || program
+            .methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| {
+                matches!(
+                    instruction.op,
+                    Op::StringCall(StringCall::ToCharArray | StringCall::GetChars)
+                        | Op::NewArray(_)
+                        | Op::ArrayLength
+                        | Op::ArrayLoad(_)
+                        | Op::ArrayStore(_)
+                        | Op::ArrayCopy
+                        | Op::Lcdui(
+                            LcduiCall::CreateEncodedImage
+                                | LcduiCall::CreateRgbImage
+                                | LcduiCall::GetRgb
+                        )
+                )
+            })
 }
 
 fn is_division_or_remainder(op: Op) -> bool {
@@ -11675,6 +11911,7 @@ fn uses_char_arrays(program: &IntProgram) -> bool {
 #[derive(Clone, Copy)]
 struct HeapFeatures {
     strings: bool,
+    byte_io: bool,
     char_arrays: bool,
     reference_checks: bool,
     ui: bool,
@@ -11688,6 +11925,7 @@ impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
             strings: uses_strings(program),
+            byte_io: byte_io::uses(program),
             char_arrays: uses_char_arrays(program),
             reference_checks: uses_reference_checks(program),
             ui: ui::uses_ui(program),
@@ -11709,7 +11947,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.strings {
+        if self.byte_io {
+            BYTE_IO_RUNTIME_VERSION
+        } else if self.strings {
             STRING_RUNTIME_VERSION
         } else if self.char_arrays {
             CHAR_ARRAY_RUNTIME_VERSION
@@ -11750,7 +11990,9 @@ struct HeapDecodeBudget {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_strings(program) {
+    if byte_io::uses(program) {
+        SCHEDULER_BYTE_IO_RUNTIME_VERSION
+    } else if uses_strings(program) {
         SCHEDULER_STRING_RUNTIME_VERSION
     } else if uses_char_arrays(program) {
         SCHEDULER_CHAR_ARRAY_RUNTIME_VERSION
@@ -12047,6 +12289,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
             | SCHEDULER_CHAR_ARRAY_RUNTIME_VERSION
             | SCHEDULER_STRING_RUNTIME_VERSION
+            | SCHEDULER_BYTE_IO_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -12080,6 +12323,7 @@ fn decode_scheduler_checkpoint(
     let extended_runtime = matches!(
         runtime_version,
         SCHEDULER_STRING_RUNTIME_VERSION
+            | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAYCOPY_RUNTIME_VERSION
             | SCHEDULER_LCDUI_RUNTIME_VERSION
@@ -12395,6 +12639,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
     MAX_METHODS
         + 6
         + if ui::uses_ui(program) { 16 } else { 0 }
+        + if byte_io::uses(program) {
+            byte_io::METHOD_ALLOWANCE
+        } else {
+            0
+        }
         + if uses_strings(program) {
             strings::MAX_CONSTRUCTOR_METHODS
         } else {
@@ -12463,7 +12712,7 @@ fn validate_checkpoint_state(
             .methods
             .get(frame.method)
             .ok_or(CheckpointError::InvalidFrame)?;
-        if !matches!(method.owner, ClassId::User(_))
+        if !(matches!(method.owner, ClassId::User(_)) || byte_io::resumable_frame(method))
             || method.constructor
             || method.native_hook.is_some()
             || frame.constructor_super_initialized
@@ -12822,7 +13071,9 @@ fn validate_scheduler_checkpoint_state(
                 .methods
                 .get(frame.method)
                 .ok_or(CheckpointError::InvalidFrame)?;
-            if !(matches!(method.owner, ClassId::User(_)) || is_prepared_callback(method))
+            if !(matches!(method.owner, ClassId::User(_))
+                || is_prepared_callback(method)
+                || byte_io::resumable_frame(method))
                 || method.constructor
                 || method.native_hook.is_some()
                 || frame.constructor_super_initialized
@@ -13186,7 +13437,10 @@ fn validate_throwable_trace(
             && method.constructor
             && index + 1 == trace.len()
             && matches!(instruction.op, Op::StringInit(_));
-        if !matches!(method.owner, ClassId::User(_)) && !string_constructor_fault {
+        if !matches!(method.owner, ClassId::User(_))
+            && !string_constructor_fault
+            && !byte_io::generated(method)
+        {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if let Some(next) = trace.get(index + 1) {
@@ -13249,6 +13503,17 @@ fn validate_throwable_trace(
                 Op::StringInit(constructor) => constructor.can_throw(object_class),
                 _ => false,
             };
+            let implicit_io_fault = match instruction.op {
+                Op::ByteIo(call) => call.can_throw(object_class),
+                Op::ByteIoInit(constructor) => constructor.can_throw(object_class),
+                Op::CallInstance(site) => program.call_sites.get(site).is_some_and(|site| {
+                    site.targets.iter().any(|(_, target)| {
+                        byte_io::native_call(&program.methods[*target])
+                            .is_some_and(|call| call.can_throw(object_class))
+                    })
+                }),
+                _ => false,
+            };
             let implicit_copy_fault = instruction.op == Op::ArrayCopy
                 && matches!(
                     object_class,
@@ -13259,6 +13524,7 @@ fn validate_throwable_trace(
                 && !implicit_monitor_fault
                 && !implicit_array_fault
                 && !implicit_string_fault
+                && !implicit_io_fault
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
                 && !implicit_arithmetic_fault
@@ -13321,6 +13587,10 @@ fn validate_object_graph(
         validate_typed_value(value, field.value_type, program, objects)?;
     }
     let features = HeapFeatures::of(program);
+    let byte_array_output_layout_ready = program
+        .class_environment
+        .class(ClassId::ByteArrayOutputStream)
+        .is_some_and(|class| class.instance_layout.len() == 2);
     let mut array_bytes = 0usize;
     let mut string_bytes = 0usize;
     let mut image_bytes = 0usize;
@@ -13337,6 +13607,13 @@ fn validate_object_graph(
             .class_environment
             .class(object.class)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if program
+            .class_environment
+            .is_class_assignable(object.class, ClassId::ByteArrayOutputStream)
+            && !byte_array_output_layout_ready
+        {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
         if object.class == ClassId::String {
             let ObjectBody::String { value, interned } = &object.body else {
                 return Err(CheckpointError::InvalidObjectGraph);
@@ -14125,6 +14402,7 @@ mod tests {
             assert_eq!(budget.array_bytes, 2);
             reader.finish().unwrap();
             let old = HeapFeatures {
+                byte_io: false,
                 strings: false,
                 char_arrays: false,
                 ..features
@@ -14354,6 +14632,7 @@ mod tests {
             1,
             &env,
             HeapFeatures {
+                byte_io: false,
                 strings: false,
                 char_arrays: false,
                 reference_checks: false,
@@ -14421,6 +14700,7 @@ mod tests {
                     1,
                     &env,
                     HeapFeatures {
+                        byte_io: false,
                         strings: false,
                         char_arrays: false,
                         reference_checks: false,
@@ -17001,6 +17281,7 @@ mod tests {
         assert_eq!(exhausted.objects, objects);
         assert_eq!(exhausted.next_object_id, next_object_id);
         let old_features = HeapFeatures {
+            byte_io: false,
             strings: false,
             char_arrays: false,
             reference_checks: false,
@@ -17045,6 +17326,7 @@ mod tests {
         let mut budget = HeapDecodeBudget::default();
         let environment = ClassEnvironment::test_environment();
         let features = HeapFeatures {
+            byte_io: false,
             strings: false,
             char_arrays: false,
             reference_checks: false,

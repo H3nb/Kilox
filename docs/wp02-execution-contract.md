@@ -816,6 +816,15 @@ general resolver, or class-initialization implementation. Missing or
 unsupported reachable dependencies fail preparation; `<clinit>` remains
 excluded.
 
+The closed bundle uses two fixed definition contexts: all supplied application
+classes share one context; VM-provided bootstrap/library classes use another.
+Runtime-package equality requires both this context and the package name
+([JVMS Second Edition §5.3](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html)).
+An application class named java/io/... therefore gains no package privilege
+over VM library fields. This is a bounded identity/access model, without a
+ClassLoader API or general loading. Guest-to-guest package access remains
+outside the admitted member subset.
+
 Version 45.3 is a local fixture admission choice under the existing
 class-file layout ([JVMS Second Edition §4.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)).
 It exercises the same bounded preparation and execution paths as 48.0.
@@ -1070,7 +1079,7 @@ identity resolution. Host handles still add a separate VM-timeline scope and
 remain non-rooting.
 
 The local collector reclaims unreachable records at allocation pressure (and,
-for the String capability below, at incomplete-record cleanup boundaries), retaining
+for the String and byte-output capabilities below, at incomplete-record cleanup boundaries), retaining
 at most 64 live records and the existing independent 4 MiB array/image payload
 budgets. This is a bounded host policy, not a Java ME heap-size guarantee.
 Automatic reclamation follows JVMS Second Edition
@@ -1142,7 +1151,7 @@ records after caught faults without completing them or discarding live aliases.
 It may also reclaim other unreachable records. A collection step leaves the
 fault-continuation PC, scheduler quantum and virtual time unchanged; pause
 prevents the step. Active/live incomplete records remain roots and snapshots
-remain UnsupportedState during active construction. String-free programs retain
+remain UnsupportedState during active construction. Programs without String or byte-output capability retain
 the previous pressure-only policy and checkpoint profiles.
 
 ConstantValue and class initialization remain explicitly unsupported, including
@@ -1150,3 +1159,44 @@ String-valued fields requiring those mechanisms. Literal binding does not
 supply general linking, Object/Class methods, String-message exception APIs,
 character encodings or CLDC verification. Original guest fixtures and staged
 restore tests are described by [testing](../tests/fixtures/README.md#cldc-string-guest-fixture).
+
+
+## Memory-only guest byte output
+
+Closed-bundle preparation binds the limited OutputStream/ByteArrayOutputStream
+surface listed in [library coverage](cldc-library-coverage.md#memory-only-byte-array-output).
+The stream is an ordinary instance: protected buf:[B and count:I are the sole
+authoritative state, inherited by application subclasses. These two fields count
+within the existing 64-field total table/layout budget and are registered only
+when the prepared bundle needs this capability. Non-IO field identities and
+profiles remain unchanged. Protected access resolves the declaring class, then
+checks the caller and the receiver separately from the symbolic Fieldref owner
+([JVMS Second Edition §5.4.4](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html)
+and [§4.8.2](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)).
+
+OutputStream.write(byte[]) delegates virtually to write(byte[],int,int).
+Its default range implementation checks source/range before an ordinary VM
+loop which rereads each current source byte and virtually calls write(int).
+The loop's locals, PC and selected guest frames are recoverable state; a guest
+override may mutate the source or throw after a partial transfer. Native BAOS
+operations run only after normal target selection, including invokespecial;
+no symbolic-owner fast path bypasses an override.
+
+BAOS initialization, copy and growth validate resource budgets before installing
+payloads. Growth atomically installs a fresh byte-array identity and count;
+old aliases keep their bytes. Copies have fresh identities even when empty.
+Native writes/copies are atomic VM instructions, with full-root collection at
+the preceding instruction boundary. Caught trusted BAOS constructor failures
+use the same orphan cleanup policy as String; live construction remains
+unsnapshotable. Default write loops have normal creation-time fault traces.
+
+Snapshot validation enforces field types and references, not a global
+count<=buf.length or non-null-buf invariant: subclasses may suspend between
+two putfields. size returns raw count and reset only writes zero. Copy/write
+on inconsistent protected storage currently stops explicitly with host
+UnsupportedClassOperation; it does not clamp or repair guest state. This is
+an experimental limitation rather than a Java exception-timing claim.
+The capability uses runtime semantics 18 (core) and 29 (scheduler), composed
+with the existing bounded heap formats and explicit-ID profile. It introduces
+no host IO, close/flush policy, encodings, general IOException identities or
+class initialization. Specification-use/publication restrictions remain open.

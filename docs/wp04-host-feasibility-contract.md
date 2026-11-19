@@ -797,3 +797,23 @@ continue post-collection callback timers and active paints to identical final
 session/lifecycle bytes and pixels. These proofs cover VM-owned state, not
 external effects or a complete game save. The collection/root contract is in
 the [execution contract](wp02-execution-contract.md#explicit-heap-identities).
+
+
+### Memory-only byte-output capability
+
+Prepared guest OutputStream/ByteArrayOutputStream uses core runtime semantics
+18 and scheduler semantics 29. It composes with existing array/UI formats and
+the sparse explicit-ID format; programs without this capability retain their
+previous profiles. The two ordinary protected fields count within the existing
+64-field total budget. A shared admitted-method list bounds and deduplicates
+the ten possible platform wrappers, and the same allowance is used by core and
+scheduler checkpoint validation.
+
+No stream payload tag or native identity is serialized: ordinary instance
+fields, byte arrays and stepped default-method frames contain all state.
+Types/references/layouts are validated before restore mutation; mutable
+buf/count are not required to describe a valid prefix at every instruction
+boundary. Known synthetic IO frames and their exact fault origins participate
+in linked throwable traces. Active construction remains UnsupportedState;
+caught trusted constructor failures reuse full-root orphan cleanup. See
+[execution behavior and limits](wp02-execution-contract.md#memory-only-guest-byte-output).

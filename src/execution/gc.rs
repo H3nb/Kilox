@@ -11,14 +11,14 @@ pub(super) enum AllocationNeed {
 }
 
 pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
-    // String's newer semantics admit caught constructor failures. Reuse the
+    // String and byte-output semantics admit caught constructor failures. Reuse the
     // complete root plan; an incomplete record may still be live in any context.
     // Older prepared capabilities retain their pressure-only collection policy.
     engine
         .objects
         .iter()
         .any(|object| !object.construction_complete)
-        && uses_strings(&engine.program)
+        && (uses_strings(&engine.program) || byte_io::uses(&engine.program))
 }
 
 pub(super) fn allocation_need(
@@ -32,6 +32,9 @@ pub(super) fn allocation_need(
         .instructions
         .get(frame.position)?;
     match instruction.op {
+        Op::ByteIo(_) | Op::ByteIoInit(_) | Op::CallInstance(_) if byte_io::uses(program) => {
+            Some(byte_io::allocation_need(program, frame, objects))
+        }
         Op::StringLiteral(index) => Some(AllocationNeed::String(
             program.string_literals.get(index)?.as_units().len() * 2,
         )),

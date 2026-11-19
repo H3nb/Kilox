@@ -14,17 +14,17 @@ java.io.ByteArrayInputStream	method	read	()I	public			none	missing
 java.io.ByteArrayInputStream	method	read	([BII)I	public			none	missing
 java.io.ByteArrayInputStream	method	reset	()V	public			none	missing
 java.io.ByteArrayInputStream	method	skip	(J)J	public			none	missing
-java.io.ByteArrayOutputStream	constructor	<init>	()V	public			byte-buffer-default32	missing
-java.io.ByteArrayOutputStream	constructor	<init>	(I)V	public			byte-buffer-initial-size	missing
-java.io.ByteArrayOutputStream	field	buf	[B	protected			none	missing
-java.io.ByteArrayOutputStream	field	count	I	protected			none	missing
+java.io.ByteArrayOutputStream	constructor	<init>	()V	public			byte-buffer-default32	partial
+java.io.ByteArrayOutputStream	constructor	<init>	(I)V	public			byte-buffer-initial-size	partial
+java.io.ByteArrayOutputStream	field	buf	[B	protected			none	partial
+java.io.ByteArrayOutputStream	field	count	I	protected			none	partial
 java.io.ByteArrayOutputStream	method	close	()V	public	java.io.IOException		none	missing
-java.io.ByteArrayOutputStream	method	reset	()V	public			caller-count-reset	missing
-java.io.ByteArrayOutputStream	method	size	()I	public			validated-count	missing
-java.io.ByteArrayOutputStream	method	toByteArray	()[B	public			copy-valid-prefix	missing
+java.io.ByteArrayOutputStream	method	reset	()V	public			caller-count-reset	partial
+java.io.ByteArrayOutputStream	method	size	()I	public			validated-count	partial
+java.io.ByteArrayOutputStream	method	toByteArray	()[B	public			copy-valid-prefix	partial
 java.io.ByteArrayOutputStream	method	toString	()Ljava/lang/String;	public			none	missing
-java.io.ByteArrayOutputStream	method	write	(I)V	public			byte-buffer-low8	missing
-java.io.ByteArrayOutputStream	method	write	([BII)V	public			byte-buffer-range	missing
+java.io.ByteArrayOutputStream	method	write	(I)V	public			byte-buffer-low8	partial
+java.io.ByteArrayOutputStream	method	write	([BII)V	public			byte-buffer-range	partial
 java.io.DataInput	method	readBoolean	()Z	public	java.io.IOException		none	missing
 java.io.DataInput	method	readByte	()B	public	java.io.IOException		none	missing
 java.io.DataInput	method	readChar	()C	public	java.io.IOException		none	missing
@@ -121,12 +121,12 @@ java.io.InputStreamReader	method	skip	(J)J	public	java.io.IOException		none	miss
 java.io.InterruptedIOException	constructor	<init>	()V	public			none	missing
 java.io.InterruptedIOException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.io.InterruptedIOException	field	bytesTransferred	I	public			none	missing
-java.io.OutputStream	constructor	<init>	()V	public			none	missing
+java.io.OutputStream	constructor	<init>	()V	public			none	partial
 java.io.OutputStream	method	close	()V	public	java.io.IOException		none	missing
 java.io.OutputStream	method	flush	()V	public	java.io.IOException		none	missing
-java.io.OutputStream	method	write	(I)V	public abstract	java.io.IOException		none	missing
-java.io.OutputStream	method	write	([B)V	public	java.io.IOException		none	missing
-java.io.OutputStream	method	write	([BII)V	public	java.io.IOException		none	missing
+java.io.OutputStream	method	write	(I)V	public abstract	java.io.IOException		none	partial
+java.io.OutputStream	method	write	([B)V	public	java.io.IOException		none	partial
+java.io.OutputStream	method	write	([BII)V	public	java.io.IOException		none	partial
 java.io.OutputStreamWriter	constructor	<init>	(Ljava/io/OutputStream;)V	public			none	missing
 java.io.OutputStreamWriter	constructor	<init>	(Ljava/io/OutputStream;Ljava/lang/String;)V	public	java.io.UnsupportedEncodingException		none	missing
 java.io.OutputStreamWriter	method	close	()V	public	java.io.IOException		none	missing

@@ -1919,3 +1919,47 @@ The basis is the existing CLDC 1.1 String and MIDP 2.0 lifecycle/graphics
 contracts, including the documented PNG range policy. This is bounded local
 composition and different-process recovery evidence, not full MIDP, CLDC
 preverification, game compatibility or resolution of the publication gate.
+
+## CLDC byte-array output stream fixture
+
+`byte-array-output-45_3.jar` contains only the original application classes
+`ByteArrayOutputProof`, `ExposedByteArrayOutput`, `CountingOutput`, and
+`BulkCountingOutput`. The compile-only `java.io` declarations under
+`api-baos/` are not packaged. ECJ 3.26.0 (`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) on
+Microsoft OpenJDK 17.0.20 compiles LF-normalized sources to unpreverified
+class-file version 45.3:
+
+```sh
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/byte-array-output-classes target/byte-array-output-input/java/ByteArrayOutputProof.java target/byte-array-output-input/java/ExposedByteArrayOutput.java target/byte-array-output-input/java/CountingOutput.java target/byte-array-output-input/java/BulkCountingOutput.java target/byte-array-output-input/api-baos/java/io/OutputStream.java target/byte-array-output-input/api-baos/java/io/ByteArrayOutputStream.java target/byte-array-output-input/api-baos/java/io/IOException.java
+python tests/fixtures/generate_byte_array_output.py target/byte-array-output-classes
+```
+
+The generator validates each class name and version and packages a four-class
+allowlist with stored entries, fixed timestamps, and `create_system=0`. The
+manifest records normalized source/compiler-input, class, generator, and JAR
+hashes, the original API basis, expected results, and compiler recipe. The API
+stubs exist only to compile the original guest sources; no SDK, Java API
+classes, or compiler is redistributed.
+
+The static proof entries cover byte masking, copy and buffer identity, growth,
+reset, overlapping self-buffer ranges, protected `buf`/`count` observation,
+raw negative-count state, constructor and write argument faults, and dynamic
+dispatch through `OutputStream`. The default bulk loop observes a source-byte
+mutation made by the first virtual `write(int)` call; a separate proof catches
+a guest `RuntimeException` after two successful bytes and checks those partial
+effects. `fieldsBetweenUpdates()I` suspends after replacing `buf` but before
+replacing `count`, so the checkpoint contains a count larger than the new
+buffer. `rawCountAndReset()I` suspends with a null buffer and negative count,
+then verifies raw `size()` and `reset()`.
+
+`pressureAndRetainedAliases()I` retains the live output object, its old backing
+array, and an independent `toByteArray()` copy in actual static fields before
+allocating 80 short-lived arrays. `checkpointGate()I` is reached after object
+pressure has collected dead arrays; the live protected buffer and aliases must
+remain observable. Public no-argument callbacks store proof results in the
+private `callbackResult:I` field, and the public no-argument main constructor
+sets `launchMarker:I` for session launch and different-process restore checks.
+These fixtures exercise the bounded CLDC 1.1 API surface and project checkpoint
+policy; they do not establish full CLDC verification, conformance, or
+specification implementation-use rights.
