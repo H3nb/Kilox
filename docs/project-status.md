@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `97227ca` passed formatting,
-strict all-target Clippy and 570 tests in the locked offline Cargo suite on
+runtime. The application and test code at `87f5775` passed formatting,
+strict all-target Clippy and 575 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -31,6 +31,9 @@ Windows MSVC.
   nested call in a fresh process and reaches the same final state.
   Protected method calls enforce runtime-package and subclass receiver
   access. A fresh process resumes a suspended protected superclass call.
+  Scalar `byte`, `short`, and `char` fields support ordinary loads and
+  width-normalized stores. Restore rejects field values outside the
+  declared range.
 - [Double conversion](cldc-library-coverage.md#scalar-double-conversion)
   binds the two static CLDC decimal methods. A fresh process restores a
   formatted guest String and a caught parse exception with its guest trace.
@@ -67,6 +70,10 @@ Windows MSVC.
   support relative one-shot, fixed-delay and fixed-rate callbacks, plus
   cancellation. An original suite restores a sleeping task and its queued
   peers in another process and reaches the same final checkpoint.
+- [MIDP PCM playback](architecture.md#package-pcm-playback) reads WAV from
+  guest input streams or suite resources. An original MIDlet resumes a
+  suspended read and an active loop in fresh processes. The headless host
+  can render PCM with the restored offset, gain and loop count.
 - The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores registered
@@ -114,7 +121,8 @@ Windows MSVC.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
 preparation. Eight fail class resolution at interfaces from SIP Connections
-(two pairs), RMI, Content Handler, Location, Payment, Media or AMMS.
+(two pairs), RMI, Content Handler, Location, Payment, AMMS or CLDC
+`java.util.Enumeration`.
 Three pairs have field descriptors outside the supported subset.
 Package-private access and scalar support move the GameCanvas sample past its
 `Display`, `Z` and `F` fields. Its first unsupported descriptor now
@@ -137,20 +145,16 @@ checkpoint bytes. The uninterrupted run also completed `pauseApp`, a second
 in order. This sample previously stopped at `StringBuffer` allocation.
 
 Across both MIDP versions, the other 22 pairs still stop in preparation.
-Sixteen hit class-reference resolution and six hit field-descriptor
-admission. The MIDP 2.0 pair that first needed `TimerTask` now also passes
-LCDUI `List` resolution and admission of its two protected fields. Its
-next unresolved field uses `javax.microedition.media.Player`. Five other
-pairs stop at `PlayerListener` hierarchy resolution. All six reference
-`Manager.createPlayer` and the `Player` start, stop, prefetch and close
-methods. The other two pairs previously held at `TimerTask` still first
-need M3G `World` and AMMS `MediaProcessorListener`.
-[MIDP media API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/media/package-summary.html)
+Twelve hit class-reference resolution and ten hit field-descriptor
+admission. Six advance beyond resolution of `Player` or `PlayerListener`
+type identities. Of these, five MIDP 2.0 pairs next encounter `short[]`
+(three pairs), `byte[][]` or `VideoControl`. The MIDP 2.1 pair next
+encounters `java.util.Enumeration`. The two pairs previously held at
+`TimerTask` still first need M3G `World` and AMMS `MediaProcessorListener`.
 
 The six packages previously blocked by size contain 236–1,096 classes and
-609,222–2,515,446 uncompressed class bytes. All six now reach hierarchy
-resolution under the normal MIDlet limits. They first need
-`PlayerListener` or another unresolved interface. The MIDP 2.0 package that
+609,222–2,515,446 uncompressed class bytes. All six now reach or pass
+hierarchy resolution under the normal MIDlet limits. The MIDP 2.0 package that
 previously needed `ByteArrayInputStream` now reaches
 `javax.microedition.io.Connection`. Its class metadata also references
 `Connector.open`, `StreamConnection` and the file connection APIs.
