@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Optional legacy StackMap cross-checks for closed-bundle methods.
+
+use super::{
+    error, referenced_class_name, ClassEnvironment, ClassFile, Code, FrameShape, MethodProgram, Op,
+    PrepareError, PrepareErrorKind, VerificationValue,
+};
+
+pub(super) struct Frame {
+    pub(super) position: usize,
+    locals: Vec<Option<VerificationValue>>,
+    stack: Vec<VerificationValue>,
+}
+
+pub(super) fn attribute<'a>(
+    class: &ClassFile<'a>,
+    code: &Code<'a>,
+) -> Result<Option<&'a [u8]>, PrepareError> {
+    let mut map = None;
+    for attribute in &code.attributes {
+        if class.utf8_bytes(attribute.name_index) != Some(b"StackMap") {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("nested Code attributes unsupported"),
+            ));
+        }
+        if map.replace(attribute.info).is_some() {
+            return Err(invalid(0));
+        }
+    }
+    Ok(map)
+}
+
+pub(super) fn decode(
+    info: &[u8],
+    method: &MethodProgram,
+    class: &ClassFile<'_>,
+    environment: &ClassEnvironment,
+) -> Result<Vec<Frame>, PrepareError> {
+    let mut reader = Reader {
+        info,
+        method,
+        class,
+        environment,
+    };
+    let count = usize::from(reader.word(0)?);
+    if count > method.instructions.len() || count > reader.info.len() / 6 {
+        return Err(invalid(0));
+    }
+    let mut frames = Vec::new();
+    frames
+        .try_reserve_exact(count)
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+    let mut previous_pc = None;
+    for _ in 0..count {
+        let pc = usize::from(reader.word(0)?);
+        if previous_pc.is_some_and(|previous| pc <= previous) {
+            return Err(invalid(pc));
+        }
+        previous_pc = Some(pc);
+        let position = method
+            .instructions
+            .binary_search_by_key(&pc, |instruction| instruction.pc)
+            .map_err(|_| invalid(pc))?;
+        let local_types = reader.types(pc, method.max_locals)?;
+        let mut locals = Vec::with_capacity(method.max_locals);
+        for value in local_types {
+            locals.push(value);
+            if value == Some(VerificationValue::Long) {
+                locals.push(Some(VerificationValue::LongTail));
+            }
+        }
+        locals.resize(method.max_locals, None);
+        let stack = reader
+            .types(pc, method.max_stack)?
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| invalid(pc))?;
+        frames.push(Frame {
+            position,
+            locals,
+            stack,
+        });
+    }
+    if !reader.info.is_empty() {
+        return Err(invalid(previous_pc.unwrap_or(0)));
+    }
+    Ok(frames)
+}
+
+pub(super) fn check(
+    method: &MethodProgram,
+    declared: &[Frame],
+    inferred: &[FrameShape],
+) -> Result<(), PrepareError> {
+    for (declared, inferred) in declared.iter().zip(inferred) {
+        if declared.locals != inferred.locals || declared.stack != inferred.stack {
+            return Err(error(
+                method.instructions[declared.position].pc,
+                PrepareErrorKind::StackMapTypeMismatch,
+            ));
+        }
+    }
+    Ok(())
+}
+
+struct Reader<'a, 'method, 'class> {
+    info: &'a [u8],
+    method: &'method MethodProgram,
+    class: &'method ClassFile<'class>,
+    environment: &'method ClassEnvironment,
+}
+
+impl Reader<'_, '_, '_> {
+    fn word(&mut self, pc: usize) -> Result<u16, PrepareError> {
+        let (bytes, rest) = self
+            .info
+            .split_first_chunk::<2>()
+            .ok_or_else(|| invalid(pc))?;
+        self.info = rest;
+        Ok(u16::from_be_bytes(*bytes))
+    }
+
+    fn types(
+        &mut self,
+        pc: usize,
+        max_words: usize,
+    ) -> Result<Vec<Option<VerificationValue>>, PrepareError> {
+        let count = usize::from(self.word(pc)?);
+        if count > max_words || count > self.info.len() {
+            return Err(invalid(pc));
+        }
+        let mut types = Vec::with_capacity(count);
+        let mut words = count;
+        for _ in 0..count {
+            let value = self.value(pc)?;
+            if value == Some(VerificationValue::Long) {
+                words += 1;
+                if words > max_words {
+                    return Err(invalid(pc));
+                }
+            }
+            types.push(value);
+        }
+        Ok(types)
+    }
+
+    fn value(&mut self, pc: usize) -> Result<Option<VerificationValue>, PrepareError> {
+        let (&tag, rest) = self.info.split_first().ok_or_else(|| invalid(pc))?;
+        self.info = rest;
+        let value = match tag {
+            0 => return Ok(None),
+            1 => VerificationValue::Int,
+            2 | 3 => {
+                return Err(error(
+                    pc,
+                    PrepareErrorKind::UnsupportedMethod(
+                        "floating-point stack map type unsupported",
+                    ),
+                ))
+            }
+            4 => VerificationValue::Long,
+            5 => VerificationValue::Null,
+            6 if self.method.constructor => VerificationValue::UninitializedThis(self.method.owner),
+            7 => {
+                let index = self.word(pc)?;
+                let name = referenced_class_name(self.class, index, pc).map_err(|_| invalid(pc))?;
+                let class = self.environment.id_for_name(name).ok_or_else(|| {
+                    error(
+                        pc,
+                        PrepareErrorKind::UnsupportedMethod("stack map type outside closed bundle"),
+                    )
+                })?;
+                VerificationValue::Reference(class)
+            }
+            8 => {
+                let site = usize::from(self.word(pc)?);
+                let position = self
+                    .method
+                    .instructions
+                    .binary_search_by_key(&site, |instruction| instruction.pc)
+                    .map_err(|_| invalid(pc))?;
+                let Op::AllocateObject(class) = self.method.instructions[position].op else {
+                    return Err(invalid(pc));
+                };
+                VerificationValue::Uninitialized { site, class }
+            }
+            _ => return Err(invalid(pc)),
+        };
+        Ok(Some(value))
+    }
+}
+
+fn invalid(pc: usize) -> PrepareError {
+    error(pc, PrepareErrorKind::InvalidStackMap)
+}

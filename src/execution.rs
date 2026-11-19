@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod byte_io;
 mod gc;
 mod lcdui;
+mod stack_map;
 mod strings;
 mod switch;
 mod ui;
@@ -281,6 +282,8 @@ pub enum PrepareErrorKind {
     UninitializedLocal,
     InvalidBranchTarget,
     InvalidSwitch,
+    InvalidStackMap,
+    StackMapTypeMismatch,
     InconsistentStackJoin,
     UnreachableInstruction,
     StackUnderflow,
@@ -1736,8 +1739,13 @@ impl MethodProgram {
         methods: &[MethodProgram],
         fields: &[FieldProgram],
     ) -> Result<(), PrepareError> {
-        self.validate_with_environment(methods, fields, &ClassEnvironment::test_environment(), &[])
-            .map(|_| ())
+        self.validate_with_environment(
+            methods,
+            fields,
+            &ClassEnvironment::test_environment(),
+            &[],
+            &[],
+        )
     }
 
     fn validate_with_environment(
@@ -1746,7 +1754,8 @@ impl MethodProgram {
         fields: &[FieldProgram],
         environment: &ClassEnvironment,
         call_sites: &[CallSiteProgram],
-    ) -> Result<Vec<FrameShape>, PrepareError> {
+        stack_map: &[stack_map::Frame],
+    ) -> Result<(), PrepareError> {
         for handler in &self.exception_handlers {
             let start = self
                 .instructions
@@ -1767,7 +1776,15 @@ impl MethodProgram {
                 ));
             }
         }
-        self.validate_at_positions_with_environment(methods, fields, &[], environment, call_sites)
+        let positions: Vec<_> = stack_map.iter().map(|frame| frame.position).collect();
+        let inferred = self.validate_at_positions_with_environment(
+            methods,
+            fields,
+            &positions,
+            environment,
+            call_sites,
+        )?;
+        stack_map::check(self, stack_map, &inferred)
     }
 
     /// Validate the method with the same data-flow analysis used at prepare
@@ -3334,6 +3351,7 @@ impl IntProgram {
             &[],
             &ClassEnvironment::bootstrap(),
             &[],
+            &[],
         )?;
         Ok(Self {
             methods: vec![method],
@@ -3490,7 +3508,13 @@ impl IntProgram {
             .map(|method| method.expect("queued methods decoded"))
             .collect();
         for method in &methods {
-            method.validate_with_environment(&methods, &[], &ClassEnvironment::bootstrap(), &[])?;
+            method.validate_with_environment(
+                &methods,
+                &[],
+                &ClassEnvironment::bootstrap(),
+                &[],
+                &[],
+            )?;
         }
         Ok(Self {
             methods,
@@ -4172,7 +4196,13 @@ impl IntProgram {
         }
         for method in &methods {
             if method.native_hook.is_none() {
-                method.validate_with_environment(&methods, &fields, &class_environment, &[])?;
+                method.validate_with_environment(
+                    &methods,
+                    &fields,
+                    &class_environment,
+                    &[],
+                    &[],
+                )?;
             }
         }
         Ok(Self {
@@ -5708,6 +5738,7 @@ fn prepare_bundle_program(
 
     let mut string_literals = Vec::new();
     let mut call_sites = Vec::new();
+    let mut stack_maps = BTreeMap::new();
     let mut user_method_count = root_members.len();
     let mut queue = BundleMethodQueue {
         class_files,
@@ -5771,8 +5802,10 @@ fn prepare_bundle_program(
             is_static,
             is_constructor,
         )?;
+        let code = member.code.as_ref().expect("checked Code");
+        let stack_map = stack_map::attribute(class, code)?;
         let mut method = MethodProgram::decode_typed_with_admission(
-            member.code.as_ref().expect("checked Code"),
+            code,
             parameters,
             return_type,
             owner,
@@ -6335,6 +6368,10 @@ fn prepare_bundle_program(
                 _ => {}
             }
         }
+        if let Some(info) = stack_map {
+            let frames = stack_map::decode(info, &method, class, &environment)?;
+            stack_maps.insert(method_id, frames);
+        }
         methods[method_id] = Some(method);
     }
 
@@ -6342,8 +6379,15 @@ fn prepare_bundle_program(
         .into_iter()
         .map(|method| method.ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod)))
         .collect::<Result<Vec<_>, _>>()?;
-    for method in &methods {
-        method.validate_with_environment(&methods, &fields, &environment, &call_sites)?;
+    for (id, method) in methods.iter().enumerate() {
+        let stack_map = stack_maps.get(&id).map_or(&[][..], Vec::as_slice);
+        method.validate_with_environment(
+            &methods,
+            &fields,
+            &environment,
+            &call_sites,
+            stack_map,
+        )?;
     }
     Ok(IntProgram {
         methods,
@@ -6473,10 +6517,10 @@ fn bundle_method_shape(
         .code
         .as_ref()
         .ok_or_else(|| error(0, PrepareErrorKind::UnsupportedMethod("missing Code")))?;
-    if code.exceptions.len() > MAX_EXCEPTION_HANDLERS || !code.attributes.is_empty() {
+    if code.exceptions.len() > MAX_EXCEPTION_HANDLERS {
         return Err(error(
             0,
-            PrepareErrorKind::UnsupportedExceptionHandler("handler or Code attribute limit"),
+            PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
         ));
     }
     let mut catch_classes = Vec::new();
@@ -16357,38 +16401,6 @@ mod tests {
             .kind,
             PrepareErrorKind::UnsupportedMethod("protected guest invocation unsupported")
         );
-    }
-
-    #[test]
-    fn inferred_integer_branch_frames_match_the_original_legacy_fixture() {
-        let bytes = include_bytes!("../tests/fixtures/compiled/BundleBackground45_3StackMap.class");
-        let class = crate::classfile::parse_class(bytes).unwrap();
-        let code = class
-            .methods
-            .iter()
-            .find(|method| class.utf8_bytes(method.name_index) == Some(b"process"))
-            .and_then(|method| method.code.as_ref())
-            .unwrap();
-        let map = code
-            .attributes
-            .iter()
-            .find(|attr| class.utf8_bytes(attr.name_index) == Some(b"StackMap"))
-            .unwrap();
-        // This fixture has two records, each with one integer local and an empty stack.
-        assert_eq!(map.info, [0, 2, 0, 5, 0, 1, 1, 0, 0, 0, 8, 0, 1, 1, 0, 0]);
-        let method = MethodProgram::decode(code, 0, false).unwrap();
-        let positions = [5, 8].map(|pc| {
-            method
-                .instructions
-                .iter()
-                .position(|instruction| instruction.pc == pc)
-                .unwrap()
-        });
-        let frames = method.validate_at_positions(&[], &[], &positions).unwrap();
-        for frame in frames {
-            assert_eq!(frame.locals, [Some(VerificationValue::Int)]);
-            assert!(frame.stack.is_empty());
-        }
     }
 
     #[test]

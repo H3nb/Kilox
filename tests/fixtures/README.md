@@ -174,12 +174,13 @@ version 45.3 without legacy `StackMap` attributes.
 | `org/j2mevm/probe/SessionClock.class` | `04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb` |
 | `callback-sequence-45_3.jar` (865 bytes) | `0cc25cfbacecb4a09ce27a747204a80a0fa205c94e3ba7a5356b70da882f520c` |
 
-The 224-byte `compiled/BundleBackground45_3StackMap.class` is a separate
-negative fixture built from the original `java/BundleBackground.java` using
-ECJ 3.26.0 with `-source 1.3 -target cldc1.1 -g:none`. Copy the generated
-`BundleBackground.class` to the fixture path. Its `process` method has a
-legacy `StackMap`. Structural parsing succeeds and execution preparation
-rejects the nested attribute. The class SHA-256 is
+The 224-byte `compiled/BundleBackground45_3StackMap.class` is built from the original
+`java/BundleBackground.java` using ECJ 3.26.0 with `-source 1.3 -target cldc1.1 -g:none`.
+Copy the generated `BundleBackground.class` to the fixture path. The prepared
+`process` method validates its two legacy `StackMap` frames against inferred
+integer locals, runs its loop and returns 7. Tests replace an offset with the
+address of an instruction operand and replace an inferred integer with Top. The
+modified variants fail preparation. The unmodified class SHA-256 is
 `0228f46e951cb37740cc28fdd0955eb5e010eef071b8d7f5a15091d549eb5657`.
 
 `protected-callbacks.jar` uses original GPL-3.0-only sources

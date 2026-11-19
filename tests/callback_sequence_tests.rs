@@ -2,8 +2,8 @@
 use kilox::{
     classfile::parse_class,
     execution::{
-        HostObjectHandle, IntProgram, PrepareError, PrepareErrorKind, ReferenceProgramError,
-        SchedulerActivationError, SchedulerRunStop, Value,
+        HostObjectHandle, IntMachine, IntProgram, PrepareError, PrepareErrorKind,
+        ReferenceProgramError, SchedulerActivationError, SchedulerRunStop, Value,
     },
     session::{CallbackEntry, HeadlessSession},
     surface::Surface,
@@ -93,7 +93,7 @@ fn check_callback_sequence(jar: &[u8], class: &[u8]) {
 }
 
 #[test]
-fn legacy_class_with_stack_map_is_parsed_but_not_prepared() {
+fn legacy_stack_map_is_checked_against_the_executed_method() {
     let bytes = include_bytes!("fixtures/compiled/BundleBackground45_3StackMap.class");
     let class = parse_class(bytes).unwrap();
     assert_eq!((class.major_version, class.minor_version), (45, 3));
@@ -102,25 +102,36 @@ fn legacy_class_with_stack_map_is_parsed_but_not_prepared() {
         .iter()
         .find(|method| class.utf8_bytes(method.name_index) == Some(b"process"))
         .unwrap();
-    assert!(method
+    let map = method
         .code
         .as_ref()
         .unwrap()
         .attributes
         .iter()
-        .any(|attr| class.utf8_bytes(attr.name_index) == Some(b"StackMap")));
-    assert!(matches!(
+        .find(|attr| class.utf8_bytes(attr.name_index) == Some(b"StackMap"))
+        .unwrap();
+    let prepare = |bytes: &[u8]| {
         IntProgram::prepare_class_bundle_from_bytes(
             &[bytes],
             b"BundleBackground",
             b"process",
-            b"()I"
-        ),
-        Err(ReferenceProgramError::Prepare(PrepareError {
-            kind: PrepareErrorKind::UnsupportedExceptionHandler(_),
-            ..
-        }))
-    ));
+            b"()I",
+        )
+    };
+    let mut machine = IntMachine::new(prepare(bytes).unwrap());
+    assert_eq!(machine.run(4_000), Some(7));
+
+    for (map_offset, value, kind) in [
+        (3, 6, PrepareErrorKind::InvalidStackMap),
+        (6, 0, PrepareErrorKind::StackMapTypeMismatch),
+    ] {
+        let mut invalid = bytes.to_vec();
+        invalid[map.info_offset + map_offset] = value;
+        assert!(matches!(
+            prepare(&invalid),
+            Err(ReferenceProgramError::Prepare(error)) if error.kind == kind
+        ));
+    }
 }
 
 #[test]

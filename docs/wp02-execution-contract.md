@@ -820,10 +820,7 @@ excluded.
 This range follows the class-file version admission recorded for CLDC 1.1
 §5.3.1 in the [specification map](specification-map.md#g1-parser-traceability-implementation-scope-not-verification),
 and is applied independently to each class, so a bundle may mix admitted
-versions. Accepting a header version does not establish CLDC preverification or
-type verification. Prepared methods with nested `Code` attributes still fail
-admission, including methods with a legacy `StackMap`; verifier work remains
-separate.
+versions.
 
 The closed bundle uses two fixed definition contexts: all supplied application
 classes share one context; VM-provided bootstrap/library classes use another.
@@ -833,6 +830,19 @@ An application class named java/io/... therefore gains no package privilege
 over VM library fields. This is a bounded identity/access model, without a
 ClassLoader API or general loading. Guest-to-guest package access remains
 outside the admitted member subset.
+
+For prepared closed-bundle methods, the optional legacy `StackMap` can be
+checked against the instruction-entry types inferred by the existing verifier.
+Each supplied frame must name an instruction boundary in increasing order.
+Locals and stack entries must match the inferred types exactly. The decoder
+checks frame counts, word limits, class references and allocation offsets.
+The layout follows the published CLDC typechecker appendix §2.1. The
+[specification map](specification-map.md) records the historical edition gap.
+
+This path continues to infer the whole method independently of the supplied
+frames. It accepts the supported type tags and leaves floating-point types,
+other nested `Code` attributes, full CLDC preverification and historical error
+mapping outside the experimental contract.
 
 This path admits public guest classes, superclass chains, public abstract
 interfaces, supported inherited and hidden instance/static fields, stepped

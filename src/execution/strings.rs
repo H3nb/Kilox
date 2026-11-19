@@ -722,10 +722,10 @@ mod tests {
                     &methods,
                     &vm.program.fields,
                     &vm.program.class_environment,
+                    &[],
                     &[]
                 )
-                .err()
-                .expect("uninitialized constructor alias must be rejected")
+                .expect_err("uninitialized constructor alias must be rejected")
                 .kind,
             PrepareErrorKind::InvalidExceptionHandler
         );
