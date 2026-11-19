@@ -203,6 +203,11 @@ impl<'a> Marker<'a> {
                         self.value(*value)?;
                     }
                 }
+                ObjectBody::ReferenceArray(values) => {
+                    for id in values.iter().copied().filter(|id| id.0 != 0) {
+                        self.object(id)?;
+                    }
+                }
                 ObjectBody::Graphics { target, .. } => match target {
                     GraphicsTarget::Image(image) => self.object(*image)?,
                     GraphicsTarget::Screen { canvas, .. } => self.object(*canvas)?,
@@ -460,6 +465,11 @@ mod tests {
                 ObjectBody::Instance(fields) => {
                     for value in fields {
                         shift_value_id(value);
+                    }
+                }
+                ObjectBody::ReferenceArray(values) => {
+                    for id in values.iter_mut().filter(|id| id.0 != 0) {
+                        id.0 += 1;
                     }
                 }
                 ObjectBody::Display { midlet } => midlet.0 += 1,

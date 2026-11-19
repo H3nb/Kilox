@@ -144,11 +144,13 @@ the CLDC class library. The distinctions below are source-level observations.
   below provide bounded construction/error paths, not those types' full APIs.
 - `System` is not a bootstrapped class. The exact
   `System.arraycopy(Object,int,Object,int,int)` reference is specially lowered
-  to the VM's array-copy operation. That single intrinsic does not implement
-  the rest of `System`.
-- The represented primitive arrays are `int[]`, `byte[]` and `char[]`; this is not
-  the full CLDC array/class behavior. The bounded String/literal bindings below
-  preserve code units and guest identities. StringBuffer remains unbound.
+  to the VM's array-copy operation for the supported primitive arrays and exact
+  `Object[]`. That single intrinsic does not implement the rest of `System`.
+- The represented arrays are `int[]`, `byte[]`, `char[]`, and the exact
+  `Object[]` subset described in the [execution contract](wp02-execution-contract.md#local-object-array-execution).
+  This is not full CLDC array/class behavior. The bounded String/literal
+  bindings below preserve code units and guest identities. StringBuffer
+  remains unbound.
 - `java.io` and `javax.microedition.io` have no class-library bindings. The
   project-specific `SessionServices`, `PackageStreams`, `SessionClock`, and
   `SessionHost` calls are private probe hooks, not Generic Connection Framework
@@ -164,7 +166,7 @@ the six constructors `Object.<init>()V`, `Throwable.<init>()V`,
 `NullPointerException.<init>()V`, `IllegalMonitorStateException.<init>()V`,
 and the intrinsic
 `System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V` restricted to
-the available int[]/byte[]/char[] kinds, plus the String subset below. Other
+the available int[]/byte[]/char[] and exact Object[] kinds, plus the String subset below. Other
 declared baseline members have no guest bindings. `IndexOutOfBoundsException`,
 `ArrayIndexOutOfBoundsException`, `NegativeArraySizeException`,
 `ArrayStoreException`, `IllegalArgumentException`, `ArithmeticException`,
@@ -174,7 +176,8 @@ do not establish the Object wait/notify or Java Thread APIs.
 
 The useful core dependency order for further library work is: stable object and
 class identities; strings and modified-UTF handling; exceptions and error
-objects; the primitive and reference-array rules needed by signatures; then
+objects; primitive and reference-array rules needed by signatures and
+collections; then
 linking/initialization and the selected library methods. Completing the baseline
 also requires numeric wrappers/`Math`, threads, collections/date-time, streams,
 and the Generic Connection Framework. API identity alone does not imply runtime

@@ -1030,18 +1030,19 @@ Guest definitions of `java/lang/System` are rejected in both preparers so
 application bytecode cannot shadow the intrinsic owner. Other System methods
 and general class-library/native binding remain unsupported.
 
-Within the available int[]/byte[]/char[] types, null operands raise
-NullPointerException first. Non-array objects or different primitive component
-types then raise ArrayStoreException, a RuntimeException subclass. Only after
-those checks do negative/out-of-range offsets or lengths raise
+Within the available int[]/byte[]/char[] and exact Object[] types, null
+operands raise NullPointerException first. Non-array objects or mismatched
+array component kinds then raise ArrayStoreException, a RuntimeException
+subclass. Only after those checks do negative/out-of-range offsets or lengths raise
 IndexOutOfBoundsException. Invalid calls preserve destination contents. Empty
 copies still validate kinds and ranges; an offset at the array length is
 valid for zero elements. Self-copy retains original source elements when
 ranges overlap. One successful copy consumes one guest instruction, bounded
-by the existing array payload limit; it creates no second guest array.
-Reference-array assignment and its partial-copy failure rules remain outside
-the available type subset. ArrayStoreException constructors/messages are not
-bound.
+by the existing array payload limit; it creates no second guest array. Exact
+Object[] to Object[] copies preserve element identities and use the same
+overlap-safe operation. Reference-array covariance and partial-copy failure
+rules remain outside the available type subset. ArrayStoreException
+constructors/messages are not bound.
 
 The behavior basis is the Oracle-hosted CLDC 1.1
 [System.arraycopy contract](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html)
@@ -1172,7 +1173,6 @@ supply general linking, Object/Class methods, String-message exception APIs,
 character encodings or CLDC verification. Original guest fixtures and staged
 restore tests are described by [testing](../tests/fixtures/README.md#cldc-string-guest-fixture).
 
-
 ## Memory-only guest byte output
 
 Closed-bundle preparation binds the limited OutputStream/ByteArrayOutputStream
@@ -1212,3 +1212,62 @@ The capability uses runtime semantics 18 (core) and 29 (scheduler), composed
 with the existing bounded heap formats and explicit-ID profile. It introduces
 no host IO, close/flush policy, encodings, general IOException identities or
 class initialization. Specification-use/publication restrictions remain open.
+
+## Local Object[] execution
+
+The typed reference and closed-bundle preparers admit the exact
+`[Ljava/lang/Object;` descriptor in fields, helper parameters and results.
+`anewarray` is supported only when its component class is exactly
+`java/lang/Object`; `aaload`, `aastore` and `arraylength` operate on that array
+kind. A new array is immediately complete and every element starts as null.
+Loads and stores preserve VM-owned object identity. A store accepts null or a
+completed reference assignable to Object. Other reference-array component
+types, multidimensional arrays and array covariance remain outside this slice.
+The existing exact type-check path also admits `checkcast` and `instanceof` for
+`Object[]` itself; it does not add covariance. The existing exact `System.arraycopy`
+intrinsic also copies `Object[]` to `Object[]`; mismatched primitive/reference
+array kinds retain its existing ArrayStoreException behavior. Component
+compatibility checks and partial-copy failures for covariant reference arrays
+remain outside the admitted type subset.
+
+Null and bounds faults follow the existing array path: null access dispatches
+NullPointerException, and a negative or past-end index dispatches
+ArrayIndexOutOfBoundsException before any store. Negative lengths dispatch
+NegativeArraySizeException. Existing handlers can catch these supported
+faults. Each Object[] element is charged eight bytes to the existing 4 MiB
+aggregate array payload limit, and arrays share the existing per-array and
+64-live-object limits. This host accounting is not a Java ME heap-size promise.
+
+The collector follows each non-null ObjectId held by a live reference array,
+so elements remain reachable through array roots in frames, fields and other
+arrays. The checkpoint stores ordered element identities and validates each
+non-null element against the restored heap before commit. Object-array programs
+use checkpoint format 8/runtime profile 17; scheduler programs use runtime
+profile 28. These profiles include the already-supported String, primitive
+array, Canvas/UI, and session checkpoint state when those capabilities are
+combined. When memory-only byte output is also admitted, the combined program
+selects the newer byte-output runtime profiles (18 and 29). Feature detection
+uses prepared code and descriptors, so adding the
+bootstrap array class does not change profiles for programs that do not use
+arrays of Object.
+
+The independently authored in-Rust bytecode probes start from the
+provenance-recorded `ReferenceIdentity.class` constant pool and replace only
+its selected method code with generated `Object[]` instructions. They check
+the null default, alias identity, overlap-safe `System.arraycopy` identity,
+collection of unrelated objects while an array retains its element, and a
+fresh-process checkpoint/restore with the array and element live. The fixture
+lacks CLDC legacy `StackMap` data and this does not establish Vector execution,
+full CLDC verification, MIDlet compatibility, or Java certification.
+
+The opcode behavior follows the JVMS Second Edition chapter 6 definitions for
+[`anewarray`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html#anewarray),
+[`aaload`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html#aaload),
+[`aastore`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html#aastore),
+and [`arraylength`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html#arraylength).
+The public Oracle-hosted [CLDC 1.1 Vector API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Vector.html)
+records its `Object[]` element-storage interface, which explains the ordinary
+collection usefulness of this exact type. No Vector methods are implemented
+by this increment. Applicable final CLDC verification and implementation-use
+terms remain unresolved under [Issue #30](https://github.com/H3nb/J2ME-VM/issues/30);
+this local experiment does not close that boundary.
