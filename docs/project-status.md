@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `d053ed0` passed formatting,
-strict all-target Clippy and 494 tests in the locked Cargo suite on Windows
+runtime. The application and test code at `0c0c632` passed formatting,
+strict all-target Clippy and 496 tests in the locked Cargo suite on Windows
 MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -41,18 +41,15 @@ MSVC.
   and rejection of a checkpoint older than the committed records.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
-preparation. The package probe reports seven invalid class references, two
-field descriptors outside the supported subset, one field-access-flag
-rejection and one bundle size limit.
-Since the Thread slice, one pair has advanced from class-reference resolution
-to field-descriptor admission. Its first unsupported field refers to
-`javax.microedition.apdu.APDUConnection` from the optional
-[JSR 177 SATSA API](https://jcp.org/aboutJava/communityprocess/maintenance/jsr177/177Change-1.html).
-Seven pairs declare direct Thread subclasses. The GameCanvas increment
-moved one pair from superclass resolution to field-access-flag admission.
-The first rejected field has package-private visibility (`0x0000`) and a
-`Display` descriptor. The field validator currently requires an explicit
-visibility bit.
+preparation. The package probe reports seven invalid class references, three
+field descriptors outside the supported subset and one bundle size limit.
+Accepting package-private fields moves the GameCanvas sample past its
+`Display` field. Its first unsupported descriptor is now `Z` (boolean).
+The other descriptor failures first encounter `String[]` and
+`javax.microedition.apdu.APDUConnection`. The latter belongs to the optional
+[JSR 177 SATSA API](https://www.jcp.org/en/jsr/proposalDetails?id=177).
+The size-limited package contains 1,081 class files, above the current
+64-class limit.
 Among the seven remaining class-reference failures, one first encounters
 `ItemStateListener` from MIDP and six first encounter extension API types.
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
