@@ -1021,21 +1021,22 @@ This remains unpublished local evidence under issue #30's rights review.
 
 ## Local primitive-array execution subset
 
-The unpublished typed reference and closed-bundle paths admit exact `int[]`
-(`[I`), `byte[]` (`[B`) and `char[]` (`[C`) field, parameter and
-return types. Arrays share the ordinary VM-owned ObjectId namespace, are
-complete immediately after allocation, and have zero-initialized elements.
+The unpublished typed reference and closed-bundle paths admit exact
+`int[]` (`[I`), `byte[]` (`[B`), `char[]` (`[C`) and `boolean[]`
+(`[Z`) field, parameter and return types. Arrays share the ordinary VM-owned
+ObjectId namespace, are complete on allocation, and start with zero values.
 References preserve identity through locals, fields, calls and checkpoints.
 They are assignable to their exact array type and Object. Array interfaces,
 multidimensional arrays, other primitive arrays and general scalar B/S/C
 declarations remain outside this subset. Ordinary `new` and subclassing
 cannot create an array.
 
-The executable operations are `newarray` atypes 5, 8 and 10, `arraylength`,
+The executable operations are `newarray` atypes 4, 5, 8 and 10, `arraylength`,
 `iaload`/`iastore`, `baload`/`bastore`, `caload`/`castore`, and integer
-narrowing instructions. Byte stores retain the low 8 bits; byte loads and
-`i2b` sign-extend to int. Char stores retain the low 16 bits, including without
-a preceding `i2c`; char loads zero-extend to int. A char payload contains
+narrowing instructions. Byte stores retain the low eight bits. Byte loads
+and `i2b` sign-extend to int. On a boolean array `bastore` stores the low
+bit and `baload` yields 0 or 1. Char stores retain the low 16 bits even without
+a preceding `i2c`. Char loads zero-extend to int. A char payload contains
 unsigned 16-bit units, including isolated surrogates, without Rust Unicode
 scalar validation. Null access throws an implicit NullPointerException before checking the index. Negative sizes throw
 NegativeArraySizeException; negative or past-end indexes throw
@@ -1059,13 +1060,19 @@ remain unresolved under the existing publication gate.
 
 Host policy bounds each array to 1,048,576 elements and the combined array
 payload to 4 MiB, within the existing 64-live-object heap. Char elements are
-charged two bytes each. A 240 by 320 int pixel buffer fits. Exceeding either array bound reports ArrayLimitExceeded;
-allocation failure reports AllocationFailed. These are terminal host resource
+charged two bytes each and boolean elements one byte. A 240 by 320 int
+pixel buffer fits. Exceeding either array bound reports ArrayLimitExceeded.
+Allocation failure reports AllocationFailed. These are terminal host resource
 failures, not guest negative-size or OutOfMemoryError behavior. The failed
 instruction preserves PC, operands and heap contents. Read-only Rust array
 views borrow that heap; they neither inject guest references nor expose a
 general native writeback mechanism. This increment supplies storage for
 future graphics/resource bindings, not those guest APIs themselves.
+
+Checkpoints encode `boolean[]` elements as bytes 0 and 1 and reject other
+values before committing the heap. The capability uses standalone profile 25
+and scheduler profile 38. The ChoiceGroup fixture captures boolean arrays
+in its scheduler profile 39 checkpoint.
 
 ## Local System.arraycopy and wider calls
 

@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `1e89b13` passed formatting,
-strict all-target Clippy and 519 tests in the locked offline Cargo suite on
+runtime. The application and test code at `1de7c02` passed formatting,
+strict all-target Clippy and 523 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -20,6 +20,8 @@ Windows MSVC.
   Package-private classes and interfaces follow the shared runtime-package
   access model. Exact `Object[]` preserves referenced identities across GC,
   overlapping array copy and fresh-process recovery.
+  Exact `boolean[]` supports CLDC allocation, low-bit stores, same-kind
+  array copy, and validated recovery.
 - The [Canvas command path](graphics-lcdui-contract.md#canvas-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores a queued
@@ -33,6 +35,11 @@ Windows MSVC.
   foreground Form. The ItemStateListener sees changed user text through the
   serialized LCDUI lane. A fresh process resumes queued and running
   callbacks and reaches the same state without repeating guest writes.
+- [ChoiceGroup](graphics-lcdui-contract.md#choicegroup-selections) supports
+  exclusive, multiple, and popup selection, including calls through Choice
+  and the array constructor. A MIDlet launched from its package manifest
+  restores selection, a boolean array, mutable-image capture, and the
+  original item callback in a fresh process.
 - [GameCanvas](graphics-lcdui-contract.md#gamecanvas-buffers-and-keys) has
   per-instance buffers, independent Graphics state and full or clipped
   flushes. A fresh-process MIDlet test restores a released key's latch
@@ -71,10 +78,11 @@ media and AMMS extension APIs.
 
 An additional 12 CLDC 1.1/MIDP 2.0 pairs still stop in preparation. Five hit
 the size limit, five hit class-reference resolution, and two hit
-field-descriptor admission. The pair that exposed the TextField descriptor
-still stops in field-descriptor admission. Its metadata references
-ChoiceGroup next and Alert after that, with no optional-package class
-references in the scanned metadata. Another pair passed Form subclass
+field-descriptor admission. In the pair that first exposed TextField,
+the next unsupported field type after ChoiceGroup is Alert. The package
+references the Alert constructor that takes an AlertType and the Alert
+text and command methods. Its scanned metadata has no optional-package
+class references. Another pair passed Form subclass
 admission and first encounters java.util.TimerTask. Its class metadata also
 references optional media types.
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
