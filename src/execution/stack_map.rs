@@ -151,7 +151,8 @@ impl Reader<'_, '_, '_> {
         let value = match tag {
             0 => return Ok(None),
             1 => VerificationValue::Int,
-            2 | 3 => {
+            2 => VerificationValue::Float,
+            3 => {
                 return Err(error(
                     pc,
                     PrepareErrorKind::UnsupportedMethod(

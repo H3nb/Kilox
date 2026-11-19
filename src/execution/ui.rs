@@ -361,7 +361,7 @@ fn native_method(call: UiCall, access_flags: u16) -> MethodProgram {
             op: match parameter {
                 ValueType::Int => Op::LoadInt(local),
                 ValueType::Reference(_) => Op::LoadReference(local),
-                ValueType::Long => unreachable!("UI parameters"),
+                ValueType::Long | ValueType::Float => unreachable!("UI parameters"),
             },
         });
         local += 1;

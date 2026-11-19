@@ -509,6 +509,7 @@ fn build_method(
                 .map_or(ReturnType::Void, |result| match result {
                     ValueType::Int => ReturnType::Int,
                     ValueType::Long => ReturnType::Long,
+                    ValueType::Float => ReturnType::Float,
                     ValueType::Reference(class) => ReturnType::Reference(class),
                 }),
             owner: ClassId::Thread,

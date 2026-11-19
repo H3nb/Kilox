@@ -1205,6 +1205,7 @@ mod tests {
             .1;
         let mut budget = HeapDecodeBudget::default();
         let old = HeapFeatures {
+            floats: false,
             byte_io: false,
             strings: false,
             commands: false,

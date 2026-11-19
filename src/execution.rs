@@ -62,6 +62,7 @@ const UI_CHECKPOINT_RUNTIME_VERSION: u16 = 12;
 const SCHEDULER_UI_RUNTIME_VERSION: u16 = 23;
 const COMMAND_CHECKPOINT_RUNTIME_VERSION: u16 = 19;
 const THREAD_CHECKPOINT_RUNTIME_VERSION: u16 = 20;
+const FLOAT_CHECKPOINT_RUNTIME_VERSION: u16 = 21;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -73,6 +74,7 @@ const SCHEDULER_COMMAND_RUNTIME_VERSION: u16 = 30;
 const SCHEDULER_THREAD_RUNTIME_VERSION: u16 = 31;
 const SCHEDULER_RMS_RUNTIME_VERSION: u16 = 32;
 const SCHEDULER_GAME_CANVAS_RUNTIME_VERSION: u16 = 33;
+const SCHEDULER_FLOAT_RUNTIME_VERSION: u16 = 34;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -519,8 +521,9 @@ impl Comparison {
 enum Op {
     Push(i32),
     PushLong(i64),
+    PushFloat(u32),
     LongConstant(u16),
-    IntConstant(u16),
+    LoadConstant(u16),
     StringLiteral(usize),
     StringCall(StringCall),
     StringInit(StringConstructor),
@@ -536,6 +539,8 @@ enum Op {
     StoreInt(usize),
     LoadLong(usize),
     StoreLong(usize),
+    LoadFloat(usize),
+    StoreFloat(usize),
     LoadReference(usize),
     StoreReference(usize),
     Increment(usize, i32),
@@ -577,6 +582,17 @@ enum Op {
     IntToLong,
     LongToInt,
     CompareLong,
+    AddFloat,
+    SubtractFloat,
+    MultiplyFloat,
+    DivideFloat,
+    RemainderFloat,
+    NegateFloat,
+    IntToFloat,
+    LongToFloat,
+    FloatToInt,
+    FloatToLong,
+    CompareFloat { nan_result: i32 },
     CompareBranch(Comparison, usize),
     ZeroBranch(Comparison, usize),
     ReferenceCompareBranch(Comparison, usize),
@@ -585,6 +601,7 @@ enum Op {
     Switch(usize),
     ReturnInt,
     ReturnLong,
+    ReturnFloat,
     ReturnReference,
     ReturnVoid,
     Invoke(u16),
@@ -1263,6 +1280,7 @@ type ReferenceMethodShape = (Vec<ValueType>, ReturnType, Vec<Option<ClassId>>);
 enum ValueType {
     Int,
     Long,
+    Float,
     Reference(ClassId),
 }
 
@@ -1281,6 +1299,7 @@ enum VerificationValue {
     Int,
     Long,
     LongTail,
+    Float,
     Reference(ClassId),
     Null,
     Uninitialized { site: usize, class: ClassId },
@@ -1291,6 +1310,7 @@ enum VerificationValue {
 enum ReturnType {
     Int,
     Long,
+    Float,
     Reference(ClassId),
     Void,
 }
@@ -1521,16 +1541,19 @@ impl MethodProgram {
             let op = match opcode {
                 0x02..=0x08 => Op::Push(opcode as i32 - 3),
                 0x09..=0x0a if allow_reference_ops => Op::PushLong(i64::from(opcode - 0x09)),
+                0x0b..=0x0d if allow_reference_ops => {
+                    Op::PushFloat(f32::from(opcode - 0x0b).to_bits())
+                }
                 0x12 if allow_reference_ops => {
                     let index = operand(bytes, at, pc)?;
                     pc += 1;
-                    Op::IntConstant(u16::from(index))
+                    Op::LoadConstant(u16::from(index))
                 }
                 0x13 if allow_reference_ops => {
                     let hi = operand(bytes, at, pc)?;
                     let lo = operand(bytes, at, pc + 1)?;
                     pc += 2;
-                    Op::IntConstant(u16::from_be_bytes([hi, lo]))
+                    Op::LoadConstant(u16::from_be_bytes([hi, lo]))
                 }
                 0x14 if allow_reference_ops => {
                     let hi = operand(bytes, at, pc)?;
@@ -1567,8 +1590,18 @@ impl MethodProgram {
                         Op::StoreLong(index)
                     }
                 }
+                0x17 | 0x38 if allow_reference_ops => {
+                    let index = operand(bytes, at, pc)? as usize;
+                    pc += 1;
+                    if opcode == 0x17 {
+                        Op::LoadFloat(index)
+                    } else {
+                        Op::StoreFloat(index)
+                    }
+                }
                 0x1a..=0x1d => Op::LoadInt((opcode - 0x1a) as usize),
                 0x1e..=0x21 if allow_reference_ops => Op::LoadLong((opcode - 0x1e) as usize),
+                0x22..=0x25 if allow_reference_ops => Op::LoadFloat((opcode - 0x22) as usize),
                 0x19 if allow_reference_ops => {
                     let index = operand(bytes, at, pc)? as usize;
                     pc += 1;
@@ -1577,6 +1610,7 @@ impl MethodProgram {
                 0x2a..=0x2d if allow_reference_ops => Op::LoadReference((opcode - 0x2a) as usize),
                 0x3b..=0x3e => Op::StoreInt((opcode - 0x3b) as usize),
                 0x3f..=0x42 if allow_reference_ops => Op::StoreLong((opcode - 0x3f) as usize),
+                0x43..=0x46 if allow_reference_ops => Op::StoreFloat((opcode - 0x43) as usize),
                 0x3a if allow_reference_ops => {
                     let index = operand(bytes, at, pc)? as usize;
                     pc += 1;
@@ -1624,6 +1658,12 @@ impl MethodProgram {
                 0x6d if allow_reference_ops => Op::DivideLong,
                 0x71 if allow_reference_ops => Op::RemainderLong,
                 0x75 if allow_reference_ops => Op::NegateLong,
+                0x62 if allow_reference_ops => Op::AddFloat,
+                0x66 if allow_reference_ops => Op::SubtractFloat,
+                0x6a if allow_reference_ops => Op::MultiplyFloat,
+                0x6e if allow_reference_ops => Op::DivideFloat,
+                0x72 if allow_reference_ops => Op::RemainderFloat,
+                0x76 if allow_reference_ops => Op::NegateFloat,
                 0x78 if allow_reference_ops => Op::ShiftLeft,
                 0x79 if allow_reference_ops => Op::ShiftLeftLong,
                 0x7a if allow_reference_ops => Op::ShiftRight,
@@ -1637,8 +1677,14 @@ impl MethodProgram {
                 0x82 if allow_reference_ops => Op::Xor,
                 0x83 if allow_reference_ops => Op::XorLong,
                 0x85 if allow_reference_ops => Op::IntToLong,
+                0x86 if allow_reference_ops => Op::IntToFloat,
                 0x88 if allow_reference_ops => Op::LongToInt,
+                0x89 if allow_reference_ops => Op::LongToFloat,
+                0x8b if allow_reference_ops => Op::FloatToInt,
+                0x8c if allow_reference_ops => Op::FloatToLong,
                 0x94 if allow_reference_ops => Op::CompareLong,
+                0x95 if allow_reference_ops => Op::CompareFloat { nan_result: -1 },
+                0x96 if allow_reference_ops => Op::CompareFloat { nan_result: 1 },
                 0x84 => {
                     let index = operand(bytes, at, pc)? as usize;
                     let change = operand(bytes, at, pc + 1)? as i8 as i32;
@@ -1690,6 +1736,7 @@ impl MethodProgram {
                     Op::Switch(id)
                 }
                 0xac => Op::ReturnInt,
+                0xae if allow_reference_ops => Op::ReturnFloat,
                 0xad if allow_reference_ops => Op::ReturnLong,
                 0xb0 if allow_reference_ops => Op::ReturnReference,
                 0xb1 if allow_reference_ops => Op::ReturnVoid,
@@ -1776,6 +1823,8 @@ impl MethodProgram {
                 op,
                 Op::LoadInt(i)
                     | Op::StoreInt(i)
+                    | Op::LoadFloat(i)
+                    | Op::StoreFloat(i)
                     | Op::LoadReference(i)
                     | Op::StoreReference(i)
                     | Op::Increment(i, _)
@@ -1968,12 +2017,7 @@ impl MethodProgram {
             first_parameter = 1;
         }
         for parameter in &self.parameters {
-            let value = match parameter {
-                ValueType::Int => VerificationValue::Int,
-                ValueType::Long => VerificationValue::Long,
-                ValueType::Reference(class) => VerificationValue::Reference(*class),
-            };
-            entry.locals[first_parameter] = Some(value);
+            entry.locals[first_parameter] = Some(verification_value_type(*parameter));
             if *parameter == ValueType::Long {
                 entry.locals[first_parameter + 1] = Some(VerificationValue::LongTail);
             }
@@ -1997,15 +2041,23 @@ impl MethodProgram {
                     out.stack.push(VerificationValue::Long);
                     vec![index + 1]
                 }
+                Op::PushFloat(_) => {
+                    out.stack.push(VerificationValue::Float);
+                    vec![index + 1]
+                }
                 Op::PushNull => {
                     out.stack.push(VerificationValue::Null);
                     vec![index + 1]
                 }
-                Op::LoadInt(local) => {
+                Op::LoadInt(local) | Op::LoadFloat(local) => {
                     let value = out.locals[local].ok_or_else(|| {
                         error(instruction.pc, PrepareErrorKind::UninitializedLocal)
                     })?;
-                    if value != VerificationValue::Int {
+                    let expected = match instruction.op {
+                        Op::LoadFloat(_) => VerificationValue::Float,
+                        _ => VerificationValue::Int,
+                    };
+                    if value != expected {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(value);
@@ -2030,9 +2082,13 @@ impl MethodProgram {
                     out.stack.push(value);
                     vec![index + 1]
                 }
-                Op::StoreInt(local) => {
+                Op::StoreInt(local) | Op::StoreFloat(local) => {
                     let value = pop_type(&mut out.stack, instruction.pc)?;
-                    if value != VerificationValue::Int {
+                    let expected = match instruction.op {
+                        Op::StoreFloat(_) => VerificationValue::Float,
+                        _ => VerificationValue::Int,
+                    };
+                    if value != expected {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     store_verifier_local(&mut out.locals, local, value, 1);
@@ -2157,7 +2213,9 @@ impl MethodProgram {
                                 None => ReturnType::Void,
                                 Some(ValueType::Int) => ReturnType::Int,
                                 Some(ValueType::Reference(class)) => ReturnType::Reference(class),
-                                Some(ValueType::Long) => unreachable!("GameCanvas result"),
+                                Some(ValueType::Long | ValueType::Float) => {
+                                    unreachable!("GameCanvas result")
+                                }
                             }
                     {
                         return Err(error(
@@ -2507,6 +2565,43 @@ impl MethodProgram {
                     }
                     table.targets().collect()
                 }
+                Op::AddFloat
+                | Op::SubtractFloat
+                | Op::MultiplyFloat
+                | Op::DivideFloat
+                | Op::RemainderFloat
+                | Op::CompareFloat { .. } => {
+                    let rhs = pop_type(&mut out.stack, instruction.pc)?;
+                    let lhs = pop_type(&mut out.stack, instruction.pc)?;
+                    if lhs != VerificationValue::Float || rhs != VerificationValue::Float {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    let result = if matches!(instruction.op, Op::CompareFloat { .. }) {
+                        VerificationValue::Int
+                    } else {
+                        VerificationValue::Float
+                    };
+                    out.stack.push(result);
+                    vec![index + 1]
+                }
+                Op::NegateFloat
+                | Op::IntToFloat
+                | Op::LongToFloat
+                | Op::FloatToInt
+                | Op::FloatToLong => {
+                    let (input, result) = match instruction.op {
+                        Op::IntToFloat => (VerificationValue::Int, VerificationValue::Float),
+                        Op::LongToFloat => (VerificationValue::Long, VerificationValue::Float),
+                        Op::FloatToInt => (VerificationValue::Float, VerificationValue::Int),
+                        Op::FloatToLong => (VerificationValue::Float, VerificationValue::Long),
+                        _ => (VerificationValue::Float, VerificationValue::Float),
+                    };
+                    if pop_type(&mut out.stack, instruction.pc)? != input {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(result);
+                    vec![index + 1]
+                }
                 Op::GetStatic(field_id) => {
                     let field = fields.get(field_id).ok_or_else(|| {
                         error(instruction.pc, PrepareErrorKind::InvalidFieldReference)
@@ -2752,6 +2847,7 @@ impl MethodProgram {
                     match callee.return_type {
                         ReturnType::Int => out.stack.push(VerificationValue::Int),
                         ReturnType::Long => out.stack.push(VerificationValue::Long),
+                        ReturnType::Float => out.stack.push(VerificationValue::Float),
                         ReturnType::Reference(class) => {
                             out.stack.push(VerificationValue::Reference(class))
                         }
@@ -2792,6 +2888,7 @@ impl MethodProgram {
                     match call_site.return_type {
                         ReturnType::Int => out.stack.push(VerificationValue::Int),
                         ReturnType::Long => out.stack.push(VerificationValue::Long),
+                        ReturnType::Float => out.stack.push(VerificationValue::Float),
                         ReturnType::Reference(class) => {
                             out.stack.push(VerificationValue::Reference(class))
                         }
@@ -2799,11 +2896,15 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::ReturnInt => {
-                    if self.return_type != ReturnType::Int || out.stack.len() != 1 {
+                Op::ReturnInt | Op::ReturnFloat => {
+                    let (return_type, expected) = match instruction.op {
+                        Op::ReturnFloat => (ReturnType::Float, VerificationValue::Float),
+                        _ => (ReturnType::Int, VerificationValue::Int),
+                    };
+                    if self.return_type != return_type || out.stack.len() != 1 {
                         return Err(error(instruction.pc, PrepareErrorKind::InvalidReturnStack));
                     }
-                    if out.stack[0] != VerificationValue::Int {
+                    if out.stack[0] != expected {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     has_return = true;
@@ -2866,7 +2967,7 @@ impl MethodProgram {
                         PrepareErrorKind::InvalidMethodReference,
                     ));
                 }
-                Op::LongConstant(_) | Op::IntConstant(_) => {
+                Op::LongConstant(_) | Op::LoadConstant(_) => {
                     return Err(error(
                         instruction.pc,
                         PrepareErrorKind::InvalidConstantReference,
@@ -3089,6 +3190,7 @@ fn assignable_to(
     match (value, target) {
         (VerificationValue::Int, ValueType::Int) => true,
         (VerificationValue::Long, ValueType::Long) => true,
+        (VerificationValue::Float, ValueType::Float) => true,
         (VerificationValue::Null, ValueType::Reference(_)) => true,
         (VerificationValue::Reference(source), ValueType::Reference(target)) => {
             environment.is_assignable(source, target)
@@ -3104,6 +3206,7 @@ fn verification_value_type(value_type: ValueType) -> VerificationValue {
     match value_type {
         ValueType::Int => VerificationValue::Int,
         ValueType::Long => VerificationValue::Long,
+        ValueType::Float => VerificationValue::Float,
         ValueType::Reference(class) => VerificationValue::Reference(class),
     }
 }
@@ -3417,7 +3520,7 @@ fn check_uninitialized_back_edge(
 fn is_return(op: Op) -> bool {
     matches!(
         op,
-        Op::ReturnInt | Op::ReturnLong | Op::ReturnReference | Op::ReturnVoid
+        Op::ReturnInt | Op::ReturnLong | Op::ReturnFloat | Op::ReturnReference | Op::ReturnVoid
     )
 }
 
@@ -4259,7 +4362,7 @@ impl IntProgram {
             }
             for instruction in &mut method.instructions {
                 match instruction.op {
-                    Op::IntConstant(cp_index) => {
+                    Op::LoadConstant(cp_index) => {
                         instruction.op = match class.constant_pool.get(cp_index as usize) {
                             Some(Constant::Integer(value)) => Op::Push(*value),
                             Some(Constant::String { .. }) => strings::literal(
@@ -4268,14 +4371,7 @@ impl IntProgram {
                                 &mut string_literals,
                                 instruction.pc,
                             )?,
-                            Some(Constant::Float(_)) => {
-                                return Err(error(
-                                    instruction.pc,
-                                    PrepareErrorKind::UnsupportedMethod(
-                                        "ldc floating-point constants unsupported",
-                                    ),
-                                ))
-                            }
+                            Some(Constant::Float(bits)) => Op::PushFloat(*bits),
                             _ => {
                                 return Err(error(
                                     instruction.pc,
@@ -4893,6 +4989,7 @@ fn parse_reference_descriptor(
         )? {
             ValueType::Int => ReturnType::Int,
             ValueType::Long => ReturnType::Long,
+            ValueType::Float => ReturnType::Float,
             ValueType::Reference(class) => ReturnType::Reference(class),
         }
     };
@@ -4941,6 +5038,7 @@ fn parse_reference_descriptor_in(
         )? {
             ValueType::Int => ReturnType::Int,
             ValueType::Long => ReturnType::Long,
+            ValueType::Float => ReturnType::Float,
             ValueType::Reference(class) => ReturnType::Reference(class),
         }
     };
@@ -4961,6 +5059,10 @@ fn parse_reference_descriptor_type_in(
         b'J' => {
             *at += 1;
             Some(ValueType::Long)
+        }
+        b'F' => {
+            *at += 1;
+            Some(ValueType::Float)
         }
         b'[' => {
             let remaining = signature.get(*at..end)?;
@@ -5001,6 +5103,7 @@ fn parse_field_descriptor(descriptor: &[u8], environment: &ClassEnvironment) -> 
     match descriptor {
         b"I" | b"Z" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
+        b"F" => Some(ValueType::Float),
         b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
         b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
         b"[C" => Some(ValueType::Reference(ClassId::CharArray)),
@@ -5031,6 +5134,10 @@ fn parse_reference_descriptor_type(
         b'J' => {
             *at += 1;
             Some(ValueType::Long)
+        }
+        b'F' => {
+            *at += 1;
+            Some(ValueType::Float)
         }
         b'[' => {
             let remaining = signature.get(*at..end)?;
@@ -5069,6 +5176,7 @@ fn parse_guest_field_descriptor(descriptor: &[u8], guest_name: &[u8]) -> Option<
     match descriptor {
         b"I" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
+        b"F" => Some(ValueType::Float),
         b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
         b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
         b"[C" => Some(ValueType::Reference(ClassId::CharArray)),
@@ -6260,20 +6368,13 @@ fn prepare_bundle_program(
 
         for instruction in &mut method.instructions {
             match instruction.op {
-                Op::IntConstant(cp) => {
+                Op::LoadConstant(cp) => {
                     instruction.op = match class.constant_pool.get(cp as usize) {
                         Some(Constant::Integer(value)) => Op::Push(*value),
                         Some(Constant::String { .. }) => {
                             strings::literal(class, cp, &mut string_literals, instruction.pc)?
                         }
-                        Some(Constant::Float(_)) => {
-                            return Err(error(
-                                instruction.pc,
-                                PrepareErrorKind::UnsupportedMethod(
-                                    "ldc floating-point constants unsupported",
-                                ),
-                            ))
-                        }
+                        Some(Constant::Float(bits)) => Op::PushFloat(*bits),
                         _ => {
                             return Err(error(
                                 instruction.pc,
@@ -7298,6 +7399,8 @@ pub enum Value {
     /// Signed Java `long`; one logical value occupying two operand-stack or
     /// local words in the bounded typed reference engine.
     Long(i64),
+    /// IEEE 754 binary32 bits, occupying one guest stack word or local.
+    Float(u32),
     Null,
     Object(ObjectId),
     UninitializedObject(ObjectId),
@@ -7324,7 +7427,7 @@ impl IntFrame {
     ) -> Self {
         let invocation_receiver = receiver.map(|receiver| match receiver {
             Value::Object(id) | Value::UninitializedObject(id) => id,
-            Value::Int(_) | Value::Long(_) | Value::Null => {
+            Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Null => {
                 unreachable!("validated instance receiver")
             }
         });
@@ -7396,6 +7499,7 @@ fn default_value(value_type: ValueType) -> Value {
     match value_type {
         ValueType::Int => Value::Int(0),
         ValueType::Long => Value::Long(0),
+        ValueType::Float => Value::Float(0),
         ValueType::Reference(_) => Value::Null,
     }
 }
@@ -7407,7 +7511,9 @@ fn runtime_value_assignable(
     objects: &[ObjectRecord],
 ) -> bool {
     match (value, target) {
-        (Value::Int(_), ValueType::Int) | (Value::Long(_), ValueType::Long) => true,
+        (Value::Int(_), ValueType::Int)
+        | (Value::Long(_), ValueType::Long)
+        | (Value::Float(_), ValueType::Float) => true,
         (Value::Null, ValueType::Reference(_)) => true,
         (Value::Object(id), ValueType::Reference(expected)) => heap_object(objects, id)
             .is_some_and(|object| environment.is_assignable(object.class, expected)),
@@ -9327,7 +9433,10 @@ impl IntMachine {
                     );
                 }
                 Value::Object(id) => return self.dispatch_throw(id, instruction.pc, owns_monitor),
-                Value::Int(_) | Value::Long(_) | Value::UninitializedObject(_) => {
+                Value::Int(_)
+                | Value::Long(_)
+                | Value::Float(_)
+                | Value::UninitializedObject(_) => {
                     unreachable!("verified athrow operand")
                 }
             }
@@ -9423,7 +9532,7 @@ impl IntMachine {
         }
         if matches!(
             instruction.op,
-            Op::ReturnInt | Op::ReturnLong | Op::ReturnReference
+            Op::ReturnInt | Op::ReturnLong | Op::ReturnFloat | Op::ReturnReference
         ) {
             if self.frames.len() == 1 && owns_monitor {
                 self.outcome =
@@ -9906,10 +10015,11 @@ impl IntMachine {
             }
             Op::Push(value) => frame.stack.push(Value::Int(value)),
             Op::PushLong(value) => frame.stack.push(Value::Long(value)),
-            Op::LongConstant(_) | Op::IntConstant(_) => {
+            Op::PushFloat(bits) => frame.stack.push(Value::Float(bits)),
+            Op::LongConstant(_) | Op::LoadConstant(_) => {
                 unreachable!("constant pool operand was resolved at prepare")
             }
-            Op::LoadInt(local) | Op::LoadReference(local) => frame
+            Op::LoadInt(local) | Op::LoadFloat(local) | Op::LoadReference(local) => frame
                 .stack
                 .push(frame.locals[local].expect("validated local read")),
             Op::LoadLong(local) => {
@@ -9919,7 +10029,7 @@ impl IntMachine {
                 debug_assert_eq!(frame.locals[local + 1], None);
                 frame.stack.push(Value::Long(value));
             }
-            Op::StoreInt(local) | Op::StoreReference(local) => {
+            Op::StoreInt(local) | Op::StoreFloat(local) | Op::StoreReference(local) => {
                 let value = frame.stack.pop().expect("validated store");
                 store_runtime_local(&mut frame.locals, local, value, 1);
             }
@@ -10003,6 +10113,54 @@ impl IntMachine {
                     _ => unreachable!("integer arithmetic instruction"),
                 };
                 frame.stack.push(Value::Int(value));
+            }
+            Op::AddFloat
+            | Op::SubtractFloat
+            | Op::MultiplyFloat
+            | Op::DivideFloat
+            | Op::RemainderFloat
+            | Op::CompareFloat { .. } => {
+                let Some(Value::Float(rhs)) = frame.stack.pop() else {
+                    unreachable!("verified float RHS")
+                };
+                let Some(Value::Float(lhs)) = frame.stack.pop() else {
+                    unreachable!("verified float LHS")
+                };
+                let (lhs, rhs) = (f32::from_bits(lhs), f32::from_bits(rhs));
+                let value = match instruction.op {
+                    Op::AddFloat => float_result(lhs + rhs),
+                    Op::SubtractFloat => float_result(lhs - rhs),
+                    Op::MultiplyFloat => float_result(lhs * rhs),
+                    Op::DivideFloat => float_result(lhs / rhs),
+                    Op::RemainderFloat => float_result(lhs % rhs),
+                    Op::CompareFloat { nan_result } => Value::Int(match lhs.partial_cmp(&rhs) {
+                        Some(std::cmp::Ordering::Less) => -1,
+                        Some(std::cmp::Ordering::Equal) => 0,
+                        Some(std::cmp::Ordering::Greater) => 1,
+                        None => nan_result,
+                    }),
+                    _ => unreachable!("binary float instruction"),
+                };
+                frame.stack.push(value);
+            }
+            Op::NegateFloat
+            | Op::IntToFloat
+            | Op::LongToFloat
+            | Op::FloatToInt
+            | Op::FloatToLong => {
+                let input = frame.stack.last_mut().expect("verified conversion operand");
+                *input = match (instruction.op, *input) {
+                    (Op::NegateFloat, Value::Float(bits)) => Value::Float(bits ^ 0x8000_0000),
+                    (Op::IntToFloat, Value::Int(value)) => Value::Float((value as f32).to_bits()),
+                    (Op::LongToFloat, Value::Long(value)) => Value::Float((value as f32).to_bits()),
+                    // Rust's saturating, toward-zero casts implement the JVM rules,
+                    // including NaN to zero and infinities to the integer endpoints.
+                    (Op::FloatToInt, Value::Float(bits)) => Value::Int(f32::from_bits(bits) as i32),
+                    (Op::FloatToLong, Value::Float(bits)) => {
+                        Value::Long(f32::from_bits(bits) as i64)
+                    }
+                    _ => unreachable!("verified float unary instruction"),
+                };
             }
             Op::AddLong
             | Op::SubtractLong
@@ -10157,6 +10315,7 @@ impl IntMachine {
             }
             Op::ReturnInt
             | Op::ReturnLong
+            | Op::ReturnFloat
             | Op::ReturnReference
             | Op::ReturnVoid
             | Op::Call(_)
@@ -10297,6 +10456,16 @@ impl IntMachine {
                 .expect("preflight established live host binding"),
         )
     }
+}
+
+fn float_result(value: f32) -> Value {
+    // Keep arithmetic-produced NaNs deterministic across host processors.
+    let bits = if value.is_nan() {
+        0x7fc0_0000
+    } else {
+        value.to_bits()
+    };
+    Value::Float(bits)
 }
 
 fn push_host_result(
@@ -11901,6 +12070,10 @@ fn encode_value(
             writer.u8(4)?;
             writer.i64(value)
         }
+        Some(Value::Float(bits)) => {
+            writer.u8(5)?;
+            writer.i32(bits as i32)
+        }
         Some(Value::Null) => writer.u8(2),
         Some(Value::Object(id)) => {
             writer.u8(3)?;
@@ -11914,6 +12087,7 @@ struct CheckpointReader<'a> {
     bytes: &'a [u8],
     offset: usize,
     explicit_ids: bool,
+    floats: bool,
 }
 
 impl<'a> CheckpointReader<'a> {
@@ -11922,6 +12096,7 @@ impl<'a> CheckpointReader<'a> {
             bytes,
             offset: 0,
             explicit_ids: false,
+            floats: false,
         }
     }
 
@@ -12074,6 +12249,7 @@ fn decode_checkpoint(
 
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     reader.explicit_ids = explicit_ids;
+    reader.floats = features.floats;
     verify_program_identity(&mut reader, identity)?;
     let outcome_tag = reader.u8()?;
     let next_request_sequence = reader.u64()?;
@@ -12249,6 +12425,7 @@ fn decode_value(
         2 => Ok(Some(Value::Null)),
         3 => Ok(Some(Value::Object(reader.object_id()?))),
         4 => Ok(Some(Value::Long(reader.i64()?))),
+        5 if reader.floats => Ok(Some(Value::Float(reader.i32()? as u32))),
         _ => Err(CheckpointError::InvalidEncoding),
     }
 }
@@ -12860,6 +13037,7 @@ fn uses_object_arrays(program: &IntProgram) -> bool {
 
 #[derive(Clone, Copy)]
 struct HeapFeatures {
+    floats: bool,
     strings: bool,
     commands: bool,
     byte_io: bool,
@@ -12878,6 +13056,7 @@ struct HeapFeatures {
 impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
+            floats: uses_floats(program),
             strings: uses_strings(program),
             commands: command::uses(program),
             byte_io: byte_io::uses(program),
@@ -12905,7 +13084,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.threads {
+        if self.floats {
+            FLOAT_CHECKPOINT_RUNTIME_VERSION
+        } else if self.threads {
             THREAD_CHECKPOINT_RUNTIME_VERSION
         } else if self.commands {
             COMMAND_CHECKPOINT_RUNTIME_VERSION
@@ -12953,8 +13134,41 @@ struct HeapDecodeBudget {
     string_bytes: usize,
 }
 
+fn uses_floats(program: &IntProgram) -> bool {
+    program
+        .fields
+        .iter()
+        .any(|field| field.value_type == ValueType::Float)
+        || program.methods.iter().any(|method| {
+            method.return_type == ReturnType::Float
+                || method.parameters.contains(&ValueType::Float)
+                || method.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction.op,
+                        Op::PushFloat(_)
+                            | Op::LoadFloat(_)
+                            | Op::StoreFloat(_)
+                            | Op::AddFloat
+                            | Op::SubtractFloat
+                            | Op::MultiplyFloat
+                            | Op::DivideFloat
+                            | Op::RemainderFloat
+                            | Op::NegateFloat
+                            | Op::IntToFloat
+                            | Op::LongToFloat
+                            | Op::FloatToInt
+                            | Op::FloatToLong
+                            | Op::CompareFloat { .. }
+                            | Op::ReturnFloat
+                    )
+                })
+        })
+}
+
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if game_canvas_binding::uses(program) {
+    if uses_floats(program) {
+        SCHEDULER_FLOAT_RUNTIME_VERSION
+    } else if game_canvas_binding::uses(program) {
         SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
     } else if rms_binding::uses(program) {
         SCHEDULER_RMS_RUNTIME_VERSION
@@ -13047,6 +13261,7 @@ fn encode_scheduler_checkpoint(
     let runtime_version = if explicit_ids {
         expected_runtime.max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else if expected_runtime == SCHEDULER_THREAD_RUNTIME_VERSION
+        || features.floats
         || features.rms
         || is_midlet_runtime_version(expected_runtime)
         || features.ui
@@ -13283,6 +13498,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_THREAD_RUNTIME_VERSION
             | SCHEDULER_RMS_RUNTIME_VERSION
             | SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
+            | SCHEDULER_FLOAT_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -13307,6 +13523,7 @@ fn decode_scheduler_checkpoint(
         scheduler_runtime_version(program, identity)
     };
     let fixed_profile = explicit_ids
+        || features.floats
         || features.rms
         || java_thread::uses(program)
         || features.commands
@@ -13324,6 +13541,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_THREAD_RUNTIME_VERSION
             | SCHEDULER_RMS_RUNTIME_VERSION
             | SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
+            | SCHEDULER_FLOAT_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -13341,6 +13559,7 @@ fn decode_scheduler_checkpoint(
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
     let flexible_contexts = explicit_ids
+        || features.floats
         || features.rms
         || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
         || runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION
@@ -13362,6 +13581,7 @@ fn decode_scheduler_checkpoint(
     {
         return Err(CheckpointError::ProgramMismatch);
     }
+    reader.floats = features.floats;
     if runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION {
         verify_method_entries(
             &mut reader,
@@ -14909,6 +15129,7 @@ fn validate_scheduler_value_against_fact(
     let matches = match (value, expected) {
         (Value::Int(_), VerificationValue::Int) => true,
         (Value::Long(_), VerificationValue::Long) => true,
+        (Value::Float(_), VerificationValue::Float) => true,
         (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
         (Value::Object(id), VerificationValue::Reference(class)) => {
             let actual = heap_object(objects, id)
@@ -15010,6 +15231,7 @@ fn validate_value_against_fact(
     let matches = match (value, expected) {
         (Value::Int(_), VerificationValue::Int) => true,
         (Value::Long(_), VerificationValue::Long) => true,
+        (Value::Float(_), VerificationValue::Float) => true,
         (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
         (Value::Object(id), VerificationValue::Reference(class)) => {
             let actual = heap_object(objects, id)
@@ -15051,6 +15273,7 @@ fn validate_typed_value(
     let matches = match (value, expected) {
         (Value::Int(_), ValueType::Int) => true,
         (Value::Long(_), ValueType::Long) => true,
+        (Value::Float(_), ValueType::Float) => true,
         (Value::Null, ValueType::Reference(_)) => true,
         (Value::Object(id), ValueType::Reference(class)) => {
             let actual = heap_object(objects, id)
@@ -15069,7 +15292,7 @@ fn validate_typed_value(
 
 fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(), CheckpointError> {
     match value {
-        Value::Int(_) | Value::Long(_) | Value::Null => Ok(()),
+        Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Null => Ok(()),
         Value::Object(id) => match heap_object(objects, id) {
             Some(object) if object.construction_complete => Ok(()),
             _ => Err(CheckpointError::InvalidObjectGraph),
@@ -15173,7 +15396,7 @@ fn reference_identity(value: Value) -> Option<ObjectId> {
     match value {
         Value::Null => None,
         Value::Object(id) => Some(id),
-        Value::UninitializedObject(_) | Value::Int(_) | Value::Long(_) => {
+        Value::UninitializedObject(_) | Value::Int(_) | Value::Long(_) | Value::Float(_) => {
             unreachable!("verified reference comparison operands")
         }
     }
@@ -15489,6 +15712,62 @@ mod tests {
                 Err(CheckpointError::InvalidObjectGraph)
             );
             assert_eq!(target.checkpoint().unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn checkpoint_float_tag_preserves_bits_and_requires_a_float_profile() {
+        for bits in [0x8000_0000, 0x0000_0001, 0x7f80_0000, 0x7fc1_2345] {
+            let value = Some(Value::Float(bits));
+            let mut writer = CheckpointWriter::new(5);
+            encode_value(&mut writer, value).unwrap();
+            let mut old_reader = CheckpointReader::new(&writer.bytes);
+            assert_eq!(
+                decode_value(&mut old_reader, false),
+                Err(CheckpointError::InvalidEncoding)
+            );
+            let mut reader = CheckpointReader::new(&writer.bytes);
+            reader.floats = true;
+            assert_eq!(decode_value(&mut reader, false).unwrap(), value);
+        }
+    }
+
+    #[test]
+    fn legacy_stack_map_float_local_matches_inferred_type() {
+        let class = parse_class(include_bytes!(
+            "../tests/fixtures/compiled/FloatExecutionProof.class"
+        ))
+        .unwrap();
+        let environment = ClassEnvironment::test_environment();
+        let code = Code {
+            max_stack: 1,
+            max_locals: 1,
+            instructions: &[0x0c, 0x43, 0x22, 0xae],
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let method = MethodProgram::decode_typed(
+            &code,
+            Vec::new(),
+            ReturnType::Float,
+            ClassId::User(0),
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+        for (tag, expected) in [
+            (2, Ok(())),
+            (1, Err(PrepareErrorKind::StackMapTypeMismatch)),
+        ] {
+            let info = [0, 1, 0, 2, 0, 1, tag, 0, 0];
+            let frames = stack_map::decode(&info, &method, &class, &environment).unwrap();
+            assert_eq!(
+                method
+                    .validate_with_environment(&[], &[], &environment, &[], &frames)
+                    .map_err(|error| error.kind),
+                expected
+            );
         }
     }
 
@@ -15975,10 +16254,10 @@ mod tests {
             let mut vm = IntMachine::new(prepare_reference(&class).unwrap());
             assert_eq!(vm.run(10), Some(0x81234567u32 as i32));
             class.constant_pool[index] = Constant::Float(0);
-            assert!(matches!(
+            assert_eq!(
                 prepare_reference(&class).unwrap_err().kind,
-                PrepareErrorKind::UnsupportedMethod(_)
-            ));
+                PrepareErrorKind::TypeMismatch
+            );
             class.constant_pool[index] = Constant::Unusable;
             assert_eq!(
                 prepare_reference(&class).unwrap_err().kind,
@@ -16151,6 +16430,7 @@ mod tests {
             1,
             &env,
             HeapFeatures {
+                floats: false,
                 byte_io: false,
                 strings: false,
                 commands: false,
@@ -16223,6 +16503,7 @@ mod tests {
                     1,
                     &env,
                     HeapFeatures {
+                        floats: false,
                         byte_io: false,
                         strings: false,
                         commands: false,
@@ -18821,6 +19102,7 @@ mod tests {
         let mut budget = HeapDecodeBudget::default();
         let environment = ClassEnvironment::test_environment();
         let features = HeapFeatures {
+            floats: false,
             byte_io: false,
             strings: false,
             commands: false,

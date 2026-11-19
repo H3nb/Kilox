@@ -854,6 +854,17 @@ Stores keep the low bit, the explicit rule in
 Checkpoint validation rejects other stored representations before restore.
 This increment covers field descriptors.
 
+Scalar `float` (`F`) fields, parameters and returns use one stack or local
+word and preserve IEEE 754 binary32 bits. Fields default to positive zero.
+Typed execution admits float constants and local accesses, arithmetic,
+comparisons, and conversions between float and int or long. Arithmetic
+uses the standard value set from
+[JVMS Second Edition §§3.3.2 and 3.8](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html).
+Kilox canonicalizes NaNs produced by arithmetic for reproducible state.
+Recovery preserves stored bits and uses runtime profiles 21 (standalone)
+and 34 (scheduler) to gate the float value tag. Double precision and float
+arrays remain outside this slice.
+
 For prepared closed-bundle methods, the optional legacy `StackMap` can be
 checked against the instruction-entry types inferred by the existing verifier.
 Each supplied frame must name an instruction boundary in increasing order.
@@ -863,7 +874,7 @@ The layout follows the published CLDC typechecker appendix §2.1. The
 [specification map](specification-map.md) records the historical edition gap.
 
 This path continues to infer the whole method independently of the supplied
-frames. It accepts the supported type tags and leaves floating-point types,
+frames. It accepts the supported type tags, including float, and leaves double,
 other nested `Code` attributes, full CLDC preverification and historical error
 mapping outside the experimental contract.
 
