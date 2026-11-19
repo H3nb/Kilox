@@ -1027,19 +1027,20 @@ fn class_is_accessible_from(
     })
 }
 
-fn field_is_accessible_from(
+fn member_is_accessible_from(
     environment: &ClassEnvironment,
-    field: &FieldProgram,
+    owner: ClassId,
+    access_flags: u16,
     caller: ClassId,
 ) -> bool {
-    match field.access_flags & 0x0007 {
+    match access_flags & 0x0007 {
         0x0001 => true,
-        0x0002 => field.owner == caller,
+        0x0002 => owner == caller,
         0x0004 => {
-            same_runtime_package(environment, field.owner, caller)
-                || environment.is_class_assignable(caller, field.owner)
+            same_runtime_package(environment, owner, caller)
+                || environment.is_class_assignable(caller, owner)
         }
-        0 => same_runtime_package(environment, field.owner, caller),
+        0 => same_runtime_package(environment, owner, caller),
         _ => false,
     }
 }
@@ -1060,25 +1061,24 @@ fn is_protected_method(flags: u16) -> bool {
     flags & 0x0007 == 0x0004
 }
 
-fn check_protected_guest_access(
+fn is_package_private_method(flags: u16) -> bool {
+    flags & 0x0007 == 0
+}
+
+fn check_guest_method_access(
     environment: &ClassEnvironment,
     declaring_owner: ClassId,
     flags: u16,
     caller: ClassId,
     pc: usize,
 ) -> Result<bool, PrepareError> {
-    if !is_protected_method(flags) {
-        return Ok(false);
-    }
     if !matches!(declaring_owner, ClassId::User(_)) {
         reject_protected_guest_call(flags, pc)?;
     }
-    if !same_runtime_package(environment, declaring_owner, caller)
-        && !environment.is_class_assignable(caller, declaring_owner)
-    {
+    if !member_is_accessible_from(environment, declaring_owner, flags, caller) {
         return Err(error(pc, PrepareErrorKind::InvalidMethodReference));
     }
-    Ok(true)
+    Ok(is_protected_method(flags))
 }
 
 fn protected_receiver_owner(
@@ -1728,9 +1728,23 @@ fn select_class_implementation(
     name: &[u8],
     descriptor: &[u8],
 ) -> Option<(ClassId, usize)> {
+    select_instance_method(environment, receiver_class, name, descriptor, None)
+}
+
+fn select_instance_method(
+    environment: &ClassEnvironment,
+    receiver_class: ClassId,
+    name: &[u8],
+    descriptor: &[u8],
+    required_package: Option<ClassId>,
+) -> Option<(ClassId, usize)> {
     let mut current = Some(receiver_class);
     while let Some(class) = current {
         let info = environment.class(class)?;
+        current = info.superclass;
+        if required_package.is_some_and(|owner| !same_runtime_package(environment, owner, class)) {
+            continue;
+        }
         if let Some(index) = info.methods.iter().position(|method| {
             method.name == name
                 && method.descriptor == descriptor
@@ -1738,7 +1752,6 @@ fn select_class_implementation(
         }) {
             return Some((class, index));
         }
-        current = info.superclass;
     }
     None
 }
@@ -6977,13 +6990,16 @@ fn build_class_environment(
                 if owner_is_interface
                     || parse_reference_descriptor_in(descriptor, &environment)
                         .is_none_or(|(_, result)| result != ReturnType::Void)
-                    || !matches!(member.access_flags, ACC_PUBLIC | ACC_PROTECTED)
+                    || !matches!(
+                        member.access_flags,
+                        0 | ACC_PUBLIC | ACC_PROTECTED | ACC_PRIVATE
+                    )
                     || member.code.is_none()
                 {
                     return Err(error(
                         0,
                         PrepareErrorKind::UnsupportedMethod(
-                            "constructor outside supported public/protected void subset",
+                            "constructor outside supported void subset",
                         ),
                     ));
                 }
@@ -7013,7 +7029,7 @@ fn build_class_environment(
                 const VISIBILITY: u16 = ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED;
                 const ALLOWED: u16 = VISIBILITY | ACC_STATIC | ACC_FINAL | ACC_ABSTRACT;
                 if member.access_flags & !ALLOWED != 0
-                    || (member.access_flags & VISIBILITY).count_ones() != 1
+                    || (member.access_flags & VISIBILITY).count_ones() > 1
                 {
                     return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
                 }
@@ -7028,8 +7044,8 @@ fn build_class_environment(
                         ));
                     }
                 } else if is_abstract {
-                    if (member.access_flags != (ACC_PUBLIC | ACC_ABSTRACT)
-                        && member.access_flags != (ACC_PROTECTED | ACC_ABSTRACT))
+                    if member.access_flags & !VISIBILITY != ACC_ABSTRACT
+                        || member.access_flags & ACC_PRIVATE != 0
                         || class.access_flags & ACC_ABSTRACT == 0
                         || member.code.is_some()
                     {
@@ -7077,7 +7093,12 @@ fn build_class_environment(
                     .declared_method(id, &method.name, &method.descriptor)
                     .is_some_and(|base| {
                         base.access_flags & (ACC_FINAL | ACC_STATIC | ACC_PRIVATE) == ACC_FINAL
-                            && base.access_flags & (ACC_PUBLIC | ACC_PROTECTED) != 0
+                            && member_is_accessible_from(
+                                &environment,
+                                id,
+                                base.access_flags,
+                                class.id,
+                            )
                     })
                 {
                     return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
@@ -7719,7 +7740,12 @@ fn prepare_bundle_program(
                     let is_static = matches!(instruction.op, Op::GetStatic(_) | Op::PutStatic(_));
                     let is_write = matches!(instruction.op, Op::PutField(..) | Op::PutStatic(_));
                     if field.is_static != is_static
-                        || !field_is_accessible_from(&environment, field, owner)
+                        || !member_is_accessible_from(
+                            &environment,
+                            field.owner,
+                            field.access_flags,
+                            owner,
+                        )
                         || (is_write && field.access_flags & ACC_FINAL != 0 && field.owner != owner)
                         || (is_write
                             && is_static
@@ -7799,16 +7825,14 @@ fn prepare_bundle_program(
                         .class(declaring_owner)
                         .expect("declaring class")
                         .methods[target_index];
-                    check_protected_guest_access(
+                    check_guest_method_access(
                         &environment,
                         declaring_owner,
                         target.access_flags,
                         owner,
                         instruction.pc,
                     )?;
-                    if target.access_flags & ACC_STATIC == 0
-                        || target.access_flags & ACC_PRIVATE != 0 && declaring_owner != owner
-                    {
+                    if target.access_flags & ACC_STATIC == 0 {
                         return Err(error(
                             instruction.pc,
                             PrepareErrorKind::InvalidMethodReference,
@@ -7923,22 +7947,35 @@ fn prepare_bundle_program(
                                 PrepareErrorKind::InvalidConstructor,
                             ));
                         }
-                        if environment
-                            .declared_method(symbolic_owner, name, descriptor)
-                            .is_some_and(|method| method.access_flags & 0x0004 != 0)
-                            && (!is_constructor
-                                || !environment.is_constructor_delegation(owner, symbolic_owner))
-                        {
-                            return Err(error(
-                                instruction.pc,
-                                PrepareErrorKind::UnsupportedMethod(
-                                    "protected constructor requires superclass initialization",
-                                ),
-                            ));
+                        let declaration =
+                            environment.declared_method(symbolic_owner, name, descriptor);
+                        if let Some(method) = declaration {
+                            if is_protected_method(method.access_flags)
+                                && (!is_constructor
+                                    || !environment
+                                        .is_constructor_delegation(owner, symbolic_owner))
+                            {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::UnsupportedMethod(
+                                        "protected constructor requires superclass initialization",
+                                    ),
+                                ));
+                            }
+                            if !member_is_accessible_from(
+                                &environment,
+                                symbolic_owner,
+                                method.access_flags,
+                                owner,
+                            ) {
+                                return Err(error(
+                                    instruction.pc,
+                                    PrepareErrorKind::InvalidConstructor,
+                                ));
+                            }
                         }
-                        let target = if let Some(id) = environment
-                            .declared_method(symbolic_owner, name, descriptor)
-                            .and_then(|method| method.program_method)
+                        let target = if let Some(id) =
+                            declaration.and_then(|method| method.program_method)
                         {
                             id
                         } else if let Some(member_index) =
@@ -8006,7 +8043,7 @@ fn prepare_bundle_program(
                                 descriptor,
                             );
                         let protected_guest = !protected_get_graphics
-                            && check_protected_guest_access(
+                            && check_guest_method_access(
                                 &environment,
                                 resolved_owner,
                                 declaration.access_flags,
@@ -8018,12 +8055,14 @@ fn prepare_bundle_program(
                         } else {
                             ACC_PUBLIC
                         };
-                        let access_matches = if protected_get_graphics || protected_guest {
-                            declaration.access_flags & (ACC_PRIVATE | ACC_STATIC) == 0
-                        } else {
-                            declaration.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_STATIC)
-                                == required_access
-                        };
+                        let package_private = is_package_private_method(declaration.access_flags);
+                        let access_matches =
+                            if protected_get_graphics || protected_guest || package_private {
+                                declaration.access_flags & (ACC_PRIVATE | ACC_STATIC) == 0
+                            } else {
+                                declaration.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_STATIC)
+                                    == required_access
+                            };
                         if !environment.is_class_assignable(owner, resolved_owner)
                             || !access_matches
                         {
@@ -8049,7 +8088,7 @@ fn prepare_bundle_program(
                             .expect("method owner")
                             .methods[target_index]
                             .access_flags;
-                        if !protected_get_graphics && !protected_guest {
+                        if !protected_get_graphics && !protected_guest && !package_private {
                             reject_protected_guest_call(target_flags, instruction.pc)?;
                         }
                         if target_owner == ClassId::Midlet {
@@ -8203,7 +8242,7 @@ fn prepare_bundle_program(
                             descriptor,
                         );
                     let protected_guest = !protected_get_graphics
-                        && check_protected_guest_access(
+                        && check_guest_method_access(
                             &environment,
                             resolved.0,
                             declaration.access_flags,
@@ -8249,6 +8288,9 @@ fn prepare_bundle_program(
                             continue;
                         }
                     }
+                    // JVMS Second Edition invokevirtual only considers a declaring
+                    // class whose code can access the resolved method.
+                    let package_private = is_package_private_method(declaration.access_flags);
                     let receiver_owner = if protected_get_graphics {
                         owner
                     } else if protected_guest {
@@ -8303,11 +8345,12 @@ fn prepare_bundle_program(
                             continue;
                         }
                         let Some((implementation_owner, implementation_index)) =
-                            select_class_implementation(
+                            select_instance_method(
                                 &environment,
                                 receiver_class,
                                 name,
                                 descriptor,
+                                package_private.then_some(resolved.0),
                             )
                         else {
                             continue;
@@ -8318,12 +8361,13 @@ fn prepare_bundle_program(
                             .methods[implementation_index];
                         let implementation_flags = implementation.access_flags;
                         let existing_target = implementation.program_method;
-                        if !protected_get_graphics && !protected_guest {
+                        if !protected_get_graphics && !protected_guest && !package_private {
                             reject_protected_guest_call(implementation_flags, instruction.pc)?;
                         }
                         let accessible_visibility = implementation_flags & ACC_PUBLIC != 0
                             || (protected_get_graphics || protected_guest)
-                                && is_protected_method(implementation_flags);
+                                && is_protected_method(implementation_flags)
+                            || package_private && !is_interface_instruction;
                         if !accessible_visibility || implementation_flags & ACC_ABSTRACT != 0 {
                             continue;
                         }

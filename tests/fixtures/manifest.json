@@ -2,6 +2,69 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/package-methods/org/j2mevm/packageproof/PackageAccessProof.class",
+      "license": "GPL-3.0-only",
+      "authoring": "Original six-class package access fixture using only the JVM language surface.",
+      "sources": [
+        {
+          "path": "java/PackageBase.java",
+          "bytes": 633,
+          "sha256": "43ce2e852640d30abafcbc06db4ddeddb69bd971444d8c65be8f58b6c91ea57f"
+        },
+        {
+          "path": "java/ForeignPackageChild.java",
+          "bytes": 535,
+          "sha256": "e67758d7753cfec14a736e64207f03f84fdcdf30b57263c5a0ac4857700042c7"
+        },
+        {
+          "path": "java/PackageAccessProof.java",
+          "bytes": 973,
+          "sha256": "5a5feb12f874c07e8711d64cd9805d7e3499082a9bf3fcf7d53e422584d106e0"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/package-method-classes tests/fixtures/java/PackageBase.java tests/fixtures/java/ForeignPackageChild.java tests/fixtures/java/PackageAccessProof.java; copy the output org tree to tests/fixtures/compiled/package-methods/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 639,
+      "sha256": "98b13564093ae16fb7ca96860af2a38cd3f2ab20509de1ef45cf06cf4c0e710e",
+      "classes": [
+        {
+          "path": "compiled/package-methods/org/j2mevm/packageproof/other/ForeignPackageChild.class",
+          "bytes": 495,
+          "sha256": "7a1b89fe6b50cc06bbd1abd084886cfccbb9263c6c398ea60c0e9e4b8d014c53"
+        },
+        {
+          "path": "compiled/package-methods/org/j2mevm/packageproof/PackageAccessProof.class",
+          "bytes": 639,
+          "sha256": "98b13564093ae16fb7ca96860af2a38cd3f2ab20509de1ef45cf06cf4c0e710e"
+        },
+        {
+          "path": "compiled/package-methods/org/j2mevm/packageproof/PackageBase.class",
+          "bytes": 600,
+          "sha256": "710ce5be2eee4a485897c79500e76e78e0b699e12a949fd0325cbf54b92a8699"
+        },
+        {
+          "path": "compiled/package-methods/org/j2mevm/packageproof/PackageChild.class",
+          "bytes": 227,
+          "sha256": "eaf153e852f76728348c930828bbb62a9bdac2ffcad0c5ef0dedbec35ab0dbbd"
+        },
+        {
+          "path": "compiled/package-methods/org/j2mevm/packageproof/PackageTask.class",
+          "bytes": 171,
+          "sha256": "41e8409588bc84bad542c17acd63a5c2750b451467e2cc9bf01574047f88ad29"
+        },
+        {
+          "path": "compiled/package-methods/org/j2mevm/packageproof/PackageTaskImpl.class",
+          "bytes": 214,
+          "sha256": "49ce3f3972ecb49837730a540ddd1b24208dcec7f2d5d954159bd5554400b9f5"
+        }
+      ],
+      "expected": "answer()I returns 42 through package-private static, virtual, abstract and super calls. An unrelated declaration in a foreign subclass leaves base dispatch unchanged. Package-private and private construction use normal receiver initialization. Public constructor, static and instance calls return 6 from the other package and provide isolated flag-mutation controls.",
+      "specification": "JVMS Second Edition sections 4.6 and 5.4.4 and Chapter 6 invocation instructions."
+    },
+    {
       "path": "compiled/ClassInitHostProof.class",
       "source": "java/ClassInitHostProof.java",
       "license": "GPL-3.0-only",

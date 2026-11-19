@@ -838,8 +838,7 @@ declaring class share a runtime package. This check applies after field
 resolution, even when the symbolic owner is a different class. Following JVMS
 Second Edition §§4.5, 5.4.4 and 6.5, preparation rejects conflicting visibility
 bits, simultaneous `final` and `volatile`, and writes to a `final` field
-from a class other than the one that declares it. General package-private
-method access remains outside the admitted subset.
+from a class other than the one that declares it.
 When an accessible symbolic class inherits a public member from a
 package-private declaration, member resolution uses that symbolic class and
 does not separately require the declaring class to be public.
@@ -929,8 +928,10 @@ in the symbolic owner; constructors are not inherited, and a missing overload
 cannot fall back to a bootstrap no-argument constructor. A long argument uses
 one logical operand and two local words, like ordinary typed calls.
 A constructor may delegate through `this(...)` or its direct superclass.
-Protected constructors are admitted only for these initialization calls with
-an uninitialized `this`; other protected constructor uses remain unsupported.
+A package-private constructor requires the same runtime package as the caller.
+A private constructor requires the caller to be its declaring class. Protected
+constructors remain limited to initialization calls with an uninitialized
+`this`.
 The symbolic relationship and receiver token are both checked. Delegation
 initializes the caller's `this`, while allocation-site aliases become usable
 only when the outermost constructor returns. A Throwable's creation trace is
@@ -956,18 +957,19 @@ releases the monitor. The singleton bundle entry point excludes these
 instructions.
 
 Guest calls admit public methods, private methods declared in the caller,
-and protected methods accessible from the caller's runtime package or
-class hierarchy. Cross-package protected instance calls require a receiver
-compatible with both the symbolic owner and the caller. Resolution uses
-the resolved declaration's accessibility, and virtual selection preserves
-public and protected override semantics. The host separately admits public
-and protected callback roots.
+protected methods accessible from the caller's runtime package or class
+hierarchy, and package-private methods declared in the caller's runtime
+package. The check uses the declaring class found by resolution. When
+`invokevirtual` resolves a package-private method, the search for an override
+continues past same-signature declarations in other runtime packages. The
+accessible declaration may itself be abstract. Cross-package protected
+instance calls still require a receiver compatible with the symbolic owner
+and the caller. The host separately admits public and protected callback roots.
 [JVMS Second Edition §5.4.4](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html)
 [JVMS Second Edition §§4.8.2 and 4.9.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
 
-General package-private method access, interface default/static methods,
-general linkage errors and their timing, and arbitrary native hooks remain
-outside this slice.
+Interface default/static methods, general linkage errors and their timing,
+and arbitrary native hooks remain outside this slice.
 A non-implementing interface receiver or
 unavailable/abstract call target stops atomically with an explicit execution
 failure; no Java linkage error is fabricated. Legacy one-class preparers keep
