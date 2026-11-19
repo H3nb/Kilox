@@ -264,7 +264,10 @@ impl LcduiCall {
             return class == ClassId::NullPointerException
                 || matches!(
                     call,
-                    super::ui::UiCall::SetCurrent | super::ui::UiCall::SetAlert
+                    super::ui::UiCall::SetCurrent
+                        | super::ui::UiCall::SetAlert
+                        | super::ui::UiCall::GetGameAction
+                        | super::ui::UiCall::GetKeyCode
                 ) && class == ClassId::IllegalArgumentException;
         }
         match class {

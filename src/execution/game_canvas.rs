@@ -96,6 +96,21 @@ pub(super) fn is_game_key(code: i32) -> bool {
     GAME_KEYS.iter().any(|&(key, _)| key == code)
 }
 
+pub(super) fn game_action(code: i32) -> Option<i32> {
+    if let Some(&(_, action)) = GAME_KEYS.iter().find(|&&(key, _)| key == code) {
+        return Some(i32::from(action));
+    }
+    matches!(code, 35 | 42 | 48..=57).then_some(0)
+}
+
+pub(super) fn key_code(action: i32) -> Option<i32> {
+    // The canonical logical keys come before the numeric aliases.
+    GAME_KEYS
+        .iter()
+        .find(|&&(_, candidate)| i32::from(candidate) == action)
+        .map(|&(code, _)| code)
+}
+
 impl IntMachine {
     pub(super) fn initialize_game_canvas(&mut self, frame: usize) -> Result<(), ExecutionError> {
         let frame = &self.frames[frame];

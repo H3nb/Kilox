@@ -16669,7 +16669,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
     program.class_environment.bundle_limits().methods
         + program.class_environment.initializers.len()
         + 6
-        + if ui::uses_ui(program) { 16 } else { 0 }
+        + if ui::uses_ui(program) {
+            ui::BASE_METHOD_ALLOWANCE
+        } else {
+            0
+        }
         + if form::uses(program) {
             form_binding::METHOD_ALLOWANCE + if list::uses(program) { 19 } else { 0 }
         } else {
@@ -17721,6 +17725,12 @@ fn validate_throwable_trace(
                     .get(target)
                     .and_then(ui::builtin_call)
                     .is_some_and(|call| LcduiCall::Ui(call).can_throw(object_class)),
+                Op::CallInstance(site) => program.call_sites.get(site).is_some_and(|site| {
+                    site.targets.iter().any(|(_, target)| {
+                        ui::builtin_call(&program.methods[*target])
+                            .is_some_and(|call| LcduiCall::Ui(call).can_throw(object_class))
+                    })
+                }),
                 _ => false,
             };
             let implicit_string_fault = match instruction.op {

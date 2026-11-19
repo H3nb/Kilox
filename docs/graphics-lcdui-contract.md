@@ -914,9 +914,18 @@ no effect. [MIDP 2.0 GameCanvas](https://docs.oracle.com/javame/config/cldc/ref-
 
 The host can send ASCII 2, 4, 6, 8 and 5 for up, left, right, down and fire.
 Logical codes -1 through -9 represent up, down, left, right, fire and game
-keys A through D. These codes are a Kilox input policy. A GameCanvas tracks
-each incoming code separately and reports a mask of actions that are held
-or latched by a press since the last poll. Polling clears only the latches.
+keys A through D. Canvas `getGameAction(int)` uses this same mapping.
+The other ASCII telephone keypad codes are valid and return zero.
+`getKeyCode(int)` returns the canonical negative code for each game action.
+Both methods throw `IllegalArgumentException` for an invalid argument.
+MIDP 2.1 permits some devices to change the mapping when keypad availability
+changes. Kilox keeps one mapping for its logical keypad.
+[Canvas API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html)
+[MIDP 2.1 maintenance rule 5](https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf)
+
+A GameCanvas tracks each physical alias separately. Its polling mask uses
+the same game actions as Canvas and reports actions that are held or latched
+by a press since the last poll. Polling clears only the latches.
 Key state starts empty when shown. With suppression enabled, mapped game
 keys update polling state on the LCDUI event lane while ordinary press and
 release callbacks continue. The host input model has no key-repeat events.
@@ -926,5 +935,6 @@ suppression setting with the Canvas. Restore checks the buffer type,
 dimensions and identity before changing the target. The original MIDlet
 fixture exercises inherited buffer painting, independent Graphics state,
 full and clipped flush, and a pressed-and-released key that remains latched across
-fresh-process recovery. Device key mapping, variable drawable geometry and
-the remaining Game API classes are outside this slice.
+fresh-process recovery. The key mapping fixture also restores held aliases and
+caught argument exceptions. Native device input adapters, variable drawable
+geometry and the remaining Game API classes are outside this slice.

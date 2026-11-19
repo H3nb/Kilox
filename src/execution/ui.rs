@@ -76,6 +76,8 @@ pub(super) enum UiCall {
     IsShown,
     Repaint,
     RepaintRegion,
+    GetGameAction,
+    GetKeyCode,
     AddCommand,
     RemoveCommand,
     SetCommandListener,
@@ -93,7 +95,9 @@ impl UiCall {
             | Self::AddCommand
             | Self::RemoveCommand
             | Self::SetCommandListener => ClassId::Displayable,
-            Self::Repaint | Self::RepaintRegion => ClassId::Canvas,
+            Self::Repaint | Self::RepaintRegion | Self::GetGameAction | Self::GetKeyCode => {
+                ClassId::Canvas
+            }
         }
     }
 
@@ -104,6 +108,7 @@ impl UiCall {
             Self::SetCurrent => &[Reference(ClassId::Displayable)],
             Self::SetAlert => &[Reference(ClassId::Alert), Reference(ClassId::Displayable)],
             Self::RepaintRegion => &[Int, Int, Int, Int],
+            Self::GetGameAction | Self::GetKeyCode => &[Int],
             Self::AddCommand | Self::RemoveCommand => &[Reference(ClassId::Command)],
             Self::SetCommandListener => &[Reference(ClassId::CommandListener)],
             _ => &[],
@@ -114,7 +119,9 @@ impl UiCall {
         match self {
             Self::GetDisplay => Some(ValueType::Reference(ClassId::Display)),
             Self::GetCurrent => Some(ValueType::Reference(ClassId::Displayable)),
-            Self::Width | Self::Height | Self::IsShown => Some(ValueType::Int),
+            Self::Width | Self::Height | Self::IsShown | Self::GetGameAction | Self::GetKeyCode => {
+                Some(ValueType::Int)
+            }
             _ => None,
         }
     }
@@ -136,6 +143,8 @@ impl UiCall {
             Self::IsShown => (b"isShown", b"()Z"),
             Self::Repaint => (b"repaint", b"()V"),
             Self::RepaintRegion => (b"repaint", b"(IIII)V"),
+            Self::GetGameAction => (b"getGameAction", b"(I)I"),
+            Self::GetKeyCode => (b"getKeyCode", b"(I)I"),
             Self::AddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::RemoveCommand => (b"removeCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::SetCommandListener => (
@@ -197,10 +206,16 @@ const CALLS: &[UiCall] = &[
     UiCall::IsShown,
     UiCall::Repaint,
     UiCall::RepaintRegion,
+    UiCall::GetGameAction,
+    UiCall::GetKeyCode,
     UiCall::AddCommand,
     UiCall::RemoveCommand,
     UiCall::SetCommandListener,
 ];
+
+// Account for both constructors, callback defaults, and non-command calls.
+pub(super) const BASE_METHOD_ALLOWANCE: usize =
+    2 + CALLBACKS.len() + CALLS.len() - COMMAND_METHOD_ALLOWANCE;
 
 pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     if environment.class(ClassId::Canvas).is_none() {
@@ -737,6 +752,19 @@ impl IntMachine {
                     register_command(call, argument, &mut canvas.commands, &mut canvas.listener)?;
                 }
                 Ok(None)
+            }
+            UiCall::GetGameAction | UiCall::GetKeyCode => {
+                let Value::Int(code) = arguments[1] else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                let result = if call == UiCall::GetGameAction {
+                    game_canvas::game_action(code)
+                } else {
+                    game_canvas::key_code(code)
+                };
+                result
+                    .map(|value| Some(Value::Int(value)))
+                    .ok_or(LcduiFault::Guest(ClassId::IllegalArgumentException))
             }
             UiCall::Repaint | UiCall::RepaintRegion => {
                 let (width, height) = ui.screen.dimensions();

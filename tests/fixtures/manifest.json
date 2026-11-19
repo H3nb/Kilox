@@ -2,6 +2,35 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/CanvasKeysMidlet.class",
+      "bytes": 640,
+      "sha256": "1c007ab984dc0d196f42b569445d39fdb6b0675a9ffd0894a4bfed4176dd68f9",
+      "source": "java/CanvasKeysMidlet.java",
+      "source_sha256": "f7700d3d7ab28626c4aeb91b9f175149666e42933959375b137733bcd4241f39",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet and GameCanvas. The offline MIDP API JAR is a compile-only signature input and is excluded from the test suite.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "compiler_input_note": "MIDP 2.0 API JAR SHA-256 b7f6ed5e0344c7000643ecc114e6edff3587e8e77face546af0e12ffd6dbe826",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -classpath midp-2.0.jar -d target/canvas-keys-classes tests/fixtures/java/CanvasKeysMidlet.java; copy CanvasKeysMidlet.class and GameKeysCanvas.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "compiled/CanvasKeysMidlet.class",
+          "bytes": 640,
+          "sha256": "1c007ab984dc0d196f42b569445d39fdb6b0675a9ffd0894a4bfed4176dd68f9"
+        },
+        {
+          "path": "compiled/GameKeysCanvas.class",
+          "bytes": 943,
+          "sha256": "4e8fafd79bde560331e493468973c95b014f47a391b98aa3e7dd5fb42d963247"
+        }
+      ],
+      "expected": "Check all nine game actions, numeric aliases, unassigned keys, virtual dispatch, super lookup and both IllegalArgumentException paths. Restore those exception traces and held keys, and compare callback translation with GameCanvas polling.",
+      "specification": "MIDP 2.0 Canvas and GameCanvas contracts and JSR 118 MIDP 2.1 maintenance rule 5. Key codes and canonical aliases follow the Kilox host mapping."
+    },
+    {
       "path": "compiled/ThreadPriorityMidlet.class",
       "bytes": 731,
       "sha256": "3f90503ebc373522e56cddc80749b889a7bcbe0a17d9222848694884a4c8d742",

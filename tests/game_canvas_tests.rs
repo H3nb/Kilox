@@ -135,3 +135,79 @@ fn game_canvas_buffer_and_latched_key_survive_fresh_process_restore() {
     fs::remove_file(path.with_extension("expected")).unwrap();
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn canvas_game_actions_agree_with_game_canvas_polling_after_restore() {
+    use std::io::Write;
+
+    let entries: &[(&str, &[u8])] = &[
+        (
+            "CanvasKeysMidlet.class",
+            include_bytes!("fixtures/compiled/CanvasKeysMidlet.class"),
+        ),
+        (
+            "GameKeysCanvas.class",
+            include_bytes!("fixtures/compiled/GameKeysCanvas.class"),
+        ),
+    ];
+    let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
+    for &(name, data) in entries {
+        let (entry, config) = zip.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(data).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = zip.finish().unwrap();
+    let open = || {
+        MidletRuntime::new(
+            &suite,
+            b"CanvasKeysMidlet",
+            Surface::new(4, 1, BLACK).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut vm = open();
+    vm.run(2_000).unwrap();
+    vm.request_start().unwrap();
+    vm.run(2_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(
+        vm.session().scheduler().static_field(b"verified", b"I"),
+        Some(Value::Int(1))
+    );
+    keys(
+        &mut vm,
+        &[KeyInput::Pressed(-1), KeyInput::Pressed(i32::from(b'2'))],
+    );
+    assert_eq!(integer_field(&vm, b"action"), 1);
+    assert_eq!(integer_field(&vm, b"mask"), 1 << 1);
+
+    let image = vm.checkpoint().unwrap();
+    let mut restored = open();
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), image);
+    let scheduler = restored.session().scheduler();
+    for name in [b"badAction".as_slice(), b"badKey"] {
+        let error = scheduler
+            .static_object_field(name, b"Ljava/lang/IllegalArgumentException;")
+            .unwrap();
+        assert_eq!(
+            scheduler.exception_class_name(error),
+            Some("java.lang.IllegalArgumentException")
+        );
+    }
+
+    for runtime in [&mut vm, &mut restored] {
+        keys(runtime, &[KeyInput::Released(-1)]);
+        assert_eq!(integer_field(runtime, b"action"), 1);
+        assert_eq!(integer_field(runtime, b"mask"), 1 << 1);
+        keys(runtime, &[KeyInput::Released(i32::from(b'2'))]);
+        assert_eq!(integer_field(runtime, b"action"), 1);
+        assert_eq!(integer_field(runtime, b"mask"), 0);
+        keys(runtime, &[KeyInput::Pressed(i32::from(b'0'))]);
+        assert_eq!(integer_field(runtime, b"action"), 0);
+        assert_eq!(integer_field(runtime, b"mask"), 0);
+    }
+    assert_eq!(vm.checkpoint().unwrap(), restored.checkpoint().unwrap());
+}
