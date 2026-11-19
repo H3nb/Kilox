@@ -15,8 +15,22 @@ const TEXT_FIELD_NAMES: &[&[u8]] = &[
     b"javax/microedition/lcdui/TextField",
     b"javax/microedition/lcdui/ItemStateListener",
 ];
-pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>], text: bool) -> bool {
-    let names = if text { TEXT_FIELD_NAMES } else { NAMES };
+const CHOICE_NAMES: &[&[u8]] = &[
+    b"javax/microedition/lcdui/Choice",
+    b"javax/microedition/lcdui/ChoiceGroup",
+];
+
+pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (bool, bool, bool) {
+    let text_fields = references(classes, TEXT_FIELD_NAMES);
+    let choices = references(classes, CHOICE_NAMES);
+    (
+        text_fields || choices || references(classes, NAMES),
+        text_fields,
+        choices,
+    )
+}
+
+fn references(classes: &[ClassFile<'_>], names: &[&[u8]]) -> bool {
     classes.iter().any(|class| {
         let uses_descriptor = |index| {
             class.utf8_bytes(index).is_some_and(|descriptor| {
@@ -56,11 +70,23 @@ pub(super) fn uses_text(program: &IntProgram) -> bool {
         .is_some()
 }
 
+pub(super) fn uses_choice(program: &IntProgram) -> bool {
+    program
+        .class_environment
+        .class(ClassId::ChoiceGroup)
+        .is_some()
+}
+
 pub(super) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> Option<ClassId> {
     environment.class(ClassId::Form)?;
-    [ClassId::Form, ClassId::StringItem, ClassId::TextField]
-        .into_iter()
-        .find(|&base| environment.is_class_assignable(class, base))
+    [
+        ClassId::Form,
+        ClassId::StringItem,
+        ClassId::TextField,
+        ClassId::ChoiceGroup,
+    ]
+    .into_iter()
+    .find(|&base| environment.is_class_assignable(class, base))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -106,6 +132,7 @@ fn item(objects: &[ObjectRecord], id: ObjectId) -> Option<&ItemState> {
     match &heap_object(objects, id)?.body {
         ObjectBody::StringItem(state) => Some(state),
         ObjectBody::TextField(state) => Some(&state.item),
+        ObjectBody::ChoiceGroup(state) => Some(&state.item),
         _ => None,
     }
 }
@@ -114,6 +141,7 @@ fn item_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut ItemState {
     match &mut heap_object_mut(objects, id).expect("live item").body {
         ObjectBody::StringItem(state) => state,
         ObjectBody::TextField(state) => &mut state.item,
+        ObjectBody::ChoiceGroup(state) => &mut state.item,
         _ => unreachable!("verified Item"),
     }
 }
@@ -149,8 +177,10 @@ pub(super) fn paint(
     screen: &mut Surface,
     scroll: u32,
 ) -> Result<(), ExecutionError> {
-    let form = get(objects, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
-    let rows = form.items.iter().map(|&id| {
+    let objects_for_draw: &[ObjectRecord] = objects;
+    let form = get(objects_for_draw, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let rows = form.items.iter().flat_map(|&id| {
+        let objects = objects_for_draw;
         let item = item(objects, id).expect("live Form item");
         let constraints = field(objects, id).map_or(0, |field| field.constraints);
         let text = string(objects, item.text).map(|units| {
@@ -160,11 +190,31 @@ pub(super) fn paint(
                 units
             }
         });
-        form_render::ItemRow {
+        let item_row = form_render::ItemRow {
             label: string(objects, item.label),
             text,
             read_only: constraints & text_field::UNEDITABLE != 0,
-        }
+            choice: None,
+        };
+        let choice_rows = choice::get(objects, id).into_iter().flat_map(move |group| {
+            group.elements.iter().filter_map(move |element| {
+                if group.kind == choice::ChoiceGroupKind::Popup && !element.selected {
+                    return None;
+                }
+                Some(form_render::ItemRow {
+                    label: None,
+                    text: string(objects, Some(element.text)),
+                    read_only: false,
+                    choice: Some(form_render::ChoiceRow {
+                        kind: group.kind,
+                        selected: element.selected,
+                        image: element.display_image(objects).map(RasterImage::surface),
+                        wrap: group.fit != 2,
+                    }),
+                })
+            })
+        });
+        std::iter::once(item_row).chain(choice_rows)
     });
     let scroll = form_render::render(screen, string(objects, form.title), rows, scroll)?;
     let form = get_mut(objects, id).expect("live Form");
@@ -173,7 +223,7 @@ pub(super) fn paint(
     Ok(())
 }
 
-fn nullable_object(value: Value) -> Option<ObjectId> {
+pub(super) fn nullable_object(value: Value) -> Option<ObjectId> {
     match value {
         Value::Null => None,
         Value::Object(id) => Some(id),
@@ -181,7 +231,7 @@ fn nullable_object(value: Value) -> Option<ObjectId> {
     }
 }
 
-fn int(value: Value) -> i32 {
+pub(super) fn int(value: Value) -> i32 {
     match value {
         Value::Int(value) => value,
         _ => unreachable!("verified int"),
@@ -213,12 +263,13 @@ pub(super) fn allocation_need(
     };
     requested
         .and_then(|(size, len)| text_field::capacity(size).filter(|&limit| len > limit))
-        .map_or(gc::AllocationNeed::Object, |limit| {
-            gc::AllocationNeed::String(limit * 2)
-        })
+        .map_or_else(
+            || choice::allocation_need(call, frame, objects),
+            |limit| gc::AllocationNeed::String(limit * 2),
+        )
 }
 
-fn index(value: Value, len: usize, insertion: bool) -> Result<usize, LcduiFault> {
+pub(super) fn index(value: Value, len: usize, insertion: bool) -> Result<usize, LcduiFault> {
     let Value::Int(value) = value else {
         unreachable!("verified Form index");
     };
@@ -236,7 +287,10 @@ impl IntMachine {
         pc: usize,
         owns_monitor: bool,
     ) -> Step {
-        let len = call.parameters().len() + 1;
+        let len = self.program.methods[self.frames[current].method]
+            .parameters
+            .len()
+            + 1;
         let base = self.frames[current].stack.len() - len;
         let mut arguments = [Value::Null; 5];
         arguments[..len].copy_from_slice(&self.frames[current].stack[base..]);
@@ -312,6 +366,23 @@ impl IntMachine {
                 }
                 Ok(None)
             }
+            Call::ChoiceGroupInit
+            | Call::ChoiceGroupInitElements
+            | Call::ChoiceAppend
+            | Call::ChoiceInsert
+            | Call::ChoiceSet
+            | Call::ChoiceDelete
+            | Call::ChoiceDeleteAll
+            | Call::ChoiceSize
+            | Call::ChoiceGetString
+            | Call::ChoiceGetImage
+            | Call::ChoiceIsSelected
+            | Call::ChoiceGetSelectedIndex
+            | Call::ChoiceSetSelectedIndex
+            | Call::ChoiceGetSelectedFlags
+            | Call::ChoiceSetSelectedFlags
+            | Call::ChoiceGetFitPolicy
+            | Call::ChoiceSetFitPolicy => self.call_choice(call, receiver, args),
             Call::Size => {
                 let count = get(&self.objects, receiver).expect("live Form").items.len();
                 Ok(Some(Value::Int(count as i32)))
@@ -520,7 +591,7 @@ impl IntMachine {
 pub(super) fn encode(
     writer: &mut CheckpointWriter,
     body: &ObjectBody,
-    text_fields: bool,
+    features: HeapFeatures,
 ) -> Result<(), CheckpointError> {
     let optional = |writer: &mut CheckpointWriter, id: Option<ObjectId>| {
         writer.object_id(id.unwrap_or(ObjectId(0)))
@@ -528,7 +599,7 @@ pub(super) fn encode(
     match body {
         ObjectBody::Form(form) => {
             optional(writer, form.title)?;
-            if text_fields {
+            if features.item_events() {
                 optional(writer, form.listener)?;
             }
             writer.u32(form.scroll as usize)?;
@@ -544,7 +615,7 @@ pub(super) fn encode(
             optional(writer, item.text)?;
             optional(writer, item.owner)?;
             if let ObjectBody::TextField(field) = body {
-                if !text_fields {
+                if !features.text_fields {
                     return Err(CheckpointError::InvalidObjectGraph);
                 }
                 writer.u16(field.max_size)?;
@@ -552,6 +623,7 @@ pub(super) fn encode(
             }
             encode_instance_fields(writer, &item.fields)?;
         }
+        ObjectBody::ChoiceGroup(group) if features.choices => choice::encode(writer, group)?,
         _ => return Err(CheckpointError::InvalidObjectGraph),
     }
     Ok(())
@@ -560,7 +632,7 @@ pub(super) fn encode(
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     class: ClassId,
-    text_fields: bool,
+    features: HeapFeatures,
 ) -> Result<ObjectBody, CheckpointError> {
     fn optional(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, CheckpointError> {
         let id = reader.object_id()?;
@@ -569,7 +641,11 @@ pub(super) fn decode(
     match class {
         ClassId::Form => {
             let title = optional(reader)?;
-            let listener = if text_fields { optional(reader)? } else { None };
+            let listener = if features.item_events() {
+                optional(reader)?
+            } else {
+                None
+            };
             let scroll = reader.u32()? as u32;
             let dirty = match reader.u8()? {
                 0 => false,
@@ -599,7 +675,7 @@ pub(super) fn decode(
             owner: optional(reader)?,
             fields: decode_instance_fields(reader)?,
         })),
-        ClassId::TextField if text_fields => {
+        ClassId::TextField if features.text_fields => {
             let label = optional(reader)?;
             let text = optional(reader)?;
             let owner = optional(reader)?;
@@ -617,6 +693,7 @@ pub(super) fn decode(
                 constraints,
             }))
         }
+        ClassId::ChoiceGroup if features.choices => choice::decode(reader),
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
 }
@@ -677,6 +754,9 @@ pub(super) fn valid(
                     units.len() <= field.max_size
                         && text_field::valid_text(field.constraints, units)
                 })
+        }
+        (ClassId::ChoiceGroup, ObjectBody::ChoiceGroup(group)) => {
+            valid_item(&group.item) && choice::valid(group, objects)
         }
         _ => false,
     }

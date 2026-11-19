@@ -9,9 +9,9 @@
 //! Row spacing, title height, line wrapping and scrolling remain host layout
 //! policy; this is not a complete LCDUI layout engine.
 
-use super::ExecutionError;
+use super::{choice::ChoiceGroupKind, ExecutionError};
 use crate::graphics::text::{BitmapFont, TextError};
-use crate::graphics::{Graphics, GraphicsState};
+use crate::graphics::{Graphics, GraphicsState, ImageAnchor, ImageTransform, Region};
 use crate::surface::{Point, Rect, Surface};
 
 const WHITE: u32 = 0xffff_ffff;
@@ -23,6 +23,8 @@ const TITLE_RULE_COLOR: u32 = 0xffa0_a0a0;
 const TITLE_VERTICAL_PADDING: u32 = 4;
 const SIDE_PADDING_LIMIT: u32 = 4;
 const LINE_GAP: u32 = 2;
+const CHOICE_IMAGE_EDGE: u32 = 16;
+const CHOICE_WRAP_LINES: usize = 4;
 const ELLIPSIS: [u16; 3] = [b'.' as u16, b'.' as u16, b'.' as u16];
 
 /// Height left for Form items after the optional fixed title row.
@@ -37,6 +39,25 @@ pub(super) struct ItemRow<'a> {
     pub label: Option<&'a [u16]>,
     pub text: Option<&'a [u16]>,
     pub read_only: bool,
+    pub choice: Option<ChoiceRow<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ChoiceRow<'a> {
+    pub kind: ChoiceGroupKind,
+    pub selected: bool,
+    pub image: Option<&'a Surface>,
+    pub wrap: bool,
+}
+
+struct ContentLine<'a> {
+    text: &'a [u16],
+    color: u32,
+    marker: &'static [u16],
+    marker_width: u32,
+    image: Option<&'a Surface>,
+    image_width: u32,
+    ellipsis: usize,
 }
 
 /// Renders labels and text as vertically stacked, width-wrapped rows.
@@ -99,23 +120,61 @@ pub(super) fn render<'a>(
         )?;
     }
 
-    for (row, (text, color)) in content_lines(items, text_width, font)
+    for (row, line) in content_lines(items, text_width, font)
         .skip(scroll)
         .take(visible_lines)
         .enumerate()
     {
-        graphics.state_mut().set_color(color);
+        let origin = Point {
+            x: horizontal_padding as i32,
+            y: (content_top + row as u32 * line_step) as i32,
+        };
+        graphics.state_mut().set_color(line.color);
+        if !line.marker.is_empty() {
+            graphics
+                .draw_text(font, line.marker, origin, 0)
+                .map_err(map_text_error)?;
+        }
+        if let Some(image) = line.image.filter(|_| line.image_width > 0) {
+            let (width, height) = image.dimensions();
+            graphics
+                .draw_region(
+                    image,
+                    Region {
+                        x: 0,
+                        y: 0,
+                        width: width.min(CHOICE_IMAGE_EDGE).min(line.image_width) as i32,
+                        height: height.min(CHOICE_IMAGE_EDGE) as i32,
+                    },
+                    ImageTransform::None,
+                    Point {
+                        x: origin.x + line.marker_width as i32,
+                        y: origin.y,
+                    },
+                    ImageAnchor::TOP_LEFT,
+                )
+                .map_err(|_| ExecutionError::InvalidHeapState)?;
+        }
+        let text_origin = Point {
+            x: origin.x + (line.marker_width + line.image_width) as i32,
+            y: origin.y,
+        };
         graphics
-            .draw_text(
-                font,
-                text,
-                Point {
-                    x: horizontal_padding as i32,
-                    y: (content_top + row as u32 * line_step) as i32,
-                },
-                0,
-            )
+            .draw_text(font, line.text, text_origin, 0)
             .map_err(map_text_error)?;
+        if line.ellipsis != 0 {
+            graphics
+                .draw_text(
+                    font,
+                    &ELLIPSIS[..line.ellipsis],
+                    Point {
+                        x: text_origin.x + measure_units(line.text, font) as i32,
+                        y: origin.y,
+                    },
+                    0,
+                )
+                .map_err(map_text_error)?;
+        }
     }
     Ok(scroll as u32)
 }
@@ -143,20 +202,81 @@ fn content_lines<'a>(
     items: impl Iterator<Item = ItemRow<'a>>,
     width: u32,
     font: BitmapFont,
-) -> impl Iterator<Item = (&'a [u16], u32)> {
-    items
-        .flat_map(|item| {
-            let text_color = if item.read_only {
+) -> impl Iterator<Item = ContentLine<'a>> {
+    items.flat_map(move |item| {
+        let label = item
+            .label
+            .into_iter()
+            .flat_map(move |units| text_lines(units, LABEL_COLOR, width, font, None));
+        let value = item.text.into_iter().flat_map(move |units| {
+            let color = if item.read_only {
                 READ_ONLY_COLOR
             } else {
                 TEXT_COLOR
             };
-            [(item.label, LABEL_COLOR), (item.text, text_color)]
+            text_lines(units, color, width, font, item.choice)
+        });
+        label.chain(value)
+    })
+}
+
+fn text_lines<'a>(
+    units: &'a [u16],
+    color: u32,
+    width: u32,
+    font: BitmapFont,
+    choice: Option<ChoiceRow<'a>>,
+) -> impl Iterator<Item = ContentLine<'a>> {
+    let marker = choice.map_or(&[][..], choice_marker);
+    let marker_width = measure_units(marker, font);
+    let image = choice.and_then(|choice| choice.image);
+    let image_width = image.map_or(0, |image| {
+        (image.dimensions().0.min(CHOICE_IMAGE_EDGE) + 2).min(width.saturating_sub(marker_width))
+    });
+    let available = width.saturating_sub(marker_width + image_width);
+    let lines = choice.map_or(
+        usize::MAX,
+        |choice| {
+            if choice.wrap {
+                CHOICE_WRAP_LINES
+            } else {
+                1
+            }
+        },
+    );
+
+    WrappedLines::new(units, available, font)
+        .take(lines)
+        .enumerate()
+        .map(move |(row, range)| {
+            let text = &units[range.clone()];
+            let (prefix, ellipsis) = if row + 1 == lines && range.end < units.len() {
+                title_layout(&units[range.start..], available, font)
+            } else {
+                (text.len(), 0)
+            };
+            ContentLine {
+                text: &units[range.start..range.start + prefix],
+                color,
+                marker: if row == 0 { marker } else { &[] },
+                marker_width,
+                image: if row == 0 { image } else { None },
+                image_width,
+                ellipsis,
+            }
         })
-        .filter_map(|(units, color)| Some((units?, color)))
-        .flat_map(move |(units, color)| {
-            WrappedLines::new(units, width, font).map(move |range| (&units[range], color))
-        })
+}
+
+fn choice_marker(row: ChoiceRow<'_>) -> &'static [u16] {
+    match (row.kind, row.selected) {
+        (ChoiceGroupKind::Exclusive, true) => &[b'(' as u16, b'*' as u16, b')' as u16, b' ' as u16],
+        (ChoiceGroupKind::Exclusive, false) => {
+            &[b'(' as u16, b' ' as u16, b')' as u16, b' ' as u16]
+        }
+        (ChoiceGroupKind::Multiple, true) => &[b'[' as u16, b'x' as u16, b']' as u16, b' ' as u16],
+        (ChoiceGroupKind::Multiple, false) => &[b'[' as u16, b' ' as u16, b']' as u16, b' ' as u16],
+        (ChoiceGroupKind::Popup, _) => &[b'v' as u16, b' ' as u16],
+    }
 }
 
 fn draw_title(
@@ -345,6 +465,7 @@ mod tests {
             label: None,
             text: Some(&text),
             read_only: false,
+            choice: None,
         });
         let mut screen = Surface::new(40, 18, WHITE).unwrap();
 

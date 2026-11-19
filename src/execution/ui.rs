@@ -721,6 +721,38 @@ pub struct DisplayTextField<'a> {
     pub constraints: i32,
 }
 
+/// A ChoiceGroup in the foreground Form and its visual option data.
+pub struct DisplayChoiceGroup<'a> {
+    pub handle: HostObjectHandle,
+    pub label: Option<&'a [u16]>,
+    pub kind: ChoiceGroupKind,
+    group: &'a choice::ChoiceGroupState,
+    objects: &'a [ObjectRecord],
+}
+
+impl<'a> DisplayChoiceGroup<'a> {
+    /// Enumerates options in guest index order, including closed popup options.
+    pub fn elements(&self) -> impl ExactSizeIterator<Item = DisplayChoiceElement<'a>> + '_ {
+        self.group
+            .elements
+            .iter()
+            .map(|element| DisplayChoiceElement {
+                text: form::string(self.objects, Some(element.text)).expect("live choice label"),
+                image: element
+                    .display_image(self.objects)
+                    .map(RasterImage::surface),
+                selected: element.selected,
+            })
+    }
+}
+
+/// A rendered choice label, its display image and selected state.
+pub struct DisplayChoiceElement<'a> {
+    pub text: &'a [u16],
+    pub image: Option<&'a Surface>,
+    pub selected: bool,
+}
+
 impl SchedulerMachine {
     fn visible_displayable_for_input(&self) -> Option<ObjectId> {
         let ui = self.engine.ui.as_ref()?;
@@ -767,6 +799,103 @@ impl SchedulerMachine {
             })
     }
 
+    /// Lists ChoiceGroups in the foreground Form in guest item order.
+    pub fn visible_choice_groups(&self) -> impl Iterator<Item = DisplayChoiceGroup<'_>> {
+        let objects = &self.engine.objects;
+        self.visible_displayable_for_input()
+            .and_then(|id| form::get(objects, id))
+            .into_iter()
+            .flat_map(|form| form.items.iter().copied())
+            .filter_map(|id| {
+                let group = choice::get(objects, id)?;
+                Some(DisplayChoiceGroup {
+                    handle: self.engine.host_handle(id),
+                    label: form::string(objects, group.item.label),
+                    kind: group.kind,
+                    group,
+                    objects,
+                })
+            })
+    }
+
+    pub(crate) fn select_choice(
+        &mut self,
+        group: HostObjectHandle,
+        index: usize,
+        selected: bool,
+    ) -> Result<bool, SchedulerActivationError> {
+        use SchedulerActivationError as Error;
+        if self.failure.is_some() {
+            return Err(Error::ExecutionFailed);
+        }
+        let id = self
+            .engine
+            .resolve_host_handle(group)
+            .ok_or(Error::InvalidReceiver)?;
+        let group = choice::get(&self.engine.objects, id).ok_or(Error::InvalidReceiver)?;
+        let displayable = self.visible_item_form(group.item.owner)?;
+        if !group
+            .changes_selection(index, selected)
+            .ok_or(Error::InvalidArgument)?
+        {
+            return Ok(false);
+        }
+        self.start_item_state_change(displayable, id)?;
+        self.engine.update_choice_selection(id, index, selected);
+        Ok(true)
+    }
+
+    fn visible_item_form(
+        &self,
+        owner: Option<ObjectId>,
+    ) -> Result<ObjectId, SchedulerActivationError> {
+        use SchedulerActivationError as Error;
+        let displayable = self
+            .visible_displayable_for_input()
+            .filter(|&displayable| owner == Some(displayable))
+            .ok_or(Error::InvalidContext)?;
+        if self
+            .engine
+            .ui
+            .as_ref()
+            .expect("foreground Form")
+            .active
+            .is_some()
+        {
+            return Err(Error::ContextStillActive);
+        }
+        Ok(displayable)
+    }
+
+    fn start_item_state_change(
+        &mut self,
+        displayable: ObjectId,
+        item: ObjectId,
+    ) -> Result<(), SchedulerActivationError> {
+        let Some(receiver) = form::get(&self.engine.objects, displayable)
+            .expect("foreground Form")
+            .listener
+        else {
+            return Ok(());
+        };
+        let context = self.spawn_callback_owned(
+            receiver,
+            form_binding::ITEM_STATE_CHANGED.0,
+            OwnedCallbackArgument::Item(item),
+        )?;
+        self.engine.ui.as_mut().expect("foreground Form").active = Some(UiActivation {
+            context,
+            displayable,
+            kind: ITEM_STATE_EVENT,
+            graphics: None,
+            delivery: Some(UiDelivery {
+                receiver,
+                argument: item,
+            }),
+        });
+        Ok(())
+    }
+
     pub(crate) fn edit_text_field(
         &mut self,
         field: HostObjectHandle,
@@ -782,14 +911,7 @@ impl SchedulerMachine {
             .resolve_host_handle(field)
             .ok_or(Error::InvalidReceiver)?;
         let field = form::field(&self.engine.objects, id).ok_or(Error::InvalidReceiver)?;
-        let displayable = self
-            .visible_displayable_for_input()
-            .filter(|&owner| field.item.owner == Some(owner))
-            .ok_or(Error::InvalidContext)?;
-        let ui = self.engine.ui.as_ref().expect("foreground Form");
-        if ui.active.is_some() {
-            return Err(Error::ContextStillActive);
-        }
+        let displayable = self.visible_item_form(field.item.owner)?;
         if field.constraints & text_field_value::UNEDITABLE != 0
             || text.len() > field.max_size
             || !text_field_value::valid_text(field.constraints, text)
@@ -799,9 +921,6 @@ impl SchedulerMachine {
         if form::string(&self.engine.objects, field.item.text) == Some(text) {
             return Ok(false);
         }
-        let listener = form::get(&self.engine.objects, displayable)
-            .expect("foreground Form")
-            .listener;
         let value = JavaString::from_units(text).map_err(|_| Error::AllocationFailed)?;
         let need = gc::AllocationNeed::String(text.len() * 2);
         if gc::under_pressure(&self.engine, need) {
@@ -815,30 +934,11 @@ impl SchedulerMachine {
             .engine
             .allocate_string(value, false)
             .map_err(|_| Error::AllocationFailed)?;
-        if let Some(receiver) = listener {
-            let context = match self.spawn_callback_owned(
-                receiver,
-                form_binding::ITEM_STATE_CHANGED.0,
-                OwnedCallbackArgument::Item(id),
-            ) {
-                Ok(context) => context,
-                Err(error) => {
-                    let discarded = self.engine.objects.pop().expect("new String");
-                    debug_assert_eq!(discarded.id, value);
-                    self.engine.next_object_id = value.0;
-                    return Err(error);
-                }
-            };
-            self.engine.ui.as_mut().expect("foreground Form").active = Some(UiActivation {
-                context,
-                displayable,
-                kind: ITEM_STATE_EVENT,
-                graphics: None,
-                delivery: Some(UiDelivery {
-                    receiver,
-                    argument: id,
-                }),
-            });
+        if let Err(error) = self.start_item_state_change(displayable, id) {
+            let discarded = self.engine.objects.pop().expect("new String");
+            debug_assert_eq!(discarded.id, value);
+            self.engine.next_object_id = value.0;
+            return Err(error);
         }
         self.engine.update_text_field(id, value);
         Ok(true)
@@ -1269,7 +1369,7 @@ pub(super) fn encode(
     ui: &UiState,
     commands: bool,
     game_canvas: bool,
-    text_fields: bool,
+    item_events: bool,
 ) -> Result<(), CheckpointError> {
     let (width, height) = ui.screen.dimensions();
     writer.u32(width as usize)?;
@@ -1325,7 +1425,7 @@ pub(super) fn encode(
         writer.object_id(active.displayable)?;
         writer.u8(active.kind)?;
         writer.object_id(active.graphics.unwrap_or(ObjectId(0)))?;
-        if active.kind == ITEM_STATE_EVENT && !text_fields {
+        if active.kind == ITEM_STATE_EVENT && !item_events {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if let Some(delivery) = active.delivery {
@@ -1355,7 +1455,7 @@ pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     commands: bool,
     game_canvas: bool,
-    text_fields: bool,
+    item_events: bool,
 ) -> Result<UiState, CheckpointError> {
     let width = reader.u32()?;
     let height = reader.u32()?;
@@ -1440,7 +1540,7 @@ pub(super) fn decode(
         let kind = reader.u8()?;
         let graphics = optional_id(reader)?;
         let delivery =
-            if commands && kind == COMMAND_EVENT || text_fields && kind == ITEM_STATE_EVENT {
+            if commands && kind == COMMAND_EVENT || item_events && kind == ITEM_STATE_EVENT {
                 Some(UiDelivery {
                     receiver: reader.object_id()?,
                     argument: reader.object_id()?,
@@ -1640,9 +1740,10 @@ pub(super) fn validate(
             .ok_or(invalid)?;
         let (receiver, (name, descriptor)) = if let Some(delivery) = active.delivery {
             let signature = if active.kind == ITEM_STATE_EVENT {
-                if !form::uses_text(program)
+                if !(form::uses_text(program) || form::uses_choice(program))
                     || !is_instance(delivery.receiver, ClassId::ItemStateListener)
-                    || !is_instance(delivery.argument, ClassId::TextField)
+                    || !(is_instance(delivery.argument, ClassId::TextField)
+                        || is_instance(delivery.argument, ClassId::ChoiceGroup))
                 {
                     return Err(invalid);
                 }

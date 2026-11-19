@@ -1210,6 +1210,7 @@ mod tests {
             boolean_arrays: false,
             forms: false,
             text_fields: false,
+            choices: false,
             byte_io: false,
             strings: false,
             commands: false,

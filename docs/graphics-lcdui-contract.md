@@ -756,6 +756,37 @@ Fresh-process tests restore both queued and partially executed callbacks
 and compare their final state and pixels.
 [ItemStateListener contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/ItemStateListener.html)
 
+## ChoiceGroup selections
+
+Forms admit ChoiceGroup items in EXCLUSIVE, MULTIPLE and POPUP modes.
+Guest calls can construct groups with String and Image arrays, inspect and
+edit the ordered elements, and read or change the selection using indexes
+or boolean arrays. A nonempty exclusive or popup group always has one
+selection. The host chooses the first element when construction or deletion
+requires a default. The group retains up to 1,024 options. Font selection
+depends on the future guest Font binding.
+[ChoiceGroup contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/ChoiceGroup.html)
+
+The original Image identity is returned to guest code. The display retains
+an immutable snapshot from the assignment of a mutable image, so subsequent
+guest drawing into the source cannot change that option's appearance. The
+Form raster shows a selection mark followed by the image and the text. The
+headless viewport crops icons to a 16-pixel square and wraps choice text to
+at most four lines. TEXT_WRAP_OFF requests one line with a truncation
+indicator where space permits. A closed popup shows its currently selected
+option. The host provides the picker.
+[Choice rendering and selection contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Choice.html)
+
+SchedulerMachine.visible_choice_groups supplies scoped handles and option
+metadata for the foreground Form. HeadlessSession.select_choice and
+MidletRuntime.select_choice commit a user selection by option index. Each
+changed selection may deliver itemStateChanged on the same serialized lane
+as TextField. Guest updates, duplicate selections and attempts to deselect
+a single-selection group leave that callback idle. Scheduler checkpoint
+profile 39 preserves each option, selection, image and Form reference and
+validates the callback target and active state on restore.
+[ItemStateListener contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/ItemStateListener.html)
+
 ## Canvas commands
 
 The MIDP 2.0 API contracts define command metadata, reference-based

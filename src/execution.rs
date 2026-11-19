@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod byte_io;
+mod choice;
 mod command;
 mod form;
 mod form_binding;
@@ -27,6 +28,7 @@ mod ui;
 use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use byte_io::{IoCall, IoFault, IoMethod};
+pub use choice::ChoiceGroupKind;
 use command::{CommandCall, CommandConstructor};
 use game_canvas_binding::GameCanvasCall;
 use java_thread::{ThreadCall, ThreadConstructor};
@@ -35,7 +37,7 @@ pub(crate) use rms::{RmsMutation, RmsServiceError};
 use rms_binding::RmsCall;
 use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
-pub use ui::{DisplayCommand, DisplayTextField};
+pub use ui::{DisplayChoiceElement, DisplayChoiceGroup, DisplayCommand, DisplayTextField};
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::classfile::{
@@ -71,6 +73,7 @@ const TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 22;
 const FORM_CHECKPOINT_RUNTIME_VERSION: u16 = 23;
 const TEXT_FIELD_CHECKPOINT_RUNTIME_VERSION: u16 = 24;
 const BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 25;
+const CHOICE_CHECKPOINT_RUNTIME_VERSION: u16 = 26;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -87,6 +90,7 @@ const SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION: u16 = 35;
 const SCHEDULER_FORM_RUNTIME_VERSION: u16 = 36;
 const SCHEDULER_TEXT_FIELD_RUNTIME_VERSION: u16 = 37;
 const SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION: u16 = 38;
+const SCHEDULER_CHOICE_RUNTIME_VERSION: u16 = 39;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -691,6 +695,8 @@ enum ClassId {
     Item,
     StringItem,
     TextField,
+    ChoiceGroup,
+    Choice,
     ItemStateListener,
     Command,
     CommandListener,
@@ -2082,7 +2088,7 @@ impl MethodProgram {
             if self.instructions[start..end].iter().any(|instruction| {
                 matches!(instruction.op, Op::Call(id) if methods.get(id).is_some_and(|method| {
                     method.constructor
-                        && !matches!(method.owner, ClassId::String | ClassId::TextField)
+                        && !matches!(method.owner, ClassId::String | ClassId::TextField | ClassId::ChoiceGroup)
                         && !byte_io::is_class(method.owner)
                 }))
             }) {
@@ -2385,6 +2391,9 @@ impl MethodProgram {
                 }
                 Op::Form(call) => {
                     let (name, descriptor) = call.signature();
+                    let parameters = call.parameters(environment).ok_or_else(|| {
+                        error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
+                    })?;
                     let result = call.result();
                     let return_type = match result {
                         None => ReturnType::Void,
@@ -2395,7 +2404,7 @@ impl MethodProgram {
                     if self.owner != call.owner()
                         || self.name != name
                         || self.descriptor != descriptor
-                        || self.parameters.as_slice() != call.parameters()
+                        || self.parameters != parameters
                         || self.return_type != return_type
                         || self.constructor != call.is_constructor()
                         || self.constructor && !out.constructor_super_initialized
@@ -2405,7 +2414,7 @@ impl MethodProgram {
                             PrepareErrorKind::InvalidMethodReference,
                         ));
                     }
-                    for parameter in call.parameters().iter().rev() {
+                    for parameter in parameters.iter().rev() {
                         if !assignable_to(
                             pop_type(&mut out.stack, instruction.pc)?,
                             *parameter,
@@ -3441,8 +3450,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Screen => Some(ClassId::Displayable),
         ClassId::Form => Some(ClassId::Screen),
         ClassId::Item => Some(ClassId::Object),
-        ClassId::StringItem | ClassId::TextField => Some(ClassId::Item),
-        ClassId::ItemStateListener => Some(ClassId::Object),
+        ClassId::StringItem | ClassId::TextField | ClassId::ChoiceGroup => Some(ClassId::Item),
+        ClassId::Choice | ClassId::ItemStateListener => Some(ClassId::Object),
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
@@ -3576,6 +3585,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Item
         | ClassId::StringItem
         | ClassId::TextField
+        | ClassId::ChoiceGroup
+        | ClassId::Choice
         | ClassId::ItemStateListener
         | ClassId::Command
         | ClassId::CommandListener
@@ -3689,6 +3700,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Item => Some("javax.microedition.lcdui.Item"),
         ClassId::StringItem => Some("javax.microedition.lcdui.StringItem"),
         ClassId::TextField => Some("javax.microedition.lcdui.TextField"),
+        ClassId::ChoiceGroup => Some("javax.microedition.lcdui.ChoiceGroup"),
+        ClassId::Choice => Some("javax.microedition.lcdui.Choice"),
         ClassId::ItemStateListener => Some("javax.microedition.lcdui.ItemStateListener"),
         ClassId::Command => Some("javax.microedition.lcdui.Command"),
         ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),
@@ -5741,8 +5754,11 @@ fn build_class_environment(
     rms_binding::register_classes(&mut environment);
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
-    let text_fields = midlet && form::referenced_in_bundle(class_files, true);
-    let form_referenced = midlet && (text_fields || form::referenced_in_bundle(class_files, false));
+    let (form_referenced, text_fields, choices) = if midlet {
+        form::referenced_in_bundle(class_files)
+    } else {
+        (false, false, false)
+    };
     if midlet
         && (command_referenced
             || form_referenced
@@ -5765,7 +5781,7 @@ fn build_class_environment(
     {
         environment.enable_ui();
         if form_referenced {
-            form_binding::register_classes(&mut environment, text_fields);
+            form_binding::register_classes(&mut environment, text_fields, choices);
         }
     }
     if midlet {
@@ -7205,6 +7221,7 @@ fn prepare_bundle_program(
                                     | ClassId::Form
                                     | ClassId::StringItem
                                     | ClassId::TextField
+                                    | ClassId::ChoiceGroup
                             ) || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayOutputStream
                                     && !c.declared_fields.is_empty())
@@ -7891,6 +7908,7 @@ enum ObjectBody {
     Form(form::FormState),
     StringItem(form::ItemState),
     TextField(form::TextFieldState),
+    ChoiceGroup(choice::ChoiceGroupState),
     RecordStore {
         name: String,
         opens: u32,
@@ -7941,7 +7959,8 @@ impl ObjectRecord {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&form.fields),
             ObjectBody::StringItem(item)
-            | ObjectBody::TextField(form::TextFieldState { item, .. }) => Some(&item.fields),
+            | ObjectBody::TextField(form::TextFieldState { item, .. })
+            | ObjectBody::ChoiceGroup(choice::ChoiceGroupState { item, .. }) => Some(&item.fields),
             _ => None,
         }
     }
@@ -7951,7 +7970,10 @@ impl ObjectRecord {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&mut form.fields),
             ObjectBody::StringItem(item)
-            | ObjectBody::TextField(form::TextFieldState { item, .. }) => Some(&mut item.fields),
+            | ObjectBody::TextField(form::TextFieldState { item, .. })
+            | ObjectBody::ChoiceGroup(choice::ChoiceGroupState { item, .. }) => {
+                Some(&mut item.fields)
+            }
             _ => None,
         }
     }
@@ -7966,6 +7988,7 @@ impl ObjectRecord {
             | ObjectBody::Form(_)
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
+            | ObjectBody::ChoiceGroup(_)
             | ObjectBody::RecordStore { .. } => Some(0),
             ObjectBody::IntArray(values) => values.len().checked_mul(4),
             ObjectBody::ByteArray(values) => Some(values.len()),
@@ -7985,6 +8008,7 @@ impl ObjectRecord {
             | ObjectBody::Form(_)
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
+            | ObjectBody::ChoiceGroup(_)
             | ObjectBody::RecordStore { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
@@ -8773,6 +8797,13 @@ impl IntMachine {
                     ..Default::default()
                 }),
                 ClassId::TextField => ObjectBody::TextField(form::TextFieldState {
+                    item: form::ItemState {
+                        fields,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                ClassId::ChoiceGroup => ObjectBody::ChoiceGroup(choice::ChoiceGroupState {
                     item: form::ItemState {
                         fields,
                         ..Default::default()
@@ -12882,7 +12913,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Form => 41,
         ClassId::StringItem => 42,
         ClassId::TextField => 43,
-        ClassId::Screen | ClassId::Item | ClassId::ItemStateListener => {
+        ClassId::ChoiceGroup => 45,
+        ClassId::Screen | ClassId::Item | ClassId::ItemStateListener | ClassId::Choice => {
             unreachable!("abstract types have no heap objects")
         }
         ClassId::Command => 29,
@@ -12958,11 +12990,12 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::GameCanvas)
             .map(|_| ClassId::GameCanvas)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        41..=43 => {
+        41..=43 | 45 => {
             let class = match tag {
                 41 => ClassId::Form,
                 42 => ClassId::StringItem,
-                _ => ClassId::TextField,
+                43 => ClassId::TextField,
+                _ => ClassId::ChoiceGroup,
             };
             environment
                 .class(class)
@@ -13078,10 +13111,13 @@ fn encode_object_record(
         ObjectBody::Display { midlet } if features.ui && object.class == ClassId::Display => {
             writer.object_id(*midlet)?;
         }
-        ObjectBody::Form(_) | ObjectBody::StringItem(_) | ObjectBody::TextField(_)
+        ObjectBody::Form(_)
+        | ObjectBody::StringItem(_)
+        | ObjectBody::TextField(_)
+        | ObjectBody::ChoiceGroup(_)
             if features.forms =>
         {
-            form::encode(writer, &object.body, features.text_fields)?;
+            form::encode(writer, &object.body, features)?;
         }
         ObjectBody::RecordStore { name, opens }
             if features.rms && object.class == ClassId::RecordStore =>
@@ -13237,7 +13273,7 @@ fn decode_object_record(
         if !features.forms || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        form::decode(reader, base, features.text_fields)?
+        form::decode(reader, base, features)?
     } else if class == ClassId::RecordStore {
         if !features.rms || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -13467,6 +13503,7 @@ fn uses_reference_checks(program: &IntProgram) -> bool {
 
 fn uses_lcdui(program: &IntProgram) -> bool {
     game_canvas_binding::uses(program)
+        || form::uses_choice(program)
         || program_references_class(program, is_lcdui_class)
         || program
             .methods
@@ -13477,6 +13514,7 @@ fn uses_lcdui(program: &IntProgram) -> bool {
 
 fn uses_strings(program: &IntProgram) -> bool {
     form::uses_text(program)
+        || form::uses_choice(program)
         || program_references_class(program, |class| class == ClassId::String)
         || program
             .methods
@@ -13539,6 +13577,7 @@ struct HeapFeatures {
     boolean_arrays: bool,
     forms: bool,
     text_fields: bool,
+    choices: bool,
     strings: bool,
     commands: bool,
     byte_io: bool,
@@ -13555,6 +13594,10 @@ struct HeapFeatures {
 }
 
 impl HeapFeatures {
+    fn item_events(self) -> bool {
+        self.text_fields || self.choices
+    }
+
     fn of(program: &IntProgram) -> Self {
         Self {
             floats: uses_floats(program),
@@ -13562,6 +13605,7 @@ impl HeapFeatures {
             boolean_arrays: uses_boolean_arrays(program),
             forms: form::uses(program),
             text_fields: form::uses_text(program),
+            choices: form::uses_choice(program),
             strings: uses_strings(program),
             commands: command::uses(program),
             byte_io: byte_io::uses(program),
@@ -13589,7 +13633,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.boolean_arrays {
+        if self.choices {
+            CHOICE_CHECKPOINT_RUNTIME_VERSION
+        } else if self.boolean_arrays {
             BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION
         } else if self.text_fields {
             TEXT_FIELD_CHECKPOINT_RUNTIME_VERSION
@@ -13683,7 +13729,9 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_boolean_arrays(program) {
+    if form::uses_choice(program) {
+        SCHEDULER_CHOICE_RUNTIME_VERSION
+    } else if uses_boolean_arrays(program) {
         SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
     } else if form::uses_text(program) {
         SCHEDULER_TEXT_FIELD_RUNTIME_VERSION
@@ -13842,7 +13890,7 @@ fn encode_scheduler_checkpoint(
                 .ok_or(CheckpointError::UnsupportedState)?,
             features.commands,
             game_canvas_binding::uses(&machine.engine.program),
-            features.text_fields,
+            features.item_events(),
         )?;
     }
     let active_monitors = machine
@@ -14029,6 +14077,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_FORM_RUNTIME_VERSION
             | SCHEDULER_TEXT_FIELD_RUNTIME_VERSION
             | SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_CHOICE_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -14077,6 +14126,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_FORM_RUNTIME_VERSION
             | SCHEDULER_TEXT_FIELD_RUNTIME_VERSION
             | SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_CHOICE_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -14190,7 +14240,7 @@ fn decode_scheduler_checkpoint(
             &mut reader,
             features.commands,
             game_canvas_binding::uses(program),
-            features.text_fields,
+            features.item_events(),
         )?)
     } else {
         None
@@ -15555,7 +15605,10 @@ fn validate_object_graph(
             }
         } else if matches!(
             object.body,
-            ObjectBody::Form(_) | ObjectBody::StringItem(_) | ObjectBody::TextField(_)
+            ObjectBody::Form(_)
+                | ObjectBody::StringItem(_)
+                | ObjectBody::TextField(_)
+                | ObjectBody::ChoiceGroup(_)
         ) {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -17242,6 +17295,7 @@ mod tests {
                 boolean_arrays: false,
                 forms: false,
                 text_fields: false,
+                choices: false,
                 byte_io: false,
                 strings: false,
                 commands: false,
@@ -17319,6 +17373,7 @@ mod tests {
                         boolean_arrays: false,
                         forms: false,
                         text_fields: false,
+                        choices: false,
                         byte_io: false,
                         strings: false,
                         commands: false,
@@ -19926,6 +19981,7 @@ mod tests {
             boolean_arrays: false,
             forms: false,
             text_fields: false,
+            choices: false,
             byte_io: false,
             strings: false,
             commands: false,

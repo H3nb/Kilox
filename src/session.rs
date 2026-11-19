@@ -227,6 +227,22 @@ impl<'a> HeadlessSession<'a> {
         self.scheduler.edit_text_field(field, text)
     }
 
+    /// Commits the user's selected state for an option in a foreground ChoiceGroup.
+    ///
+    /// Returns true when the option state changes. Exclusive and popup groups
+    /// keep one selected element while nonempty. A busy UI allows retry.
+    pub fn select_choice(
+        &mut self,
+        group: HostObjectHandle,
+        index: usize,
+        selected: bool,
+    ) -> Result<bool, SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
+        self.scheduler.select_choice(group, index, selected)
+    }
+
     /// Sets the host foreground grant at the next UI callback boundary.
     /// A denial remains binding across guest requests and restore; pause defers delivery.
     pub fn set_foreground(&mut self, foreground: bool) -> Result<(), SchedulerActivationError> {

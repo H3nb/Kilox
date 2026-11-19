@@ -9,12 +9,40 @@ const ITEM_NAME: &[u8] = b"javax/microedition/lcdui/Item";
 const STRING_ITEM_NAME: &[u8] = b"javax/microedition/lcdui/StringItem";
 const TEXT_FIELD_NAME: &[u8] = b"javax/microedition/lcdui/TextField";
 const ITEM_STATE_LISTENER_NAME: &[u8] = b"javax/microedition/lcdui/ItemStateListener";
+const CHOICE_GROUP_NAME: &[u8] = b"javax/microedition/lcdui/ChoiceGroup";
+const CHOICE_NAME: &[u8] = b"javax/microedition/lcdui/Choice";
 
 const FORM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;)V");
 const STRING_ITEM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;)V");
 const TEXT_FIELD_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;II)V");
 pub(super) const ITEM_STATE_CHANGED: (&[u8], &[u8]) =
     (b"itemStateChanged", b"(Ljavax/microedition/lcdui/Item;)V");
+const CHOICE_METHODS: &[(&[u8], &[u8])] = &[
+    (b"size", b"()I"),
+    (
+        b"append",
+        b"(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I",
+    ),
+    (
+        b"insert",
+        b"(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V",
+    ),
+    (
+        b"set",
+        b"(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V",
+    ),
+    (b"delete", b"(I)V"),
+    (b"deleteAll", b"()V"),
+    (b"getString", b"(I)Ljava/lang/String;"),
+    (b"getImage", b"(I)Ljavax/microedition/lcdui/Image;"),
+    (b"isSelected", b"(I)Z"),
+    (b"getSelectedIndex", b"()I"),
+    (b"setSelectedIndex", b"(IZ)V"),
+    (b"getSelectedFlags", b"([Z)I"),
+    (b"setSelectedFlags", b"([Z)V"),
+    (b"getFitPolicy", b"()I"),
+    (b"setFitPolicy", b"(I)V"),
+];
 
 const CALLS: &[Call] = &[
     Call::FormInit,
@@ -41,6 +69,23 @@ const CALLS: &[Call] = &[
     Call::GetConstraints,
     Call::SetConstraints,
     Call::SetItemStateListener,
+    Call::ChoiceGroupInit,
+    Call::ChoiceGroupInitElements,
+    Call::ChoiceAppend,
+    Call::ChoiceInsert,
+    Call::ChoiceSet,
+    Call::ChoiceDelete,
+    Call::ChoiceDeleteAll,
+    Call::ChoiceSize,
+    Call::ChoiceGetString,
+    Call::ChoiceGetImage,
+    Call::ChoiceIsSelected,
+    Call::ChoiceGetSelectedIndex,
+    Call::ChoiceSetSelectedIndex,
+    Call::ChoiceGetSelectedFlags,
+    Call::ChoiceSetSelectedFlags,
+    Call::ChoiceGetFitPolicy,
+    Call::ChoiceSetFitPolicy,
 ];
 
 pub(super) const METHOD_ALLOWANCE: usize = CALLS.len() + 2;
@@ -79,6 +124,23 @@ pub(super) enum Call {
     GetConstraints,
     SetConstraints,
     SetItemStateListener,
+    ChoiceGroupInit,
+    ChoiceGroupInitElements,
+    ChoiceAppend,
+    ChoiceInsert,
+    ChoiceSet,
+    ChoiceDelete,
+    ChoiceDeleteAll,
+    ChoiceSize,
+    ChoiceGetString,
+    ChoiceGetImage,
+    ChoiceIsSelected,
+    ChoiceGetSelectedIndex,
+    ChoiceSetSelectedIndex,
+    ChoiceGetSelectedFlags,
+    ChoiceSetSelectedFlags,
+    ChoiceGetFitPolicy,
+    ChoiceSetFitPolicy,
 }
 
 impl Call {
@@ -103,6 +165,23 @@ impl Call {
             | Self::TextSize
             | Self::GetConstraints
             | Self::SetConstraints => ClassId::TextField,
+            Self::ChoiceGroupInit
+            | Self::ChoiceGroupInitElements
+            | Self::ChoiceAppend
+            | Self::ChoiceInsert
+            | Self::ChoiceSet
+            | Self::ChoiceDelete
+            | Self::ChoiceDeleteAll
+            | Self::ChoiceSize
+            | Self::ChoiceGetString
+            | Self::ChoiceGetImage
+            | Self::ChoiceIsSelected
+            | Self::ChoiceGetSelectedIndex
+            | Self::ChoiceSetSelectedIndex
+            | Self::ChoiceGetSelectedFlags
+            | Self::ChoiceSetSelectedFlags
+            | Self::ChoiceGetFitPolicy
+            | Self::ChoiceSetFitPolicy => ClassId::ChoiceGroup,
             Self::GetLabel | Self::SetLabel => ClassId::Item,
             Self::GetTitle => ClassId::Displayable,
         }
@@ -137,47 +216,59 @@ impl Call {
                 b"setItemStateListener",
                 b"(Ljavax/microedition/lcdui/ItemStateListener;)V",
             ),
+            Self::ChoiceGroupInit => (b"<init>", b"(Ljava/lang/String;I)V"),
+            Self::ChoiceGroupInitElements => (
+                b"<init>",
+                b"(Ljava/lang/String;I[Ljava/lang/String;[Ljavax/microedition/lcdui/Image;)V",
+            ),
+            Self::ChoiceAppend => (
+                b"append",
+                b"(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I",
+            ),
+            Self::ChoiceInsert => (
+                b"insert",
+                b"(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V",
+            ),
+            Self::ChoiceSet => (
+                b"set",
+                b"(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V",
+            ),
+            Self::ChoiceDelete => (b"delete", b"(I)V"),
+            Self::ChoiceDeleteAll => (b"deleteAll", b"()V"),
+            Self::ChoiceSize => (b"size", b"()I"),
+            Self::ChoiceGetString => (b"getString", b"(I)Ljava/lang/String;"),
+            Self::ChoiceGetImage => (b"getImage", b"(I)Ljavax/microedition/lcdui/Image;"),
+            Self::ChoiceIsSelected => (b"isSelected", b"(I)Z"),
+            Self::ChoiceGetSelectedIndex => (b"getSelectedIndex", b"()I"),
+            Self::ChoiceSetSelectedIndex => (b"setSelectedIndex", b"(IZ)V"),
+            Self::ChoiceGetSelectedFlags => (b"getSelectedFlags", b"([Z)I"),
+            Self::ChoiceSetSelectedFlags => (b"setSelectedFlags", b"([Z)V"),
+            Self::ChoiceGetFitPolicy => (b"getFitPolicy", b"()I"),
+            Self::ChoiceSetFitPolicy => (b"setFitPolicy", b"(I)V"),
         }
     }
 
-    pub(super) fn parameters(self) -> &'static [ValueType] {
-        use ValueType::{Int, Reference};
-        match self {
-            Self::FormInit => &[Reference(ClassId::String)],
-            Self::StringItemInit => &[Reference(ClassId::String), Reference(ClassId::String)],
-            Self::TextFieldInit => &[
-                Reference(ClassId::String),
-                Reference(ClassId::String),
-                Int,
-                Int,
-            ],
-            Self::AppendItem => &[Reference(ClassId::Item)],
-            Self::AppendString | Self::SetLabel | Self::SetText | Self::SetString => {
-                &[Reference(ClassId::String)]
-            }
-            Self::Insert | Self::Set => &[Int, Reference(ClassId::Item)],
-            Self::SetMaxSize | Self::SetConstraints => &[Int],
-            Self::SetItemStateListener => &[Reference(ClassId::ItemStateListener)],
-            Self::Get | Self::Delete => &[Int],
-            Self::Size
-            | Self::DeleteAll
-            | Self::GetLabel
-            | Self::GetText
-            | Self::GetTitle
-            | Self::GetString
-            | Self::GetMaxSize
-            | Self::TextSize
-            | Self::GetConstraints => &[],
-        }
+    pub(super) fn parameters(self, environment: &ClassEnvironment) -> Option<Vec<ValueType>> {
+        parse_reference_descriptor_in(self.signature().1, environment)
+            .map(|(parameters, _)| parameters)
     }
 
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::AppendItem | Self::AppendString | Self::Size => Some(ValueType::Int),
+            Self::ChoiceAppend
+            | Self::ChoiceSize
+            | Self::ChoiceGetSelectedIndex
+            | Self::ChoiceGetSelectedFlags
+            | Self::ChoiceGetFitPolicy => Some(ValueType::Int),
+            Self::ChoiceGetImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::ChoiceIsSelected => Some(ValueType::Int),
             Self::Get => Some(ValueType::Reference(ClassId::Item)),
-            Self::GetLabel | Self::GetText | Self::GetTitle | Self::GetString => {
-                Some(ValueType::Reference(ClassId::String))
-            }
+            Self::GetLabel
+            | Self::GetText
+            | Self::GetTitle
+            | Self::GetString
+            | Self::ChoiceGetString => Some(ValueType::Reference(ClassId::String)),
             Self::GetMaxSize | Self::SetMaxSize | Self::TextSize | Self::GetConstraints => {
                 Some(ValueType::Int)
             }
@@ -192,14 +283,27 @@ impl Call {
             | Self::SetText
             | Self::SetString
             | Self::SetConstraints
-            | Self::SetItemStateListener => None,
+            | Self::SetItemStateListener
+            | Self::ChoiceGroupInit
+            | Self::ChoiceGroupInitElements
+            | Self::ChoiceInsert
+            | Self::ChoiceSet
+            | Self::ChoiceDelete
+            | Self::ChoiceDeleteAll
+            | Self::ChoiceSetSelectedIndex
+            | Self::ChoiceSetSelectedFlags
+            | Self::ChoiceSetFitPolicy => None,
         }
     }
 
     pub(super) fn is_constructor(self) -> bool {
         matches!(
             self,
-            Self::FormInit | Self::StringItemInit | Self::TextFieldInit
+            Self::FormInit
+                | Self::StringItemInit
+                | Self::TextFieldInit
+                | Self::ChoiceGroupInit
+                | Self::ChoiceGroupInitElements
         )
     }
 
@@ -220,6 +324,26 @@ impl Call {
             Self::TextFieldInit | Self::SetString | Self::SetMaxSize | Self::SetConstraints => {
                 class == ClassId::IllegalArgumentException
             }
+            Self::ChoiceGroupInit => class == ClassId::IllegalArgumentException,
+            Self::ChoiceGroupInitElements => matches!(
+                class,
+                ClassId::IllegalArgumentException | ClassId::NullPointerException
+            ),
+            Self::ChoiceAppend => class == ClassId::NullPointerException,
+            Self::ChoiceInsert | Self::ChoiceSet => matches!(
+                class,
+                ClassId::IndexOutOfBoundsException | ClassId::NullPointerException
+            ),
+            Self::ChoiceDelete
+            | Self::ChoiceGetString
+            | Self::ChoiceGetImage
+            | Self::ChoiceIsSelected
+            | Self::ChoiceSetSelectedIndex => class == ClassId::IndexOutOfBoundsException,
+            Self::ChoiceGetSelectedFlags | Self::ChoiceSetSelectedFlags => matches!(
+                class,
+                ClassId::IllegalArgumentException | ClassId::NullPointerException
+            ),
+            Self::ChoiceSetFitPolicy => class == ClassId::IllegalArgumentException,
             Self::FormInit
             | Self::StringItemInit
             | Self::Size
@@ -233,7 +357,11 @@ impl Call {
             | Self::GetMaxSize
             | Self::TextSize
             | Self::GetConstraints
-            | Self::SetItemStateListener => false,
+            | Self::SetItemStateListener
+            | Self::ChoiceDeleteAll
+            | Self::ChoiceSize
+            | Self::ChoiceGetSelectedIndex
+            | Self::ChoiceGetFitPolicy => false,
         }
     }
 }
@@ -247,10 +375,16 @@ pub(super) fn is_class(class: ClassId) -> bool {
             | ClassId::StringItem
             | ClassId::TextField
             | ClassId::ItemStateListener
+            | ClassId::ChoiceGroup
+            | ClassId::Choice
     )
 }
 
-pub(super) fn register_classes(environment: &mut ClassEnvironment, text_fields: bool) {
+pub(super) fn register_classes(
+    environment: &mut ClassEnvironment,
+    text_fields: bool,
+    choices: bool,
+) {
     for (id, name, superclass, access_flags) in [
         (ClassId::Screen, SCREEN_NAME, ClassId::Displayable, 0x0401),
         (ClassId::Form, FORM_NAME, ClassId::Screen, 0x0001),
@@ -264,7 +398,9 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, text_fields: 
             0x0601,
         ),
     ] {
-        if !text_fields && matches!(id, ClassId::TextField | ClassId::ItemStateListener) {
+        if !text_fields && id == ClassId::TextField
+            || !text_fields && !choices && id == ClassId::ItemStateListener
+        {
             continue;
         }
         environment.by_name.insert(name.to_vec(), id);
@@ -276,6 +412,40 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, text_fields: 
             interfaces: Vec::new(),
             is_interface: access_flags & 0x0200 != 0,
             is_abstract: access_flags & 0x0400 != 0,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
+        });
+    }
+    if choices {
+        environment
+            .by_name
+            .insert(CHOICE_NAME.to_vec(), ClassId::Choice);
+        environment.bootstrap.push(ClassInfo {
+            id: ClassId::Choice,
+            name: CHOICE_NAME.to_vec(),
+            access_flags: 0x0601,
+            superclass: Some(ClassId::Object),
+            interfaces: Vec::new(),
+            is_interface: true,
+            is_abstract: true,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
+        });
+        environment
+            .by_name
+            .insert(CHOICE_GROUP_NAME.to_vec(), ClassId::ChoiceGroup);
+        environment.bootstrap.push(ClassInfo {
+            id: ClassId::ChoiceGroup,
+            name: CHOICE_GROUP_NAME.to_vec(),
+            access_flags: 0x0001,
+            superclass: Some(ClassId::Item),
+            interfaces: vec![ClassId::Choice],
+            is_interface: false,
+            is_abstract: false,
             instance_field_count: 0,
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),
@@ -309,6 +479,11 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
             ITEM_STATE_CHANGED.1,
             0x0401,
         );
+    }
+    if environment.class(ClassId::Choice).is_some() {
+        for &(name, descriptor) in CHOICE_METHODS {
+            declare(environment, ClassId::Choice, name, descriptor, 0x0401);
+        }
     }
     for &call in CALLS {
         if environment.class(call.owner()).is_none()
@@ -396,7 +571,10 @@ pub(super) fn enqueue_builtin(
         if call.is_constructor() {
             let parent_owner = match call {
                 Call::FormInit => ClassId::Screen,
-                Call::StringItemInit | Call::TextFieldInit => ClassId::Item,
+                Call::StringItemInit
+                | Call::TextFieldInit
+                | Call::ChoiceGroupInit
+                | Call::ChoiceGroupInitElements => ClassId::Item,
                 _ => unreachable!("non-constructor Form call"),
             };
             let parent = queue
@@ -410,9 +588,15 @@ pub(super) fn enqueue_builtin(
                 })
                 .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
             let parent = enqueue_builtin(parent_owner, parent, queue, pc)?;
-            constructor_method(call, parent, declaration.access_flags)
+            let parameters = call
+                .parameters(queue.environment)
+                .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+            constructor_method(call, parent, declaration.access_flags, parameters)
         } else {
-            call_method(call, declaration.access_flags)
+            let parameters = call
+                .parameters(queue.environment)
+                .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+            call_method(call, declaration.access_flags, parameters)
         }
     };
 
@@ -431,8 +615,12 @@ pub(super) fn enqueue_builtin(
     Ok(id)
 }
 
-fn constructor_method(call: Call, parent: usize, access_flags: u16) -> MethodProgram {
-    let parameters = call.parameters();
+fn constructor_method(
+    call: Call,
+    parent: usize,
+    access_flags: u16,
+    parameters: Vec<ValueType>,
+) -> MethodProgram {
     let mut instructions = vec![
         Instruction {
             pc: 0,
@@ -448,7 +636,7 @@ fn constructor_method(call: Call, parent: usize, access_flags: u16) -> MethodPro
         },
     ];
     let mut local = 1;
-    for &parameter in parameters {
+    for &parameter in &parameters {
         instructions.push(Instruction {
             pc: instructions.len(),
             op: load_op(parameter, local),
@@ -468,7 +656,7 @@ fn constructor_method(call: Call, parent: usize, access_flags: u16) -> MethodPro
         instructions,
         max_stack: local,
         max_locals: local,
-        parameters: parameters.to_vec(),
+        parameters,
         return_type: ReturnType::Void,
         owner: call.owner(),
         access_flags,
@@ -482,15 +670,14 @@ fn constructor_method(call: Call, parent: usize, access_flags: u16) -> MethodPro
     }
 }
 
-fn call_method(call: Call, access_flags: u16) -> MethodProgram {
+fn call_method(call: Call, access_flags: u16, parameters: Vec<ValueType>) -> MethodProgram {
     let (name, descriptor) = call.signature();
-    let parameters = call.parameters();
     let mut instructions = vec![Instruction {
         pc: 0,
         op: Op::LoadReference(0),
     }];
     let mut local = 1;
-    for &parameter in parameters {
+    for &parameter in &parameters {
         instructions.push(Instruction {
             pc: instructions.len(),
             op: load_op(parameter, local),
@@ -516,7 +703,7 @@ fn call_method(call: Call, access_flags: u16) -> MethodProgram {
         instructions,
         max_stack: local,
         max_locals: local,
-        parameters: parameters.to_vec(),
+        parameters,
         return_type: match result {
             None => ReturnType::Void,
             Some(ValueType::Int) => ReturnType::Int,

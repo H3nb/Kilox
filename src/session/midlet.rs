@@ -406,6 +406,22 @@ impl<'a> MidletRuntime<'a> {
             .map_err(MidletError::Activation)
     }
 
+    /// Commits a selection on the foreground Form of an active MIDlet.
+    pub fn select_choice(
+        &mut self,
+        group: HostObjectHandle,
+        index: usize,
+        selected: bool,
+    ) -> Result<bool, MidletError> {
+        self.check_request()?;
+        if self.state() != Some(MidletState::Active) {
+            return Err(MidletError::InvalidState);
+        }
+        self.session
+            .select_choice(group, index, selected)
+            .map_err(MidletError::Activation)
+    }
+
     /// Queues logical key input; emulator pause preserves it without delivery.
     pub fn enqueue_input(&mut self, input: super::TimedInput) -> Result<(), TimelineError> {
         self.session.enqueue_input(input)

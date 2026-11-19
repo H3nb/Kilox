@@ -8,6 +8,7 @@ pub(super) enum AllocationNeed {
     Array(usize),
     String(usize),
     Image(usize),
+    ImageBatch { objects: usize, bytes: usize },
 }
 
 pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
@@ -111,7 +112,11 @@ pub(super) fn allocation_need(
 }
 
 pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool {
-    if engine.objects.len() >= MAX_OBJECTS {
+    let object_count = match need {
+        AllocationNeed::ImageBatch { objects, .. } => objects,
+        _ => 1,
+    };
+    if engine.objects.len().saturating_add(object_count) > MAX_OBJECTS {
         return true;
     }
     match need {
@@ -133,7 +138,10 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
             .try_fold(0usize, |sum, object| sum.checked_add(object.array_bytes()?))
             .and_then(|used| used.checked_add(requested))
             .is_none_or(|total| total > MAX_ARRAY_PAYLOAD_BYTES),
-        AllocationNeed::Image(requested) => engine
+        AllocationNeed::Image(requested)
+        | AllocationNeed::ImageBatch {
+            bytes: requested, ..
+        } => engine
             .objects
             .iter()
             .try_fold(0usize, |sum, object| {
@@ -249,6 +257,19 @@ impl<'a> Marker<'a> {
                 | ObjectBody::TextField(form::TextFieldState { item, .. }) => {
                     for id in [item.label, item.text, item.owner].into_iter().flatten() {
                         self.object(id)?;
+                    }
+                }
+                ObjectBody::ChoiceGroup(group) => {
+                    for id in [group.item.label, group.item.owner].into_iter().flatten() {
+                        self.object(id)?;
+                    }
+                    for element in &group.elements {
+                        for id in [Some(element.text), element.source, element.snapshot]
+                            .into_iter()
+                            .flatten()
+                        {
+                            self.object(id)?;
+                        }
                     }
                 }
                 ObjectBody::Instance(_)
@@ -546,6 +567,23 @@ mod tests {
                     GraphicsTarget::Image(image) => image.0 += 1,
                     GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
                 },
+                ObjectBody::ChoiceGroup(group) => {
+                    for id in [&mut group.item.label, &mut group.item.owner]
+                        .into_iter()
+                        .flatten()
+                    {
+                        id.0 += 1;
+                    }
+                    for element in &mut group.elements {
+                        element.text.0 += 1;
+                        for id in [&mut element.source, &mut element.snapshot]
+                            .into_iter()
+                            .flatten()
+                        {
+                            id.0 += 1;
+                        }
+                    }
+                }
                 ObjectBody::Instance(_)
                 | ObjectBody::String { .. }
                 | ObjectBody::IntArray(_)
