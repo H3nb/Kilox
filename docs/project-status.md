@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `93a6aa3` passed formatting,
-strict all-target Clippy and 594 tests in the locked offline Cargo suite on
+runtime. The application and test code at `2dd124e` passed formatting,
+strict all-target Clippy and 598 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -39,6 +39,9 @@ Windows MSVC.
   [Multidimensional arrays](wp02-execution-contract.md#local-reference-array-execution)
   support ragged rows, covariance and bounded tree allocation. A packaged
   MIDlet restores aliased and partially allocated rows in a fresh process.
+  The [operand stack](wp02-execution-contract.md#operand-stack-permutations)
+  admits all category forms of the duplication and exchange instructions.
+  A fresh process resumes a long array store after `dup2_x2`.
   All eight primitive element kinds support loads, stores and array copy.
   A packaged MIDlet restores `long[]`, `float[][]`, and `double[]` with
   signed zeros, NaN, subnormals and wide arguments in a suspended call.
@@ -178,7 +181,8 @@ Twelve hit class-reference resolution and seven reach field-descriptor
 admission. Three MIDP 2.0 pairs now pass `short[][]`, `long[]`, LCDUI
 `Font`, class-initializer declarations, package-private methods, and CLDC
 `Thread.setPriority(int)`. They now resolve MIDP `Canvas.getGameAction(int)`
-through a guest subclass and first stop at JVM instruction `dup_x1` (0x5a).
+through a guest subclass, pass JVM stack permutation decoding, and first stop
+at CLDC `String.equalsIgnoreCase(String)`.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
