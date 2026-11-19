@@ -447,15 +447,15 @@ log, never inferred from the new process's wall clock.
 | Exact CLDC 1.1 / 1.1.1 and MIDP threading crosswalk plus reviewed use terms | Any compatibility or implementation-rights claim | The API pages and inherited JVMS clauses do not settle final JSR amendments or rights. |
 | Per-thread call stacks, outcomes, shared VM state, inspection and budgeted scheduler | Any concurrent guest execution | W17 supplies a private multi-root backend before Java Thread APIs; it proves only that scheduler subset. |
 | Generic admission and ordered access for supported volatile fields | Busy-wait visibility in the first fixture | Scheduler preparation admits `ACC_VOLATILE` generically for supported field types. The global instruction order supplies this slice's access order; no broader memory-model claim follows. |
-| `Thread` objects, scheduling integration, and exact `Thread.start()` / `run()V` behavior | Real CLDC `Thread` support | W21 admits supplied public classes, selected inherited fields, `invokevirtual`, and public abstract `invokeinterface` targets. A bounded CLDC 1.1 `Runnable.run()V` bootstrap declaration now dispatches to a guest implementation through the ordinary interface path and survives singleton checkpoint/restore. No Thread class/API, loader, or CLDC linkage timing is implemented. Do not replace these signatures with test intrinsics. |
-| Thread/Object exception identities beyond the fixed monitor errors (`IllegalThreadStateException`, `InterruptedException`, remaining null/runtime failures) | Observable API errors from start, wait, interrupt or monitor operations | W20 adds monitor NPE and `IllegalMonitorStateException`; host execution failures remain distinct. Add only identities needed by admitted behavior. |
+| `Thread` objects, scheduling integration, and exact `Thread.start()` / `run()V` behavior | Real CLDC `Thread` support | The [local guest Thread slice](#local-guest-thread-slice) builds on W21 virtual and interface dispatch. Dynamic class loading and full CLDC linkage timing remain open. |
+| Thread/Object exception identities beyond the fixed monitor errors (`IllegalThreadStateException`, `InterruptedException`, remaining null/runtime failures) | Observable API errors from start, wait, interrupt or monitor operations | Duplicate start throws `IllegalThreadStateException`. The runtime admits the `InterruptedException` type. Interruption and the corresponding exception delivery remain open. |
 | Implicit synchronized-method entry/exit, `Class` objects and initialization locks for static synchronization | Synchronized methods, wait/notify, joins and concurrent class initialization | W20 owns explicit monitorenter/exit state only. Class initialization is a completed precondition; no `Class` objects exist. |
-| Timer input, deadlines and wake ordering | `sleep(long)`, timed `wait` and real-time mapping | The local session probe suspends a context on a virtual deadline and restores timer order. CLDC time conversions and real-time mapping remain open. |
+| Timer input, deadlines and wake ordering | `sleep(long)`, timed `wait` and real-time mapping | `Thread.sleep(long)` converts milliseconds to checked virtual deadlines and uses the recoverable session timer queue. Timed `wait` and real-time hosting remain open. |
 | Per-thread host pending records and activation-safe multi-request delivery | Any host/native call reachable by multiple guest threads | W15 stores one pending request. First backend rejects host hooks in its multi-entry program. |
 | Versioned whole-scheduler snapshots and atomic restore | G4 checkpoint claims | W21 adds a bounded v7 closed-bundle, dynamic-class, monitor/blocked-state codec; time, wait-set, Thread and host multi-request state remain outside it. |
 
-The current implementation is a **scheduler-backend feasibility slice**,
-not Java `Thread` support. Its private launch plan selects two to 64 unique
+The original scheduler-backend feasibility slice uses a private launch plan
+that selects two to 64 unique
 static `()I` entry tuples from one multi-root-prepared closed class bundle. One
 atomic launch transition creates every logical context and root frame before
 guest execution. At the first checkpointable state, the first ordered entry is
@@ -787,6 +787,29 @@ full G4, G5, G3 acceptance or rights.
   native/service operation. No scheduler-only result can establish G5.
 - Close the applicable JSR implementation-use review before public conformance
   claims or distribution. This document is not a legal determination.
+
+## Local guest Thread slice
+
+`Thread()` and `Thread(Runnable)` create VM-owned objects. `Thread.start()`
+queues one independent context with the receiver's selected `run()` as its
+root. The base `run()` calls the constructor-supplied target synchronously
+through ordinary `Runnable.run()` dispatch. `isAlive()` reports the started,
+live state. On termination, the scheduler retires the context and the object
+retains its start history. A second `start()` throws
+`IllegalThreadStateException`. [CLDC 1.1 Thread API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html)
+
+The scheduler uses equal-priority round-robin dispatch. `yield()` ends the
+current quantum. Positive `sleep(long)` uses the session's virtual clock and
+preserves monitor ownership. The local policy treats zero milliseconds as
+a yield and rejects delays beyond the virtual clock horizon before registering
+a timer. Named constructors, priority control, `currentThread()`, `join()`,
+interruption, and host elapsed-time mapping remain open.
+
+Scheduler checkpoint profile 31 records active VM context–Thread object
+associations and checks them against live object state and the prepared
+`run()` method before restore. The guest-only fixture exercises subclass and
+target dispatch, liveness across a three-second virtual sleep, completion, and
+duplicate-start rejection after continuation in a fresh process.
 
 ## Local Canvas event lane
 

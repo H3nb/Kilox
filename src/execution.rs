@@ -9,15 +9,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod byte_io;
 mod command;
 mod gc;
+mod java_thread;
 mod lcdui;
 mod stack_map;
 mod strings;
 mod switch;
+mod thread_scheduler;
 mod ui;
 use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use byte_io::{IoCall, IoFault, IoMethod};
 use command::{CommandCall, CommandConstructor};
+use java_thread::{ThreadCall, ThreadConstructor};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
 use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
@@ -51,6 +54,7 @@ const UI_CHECKPOINT_FORMAT_VERSION: u16 = 10;
 const UI_CHECKPOINT_RUNTIME_VERSION: u16 = 12;
 const SCHEDULER_UI_RUNTIME_VERSION: u16 = 23;
 const COMMAND_CHECKPOINT_RUNTIME_VERSION: u16 = 19;
+const THREAD_CHECKPOINT_RUNTIME_VERSION: u16 = 20;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -59,6 +63,7 @@ const SCHEDULER_STRING_RUNTIME_VERSION: u16 = 27;
 const BYTE_IO_RUNTIME_VERSION: u16 = 18;
 const SCHEDULER_BYTE_IO_RUNTIME_VERSION: u16 = 29;
 const SCHEDULER_COMMAND_RUNTIME_VERSION: u16 = 30;
+const SCHEDULER_THREAD_RUNTIME_VERSION: u16 = 31;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -508,6 +513,8 @@ enum Op {
     CommandInit(CommandConstructor),
     ByteIo(IoCall),
     ByteIoInit(IoMethod),
+    JavaThread(ThreadCall),
+    ThreadInit(ThreadConstructor),
     LoadInt(usize),
     StoreInt(usize),
     LoadLong(usize),
@@ -594,12 +601,15 @@ enum Op {
 enum ClassId {
     Object,
     Runnable,
+    Thread,
     String,
     Throwable,
     Exception,
     RuntimeException,
     NullPointerException,
     IllegalMonitorStateException,
+    IllegalThreadStateException,
+    InterruptedException,
     Midlet,
     MidletStateChangeException,
     IntArray,
@@ -711,7 +721,7 @@ fn protected_field_receiver(
             && environment.is_class_assignable(receiver, caller)
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 22;
+const BOOTSTRAP_CLASS_COUNT: usize = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -777,6 +787,16 @@ impl ClassEnvironment {
                 ClassId::IllegalMonitorStateException,
                 b"java/lang/IllegalMonitorStateException".as_slice(),
                 Some(ClassId::RuntimeException),
+            ),
+            (
+                ClassId::IllegalThreadStateException,
+                b"java/lang/IllegalThreadStateException".as_slice(),
+                Some(ClassId::IllegalArgumentException),
+            ),
+            (
+                ClassId::InterruptedException,
+                b"java/lang/InterruptedException".as_slice(),
+                Some(ClassId::Exception),
             ),
             (ClassId::IntArray, b"[I".as_slice(), Some(ClassId::Object)),
             (ClassId::ByteArray, b"[B".as_slice(), Some(ClassId::Object)),
@@ -870,11 +890,13 @@ impl ClassEnvironment {
             });
             by_name.insert(name.to_vec(), id);
         }
-        Self {
+        let mut environment = Self {
             bootstrap,
             users: Vec::new(),
             by_name,
-        }
+        };
+        java_thread::register_classes(&mut environment);
+        environment
     }
 
     fn one_user_class(name: &[u8]) -> Self {
@@ -2038,6 +2060,17 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::ThreadInit(kind) => {
+                    if !self.constructor
+                        || self.owner != ClassId::Thread
+                        || !out.constructor_super_initialized
+                        || java_thread::ThreadConstructor::resolve(&self.name, &self.descriptor)
+                            != Some(kind)
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
+                    }
+                    vec![index + 1]
+                }
                 Op::CommandInit(_) => {
                     if !self.constructor
                         || self.owner != ClassId::Command
@@ -2062,6 +2095,42 @@ impl MethodProgram {
                         ValueType::Reference(call.owner()),
                         environment,
                     ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
+                Op::JavaThread(call) => {
+                    let (name, descriptor) = call.signature();
+                    if self.owner != ClassId::Thread
+                        || self.constructor
+                        || self.name != name
+                        || self.descriptor != descriptor
+                        || self.is_static != call.is_static()
+                    {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if !call.is_static()
+                        && !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            ValueType::Reference(ClassId::Thread),
+                            environment,
+                        )
+                    {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     if let Some(result) = call.result() {
@@ -2941,6 +3010,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::String
         | ClassId::Image
         | ClassId::Graphics
+        | ClassId::Thread
         | ClassId::Display
         | ClassId::Displayable
         | ClassId::User(_) => Some(ClassId::Object),
@@ -2949,7 +3019,9 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
         ClassId::ArrayIndexOutOfBoundsException => Some(ClassId::IndexOutOfBoundsException),
+        ClassId::IllegalThreadStateException => Some(ClassId::IllegalArgumentException),
         ClassId::Exception => Some(ClassId::Throwable),
+        ClassId::InterruptedException => Some(ClassId::Exception),
         ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
         ClassId::NullPointerException
         | ClassId::IllegalMonitorStateException
@@ -2988,6 +3060,9 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/RuntimeException" => Some(ClassId::RuntimeException),
         b"java/lang/NullPointerException" => Some(ClassId::NullPointerException),
         b"java/lang/IllegalMonitorStateException" => Some(ClassId::IllegalMonitorStateException),
+        b"java/lang/IllegalThreadStateException" => Some(ClassId::IllegalThreadStateException),
+        b"java/lang/InterruptedException" => Some(ClassId::InterruptedException),
+        b"java/lang/Thread" => Some(ClassId::Thread),
         b"[I" => Some(ClassId::IntArray),
         b"[B" => Some(ClassId::ByteArray),
         b"[C" => Some(ClassId::CharArray),
@@ -3022,6 +3097,9 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         ClassId::Midlet
         | ClassId::Runnable
         | ClassId::MidletStateChangeException
+        | ClassId::IllegalThreadStateException
+        | ClassId::InterruptedException
+        | ClassId::Thread
         | ClassId::User(_)
         | ClassId::IntArray
         | ClassId::ByteArray
@@ -3116,6 +3194,9 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::RuntimeException => Some("java.lang.RuntimeException"),
         ClassId::NullPointerException => Some("java.lang.NullPointerException"),
         ClassId::IllegalMonitorStateException => Some("java.lang.IllegalMonitorStateException"),
+        ClassId::IllegalThreadStateException => Some("java.lang.IllegalThreadStateException"),
+        ClassId::InterruptedException => Some("java.lang.InterruptedException"),
+        ClassId::Thread => Some("java.lang.Thread"),
         ClassId::Midlet => Some("javax.microedition.midlet.MIDlet"),
         ClassId::MidletStateChangeException => {
             Some("javax.microedition.midlet.MIDletStateChangeException")
@@ -5534,6 +5615,14 @@ fn build_class_environment(
         }
     }
 
+    let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
+        || environment
+            .users
+            .iter()
+            .any(|class| environment.is_class_assignable(class.id, ClassId::Thread));
+    if thread_referenced {
+        java_thread::ensure_fields(&mut environment, &mut fields, 0)?;
+    }
     if command_object_referenced {
         command::ensure_fields(&mut environment, &mut fields, 0)?;
     }
@@ -5676,6 +5765,11 @@ fn prepare_bundle_program(
     );
     let (mut environment, mut fields) =
         build_class_environment(class_files, allow_session_services, midlet)?;
+    let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
+        || environment
+            .users
+            .iter()
+            .any(|class| environment.is_class_assignable(class.id, ClassId::Thread));
     for class in &environment.users {
         if class.is_interface
             && (!class.declared_fields.is_empty()
@@ -5906,6 +6000,9 @@ fn prepare_bundle_program(
         fields: &mut fields,
         call_sites: &mut call_sites,
     };
+    if thread_referenced {
+        java_thread::prepare_run_methods(&mut queue, 0)?;
+    }
     for callback in callbacks {
         let (owner, member_index) = callback_member(queue.environment, callback)?;
         enqueue_bundle_method(owner, member_index, &mut queue, 0)?;
@@ -6461,10 +6558,11 @@ fn prepare_bundle_program(
                             PrepareErrorKind::InvalidMethodReference,
                         ));
                     }
-                    let (parameters, return_type) = if resolved.0 == ClassId::Displayable
-                        && name == b"isShown"
-                        && descriptor == b"()Z"
-                    {
+                    let (parameters, return_type) = if matches!(
+                        (resolved.0, name, descriptor),
+                        (ClassId::Displayable, b"isShown", b"()Z")
+                            | (ClassId::Thread, b"isAlive", b"()Z")
+                    ) {
                         (Vec::new(), ReturnType::Int)
                     } else {
                         parse_reference_descriptor_in(descriptor, &environment).ok_or_else(
@@ -6499,6 +6597,7 @@ fn prepare_bundle_program(
                         .iter()
                         .chain(environment.bootstrap.iter().filter(|c| {
                             c.id == ClassId::Display
+                                || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayOutputStream
                                     && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
@@ -6804,6 +6903,9 @@ fn enqueue_bundle_method(
     if owner == ClassId::Command {
         return command::enqueue_builtin(owner, member_index, queue, pc);
     }
+    if owner == ClassId::Thread {
+        return java_thread::enqueue_builtin(owner, member_index, queue, pc);
+    }
     if byte_io::is_class(owner) {
         return byte_io::enqueue_builtin(owner, member_index, queue, pc);
     }
@@ -7090,6 +7192,8 @@ pub enum ExecutionError {
     InvalidMonitorState,
     UnsupportedMonitorTermination,
     SchedulerContextRequired,
+    SchedulerContextLimit,
+    SchedulerContextIdExhausted,
     UnsupportedClassOperation,
     SessionServiceUnavailable,
     SessionServiceRejected,
@@ -7519,6 +7623,7 @@ pub enum SchedulerActivationError {
 struct SchedulerContext {
     id: u64,
     root_method: usize,
+    guest_thread: Option<ObjectId>,
     frames: Vec<IntFrame>,
     blocked: Option<SchedulerBlock>,
     terminal: Option<SchedulerTerminalOutcome>,
@@ -7531,8 +7636,7 @@ enum SchedulerBlock {
     Host(PendingHostCall),
 }
 
-/// Deterministic equal-priority scheduler for a single shared program and
-/// heap. This private launch backend does not implement Java `Thread`.
+/// Deterministic equal-priority scheduler for a single shared program and heap.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SchedulerMachine {
     engine: IntMachine,
@@ -8370,6 +8474,16 @@ impl IntMachine {
         (!field.is_static)
             .then(|| object.instance_fields()?.get(field.slot).copied())
             .flatten()
+    }
+
+    /// Read the VM-owned CLDC Thread lifecycle value for a completed Thread.
+    fn thread_state(&self, id: ObjectId) -> Option<i32> {
+        java_thread::state(&self.program, &self.objects, id)
+    }
+
+    /// Set the VM-owned CLDC Thread lifecycle value on a completed Thread.
+    fn set_thread_state(&mut self, id: ObjectId, state: i32) -> Result<(), ExecutionError> {
+        java_thread::set_state(&self.program, &mut self.objects, id, state)
     }
 
     fn creation_trace(&self, current_pc: usize) -> Vec<ThrowableTraceFrame> {
@@ -9216,6 +9330,65 @@ impl IntMachine {
                 }
             }
         }
+        if let Op::ThreadInit(constructor) = instruction.op {
+            let Some(receiver) = self.frames[current].invocation_receiver else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
+                return Step::Failed(ExecutionError::InvalidConstructorState);
+            };
+            let target = if constructor == ThreadConstructor::Runnable {
+                match self.frames[current].locals.get(1).copied().flatten() {
+                    Some(target) => target,
+                    None => {
+                        self.outcome =
+                            MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
+                        return Step::Failed(ExecutionError::InvalidConstructorState);
+                    }
+                }
+            } else {
+                Value::Null
+            };
+            match java_thread::initialize(
+                &self.program,
+                &mut self.objects,
+                receiver,
+                constructor,
+                target,
+            ) {
+                Ok(()) => {
+                    self.frames[current].position += 1;
+                    return Step::Advanced { next_pc: self.pc() };
+                }
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
+        }
+        if let Op::JavaThread(call) = instruction.op {
+            if call == ThreadCall::IsAlive {
+                let start = self.frames[current].stack.len() - 1;
+                let receiver = self.frames[current].stack[start];
+                let alive = match java_thread::is_alive(&self.program, &self.objects, receiver) {
+                    Ok(alive) => alive,
+                    Err(reason) => {
+                        self.outcome = MachineOutcome::Failed(reason);
+                        return Step::Failed(reason);
+                    }
+                };
+                let frame = &mut self.frames[current];
+                frame.stack.truncate(start);
+                frame.stack.push(Value::Int(alive));
+                frame.position += 1;
+                return Step::Advanced { next_pc: self.pc() };
+            }
+            let reason = if scheduler.is_none() {
+                ExecutionError::SchedulerContextRequired
+            } else {
+                ExecutionError::UnsupportedClassOperation
+            };
+            self.outcome = MachineOutcome::Failed(reason);
+            return Step::Failed(reason);
+        }
         if let Op::Lcdui(call) = instruction.op {
             return self.step_lcdui(
                 current,
@@ -9741,6 +9914,8 @@ impl IntMachine {
             | Op::CommandInit(_)
             | Op::ByteIo(_)
             | Op::ByteIoInit(_)
+            | Op::JavaThread(_)
+            | Op::ThreadInit(_)
             | Op::Lcdui(_) => {
                 unreachable!("handled or rejected before execution")
             }
@@ -9928,6 +10103,7 @@ impl SchedulerMachine {
             contexts.push(SchedulerContext {
                 id,
                 root_method,
+                guest_thread: None,
                 frames,
                 blocked: None,
                 terminal: None,
@@ -10053,6 +10229,7 @@ impl SchedulerMachine {
         context.frames.clear();
         context.blocked = None;
         context.terminal = Some(SchedulerTerminalOutcome::HostTerminated(outcome));
+        self.retire_java_thread(index);
         Ok(())
     }
 
@@ -10288,6 +10465,7 @@ impl SchedulerMachine {
             .iter()
             .map(|context| context.frames.len())
             .sum::<usize>()
+            + self.engine.frames.len()
             >= MAX_FRAMES
         {
             return Err(SchedulerActivationError::FrameLimit);
@@ -10309,6 +10487,7 @@ impl SchedulerMachine {
         Ok(SchedulerContext {
             id: self.next_thread_id,
             root_method,
+            guest_thread: None,
             frames,
             blocked: None,
             terminal: None,
@@ -10745,7 +10924,9 @@ impl SchedulerMachine {
             .expect("live context has a root frame");
         let method_id = frame.method;
         let method = &self.engine.program.methods[method_id];
-        let pc = method.instructions[frame.position].pc;
+        let instruction = &method.instructions[frame.position];
+        let op = instruction.op;
+        let pc = instruction.pc;
         let reserved_frames = self
             .contexts
             .iter()
@@ -10756,7 +10937,11 @@ impl SchedulerMachine {
 
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
-        let result = {
+        use java_thread::ThreadCall::{Sleep, Start, Yield};
+        let (result, yielded) = if let Op::JavaThread(call @ (Start | Yield | Sleep)) = op {
+            let now = services.as_deref().map(SessionServiceHandler::now_nanos);
+            self.step_java_thread(call, pc, owns_monitor, now)
+        } else {
             let mut scheduler_context = SchedulerInstructionContext {
                 thread_id,
                 thread_count: self.contexts.len(),
@@ -10765,8 +10950,11 @@ impl SchedulerMachine {
                 next_timer_sequence: &mut self.next_timer_sequence,
                 session_services: services,
             };
-            self.engine
-                .step_with_scheduler_context(reserved_frames, Some(&mut scheduler_context))
+            (
+                self.engine
+                    .step_with_scheduler_context(reserved_frames, Some(&mut scheduler_context)),
+                false,
+            )
         };
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
 
@@ -10776,6 +10964,7 @@ impl SchedulerMachine {
                 self.contexts[context_index].terminal =
                     Some(SchedulerTerminalOutcome::ReturnedVoid);
                 self.finish_selected(thread_id);
+                self.retire_java_thread(context_index);
                 SchedulerStep::ReturnedVoid {
                     thread_id,
                     method_id,
@@ -10785,6 +10974,9 @@ impl SchedulerMachine {
             Step::Advanced { .. } => {
                 self.engine.outcome = MachineOutcome::Running;
                 self.wake_released_monitors();
+                if yielded {
+                    self.remaining_quantum = 1;
+                }
                 self.consume_quantum(thread_id);
                 SchedulerStep::Advanced {
                     thread_id,
@@ -10831,6 +11023,7 @@ impl SchedulerMachine {
                 self.contexts[context_index].terminal =
                     Some(SchedulerTerminalOutcome::Uncaught(object));
                 self.finish_selected(thread_id);
+                self.retire_java_thread(context_index);
                 SchedulerStep::Uncaught {
                     thread_id,
                     method_id,
@@ -11022,7 +11215,12 @@ impl SchedulerMachine {
         if let Some(now) = now_nanos {
             for context in &candidate.contexts {
                 if let Some(SchedulerBlock::Timer { deadline, .. }) = context.blocked {
-                    if deadline.saturating_sub(now) > i32::MAX as u64 {
+                    if deadline.saturating_sub(now) > i32::MAX as u64
+                        && !thread_scheduler::is_sleep_continuation(
+                            &self.engine.program,
+                            context.frames.last().expect("validated blocked frame"),
+                        )
+                    {
                         return Err(CheckpointError::InvalidEncoding);
                     }
                 }
@@ -11782,6 +11980,9 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::RuntimeException => 4,
         ClassId::NullPointerException => 5,
         ClassId::IllegalMonitorStateException => 6,
+        ClassId::Thread => 31,
+        ClassId::IllegalThreadStateException => 32,
+        ClassId::InterruptedException => 33,
         ClassId::Midlet => 7,
         ClassId::MidletStateChangeException => 8,
         ClassId::IntArray => 9,
@@ -11817,6 +12018,9 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         4 => Ok(ClassId::RuntimeException),
         5 => Ok(ClassId::NullPointerException),
         6 => Ok(ClassId::IllegalMonitorStateException),
+        31 => Ok(ClassId::Thread),
+        32 => Ok(ClassId::IllegalThreadStateException),
+        33 => Ok(ClassId::InterruptedException),
         7 => environment
             .class(ClassId::Midlet)
             .map(|_| ClassId::Midlet)
@@ -11887,6 +12091,13 @@ fn encode_object_record(
     writer.u8(u8::from(object.construction_complete))?;
     if (!features.byte_io && byte_io::is_class(object.class))
         || (!features.commands && object.class == ClassId::Command)
+        || (!features.threads
+            && matches!(
+                object.class,
+                ClassId::Thread
+                    | ClassId::IllegalThreadStateException
+                    | ClassId::InterruptedException
+            ))
         || (!features.strings && object.class == ClassId::String)
         || (!features.reference_checks && object.class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
@@ -11994,6 +12205,13 @@ fn decode_object_record(
     };
     if (!features.byte_io && byte_io::is_class(class))
         || (!features.commands && class == ClassId::Command)
+        || (!features.threads
+            && matches!(
+                class,
+                ClassId::Thread
+                    | ClassId::IllegalThreadStateException
+                    | ClassId::InterruptedException
+            ))
         || (!features.strings && class == ClassId::String)
         || (!features.reference_checks && class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && class == ClassId::ArithmeticException)
@@ -12320,6 +12538,7 @@ struct HeapFeatures {
     strings: bool,
     commands: bool,
     byte_io: bool,
+    threads: bool,
     char_arrays: bool,
     object_arrays: bool,
     reference_checks: bool,
@@ -12336,6 +12555,7 @@ impl HeapFeatures {
             strings: uses_strings(program),
             commands: command::uses(program),
             byte_io: byte_io::uses(program),
+            threads: java_thread::uses(program),
             char_arrays: uses_char_arrays(program),
             object_arrays: uses_object_arrays(program),
             reference_checks: uses_reference_checks(program),
@@ -12358,7 +12578,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.commands {
+        if self.threads {
+            THREAD_CHECKPOINT_RUNTIME_VERSION
+        } else if self.commands {
             COMMAND_CHECKPOINT_RUNTIME_VERSION
         } else if self.byte_io {
             BYTE_IO_RUNTIME_VERSION
@@ -12405,7 +12627,9 @@ struct HeapDecodeBudget {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if command::uses(program) {
+    if java_thread::uses(program) {
+        SCHEDULER_THREAD_RUNTIME_VERSION
+    } else if command::uses(program) {
         SCHEDULER_COMMAND_RUNTIME_VERSION
     } else if byte_io::uses(program) {
         SCHEDULER_BYTE_IO_RUNTIME_VERSION
@@ -12491,7 +12715,8 @@ fn encode_scheduler_checkpoint(
     let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
     let runtime_version = if explicit_ids {
         expected_runtime.max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
-    } else if is_midlet_runtime_version(expected_runtime)
+    } else if expected_runtime == SCHEDULER_THREAD_RUNTIME_VERSION
+        || is_midlet_runtime_version(expected_runtime)
         || features.ui
         || features.strings
         || features.object_arrays
@@ -12583,6 +12808,15 @@ fn encode_scheduler_checkpoint(
     for context in &machine.contexts {
         payload.u64(context.id)?;
         payload.u16(context.root_method)?;
+        if runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION {
+            match context.guest_thread {
+                Some(id) => {
+                    payload.u8(1)?;
+                    payload.object_id(id)?;
+                }
+                None => payload.u8(0)?,
+            }
+        }
         match context.terminal {
             None => payload.u8(0)?,
             Some(SchedulerTerminalOutcome::Returned(value)) => {
@@ -12713,6 +12947,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_COMMAND_RUNTIME_VERSION
+            | SCHEDULER_THREAD_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -12737,6 +12972,7 @@ fn decode_scheduler_checkpoint(
         scheduler_runtime_version(program, identity)
     };
     let fixed_profile = explicit_ids
+        || java_thread::uses(program)
         || features.commands
         || features.ui
         || features.strings
@@ -12749,6 +12985,7 @@ fn decode_scheduler_checkpoint(
         runtime_version,
         SCHEDULER_STRING_RUNTIME_VERSION
             | SCHEDULER_COMMAND_RUNTIME_VERSION
+            | SCHEDULER_THREAD_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -12767,6 +13004,7 @@ fn decode_scheduler_checkpoint(
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
     let flexible_contexts = explicit_ids
         || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
+        || runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION
         || is_midlet_runtime_version(runtime_version)
         || features.ui
         || features.strings
@@ -12919,6 +13157,15 @@ fn decode_scheduler_checkpoint(
         {
             return Err(CheckpointError::InvalidEncoding);
         }
+        let guest_thread = if runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION {
+            match reader.u8()? {
+                0 => None,
+                1 => Some(reader.object_id()?),
+                _ => return Err(CheckpointError::InvalidEncoding),
+            }
+        } else {
+            None
+        };
         let terminal = match reader.u8()? {
             0 => None,
             1 => Some(SchedulerTerminalOutcome::Returned(reader.i32()?)),
@@ -13023,6 +13270,7 @@ fn decode_scheduler_checkpoint(
         contexts.push(SchedulerContext {
             id,
             root_method,
+            guest_thread,
             frames,
             blocked,
             terminal,
@@ -13075,6 +13323,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         }
         + if byte_io::uses(program) {
             byte_io::METHOD_ALLOWANCE
+        } else {
+            0
+        }
+        + if java_thread::uses(program) {
+            java_thread::METHOD_ALLOWANCE
         } else {
             0
         }
@@ -13132,6 +13385,14 @@ fn validate_checkpoint_state(
     }
 
     validate_object_graph(program, static_fields, objects)?;
+    if java_thread::uses(program)
+        && objects.iter().any(|object| {
+            java_thread::state(program, objects, object.id)
+                .is_some_and(|state| state != java_thread::NEW)
+        })
+    {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
 
     let mut requested_by_method = Vec::new();
     requested_by_method
@@ -13148,7 +13409,8 @@ fn validate_checkpoint_state(
             .ok_or(CheckpointError::InvalidFrame)?;
         if !(matches!(method.owner, ClassId::User(_))
             || byte_io::resumable_frame(method)
-            || command::resumable_frame(method))
+            || command::resumable_frame(method)
+            || java_thread::resumable_frame(method))
             || method.constructor
             || method.native_hook.is_some()
             || frame.constructor_super_initialized
@@ -13433,6 +13695,7 @@ fn validate_scheduler_checkpoint_state(
 
     let fixed_count = program.entries.len() as u64;
     let mut previous_dynamic_id = fixed_count;
+    let mut live_guest_threads = BTreeMap::new();
     for (launch_index, context) in contexts.iter().enumerate() {
         let fixed_root = program.entries.get(launch_index);
         if context.id == 0
@@ -13451,6 +13714,23 @@ fn validate_scheduler_checkpoint_state(
             .methods
             .get(context.root_method)
             .ok_or(CheckpointError::InvalidFrame)?;
+        if let Some(id) = context.guest_thread {
+            let thread = heap_object(objects, id).ok_or(CheckpointError::InvalidObjectGraph)?;
+            if fixed_root.is_some()
+                || context.terminal.is_some()
+                || java_thread::state(program, objects, id) != Some(java_thread::ALIVE)
+                || live_guest_threads.insert(id.0, ()).is_some()
+                || java_thread::run_method(program, thread.class) != Some(context.root_method)
+                || context
+                    .frames
+                    .first()
+                    .and_then(|frame| frame.invocation_receiver)
+                    != Some(id)
+                || ui.is_some_and(|ui| ui.active.is_some_and(|active| active.context == context.id))
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+        }
         if ui::is_command_action(root)
             && (fixed_root.is_some()
                 || !ui.is_some_and(|ui| {
@@ -13462,7 +13742,10 @@ fn validate_scheduler_checkpoint_state(
             return Err(CheckpointError::InvalidFrame);
         }
         let callback = fixed_root != Some(&context.root_method);
-        if callback && (context.id <= fixed_count || !is_prepared_callback(root)) {
+        if callback
+            && (context.id <= fixed_count
+                || context.guest_thread.is_none() && !is_prepared_callback(root))
+        {
             return Err(CheckpointError::InvalidFrame);
         }
         max_thread_id = max_thread_id.max(context.id);
@@ -13520,7 +13803,8 @@ fn validate_scheduler_checkpoint_state(
             if !(matches!(method.owner, ClassId::User(_))
                 || is_prepared_callback(method)
                 || byte_io::resumable_frame(method)
-                || command::resumable_frame(method))
+                || command::resumable_frame(method)
+                || java_thread::resumable_frame(method))
                 || method.constructor
                 || method.native_hook.is_some()
                 || frame.constructor_super_initialized
@@ -13534,7 +13818,7 @@ fn validate_scheduler_checkpoint_state(
                 if frame.method != context.root_method || frame.call_site_pc.is_some() {
                     return Err(CheckpointError::InvalidFrame);
                 }
-                if callback {
+                if callback && context.guest_thread.is_none() {
                     let class = frame
                         .invocation_receiver
                         .and_then(|id| heap_object(objects, id))
@@ -13560,10 +13844,20 @@ fn validate_scheduler_checkpoint_state(
         }
     }
 
+    if java_thread::uses(program)
+        && objects.iter().any(|object| {
+            java_thread::state(program, objects, object.id) == Some(java_thread::ALIVE)
+                && !live_guest_threads.contains_key(&object.id.0)
+        })
+    {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
     if next_thread_id <= max_thread_id
         || next_timer_sequence == 0
         || next_request_sequence == 0
-        || next_timer_sequence != 1 && !uses_session_service(program, SessionService::DelayNanos)
+        || next_timer_sequence != 1
+            && !uses_session_service(program, SessionService::DelayNanos)
+            && !thread_scheduler::uses_sleep(program)
         || next_request_sequence != 1 && !uses_session_service(program, SessionService::HostEcho)
     {
         return Err(CheckpointError::InvalidEncoding);
@@ -13669,11 +13963,11 @@ fn validate_scheduler_checkpoint_state(
                 {
                     return Err(CheckpointError::InvalidEncoding);
                 }
-                if frame.position == 0
-                    || method.instructions[frame.position - 1].op
-                        != Op::SessionCall(SessionService::DelayNanos)
-                    || frame.stack.last() != Some(&Value::Int(0))
-                {
+                let session_delay = frame.position > 0
+                    && method.instructions[frame.position - 1].op
+                        == Op::SessionCall(SessionService::DelayNanos)
+                    && frame.stack.last() == Some(&Value::Int(0));
+                if !session_delay && !thread_scheduler::is_sleep_continuation(program, frame) {
                     return Err(CheckpointError::InvalidFrame);
                 }
             }
@@ -13887,6 +14181,7 @@ fn validate_throwable_trace(
         if !matches!(method.owner, ClassId::User(_))
             && !string_constructor_fault
             && !byte_io::generated(method)
+            && !java_thread::generated(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -13955,6 +14250,10 @@ fn validate_throwable_trace(
                 Op::CommandInit(constructor) => constructor.can_throw(object_class),
                 _ => false,
             };
+            let implicit_thread_fault = match instruction.op {
+                Op::JavaThread(call) => call.can_throw(object_class),
+                _ => false,
+            };
             let implicit_io_fault = match instruction.op {
                 Op::ByteIo(call) => call.can_throw(object_class),
                 Op::ByteIoInit(constructor) => constructor.can_throw(object_class),
@@ -13982,6 +14281,7 @@ fn validate_throwable_trace(
                 && !implicit_arithmetic_fault
                 && !implicit_cast_fault
                 && !implicit_command_fault
+                && !implicit_thread_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -14050,6 +14350,13 @@ fn validate_object_graph(
     for object in objects {
         if (object.class == ClassId::ClassCastException && !features.reference_checks)
             || (object.class == ClassId::ArithmeticException && !features.arithmetic_faults)
+            || (!features.threads
+                && matches!(
+                    object.class,
+                    ClassId::Thread
+                        | ClassId::IllegalThreadStateException
+                        | ClassId::InterruptedException
+                ))
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -14156,6 +14463,9 @@ fn validate_object_graph(
             .instance_fields()
             .ok_or(CheckpointError::InvalidObjectGraph)?;
         if class.is_interface || class.is_abstract || fields.len() != class.instance_layout.len() {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        if !java_thread::valid_object_state(program, object) {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         for field_id in &class.instance_layout {
@@ -15332,6 +15642,7 @@ mod tests {
                 byte_io: false,
                 strings: false,
                 commands: false,
+                threads: false,
                 char_arrays: false,
                 object_arrays: false,
                 reference_checks: false,
@@ -15402,6 +15713,7 @@ mod tests {
                         byte_io: false,
                         strings: false,
                         commands: false,
+                        threads: false,
                         char_arrays: false,
                         object_arrays: false,
                         reference_checks: false,
@@ -17998,6 +18310,7 @@ mod tests {
             byte_io: false,
             strings: false,
             commands: false,
+            threads: false,
             char_arrays: false,
             object_arrays: false,
             reference_checks: false,

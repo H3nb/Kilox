@@ -1,0 +1,688 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! CLDC 1.1 `java.lang.Thread` metadata and typed guest bindings.
+
+use super::*;
+
+pub(super) const NEW: i32 = 0;
+pub(super) const ALIVE: i32 = 1;
+pub(super) const TERMINATED: i32 = 2;
+
+const THREAD_NAME: &[u8] = b"java/lang/Thread";
+const TARGET_NAME: &[u8] = b"target";
+const TARGET_DESCRIPTOR: &[u8] = b"Ljava/lang/Runnable;";
+const STATE_NAME: &[u8] = b"state";
+const STATE_DESCRIPTOR: &[u8] = b"I";
+pub(super) const METHOD_ALLOWANCE: usize = 7;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ThreadCall {
+    Start,
+    IsAlive,
+    Yield,
+    Sleep,
+}
+
+impl ThreadCall {
+    pub(super) fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        match (name, descriptor) {
+            (b"start", b"()V") => Some(Self::Start),
+            (b"isAlive", b"()Z") => Some(Self::IsAlive),
+            (b"yield", b"()V") => Some(Self::Yield),
+            (b"sleep", b"(J)V") => Some(Self::Sleep),
+            _ => None,
+        }
+    }
+
+    pub(super) fn signature(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Self::Start => (b"start", b"()V"),
+            Self::IsAlive => (b"isAlive", b"()Z"),
+            Self::Yield => (b"yield", b"()V"),
+            Self::Sleep => (b"sleep", b"(J)V"),
+        }
+    }
+
+    pub(super) fn parameters(self) -> &'static [ValueType] {
+        match self {
+            Self::Sleep => &[ValueType::Long],
+            _ => &[],
+        }
+    }
+
+    pub(super) fn result(self) -> Option<ValueType> {
+        (self == Self::IsAlive).then_some(ValueType::Int)
+    }
+
+    pub(super) fn is_static(self) -> bool {
+        matches!(self, Self::Yield | Self::Sleep)
+    }
+
+    pub(super) fn can_throw(self, class: ClassId) -> bool {
+        match self {
+            Self::Start => class == ClassId::IllegalThreadStateException,
+            Self::Sleep => class == ClassId::IllegalArgumentException,
+            Self::IsAlive | Self::Yield => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ThreadConstructor {
+    Default,
+    Runnable,
+}
+
+impl ThreadConstructor {
+    pub(super) fn signature(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Self::Default => (b"<init>", b"()V"),
+            Self::Runnable => (b"<init>", b"(Ljava/lang/Runnable;)V"),
+        }
+    }
+
+    pub(super) fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        match (name, descriptor) {
+            (b"<init>", b"()V") => Some(Self::Default),
+            (b"<init>", b"(Ljava/lang/Runnable;)V") => Some(Self::Runnable),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn register_classes(environment: &mut ClassEnvironment) {
+    environment
+        .by_name
+        .insert(THREAD_NAME.to_vec(), ClassId::Thread);
+    environment.bootstrap.push(ClassInfo {
+        id: ClassId::Thread,
+        name: THREAD_NAME.to_vec(),
+        access_flags: 0x0001,
+        superclass: Some(ClassId::Object),
+        interfaces: vec![ClassId::Runnable],
+        is_interface: false,
+        is_abstract: false,
+        instance_field_count: 0,
+        instance_layout: Vec::new(),
+        declared_fields: Vec::new(),
+        methods: [
+            (b"<init>".as_slice(), b"()V".as_slice(), 0x0001),
+            (b"<init>", b"(Ljava/lang/Runnable;)V", 0x0001),
+            (b"run", b"()V", 0x0001),
+            (b"start", b"()V", 0x0001),
+            (b"isAlive", b"()Z", 0x0011),
+            (b"yield", b"()V", 0x0009),
+            (b"sleep", b"(J)V", 0x0009),
+        ]
+        .into_iter()
+        .map(|(name, descriptor, access_flags)| MethodDeclaration {
+            name: name.to_vec(),
+            descriptor: descriptor.to_vec(),
+            access_flags,
+            program_method: None,
+        })
+        .collect(),
+    });
+}
+
+pub(super) fn ensure_fields(
+    environment: &mut ClassEnvironment,
+    fields: &mut Vec<FieldProgram>,
+    pc: usize,
+) -> Result<(), PrepareError> {
+    if !environment
+        .class(ClassId::Thread)
+        .expect("Thread bootstrap class")
+        .declared_fields
+        .is_empty()
+    {
+        return Ok(());
+    }
+    let specifications: &[(&[u8], &[u8], ValueType)] = &[
+        (
+            TARGET_NAME,
+            TARGET_DESCRIPTOR,
+            ValueType::Reference(ClassId::Runnable),
+        ),
+        (STATE_NAME, STATE_DESCRIPTOR, ValueType::Int),
+    ];
+    if fields.len() > MAX_FIELDS.saturating_sub(specifications.len()) {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("field count limit"),
+        ));
+    }
+    fields
+        .try_reserve(specifications.len())
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let mut ids = Vec::new();
+    ids.try_reserve_exact(specifications.len())
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    for (slot, &(name, descriptor, value_type)) in specifications.iter().enumerate() {
+        ids.push(fields.len());
+        fields.push(FieldProgram {
+            owner: ClassId::Thread,
+            name: name.to_vec(),
+            descriptor: descriptor.to_vec(),
+            value_type,
+            access_flags: 0x0002,
+            is_static: false,
+            slot,
+        });
+    }
+    let class = environment
+        .class_mut(ClassId::Thread)
+        .expect("Thread bootstrap class");
+    class.instance_field_count = specifications.len();
+    class.instance_layout = ids.clone();
+    class.declared_fields = ids;
+    rebuild_instance_layouts(environment, fields)
+}
+
+pub(super) fn thread_class_referenced_in_bundle(class_files: &[ClassFile<'_>]) -> bool {
+    class_files.iter().any(|class| {
+        class.constant_pool.iter().any(|constant| match constant {
+            Constant::Class { name_index } => class.utf8_bytes(*name_index) == Some(THREAD_NAME),
+            Constant::NameAndType {
+                descriptor_index, ..
+            } => class
+                .utf8_bytes(*descriptor_index)
+                .is_some_and(|descriptor| descriptor_references_name(descriptor, THREAD_NAME)),
+            _ => false,
+        }) || class.fields.iter().any(|member| {
+            class
+                .utf8_bytes(member.descriptor_index)
+                .is_some_and(|descriptor| descriptor_references_name(descriptor, THREAD_NAME))
+        }) || class.methods.iter().any(|member| {
+            class
+                .utf8_bytes(member.descriptor_index)
+                .is_some_and(|descriptor| descriptor_references_name(descriptor, THREAD_NAME))
+        })
+    })
+}
+
+fn descriptor_references_name(descriptor: &[u8], name: &[u8]) -> bool {
+    descriptor.windows(name.len() + 2).any(|part| {
+        part.first() == Some(&b'L')
+            && part.last() == Some(&b';')
+            && &part[1..part.len() - 1] == name
+    })
+}
+
+pub(super) fn uses(program: &IntProgram) -> bool {
+    program_references_class(program, |class| {
+        matches!(
+            class,
+            ClassId::Thread | ClassId::IllegalThreadStateException | ClassId::InterruptedException
+        )
+    }) || program.class_environment.users.iter().any(|class| {
+        program
+            .class_environment
+            .is_class_assignable(class.id, ClassId::Thread)
+    }) || program.methods.iter().any(|method| {
+        method
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction.op, Op::JavaThread(_) | Op::ThreadInit(_)))
+    })
+}
+
+pub(super) fn run_method(program: &IntProgram, actual_class: ClassId) -> Option<usize> {
+    if !program
+        .class_environment
+        .is_class_assignable(actual_class, ClassId::Thread)
+    {
+        return None;
+    }
+    let (owner, index) =
+        select_class_implementation(&program.class_environment, actual_class, b"run", b"()V")?;
+    program
+        .class_environment
+        .class(owner)?
+        .methods
+        .get(index)?
+        .program_method
+}
+
+pub(super) fn state(program: &IntProgram, objects: &[ObjectRecord], id: ObjectId) -> Option<i32> {
+    let object = heap_object(objects, id)?;
+    if !object.construction_complete
+        || !program
+            .class_environment
+            .is_class_assignable(object.class, ClassId::Thread)
+    {
+        return None;
+    }
+    let field = thread_state_field(program)?;
+    let Value::Int(state) = *object.instance_fields()?.get(field.slot)? else {
+        return None;
+    };
+    matches!(state, NEW | ALIVE | TERMINATED).then_some(state)
+}
+
+pub(super) fn set_state(
+    program: &IntProgram,
+    objects: &mut [ObjectRecord],
+    id: ObjectId,
+    state: i32,
+) -> Result<(), ExecutionError> {
+    if !matches!(state, NEW | ALIVE | TERMINATED) {
+        return Err(ExecutionError::InvalidHeapState);
+    }
+    let field = thread_state_field(program).ok_or(ExecutionError::InvalidHeapState)?;
+    let object = heap_object_mut(objects, id).ok_or(ExecutionError::InvalidHeapState)?;
+    if !object.construction_complete
+        || !program
+            .class_environment
+            .is_class_assignable(object.class, ClassId::Thread)
+    {
+        return Err(ExecutionError::InvalidHeapState);
+    }
+    let fields = object
+        .instance_fields_mut()
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let value = fields
+        .get_mut(field.slot)
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    *value = Value::Int(state);
+    Ok(())
+}
+
+pub(super) fn valid_object_state(program: &IntProgram, object: &ObjectRecord) -> bool {
+    if !program
+        .class_environment
+        .is_class_assignable(object.class, ClassId::Thread)
+    {
+        return true;
+    }
+    thread_state_field(program)
+        .and_then(|field| object.instance_fields()?.get(field.slot))
+        .is_some_and(|value| matches!(value, Value::Int(NEW | ALIVE | TERMINATED)))
+}
+
+pub(super) fn is_alive(
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+    receiver: Value,
+) -> Result<i32, ExecutionError> {
+    let Value::Object(id) = receiver else {
+        return Err(ExecutionError::InvalidHeapState);
+    };
+    state(program, objects, id)
+        .map(|state| i32::from(state == ALIVE))
+        .ok_or(ExecutionError::InvalidHeapState)
+}
+
+pub(super) fn initialize(
+    program: &IntProgram,
+    objects: &mut [ObjectRecord],
+    receiver: ObjectId,
+    constructor: ThreadConstructor,
+    target: Value,
+) -> Result<(), ExecutionError> {
+    let target_field = thread_target_field(program).ok_or(ExecutionError::InvalidHeapState)?;
+    let state_field = thread_state_field(program).ok_or(ExecutionError::InvalidHeapState)?;
+    if !matches!(target, Value::Null)
+        && !matches!(
+            target,
+            Value::Object(id)
+                if heap_object(objects, id).is_some_and(|object| program
+                    .class_environment
+                    .is_assignable(object.class, ClassId::Runnable))
+        )
+    {
+        return Err(ExecutionError::InvalidConstructorState);
+    }
+    let object = heap_object_mut(objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
+    if object.construction_complete
+        || !program
+            .class_environment
+            .is_class_assignable(object.class, ClassId::Thread)
+    {
+        return Err(ExecutionError::InvalidConstructorState);
+    }
+    let fields = object
+        .instance_fields_mut()
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let target_value = fields
+        .get_mut(target_field.slot)
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    *target_value = if constructor == ThreadConstructor::Default {
+        Value::Null
+    } else {
+        target
+    };
+    let state = fields
+        .get_mut(state_field.slot)
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    *state = Value::Int(NEW);
+    Ok(())
+}
+
+pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
+    method.owner == ClassId::Thread && !method.constructor && generated(method)
+}
+
+pub(super) fn generated(method: &MethodProgram) -> bool {
+    method.owner == ClassId::Thread
+        && (method.constructor
+            || method.name == b"run"
+            || method
+                .instructions
+                .iter()
+                .any(|instruction| matches!(instruction.op, Op::JavaThread(_))))
+}
+
+pub(super) fn enqueue_builtin(
+    owner: ClassId,
+    index: usize,
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    let declaration = queue
+        .environment
+        .class(owner)
+        .and_then(|class| class.methods.get(index))
+        .cloned()
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+    if let Some(id) = declaration.program_method {
+        return Ok(id);
+    }
+    if owner != ClassId::Thread {
+        return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
+    }
+    ensure_fields(queue.environment, queue.fields, pc)?;
+    let constructor = ThreadConstructor::resolve(&declaration.name, &declaration.descriptor);
+    let call = ThreadCall::resolve(&declaration.name, &declaration.descriptor);
+    if constructor.is_none() && call.is_none() && declaration.name != b"run" {
+        return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
+    }
+    let id = queue.methods.len();
+    queue
+        .methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    queue.methods.push(None);
+    queue.environment.class_mut(owner).unwrap().methods[index].program_method = Some(id);
+    let method = build_method(constructor, call, queue, pc)?;
+    queue.methods[id] = Some(method);
+    Ok(id)
+}
+
+fn build_method(
+    constructor: Option<ThreadConstructor>,
+    call: Option<ThreadCall>,
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<MethodProgram, PrepareError> {
+    if let Some(constructor) = constructor {
+        let parent = queue
+            .environment
+            .class(ClassId::Object)
+            .and_then(|class| {
+                class
+                    .methods
+                    .iter()
+                    .position(|method| method.name == b"<init>" && method.descriptor == b"()V")
+            })
+            .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+        let parent = queue
+            .environment
+            .class(ClassId::Object)
+            .and_then(|class| class.methods.get(parent))
+            .and_then(|method| method.program_method)
+            .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+        let (name, descriptor) = constructor.signature();
+        let instructions = vec![
+            Instruction {
+                pc: 0,
+                op: Op::LoadReference(0),
+            },
+            Instruction {
+                pc: 1,
+                op: Op::Call(parent),
+            },
+            Instruction {
+                pc: 4,
+                op: Op::ThreadInit(constructor),
+            },
+            Instruction {
+                pc: 5,
+                op: Op::ReturnVoid,
+            },
+        ];
+        Ok(MethodProgram {
+            instructions,
+            code_len: 6,
+            max_stack: 2,
+            max_locals: if constructor == ThreadConstructor::Default {
+                1
+            } else {
+                2
+            },
+            parameters: if constructor == ThreadConstructor::Default {
+                Vec::new()
+            } else {
+                vec![ValueType::Reference(ClassId::Runnable)]
+            },
+            return_type: ReturnType::Void,
+            owner: ClassId::Thread,
+            access_flags: 1,
+            is_static: false,
+            constructor: true,
+            name: name.to_vec(),
+            descriptor: descriptor.to_vec(),
+            exception_handlers: Vec::new(),
+            native_hook: None,
+            switches: Vec::new(),
+        })
+    } else if let Some(call) = call {
+        let (name, descriptor) = call.signature();
+        let mut operations = Vec::new();
+        if !call.is_static() {
+            operations.push(Op::LoadReference(0));
+        } else if call == ThreadCall::Sleep {
+            operations.push(Op::LoadLong(0));
+        }
+        operations.push(Op::JavaThread(call));
+        operations.push(if call.result().is_some() {
+            Op::ReturnInt
+        } else {
+            Op::ReturnVoid
+        });
+        Ok(MethodProgram {
+            code_len: operations.len(),
+            instructions: operations
+                .into_iter()
+                .enumerate()
+                .map(|(pc, op)| Instruction { pc, op })
+                .collect(),
+            max_stack: if call == ThreadCall::Sleep { 2 } else { 1 },
+            max_locals: call
+                .parameters()
+                .iter()
+                .map(|parameter| parameter.local_slots())
+                .sum::<usize>()
+                + usize::from(!call.is_static()),
+            parameters: call.parameters().to_vec(),
+            return_type: call
+                .result()
+                .map_or(ReturnType::Void, |result| match result {
+                    ValueType::Int => ReturnType::Int,
+                    ValueType::Long => ReturnType::Long,
+                    ValueType::Reference(class) => ReturnType::Reference(class),
+                }),
+            owner: ClassId::Thread,
+            access_flags: match call {
+                ThreadCall::IsAlive => 0x0011,
+                ThreadCall::Yield | ThreadCall::Sleep => 0x0009,
+                ThreadCall::Start => 0x0001,
+            },
+            is_static: call.is_static(),
+            constructor: false,
+            name: name.to_vec(),
+            descriptor: descriptor.to_vec(),
+            exception_handlers: Vec::new(),
+            native_hook: None,
+            switches: Vec::new(),
+        })
+    } else {
+        build_run_method(queue, pc)
+    }
+}
+
+fn build_run_method(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<MethodProgram, PrepareError> {
+    let site = runnable_site(queue, pc)?;
+    let target = queue
+        .environment
+        .class(ClassId::Thread)
+        .expect("Thread bootstrap class")
+        .declared_fields
+        .iter()
+        .find(|field_id| {
+            let field = &queue.fields[**field_id];
+            field.name == TARGET_NAME && field.descriptor == TARGET_DESCRIPTOR
+        })
+        .copied()
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedField))?;
+    Ok(MethodProgram {
+        instructions: vec![
+            Instruction {
+                pc: 0,
+                op: Op::LoadReference(0),
+            },
+            Instruction {
+                pc: 1,
+                op: Op::GetField(target, ClassId::Thread),
+            },
+            Instruction {
+                pc: 2,
+                op: Op::Duplicate,
+            },
+            Instruction {
+                pc: 3,
+                op: Op::NullBranch(true, 6),
+            },
+            Instruction {
+                pc: 4,
+                op: Op::CallInstance(site),
+            },
+            Instruction {
+                pc: 5,
+                op: Op::ReturnVoid,
+            },
+            Instruction { pc: 6, op: Op::Pop },
+            Instruction {
+                pc: 7,
+                op: Op::ReturnVoid,
+            },
+        ],
+        code_len: 8,
+        max_stack: 2,
+        max_locals: 1,
+        parameters: Vec::new(),
+        return_type: ReturnType::Void,
+        owner: ClassId::Thread,
+        access_flags: 1,
+        is_static: false,
+        constructor: false,
+        name: b"run".to_vec(),
+        descriptor: b"()V".to_vec(),
+        exception_handlers: Vec::new(),
+        native_hook: None,
+        switches: Vec::new(),
+    })
+}
+
+fn runnable_site(queue: &mut BundleMethodQueue<'_, '_>, pc: usize) -> Result<usize, PrepareError> {
+    let receivers = queue
+        .environment
+        .users
+        .iter()
+        .filter(|class| {
+            !class.is_abstract
+                && !class.is_interface
+                && queue.environment.is_assignable(class.id, ClassId::Runnable)
+        })
+        .map(|class| class.id)
+        .chain(std::iter::once(ClassId::Thread))
+        .collect::<Vec<_>>();
+    let mut targets = Vec::new();
+    for receiver in receivers {
+        let Some((owner, index)) =
+            select_class_implementation(queue.environment, receiver, b"run", b"()V")
+        else {
+            continue;
+        };
+        let declaration = &queue.environment.class(owner).unwrap().methods[index];
+        if declaration.access_flags & 0x0400 != 0 {
+            continue;
+        }
+        if declaration.access_flags & 0x0001 == 0 {
+            return Err(error(pc, PrepareErrorKind::InvalidMethodAccessFlags));
+        }
+        let target = enqueue_bundle_method(owner, index, queue, pc)?;
+        targets.push((receiver, target));
+    }
+    if targets.is_empty() {
+        return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
+    }
+    let site_id = queue.call_sites.len();
+    queue.call_sites.push(CallSiteProgram {
+        owner: ClassId::Runnable,
+        kind: CallKind::Interface,
+        name: b"run".to_vec(),
+        descriptor: b"()V".to_vec(),
+        parameters: Vec::new(),
+        return_type: ReturnType::Void,
+        targets,
+    });
+    Ok(site_id)
+}
+
+pub(super) fn prepare_run_methods(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<(), PrepareError> {
+    let receivers = queue
+        .environment
+        .users
+        .iter()
+        .filter(|class| {
+            !class.is_abstract
+                && !class.is_interface
+                && queue
+                    .environment
+                    .is_class_assignable(class.id, ClassId::Thread)
+        })
+        .map(|class| class.id)
+        .chain(std::iter::once(ClassId::Thread))
+        .collect::<Vec<_>>();
+    for receiver in receivers {
+        let (owner, index) =
+            select_class_implementation(queue.environment, receiver, b"run", b"()V")
+                .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+        enqueue_bundle_method(owner, index, queue, pc)?;
+    }
+    Ok(())
+}
+
+fn thread_state_field(program: &IntProgram) -> Option<&FieldProgram> {
+    program.fields.iter().find(|field| {
+        field.owner == ClassId::Thread
+            && field.name == STATE_NAME
+            && field.descriptor == STATE_DESCRIPTOR
+            && !field.is_static
+    })
+}
+
+fn thread_target_field(program: &IntProgram) -> Option<&FieldProgram> {
+    program.fields.iter().find(|field| {
+        field.owner == ClassId::Thread
+            && field.name == TARGET_NAME
+            && field.descriptor == TARGET_DESCRIPTOR
+            && !field.is_static
+    })
+}

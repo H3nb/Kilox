@@ -92,6 +92,7 @@ pub(super) fn allocation_need(
         | Op::MonitorExit
         | Op::Throw
         | Op::CheckCast(_)
+        | Op::JavaThread(_)
         | Op::MidletNotify(_, _) => Some(AllocationNeed::Object),
         _ => None,
     }
@@ -262,6 +263,9 @@ impl IntMachine {
         }
         for context in contexts {
             marker.frames(&context.frames)?;
+            if let Some(id) = context.guest_thread {
+                marker.object(id)?;
+            }
             if let Some(SchedulerTerminalOutcome::Uncaught(id)) = context.terminal {
                 marker.object(id)?;
             }
@@ -634,6 +638,7 @@ mod tests {
         machine.contexts.push(SchedulerContext {
             id: context_id,
             root_method: owner_method,
+            guest_thread: None,
             frames: vec![IntFrame {
                 method: owner_method,
                 position: 0,
