@@ -681,6 +681,23 @@ class initialization, full verifier, CLDC-preverified bytecode, MIDP runtime,
 or compatibility result. The class files are original compiler outputs and
 are not preverified.
 
+### CLDC 1.1 `Runnable.run()V` interface-dispatch slice
+
+`RunnableProof.java` is an original GPL-3.0-only fixture. ECJ 3.26.0
+(`v20210609-0549`) on Microsoft OpenJDK 17.0.20 compiles it with
+`-source 1.4 -target 1.4 -g:none`. The compiler boot API supplies only the
+public `java.lang.Runnable` signature; no host library class is included in the
+closed guest bundle. Both outputs are version 48.0 and are not preverified.
+The exact source and class hashes are in [`manifest.json`](manifest.json).
+
+`dispatch()I` calls `run()V` through a `Runnable` reference. The test pauses
+inside the guest implementation after its first helper changes the result to
+30, checkpoints that interface-call frame, restores into a fresh VM instance,
+and continues to 42. This exercises the bootstrap `Runnable` declaration,
+ordinary `invokeinterface` selection, and the existing singleton checkpoint
+path. It does not implement `Thread`, `Thread.start()`, guest scheduling, or
+CLDC preverification and is not a conformance or rights-clearance result.
+
 The package-access proof adds `access/internal/HiddenBase.java`,
 `VisibleChild.java`, and `access/external/AccessCaller.java`. They are original
 GPL-3.0-only sources. Microsoft OpenJDK `javac` 17.0.20 compiles them with

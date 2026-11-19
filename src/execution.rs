@@ -580,6 +580,7 @@ enum Op {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ClassId {
     Object,
+    Runnable,
     String,
     Throwable,
     Exception,
@@ -695,7 +696,7 @@ fn protected_field_receiver(
             && environment.is_class_assignable(receiver, caller)
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 21;
+const BOOTSTRAP_CLASS_COUNT: usize = 22;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -731,6 +732,7 @@ impl ClassEnvironment {
     fn bootstrap() -> Self {
         let names = [
             (ClassId::Object, b"java/lang/Object".as_slice(), None),
+            (ClassId::Runnable, b"java/lang/Runnable".as_slice(), None),
             (
                 ClassId::String,
                 b"java/lang/String".as_slice(),
@@ -826,19 +828,30 @@ impl ClassEnvironment {
             bootstrap.push(ClassInfo {
                 id,
                 name: name.to_vec(),
-                access_flags: if is_array_class(id) || id == ClassId::String {
+                access_flags: if id == ClassId::Runnable {
+                    0x0601
+                } else if is_array_class(id) || id == ClassId::String {
                     0x0011
                 } else {
                     0x0001
                 },
                 superclass,
                 interfaces: Vec::new(),
-                is_interface: false,
-                is_abstract: false,
+                is_interface: id == ClassId::Runnable,
+                is_abstract: id == ClassId::Runnable,
                 instance_field_count: 0,
                 instance_layout: Vec::new(),
                 declared_fields: Vec::new(),
-                methods: Vec::new(),
+                methods: if id == ClassId::Runnable {
+                    vec![MethodDeclaration {
+                        name: b"run".to_vec(),
+                        descriptor: b"()V".to_vec(),
+                        access_flags: 0x0401,
+                        program_method: None,
+                    }]
+                } else {
+                    Vec::new()
+                },
             });
             by_name.insert(name.to_vec(), id);
         }
@@ -2883,7 +2896,7 @@ fn merge_reference(
 
 fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
-        ClassId::Object => None,
+        ClassId::Object | ClassId::Runnable => None,
         ClassId::Throwable
         | ClassId::Midlet
         | ClassId::IntArray
@@ -2932,6 +2945,7 @@ fn is_throwable_class(class: ClassId) -> bool {
 fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
     match name {
         b"java/lang/Object" => Some(ClassId::Object),
+        b"java/lang/Runnable" => Some(ClassId::Runnable),
         b"java/lang/String" => Some(ClassId::String),
         b"java/lang/Throwable" => Some(ClassId::Throwable),
         b"java/lang/Exception" => Some(ClassId::Exception),
@@ -2968,6 +2982,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         ClassId::NullPointerException => root_count.checked_add(4),
         ClassId::IllegalMonitorStateException => root_count.checked_add(5),
         ClassId::Midlet
+        | ClassId::Runnable
         | ClassId::MidletStateChangeException
         | ClassId::User(_)
         | ClassId::IntArray
@@ -3054,6 +3069,7 @@ fn bootstrap_super_constructor(owner: ClassId, super_constructor: usize) -> Meth
 fn class_name(class: ClassId) -> Option<&'static str> {
     match class {
         ClassId::Object => Some("java.lang.Object"),
+        ClassId::Runnable => Some("java.lang.Runnable"),
         ClassId::String => Some("java.lang.String"),
         ClassId::Throwable => Some("java.lang.Throwable"),
         ClassId::Exception => Some("java.lang.Exception"),
@@ -11651,6 +11667,7 @@ fn class_tag(class: ClassId) -> u16 {
     match class {
         ClassId::User(index) => 0x0100 + index,
         ClassId::Object => 1,
+        ClassId::Runnable => unreachable!("interface types have no heap objects"),
         ClassId::Throwable => 2,
         ClassId::Exception => 3,
         ClassId::RuntimeException => 4,
@@ -14355,6 +14372,9 @@ mod tests {
         include_bytes!("../tests/fixtures/compiled/access/internal/HiddenBase.class");
     const VISIBLE_CHILD: &[u8] =
         include_bytes!("../tests/fixtures/compiled/access/internal/VisibleChild.class");
+    const RUNNABLE_PROOF: &[u8] = include_bytes!("../tests/fixtures/compiled/RunnableProof.class");
+    const RUNNABLE_ACTION: &[u8] =
+        include_bytes!("../tests/fixtures/compiled/RunnableAction.class");
 
     #[derive(Clone, Copy)]
     struct TestIdentityProvider {
@@ -14407,6 +14427,64 @@ mod tests {
             panic!("fixture class name {old:?} is absent");
         };
         *name = new;
+    }
+
+    #[test]
+    fn cldc_runnable_dispatch_executes_and_checkpoints_guest_run() {
+        let class_files = [RUNNABLE_PROOF, RUNNABLE_ACTION];
+        let program = IntProgram::prepare_class_bundle_from_bytes(
+            &class_files,
+            b"RunnableProof",
+            b"dispatch",
+            b"()I",
+        )
+        .unwrap();
+        let environment = &program.class_environment;
+        let runnable = environment
+            .id_for_name(b"java/lang/Runnable")
+            .expect("bootstrap Runnable is registered");
+        let action = environment
+            .id_for_name(b"RunnableAction")
+            .expect("fixture implementation is in the closed bundle");
+        let declaration = environment.class(runnable).expect("Runnable metadata");
+        assert!(declaration.is_interface && declaration.is_abstract);
+        assert_eq!(declaration.methods.len(), 1);
+        assert_eq!(declaration.methods[0].name, b"run");
+        assert_eq!(declaration.methods[0].descriptor, b"()V");
+        assert_eq!(declaration.methods[0].access_flags, 0x0401);
+        assert!(program.call_sites.iter().any(|site| {
+            site.kind == CallKind::Interface
+                && site.owner == runnable
+                && site.name == b"run"
+                && site.descriptor == b"()V"
+                && site.targets.iter().any(|(class, _)| *class == action)
+        }));
+
+        let mut source = IntMachine::new(program.clone());
+        let mut reached_callback = false;
+        for _ in 0..100 {
+            if source.frames().len() == 2
+                && source.frame_owner_name(1) == Some(b"RunnableAction".as_slice())
+                && source.frame_method_signature(1) == Some((b"run".as_slice(), b"()V".as_slice()))
+                && source.frame_pc(1).is_some_and(|pc| pc > 0)
+            {
+                reached_callback = true;
+                break;
+            }
+            assert!(matches!(source.step(), Step::Advanced { .. }));
+        }
+        assert!(
+            reached_callback,
+            "guest Runnable.run()V frame was not reached"
+        );
+        assert_eq!(source.frame_pc(1), Some(3));
+        let image = source
+            .checkpoint()
+            .expect("Runnable callback frame is checkpointable");
+
+        let mut restored = IntMachine::new(program);
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.run(1_000), Some(42));
     }
 
     #[test]
