@@ -33,6 +33,7 @@ mod strings;
 mod switch;
 mod text_field_value;
 mod thread_scheduler;
+mod timer;
 mod ui;
 use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
@@ -708,6 +709,9 @@ enum Op {
     Lcdui(LcduiCall),
     RmsCall(RmsCall),
     ClassCall(ClassCall),
+    TimerCall(timer::Call),
+    TimerPoll,
+    TimerFinish,
     AddLong,
     SubtractLong,
     MultiplyLong,
@@ -793,6 +797,8 @@ enum ClassId {
     Runnable,
     Class,
     ClassNotFoundException,
+    Timer,
+    TimerTask,
     Thread,
     String,
     Throwable,
@@ -1363,6 +1369,7 @@ impl ClassEnvironment {
                     && !data_input::is_class(component.id)
                     && !data_output::is_class(component.id)
                     && !class_reflection::is_class(component.id)
+                    && !timer::is_class(component.id)
                     && !matches!(
                         component.id,
                         ClassId::NumberFormatException | ClassId::StringBuffer
@@ -1378,6 +1385,11 @@ impl ClassEnvironment {
                 self.bootstrap
                     .iter()
                     .filter(|class| class_reflection::is_class(class.id)),
+            )
+            .chain(
+                self.bootstrap
+                    .iter()
+                    .filter(|class| timer::is_class(class.id)),
             )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
@@ -2939,6 +2951,36 @@ impl MethodProgram {
                     out.stack.push(verification_value_type(call.result()));
                     vec![index + 1]
                 }
+                Op::TimerCall(call) => {
+                    for parameter in call
+                        .parameters()
+                        .iter()
+                        .rev()
+                        .copied()
+                        .chain([ValueType::Reference(call.owner())])
+                    {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    match call.result() {
+                        ReturnType::Int => out.stack.push(VerificationValue::Int),
+                        ReturnType::Long => out.stack.push(VerificationValue::Long),
+                        ReturnType::Void => {}
+                        _ => unreachable!("timer result type"),
+                    }
+                    vec![index + 1]
+                }
+                Op::TimerPoll => {
+                    out.stack
+                        .push(VerificationValue::Reference(ClassId::TimerTask));
+                    vec![index + 1]
+                }
+                Op::TimerFinish => vec![index + 1],
                 Op::ClassCall(call) => {
                     for parameter in call.parameters().iter().rev() {
                         let parameter = match call {
@@ -3911,6 +3953,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::String
         | ClassId::StringBuffer
         | ClassId::Class
+        | ClassId::Timer
+        | ClassId::TimerTask
         | ClassId::Image
         | ClassId::Graphics
         | ClassId::Thread
@@ -4089,6 +4133,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::DataOutputStream
         | ClassId::Class
         | ClassId::ClassNotFoundException
+        | ClassId::Timer
+        | ClassId::TimerTask
         | ClassId::RecordStore
         | ClassId::RecordStoreException
         | ClassId::RecordStoreNotFoundException
@@ -4221,6 +4267,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Runnable => Some("java.lang.Runnable"),
         ClassId::Class => Some("java.lang.Class"),
         ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
+        ClassId::Timer => Some("java.util.Timer"),
+        ClassId::TimerTask => Some("java.util.TimerTask"),
         ClassId::String => Some("java.lang.String"),
         ClassId::StringBuffer => Some("java.lang.StringBuffer"),
         ClassId::Throwable => Some("java.lang.Throwable"),
@@ -6374,6 +6422,7 @@ fn build_class_environment(
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
     class_reflection::register_classes(&mut environment);
+    timer::register(&mut environment);
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
     let (form_referenced, text_fields, choices, alerts) = if midlet {
@@ -6883,6 +6932,9 @@ fn build_class_environment(
         })
     }) {
         data_output::ensure_field(&mut environment, &mut fields, 0)?;
+    }
+    if timer::referenced(class_files) {
+        timer::enable_fields(&mut environment, &mut fields)?;
     }
     Ok((environment, fields))
 }
@@ -7947,6 +7999,7 @@ fn prepare_bundle_program(
                                 || (c.id == ClassId::DataOutputStream
                                     && data_output::has_layout(&environment))
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
+                                || (c.id == ClassId::Timer && timer::has_layout(&environment, c.id))
                                 || (io_exception::is_getter(name, descriptor)
                                     && environment.is_throwable(c.id))
                         }))
@@ -8271,6 +8324,9 @@ fn enqueue_bundle_method(
     }
     if owner == ClassId::DataInputStream {
         return data_input::enqueue(member_index, queue, pc);
+    }
+    if timer::is_class(owner) {
+        return timer::enqueue(owner, member_index, queue, pc);
     }
     if owner == ClassId::DataOutputStream {
         return data_output::enqueue(member_index, queue, pc);
@@ -10470,6 +10526,13 @@ impl IntMachine {
         if let Op::Form(call) = instruction.op {
             return self.step_form(current, call, instruction.pc, owns_monitor);
         }
+        if matches!(
+            instruction.op,
+            Op::TimerCall(_) | Op::TimerPoll | Op::TimerFinish
+        ) {
+            self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
+            return Step::Failed(ExecutionError::SessionServiceUnavailable);
+        }
         if let Op::ClassCall(call) = instruction.op {
             let services = scheduler
                 .as_ref()
@@ -11717,6 +11780,9 @@ impl IntMachine {
             | Op::CommandInit(_)
             | Op::RmsCall(_)
             | Op::ClassCall(_)
+            | Op::TimerCall(_)
+            | Op::TimerPoll
+            | Op::TimerFinish
             | Op::ByteIo(_)
             | Op::ByteIoInit(_)
             | Op::ByteInputInit(_)
@@ -12068,11 +12134,16 @@ impl SchedulerMachine {
         }) {
             return Err(HostEventError::UnfinishedConstruction);
         }
+        let timer = timer::worker_receiver(&self.engine.program, context);
         let context = &mut self.contexts[index];
         context.frames.clear();
         context.blocked = None;
         context.terminal = Some(SchedulerTerminalOutcome::HostTerminated(outcome));
-        self.retire_java_thread(index);
+        if let Some(timer) = timer {
+            self.retire_timer_worker(index, timer, true);
+        } else {
+            self.retire_java_thread(index);
+        }
         Ok(())
     }
 
@@ -12776,6 +12847,7 @@ impl SchedulerMachine {
             .map(|context| context.frames.len())
             .sum();
         let owns_monitor = self.owns_monitor(thread_id);
+        let worker = timer::worker_receiver(&self.engine.program, context);
 
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
@@ -12783,6 +12855,19 @@ impl SchedulerMachine {
         let (result, yielded) = if let Op::JavaThread(call @ (Start | Yield | Sleep)) = op {
             let now = services.as_deref().map(SessionServiceHandler::now_nanos);
             self.step_java_thread(call, pc, owns_monitor, now)
+        } else if matches!(op, Op::TimerCall(_) | Op::TimerPoll | Op::TimerFinish) {
+            let now = services.as_deref().map(SessionServiceHandler::now_nanos);
+            (self.step_timer(op, pc, owns_monitor, now), false)
+        } else if op == Op::ReturnVoid
+            && self.engine.frames.len() == 1
+            && worker.is_some_and(|timer| self.rearm_timer_worker(timer))
+        {
+            (
+                Step::Advanced {
+                    next_pc: self.engine.pc(),
+                },
+                false,
+            )
         } else {
             let mut scheduler_context = SchedulerInstructionContext {
                 thread_id,
@@ -12806,7 +12891,11 @@ impl SchedulerMachine {
                 self.contexts[context_index].terminal =
                     Some(SchedulerTerminalOutcome::ReturnedVoid);
                 self.finish_selected(thread_id);
-                self.retire_java_thread(context_index);
+                if let Some(timer) = worker {
+                    self.retire_timer_worker(context_index, timer, false);
+                } else {
+                    self.retire_java_thread(context_index);
+                }
                 SchedulerStep::ReturnedVoid {
                     thread_id,
                     method_id,
@@ -12865,7 +12954,11 @@ impl SchedulerMachine {
                 self.contexts[context_index].terminal =
                     Some(SchedulerTerminalOutcome::Uncaught(object));
                 self.finish_selected(thread_id);
-                self.retire_java_thread(context_index);
+                if let Some(timer) = worker {
+                    self.retire_timer_worker(context_index, timer, true);
+                } else {
+                    self.retire_java_thread(context_index);
+                }
                 SchedulerStep::Uncaught {
                     thread_id,
                     method_id,
@@ -13062,6 +13155,10 @@ impl SchedulerMachine {
                 if let Some(SchedulerBlock::Timer { deadline, .. }) = context.blocked {
                     if deadline.saturating_sub(now) > i32::MAX as u64
                         && !thread_scheduler::is_sleep_continuation(
+                            &self.engine.program,
+                            context.frames.last().expect("validated blocked frame"),
+                        )
+                        && !timer::is_poll(
                             &self.engine.program,
                             context.frames.last().expect("validated blocked frame"),
                         )
@@ -13895,6 +13992,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Item => 63,
         ClassId::ItemStateListener => 64,
         ClassId::Choice => 65,
+        ClassId::Timer => 66,
+        ClassId::TimerTask => 67,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -14011,7 +14110,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::Command)
             .map(|_| ClassId::Command)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        30 | 59..=65 => {
+        30 | 59..=67 => {
             let id = match tag {
                 30 => ClassId::CommandListener,
                 59 => ClassId::Class,
@@ -14020,7 +14119,9 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 62 => ClassId::Screen,
                 63 => ClassId::Item,
                 64 => ClassId::ItemStateListener,
-                _ => ClassId::Choice,
+                65 => ClassId::Choice,
+                66 => ClassId::Timer,
+                _ => ClassId::TimerTask,
             };
             environment
                 .class(id)
@@ -14118,9 +14219,10 @@ fn encode_object_record(
             && object.class == ClassId::ArrayStoreException)
         || (!features.lcdui
             && is_lcdui_class(object.class)
-            && !((features.byte_io || features.rms || features.text_fields)
+            && !((features.byte_io || features.rms || features.text_fields || features.timers)
                 && object.class == ClassId::IllegalArgumentException)
-            && !(features.forms && object.class == ClassId::IllegalStateException))
+            && !((features.forms || features.timers)
+                && object.class == ClassId::IllegalStateException))
         || (!features.ui && ui::is_ui_class(object.class))
     {
         return Err(CheckpointError::UnsupportedState);
@@ -14272,9 +14374,9 @@ fn decode_object_record(
         || (!features.arraycopy && !features.typed_arrays && class == ClassId::ArrayStoreException)
         || (!features.lcdui
             && is_lcdui_class(class)
-            && !((features.byte_io || features.rms || features.text_fields)
+            && !((features.byte_io || features.rms || features.text_fields || features.timers)
                 && class == ClassId::IllegalArgumentException)
-            && !(features.forms && class == ClassId::IllegalStateException))
+            && !((features.forms || features.timers) && class == ClassId::IllegalStateException))
         || (!features.ui && ui::is_ui_class(class))
     {
         return Err(CheckpointError::InvalidObjectGraph);
@@ -14689,6 +14791,7 @@ struct HeapFeatures {
     arraycopy: bool,
     lcdui: bool,
     rms: bool,
+    timers: bool,
 }
 
 impl HeapFeatures {
@@ -14727,6 +14830,7 @@ impl HeapFeatures {
             arraycopy: uses_arraycopy(program),
             lcdui: uses_lcdui(program),
             rms: rms_binding::uses(program),
+            timers: timer::uses(program),
         }
     }
     fn format(self) -> u16 {
@@ -14951,7 +15055,7 @@ fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -
         SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
     } else if uses_session_service(program, SessionService::HostEcho) {
         SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION
-    } else if uses_session_service(program, SessionService::DelayNanos) {
+    } else if uses_session_service(program, SessionService::DelayNanos) || timer::uses(program) {
         SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION
     } else if program.launch_constructor().is_some() {
         SCHEDULER_CHECKPOINT_CONSTRUCTOR_RUNTIME_VERSION
@@ -15682,7 +15786,9 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         + program
             .methods
             .iter()
-            .filter(|method| method.owner == ClassId::DataOutputStream)
+            .filter(|method| {
+                method.owner == ClassId::DataOutputStream || timer::is_class(method.owner)
+            })
             .count()
         + if java_thread::uses(program) {
             java_thread::METHOD_ALLOWANCE
@@ -16126,7 +16232,9 @@ fn validate_scheduler_checkpoint_state(
         let callback = fixed_root != Some(&context.root_method);
         if callback
             && (context.id <= fixed_count
-                || context.guest_thread.is_none() && !is_prepared_callback(root))
+                || context.guest_thread.is_none()
+                    && !is_prepared_callback(root)
+                    && !timer::is_worker(root))
         {
             return Err(CheckpointError::InvalidFrame);
         }
@@ -16193,7 +16301,8 @@ fn validate_scheduler_checkpoint_state(
                 || command::resumable_frame(method)
                 || form_binding::resumable_frame(method)
                 || game_canvas_binding::resumable_frame(method)
-                || java_thread::resumable_frame(method))
+                || java_thread::resumable_frame(method)
+                || timer::resumable_frame(method))
                 || method.constructor
                 || method.native_hook.is_some()
                 || frame.constructor_super_initialized
@@ -16207,7 +16316,7 @@ fn validate_scheduler_checkpoint_state(
                 if frame.method != context.root_method || frame.call_site_pc.is_some() {
                     return Err(CheckpointError::InvalidFrame);
                 }
-                if callback && context.guest_thread.is_none() {
+                if callback && context.guest_thread.is_none() && !timer::is_worker(root) {
                     let class = frame
                         .invocation_receiver
                         .and_then(|id| heap_object(objects, id))
@@ -16245,6 +16354,7 @@ fn validate_scheduler_checkpoint_state(
         }
     }
 
+    timer::validate(program, objects, contexts, next_timer_sequence)?;
     if java_thread::uses(program)
         && objects.iter().any(|object| {
             java_thread::state(program, objects, object.id) == Some(java_thread::ALIVE)
@@ -16259,6 +16369,7 @@ fn validate_scheduler_checkpoint_state(
         || next_timer_sequence != 1
             && !uses_session_service(program, SessionService::DelayNanos)
             && !thread_scheduler::uses_sleep(program)
+            && !timer::uses(program)
         || next_request_sequence != 1 && !uses_session_service(program, SessionService::HostEcho)
     {
         return Err(CheckpointError::InvalidEncoding);
@@ -16357,7 +16468,9 @@ fn validate_scheduler_checkpoint_state(
                 }
             }
             SchedulerBlock::Timer { deadline, sequence } => {
-                if !(1..=MAX_VIRTUAL_NANOS).contains(&deadline)
+                let timer_poll = timer::is_poll(program, frame);
+                if deadline > MAX_VIRTUAL_NANOS
+                    || deadline == 0 && !timer_poll
                     || sequence == 0
                     || sequence >= next_timer_sequence
                     || timer_sequences.insert(sequence, ()).is_some()
@@ -16368,7 +16481,10 @@ fn validate_scheduler_checkpoint_state(
                     && method.instructions[frame.position - 1].op
                         == Op::SessionCall(SessionService::DelayNanos)
                     && frame.stack.last() == Some(&Value::Int(0));
-                if !session_delay && !thread_scheduler::is_sleep_continuation(program, frame) {
+                if !session_delay
+                    && !thread_scheduler::is_sleep_continuation(program, frame)
+                    && !timer_poll
+                {
                     return Err(CheckpointError::InvalidFrame);
                 }
             }
@@ -16591,6 +16707,7 @@ fn validate_throwable_trace(
             && !string_buffer::generated(method)
             && !game_canvas_binding::generated(method)
             && !java_thread::generated(method)
+            && !timer::resumable_frame(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -16676,6 +16793,7 @@ fn validate_throwable_trace(
             let implicit_library_fault = match instruction.op {
                 Op::RmsCall(call) => call.can_throw(object_class),
                 Op::ClassCall(call) => call.can_throw(object_class),
+                Op::TimerCall(call) => call.can_throw(object_class),
                 _ => false,
             };
             let implicit_io_fault = match instruction.op {
@@ -16736,7 +16854,7 @@ fn validate_throwable_trace(
             ) && program
                 .methods
                 .get(trace[0].method_id)
-                .is_some_and(is_prepared_callback)
+                .is_some_and(|method| is_prepared_callback(method) || timer::is_worker(method))
         });
     if !program.entries.contains(&trace[0].method_id) && !callback_root {
         return Err(CheckpointError::InvalidObjectGraph);
@@ -18707,6 +18825,7 @@ mod tests {
                 arraycopy: false,
                 lcdui: false,
                 rms: false,
+                timers: false,
             },
             &mut budget,
         )
@@ -18790,6 +18909,7 @@ mod tests {
                         arraycopy: false,
                         lcdui: false,
                         rms: false,
+                        timers: false,
                     },
                     &mut budget
                 ),
@@ -21402,6 +21522,7 @@ mod tests {
             arraycopy: false,
             lcdui: false,
             rms: false,
+            timers: false,
         };
         assert_eq!(
             decode_object_record(

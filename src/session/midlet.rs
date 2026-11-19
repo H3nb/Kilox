@@ -798,7 +798,7 @@ fn validate_lifecycle(
     lifecycle: Lifecycle,
 ) -> Result<(), MidletError> {
     let scheduler = session.scheduler();
-    if !scheduler.lifecycle_ui_contexts_only() || scheduler.midlet_instance_count() != 1 {
+    if !scheduler.lifecycle_contexts_valid() || scheduler.midlet_instance_count() != 1 {
         return Err(MidletError::InvalidImage);
     }
     let (name, descriptor) = scheduler

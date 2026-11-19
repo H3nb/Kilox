@@ -4031,6 +4031,40 @@
       "sha256": "e2c1da1280cf92766e1a424ebac0b3cd69688545a6eebdf64c1fe9ef9b72079e",
       "expected": "A MIDP 2.1 suite reaches Active with result 17, after Class identity and type checks, canonical resource lookup, class file exclusion, independent cursor reads and mark/reset. The Rust integration test restores the partially consumed streams in a fresh process and compares the final checkpoint.",
       "specification": "CLDC 1.1 Class and Object public contracts; MIDP 2.1 java.lang Application Resource Files."
+    },
+    {
+      "path": "compiled/TimerMidlet.class",
+      "source": "java/TimerMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP timer fixture",
+      "source_sha256": "25892ca751f62ab9414b77cceadcdb40126b52cb3890f3f88180a8a0c0f75936",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "Only public OpenJDK API signatures and the original compile-only MIDlet declarations are used. The Rust test packs only the two original application classes.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/timer-classes tests/fixtures/java/TimerMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy timers/TimerMidlet.class from the output to tests/fixtures/compiled/TimerMidlet.class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1211,
+      "sha256": "2d054e87d536ec5545c0e33ae410c5af4242d9ae19221544d1f30617b2fbcbb6",
+      "expected": "Checks relative schedules, rejection without changing the existing queue, cross-timer progress, sequential execution within a timer, fixed-rate catch-up, fixed-delay drift, cancellation from within callbacks and after an uncaught exception, and fresh-process restore while a nested task sleeps.",
+      "specification": "MIDP 2.1 Timer and TimerTask public API; CLDC 1.1 Thread.sleep(long)."
+    },
+    {
+      "path": "compiled/TimerProbe.class",
+      "source": "java/TimerMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP timer fixture",
+      "source_sha256": "25892ca751f62ab9414b77cceadcdb40126b52cb3890f3f88180a8a0c0f75936",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "Only public OpenJDK API signatures and the original compile-only MIDlet declarations are used. The Rust test packs only the two original application classes.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/timer-classes tests/fixtures/java/TimerMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy timers/TimerProbe.class from the output to tests/fixtures/compiled/TimerProbe.class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 981,
+      "sha256": "b4384b27270e58087600cd7385e3b8c7d32bf62c8cab24526e29323be80e90f7",
+      "expected": "Checks relative schedules, rejection without changing the existing queue, cross-timer progress, sequential execution within a timer, fixed-rate catch-up, fixed-delay drift, cancellation from within callbacks and after an uncaught exception, and fresh-process restore while a nested task sleeps.",
+      "specification": "MIDP 2.1 Timer and TimerTask public API; CLDC 1.1 Thread.sleep(long)."
     }
   ]
 }

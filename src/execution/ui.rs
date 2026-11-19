@@ -1285,14 +1285,14 @@ impl SchedulerMachine {
         ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, current.id)
     }
 
-    pub(crate) fn lifecycle_ui_contexts_only(&self) -> bool {
+    pub(crate) fn lifecycle_contexts_valid(&self) -> bool {
         let active = self.engine.ui.as_ref().and_then(|ui| ui.active);
-        self.contexts.len() == 1 + usize::from(active.is_some())
-            && self
-                .contexts
-                .iter()
-                .skip(1)
-                .all(|c| active.is_some_and(|a| a.context == c.id))
+        self.contexts
+            .iter()
+            .skip(1)
+            .filter(|context| !timer::is_worker(&self.engine.program.methods[context.root_method]))
+            .map(|context| context.id)
+            .eq(active.map(|active| active.context))
     }
 
     pub(super) fn pump_ui(

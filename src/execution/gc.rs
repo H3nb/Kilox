@@ -70,6 +70,7 @@ pub(super) fn allocation_need(
             // Covers a shortest binary64 spelling, including its sign and exponent.
             Some(AllocationNeed::String(32 * 2))
         }
+        Op::TimerCall(_) => Some(AllocationNeed::Object),
         Op::ClassCall(call) => Some(class_reflection::allocation_need(
             machine, frame, call, services,
         )),
@@ -377,6 +378,9 @@ impl IntMachine {
             {
                 marker.object(object.id)?;
             }
+        }
+        for task in timer::pending_tasks(&self.program, &self.objects) {
+            marker.object(task)?;
         }
         marker.frames(&self.frames)?;
         for value in &self.static_fields {
