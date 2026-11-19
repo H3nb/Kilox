@@ -48,6 +48,29 @@ pub(super) struct ChoiceRow<'a> {
     pub selected: bool,
     pub image: Option<&'a Surface>,
     pub wrap: bool,
+    pub focused: bool,
+}
+
+pub(super) fn reveal_row<'a>(
+    screen: &Surface,
+    title: Option<&[u16]>,
+    items: impl Iterator<Item = ItemRow<'a>>,
+    row: usize,
+    scroll: u32,
+) -> u32 {
+    let font = BitmapFont::unifont();
+    let screen_width = screen.dimensions().0;
+    let width = screen_width.saturating_sub(side_padding(screen_width).saturating_mul(2));
+    let first_line = content_lines(items.take(row), width, font).count() as u32;
+    let visible = visible_line_count(
+        content_height(screen, title),
+        font.height(),
+        font.height() + LINE_GAP,
+    ) as u32;
+    scroll.clamp(
+        first_line.saturating_sub(visible.saturating_sub(1)),
+        first_line,
+    )
 }
 
 struct ContentLine<'a> {
@@ -209,7 +232,9 @@ fn content_lines<'a>(
             .into_iter()
             .flat_map(move |units| text_lines(units, LABEL_COLOR, width, font, None));
         let value = item.text.into_iter().flat_map(move |units| {
-            let color = if item.read_only {
+            let color = if item.choice.is_some_and(|choice| choice.focused) {
+                0xff0054a6
+            } else if item.read_only {
                 READ_ONLY_COLOR
             } else {
                 TEXT_COLOR

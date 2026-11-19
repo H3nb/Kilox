@@ -4065,6 +4065,23 @@
       "sha256": "b4384b27270e58087600cd7385e3b8c7d32bf62c8cab24526e29323be80e90f7",
       "expected": "Checks relative schedules, rejection without changing the existing queue, cross-timer progress, sequential execution within a timer, fixed-rate catch-up, fixed-delay drift, cancellation from within callbacks and after an uncaught exception, and fresh-process restore while a nested task sleeps.",
       "specification": "MIDP 2.1 Timer and TimerTask public API; CLDC 1.1 Thread.sleep(long)."
+    },
+    {
+      "path": "compiled/MenuMidlet.class",
+      "source": "java/MenuMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP List fixture",
+      "source_sha256": "45643317d90345d58943525482351332421a31ff0c10b19ee46a7810c9ee92e3",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "The MIDP declarations are original compile-only inputs. The fixture JAR contains only the guest MenuMidlet class and the test manifest.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/list-classes tests/fixtures/java/MenuMidlet.java tests/fixtures/api-list/javax/microedition/lcdui/List.java tests/fixtures/api-form/javax/microedition/lcdui/Choice.java tests/fixtures/api-form/javax/microedition/lcdui/Screen.java tests/fixtures/api-command/javax/microedition/lcdui/Command.java tests/fixtures/api-command/javax/microedition/lcdui/CommandListener.java tests/fixtures/api-command/javax/microedition/lcdui/Display.java tests/fixtures/api-command/javax/microedition/lcdui/Displayable.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy menus/MenuMidlet.class to tests/fixtures/compiled/MenuMidlet.class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 3221,
+      "sha256": "fe20bc4855541d049771436456a9d6e61030f81cd5d986bf026954a9895fb42a",
+      "expected": "Checks all three List modes, reference-array construction and copied display pixels, guest Choice dispatch, automatic and custom select command identity, empty-list behavior, and ordinary commands on List. A fresh process restores the queued default select callback and runs the same keyboard and multiple-selection actions to an identical final checkpoint.",
+      "specification": "MIDP 2.1 List and Choice public API. Key mapping and headless rendering follow the Kilox LCDUI host contract."
     }
   ]
 }

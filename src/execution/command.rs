@@ -626,6 +626,21 @@ impl IntMachine {
     }
 }
 
+pub(super) fn constant_record(id: ObjectId, label: ObjectId, command_type: i32) -> ObjectRecord {
+    ObjectRecord {
+        id,
+        class: ClassId::Command,
+        construction_complete: true,
+        throwable_trace: None,
+        body: ObjectBody::Instance(vec![
+            Value::Object(label),
+            Value::Null,
+            Value::Int(command_type),
+            Value::Int(0),
+        ]),
+    }
+}
+
 pub(super) fn valid_object(
     program: &IntProgram,
     object: &ObjectRecord,

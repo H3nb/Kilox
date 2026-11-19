@@ -25,6 +25,7 @@ mod gc;
 mod io_exception;
 mod java_thread;
 mod lcdui;
+mod list;
 mod rms;
 mod rms_binding;
 mod stack_map;
@@ -48,7 +49,10 @@ pub(crate) use rms::{RmsMutation, RmsServiceError};
 use rms_binding::RmsCall;
 use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
-pub use ui::{DisplayChoiceElement, DisplayChoiceGroup, DisplayCommand, DisplayTextField};
+pub use ui::{
+    DisplayChoiceElement, DisplayChoiceGroup, DisplayCommand, DisplayList, DisplayListKind,
+    DisplayTextField,
+};
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::classfile::{
@@ -839,6 +843,7 @@ enum ClassId {
     StringItem,
     TextField,
     ChoiceGroup,
+    List,
     Choice,
     Alert,
     AlertType,
@@ -2765,7 +2770,7 @@ impl MethodProgram {
                         Some(ValueType::Reference(class)) => ReturnType::Reference(class),
                         _ => unreachable!("Form result"),
                     };
-                    if self.owner != call.owner()
+                    if !call.belongs_to(self.owner)
                         || self.name != name
                         || self.descriptor != descriptor
                         || self.parameters != parameters
@@ -2789,7 +2794,7 @@ impl MethodProgram {
                     }
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
-                        ValueType::Reference(call.owner()),
+                        ValueType::Reference(self.owner),
                         environment,
                     ) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
@@ -3964,7 +3969,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Canvas => Some(ClassId::Displayable),
         ClassId::GameCanvas => Some(ClassId::Canvas),
         ClassId::Screen => Some(ClassId::Displayable),
-        ClassId::Form => Some(ClassId::Screen),
+        ClassId::Form | ClassId::List => Some(ClassId::Screen),
         ClassId::Item => Some(ClassId::Object),
         ClassId::StringItem | ClassId::TextField | ClassId::ChoiceGroup => Some(ClassId::Item),
         ClassId::Alert => Some(ClassId::Screen),
@@ -4117,6 +4122,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::StringItem
         | ClassId::TextField
         | ClassId::ChoiceGroup
+        | ClassId::List
         | ClassId::Choice
         | ClassId::Alert
         | ClassId::AlertType
@@ -4312,6 +4318,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::StringItem => Some("javax.microedition.lcdui.StringItem"),
         ClassId::TextField => Some("javax.microedition.lcdui.TextField"),
         ClassId::ChoiceGroup => Some("javax.microedition.lcdui.ChoiceGroup"),
+        ClassId::List => Some("javax.microedition.lcdui.List"),
         ClassId::Choice => Some("javax.microedition.lcdui.Choice"),
         ClassId::Alert => Some("javax.microedition.lcdui.Alert"),
         ClassId::AlertType => Some("javax.microedition.lcdui.AlertType"),
@@ -6425,6 +6432,7 @@ fn build_class_environment(
     timer::register(&mut environment);
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
+    let lists = midlet && form::references(class_files, &[list::NAME]);
     let (form_referenced, text_fields, choices, alerts) = if midlet {
         form::referenced_in_bundle(class_files)
     } else {
@@ -6433,6 +6441,7 @@ fn build_class_environment(
     if midlet
         && (command_referenced
             || form_referenced
+            || lists
             || class_files.iter().any(|class| {
                 class.constant_pool.iter().any(|constant| match constant {
                     Constant::Class { name_index } => {
@@ -6451,8 +6460,11 @@ fn build_class_environment(
             }))
     {
         environment.enable_ui();
-        if form_referenced {
-            form_binding::register_classes(&mut environment, text_fields, choices, alerts);
+        if form_referenced || lists {
+            form_binding::register_classes(&mut environment, text_fields, choices || lists, alerts);
+        }
+        if lists {
+            list::register_class(&mut environment);
         }
     }
     if midlet {
@@ -6838,11 +6850,14 @@ fn build_class_environment(
     if thread_referenced {
         java_thread::ensure_fields(&mut environment, &mut fields, 0)?;
     }
-    if command_object_referenced || alerts {
+    if command_object_referenced || alerts || lists {
         command::ensure_fields(&mut environment, &mut fields, 0)?;
     }
     if alerts {
         alert_constants::register(&mut environment, &mut fields)?;
+    }
+    if lists {
+        list::register_constant(&mut environment, &mut fields)?;
     }
     let allocates_byte_array_output = class_files.iter().enumerate().any(|(index, class)| {
         let references_class = class.constant_pool.iter().any(|constant| {
@@ -7988,6 +8003,7 @@ fn prepare_bundle_program(
                                     | ClassId::StringItem
                                     | ClassId::TextField
                                     | ClassId::ChoiceGroup
+                                    | ClassId::List
                                     | ClassId::Alert
                             ) || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayOutputStream
@@ -8704,6 +8720,7 @@ enum ObjectBody {
     StringItem(form::ItemState),
     TextField(form::TextFieldState),
     ChoiceGroup(choice::ChoiceGroupState),
+    List(list::State),
     Alert(alert::AlertState),
     RecordStore {
         name: String,
@@ -8754,6 +8771,7 @@ impl ObjectRecord {
         match &self.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&form.fields),
+            ObjectBody::List(list) => Some(&list.fields),
             ObjectBody::Alert(alert) => Some(&alert.fields),
             ObjectBody::StringItem(item)
             | ObjectBody::TextField(form::TextFieldState { item, .. })
@@ -8766,6 +8784,7 @@ impl ObjectRecord {
         match &mut self.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&mut form.fields),
+            ObjectBody::List(list) => Some(&mut list.fields),
             ObjectBody::Alert(alert) => Some(&mut alert.fields),
             ObjectBody::StringItem(item)
             | ObjectBody::TextField(form::TextFieldState { item, .. })
@@ -8785,6 +8804,7 @@ impl ObjectRecord {
             | ObjectBody::Graphics { .. }
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
+            | ObjectBody::List(_)
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
@@ -8807,6 +8827,7 @@ impl ObjectRecord {
             | ObjectBody::Graphics { .. }
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
+            | ObjectBody::List(_)
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
@@ -9593,6 +9614,10 @@ impl IntMachine {
                 ClassId::StringBuffer => {
                     ObjectBody::StringBuffer(string_buffer::State::uninitialized())
                 }
+                ClassId::List => ObjectBody::List(list::State {
+                    fields,
+                    ..Default::default()
+                }),
                 ClassId::Form => ObjectBody::Form(form::FormState {
                     fields,
                     ..Default::default()
@@ -11984,6 +12009,9 @@ impl SchedulerMachine {
         if form::uses_alerts(&engine.program) {
             alert_constants::install(&mut engine)?;
         }
+        if list::uses(&engine.program) {
+            list::install_constant(&mut engine)?;
+        }
         let mut contexts = Vec::new();
         contexts
             .try_reserve_exact(MAX_THREADS)
@@ -13994,6 +14022,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Choice => 65,
         ClassId::Timer => 66,
         ClassId::TimerTask => 67,
+        ClassId::List => 68,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -14110,7 +14139,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::Command)
             .map(|_| ClassId::Command)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        30 | 59..=67 => {
+        30 | 59..=68 => {
             let id = match tag {
                 30 => ClassId::CommandListener,
                 59 => ClassId::Class,
@@ -14121,7 +14150,8 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 64 => ClassId::ItemStateListener,
                 65 => ClassId::Choice,
                 66 => ClassId::Timer,
-                _ => ClassId::TimerTask,
+                67 => ClassId::TimerTask,
+                _ => ClassId::List,
             };
             environment
                 .class(id)
@@ -14256,6 +14286,7 @@ fn encode_object_record(
             writer.object_id(*midlet)?;
         }
         ObjectBody::Form(_)
+        | ObjectBody::List(_)
         | ObjectBody::StringItem(_)
         | ObjectBody::TextField(_)
         | ObjectBody::ChoiceGroup(_)
@@ -14704,7 +14735,8 @@ fn uses_lcdui(program: &IntProgram) -> bool {
 }
 
 fn uses_strings(program: &IntProgram) -> bool {
-    string_buffer::uses(program)
+    list::uses(program)
+        || string_buffer::uses(program)
         || form::uses_text(program)
         || form::uses_choice(program)
         || form::uses_alerts(program)
@@ -15754,7 +15786,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         + 6
         + if ui::uses_ui(program) { 16 } else { 0 }
         + if form::uses(program) {
-            form_binding::METHOD_ALLOWANCE
+            form_binding::METHOD_ALLOWANCE + if list::uses(program) { 19 } else { 0 }
         } else {
             0
         }
@@ -16883,6 +16915,9 @@ fn validate_object_graph(
         return Err(CheckpointError::InvalidObjectGraph);
     }
     class_reflection::validate_mirrors(&program.class_environment, objects)?;
+    if list::uses(program) && !list::valid_constant(program, static_fields, objects) {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
     if form::uses_alerts(program) && !alert_constants::valid(program, static_fields, objects) {
         return Err(CheckpointError::InvalidObjectGraph);
     }
@@ -17032,6 +17067,7 @@ fn validate_object_graph(
         } else if matches!(
             object.body,
             ObjectBody::Form(_)
+                | ObjectBody::List(_)
                 | ObjectBody::StringItem(_)
                 | ObjectBody::TextField(_)
                 | ObjectBody::ChoiceGroup(_)

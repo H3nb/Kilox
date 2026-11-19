@@ -37,7 +37,7 @@ pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (bool, bool, bo
     )
 }
 
-fn references(classes: &[ClassFile<'_>], names: &[&[u8]]) -> bool {
+pub(super) fn references(classes: &[ClassFile<'_>], names: &[&[u8]]) -> bool {
     classes.iter().any(|class| {
         let uses_descriptor = |index| {
             class.utf8_bytes(index).is_some_and(|descriptor| {
@@ -96,6 +96,7 @@ pub(super) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> O
         ClassId::TextField,
         ClassId::ChoiceGroup,
         ClassId::Alert,
+        ClassId::List,
     ]
     .into_iter()
     .find(|&base| environment.is_class_assignable(class, base))
@@ -221,6 +222,7 @@ pub(super) fn paint(
                     read_only: false,
                     choice: Some(form_render::ChoiceRow {
                         kind: group.kind,
+                        focused: false,
                         selected: element.selected,
                         image: element.display_image(objects).map(RasterImage::surface),
                         wrap: group.fit != 2,
@@ -335,8 +337,13 @@ impl IntMachine {
                 get(&self.objects, receiver)
                     .and_then(|form| form.title)
                     .or_else(|| alert::get(&self.objects, receiver).and_then(|alert| alert.title))
+                    .or_else(|| list::get(&self.objects, receiver).and_then(|list| list.title))
                     .map_or(Value::Null, Value::Object),
             )),
+            Call::ListInit
+            | Call::ListInitElements
+            | Call::ListSetTitle
+            | Call::ListSetSelectCommand => self.call_list(call, receiver, args),
             Call::FormInit => {
                 let form = get_mut(&mut self.objects, receiver).expect("allocated Form");
                 form.title = nullable_object(args[1]);
@@ -673,6 +680,7 @@ pub(super) fn encode(
             encode_instance_fields(writer, &item.fields)?;
         }
         ObjectBody::Alert(state) if features.alerts => alert::encode(writer, state)?,
+        ObjectBody::List(state) if features.choices => list::encode(writer, state)?,
         ObjectBody::ChoiceGroup(group) if features.choices => choice::encode(writer, group)?,
         _ => return Err(CheckpointError::InvalidObjectGraph),
     }
@@ -763,6 +771,7 @@ pub(super) fn decode(
         }
         ClassId::Alert if features.alerts => alert::decode(reader, field_limit),
         ClassId::ChoiceGroup if features.choices => choice::decode(reader, field_limit),
+        ClassId::List if features.choices => list::decode(reader, field_limit),
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
 }
@@ -838,8 +847,11 @@ pub(super) fn valid(
                 })
         }
         (ClassId::Alert, ObjectBody::Alert(state)) => alert::valid(state, objects, environment),
+        (ClassId::List, ObjectBody::List(state)) => list::valid(state, objects, environment),
         (ClassId::ChoiceGroup, ObjectBody::ChoiceGroup(group)) => {
-            valid_item(&group.item) && choice::valid(group, objects)
+            valid_item(&group.item)
+                && group.item.text.is_none()
+                && choice::valid(&group.choices, objects)
         }
         _ => false,
     }

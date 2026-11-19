@@ -786,6 +786,30 @@ profile 39 preserves each option, selection, image and Form reference and
 validates the callback target and active state on restore.
 [ItemStateListener contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/ItemStateListener.html)
 
+## LCDUI List
+
+A packaged MIDlet can construct `List` screens in the `EXCLUSIVE`,
+`MULTIPLE` and `IMPLICIT` modes. List shares the Choice element
+operations, fit policy and captured image behavior with ChoiceGroup.
+The headless renderer draws the title and focused row and scrolls the
+viewport to reveal that row. The host can inspect the visible rows and
+perform the select action through `select_list_element`. Logical Up,
+Down and Fire keys use the same selection and callback path.
+
+An implicit List has one guest `List.SELECT_COMMAND` identity for the
+suite. A replacement select command joins the regular command list.
+Removing that command disables the select action. An empty List
+suppresses the select command and still accepts other registered
+commands. A select callback observes the committed selection through
+the existing serialized command lane.
+
+The checkpoint holds the displayable and its options, image identities,
+selection, focus, scroll state and registered commands. A separate
+process restores an implicit selection with its command delivery
+queued, then reaches the same final image after keyboard selection and
+multiselect changes. The List font preference and Ticker APIs remain
+open. [MIDP 2.1 List API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/List.html)
+
 ## Alert presentation and dismissal
 
 A MIDlet can show an Alert with text, an image and an AlertType. The

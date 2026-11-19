@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! MIDP 2.0 ChoiceGroup state and guest selection semantics.
+//! MIDP Choice selection semantics shared by ChoiceGroup and List.
 
 use super::{form::ItemState, form_binding::Call, *};
 
-const MAX_ELEMENTS: usize = 1024;
+pub(super) const MAX_ELEMENTS: usize = 1024;
 const INVALID: LcduiFault = LcduiFault::Guest(ClassId::IllegalArgumentException);
 const NULL: LcduiFault = LcduiFault::Guest(ClassId::NullPointerException);
 
@@ -17,7 +17,7 @@ pub enum ChoiceGroupKind {
 }
 
 impl ChoiceGroupKind {
-    fn from_int(value: i32) -> Option<Self> {
+    pub(super) fn from_int(value: i32) -> Option<Self> {
         match value {
             1 => Some(Self::Exclusive),
             2 => Some(Self::Multiple),
@@ -30,6 +30,11 @@ impl ChoiceGroupKind {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct ChoiceGroupState {
     pub item: ItemState,
+    pub choices: State,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct State {
     pub kind: ChoiceGroupKind,
     pub fit: i32,
     pub elements: Vec<ChoiceElement>,
@@ -58,7 +63,7 @@ impl ChoiceElement {
     }
 }
 
-impl ChoiceGroupState {
+impl State {
     fn ensure_selection(&mut self) {
         if self.kind == ChoiceGroupKind::Multiple
             || self.elements.iter().any(|element| element.selected)
@@ -70,7 +75,7 @@ impl ChoiceGroupState {
         }
     }
 
-    fn selected_index(&self) -> Option<usize> {
+    pub(super) fn selected_index(&self) -> Option<usize> {
         if self.kind == ChoiceGroupKind::Multiple {
             return None;
         }
@@ -93,17 +98,30 @@ impl ChoiceGroupState {
     }
 }
 
-pub(super) fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&ChoiceGroupState> {
+pub(super) fn group(objects: &[ObjectRecord], id: ObjectId) -> Option<&ChoiceGroupState> {
     match &heap_object(objects, id)?.body {
         ObjectBody::ChoiceGroup(group) => Some(group),
         _ => None,
     }
 }
 
-pub(super) fn get_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut ChoiceGroupState {
-    match &mut heap_object_mut(objects, id).expect("live ChoiceGroup").body {
-        ObjectBody::ChoiceGroup(group) => group,
-        _ => unreachable!("verified ChoiceGroup"),
+pub(super) fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&State> {
+    match &heap_object(objects, id)?.body {
+        ObjectBody::ChoiceGroup(group) => Some(&group.choices),
+        ObjectBody::List(list) => Some(&list.choices),
+        _ => None,
+    }
+}
+
+fn get_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut State {
+    state_mut(&mut heap_object_mut(objects, id).expect("live Choice").body)
+}
+
+fn state_mut(body: &mut ObjectBody) -> &mut State {
+    match body {
+        ObjectBody::ChoiceGroup(group) => &mut group.choices,
+        ObjectBody::List(list) => &mut list.choices,
+        _ => unreachable!("verified Choice"),
     }
 }
 
@@ -148,7 +166,7 @@ pub(super) fn allocation_need(
         return gc::AllocationNeed::Object;
     };
     let (objects, bytes) = match call {
-        Call::ChoiceGroupInitElements => {
+        Call::ChoiceGroupInitElements | Call::ListInitElements => {
             let ids = reference_array(objects, *id);
             if ids.len() > MAX_ELEMENTS {
                 return gc::AllocationNeed::Object;
@@ -171,22 +189,20 @@ impl IntMachine {
         args: &[Value],
     ) -> Result<Option<Value>, LcduiFault> {
         use form::{int, nullable_object};
-        let group = get(&self.objects, receiver).expect("live ChoiceGroup");
+        let group = get(&self.objects, receiver).expect("live Choice");
         let count = group.elements.len();
         match call {
             Call::ChoiceGroupInit | Call::ChoiceGroupInitElements => {
                 let kind = ChoiceGroupKind::from_int(int(args[2])).ok_or(INVALID)?;
-                let mut elements = if call == Call::ChoiceGroupInitElements {
-                    self.choice_elements_from_arrays(args[3], args[4])?
-                } else {
-                    Vec::new()
+                let arrays = (call == Call::ChoiceGroupInitElements).then(|| (args[3], args[4]));
+                let choices = self.prepare_choices(kind, arrays)?;
+                let object =
+                    heap_object_mut(&mut self.objects, receiver).expect("allocated ChoiceGroup");
+                let ObjectBody::ChoiceGroup(group) = &mut object.body else {
+                    unreachable!("verified ChoiceGroup constructor");
                 };
-                self.capture_choice_images(&mut elements)?;
-                let group = get_mut(&mut self.objects, receiver);
                 group.item.label = nullable_object(args[1]);
-                group.kind = kind;
-                group.elements = elements;
-                group.ensure_selection();
+                group.choices = choices;
                 Ok(None)
             }
             Call::ChoiceSize => Ok(Some(Value::Int(count as i32))),
@@ -271,6 +287,25 @@ impl IntMachine {
             }
             _ => unreachable!("ChoiceGroup call"),
         }
+    }
+
+    pub(super) fn prepare_choices(
+        &mut self,
+        kind: ChoiceGroupKind,
+        arrays: Option<(Value, Value)>,
+    ) -> Result<State, LcduiFault> {
+        let mut elements = match arrays {
+            Some((text, images)) => self.choice_elements_from_arrays(text, images)?,
+            None => Vec::new(),
+        };
+        self.capture_choice_images(&mut elements)?;
+        let mut choices = State {
+            kind,
+            fit: 0,
+            elements,
+        };
+        choices.ensure_selection();
+        Ok(choices)
     }
 
     fn choice_elements_from_arrays(
@@ -371,11 +406,10 @@ impl IntMachine {
         let choice_index = object_index(&self.objects, receiver).expect("live ChoiceGroup");
         let array_index = object_index(&self.objects, array).expect("live flags");
         let (choice, array) = distinct_objects_mut(&mut self.objects, choice_index, array_index);
-        let (ObjectBody::ChoiceGroup(group), ObjectBody::BooleanArray(flags)) =
-            (&mut choice.body, &mut array.body)
-        else {
-            unreachable!("verified ChoiceGroup and flags");
+        let ObjectBody::BooleanArray(flags) = &mut array.body else {
+            unreachable!("verified Choice flags");
         };
+        let group = state_mut(&mut choice.body);
         if flags.len() < count {
             return Err(INVALID);
         }
@@ -409,7 +443,13 @@ impl IntMachine {
     }
 
     fn invalidate_choice(&mut self, id: ObjectId) {
-        if let Some(owner) = get(&self.objects, id).expect("live ChoiceGroup").item.owner {
+        if let Some(list) = list::get_mut(&mut self.objects, id) {
+            list.choices_changed();
+        } else if let Some(owner) = group(&self.objects, id)
+            .expect("live ChoiceGroup")
+            .item
+            .owner
+        {
             form::get_mut(&mut self.objects, owner)
                 .expect("live Form")
                 .dirty = true;
@@ -423,27 +463,49 @@ pub(super) fn encode(
 ) -> Result<(), CheckpointError> {
     writer.object_id(group.item.label.unwrap_or(ObjectId(0)))?;
     writer.object_id(group.item.owner.unwrap_or(ObjectId(0)))?;
-    writer.i32(group.kind as i32)?;
-    writer.i32(group.fit)?;
-    writer.u16(group.elements.len())?;
-    for element in &group.elements {
+    encode_choices(writer, &group.choices)?;
+    encode_instance_fields(writer, &group.item.fields)
+}
+
+pub(super) fn encode_choices(
+    writer: &mut CheckpointWriter,
+    choices: &State,
+) -> Result<(), CheckpointError> {
+    writer.i32(choices.kind as i32)?;
+    writer.i32(choices.fit)?;
+    writer.u16(choices.elements.len())?;
+    for element in &choices.elements {
         writer.object_id(element.text)?;
         writer.object_id(element.source.unwrap_or(ObjectId(0)))?;
         writer.object_id(element.snapshot.unwrap_or(ObjectId(0)))?;
         writer.u8(u8::from(element.selected))?;
     }
-    encode_instance_fields(writer, &group.item.fields)
+    Ok(())
 }
 
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     field_limit: usize,
 ) -> Result<ObjectBody, CheckpointError> {
-    fn optional(id: ObjectId) -> Option<ObjectId> {
-        (id.0 != 0).then_some(id)
-    }
     let label = optional(reader.object_id()?);
     let owner = optional(reader.object_id()?);
+    let choices = decode_choices(reader)?;
+    Ok(ObjectBody::ChoiceGroup(ChoiceGroupState {
+        item: ItemState {
+            fields: decode_field_values(reader, field_limit)?,
+            label,
+            text: None,
+            owner,
+        },
+        choices,
+    }))
+}
+
+fn optional(id: ObjectId) -> Option<ObjectId> {
+    (id.0 != 0).then_some(id)
+}
+
+pub(super) fn decode_choices(reader: &mut CheckpointReader<'_>) -> Result<State, CheckpointError> {
     let kind = ChoiceGroupKind::from_int(reader.i32()?).ok_or(CheckpointError::InvalidEncoding)?;
     let fit = reader.i32()?;
     let count = bounded_count(reader.u16()?, MAX_ELEMENTS)?;
@@ -463,23 +525,16 @@ pub(super) fn decode(
             },
         });
     }
-    Ok(ObjectBody::ChoiceGroup(ChoiceGroupState {
-        item: ItemState {
-            fields: decode_field_values(reader, field_limit)?,
-            label,
-            text: None,
-            owner,
-        },
+    Ok(State {
         kind,
         fit,
         elements,
-    }))
+    })
 }
 
-pub(super) fn valid(group: &ChoiceGroupState, objects: &[ObjectRecord]) -> bool {
+pub(super) fn valid(group: &State, objects: &[ObjectRecord]) -> bool {
     (0..=2).contains(&group.fit)
         && group.elements.len() <= MAX_ELEMENTS
-        && group.item.text.is_none()
         && (group.kind == ChoiceGroupKind::Multiple
             || group
                 .elements

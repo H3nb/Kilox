@@ -71,6 +71,10 @@ const CALLS: &[Call] = &[
     Call::GetConstraints,
     Call::SetConstraints,
     Call::SetItemStateListener,
+    Call::ListInit,
+    Call::ListInitElements,
+    Call::ListSetTitle,
+    Call::ListSetSelectCommand,
     Call::ChoiceGroupInit,
     Call::ChoiceGroupInitElements,
     Call::ChoiceAppend,
@@ -137,6 +141,10 @@ pub(super) enum Call {
     GetConstraints,
     SetConstraints,
     SetItemStateListener,
+    ListInit,
+    ListInitElements,
+    ListSetTitle,
+    ListSetSelectCommand,
     ChoiceGroupInit,
     ChoiceGroupInitElements,
     ChoiceAppend,
@@ -189,6 +197,10 @@ impl Call {
             | Self::TextSize
             | Self::GetConstraints
             | Self::SetConstraints => ClassId::TextField,
+            Self::ListInit
+            | Self::ListInitElements
+            | Self::ListSetTitle
+            | Self::ListSetSelectCommand => ClassId::List,
             Self::ChoiceGroupInit
             | Self::ChoiceGroupInitElements
             | Self::ChoiceAppend
@@ -251,11 +263,13 @@ impl Call {
                 b"setItemStateListener",
                 b"(Ljavax/microedition/lcdui/ItemStateListener;)V",
             ),
-            Self::ChoiceGroupInit => (b"<init>", b"(Ljava/lang/String;I)V"),
-            Self::ChoiceGroupInitElements => (
+            Self::ChoiceGroupInit | Self::ListInit => (b"<init>", b"(Ljava/lang/String;I)V"),
+            Self::ChoiceGroupInitElements | Self::ListInitElements => (
                 b"<init>",
                 b"(Ljava/lang/String;I[Ljava/lang/String;[Ljavax/microedition/lcdui/Image;)V",
             ),
+            Self::ListSetTitle => (b"setTitle", b"(Ljava/lang/String;)V"),
+            Self::ListSetSelectCommand => (b"setSelectCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::ChoiceAppend => (
                 b"append",
                 b"(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I",
@@ -339,6 +353,10 @@ impl Call {
             | Self::SetItemStateListener
             | Self::ChoiceGroupInit
             | Self::ChoiceGroupInitElements
+            | Self::ListInit
+            | Self::ListInitElements
+            | Self::ListSetTitle
+            | Self::ListSetSelectCommand
             | Self::ChoiceInsert
             | Self::ChoiceSet
             | Self::ChoiceDelete
@@ -355,6 +373,14 @@ impl Call {
         }
     }
 
+    fn list_choice(self) -> bool {
+        self.owner() == ClassId::ChoiceGroup && !self.is_constructor()
+    }
+
+    pub(super) fn belongs_to(self, owner: ClassId) -> bool {
+        self.owner() == owner || owner == ClassId::List && self.list_choice()
+    }
+
     pub(super) fn is_constructor(self) -> bool {
         matches!(
             self,
@@ -363,6 +389,8 @@ impl Call {
                 | Self::TextFieldInit
                 | Self::ChoiceGroupInit
                 | Self::ChoiceGroupInitElements
+                | Self::ListInit
+                | Self::ListInitElements
                 | Self::AlertInit
                 | Self::AlertInitContents
         )
@@ -385,8 +413,8 @@ impl Call {
             Self::TextFieldInit | Self::SetString | Self::SetMaxSize | Self::SetConstraints => {
                 class == ClassId::IllegalArgumentException
             }
-            Self::ChoiceGroupInit => class == ClassId::IllegalArgumentException,
-            Self::ChoiceGroupInitElements => matches!(
+            Self::ChoiceGroupInit | Self::ListInit => class == ClassId::IllegalArgumentException,
+            Self::ChoiceGroupInitElements | Self::ListInitElements => matches!(
                 class,
                 ClassId::IllegalArgumentException | ClassId::NullPointerException
             ),
@@ -433,7 +461,9 @@ impl Call {
             | Self::AlertGetImage
             | Self::AlertSetImage
             | Self::AlertGetType
-            | Self::AlertSetType => false,
+            | Self::AlertSetType
+            | Self::ListSetTitle
+            | Self::ListSetSelectCommand => false,
         }
     }
 }
@@ -448,6 +478,7 @@ pub(super) fn is_class(class: ClassId) -> bool {
             | ClassId::TextField
             | ClassId::ItemStateListener
             | ClassId::ChoiceGroup
+            | ClassId::List
             | ClassId::Choice
             | ClassId::Alert
             | ClassId::AlertType
@@ -593,6 +624,9 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
         }
         let (name, descriptor) = call.signature();
         declare(environment, call.owner(), name, descriptor, 0x0001);
+        if call.list_choice() && environment.class(ClassId::List).is_some() {
+            declare(environment, ClassId::List, name, descriptor, 0x0001);
+        }
     }
 }
 
@@ -672,7 +706,7 @@ pub(super) fn enqueue_builtin(
             .iter()
             .copied()
             .find(|call| {
-                call.owner() == owner
+                call.belongs_to(owner)
                     && call.signature()
                         == (
                             declaration.name.as_slice(),
@@ -682,7 +716,7 @@ pub(super) fn enqueue_builtin(
             .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
         if call.is_constructor() {
             let parent_owner = match call {
-                Call::FormInit => ClassId::Screen,
+                Call::FormInit | Call::ListInit | Call::ListInitElements => ClassId::Screen,
                 Call::StringItemInit
                 | Call::TextFieldInit
                 | Call::ChoiceGroupInit
@@ -709,7 +743,7 @@ pub(super) fn enqueue_builtin(
             let parameters = call
                 .parameters(queue.environment)
                 .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-            call_method(call, declaration.access_flags, parameters)
+            call_method(owner, call, declaration.access_flags, parameters)
         }
     };
 
@@ -783,7 +817,12 @@ fn constructor_method(
     }
 }
 
-fn call_method(call: Call, access_flags: u16, parameters: Vec<ValueType>) -> MethodProgram {
+fn call_method(
+    owner: ClassId,
+    call: Call,
+    access_flags: u16,
+    parameters: Vec<ValueType>,
+) -> MethodProgram {
     let (name, descriptor) = call.signature();
     let mut instructions = vec![Instruction {
         pc: 0,
@@ -827,7 +866,7 @@ fn call_method(call: Call, access_flags: u16, parameters: Vec<ValueType>) -> Met
                 unreachable!("Form result")
             }
         },
-        owner: call.owner(),
+        owner,
         access_flags,
         is_static: false,
         constructor: false,

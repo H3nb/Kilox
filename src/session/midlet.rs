@@ -376,7 +376,7 @@ impl<'a> MidletRuntime<'a> {
         self.session.resume();
     }
 
-    /// Activates a command on the current foreground Canvas, Form or Alert.
+    /// Activates a command on the current foreground Canvas, Form, List or Alert.
     pub fn activate_command(
         &mut self,
         displayable: HostObjectHandle,
@@ -419,6 +419,21 @@ impl<'a> MidletRuntime<'a> {
         }
         self.session
             .select_choice(group, index, selected)
+            .map_err(MidletError::Activation)
+    }
+
+    /// Performs the select action on an element in the active MIDlet's foreground List.
+    pub fn select_list_element(
+        &mut self,
+        list: HostObjectHandle,
+        index: usize,
+    ) -> Result<(), MidletError> {
+        self.check_request()?;
+        if self.state() != Some(MidletState::Active) {
+            return Err(MidletError::InvalidState);
+        }
+        self.session
+            .select_list_element(list, index)
             .map_err(MidletError::Activation)
     }
 

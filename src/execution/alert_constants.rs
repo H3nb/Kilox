@@ -6,7 +6,7 @@ use super::*;
 const TYPES: &[&[u8]] = &[b"ALARM", b"CONFIRMATION", b"ERROR", b"INFO", b"WARNING"];
 // Object 1 is reserved for the application launch receiver.
 const TYPE_BASE: u64 = 2;
-const EMPTY_LABEL: ObjectId = ObjectId(TYPE_BASE + TYPES.len() as u64);
+pub(super) const EMPTY_LABEL: ObjectId = ObjectId(TYPE_BASE + TYPES.len() as u64);
 pub(super) const DISMISS_COMMAND: ObjectId = ObjectId(EMPTY_LABEL.0 + 1);
 
 pub(super) fn register(
@@ -100,16 +100,7 @@ fn objects() -> impl Iterator<Item = ObjectRecord> {
                     interned: true,
                 },
             ),
-            record(
-                DISMISS_COMMAND,
-                ClassId::Command,
-                ObjectBody::Instance(vec![
-                    Value::Object(EMPTY_LABEL),
-                    Value::Null,
-                    Value::Int(4),
-                    Value::Int(0),
-                ]),
-            ),
+            command::constant_record(DISMISS_COMMAND, EMPTY_LABEL, 4),
         ])
 }
 

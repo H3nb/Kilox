@@ -197,7 +197,7 @@ impl<'a> HeadlessSession<'a> {
         self.streams.close(handle)
     }
 
-    /// Activates a visible Canvas, Form or Alert command for the run or step driver.
+    /// Activates a visible Canvas, Form, List or Alert command for the run or step driver.
     ///
     /// The default Alert listener requests a return to the previous screen.
     ///
@@ -243,6 +243,18 @@ impl<'a> HeadlessSession<'a> {
             return Err(SchedulerActivationError::Paused);
         }
         self.scheduler.select_choice(group, index, selected)
+    }
+
+    /// Performs the select action on an element in the foreground List.
+    pub fn select_list_element(
+        &mut self,
+        list: HostObjectHandle,
+        index: usize,
+    ) -> Result<(), SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
+        self.scheduler.select_list_element(list, index)
     }
 
     /// Sets the host foreground grant at the next UI callback boundary.

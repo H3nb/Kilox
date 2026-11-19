@@ -328,11 +328,30 @@ impl<'a> Marker<'a> {
                         self.object(id)?;
                     }
                 }
+                ObjectBody::List(state) => {
+                    for id in state
+                        .title
+                        .into_iter()
+                        .chain(state.listener)
+                        .chain(state.select)
+                        .chain(state.commands.iter().copied())
+                    {
+                        self.object(id)?;
+                    }
+                    for element in &state.choices.elements {
+                        for id in std::iter::once(element.text)
+                            .chain(element.source)
+                            .chain(element.snapshot)
+                        {
+                            self.object(id)?;
+                        }
+                    }
+                }
                 ObjectBody::ChoiceGroup(group) => {
                     for id in [group.item.label, group.item.owner].into_iter().flatten() {
                         self.object(id)?;
                     }
-                    for element in &group.elements {
+                    for element in &group.choices.elements {
                         for id in [Some(element.text), element.source, element.snapshot]
                             .into_iter()
                             .flatten()
@@ -664,6 +683,24 @@ mod tests {
                         id.0 += 1;
                     }
                 }
+                ObjectBody::List(state) => {
+                    for id in [&mut state.title, &mut state.listener, &mut state.select]
+                        .into_iter()
+                        .flatten()
+                        .chain(state.commands.iter_mut())
+                    {
+                        id.0 += 1;
+                    }
+                    for element in &mut state.choices.elements {
+                        element.text.0 += 1;
+                        for id in [&mut element.source, &mut element.snapshot]
+                            .into_iter()
+                            .flatten()
+                        {
+                            id.0 += 1;
+                        }
+                    }
+                }
                 ObjectBody::ChoiceGroup(group) => {
                     for id in [&mut group.item.label, &mut group.item.owner]
                         .into_iter()
@@ -671,7 +708,7 @@ mod tests {
                     {
                         id.0 += 1;
                     }
-                    for element in &mut group.elements {
+                    for element in &mut group.choices.elements {
                         element.text.0 += 1;
                         for id in [&mut element.source, &mut element.snapshot]
                             .into_iter()
