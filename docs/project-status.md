@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `fa78030` passed formatting,
-strict all-target Clippy and 504 tests in the locked Cargo suite on Windows
+runtime. The application and test code at `ede359d` passed formatting,
+strict all-target Clippy and 510 tests in the locked Cargo suite on Windows
 MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -24,6 +24,10 @@ MSVC.
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores a queued
   delivery with the original command and displayable identities.
+- [Form](graphics-lcdui-contract.md#form-and-display-only-items) supports
+  display-only StringItems, list mutations, line scrolling and guest subclass
+  fields. A fresh process resumes both a visible scrolled Form and an
+  in-flight `append` without replaying the insertion.
 - [GameCanvas](graphics-lcdui-contract.md#gamecanvas-buffers-and-keys) has
   per-instance buffers, independent Graphics state and full or clipped
   flushes. A fresh-process MIDlet test restores a released key's latch
@@ -65,6 +69,10 @@ field-descriptor admission. One of the latter pairs advanced from primitive
 static `ConstantValue` to the core MIDP `TextField` descriptor. An original
 two-class fixture used guest `getstatic` to read those values and continued
 after a separate-process restore.
+Another pair passed Form subclass admission and now first encounters
+`java/util/TimerTask`. Its class metadata also references optional media
+types. The TextField-limited pair has no optional-package class references
+in the scanned class metadata.
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
