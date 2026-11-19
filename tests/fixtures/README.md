@@ -1981,3 +1981,40 @@ sets `launchMarker:I` for session launch and different-process restore checks.
 These fixtures exercise the bounded CLDC 1.1 API surface and project checkpoint
 policy; they do not establish full CLDC verification, conformance, or
 specification implementation-use rights.
+
+## MIDP LCDUI command callback fixture
+
+`lcdui-command-callback-45_3.jar` contains two original guest classes:
+`CommandCallbackMidlet` and `CommandCallbackCanvas`. The separate
+`api-command/javax/microedition/lcdui` declarations and the existing lifecycle
+declarations are original compile-only signatures; none are packaged in the
+JAR. The MIDlet creates a primary command (`Primary`, `Run Primary`, `OK=4`,
+priority 1) with the four-argument constructor and a secondary command
+(`Secondary`, `BACK=2`, priority 2) with the short-label constructor. It adds
+both commands to its Canvas, removes the secondary, installs itself as the
+Canvas's `CommandListener`, and makes that Canvas current. The public callback
+fields record callback count, command identity, command metadata, Displayable
+identity, and the number of deliveries whose command and Displayable both
+match. A first matching callback leaves the primary registered; a second
+matching callback removes it.
+
+The recipe uses ECJ 3.26.0 (compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) with
+Microsoft OpenJDK 17.0.20, targeting class-file version 45.3 without debug
+attributes. The compiler binary is not redistributed. Rebuild from the
+repository root with a permitted local copy of ECJ:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/command-callback-classes tests/fixtures/api-command/javax/microedition/lcdui/Command.java tests/fixtures/api-command/javax/microedition/lcdui/CommandListener.java tests/fixtures/api-command/javax/microedition/lcdui/Displayable.java tests/fixtures/api-command/javax/microedition/lcdui/Canvas.java tests/fixtures/api-command/javax/microedition/lcdui/Display.java tests/fixtures/api-command/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/CommandCallbackMidlet.java tests/fixtures/java/CommandCallbackCanvas.java
+python tests/fixtures/generate_lcdui_command_callback.py target/command-callback-classes
+```
+
+The deterministic Python 3.14.4 packager uses stored ZIP entries, fixed
+1980-01-01 timestamps, and an explicit two-class allowlist. The resulting
+2,433-byte JAR SHA-256 is
+`399c6d5d03c29e970523c460865baf893616544e2e63a3f4bf70a3cd1f6050be`. Its API
+descriptors follow the MIDP 1.0 `Command`, `Displayable`, and `CommandListener`
+contracts, plus the MIDP 2.0 long-label constructor and getter
+([Command](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Command.html),
+[Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),
+[CommandListener](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CommandListener.html)). These are API references, not implementation source or a determination of implementation-use rights. The fixture is not a conformance claim.
