@@ -6,9 +6,9 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `ede359d` passed formatting,
-strict all-target Clippy and 510 tests in the locked Cargo suite on Windows
-MSVC.
+runtime. The application and test code at `1e89b13` passed formatting,
+strict all-target Clippy and 519 tests in the locked offline Cargo suite on
+Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
   selects a numbered MIDlet from local JAR/JAD metadata. The composition
@@ -28,6 +28,11 @@ MSVC.
   display-only StringItems, list mutations, line scrolling and guest subclass
   fields. A fresh process resumes both a visible scrolled Form and an
   in-flight `append` without replaying the insertion.
+- [TextField](graphics-lcdui-contract.md#textfield-and-item-changes) supports
+  guest String and constraint operations and committed host edits in a
+  foreground Form. The ItemStateListener sees changed user text through the
+  serialized LCDUI lane. A fresh process resumes queued and running
+  callbacks and reaches the same state without repeating guest writes.
 - [GameCanvas](graphics-lcdui-contract.md#gamecanvas-buffers-and-keys) has
   per-instance buffers, independent Graphics state and full or clipped
   flushes. A fresh-process MIDlet test restores a released key's latch
@@ -60,19 +65,18 @@ descriptor failure first encounters `javax.microedition.apdu.APDUConnection`
 from optional [JSR 177](https://www.jcp.org/en/jsr/proposalDetails?id=177).
 The size-limited package contains 1,081 class files, above the current
 64-class limit.
-Among the seven remaining class-reference failures, one first encounters
-`ItemStateListener` from MIDP and six first encounter extension API types.
+The package that previously exposed missing ItemStateListener metadata
+still stops in class-reference admission. Its metadata also references file,
+media and AMMS extension APIs.
 
-An additional 12 CLDC 1.1/MIDP 2.0 pairs also stop in preparation. Five hit
+An additional 12 CLDC 1.1/MIDP 2.0 pairs still stop in preparation. Five hit
 the size limit, five hit class-reference resolution, and two hit
-field-descriptor admission. One of the latter pairs advanced from primitive
-static `ConstantValue` to the core MIDP `TextField` descriptor. An original
-two-class fixture used guest `getstatic` to read those values and continued
-after a separate-process restore.
-Another pair passed Form subclass admission and now first encounters
-`java/util/TimerTask`. Its class metadata also references optional media
-types. The TextField-limited pair has no optional-package class references
-in the scanned class metadata.
+field-descriptor admission. The pair that exposed the TextField descriptor
+still stops in field-descriptor admission. Its metadata references
+ChoiceGroup next and Alert after that, with no optional-package class
+references in the scanned metadata. Another pair passed Form subclass
+admission and first encounters java.util.TimerTask. Its class metadata also
+references optional media types.
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
