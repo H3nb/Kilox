@@ -71,7 +71,8 @@ fn reach_reentrant_contender_block(vm: &mut SchedulerMachine) {
             | SchedulerStep::Uncaught { .. }
             | SchedulerStep::MonitorBlocked { .. } => {}
             SchedulerStep::ReturnedVoid { .. } => panic!("monitor root returned void"),
-            SchedulerStep::TimerBlocked { .. }
+            SchedulerStep::ClassInitializationBlocked { .. }
+            | SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
             | SchedulerStep::HostPrecondition(_)
             | SchedulerStep::Paused => {
@@ -295,7 +296,8 @@ fn all_contexts_blocked_on_monitors_is_checkpointable_quiescence() {
                 panic!("deadlock witness failed: {failure:?}")
             }
             SchedulerStep::Complete => panic!("live deadlock witness reported completion"),
-            SchedulerStep::TimerBlocked { .. }
+            SchedulerStep::ClassInitializationBlocked { .. }
+            | SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
             | SchedulerStep::HostPrecondition(_)
             | SchedulerStep::Paused => {

@@ -396,6 +396,7 @@ fn finish_scheduler(vm: &mut SchedulerMachine) -> String {
             )
             .unwrap(),
             SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::ClassInitializationBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
             | SchedulerStep::HostPrecondition(_)

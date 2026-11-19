@@ -40,6 +40,9 @@ pub(super) fn allocation_need(
         .get(frame.method)?
         .instructions
         .get(frame.position)?;
+    if class_init::will_throw_error(machine, frame, instruction.op) {
+        return Some(AllocationNeed::Object);
+    }
     match instruction.op {
         Op::ByteIo(_) | Op::ByteIoInit(_) | Op::CallInstance(_) if byte_io::uses(program) => {
             Some(byte_io::allocation_need(program, frame, objects))

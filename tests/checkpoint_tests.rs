@@ -194,7 +194,9 @@ fn continue_and_report(machine: &mut IntMachine, expected: Option<i32>) -> Strin
         let step_name = match step {
             Step::GarbageCollected { .. } => continue,
             Step::Advanced { .. } => "advanced".to_owned(),
-            Step::MonitorBlocked(_) | Step::TimerBlocked { .. } => {
+            Step::MonitorBlocked(_)
+            | Step::TimerBlocked { .. }
+            | Step::ClassInitializationBlocked(_) => {
                 panic!("singleton executor blocked")
             }
             Step::HostRequested(request) => {

@@ -812,10 +812,9 @@ bounded to 512 KiB total, with one static `()I` root for the singleton machine
 or two to 64 ordered static `()I` roots for the scheduler. Class bytes are
 canonicalized by internal class name. The complete class set and each qualified
 root `(class, name, descriptor)` bind the v7 image. This is one
-caller-supplied closed environment, not a JAR reader, filesystem loader,
-general resolver, or class-initialization implementation. Missing or
-unsupported reachable dependencies fail preparation; `<clinit>` remains
-excluded.
+caller-supplied closed environment. Missing or unsupported reachable
+dependencies fail preparation. The package entry points use the same
+[bounded class initialization](#local-class-initialization) rules.
 
 This range follows the class-file version admission recorded for CLDC 1.1
 §5.3.1 in the [specification map](specification-map.md#g1-parser-traceability-implementation-scope-not-verification),
@@ -967,8 +966,8 @@ and protected callback roots.
 [JVMS Second Edition §§4.8.2 and 4.9.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
 
 General package-private method access, interface default/static methods,
-interface fields, reflection, `Class`, general linkage errors and their timing,
-`<clinit>`, and native hooks remain outside this slice.
+general linkage errors and their timing, and arbitrary native hooks remain
+outside this slice.
 A non-implementing interface receiver or
 unavailable/abstract call target stops atomically with an explicit execution
 failure; no Java linkage error is fabricated. Legacy one-class preparers keep
@@ -987,9 +986,43 @@ instance frames and caller prefixes before commit.
 
 Fixtures and bounded execution/snapshot tests are recorded in
 [`tests/fixtures/README.md`](../tests/fixtures/README.md). These observations
-do not establish CLDC preverification, a general class loader, runtime class
-initialization, `Thread`/`Runnable` APIs, MIDP, certification, final CLDC text,
-or specification-use rights.
+cover the closed-bundle execution described here. See the
+[project status](project-status.md) for later integration and conformance limits.
+
+### Local class initialization
+
+The closed-bundle and MIDlet entry points run an admitted guest `<clinit>()V`
+before first active use. The launcher initializes the entry class before a
+static root or the MIDlet constructor begins. The instructions `new`,
+`getstatic`, `putstatic` and `invokestatic` trigger initialization before
+allocating a new object or consuming operands. Static member access triggers
+the resolved declaring type. Interface field lookup follows the declared
+interfaces before the superclass. Interface fields may be public static final,
+with writes confined to the declaring initializer.
+
+A class initializes its superclass first, then installs its primitive
+`ConstantValue` fields and runs its reachable body. An interface initializes
+independently of its superinterfaces. Initializers may call back into their
+own type on the same thread and observe the values assigned so far. A different
+thread waits at its triggering instruction and resumes after the owner succeeds
+or throws. Successful classes initialize once. An escaping `Error` propagates
+to the triggering caller. Following the CLDC 1.1 section 4.2 error substitution
+rule, Kilox maps an escaping non-Error to `java.lang.Error`, the available
+superclass of `ExceptionInInitializerError`. Later active use of the erroneous
+class throws `NoClassDefFoundError`. Kilox also marks an initializer erroneous
+when the host terminates its suspended session request and releases its waiters.
+[JVMS Second Edition sections 5.4.3.2 and 5.5](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html)
+[JVMS Second Edition section 2.17.5 initialization procedure](https://docs.oracle.com/javase/specs/jvms/se6/html/Concepts.doc.html)
+
+Initializer frames and class status use core runtime encoding 34 or scheduler
+runtime encoding 47. Restore checks the activating instruction and the
+ownership of every initializing class before committing state. A packaged
+fixture restores an initializer suspended in `Thread.sleep` while a second
+thread is waiting. It checks both classes that initialized successfully and
+classes that failed on later use. The existing ban on checkpoints during
+MIDlet construction still applies, including its pre-constructor initialization.
+The initializer body must fit the current linking and opcode subset.
+`ConstantValue` on String fields remains outside field admission.
 
 ### Explicit roots from package bytes
 

@@ -137,6 +137,7 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
             } => continuation.push((thread_id, method_id, pc)),
             SchedulerStep::ReturnedVoid { .. } => panic!("integer root returned void"),
             SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::ClassInitializationBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
             | SchedulerStep::HostPrecondition(_)
@@ -170,6 +171,7 @@ fn union_roots_share_state_and_rotate_with_terminal_outcomes() {
             } => restored_continuation.push((thread_id, method_id, pc)),
             SchedulerStep::ReturnedVoid { .. } => panic!("restored integer root returned void"),
             SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::ClassInitializationBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
             | SchedulerStep::HostPrecondition(_)
@@ -412,6 +414,7 @@ fn scheduler_steps_until_complete(vm: &mut SchedulerMachine) -> Vec<SchedulerSte
             | SchedulerStep::Uncaught { .. } => steps.push(step),
             SchedulerStep::ReturnedVoid { .. } => panic!("nested-helper root returned void"),
             SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::ClassInitializationBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
             | SchedulerStep::HostPrecondition(_)
@@ -555,6 +558,7 @@ fn assert_scheduler_failure_atomic(
             SchedulerStep::Complete => panic!("resource context completed unexpectedly"),
             SchedulerStep::ReturnedVoid { .. } => panic!("resource root returned void"),
             SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::ClassInitializationBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
             | SchedulerStep::HostPrecondition(_)
@@ -836,6 +840,7 @@ fn continue_and_report(vm: &mut SchedulerMachine) -> String {
                 format!("uncaught:{}", object.logical_id()),
             ),
             SchedulerStep::MonitorBlocked { .. }
+            | SchedulerStep::ClassInitializationBlocked { .. }
             | SchedulerStep::TimerBlocked { .. }
             | SchedulerStep::HostRequested { .. }
             | SchedulerStep::HostPrecondition(_)

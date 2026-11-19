@@ -1324,6 +1324,7 @@ mod tests {
             short_arrays: false,
             wide_arrays: false,
             fonts: false,
+            class_initializers: false,
             object_arrays: false,
             reference_checks: false,
             ui: false,

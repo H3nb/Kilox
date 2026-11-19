@@ -358,6 +358,69 @@ fn two_pending_host_calls_restore_under_fresh_authority_and_resume_independently
 }
 
 #[test]
+fn cancelling_an_initializer_releases_its_waiter_and_retains_the_failure() {
+    use std::io::Write;
+
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let entries: &[(&str, &[u8])] = &[
+        (
+            "ClassInitHostProof.class",
+            include_bytes!("fixtures/compiled/ClassInitHostProof.class"),
+        ),
+        (
+            "InitHostGate.class",
+            include_bytes!("fixtures/compiled/InitHostGate.class"),
+        ),
+        (
+            "org/j2mevm/probe/SessionHost.class",
+            include_bytes!("fixtures/compiled/SessionHost.class"),
+        ),
+    ];
+    for &(name, bytes) in entries {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let jar = archive.finish().unwrap();
+    let class = b"ClassInitHostProof".as_slice();
+    let roots = [
+        (class, b"owner".as_slice(), b"()I".as_slice()),
+        (class, b"waiter", b"()I"),
+    ];
+    let open = || HeadlessSession::new(&jar, &roots, Surface::new(1, 1, 0).unwrap()).unwrap();
+    let mut source = open();
+    source
+        .bind_host(&mut Ids {
+            owner: 1,
+            activation: 2,
+            reservations: 0,
+        })
+        .unwrap();
+    assert_eq!(source.run(128), SchedulerRunStop::Quiescent);
+    let (owner, request) = source.scheduler().pending_host_requests().next().unwrap();
+    assert_eq!(owner, 1);
+    assert!(matches!(
+        source.scheduler().thread_state(2),
+        Some(SchedulerThreadState::WaitingForClassInitialization(_))
+    ));
+
+    source.cancel_host_request(request.token).unwrap();
+    let image = source.checkpoint().unwrap();
+    let mut restored = open();
+    restored.restore_checkpoint(&image).unwrap();
+    for session in [&mut source, &mut restored] {
+        assert_eq!(session.run(128), SchedulerRunStop::Complete);
+        assert_eq!(
+            session.scheduler().thread_terminal_outcome(2),
+            Some(SchedulerTerminalOutcome::Returned(42))
+        );
+    }
+    assert_eq!(source.checkpoint().unwrap(), restored.checkpoint().unwrap());
+}
+
+#[test]
 fn host_termination_consumes_only_its_request_and_round_trips() {
     let mut source = open();
     let mut ids = Ids {

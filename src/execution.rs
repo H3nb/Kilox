@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bounded typed execution experiments, not a CLDC verifier or class loader.
-//! JVMS Second Edition §§3.6, 3.6.5, 3.9, 3.10, 4.7.3, 4.9.2, 4.9.4,
+//! JVMS Second Edition Â§Â§3.6, 3.6.5, 3.9, 3.10, 4.7.3, 4.9.2, 4.9.4,
 //! 5.5 and chapter 6.
 
 use std::collections::{BTreeMap, VecDeque};
@@ -11,6 +11,7 @@ mod alert_constants;
 mod byte_input;
 mod byte_io;
 mod choice;
+mod class_init;
 mod class_reflection;
 mod command;
 mod data_input;
@@ -101,6 +102,7 @@ const STRING_BUFFER_CHECKPOINT_RUNTIME_VERSION: u16 = 30;
 const SHORT_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 31;
 const WIDE_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 32;
 const FONT_CHECKPOINT_RUNTIME_VERSION: u16 = 33;
+const CLASS_INITIALIZATION_CHECKPOINT_RUNTIME_VERSION: u16 = 34;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -125,6 +127,7 @@ const SCHEDULER_STRING_BUFFER_RUNTIME_VERSION: u16 = 43;
 const SCHEDULER_SHORT_ARRAY_RUNTIME_VERSION: u16 = 44;
 const SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION: u16 = 45;
 const SCHEDULER_FONT_RUNTIME_VERSION: u16 = 46;
+const SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION: u16 = 47;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -802,6 +805,8 @@ enum Op {
     SessionCall(SessionService),
     MidletNotify(MidletNotification, ClassId),
     CallInstance(usize),
+    InitializeClass(ClassId),
+    InitializeConstants(ClassId),
     CheckCastConstant(u16),
     InstanceOfConstant(u16),
     CheckCast(ClassId),
@@ -829,6 +834,8 @@ enum ClassId {
     Throwable,
     Exception,
     RuntimeException,
+    Error,
+    NoClassDefFoundError,
     NullPointerException,
     IllegalMonitorStateException,
     IllegalThreadStateException,
@@ -989,7 +996,7 @@ fn is_array_exception(class: ClassId) -> bool {
 }
 
 // The closed bundle has one application definition context, distinct from
-// VM library definitions (JVMS Second Edition §§5.3, 5.4.4).
+// VM library definitions (JVMS Second Edition Â§Â§5.3, 5.4.4).
 fn same_runtime_package(environment: &ClassEnvironment, left: ClassId, right: ClassId) -> bool {
     if matches!(left, ClassId::User(_)) != matches!(right, ClassId::User(_)) {
         return false;
@@ -1133,6 +1140,7 @@ struct ClassEnvironment {
     arrays_by_component: BTreeMap<ClassId, ClassId>,
     nested_array_name_bytes: usize,
     by_name: BTreeMap<Vec<u8>, ClassId>,
+    initializers: BTreeMap<ClassId, usize>,
 }
 
 impl ClassEnvironment {
@@ -1153,6 +1161,16 @@ impl ClassEnvironment {
                 ClassId::Throwable,
                 b"java/lang/Throwable".as_slice(),
                 Some(ClassId::Object),
+            ),
+            (
+                ClassId::Error,
+                b"java/lang/Error".as_slice(),
+                Some(ClassId::Throwable),
+            ),
+            (
+                ClassId::NoClassDefFoundError,
+                b"java/lang/NoClassDefFoundError".as_slice(),
+                Some(ClassId::Error),
             ),
             (
                 ClassId::Exception,
@@ -1318,6 +1336,7 @@ impl ClassEnvironment {
             arrays_by_component: BTreeMap::new(),
             nested_array_name_bytes: 0,
             by_name,
+            initializers: BTreeMap::new(),
         };
         java_thread::register_classes(&mut environment);
         string_buffer::register_methods(&mut environment);
@@ -1452,44 +1471,48 @@ impl ClassEnvironment {
             .iter()
             .filter(|class| data_output::is_class(class.id));
         // Append new platform components to preserve existing typed-array tags.
-        for component in self
-            .bootstrap
-            .iter()
-            .chain(&self.users)
-            .filter(|component| {
-                !io_exception::is_class(component.id)
-                    && !byte_input::is_class(component.id)
-                    && !data_input::is_class(component.id)
-                    && !data_output::is_class(component.id)
-                    && !class_reflection::is_class(component.id)
-                    && !timer::is_class(component.id)
-                    && !font::is_class(component.id)
-                    && !matches!(
-                        component.id,
-                        ClassId::NumberFormatException | ClassId::StringBuffer
-                    )
-            })
-            .chain(number_format_exception)
-            .chain(string_buffer)
-            .chain(io_exceptions)
-            .chain(input_streams)
-            .chain(data_input_types)
-            .chain(data_output_types)
-            .chain(
-                self.bootstrap
-                    .iter()
-                    .filter(|class| class_reflection::is_class(class.id)),
-            )
-            .chain(
-                self.bootstrap
-                    .iter()
-                    .filter(|class| timer::is_class(class.id)),
-            )
-            .chain(
-                self.bootstrap
-                    .iter()
-                    .filter(|class| font::is_class(class.id)),
-            )
+        for component in
+            self.bootstrap
+                .iter()
+                .chain(&self.users)
+                .filter(|component| {
+                    !io_exception::is_class(component.id)
+                        && !byte_input::is_class(component.id)
+                        && !data_input::is_class(component.id)
+                        && !data_output::is_class(component.id)
+                        && !class_reflection::is_class(component.id)
+                        && !timer::is_class(component.id)
+                        && !font::is_class(component.id)
+                        && !matches!(component.id, ClassId::Error | ClassId::NoClassDefFoundError)
+                        && !matches!(
+                            component.id,
+                            ClassId::NumberFormatException | ClassId::StringBuffer
+                        )
+                })
+                .chain(number_format_exception)
+                .chain(string_buffer)
+                .chain(io_exceptions)
+                .chain(input_streams)
+                .chain(data_input_types)
+                .chain(data_output_types)
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| class_reflection::is_class(class.id)),
+                )
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| timer::is_class(class.id)),
+                )
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| font::is_class(class.id)),
+                )
+                .chain(self.bootstrap.iter().filter(|class| {
+                    matches!(class.id, ClassId::Error | ClassId::NoClassDefFoundError)
+                }))
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
@@ -1629,9 +1652,30 @@ impl ClassEnvironment {
         }) {
             return Some(*field);
         }
-        // The closed bundle admits no interface fields.
-        info.superclass
-            .and_then(|parent| self.resolve_field(fields, parent, name, descriptor))
+        let mut pending = Vec::new();
+        if !info.is_interface {
+            pending.extend(info.superclass);
+        }
+        pending.extend(info.interfaces.iter().rev().copied());
+        let mut visited = std::collections::BTreeSet::new();
+        while let Some(class) = pending.pop() {
+            if !visited.insert(class) {
+                continue;
+            }
+            let info = self.class(class)?;
+            if let Some(field) = info.declared_fields.iter().find(|&&id| {
+                fields
+                    .get(id)
+                    .is_some_and(|field| field.name == name && field.descriptor == descriptor)
+            }) {
+                return Some(*field);
+            }
+            if !info.is_interface {
+                pending.extend(info.superclass);
+            }
+            pending.extend(info.interfaces.iter().rev().copied());
+        }
+        None
     }
 }
 
@@ -1641,6 +1685,9 @@ fn resolve_symbolic_method(
     name: &[u8],
     descriptor: &[u8],
 ) -> Option<(ClassId, usize)> {
+    if name == b"<clinit>" {
+        return None;
+    }
     fn visit(
         environment: &ClassEnvironment,
         class: ClassId,
@@ -2744,6 +2791,7 @@ impl MethodProgram {
                     out.stack.push(VerificationValue::Reference(class));
                     vec![index + 1]
                 }
+                Op::InitializeClass(_) | Op::InitializeConstants(_) => vec![index + 1],
                 Op::StringLiteral(_) => {
                     out.stack
                         .push(VerificationValue::Reference(ClassId::String));
@@ -4133,6 +4181,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::NumberFormatException => Some(ClassId::IllegalArgumentException),
         ClassId::IllegalThreadStateException => Some(ClassId::IllegalArgumentException),
         ClassId::Exception => Some(ClassId::Throwable),
+        ClassId::Error => Some(ClassId::Throwable),
+        ClassId::NoClassDefFoundError => Some(ClassId::Error),
         ClassId::IoException | ClassId::MediaException => Some(ClassId::Exception),
         ClassId::EofException | ClassId::UtfDataFormatException => Some(ClassId::IoException),
         ClassId::InterruptedException | ClassId::ClassNotFoundException => Some(ClassId::Exception),
@@ -4173,6 +4223,8 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/Throwable" => Some(ClassId::Throwable),
         b"java/lang/Exception" => Some(ClassId::Exception),
         b"java/lang/RuntimeException" => Some(ClassId::RuntimeException),
+        b"java/lang/Error" => Some(ClassId::Error),
+        b"java/lang/NoClassDefFoundError" => Some(ClassId::NoClassDefFoundError),
         b"java/lang/NullPointerException" => Some(ClassId::NullPointerException),
         b"java/lang/IllegalMonitorStateException" => Some(ClassId::IllegalMonitorStateException),
         b"java/lang/IllegalThreadStateException" => Some(ClassId::IllegalThreadStateException),
@@ -4269,6 +4321,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::IllegalStateException
         | ClassId::ArithmeticException
         | ClassId::ClassCastException
+        | ClassId::Error
+        | ClassId::NoClassDefFoundError
         | ClassId::Display
         | ClassId::Displayable
         | ClassId::Canvas
@@ -4453,6 +4507,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Throwable => Some("java.lang.Throwable"),
         ClassId::Exception => Some("java.lang.Exception"),
         ClassId::RuntimeException => Some("java.lang.RuntimeException"),
+        ClassId::Error => Some("java.lang.Error"),
+        ClassId::NoClassDefFoundError => Some("java.lang.NoClassDefFoundError"),
         ClassId::NullPointerException => Some("java.lang.NullPointerException"),
         ClassId::IllegalMonitorStateException => Some("java.lang.IllegalMonitorStateException"),
         ClassId::IllegalThreadStateException => Some("java.lang.IllegalThreadStateException"),
@@ -6400,7 +6456,7 @@ enum MethodNameKind {
     ClassInitializer,
 }
 
-// JVMS Second Edition §§4.4.6 and 4.6 refer method names to Java-language
+// JVMS Second Edition Â§Â§4.4.6 and 4.6 refer method names to Java-language
 // identifiers, with <init> and <clinit> as separate method_info special names.
 // Keep this execution subset ASCII-only: classfile parsing has already checked
 // MUTF-8, and identifier bytes are compared without decoding or normalization.
@@ -6842,11 +6898,9 @@ fn build_class_environment(
             if environment
                 .class(owner)
                 .is_some_and(|info| info.is_interface)
+                && member.access_flags != (ACC_PUBLIC | ACC_STATIC | ACC_FINAL)
             {
-                return Err(error(
-                    0,
-                    PrepareErrorKind::UnsupportedMethod("interface fields unsupported"),
-                ));
+                return Err(error(0, PrepareErrorKind::InvalidFieldAccessFlags));
             }
             if fields[class_fields_start..]
                 .iter()
@@ -6893,16 +6947,6 @@ fn build_class_environment(
             ));
         }
         declared_method_count += class.methods.len();
-        if class
-            .methods
-            .iter()
-            .any(|member| class.utf8_bytes(member.name_index) == Some(b"<clinit>".as_slice()))
-        {
-            return Err(error(
-                0,
-                PrepareErrorKind::UnsupportedMethod("class initialization unsupported"),
-            ));
-        }
         let mut declarations = Vec::new();
         declarations
             .try_reserve_exact(class.methods.len())
@@ -6917,12 +6961,19 @@ fn build_class_environment(
             let name_kind = method_name_kind(name, 0)?;
             let is_constructor = name_kind == MethodNameKind::Constructor;
             if name_kind == MethodNameKind::ClassInitializer {
-                return Err(error(
-                    0,
-                    PrepareErrorKind::UnsupportedMethod("class initialization unsupported"),
-                ));
-            }
-            if is_constructor {
+                if descriptor != b"()V" {
+                    return Err(error(
+                        0,
+                        PrepareErrorKind::UnsupportedMethod("class initializer descriptor"),
+                    ));
+                }
+                if member.code.is_none() {
+                    return Err(error(
+                        0,
+                        PrepareErrorKind::UnsupportedMethod("missing Code"),
+                    ));
+                }
+            } else if is_constructor {
                 if owner_is_interface
                     || parse_reference_descriptor_in(descriptor, &environment)
                         .is_none_or(|(_, result)| result != ReturnType::Void)
@@ -7004,7 +7055,12 @@ fn build_class_environment(
             declarations.push(MethodDeclaration {
                 name: name.to_vec(),
                 descriptor: descriptor.to_vec(),
-                access_flags: member.access_flags,
+                access_flags: if name_kind == MethodNameKind::ClassInitializer {
+                    // JVMS Second Edition §4.6 ignores these flags except ACC_STRICT.
+                    ACC_STATIC | (member.access_flags & 0x0800)
+                } else {
+                    member.access_flags
+                },
                 program_method: None,
             });
         }
@@ -7203,23 +7259,6 @@ fn prepare_bundle_program(
             .users
             .iter()
             .any(|class| environment.is_class_assignable(class.id, ClassId::Thread));
-    for class in &environment.users {
-        if class.is_interface
-            && (!class.declared_fields.is_empty()
-                || !class
-                    .methods
-                    .iter()
-                    .all(|m| m.access_flags == ACC_PUBLIC | ACC_ABSTRACT))
-        {
-            return Err(error(
-                0,
-                PrepareErrorKind::UnsupportedMethod(
-                    "interface members outside abstract-method subset",
-                ),
-            ));
-        }
-    }
-
     let mut root_members = Vec::new();
     let mut root_ids = Vec::new();
     let mut seen_roots = BTreeMap::new();
@@ -7439,6 +7478,9 @@ fn prepare_bundle_program(
     if thread_referenced {
         java_thread::prepare_run_methods(&mut queue, 0)?;
     }
+    for &(owner, _) in &root_members {
+        class_init::enqueue(owner, &mut queue)?;
+    }
     for callback in callbacks {
         let (owner, member_index) = callback_member(queue.environment, callback)?;
         enqueue_bundle_method(owner, member_index, &mut queue, 0)?;
@@ -7515,6 +7557,8 @@ fn prepare_bundle_program(
         method.access_flags = declaration.access_flags;
         method.name = declaration.name.clone();
         method.descriptor = declaration.descriptor.clone();
+        let initializes_interface = method.name == b"<clinit>";
+        let mut active_classes = std::collections::BTreeSet::new();
         if method.exception_handlers.len() != catch_classes.len() {
             return Err(error(0, PrepareErrorKind::InvalidExceptionHandler));
         }
@@ -7606,6 +7650,7 @@ fn prepare_bundle_program(
                         byte_io::ensure_fields(&mut environment, &mut fields, instruction.pc)?;
                     }
                     instruction.op = Op::AllocateObject(allocated);
+                    active_classes.insert(allocated);
                 }
                 Op::NewReferenceArrayConstant(cp) => {
                     let name = referenced_class_name(class, cp, instruction.pc)?;
@@ -7676,11 +7721,20 @@ fn prepare_bundle_program(
                     if field.is_static != is_static
                         || !field_is_accessible_from(&environment, field, owner)
                         || (is_write && field.access_flags & ACC_FINAL != 0 && field.owner != owner)
+                        || (is_write
+                            && is_static
+                            && !initializes_interface
+                            && environment
+                                .class(field.owner)
+                                .is_some_and(|class| class.is_interface))
                     {
                         return Err(error(
                             instruction.pc,
                             PrepareErrorKind::InvalidFieldReference,
                         ));
+                    }
+                    if is_static {
+                        active_classes.insert(field.owner);
                     }
                     instruction.op = match instruction.op {
                         Op::GetField(..) => Op::GetField(field_id, field_owner),
@@ -7793,6 +7847,7 @@ fn prepare_bundle_program(
                         }?,
                     };
                     instruction.op = Op::Call(target_id);
+                    active_classes.insert(declaring_owner);
                 }
                 Op::InvokeSpecial(cp) => {
                     let BundleMethodReference {
@@ -8322,6 +8377,19 @@ fn prepare_bundle_program(
             stack_maps.insert(method_id, frames);
         }
         methods[method_id] = Some(method);
+        let mut queue = BundleMethodQueue {
+            class_files,
+            environment: &mut environment,
+            methods: &mut methods,
+            queued: &mut pending,
+            method_ids: &mut method_ids,
+            user_method_count: &mut user_method_count,
+            fields: &mut fields,
+            call_sites: &mut call_sites,
+        };
+        for class in active_classes {
+            class_init::enqueue(class, &mut queue)?;
+        }
     }
 
     let methods = methods
@@ -8623,7 +8691,7 @@ fn supported_method_arguments(
     class: &ClassFile<'_>,
     member: &Member<'_>,
 ) -> Result<usize, PrepareError> {
-    // JVMS Second Edition §4.6: at most one method visibility flag.
+    // JVMS Second Edition Â§4.6: at most one method visibility flag.
     if (member.access_flags & 0x0007).count_ones() > 1 {
         return Err(error(0, PrepareErrorKind::InvalidMethodAccessFlags));
     }
@@ -9184,6 +9252,7 @@ pub struct IntMachine {
     objects: Vec<ObjectRecord>,
     next_object_id: u64,
     static_fields: Vec<Value>,
+    class_initialization: class_init::States,
     outcome: MachineOutcome,
     pending_host_call: Option<PendingHostCall>,
     next_request_sequence: u64,
@@ -9199,6 +9268,7 @@ impl PartialEq for IntMachine {
             && self.objects == other.objects
             && self.next_object_id == other.next_object_id
             && self.static_fields == other.static_fields
+            && self.class_initialization == other.class_initialization
             && self.outcome == other.outcome
             && self.pending_host_call == other.pending_host_call
             && self.next_request_sequence == other.next_request_sequence
@@ -9220,6 +9290,7 @@ pub enum Step {
     },
     /// Internal scheduler result: monitorenter remains at its original PC.
     MonitorBlocked(ObjectId),
+    ClassInitializationBlocked(u16),
     TimerBlocked {
         deadline: u64,
         sequence: u64,
@@ -9251,6 +9322,7 @@ pub enum SchedulerThreadState {
     Running,
     /// Waiting in this object's entry queue; the context will retry monitorenter.
     BlockedOnMonitor(ObjectId),
+    WaitingForClassInitialization(u16),
     WaitingForTimer {
         deadline: u64,
     },
@@ -9308,6 +9380,12 @@ pub enum SchedulerStep {
         method_id: usize,
         pc: usize,
         object: ObjectId,
+    },
+    ClassInitializationBlocked {
+        thread_id: u64,
+        method_id: usize,
+        pc: usize,
+        class_index: u16,
     },
     TimerBlocked {
         thread_id: u64,
@@ -9369,6 +9447,7 @@ struct SchedulerContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SchedulerBlock {
     Monitor(ObjectId),
+    ClassInitialization(u16),
     Timer { deadline: u64, sequence: u64 },
     Host(PendingHostCall),
 }
@@ -9409,6 +9488,7 @@ impl IntMachine {
             objects: self.objects.clone(),
             next_object_id: self.next_object_id,
             static_fields: self.static_fields.clone(),
+            class_initialization: self.class_initialization.clone(),
             outcome: self.outcome,
             pending_host_call: self.pending_host_call,
             next_request_sequence: self.next_request_sequence,
@@ -9554,11 +9634,18 @@ impl IntMachine {
     }
 
     fn without_frames(program: IntProgram) -> Self {
+        let class_initialization = class_init::initial_states(&program);
         let static_fields = program
             .fields
             .iter()
             .filter(|field| field.is_static)
-            .map(FieldProgram::initial_value)
+            .map(|field| {
+                if class_initialization.contains_key(&field.owner) {
+                    default_value(field.value_type)
+                } else {
+                    field.initial_value()
+                }
+            })
             .collect();
         Self {
             program,
@@ -9567,6 +9654,7 @@ impl IntMachine {
             next_object_id: 1,
             ui: None,
             static_fields,
+            class_initialization,
             outcome: MachineOutcome::Running,
             pending_host_call: None,
             next_request_sequence: 1,
@@ -10138,6 +10226,16 @@ impl IntMachine {
             .as_ref()
             .ok_or(CheckpointError::UnboundProgram)?;
         let candidate = decode_checkpoint(&self.program, identity, image)?;
+        class_init::validate(
+            &self.program,
+            &candidate.class_initialization,
+            [(0, candidate.frames.as_slice(), None)],
+        )?;
+        class_init::validate_static_fields(
+            &self.program,
+            &candidate.class_initialization,
+            &candidate.static_fields,
+        )?;
         validate_checkpoint_state(
             &self.program,
             identity,
@@ -10156,6 +10254,7 @@ impl IntMachine {
             .for_restore(candidate.pending_host_call.is_some(), provider)?;
 
         self.static_fields = candidate.static_fields;
+        self.class_initialization = candidate.class_initialization;
         self.objects = candidate.objects;
         self.next_object_id = candidate.next_object_id;
         self.frames = candidate.frames;
@@ -10294,12 +10393,17 @@ impl IntMachine {
     }
 
     fn creation_trace(&self, current_pc: usize) -> Vec<ThrowableTraceFrame> {
-        self.frames
+        self.creation_trace_from(self.frames.len(), current_pc)
+    }
+
+    fn creation_trace_from(&self, depth: usize, current_pc: usize) -> Vec<ThrowableTraceFrame> {
+        let frames = &self.frames[..depth];
+        frames
             .iter()
             .enumerate()
             .map(|(index, frame)| ThrowableTraceFrame {
                 method_id: frame.method,
-                pc: self.frames.get(index + 1).map_or(current_pc, |callee| {
+                pc: frames.get(index + 1).map_or(current_pc, |callee| {
                     callee
                         .call_site_pc
                         .expect("suspended caller has an invocation PC")
@@ -10314,7 +10418,7 @@ impl IntMachine {
         fault_pc: usize,
         owns_monitor: bool,
     ) -> Step {
-        if owns_monitor && self.exception_handler_target(class, fault_pc).is_none() {
+        if owns_monitor && self.exception_route(class, fault_pc).handler.is_none() {
             self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
             return Step::Failed(ExecutionError::UnsupportedMonitorTermination);
         }
@@ -10360,14 +10464,26 @@ impl IntMachine {
         }
     }
 
-    fn exception_handler_target(
+    fn exception_route(
         &self,
-        thrown_class: ClassId,
+        mut thrown_class: ClassId,
         mut throwing_pc: usize,
-    ) -> Option<(usize, usize)> {
+    ) -> class_init::ExceptionRoute {
+        let mut wrapper = None;
         for frame_index in (0..self.frames.len()).rev() {
             let frame = &self.frames[frame_index];
             let method = &self.program.methods[frame.method];
+            if frame_index == 0
+                && class_init::entry_class(&self.program, frame).is_some_and(|class| {
+                    self.class_initialization[&class] == class_init::Status::Erroneous
+                        || self.frames.get(1).is_some_and(|child| {
+                            self.program.class_environment.initializers.get(&class)
+                                == Some(&child.method)
+                        })
+                })
+            {
+                break;
+            }
             if let Some(handler_index) = method
                 .exception_handlers
                 .iter()
@@ -10382,7 +10498,19 @@ impl IntMachine {
                 })
                 .map(|handler| handler.handler_index)
             {
-                return Some((frame_index, handler_index));
+                return class_init::ExceptionRoute {
+                    handler: Some((frame_index, handler_index)),
+                    wrapper,
+                };
+            }
+            if class_init::initializer_fault_site(method, throwing_pc)
+                && !self
+                    .program
+                    .class_environment
+                    .is_assignable(thrown_class, ClassId::Error)
+            {
+                wrapper = Some((frame_index, throwing_pc));
+                thrown_class = ClassId::Error;
             }
             if frame_index > 0 {
                 throwing_pc = frame
@@ -10390,26 +10518,50 @@ impl IntMachine {
                     .expect("suspended caller has an invocation PC");
             }
         }
-        None
+        class_init::ExceptionRoute {
+            handler: None,
+            wrapper,
+        }
     }
 
-    fn dispatch_throw(&mut self, id: ObjectId, throwing_pc: usize, owns_monitor: bool) -> Step {
+    fn dispatch_throw(&mut self, mut id: ObjectId, throwing_pc: usize, owns_monitor: bool) -> Step {
         let object = heap_object(&self.objects, id).expect("verified Throwable identity exists");
         debug_assert!(self.program.class_environment.is_throwable(object.class));
         debug_assert!(object.construction_complete);
-        let thrown_class = object.class;
-        if let Some((frame_index, handler_index)) =
-            self.exception_handler_target(thrown_class, throwing_pc)
-        {
+        let route = self.exception_route(object.class, throwing_pc);
+        if route.handler.is_none() && owns_monitor {
+            self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
+            return Step::Failed(ExecutionError::UnsupportedMonitorTermination);
+        }
+        if let Some((frame_index, pc)) = route.wrapper {
+            // CLDC permits throwing the nearest supported Error superclass.
+            let trace = self
+                .creation_trace_from(frame_index + 1, pc)
+                .into_boxed_slice();
+            id = match self.allocate_object(ClassId::Error) {
+                Ok(id) => id,
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let wrapper = self.objects.last_mut().expect("just allocated Error");
+            wrapper.construction_complete = true;
+            wrapper.throwable_trace = Some(trace);
+        }
+        let keep = route.handler.map_or(0, |(frame, _)| frame + 1);
+        class_init::fail_frames(
+            &self.program,
+            &mut self.class_initialization,
+            &self.frames[keep..],
+        );
+        if let Some((frame_index, handler_index)) = route.handler {
             self.frames.truncate(frame_index + 1);
             let frame = self.frames.last_mut().expect("handler frame exists");
             frame.stack.clear();
             frame.stack.push(Value::Object(id));
             frame.position = handler_index;
             Step::Advanced { next_pc: self.pc() }
-        } else if owns_monitor {
-            self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
-            Step::Failed(ExecutionError::UnsupportedMonitorTermination)
         } else {
             self.frames.clear();
             self.outcome = MachineOutcome::Uncaught(id);
@@ -10594,6 +10746,43 @@ impl IntMachine {
         let owns_monitor = scheduler
             .as_ref()
             .is_some_and(|context| context.owns_monitor);
+        if !self.class_initialization.is_empty() {
+            let thread = scheduler.as_ref().map_or(0, |context| context.thread_id);
+            let entry = class_init::entry_class(&self.program, &self.frames[current]);
+            let active = class_init::operation_class(&self.program, instruction.op)
+                .filter(|class| self.class_initialization.contains_key(class));
+            for class in entry.into_iter().chain(active) {
+                if let Some(step) = self.request_class_initialization(
+                    class,
+                    thread,
+                    instruction.pc,
+                    owns_monitor,
+                    reserved_frames,
+                ) {
+                    return step;
+                }
+            }
+        }
+        if matches!(instruction.op, Op::InitializeClass(_)) {
+            self.frames[current].position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
+        if let Op::InitializeConstants(class) = instruction.op {
+            for &field in &self
+                .program
+                .class_environment
+                .class(class)
+                .expect("linked class")
+                .declared_fields
+            {
+                let field = &self.program.fields[field];
+                if field.is_static && field.constant_value.is_some() {
+                    self.static_fields[field.slot] = field.initial_value();
+                }
+            }
+            self.frames[current].position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if let Op::Call(target) = instruction.op {
             let callee = &self.program.methods[target];
             if !callee.is_static && !callee.constructor {
@@ -11108,6 +11297,7 @@ impl IntMachine {
                 ui.canvases.push(ui::CanvasState::new(id));
             }
             let returning = self.frames.pop().expect("active frame");
+            self.finish_class_initialization(&returning);
             let method = &self.program.methods[returning.method];
             if method.constructor {
                 let id = returning
@@ -12055,6 +12245,8 @@ impl IntMachine {
             | Op::SessionCall(_)
             | Op::MidletNotify(..)
             | Op::CallInstance(_)
+            | Op::InitializeClass(_)
+            | Op::InitializeConstants(_)
             | Op::Invoke(_)
             | Op::InvokeSpecial(_)
             | Op::InvokeVirtual(_)
@@ -12134,6 +12326,7 @@ impl IntMachine {
                 | Step::AlreadyFailed(_)
                 | Step::Uncaught(_)
                 | Step::MonitorBlocked(_)
+                | Step::ClassInitializationBlocked(_)
                 | Step::TimerBlocked { .. }
                 | Step::AlreadyUncaught(_) => return None,
                 Step::Advanced { .. } | Step::GarbageCollected { .. } => {}
@@ -12446,6 +12639,11 @@ impl SchedulerMachine {
             return Err(HostEventError::UnfinishedConstruction);
         }
         let timer = timer::worker_receiver(&self.engine.program, context);
+        class_init::fail_frames(
+            &self.engine.program,
+            &mut self.engine.class_initialization,
+            &context.frames,
+        );
         let context = &mut self.contexts[index];
         context.frames.clear();
         context.blocked = None;
@@ -12455,6 +12653,7 @@ impl SchedulerMachine {
         } else {
             self.retire_java_thread(index);
         }
+        self.wake_class_initialization_waiters();
         Ok(())
     }
 
@@ -12737,6 +12936,9 @@ impl SchedulerMachine {
             Some(match context.blocked {
                 Some(SchedulerBlock::Monitor(object)) => {
                     SchedulerThreadState::BlockedOnMonitor(object)
+                }
+                Some(SchedulerBlock::ClassInitialization(class)) => {
+                    SchedulerThreadState::WaitingForClassInitialization(class)
                 }
                 Some(SchedulerBlock::Timer { deadline, .. }) => {
                     SchedulerThreadState::WaitingForTimer { deadline }
@@ -13155,7 +13357,13 @@ impl SchedulerMachine {
         let method_id = frame.method;
         let method = &self.engine.program.methods[method_id];
         let instruction = &method.instructions[frame.position];
-        let op = instruction.op;
+        let op = class_init::entry_class(&self.engine.program, frame)
+            .filter(|class| {
+                let status = self.engine.class_initialization[class];
+                status != class_init::Status::Initialized
+                    && status != class_init::Status::Initializing(thread_id)
+            })
+            .map_or(instruction.op, Op::InitializeClass);
         let pc = instruction.pc;
         let reserved_frames = self
             .contexts
@@ -13201,6 +13409,7 @@ impl SchedulerMachine {
             )
         };
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
+        self.wake_class_initialization_waiters();
 
         match result {
             // A void activation completes when its root frame returns.
@@ -13241,6 +13450,18 @@ impl SchedulerMachine {
                     method_id,
                     pc,
                     object,
+                }
+            }
+            Step::ClassInitializationBlocked(class_index) => {
+                self.engine.outcome = MachineOutcome::Running;
+                self.contexts[context_index].blocked =
+                    Some(SchedulerBlock::ClassInitialization(class_index));
+                self.finish_selected(thread_id);
+                SchedulerStep::ClassInitializationBlocked {
+                    thread_id,
+                    method_id,
+                    pc,
+                    class_index,
                 }
             }
             Step::TimerBlocked { deadline, sequence } => {
@@ -13362,7 +13583,8 @@ impl SchedulerMachine {
                 | SchedulerStep::Uncaught { .. }
                 | SchedulerStep::HostRequested { .. }
                 | SchedulerStep::TimerBlocked { .. }
-                | SchedulerStep::MonitorBlocked { .. } => {}
+                | SchedulerStep::MonitorBlocked { .. }
+                | SchedulerStep::ClassInitializationBlocked { .. } => {}
                 SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
                     return SchedulerRunStop::ExecutionFailed(failure)
                 }
@@ -13448,7 +13670,20 @@ impl SchedulerMachine {
             .as_ref()
             .ok_or(CheckpointError::UnboundProgram)?;
         let candidate = decode_scheduler_checkpoint(&self.engine.program, identity, image)?;
+        class_init::validate(
+            &self.engine.program,
+            &candidate.class_initialization,
+            candidate
+                .contexts
+                .iter()
+                .map(|c| (c.id, c.frames.as_slice(), c.blocked)),
+        )?;
         rms::validate_records(&candidate.objects, records)?;
+        class_init::validate_static_fields(
+            &self.engine.program,
+            &candidate.class_initialization,
+            &candidate.static_fields,
+        )?;
         validate_scheduler_checkpoint_state(
             &self.engine.program,
             identity,
@@ -13501,6 +13736,7 @@ impl SchedulerMachine {
 
         self.engine.ui = candidate.ui;
         self.engine.static_fields = candidate.static_fields;
+        self.engine.class_initialization = candidate.class_initialization;
         self.engine.objects = candidate.objects;
         self.engine.next_object_id = candidate.next_object_id;
         self.monitors = candidate.monitors;
@@ -13777,6 +14013,11 @@ fn encode_checkpoint(
     {
         return Err(CheckpointError::UnsupportedState);
     }
+    class_init::validate(
+        &machine.program,
+        &machine.class_initialization,
+        [(0, machine.frames.as_slice(), None)],
+    )?;
     let features = HeapFeatures::of(&machine.program);
     let limit = features.limit(identity);
     validate_heap_counter(&machine.objects, machine.next_object_id)?;
@@ -13809,6 +14050,7 @@ fn encode_checkpoint(
     for value in &machine.static_fields {
         encode_value(&mut payload, Some(*value))?;
     }
+    class_init::encode(&mut payload, &machine.class_initialization)?;
     payload.u16(machine.objects.len())?;
     if explicit_ids {
         payload.u64(machine.next_object_id)?;
@@ -13983,6 +14225,7 @@ impl<'a> CheckpointReader<'a> {
 }
 
 struct CheckpointCandidate {
+    class_initialization: class_init::States,
     static_fields: Vec<Value>,
     objects: Vec<ObjectRecord>,
     next_object_id: u64,
@@ -13993,6 +14236,7 @@ struct CheckpointCandidate {
 }
 
 struct SchedulerCheckpointCandidate {
+    class_initialization: class_init::States,
     ui: Option<ui::UiState>,
     static_fields: Vec<Value>,
     objects: Vec<ObjectRecord>,
@@ -14099,6 +14343,7 @@ fn decode_checkpoint(
 
     let static_fields = decode_field_values(&mut reader, program.fields.len())?;
 
+    let class_initialization = class_init::decode(&mut reader, program)?;
     let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
     let next_object_id = if explicit_ids {
         reader.u64()?
@@ -14209,6 +14454,7 @@ fn decode_checkpoint(
         }
     };
     Ok(CheckpointCandidate {
+        class_initialization,
         static_fields,
         objects,
         next_object_id,
@@ -14288,6 +14534,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Graphics => 16,
         ClassId::Font => 81,
         ClassId::StringIndexOutOfBoundsException => 82,
+        ClassId::Error => 83,
+        ClassId::NoClassDefFoundError => 84,
         ClassId::IllegalArgumentException => 17,
         ClassId::IllegalStateException => 18,
         ClassId::ArithmeticException => 19,
@@ -14398,6 +14646,8 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         16 => Ok(ClassId::Graphics),
         81 => Ok(ClassId::Font),
         82 => Ok(ClassId::StringIndexOutOfBoundsException),
+        83 => Ok(ClassId::Error),
+        84 => Ok(ClassId::NoClassDefFoundError),
         17 => Ok(ClassId::IllegalArgumentException),
         18 => Ok(ClassId::IllegalStateException),
         19 => Ok(ClassId::ArithmeticException),
@@ -15271,6 +15521,7 @@ struct HeapFeatures {
     short_arrays: bool,
     wide_arrays: bool,
     fonts: bool,
+    class_initializers: bool,
     object_arrays: bool,
     reference_checks: bool,
     ui: bool,
@@ -15314,6 +15565,7 @@ impl HeapFeatures {
             short_arrays: uses_short_arrays(program),
             wide_arrays: uses_wide_arrays(program),
             fonts: font::uses(program),
+            class_initializers: class_init::uses(program),
             object_arrays: uses_object_arrays(program),
             reference_checks: uses_reference_checks(program),
             ui: ui::uses_ui(program),
@@ -15338,7 +15590,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.fonts {
+        if self.class_initializers {
+            CLASS_INITIALIZATION_CHECKPOINT_RUNTIME_VERSION
+        } else if self.fonts {
             FONT_CHECKPOINT_RUNTIME_VERSION
         } else if self.wide_arrays {
             WIDE_ARRAY_CHECKPOINT_RUNTIME_VERSION
@@ -15499,7 +15753,9 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if font::uses(program) {
+    if class_init::uses(program) {
+        SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
+    } else if font::uses(program) {
         SCHEDULER_FONT_RUNTIME_VERSION
     } else if uses_wide_arrays(program) {
         SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION
@@ -15602,6 +15858,14 @@ fn encode_scheduler_checkpoint(
     {
         return Err(CheckpointError::UnsupportedState);
     }
+    class_init::validate(
+        &machine.engine.program,
+        &machine.engine.class_initialization,
+        machine
+            .contexts
+            .iter()
+            .map(|c| (c.id, c.frames.as_slice(), c.blocked)),
+    )?;
     let features = HeapFeatures::of(&machine.engine.program);
     let limit = features.limit(identity);
     validate_heap_counter(&machine.engine.objects, machine.engine.next_object_id)?;
@@ -15624,6 +15888,7 @@ fn encode_scheduler_checkpoint(
         || features.number_format_exception_constructor
         || features.rms
         || features.fonts
+        || features.class_initializers
         || is_midlet_runtime_version(expected_runtime)
         || features.ui
         || features.strings
@@ -15661,6 +15926,7 @@ fn encode_scheduler_checkpoint(
     for value in &machine.engine.static_fields {
         encode_value(&mut payload, Some(*value))?;
     }
+    class_init::encode(&mut payload, &machine.engine.class_initialization)?;
     payload.u16(machine.engine.objects.len())?;
     if explicit_ids {
         payload.u64(machine.engine.next_object_id)?;
@@ -15752,6 +16018,10 @@ fn encode_scheduler_checkpoint(
             Some(SchedulerBlock::Monitor(object)) => {
                 payload.u8(1)?;
                 payload.object_id(object)?;
+            }
+            Some(SchedulerBlock::ClassInitialization(index)) => {
+                payload.u8(4)?;
+                payload.u16(usize::from(index))?;
             }
             Some(SchedulerBlock::Timer { deadline, sequence }) => {
                 payload.u8(2)?;
@@ -15874,6 +16144,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_SHORT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION
             | SCHEDULER_FONT_RUNTIME_VERSION
+            | SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -15904,6 +16175,7 @@ fn decode_scheduler_checkpoint(
         || features.string_buffers
         || features.rms
         || features.fonts
+        || features.class_initializers
         || features.boolean_arrays
         || java_thread::uses(program)
         || features.commands
@@ -15934,6 +16206,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_SHORT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION
             | SCHEDULER_FONT_RUNTIME_VERSION
+            | SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -15957,6 +16230,7 @@ fn decode_scheduler_checkpoint(
         || features.string_buffers
         || features.rms
         || features.fonts
+        || features.class_initializers
         || features.boolean_arrays
         || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
         || runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION
@@ -16019,6 +16293,7 @@ fn decode_scheduler_checkpoint(
 
     let static_fields = decode_field_values(&mut reader, program.fields.len())?;
 
+    let class_initialization = class_init::decode(&mut reader, program)?;
     let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
     let next_object_id = if explicit_ids {
         reader.u64()?
@@ -16143,6 +16418,9 @@ fn decode_scheduler_checkpoint(
         let blocked = match reader.u8()? {
             0 => None,
             1 => Some(SchedulerBlock::Monitor(reader.object_id()?)),
+            4 if features.class_initializers => {
+                Some(SchedulerBlock::ClassInitialization(reader.u16()? as u16))
+            }
             2 if runtime_version >= SCHEDULER_CHECKPOINT_TIMER_RUNTIME_VERSION => {
                 Some(SchedulerBlock::Timer {
                     deadline: reader.u64()?,
@@ -16234,6 +16512,7 @@ fn decode_scheduler_checkpoint(
     }
     reader.finish()?;
     Ok(SchedulerCheckpointCandidate {
+        class_initialization,
         ui,
         static_fields,
         objects,
@@ -16270,6 +16549,7 @@ enum RequestedFact {
 
 fn checkpoint_method_limit(program: &IntProgram) -> usize {
     program.class_environment.bundle_limits().methods
+        + program.class_environment.initializers.len()
         + 6
         + if ui::uses_ui(program) { 16 } else { 0 }
         + if form::uses(program) {
@@ -16457,6 +16737,12 @@ fn validate_checkpoint_state(
         let parent_index = child_index - 1;
         let parent = &frames[parent_index];
         let child = &frames[child_index];
+        if class_init::driver(&program.methods[child.method]) {
+            if !class_init::checkpoint_edge(program, parent, child) {
+                return Err(CheckpointError::InvalidFrame);
+            }
+            continue;
+        }
         let parent_method = &program.methods[parent.method];
         let call_pc = child.call_site_pc.ok_or(CheckpointError::InvalidFrame)?;
         let call_position = parent_method
@@ -16552,7 +16838,10 @@ fn validate_checkpoint_state(
                         shape,
                         program,
                         objects,
-                        frame_index + 1 == frames.len() && pending_host_call.is_none(),
+                        (frame_index + 1 == frames.len() && pending_host_call.is_none())
+                            || frames.get(frame_index + 1).is_some_and(|child| {
+                                class_init::driver(&program.methods[child.method])
+                            }),
                     )?;
                 }
                 RequestedFact::Caller(child_index) => {
@@ -16979,6 +17268,9 @@ fn validate_scheduler_checkpoint_state(
         let frame = context.frames.last().ok_or(CheckpointError::InvalidFrame)?;
         let method = &program.methods[frame.method];
         match blocked {
+            SchedulerBlock::ClassInitialization(_) => {
+                // The class-state validator checks the owner and the suspended opcode.
+            }
             SchedulerBlock::Monitor(object_id) => {
                 if queued_contexts.get(&context.id) != Some(&object_id) {
                     return Err(CheckpointError::InvalidEncoding);
@@ -17054,11 +17346,15 @@ fn validate_scheduler_checkpoint_state(
                 .map_err(|_| CheckpointError::AllocationFailed)?;
             let top = depth + 1 == context.frames.len();
             let pending_result = top && matches!(context.blocked, Some(SchedulerBlock::Host(_)));
+            let initializing = context
+                .frames
+                .get(depth + 1)
+                .is_some_and(|child| class_init::driver(&program.methods[child.method]));
             requests.push((
                 frame.position - usize::from(pending_result),
                 SchedulerRequestedFact::Frame {
                     index: flat_index,
-                    check_stack: top && !pending_result,
+                    check_stack: (top && !pending_result) || initializing,
                     pending_result,
                 },
             ));
@@ -17068,6 +17364,12 @@ fn validate_scheduler_checkpoint_state(
             let child_flat = offset + child_depth;
             let parent = context.frames.get(child_depth - 1).expect("parent frame");
             let child = context.frames.get(child_depth).expect("child frame");
+            if class_init::driver(&program.methods[child.method]) {
+                if !class_init::checkpoint_edge(program, parent, child) {
+                    return Err(CheckpointError::InvalidFrame);
+                }
+                continue;
+            }
             let parent_method = &program.methods[parent.method];
             let call_pc = child.call_site_pc.ok_or(CheckpointError::InvalidFrame)?;
             let call_position = parent_method
@@ -17235,15 +17537,20 @@ fn validate_throwable_trace(
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if let Some(next) = trace.get(index + 1) {
-            let links_to_next = match instruction.op {
-                Op::Call(target) => target == next.method_id,
-                Op::CallInstance(site) => program.call_sites.get(site).is_some_and(|call| {
-                    call.targets
-                        .iter()
-                        .any(|(_, target)| *target == next.method_id)
-                }),
-                _ => false,
-            };
+            let initializing = program.methods.get(next.method_id).is_some_and(|callee| {
+                class_init::driver(callee)
+                    && class_init::trigger_at(program, method, frame.pc, callee.owner, index == 0)
+            });
+            let links_to_next = initializing
+                || match instruction.op {
+                    Op::Call(target) => target == next.method_id,
+                    Op::CallInstance(site) => program.call_sites.get(site).is_some_and(|call| {
+                        call.targets
+                            .iter()
+                            .any(|(_, target)| *target == next.method_id)
+                    }),
+                    _ => false,
+                };
             if !links_to_next {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -17323,6 +17630,19 @@ fn validate_throwable_trace(
                 Op::Media(call) => call.can_throw(object_class),
                 _ => false,
             };
+            let implicit_class_init_fault = class_init::uses(program)
+                && ((object_class == ClassId::Error
+                    && class_init::initializer_fault_site(method, instruction.pc))
+                    || (object_class == ClassId::NoClassDefFoundError
+                        && (class_init::operation_class(program, instruction.op).is_some_and(
+                            |class| program.class_environment.initializers.contains_key(&class),
+                        ) || (index == 0
+                            && instruction.pc == 0
+                            && (method.is_static || method.constructor)
+                            && program
+                                .class_environment
+                                .initializers
+                                .contains_key(&method.owner)))));
             let implicit_io_fault = match instruction.op {
                 Op::ByteIo(call) => call.can_throw(object_class),
                 Op::ByteIoInit(constructor) => constructor.can_throw(object_class),
@@ -17366,6 +17686,7 @@ fn validate_throwable_trace(
                 && !implicit_command_fault
                 && !implicit_thread_fault
                 && !implicit_library_fault
+                && !implicit_class_init_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -19337,6 +19658,7 @@ mod tests {
                 short_arrays: false,
                 wide_arrays: false,
                 fonts: false,
+                class_initializers: false,
                 ..features
             };
             assert_eq!(
@@ -19605,6 +19927,7 @@ mod tests {
                 short_arrays: false,
                 wide_arrays: false,
                 fonts: false,
+                class_initializers: false,
                 object_arrays: false,
                 reference_checks: false,
                 ui: false,
@@ -19694,6 +20017,7 @@ mod tests {
                         short_arrays: false,
                         wide_arrays: false,
                         fonts: false,
+                        class_initializers: false,
                         object_arrays: false,
                         reference_checks: false,
                         ui: false,
@@ -22254,6 +22578,7 @@ mod tests {
             short_arrays: false,
             wide_arrays: false,
             fonts: false,
+            class_initializers: false,
             reference_checks: false,
             ..HeapFeatures::of(&vm.program)
         };
@@ -22314,6 +22639,7 @@ mod tests {
             short_arrays: false,
             wide_arrays: false,
             fonts: false,
+            class_initializers: false,
             object_arrays: false,
             reference_checks: false,
             ui: false,
