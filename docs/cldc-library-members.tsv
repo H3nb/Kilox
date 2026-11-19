@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 type	kind	member	descriptor	access	throws	constant	backend	guest
-java.io.ByteArrayInputStream	constructor	<init>	([B)V	public			none	missing
-java.io.ByteArrayInputStream	constructor	<init>	([BII)V	public			none	missing
-java.io.ByteArrayInputStream	field	buf	[B	protected			none	missing
-java.io.ByteArrayInputStream	field	count	I	protected			none	missing
-java.io.ByteArrayInputStream	field	mark	I	protected			none	missing
-java.io.ByteArrayInputStream	field	pos	I	protected			none	missing
-java.io.ByteArrayInputStream	method	available	()I	public			none	missing
-java.io.ByteArrayInputStream	method	close	()V	public	java.io.IOException		none	missing
-java.io.ByteArrayInputStream	method	mark	(I)V	public			none	missing
-java.io.ByteArrayInputStream	method	markSupported	()Z	public			none	missing
-java.io.ByteArrayInputStream	method	read	()I	public			none	missing
-java.io.ByteArrayInputStream	method	read	([BII)I	public			none	missing
-java.io.ByteArrayInputStream	method	reset	()V	public			none	missing
-java.io.ByteArrayInputStream	method	skip	(J)J	public			none	missing
+java.io.ByteArrayInputStream	constructor	<init>	([B)V	public			guest-byte-input	partial
+java.io.ByteArrayInputStream	constructor	<init>	([BII)V	public			guest-byte-input	partial
+java.io.ByteArrayInputStream	field	buf	[B	protected			guest-byte-input	partial
+java.io.ByteArrayInputStream	field	count	I	protected			guest-byte-input	partial
+java.io.ByteArrayInputStream	field	mark	I	protected			guest-byte-input	partial
+java.io.ByteArrayInputStream	field	pos	I	protected			guest-byte-input	partial
+java.io.ByteArrayInputStream	method	available	()I	public			guest-byte-input	partial
+java.io.ByteArrayInputStream	method	close	()V	public	java.io.IOException		guest-byte-input	partial
+java.io.ByteArrayInputStream	method	mark	(I)V	public			guest-byte-input	partial
+java.io.ByteArrayInputStream	method	markSupported	()Z	public			guest-byte-input	partial
+java.io.ByteArrayInputStream	method	read	()I	public			guest-byte-input	partial
+java.io.ByteArrayInputStream	method	read	([BII)I	public			guest-byte-input	partial
+java.io.ByteArrayInputStream	method	reset	()V	public			guest-byte-input	partial
+java.io.ByteArrayInputStream	method	skip	(J)J	public			guest-byte-input	partial
 java.io.ByteArrayOutputStream	constructor	<init>	()V	public			byte-buffer-default32	partial
 java.io.ByteArrayOutputStream	constructor	<init>	(I)V	public			byte-buffer-initial-size	partial
 java.io.ByteArrayOutputStream	field	buf	[B	protected			none	partial
@@ -98,16 +98,16 @@ java.io.EOFException	constructor	<init>	()V	public			throwable-constructor	parti
 java.io.EOFException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-constructor	partial
 java.io.IOException	constructor	<init>	()V	public			throwable-constructor	partial
 java.io.IOException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-constructor	partial
-java.io.InputStream	constructor	<init>	()V	public			none	missing
-java.io.InputStream	method	available	()I	public	java.io.IOException		none	missing
-java.io.InputStream	method	close	()V	public	java.io.IOException		none	missing
-java.io.InputStream	method	mark	(I)V	public			none	missing
-java.io.InputStream	method	markSupported	()Z	public			none	missing
-java.io.InputStream	method	read	()I	public abstract	java.io.IOException		none	missing
-java.io.InputStream	method	read	([B)I	public	java.io.IOException		none	missing
-java.io.InputStream	method	read	([BII)I	public	java.io.IOException		none	missing
-java.io.InputStream	method	reset	()V	public	java.io.IOException		none	missing
-java.io.InputStream	method	skip	(J)J	public	java.io.IOException		none	missing
+java.io.InputStream	constructor	<init>	()V	public			guest-byte-input	partial
+java.io.InputStream	method	available	()I	public	java.io.IOException		guest-byte-input	partial
+java.io.InputStream	method	close	()V	public	java.io.IOException		guest-byte-input	partial
+java.io.InputStream	method	mark	(I)V	public			guest-byte-input	partial
+java.io.InputStream	method	markSupported	()Z	public			guest-byte-input	partial
+java.io.InputStream	method	read	()I	public abstract	java.io.IOException		guest-byte-input	partial
+java.io.InputStream	method	read	([B)I	public	java.io.IOException		guest-byte-input	partial
+java.io.InputStream	method	read	([BII)I	public	java.io.IOException		guest-byte-input	partial
+java.io.InputStream	method	reset	()V	public	java.io.IOException		guest-byte-input	partial
+java.io.InputStream	method	skip	(J)J	public	java.io.IOException		guest-byte-input	partial
 java.io.InputStreamReader	constructor	<init>	(Ljava/io/InputStream;)V	public			none	missing
 java.io.InputStreamReader	constructor	<init>	(Ljava/io/InputStream;Ljava/lang/String;)V	public	java.io.UnsupportedEncodingException		none	missing
 java.io.InputStreamReader	method	close	()V	public	java.io.IOException		none	missing

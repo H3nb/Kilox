@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod alert;
 mod alert_constants;
+mod byte_input;
 mod byte_io;
 mod choice;
 mod command;
@@ -649,6 +650,7 @@ enum Op {
     CommandInit(CommandConstructor),
     ByteIo(IoCall),
     ByteIoInit(IoMethod),
+    ByteInputInit(byte_input::Constructor),
     JavaThread(ThreadCall),
     ThreadInit(ThreadConstructor),
     GameCanvas(GameCanvasCall),
@@ -819,6 +821,8 @@ enum ClassId {
     CommandListener,
     OutputStream,
     ByteArrayOutputStream,
+    InputStream,
+    ByteArrayInputStream,
     RecordStore,
     RecordStoreException,
     RecordStoreNotFoundException,
@@ -1313,6 +1317,10 @@ impl ClassEnvironment {
             .bootstrap
             .iter()
             .filter(|class| io_exception::is_class(class.id));
+        let input_streams = self
+            .bootstrap
+            .iter()
+            .filter(|class| byte_input::is_class(class.id));
         // Append new platform components to preserve existing typed-array tags.
         for component in self
             .bootstrap
@@ -1320,6 +1328,7 @@ impl ClassEnvironment {
             .chain(&self.users)
             .filter(|component| {
                 !io_exception::is_class(component.id)
+                    && !byte_input::is_class(component.id)
                     && !matches!(
                         component.id,
                         ClassId::NumberFormatException | ClassId::StringBuffer
@@ -1328,6 +1337,7 @@ impl ClassEnvironment {
             .chain(number_format_exception)
             .chain(string_buffer)
             .chain(io_exceptions)
+            .chain(input_streams)
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
@@ -2352,6 +2362,7 @@ impl MethodProgram {
                         )
                         && !io_exception::is_class(method.owner)
                         && !byte_io::is_class(method.owner)
+                        && !byte_input::is_class(method.owner)
                 }))
             }) {
                 return Err(error(
@@ -2595,6 +2606,16 @@ impl MethodProgram {
                         || self.owner != ClassId::ByteArrayOutputStream
                         || !out.constructor_super_initialized
                         || !matches!(kind, IoMethod::Constructor | IoMethod::SizedConstructor)
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
+                    }
+                    vec![index + 1]
+                }
+                Op::ByteInputInit(kind) => {
+                    if !self.constructor
+                        || self.owner != ClassId::ByteArrayInputStream
+                        || !out.constructor_super_initialized
+                        || self.parameters != kind.parameters()
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
                     }
@@ -3816,6 +3837,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
+        ClassId::InputStream => Some(ClassId::Object),
+        ClassId::ByteArrayInputStream => Some(ClassId::InputStream),
         ClassId::RecordStoreException => Some(ClassId::Exception),
         ClassId::RecordStoreNotFoundException
         | ClassId::RecordStoreNotOpenException
@@ -3964,6 +3987,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::CommandListener
         | ClassId::OutputStream
         | ClassId::ByteArrayOutputStream
+        | ClassId::InputStream
+        | ClassId::ByteArrayInputStream
         | ClassId::RecordStore
         | ClassId::RecordStoreException
         | ClassId::RecordStoreNotFoundException
@@ -4144,6 +4169,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),
         ClassId::OutputStream => Some("java.io.OutputStream"),
         ClassId::ByteArrayOutputStream => Some("java.io.ByteArrayOutputStream"),
+        ClassId::InputStream => Some("java.io.InputStream"),
+        ClassId::ByteArrayInputStream => Some("java.io.ByteArrayInputStream"),
         ClassId::RecordStore => Some("javax.microedition.rms.RecordStore"),
         ClassId::RecordStoreException => Some("javax.microedition.rms.RecordStoreException"),
         ClassId::RecordStoreNotFoundException => {
@@ -6233,6 +6260,7 @@ fn build_class_environment(
 
     let mut environment = ClassEnvironment::bootstrap();
     byte_io::register_classes(&mut environment);
+    byte_input::register_classes(&mut environment);
     io_exception::register(&mut environment);
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
@@ -6713,6 +6741,16 @@ fn build_class_environment(
         byte_io::ensure_fields(&mut environment, &mut fields, 0)?;
     } else {
         rebuild_instance_layouts(&mut environment, &mut fields)?;
+    }
+    if class_files.iter().any(|class| {
+        class.constant_pool.iter().any(|constant| {
+            matches!(
+                constant, Constant::Class { name_index }
+                    if class.utf8_bytes(*name_index) == Some(byte_input::BUFFER_NAME)
+            )
+        })
+    }) {
+        byte_input::ensure_fields(&mut environment, &mut fields, 0)?;
     }
     Ok((environment, fields))
 }
@@ -7728,6 +7766,8 @@ fn prepare_bundle_program(
                             ) || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayOutputStream
                                     && !c.declared_fields.is_empty())
+                                || (c.id == ClassId::ByteArrayInputStream
+                                    && byte_input::has_layout(&environment))
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
                                 || (io_exception::is_getter(name, descriptor)
                                     && environment.is_throwable(c.id))
@@ -8047,6 +8087,9 @@ fn enqueue_bundle_method(
     }
     if byte_io::is_class(owner) {
         return byte_io::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if byte_input::is_class(owner) {
+        return byte_input::enqueue_builtin(owner, member_index, queue, pc);
     }
     if io_exception::is_class(owner) || owner == ClassId::Throwable {
         return io_exception::enqueue(owner, member_index, queue, pc);
@@ -10716,8 +10759,13 @@ impl IntMachine {
         if let Op::ByteIo(call) = instruction.op {
             return self.step_byte_io(current, call, instruction.pc, owns_monitor);
         }
-        if let Op::ByteIoInit(kind) = instruction.op {
-            match self.initialize_byte_io(current, kind) {
+        let io_init = match instruction.op {
+            Op::ByteIoInit(kind) => Some(self.initialize_byte_io(current, kind)),
+            Op::ByteInputInit(kind) => Some(self.initialize_byte_input(current, kind)),
+            _ => None,
+        };
+        if let Some(result) = io_init {
+            match result {
                 Ok(()) => {
                     self.frames[current].position += 1;
                     return Step::Advanced { next_pc: self.pc() };
@@ -11451,6 +11499,7 @@ impl IntMachine {
             | Op::RmsCall(_)
             | Op::ByteIo(_)
             | Op::ByteIoInit(_)
+            | Op::ByteInputInit(_)
             | Op::JavaThread(_)
             | Op::ThreadInit(_)
             | Op::GameCanvas(_)
@@ -13616,6 +13665,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::StringBuffer => 49,
         ClassId::IoException => 50,
         ClassId::EofException => 51,
+        ClassId::InputStream => 52,
+        ClassId::ByteArrayInputStream => 53,
         ClassId::Screen | ClassId::Item | ClassId::ItemStateListener | ClassId::Choice => {
             unreachable!("abstract types have no heap objects")
         }
@@ -13692,11 +13743,12 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::StringBuffer)
             .map(|_| ClassId::StringBuffer)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        50 | 51 => {
-            let class = if tag == 50 {
-                ClassId::IoException
-            } else {
-                ClassId::EofException
+        50..=53 => {
+            let class = match tag {
+                50 => ClassId::IoException,
+                51 => ClassId::EofException,
+                52 => ClassId::InputStream,
+                _ => ClassId::ByteArrayInputStream,
             };
             environment
                 .class(class)
@@ -13791,7 +13843,8 @@ fn encode_object_record(
     writer.object_id(object.id)?;
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
-    if (!features.byte_io && byte_io::is_class(object.class))
+    if (!features.byte_io
+        && (byte_io::is_class(object.class) || byte_input::is_class(object.class)))
         || (!features.commands && object.class == ClassId::Command)
         || (!features.threads
             && matches!(
@@ -13947,7 +14000,7 @@ fn decode_object_record(
         1 => true,
         _ => return Err(CheckpointError::InvalidEncoding),
     };
-    if (!features.byte_io && byte_io::is_class(class))
+    if (!features.byte_io && (byte_io::is_class(class) || byte_input::is_class(class)))
         || (!features.commands && class == ClassId::Command)
         || (!features.threads
             && matches!(
@@ -14236,6 +14289,7 @@ fn uses_arraycopy(program: &IntProgram) -> bool {
 fn uses_arrays(program: &IntProgram) -> bool {
     // Bootstrap metadata is always present; the wire profile follows prepared behavior.
     byte_io::uses(program)
+        || byte_input::uses(program)
         || program_references_class(program, |class| {
             is_array_class(class) || is_array_exception(class)
         })
@@ -14413,7 +14467,7 @@ impl HeapFeatures {
             string_buffers: string_buffer::uses(program),
             strings: uses_strings(program),
             commands: command::uses(program),
-            byte_io: byte_io::uses(program),
+            byte_io: byte_io::uses(program) || byte_input::uses(program),
             threads: java_thread::uses(program),
             char_arrays: uses_char_arrays(program),
             object_arrays: uses_object_arrays(program),
@@ -14616,7 +14670,7 @@ fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -
         SCHEDULER_THREAD_RUNTIME_VERSION
     } else if command::uses(program) {
         SCHEDULER_COMMAND_RUNTIME_VERSION
-    } else if byte_io::uses(program) {
+    } else if byte_io::uses(program) || byte_input::uses(program) {
         SCHEDULER_BYTE_IO_RUNTIME_VERSION
     } else if uses_object_arrays(program) {
         SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
@@ -15366,6 +15420,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         } else {
             0
         }
+        + program
+            .methods
+            .iter()
+            .filter(|method| byte_input::is_class(method.owner))
+            .count()
         + if java_thread::uses(program) {
             java_thread::METHOD_ALLOWANCE
         } else {
@@ -15466,6 +15525,7 @@ fn validate_checkpoint_state(
             .ok_or(CheckpointError::InvalidFrame)?;
         if !(matches!(method.owner, ClassId::User(_))
             || byte_io::resumable_frame(method)
+            || byte_input::resumable_frame(method)
             || string_buffer::generated(method)
             || io_exception::is_generated_getter(method)
             || command::resumable_frame(method)
@@ -15864,6 +15924,7 @@ fn validate_scheduler_checkpoint_state(
             if !(matches!(method.owner, ClassId::User(_))
                 || is_prepared_callback(method)
                 || byte_io::resumable_frame(method)
+                || byte_input::resumable_frame(method)
                 || string_buffer::generated(method)
                 || io_exception::is_generated_getter(method)
                 || command::resumable_frame(method)
@@ -16261,6 +16322,7 @@ fn validate_throwable_trace(
             && !string_constructor_fault
             && !form_fault
             && !byte_io::generated(method)
+            && !byte_input::is_class(method.owner)
             && !string_buffer::generated(method)
             && !game_canvas_binding::generated(method)
             && !java_thread::generated(method)
@@ -16353,6 +16415,7 @@ fn validate_throwable_trace(
             let implicit_io_fault = match instruction.op {
                 Op::ByteIo(call) => call.can_throw(object_class),
                 Op::ByteIoInit(constructor) => constructor.can_throw(object_class),
+                Op::ByteInputInit(constructor) => constructor.can_throw(object_class),
                 Op::CallInstance(site) => program.call_sites.get(site).is_some_and(|site| {
                     site.targets.iter().any(|(_, target)| {
                         byte_io::native_call(&program.methods[*target])
@@ -16452,6 +16515,7 @@ fn validate_object_graph(
         .class_environment
         .class(ClassId::ByteArrayOutputStream)
         .is_some_and(|class| class.instance_layout.len() == 2);
+    let byte_array_input_layout_ready = byte_input::has_layout(&program.class_environment);
     let mut array_bytes = 0usize;
     let mut string_bytes = 0usize;
     let mut string_buffer_bytes = 0usize;
@@ -16490,6 +16554,13 @@ fn validate_object_graph(
             .class_environment
             .is_class_assignable(object.class, ClassId::ByteArrayOutputStream)
             && !byte_array_output_layout_ready
+        {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        if !byte_array_input_layout_ready
+            && program
+                .class_environment
+                .is_class_assignable(object.class, ClassId::ByteArrayInputStream)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }

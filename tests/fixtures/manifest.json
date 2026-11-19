@@ -3946,6 +3946,40 @@
       "packaging": "tests/midlet_capacity_tests.rs generates the stored MIDP 2.1 archive in memory, with 1,100 original abstract classes containing 5 static fields, 7 abstract methods and 2,048 ignored attribute bytes each. No platform class file is packaged.",
       "expected": "The MIDlet reaches Active, stores its receiver in a typed array and records one activation. A separate process restores the array and its receiver, pauses and restarts the MIDlet, and reaches activation two with the same final checkpoint bytes as the uninterrupted run.",
       "specification": "MIDP 2.1 application management and MIDlet lifecycle, JVMS Second Edition class-file and reference-array layout. Package table ceilings are host resource policy."
+    },
+    {
+      "path": "compiled/ByteInputProof.class",
+      "source": "java/ByteInputProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC byte input fixture",
+      "source_sha256": "11c15e26c7bdaa4e976586a0871f4608f1e82aeea208ef62e08f4e91306dd38d",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "ECJ resolves only public API signatures from the installed OpenJDK boot API. The emitted class is original guest code.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/ByteInputProof.java tests/fixtures/java/DefaultInputProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1113,
+      "sha256": "1835d0e16f8f5d99fd14a156ec5f45d253bde6bc0b7ceab4ee7c158685d77f8e",
+      "expected": "answer()I returns 42 after observing protected fields, the original backing array, mark/reset, unsigned reads, long skip, EOF, overlapping copies and checked range failures. The scheduler test restores the marked stream in a separate process. observer()I returns 17.",
+      "specification": "CLDC 1.1 InputStream and ByteArrayInputStream; Kilox decisions for conflicting API wording are recorded in docs/cldc-library-coverage.md."
+    },
+    {
+      "path": "compiled/DefaultInputProof.class",
+      "source": "java/DefaultInputProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC byte input fixture",
+      "source_sha256": "7dbe334a78d7e0d128bf4b1008de66e85c5948eb77b58581dc778a7d76caa81a",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "ECJ resolves only public API signatures from the installed OpenJDK boot API. The emitted class is original guest code.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/ByteInputProof.java tests/fixtures/java/DefaultInputProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 792,
+      "sha256": "bdb938ae7d2ec4bad1c3947a704e8f0c3827d196ad8a4e7e6a5bdcb59c233aec",
+      "expected": "answer()I returns 42 after first-byte IOException propagation, partial read on a later IOException, bounded long skip and inherited InputStream defaults. The test restores a checkpoint while a default read is suspended inside skip.",
+      "specification": "CLDC 1.1 InputStream and ByteArrayInputStream; Kilox decisions for conflicting API wording are recorded in docs/cldc-library-coverage.md."
     }
   ]
 }

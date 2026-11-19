@@ -151,7 +151,7 @@ the CLDC class library. The distinctions below are source-level observations.
   `Object[]` subset described in the [execution contract](wp02-execution-contract.md#local-reference-array-execution).
   The bounded String and StringBuffer bindings below preserve code units
   and guest identities.
-- `java.io` has [memory-only output streams](#memory-only-byte-array-output)
+- `java.io` has [byte input](#guest-byte-input), [memory-only output](#memory-only-byte-array-output)
   and [checked exception bindings](#checked-io-exceptions). Generic Connection
   Framework APIs remain unbound. The `SessionServices`, `PackageStreams`,
   `SessionClock`, and `SessionHost` calls are private probe hooks.
@@ -409,9 +409,35 @@ owns definition contexts, protected access, checkpoint semantics and limits.
 and [guest tests](../tests/byte_array_output_guest.rs) cover alias/growth/copy,
 protected fields, virtual delegation, source mutation, partial failure and
 fresh-process continuation. Compile-only API declarations are excluded from
-the packaged fixture. Close/flush, charset conversion, input streams and
-external I/O remain unbound. The existing
+the packaged fixture. Output close/flush, charset conversion and external I/O
+remain unbound. The existing
 specification-use/publication gate remains open.
+
+## Guest byte input
+
+Closed bundles bind `InputStream` defaults and `ByteArrayInputStream`.
+An application subclass supplies `read()`. The default bulk loop invokes it
+virtually and propagates a first `IOException`. After a successful read the
+same exception ends the transfer and returns the bytes already written.
+Default skip uses a reusable guest array inside its stepped loop. The
+scheduler can suspend these wrappers between guest instructions.
+
+Byte-array input retains the original guest `byte[]`. Its protected
+`buf`, `pos`, `mark` and `count` use normal field access, collection and
+checkpoint validation. Reads expose unsigned bytes, and a bulk read into
+the same array preserves overlapping-copy semantics. The in-memory stream
+has no host resources to release on close.
+
+Kilox uses initial mark zero even in the offset constructor. Reset follows
+the saved mark. The direct ranged read returns -1 at EOF, including for a
+zero requested length, while the inherited whole-array read returns zero
+for an empty destination. Invalid constructor ranges fail before installing
+stream state. These choices follow the constructor, mark, and read contracts
+above where the public pages disagree or leave error timing open. The
+[guest tests](../tests/byte_array_input_guest.rs) recover a marked stream in
+a fresh process and restore a default read suspended inside skip.
+[CLDC 1.1 InputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStream.html),
+[CLDC 1.1 ByteArrayInputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/ByteArrayInputStream.html)
 
 ## Checked I/O exceptions
 
@@ -435,9 +461,9 @@ subset above is bound; the remaining dependencies below are unimplemented.
 
 | Library scope | Required integration before guest support |
 | --- | --- |
-| Byte-array streams | BAIS still needs a traced original byte[] and protected buf/count/pos/mark state. BAOS close and character conversion remain unbound; its memory-only buffer operations are described above. |
+| Byte-array streams | Memory input and output are bound as described above. BAOS close and character conversion remain unbound. |
 | Primitive data IO | Preserve big-endian widths and signed/unsigned results: InputStream.read is 0..255 or -1, while readByte returns a signed byte. Generic B/S/C/Z method descriptors and normalization are absent from the current I/J/reference subset; existing byte[] operations or LCDUI-specific booleans do not supply them. DataOutput.writeByte/writeShort/writeChar take int parameters. Float/double methods additionally need F/D values and the specified Float/Double bit-conversion contracts. |
-| Data stream wrappers and interfaces | Add InputStream, the DataInput/DataOutput interfaces and protected in/out references, reusing the bounded OutputStream identity/dispatch where applicable. Delegate to virtual underlying stream methods, including interface dispatch for static DataInputStream.readUTF(DataInput); private package-stream probe calls are not substitutes. |
+| Data stream wrappers and interfaces | Add DataInput/DataOutput, the data streams and their underlying in/out references. Delegate to virtual stream methods, including interface dispatch for static DataInputStream.readUTF(DataInput). |
 | Character streams | Bind String and char-array operations, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object, not necessarily the stream receiver, governs guest synchronization. Named/default encodings need a version-correct encoding contract and VM policy; Rust UTF-8 decoding or a host default charset is not an established choice. |
 | IO exceptions | IOException and EOFException use the checked hierarchy and message state described above. InterruptedIOException, UnsupportedEncodingException and UTFDataFormatException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
 | PrintStream | Preserve its error flag and protected setError. Its IOExceptions are recorded rather than propagated, and checkError flushes before returning status. Default encoding, String.valueOf/virtual toString and the line.separator property are dependencies; float/double overloads remain blocked by their numeric prerequisites. Its only constructor takes OutputStream and does not enable automatic flushing. |
@@ -473,13 +499,10 @@ gaps above remain open; no stream decoder is implemented here.
 
 Keep these CLDC 1.1 API ambiguities visible before binding the affected cases:
 
-- BAIS.reset describes using the marked position but also states that pos becomes
-  zero, despite mark allowing another position. Its read(byte[],off,len)
-  paragraph returns -1 at EOF before discussing a zero-length request, unlike
-  InputStream's explicit zero-length rule. The offset constructor's count/range
-  wording also needs final-version confirmation before invalid-range timing is
-  assigned. BAOS.close says output cannot resume after closing; the primary
-  page does not establish a no-op close policy for this implementation.
+- The public BAIS reset and zero-length read wording conflicts are described
+  under [guest byte input](#guest-byte-input). BAOS.close says output cannot
+  resume after closing. The primary page leaves the exact close implementation
+  open.
 - DataOutput.writeLong contains a four-byte prose claim beside an eight-byte
   expression; DataOutputStream.writeLong explicitly specifies eight bytes.
   DataOutputStream's writeUTF summary says UTF-8, while the interface specifies

@@ -22,7 +22,8 @@ pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
         .any(|object| !object.construction_complete)
         && (uses_strings(&engine.program)
             || string_buffer::uses(&engine.program)
-            || byte_io::uses(&engine.program))
+            || byte_io::uses(&engine.program)
+            || byte_input::uses(&engine.program))
 }
 
 pub(super) fn allocation_need(
@@ -41,6 +42,7 @@ pub(super) fn allocation_need(
         Op::ByteIo(_) | Op::ByteIoInit(_) | Op::CallInstance(_) if byte_io::uses(program) => {
             Some(byte_io::allocation_need(program, frame, objects))
         }
+        Op::ByteIo(IoCall::Input(_)) | Op::ByteInputInit(_) => Some(AllocationNeed::Object),
         Op::StringLiteral(index) => Some(AllocationNeed::String(
             program.string_literals.get(index)?.as_units().len() * 2,
         )),

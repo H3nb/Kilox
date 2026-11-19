@@ -211,7 +211,9 @@ pub(super) fn generated(method: &MethodProgram) -> bool {
     method_kind(method).is_some_and(|kind| kind != IoMethod::AbstractWriteByte)
 }
 pub(super) fn native_call(method: &MethodProgram) -> Option<IoCall> {
-    method_kind(method)?.call()
+    method_kind(method)
+        .and_then(IoMethod::call)
+        .or_else(|| byte_input::native_call(method).map(IoCall::Input))
 }
 
 pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
@@ -266,14 +268,20 @@ pub(super) fn enqueue_builtin(
     Ok(id)
 }
 
-fn virtual_site(
+pub(super) fn virtual_site(
     queue: &mut BundleMethodQueue<'_, '_>,
+    stream: ClassId,
     name: &[u8],
     descriptor: &[u8],
     pc: usize,
 ) -> Result<usize, PrepareError> {
     let (parameters, return_type) = parse_reference_descriptor_in(descriptor, queue.environment)
         .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    let buffer = match stream {
+        ClassId::InputStream => ClassId::ByteArrayInputStream,
+        ClassId::OutputStream => ClassId::ByteArrayOutputStream,
+        _ => unreachable!("stream virtual dispatch"),
+    };
     let receivers: Vec<_> = queue
         .environment
         .users
@@ -282,9 +290,9 @@ fn virtual_site(
         .chain(
             queue
                 .environment
-                .class(ClassId::ByteArrayOutputStream)
+                .class(buffer)
                 .is_some_and(|class| !class.declared_fields.is_empty())
-                .then_some(ClassId::ByteArrayOutputStream),
+                .then_some(buffer),
         )
         .collect();
     let mut targets = Vec::new();
@@ -292,9 +300,7 @@ fn virtual_site(
         let info = queue.environment.class(receiver).unwrap();
         if info.is_abstract
             || info.is_interface
-            || !queue
-                .environment
-                .is_class_assignable(receiver, ClassId::OutputStream)
+            || !queue.environment.is_class_assignable(receiver, stream)
         {
             continue;
         }
@@ -319,7 +325,7 @@ fn virtual_site(
     }
     let id = queue.call_sites.len();
     queue.call_sites.push(CallSiteProgram {
-        owner: ClassId::OutputStream,
+        owner: stream,
         kind: CallKind::Virtual,
         name: name.to_vec(),
         descriptor: descriptor.to_vec(),
@@ -373,7 +379,7 @@ fn build_method(
         parse_reference_descriptor_in(descriptor, queue.environment).unwrap();
     let ops = match kind {
         IoMethod::WriteArray => {
-            let site = virtual_site(queue, b"write", b"([BII)V", pc)?;
+            let site = virtual_site(queue, ClassId::OutputStream, b"write", b"([BII)V", pc)?;
             vec![
                 Op::LoadReference(0),
                 Op::LoadReference(1),
@@ -385,7 +391,7 @@ fn build_method(
             ]
         }
         IoMethod::DefaultWriteRange => {
-            let site = virtual_site(queue, b"write", b"(I)V", pc)?;
+            let site = virtual_site(queue, ClassId::OutputStream, b"write", b"(I)V", pc)?;
             vec![
                 Op::LoadReference(0),
                 Op::LoadReference(1),
@@ -457,6 +463,7 @@ fn build_method(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum IoCall {
+    Input(byte_input::Call),
     WriteByte,
     WriteRange,
     Size,
@@ -466,6 +473,9 @@ pub(super) enum IoCall {
 }
 impl IoCall {
     pub(super) fn owner(self) -> ClassId {
+        if let Self::Input(call) = self {
+            return call.owner();
+        }
         if self == Self::CheckRange {
             ClassId::OutputStream
         } else {
@@ -474,6 +484,7 @@ impl IoCall {
     }
     pub(super) fn parameters(self) -> &'static [ValueType] {
         match self {
+            Self::Input(call) => call.parameters(),
             Self::WriteByte => &[ValueType::Int],
             Self::WriteRange | Self::CheckRange => &[
                 ValueType::Reference(ClassId::ByteArray),
@@ -485,12 +496,16 @@ impl IoCall {
     }
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
+            Self::Input(call) => call.result(),
             Self::Size => Some(ValueType::Int),
             Self::Copy => Some(ValueType::Reference(ClassId::ByteArray)),
             _ => None,
         }
     }
     pub(super) fn can_throw(self, class: ClassId) -> bool {
+        if let Self::Input(call) = self {
+            return call.can_throw(class);
+        }
         class == ClassId::NullPointerException
             || class == ClassId::IndexOutOfBoundsException
                 && matches!(self, Self::WriteRange | Self::CheckRange)
@@ -589,7 +604,7 @@ impl IntMachine {
         Ok(())
     }
 
-    fn io_source(&self, value: Value) -> Result<ObjectId, IoFault> {
+    pub(super) fn byte_array_reference(&self, value: Value) -> Result<ObjectId, IoFault> {
         match value {
             Value::Null => Err(IoFault::Guest(ClassId::NullPointerException)),
             Value::Object(id) if self.byte_array(id).is_some() => Ok(id),
@@ -597,11 +612,32 @@ impl IntMachine {
         }
     }
 
+    pub(super) fn byte_array_range(
+        &self,
+        array: Value,
+        offset: i32,
+        length: i32,
+    ) -> Result<(ObjectId, i32, i32), IoFault> {
+        let id = self.byte_array_reference(array)?;
+        let size = self.byte_array(id).expect("checked byte array").len();
+        if offset < 0
+            || length < 0
+            || offset as usize > size
+            || length as usize > size - offset as usize
+        {
+            return Err(IoFault::Guest(ClassId::IndexOutOfBoundsException));
+        }
+        Ok((id, offset, length))
+    }
+
     pub(super) fn call_byte_io(
         &mut self,
         call: IoCall,
         args: &[Value],
     ) -> Result<Option<Value>, IoFault> {
+        if let IoCall::Input(call) = call {
+            return self.call_byte_input(call, args);
+        }
         let receiver = match args[0] {
             Value::Object(id) => id,
             Value::Null => return Err(IoFault::Guest(ClassId::NullPointerException)),
@@ -610,18 +646,7 @@ impl IntMachine {
         // Source validation precedes storage inspection. No destination mutation
         // occurs until all ranges, budgets, identities and field slots are ready.
         let range = if matches!(call, IoCall::WriteRange | IoCall::CheckRange) {
-            let source = self.io_source(args[1])?;
-            let offset = integer(args[2]);
-            let length = integer(args[3]);
-            let size = self.byte_array(source).unwrap().len();
-            if offset < 0
-                || length < 0
-                || offset as usize > size
-                || length as usize > size - offset as usize
-            {
-                return Err(IoFault::Guest(ClassId::IndexOutOfBoundsException));
-            }
-            Some((source, offset, length))
+            Some(self.byte_array_range(args[1], integer(args[2]), integer(args[3]))?)
         } else {
             None
         };
@@ -780,6 +805,9 @@ pub(super) fn allocation_need(
         }
         _ => return gc::AllocationNeed::Object,
     };
+    if matches!(call, IoCall::Input(_)) {
+        return gc::AllocationNeed::Object;
+    }
     let start = frame
         .stack
         .len()
@@ -827,7 +855,7 @@ pub(super) fn allocation_need(
     gc::AllocationNeed::Array(needed)
 }
 
-fn integer(value: Value) -> i32 {
+pub(super) fn integer(value: Value) -> i32 {
     let Value::Int(value) = value else {
         unreachable!("validated integer argument")
     };
