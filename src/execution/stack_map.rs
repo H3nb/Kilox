@@ -66,8 +66,8 @@ pub(super) fn decode(
         let mut locals = Vec::with_capacity(method.max_locals);
         for value in local_types {
             locals.push(value);
-            if value == Some(VerificationValue::Long) {
-                locals.push(Some(VerificationValue::LongTail));
+            if value.is_some_and(|value| value.is_wide()) {
+                locals.push(Some(VerificationValue::WideTail));
             }
         }
         locals.resize(method.max_locals, None);
@@ -134,7 +134,7 @@ impl Reader<'_, '_, '_> {
         let mut words = count;
         for _ in 0..count {
             let value = self.value(pc)?;
-            if value == Some(VerificationValue::Long) {
+            if value.is_some_and(|value| value.is_wide()) {
                 words += 1;
                 if words > max_words {
                     return Err(invalid(pc));
@@ -152,14 +152,7 @@ impl Reader<'_, '_, '_> {
             0 => return Ok(None),
             1 => VerificationValue::Int,
             2 => VerificationValue::Float,
-            3 => {
-                return Err(error(
-                    pc,
-                    PrepareErrorKind::UnsupportedMethod(
-                        "floating-point stack map type unsupported",
-                    ),
-                ))
-            }
+            3 => VerificationValue::Double,
             4 => VerificationValue::Long,
             5 => VerificationValue::Null,
             6 if self.method.constructor => VerificationValue::UninitializedThis(self.method.owner),

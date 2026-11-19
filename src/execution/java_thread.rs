@@ -511,6 +511,7 @@ fn build_method(
                     ValueType::Int => ReturnType::Int,
                     ValueType::Long => ReturnType::Long,
                     ValueType::Float => ReturnType::Float,
+                    ValueType::Double => ReturnType::Double,
                     ValueType::Reference(class) => ReturnType::Reference(class),
                 }),
             owner: ClassId::Thread,

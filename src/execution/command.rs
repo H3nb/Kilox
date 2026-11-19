@@ -339,7 +339,9 @@ fn native_method(call: CommandCall, access_flags: u16) -> MethodProgram {
     let return_op = match result {
         ValueType::Int => Op::ReturnInt,
         ValueType::Reference(_) => Op::ReturnReference,
-        ValueType::Long | ValueType::Float => unreachable!("Command getter result"),
+        ValueType::Long | ValueType::Float | ValueType::Double => {
+            unreachable!("Command getter result")
+        }
     };
     MethodProgram {
         instructions: vec![
@@ -363,7 +365,9 @@ fn native_method(call: CommandCall, access_flags: u16) -> MethodProgram {
         return_type: match result {
             ValueType::Int => ReturnType::Int,
             ValueType::Reference(class) => ReturnType::Reference(class),
-            ValueType::Long | ValueType::Float => unreachable!("Command getter result"),
+            ValueType::Long | ValueType::Float | ValueType::Double => {
+                unreachable!("Command getter result")
+            }
         },
         owner: ClassId::Command,
         access_flags,

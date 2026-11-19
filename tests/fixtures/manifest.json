@@ -3540,6 +3540,60 @@
           "sha256": "2b72d2af88d6bf5b8f4fb60f1ee1cf4eea18e45bb4fa3574ce2d76eec7f9d913"
         }
       ]
+    },
+    {
+      "path": "lcdui-double-48_0.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC 1.1 scalar double MIDlet; compile-only lifecycle declarations are excluded from the JAR",
+      "sources": [
+        {
+          "path": "java/DoubleExecutionProof.java",
+          "bytes": 5837,
+          "sha256": "89f24629492a36da14df39901cda16e76637bb610ace1b17b817b2b817e144a6",
+          "compiler_input_sha256": "89f24629492a36da14df39901cda16e76637bb610ace1b17b817b2b817e144a6"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "bytes": 442,
+          "sha256": "3315af9cb5d3cc5b0b541f2e46445b5387406c21d048d9500ef3d1dfe9986c14",
+          "compiler_input_sha256": "3315af9cb5d3cc5b0b541f2e46445b5387406c21d048d9500ef3d1dfe9986c14"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "bytes": 274,
+          "sha256": "8eba6c99fac307aa44064cec1b3cd2026c71212f097d534cb420c3f7501625bb",
+          "compiler_input_sha256": "8eba6c99fac307aa44064cec1b3cd2026c71212f097d534cb420c3f7501625bb"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source input bytes; source digest matches the ECJ input bytes",
+      "compiler_input_note": "Compile-only MIDlet API declarations are used from tests/fixtures/api-lifecycle and are not packaged.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/double-classes tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/DoubleExecutionProof.java",
+      "packaging": "python tests/fixtures/generate_lcdui_double.py target/double-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-entry allowlist (manifest and MIDlet class); compile-only API declarations excluded",
+      "generator_sha256": "1403a7379c8b24e39e7571e79eb0b72c5429d043e51cea13f42ef9f8709f231d",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "DoubleExecutionProof.class",
+          "bytes": 2125,
+          "sha256": "18d8710a6854e1b83fd493582229e65efc429a954ac29abb15ab70341022d104"
+        }
+      ],
+      "bytes": 2612,
+      "sha256": "37186571688b3d92d84678fea2ee1490f5e3971d73228283d74ea4fe678dea4f",
+      "expected": "The launched MIDlet instance answer()I returns 42 only after scalar double static/instance fields, double parameter/return, mixed long/double/int argument slots, addition, subtraction, multiplication, division, remainder, negation, comparisons in both directions, runtime NaN, signed zero through reciprocal infinities, i2d/l2d, d2i/d2l truncation and saturation, NaN/infinity narrowing, and d2f/f2d rounding pass. First startApp() leaves phase=1, diagnostic=0, staticValue=2.25, instanceValue=6.5, checkpointValue=7.25, and mixedResult=14.75. On the second start, finishPhase(D)I calls nestedCombine(DD)D with seed=1.5; at nestedCombine PC 2 before dadd, the operand stack and local pairs both carry left=8.75 and right=6.5, while phase remains 1 and diagnostic remains 0. The call then completes answer()I and writes diagnostic=42 and phase=2. No Float/Double library calls, arrays, or formatting are used.",
+      "specification": "JVMS Second Edition Chapter 6 double constants, loads/stores, arithmetic, negation, comparisons and primitive conversion opcodes; CLDC 1.1 scalar floating-point support. Original source only; not a conformance claim.",
+      "packaged_resources": [
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "source": "resources/lcdui-double/MANIFEST.MF",
+          "source_bytes": 212,
+          "source_sha256": "f50b996ce7894358de102030e03889f19dc3a9317373e803d33ff07b82efd6d4",
+          "bytes": 221,
+          "sha256": "15a5fb030342c5bfcd1a01ed28fc2880f5bf0483a4a1c2893a569486b78bf889"
+        }
+      ]
     }
   ]
 }

@@ -257,7 +257,9 @@ fn call_method(call: GameCanvasCall, access_flags: u16) -> MethodProgram {
             op: match parameter {
                 ValueType::Int => Op::LoadInt(local),
                 ValueType::Reference(_) => Op::LoadReference(local),
-                ValueType::Long | ValueType::Float => unreachable!("GameCanvas parameters"),
+                ValueType::Long | ValueType::Float | ValueType::Double => {
+                    unreachable!("GameCanvas parameters")
+                }
             },
         });
         local += parameter.local_slots();
@@ -273,7 +275,9 @@ fn call_method(call: GameCanvasCall, access_flags: u16) -> MethodProgram {
             None => Op::ReturnVoid,
             Some(ValueType::Int) => Op::ReturnInt,
             Some(ValueType::Reference(_)) => Op::ReturnReference,
-            Some(ValueType::Long | ValueType::Float) => unreachable!("GameCanvas result"),
+            Some(ValueType::Long | ValueType::Float | ValueType::Double) => {
+                unreachable!("GameCanvas result")
+            }
         },
     });
     MethodProgram {
@@ -286,7 +290,9 @@ fn call_method(call: GameCanvasCall, access_flags: u16) -> MethodProgram {
             None => ReturnType::Void,
             Some(ValueType::Int) => ReturnType::Int,
             Some(ValueType::Reference(class)) => ReturnType::Reference(class),
-            Some(ValueType::Long | ValueType::Float) => unreachable!("GameCanvas result"),
+            Some(ValueType::Long | ValueType::Float | ValueType::Double) => {
+                unreachable!("GameCanvas result")
+            }
         },
         owner: ClassId::GameCanvas,
         access_flags,

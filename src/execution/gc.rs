@@ -198,7 +198,9 @@ impl<'a> Marker<'a> {
     fn value(&mut self, value: Value) -> Result<(), ExecutionError> {
         match value {
             Value::Object(id) | Value::UninitializedObject(id) => self.object(id),
-            Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Null => Ok(()),
+            Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Double(_) | Value::Null => {
+                Ok(())
+            }
         }
     }
 
@@ -547,7 +549,7 @@ mod tests {
     fn shift_value_id(value: &mut Value) {
         match value {
             Value::Object(id) | Value::UninitializedObject(id) => id.0 += 1,
-            Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Null => {}
+            Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Double(_) | Value::Null => {}
         }
     }
 

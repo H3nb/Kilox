@@ -77,6 +77,7 @@ const TEXT_FIELD_CHECKPOINT_RUNTIME_VERSION: u16 = 24;
 const BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 25;
 const CHOICE_CHECKPOINT_RUNTIME_VERSION: u16 = 26;
 const ALERT_CHECKPOINT_RUNTIME_VERSION: u16 = 27;
+const DOUBLE_CHECKPOINT_RUNTIME_VERSION: u16 = 28;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -95,6 +96,7 @@ const SCHEDULER_TEXT_FIELD_RUNTIME_VERSION: u16 = 37;
 const SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION: u16 = 38;
 const SCHEDULER_CHOICE_RUNTIME_VERSION: u16 = 39;
 const SCHEDULER_ALERT_RUNTIME_VERSION: u16 = 40;
+const SCHEDULER_DOUBLE_RUNTIME_VERSION: u16 = 41;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -548,7 +550,8 @@ enum Op {
     Push(i32),
     PushLong(i64),
     PushFloat(u32),
-    LongConstant(u16),
+    PushDouble(u64),
+    WideConstant(u16),
     LoadConstant(u16),
     StringLiteral(usize),
     StringCall(StringCall),
@@ -566,6 +569,8 @@ enum Op {
     StoreInt(usize),
     LoadLong(usize),
     StoreLong(usize),
+    LoadDouble(usize),
+    StoreDouble(usize),
     LoadFloat(usize),
     StoreFloat(usize),
     LoadReference(usize),
@@ -621,6 +626,19 @@ enum Op {
     FloatToInt,
     FloatToLong,
     CompareFloat { nan_result: i32 },
+    AddDouble,
+    SubtractDouble,
+    MultiplyDouble,
+    DivideDouble,
+    RemainderDouble,
+    NegateDouble,
+    IntToDouble,
+    LongToDouble,
+    FloatToDouble,
+    DoubleToInt,
+    DoubleToLong,
+    DoubleToFloat,
+    CompareDouble { nan_result: i32 },
     CompareBranch(Comparison, usize),
     ZeroBranch(Comparison, usize),
     ReferenceCompareBranch(Comparison, usize),
@@ -630,6 +648,7 @@ enum Op {
     ReturnInt,
     ReturnLong,
     ReturnFloat,
+    ReturnDouble,
     ReturnReference,
     ReturnVoid,
     Invoke(u16),
@@ -1415,12 +1434,13 @@ enum ValueType {
     Int,
     Long,
     Float,
+    Double,
     Reference(ClassId),
 }
 
 impl ValueType {
     fn local_slots(self) -> usize {
-        if self == Self::Long {
+        if matches!(self, Self::Long | Self::Double) {
             2
         } else {
             1
@@ -1432,12 +1452,19 @@ impl ValueType {
 enum VerificationValue {
     Int,
     Long,
-    LongTail,
     Float,
+    Double,
+    WideTail,
     Reference(ClassId),
     Null,
     Uninitialized { site: usize, class: ClassId },
     UninitializedThis(ClassId),
+}
+
+impl VerificationValue {
+    fn is_wide(self) -> bool {
+        matches!(self, Self::Long | Self::Double)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1445,6 +1472,7 @@ enum ReturnType {
     Int,
     Long,
     Float,
+    Double,
     Reference(ClassId),
     Void,
 }
@@ -1568,14 +1596,14 @@ fn parameter_local_slots(parameters: &[ValueType], has_receiver: bool) -> usize 
 fn verification_stack_words(stack: &[VerificationValue]) -> usize {
     stack
         .iter()
-        .map(|value| usize::from(*value == VerificationValue::Long) + 1)
+        .map(|value| usize::from(value.is_wide()) + 1)
         .sum()
 }
 
 fn runtime_stack_words(stack: &[Value]) -> usize {
     stack
         .iter()
-        .map(|value| usize::from(matches!(value, Value::Long(_))) + 1)
+        .map(|value| usize::from(value.is_wide()) + 1)
         .sum()
 }
 
@@ -1685,6 +1713,9 @@ impl MethodProgram {
                 0x0b..=0x0d if allow_reference_ops => {
                     Op::PushFloat(f32::from(opcode - 0x0b).to_bits())
                 }
+                0x0e..=0x0f if allow_reference_ops => {
+                    Op::PushDouble(f64::from(opcode - 0x0e).to_bits())
+                }
                 0x12 if allow_reference_ops => {
                     let index = operand(bytes, at, pc)?;
                     pc += 1;
@@ -1700,7 +1731,7 @@ impl MethodProgram {
                     let hi = operand(bytes, at, pc)?;
                     let lo = operand(bytes, at, pc + 1)?;
                     pc += 2;
-                    Op::LongConstant(u16::from_be_bytes([hi, lo]))
+                    Op::WideConstant(u16::from_be_bytes([hi, lo]))
                 }
                 0x10 => {
                     let value = operand(bytes, at, pc)? as i8 as i32;
@@ -1740,9 +1771,19 @@ impl MethodProgram {
                         Op::StoreFloat(index)
                     }
                 }
+                0x18 | 0x39 if allow_reference_ops => {
+                    let index = operand(bytes, at, pc)? as usize;
+                    pc += 1;
+                    if opcode == 0x18 {
+                        Op::LoadDouble(index)
+                    } else {
+                        Op::StoreDouble(index)
+                    }
+                }
                 0x1a..=0x1d => Op::LoadInt((opcode - 0x1a) as usize),
                 0x1e..=0x21 if allow_reference_ops => Op::LoadLong((opcode - 0x1e) as usize),
                 0x22..=0x25 if allow_reference_ops => Op::LoadFloat((opcode - 0x22) as usize),
+                0x26..=0x29 if allow_reference_ops => Op::LoadDouble((opcode - 0x26) as usize),
                 0x19 if allow_reference_ops => {
                     let index = operand(bytes, at, pc)? as usize;
                     pc += 1;
@@ -1752,6 +1793,7 @@ impl MethodProgram {
                 0x3b..=0x3e => Op::StoreInt((opcode - 0x3b) as usize),
                 0x3f..=0x42 if allow_reference_ops => Op::StoreLong((opcode - 0x3f) as usize),
                 0x43..=0x46 if allow_reference_ops => Op::StoreFloat((opcode - 0x43) as usize),
+                0x47..=0x4a if allow_reference_ops => Op::StoreDouble((opcode - 0x47) as usize),
                 0x3a if allow_reference_ops => {
                     let index = operand(bytes, at, pc)? as usize;
                     pc += 1;
@@ -1806,6 +1848,12 @@ impl MethodProgram {
                 0x6e if allow_reference_ops => Op::DivideFloat,
                 0x72 if allow_reference_ops => Op::RemainderFloat,
                 0x76 if allow_reference_ops => Op::NegateFloat,
+                0x63 if allow_reference_ops => Op::AddDouble,
+                0x67 if allow_reference_ops => Op::SubtractDouble,
+                0x6b if allow_reference_ops => Op::MultiplyDouble,
+                0x6f if allow_reference_ops => Op::DivideDouble,
+                0x73 if allow_reference_ops => Op::RemainderDouble,
+                0x77 if allow_reference_ops => Op::NegateDouble,
                 0x78 if allow_reference_ops => Op::ShiftLeft,
                 0x79 if allow_reference_ops => Op::ShiftLeftLong,
                 0x7a if allow_reference_ops => Op::ShiftRight,
@@ -1824,9 +1872,17 @@ impl MethodProgram {
                 0x89 if allow_reference_ops => Op::LongToFloat,
                 0x8b if allow_reference_ops => Op::FloatToInt,
                 0x8c if allow_reference_ops => Op::FloatToLong,
+                0x87 if allow_reference_ops => Op::IntToDouble,
+                0x8a if allow_reference_ops => Op::LongToDouble,
+                0x8d if allow_reference_ops => Op::FloatToDouble,
+                0x8e if allow_reference_ops => Op::DoubleToInt,
+                0x8f if allow_reference_ops => Op::DoubleToLong,
+                0x90 if allow_reference_ops => Op::DoubleToFloat,
                 0x94 if allow_reference_ops => Op::CompareLong,
                 0x95 if allow_reference_ops => Op::CompareFloat { nan_result: -1 },
                 0x96 if allow_reference_ops => Op::CompareFloat { nan_result: 1 },
+                0x97 if allow_reference_ops => Op::CompareDouble { nan_result: -1 },
+                0x98 if allow_reference_ops => Op::CompareDouble { nan_result: 1 },
                 0x84 => {
                     let index = operand(bytes, at, pc)? as usize;
                     let change = operand(bytes, at, pc + 1)? as i8 as i32;
@@ -1879,6 +1935,7 @@ impl MethodProgram {
                 }
                 0xac => Op::ReturnInt,
                 0xae if allow_reference_ops => Op::ReturnFloat,
+                0xaf if allow_reference_ops => Op::ReturnDouble,
                 0xad if allow_reference_ops => Op::ReturnLong,
                 0xb0 if allow_reference_ops => Op::ReturnReference,
                 0xb1 if allow_reference_ops => Op::ReturnVoid,
@@ -1974,7 +2031,7 @@ impl MethodProgram {
             ) {
                 return Err(error(at, PrepareErrorKind::InvalidLocal));
             }
-            if matches!(op, Op::LoadLong(i) | Op::StoreLong(i)
+            if matches!(op, Op::LoadLong(i) | Op::StoreLong(i) | Op::LoadDouble(i) | Op::StoreDouble(i)
                 if i.checked_add(1).is_none_or(|tail| tail >= max_locals))
             {
                 return Err(error(at, PrepareErrorKind::InvalidLocal));
@@ -2164,8 +2221,8 @@ impl MethodProgram {
         }
         for parameter in &self.parameters {
             entry.locals[first_parameter] = Some(verification_value_type(*parameter));
-            if *parameter == ValueType::Long {
-                entry.locals[first_parameter + 1] = Some(VerificationValue::LongTail);
+            if parameter.local_slots() == 2 {
+                entry.locals[first_parameter + 1] = Some(VerificationValue::WideTail);
             }
             first_parameter += parameter.local_slots();
         }
@@ -2191,6 +2248,10 @@ impl MethodProgram {
                     out.stack.push(VerificationValue::Float);
                     vec![index + 1]
                 }
+                Op::PushDouble(_) => {
+                    out.stack.push(VerificationValue::Double);
+                    vec![index + 1]
+                }
                 Op::PushNull => {
                     out.stack.push(VerificationValue::Null);
                     vec![index + 1]
@@ -2209,13 +2270,18 @@ impl MethodProgram {
                     out.stack.push(value);
                     vec![index + 1]
                 }
-                Op::LoadLong(local) => {
-                    if out.locals[local] != Some(VerificationValue::Long)
-                        || out.locals[local + 1] != Some(VerificationValue::LongTail)
+                Op::LoadLong(local) | Op::LoadDouble(local) => {
+                    let expected = if matches!(instruction.op, Op::LoadLong(_)) {
+                        VerificationValue::Long
+                    } else {
+                        VerificationValue::Double
+                    };
+                    if out.locals[local] != Some(expected)
+                        || out.locals[local + 1] != Some(VerificationValue::WideTail)
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::UninitializedLocal));
                     }
-                    out.stack.push(VerificationValue::Long);
+                    out.stack.push(expected);
                     vec![index + 1]
                 }
                 Op::LoadReference(local) => {
@@ -2240,11 +2306,16 @@ impl MethodProgram {
                     store_verifier_local(&mut out.locals, local, value, 1);
                     vec![index + 1]
                 }
-                Op::StoreLong(local) => {
-                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Long {
+                Op::StoreLong(local) | Op::StoreDouble(local) => {
+                    let expected = if matches!(instruction.op, Op::StoreLong(_)) {
+                        VerificationValue::Long
+                    } else {
+                        VerificationValue::Double
+                    };
+                    if pop_type(&mut out.stack, instruction.pc)? != expected {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    store_verifier_local(&mut out.locals, local, VerificationValue::Long, 2);
+                    store_verifier_local(&mut out.locals, local, expected, 2);
                     vec![index + 1]
                 }
                 Op::StoreReference(local) => {
@@ -2364,7 +2435,7 @@ impl MethodProgram {
                                 None => ReturnType::Void,
                                 Some(ValueType::Int) => ReturnType::Int,
                                 Some(ValueType::Reference(class)) => ReturnType::Reference(class),
-                                Some(ValueType::Long | ValueType::Float) => {
+                                Some(ValueType::Long | ValueType::Float | ValueType::Double) => {
                                     unreachable!("GameCanvas result")
                                 }
                             }
@@ -2786,16 +2857,49 @@ impl MethodProgram {
                     out.stack.push(result);
                     vec![index + 1]
                 }
+                Op::AddDouble
+                | Op::SubtractDouble
+                | Op::MultiplyDouble
+                | Op::DivideDouble
+                | Op::RemainderDouble
+                | Op::CompareDouble { .. } => {
+                    let rhs = pop_type(&mut out.stack, instruction.pc)?;
+                    let lhs = pop_type(&mut out.stack, instruction.pc)?;
+                    if lhs != VerificationValue::Double || rhs != VerificationValue::Double {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    let result = if matches!(instruction.op, Op::CompareDouble { .. }) {
+                        VerificationValue::Int
+                    } else {
+                        VerificationValue::Double
+                    };
+                    out.stack.push(result);
+                    vec![index + 1]
+                }
                 Op::NegateFloat
                 | Op::IntToFloat
                 | Op::LongToFloat
                 | Op::FloatToInt
-                | Op::FloatToLong => {
+                | Op::FloatToLong
+                | Op::NegateDouble
+                | Op::IntToDouble
+                | Op::LongToDouble
+                | Op::FloatToDouble
+                | Op::DoubleToInt
+                | Op::DoubleToLong
+                | Op::DoubleToFloat => {
                     let (input, result) = match instruction.op {
                         Op::IntToFloat => (VerificationValue::Int, VerificationValue::Float),
                         Op::LongToFloat => (VerificationValue::Long, VerificationValue::Float),
                         Op::FloatToInt => (VerificationValue::Float, VerificationValue::Int),
                         Op::FloatToLong => (VerificationValue::Float, VerificationValue::Long),
+                        Op::IntToDouble => (VerificationValue::Int, VerificationValue::Double),
+                        Op::LongToDouble => (VerificationValue::Long, VerificationValue::Double),
+                        Op::FloatToDouble => (VerificationValue::Float, VerificationValue::Double),
+                        Op::DoubleToInt => (VerificationValue::Double, VerificationValue::Int),
+                        Op::DoubleToLong => (VerificationValue::Double, VerificationValue::Long),
+                        Op::DoubleToFloat => (VerificationValue::Double, VerificationValue::Float),
+                        Op::NegateDouble => (VerificationValue::Double, VerificationValue::Double),
                         _ => (VerificationValue::Float, VerificationValue::Float),
                     };
                     if pop_type(&mut out.stack, instruction.pc)? != input {
@@ -2893,7 +2997,7 @@ impl MethodProgram {
                     vec![index + 1]
                 }
                 Op::Pop => {
-                    if pop_type(&mut out.stack, instruction.pc)? == VerificationValue::Long {
+                    if pop_type(&mut out.stack, instruction.pc)?.is_wide() {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     vec![index + 1]
@@ -2903,7 +3007,7 @@ impl MethodProgram {
                         .stack
                         .last()
                         .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
-                    if value == VerificationValue::Long {
+                    if value.is_wide() {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(value);
@@ -2915,13 +3019,13 @@ impl MethodProgram {
                         .stack
                         .last()
                         .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
-                    if top == VerificationValue::Long {
+                    if top.is_wide() {
                         out.stack.push(top);
                     } else {
                         if len < 2 {
                             return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
                         }
-                        if out.stack[len - 2] == VerificationValue::Long {
+                        if out.stack[len - 2].is_wide() {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                         }
                         out.stack.extend_from_within(len - 2..len);
@@ -2934,13 +3038,13 @@ impl MethodProgram {
                         .stack
                         .last()
                         .ok_or_else(|| error(instruction.pc, PrepareErrorKind::StackUnderflow))?;
-                    if top == VerificationValue::Long {
+                    if top.is_wide() {
                         out.stack.pop();
                     } else {
                         if len < 2 {
                             return Err(error(instruction.pc, PrepareErrorKind::StackUnderflow));
                         }
-                        if out.stack[len - 2] == VerificationValue::Long {
+                        if out.stack[len - 2].is_wide() {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                         }
                         out.stack.truncate(len - 2);
@@ -3050,6 +3154,7 @@ impl MethodProgram {
                         ReturnType::Int => out.stack.push(VerificationValue::Int),
                         ReturnType::Long => out.stack.push(VerificationValue::Long),
                         ReturnType::Float => out.stack.push(VerificationValue::Float),
+                        ReturnType::Double => out.stack.push(VerificationValue::Double),
                         ReturnType::Reference(class) => {
                             out.stack.push(VerificationValue::Reference(class))
                         }
@@ -3091,6 +3196,7 @@ impl MethodProgram {
                         ReturnType::Int => out.stack.push(VerificationValue::Int),
                         ReturnType::Long => out.stack.push(VerificationValue::Long),
                         ReturnType::Float => out.stack.push(VerificationValue::Float),
+                        ReturnType::Double => out.stack.push(VerificationValue::Double),
                         ReturnType::Reference(class) => {
                             out.stack.push(VerificationValue::Reference(class))
                         }
@@ -3098,25 +3204,17 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::ReturnInt | Op::ReturnFloat => {
+                Op::ReturnInt | Op::ReturnFloat | Op::ReturnLong | Op::ReturnDouble => {
                     let (return_type, expected) = match instruction.op {
                         Op::ReturnFloat => (ReturnType::Float, VerificationValue::Float),
+                        Op::ReturnLong => (ReturnType::Long, VerificationValue::Long),
+                        Op::ReturnDouble => (ReturnType::Double, VerificationValue::Double),
                         _ => (ReturnType::Int, VerificationValue::Int),
                     };
                     if self.return_type != return_type || out.stack.len() != 1 {
                         return Err(error(instruction.pc, PrepareErrorKind::InvalidReturnStack));
                     }
                     if out.stack[0] != expected {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    has_return = true;
-                    Vec::new()
-                }
-                Op::ReturnLong => {
-                    if self.return_type != ReturnType::Long || out.stack.len() != 1 {
-                        return Err(error(instruction.pc, PrepareErrorKind::InvalidReturnStack));
-                    }
-                    if out.stack[0] != VerificationValue::Long {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     has_return = true;
@@ -3169,7 +3267,7 @@ impl MethodProgram {
                         PrepareErrorKind::InvalidMethodReference,
                     ));
                 }
-                Op::LongConstant(_) | Op::LoadConstant(_) => {
+                Op::WideConstant(_) | Op::LoadConstant(_) => {
                     return Err(error(
                         instruction.pc,
                         PrepareErrorKind::InvalidConstantReference,
@@ -3311,6 +3409,15 @@ fn merge_successor_state(
                     changed = true;
                 }
             }
+            // Joining different wide types can erase the heads of both pairs.
+            for slot in 1..existing.locals.len() {
+                if existing.locals[slot] == Some(VerificationValue::WideTail)
+                    && !existing.locals[slot - 1].is_some_and(VerificationValue::is_wide)
+                {
+                    existing.locals[slot] = None;
+                    changed = true;
+                }
+            }
             let super_initialized =
                 existing.constructor_super_initialized && incoming.constructor_super_initialized;
             if existing.constructor_super_initialized != super_initialized {
@@ -3335,10 +3442,10 @@ fn pop_type(
 }
 
 fn invalidate_verifier_local_word(locals: &mut [Option<VerificationValue>], index: usize) {
-    if index > 0 && locals[index - 1] == Some(VerificationValue::Long) {
+    if index > 0 && locals[index - 1].is_some_and(VerificationValue::is_wide) {
         locals[index - 1] = None;
     }
-    if locals[index] == Some(VerificationValue::Long) && index + 1 < locals.len() {
+    if locals[index].is_some_and(VerificationValue::is_wide) && index + 1 < locals.len() {
         locals[index + 1] = None;
     }
     locals[index] = None;
@@ -3353,8 +3460,8 @@ fn store_verifier_local(
     invalidate_verifier_local_word(locals, index);
     if width == 2 {
         invalidate_verifier_local_word(locals, index + 1);
-        locals[index] = Some(VerificationValue::Long);
-        locals[index + 1] = Some(VerificationValue::LongTail);
+        locals[index] = Some(value);
+        locals[index + 1] = Some(VerificationValue::WideTail);
     } else {
         locals[index] = Some(value);
     }
@@ -3393,6 +3500,7 @@ fn assignable_to(
         (VerificationValue::Int, ValueType::Int) => true,
         (VerificationValue::Long, ValueType::Long) => true,
         (VerificationValue::Float, ValueType::Float) => true,
+        (VerificationValue::Double, ValueType::Double) => true,
         (VerificationValue::Null, ValueType::Reference(_)) => true,
         (VerificationValue::Reference(source), ValueType::Reference(target)) => {
             environment.is_assignable(source, target)
@@ -3409,6 +3517,7 @@ fn verification_value_type(value_type: ValueType) -> VerificationValue {
         ValueType::Int => VerificationValue::Int,
         ValueType::Long => VerificationValue::Long,
         ValueType::Float => VerificationValue::Float,
+        ValueType::Double => VerificationValue::Double,
         ValueType::Reference(class) => VerificationValue::Reference(class),
     }
 }
@@ -3754,7 +3863,12 @@ fn check_uninitialized_back_edge(
 fn is_return(op: Op) -> bool {
     matches!(
         op,
-        Op::ReturnInt | Op::ReturnLong | Op::ReturnFloat | Op::ReturnReference | Op::ReturnVoid
+        Op::ReturnInt
+            | Op::ReturnLong
+            | Op::ReturnFloat
+            | Op::ReturnDouble
+            | Op::ReturnReference
+            | Op::ReturnVoid
     )
 }
 
@@ -4615,9 +4729,10 @@ impl IntProgram {
                             }
                         };
                     }
-                    Op::LongConstant(cp_index) => {
+                    Op::WideConstant(cp_index) => {
                         instruction.op = match class.constant_pool.get(cp_index as usize) {
                             Some(Constant::Long(value)) => Op::PushLong(*value),
+                            Some(Constant::Double(bits)) => Op::PushDouble(*bits),
                             _ => {
                                 return Err(error(
                                     instruction.pc,
@@ -5225,6 +5340,7 @@ fn parse_reference_descriptor(
             ValueType::Int => ReturnType::Int,
             ValueType::Long => ReturnType::Long,
             ValueType::Float => ReturnType::Float,
+            ValueType::Double => ReturnType::Double,
             ValueType::Reference(class) => ReturnType::Reference(class),
         }
     };
@@ -5274,6 +5390,7 @@ fn parse_reference_descriptor_in(
             ValueType::Int => ReturnType::Int,
             ValueType::Long => ReturnType::Long,
             ValueType::Float => ReturnType::Float,
+            ValueType::Double => ReturnType::Double,
             ValueType::Reference(class) => ReturnType::Reference(class),
         }
     };
@@ -5298,6 +5415,10 @@ fn parse_reference_descriptor_type_in(
         b'F' => {
             *at += 1;
             Some(ValueType::Float)
+        }
+        b'D' => {
+            *at += 1;
+            Some(ValueType::Double)
         }
         b'[' => {
             let remaining = signature.get(*at..end)?;
@@ -5334,6 +5455,7 @@ fn parse_field_descriptor(descriptor: &[u8], environment: &ClassEnvironment) -> 
         b"I" | b"Z" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
         b"F" => Some(ValueType::Float),
+        b"D" => Some(ValueType::Double),
         _ if descriptor.starts_with(b"[") => environment
             .id_for_name(descriptor)
             .map(ValueType::Reference),
@@ -5367,6 +5489,10 @@ fn parse_reference_descriptor_type(
         b'F' => {
             *at += 1;
             Some(ValueType::Float)
+        }
+        b'D' => {
+            *at += 1;
+            Some(ValueType::Double)
         }
         b'[' => {
             let remaining = signature.get(*at..end)?;
@@ -5407,6 +5533,7 @@ fn parse_guest_field_descriptor(descriptor: &[u8], guest_name: &[u8]) -> Option<
         b"I" | b"Z" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
         b"F" => Some(ValueType::Float),
+        b"D" => Some(ValueType::Double),
         b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
         b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
         b"[Z" => Some(ValueType::Reference(ClassId::BooleanArray)),
@@ -5725,6 +5852,7 @@ fn primitive_constant_value(
         (b"I" | b"Z", Some(Constant::Integer(value))) => Value::Int(*value),
         (b"J", Some(Constant::Long(value))) => Value::Long(*value),
         (b"F", Some(Constant::Float(bits))) => Value::Float(*bits),
+        (b"D", Some(Constant::Double(bits))) => Value::Double(*bits),
         (b"Ljava/lang/String;", Some(Constant::String { .. })) => {
             return Err(error(
                 0,
@@ -6669,9 +6797,10 @@ fn prepare_bundle_program(
                         }
                     };
                 }
-                Op::LongConstant(cp) => {
+                Op::WideConstant(cp) => {
                     instruction.op = match class.constant_pool.get(cp as usize) {
                         Some(Constant::Long(value)) => Op::PushLong(*value),
+                        Some(Constant::Double(bits)) => Op::PushDouble(*bits),
                         _ => {
                             return Err(error(
                                 instruction.pc,
@@ -7716,9 +7845,17 @@ pub enum Value {
     Long(i64),
     /// IEEE 754 binary32 bits, occupying one guest stack word or local.
     Float(u32),
+    /// IEEE 754 binary64 bits, occupying two guest words.
+    Double(u64),
     Null,
     Object(ObjectId),
     UninitializedObject(ObjectId),
+}
+
+impl Value {
+    fn is_wide(self) -> bool {
+        matches!(self, Self::Long(_) | Self::Double(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7742,7 +7879,7 @@ impl IntFrame {
     ) -> Self {
         let invocation_receiver = receiver.map(|receiver| match receiver {
             Value::Object(id) | Value::UninitializedObject(id) => id,
-            Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Null => {
+            Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Double(_) | Value::Null => {
                 unreachable!("validated instance receiver")
             }
         });
@@ -7755,7 +7892,7 @@ impl IntFrame {
         }
         for (parameter, value) in program.parameters.iter().zip(arguments.iter().copied()) {
             locals[next] = Some(value);
-            if *parameter == ValueType::Long {
+            if parameter.local_slots() == 2 {
                 locals[next + 1] = None;
             }
             next += parameter.local_slots();
@@ -7790,10 +7927,10 @@ impl IntFrame {
 }
 
 fn invalidate_runtime_local_word(locals: &mut [Option<Value>], index: usize) {
-    if index > 0 && matches!(locals[index - 1], Some(Value::Long(_))) {
+    if index > 0 && locals[index - 1].is_some_and(Value::is_wide) {
         locals[index - 1] = None;
     }
-    if matches!(locals[index], Some(Value::Long(_))) && index + 1 < locals.len() {
+    if locals[index].is_some_and(Value::is_wide) && index + 1 < locals.len() {
         locals[index + 1] = None;
     }
     locals[index] = None;
@@ -7815,6 +7952,7 @@ fn default_value(value_type: ValueType) -> Value {
         ValueType::Int => Value::Int(0),
         ValueType::Long => Value::Long(0),
         ValueType::Float => Value::Float(0),
+        ValueType::Double => Value::Double(0),
         ValueType::Reference(_) => Value::Null,
     }
 }
@@ -7828,7 +7966,8 @@ fn runtime_value_assignable(
     match (value, target) {
         (Value::Int(_), ValueType::Int)
         | (Value::Long(_), ValueType::Long)
-        | (Value::Float(_), ValueType::Float) => true,
+        | (Value::Float(_), ValueType::Float)
+        | (Value::Double(_), ValueType::Double) => true,
         (Value::Null, ValueType::Reference(_)) => true,
         (Value::Object(id), ValueType::Reference(expected)) => heap_object(objects, id)
             .is_some_and(|object| environment.is_assignable(object.class, expected)),
@@ -9863,6 +10002,7 @@ impl IntMachine {
                 Value::Int(_)
                 | Value::Long(_)
                 | Value::Float(_)
+                | Value::Double(_)
                 | Value::UninitializedObject(_) => {
                     unreachable!("verified athrow operand")
                 }
@@ -9959,7 +10099,11 @@ impl IntMachine {
         }
         if matches!(
             instruction.op,
-            Op::ReturnInt | Op::ReturnLong | Op::ReturnFloat | Op::ReturnReference
+            Op::ReturnInt
+                | Op::ReturnLong
+                | Op::ReturnFloat
+                | Op::ReturnDouble
+                | Op::ReturnReference
         ) {
             if self.frames.len() == 1 && owns_monitor {
                 self.outcome =
@@ -10474,28 +10618,32 @@ impl IntMachine {
             Op::Push(value) => frame.stack.push(Value::Int(value)),
             Op::PushLong(value) => frame.stack.push(Value::Long(value)),
             Op::PushFloat(bits) => frame.stack.push(Value::Float(bits)),
-            Op::LongConstant(_) | Op::LoadConstant(_) => {
+            Op::PushDouble(bits) => frame.stack.push(Value::Double(bits)),
+            Op::WideConstant(_) | Op::LoadConstant(_) => {
                 unreachable!("constant pool operand was resolved at prepare")
             }
             Op::LoadInt(local) | Op::LoadFloat(local) | Op::LoadReference(local) => frame
                 .stack
                 .push(frame.locals[local].expect("validated local read")),
-            Op::LoadLong(local) => {
-                let Some(Value::Long(value)) = frame.locals[local] else {
-                    unreachable!("validated long local start")
-                };
+            Op::LoadLong(local) | Op::LoadDouble(local) => {
+                let value = frame.locals[local].expect("verified wide local");
+                debug_assert!(matches!(
+                    (instruction.op, value),
+                    (Op::LoadLong(_), Value::Long(_)) | (Op::LoadDouble(_), Value::Double(_))
+                ));
                 debug_assert_eq!(frame.locals[local + 1], None);
-                frame.stack.push(Value::Long(value));
+                frame.stack.push(value);
             }
             Op::StoreInt(local) | Op::StoreFloat(local) | Op::StoreReference(local) => {
                 let value = frame.stack.pop().expect("validated store");
                 store_runtime_local(&mut frame.locals, local, value, 1);
             }
-            Op::StoreLong(local) => {
-                let Some(Value::Long(_)) = frame.stack.last().copied() else {
-                    unreachable!("validated long store")
-                };
-                let value = frame.stack.pop().expect("validated long store");
+            Op::StoreLong(local) | Op::StoreDouble(local) => {
+                let value = frame.stack.pop().expect("verified wide store");
+                debug_assert!(matches!(
+                    (instruction.op, value),
+                    (Op::StoreLong(_), Value::Long(_)) | (Op::StoreDouble(_), Value::Double(_))
+                ));
                 store_runtime_local(&mut frame.locals, local, value, 2);
             }
             Op::PushNull => frame.stack.push(Value::Null),
@@ -10504,30 +10652,28 @@ impl IntMachine {
             }
             Op::Duplicate => {
                 let value = *frame.stack.last().expect("validated dup");
-                debug_assert!(!matches!(value, Value::Long(_)));
+                debug_assert!(!value.is_wide());
                 frame.stack.push(value);
             }
             Op::Duplicate2 => {
                 let len = frame.stack.len();
-                if matches!(frame.stack.last(), Some(Value::Long(_))) {
+                if frame.stack.last().is_some_and(|value| value.is_wide()) {
                     let value = *frame.stack.last().expect("validated dup2");
                     frame.stack.push(value);
                 } else {
                     let first = frame.stack[len - 2];
                     let second = frame.stack[len - 1];
-                    debug_assert!(
-                        !matches!(first, Value::Long(_)) && !matches!(second, Value::Long(_))
-                    );
+                    debug_assert!(!first.is_wide() && !second.is_wide());
                     frame.stack.push(first);
                     frame.stack.push(second);
                 }
             }
             Op::Pop2 => {
                 let len = frame.stack.len();
-                if matches!(frame.stack.last(), Some(Value::Long(_))) {
+                if frame.stack.last().is_some_and(|value| value.is_wide()) {
                     frame.stack.pop();
                 } else {
-                    debug_assert!(!matches!(frame.stack[len - 2], Value::Long(_)));
+                    debug_assert!(!frame.stack[len - 2].is_wide());
                     frame.stack.truncate(len - 2);
                 }
             }
@@ -10591,12 +10737,7 @@ impl IntMachine {
                     Op::MultiplyFloat => float_result(lhs * rhs),
                     Op::DivideFloat => float_result(lhs / rhs),
                     Op::RemainderFloat => float_result(lhs % rhs),
-                    Op::CompareFloat { nan_result } => Value::Int(match lhs.partial_cmp(&rhs) {
-                        Some(std::cmp::Ordering::Less) => -1,
-                        Some(std::cmp::Ordering::Equal) => 0,
-                        Some(std::cmp::Ordering::Greater) => 1,
-                        None => nan_result,
-                    }),
+                    Op::CompareFloat { nan_result } => compare_floating(lhs, rhs, nan_result),
                     _ => unreachable!("binary float instruction"),
                 };
                 frame.stack.push(value);
@@ -10605,7 +10746,14 @@ impl IntMachine {
             | Op::IntToFloat
             | Op::LongToFloat
             | Op::FloatToInt
-            | Op::FloatToLong => {
+            | Op::FloatToLong
+            | Op::NegateDouble
+            | Op::IntToDouble
+            | Op::LongToDouble
+            | Op::FloatToDouble
+            | Op::DoubleToInt
+            | Op::DoubleToLong
+            | Op::DoubleToFloat => {
                 let input = frame.stack.last_mut().expect("verified conversion operand");
                 *input = match (instruction.op, *input) {
                     (Op::NegateFloat, Value::Float(bits)) => Value::Float(bits ^ 0x8000_0000),
@@ -10617,8 +10765,51 @@ impl IntMachine {
                     (Op::FloatToLong, Value::Float(bits)) => {
                         Value::Long(f32::from_bits(bits) as i64)
                     }
-                    _ => unreachable!("verified float unary instruction"),
+                    (Op::NegateDouble, Value::Double(bits)) => Value::Double(bits ^ (1 << 63)),
+                    (Op::IntToDouble, Value::Int(value)) => {
+                        Value::Double(f64::from(value).to_bits())
+                    }
+                    (Op::LongToDouble, Value::Long(value)) => {
+                        Value::Double((value as f64).to_bits())
+                    }
+                    (Op::FloatToDouble, Value::Float(bits)) => {
+                        double_result(f64::from(f32::from_bits(bits)))
+                    }
+                    (Op::DoubleToInt, Value::Double(bits)) => {
+                        Value::Int(f64::from_bits(bits) as i32)
+                    }
+                    (Op::DoubleToLong, Value::Double(bits)) => {
+                        Value::Long(f64::from_bits(bits) as i64)
+                    }
+                    (Op::DoubleToFloat, Value::Double(bits)) => {
+                        float_result(f64::from_bits(bits) as f32)
+                    }
+                    _ => unreachable!("verified floating-point unary instruction"),
                 };
+            }
+            Op::AddDouble
+            | Op::SubtractDouble
+            | Op::MultiplyDouble
+            | Op::DivideDouble
+            | Op::RemainderDouble
+            | Op::CompareDouble { .. } => {
+                let Some(Value::Double(rhs)) = frame.stack.pop() else {
+                    unreachable!("verified double RHS")
+                };
+                let Some(Value::Double(lhs)) = frame.stack.pop() else {
+                    unreachable!("verified double LHS")
+                };
+                let lhs = f64::from_bits(lhs);
+                let rhs = f64::from_bits(rhs);
+                frame.stack.push(match instruction.op {
+                    Op::AddDouble => double_result(lhs + rhs),
+                    Op::SubtractDouble => double_result(lhs - rhs),
+                    Op::MultiplyDouble => double_result(lhs * rhs),
+                    Op::DivideDouble => double_result(lhs / rhs),
+                    Op::RemainderDouble => double_result(lhs % rhs),
+                    Op::CompareDouble { nan_result } => compare_floating(lhs, rhs, nan_result),
+                    _ => unreachable!("verified double binary instruction"),
+                });
             }
             Op::AddLong
             | Op::SubtractLong
@@ -10774,6 +10965,7 @@ impl IntMachine {
             Op::ReturnInt
             | Op::ReturnLong
             | Op::ReturnFloat
+            | Op::ReturnDouble
             | Op::ReturnReference
             | Op::ReturnVoid
             | Op::Call(_)
@@ -10916,6 +11108,25 @@ impl IntMachine {
                 .expect("preflight established live host binding"),
         )
     }
+}
+
+fn compare_floating<T: PartialOrd>(left: T, right: T, nan_result: i32) -> Value {
+    use std::cmp::Ordering;
+    Value::Int(match left.partial_cmp(&right) {
+        Some(Ordering::Less) => -1,
+        Some(Ordering::Equal) => 0,
+        Some(Ordering::Greater) => 1,
+        None => nan_result,
+    })
+}
+
+fn double_result(value: f64) -> Value {
+    let bits = if value.is_nan() {
+        0x7ff8_0000_0000_0000
+    } else {
+        value.to_bits()
+    };
+    Value::Double(bits)
 }
 
 fn float_result(value: f32) -> Value {
@@ -12539,6 +12750,10 @@ fn encode_value(
             writer.u8(5)?;
             writer.i32(bits as i32)
         }
+        Some(Value::Double(bits)) => {
+            writer.u8(6)?;
+            writer.u64(bits)
+        }
         Some(Value::Null) => writer.u8(2),
         Some(Value::Object(id)) => {
             writer.u8(3)?;
@@ -12553,6 +12768,7 @@ struct CheckpointReader<'a> {
     offset: usize,
     explicit_ids: bool,
     floats: bool,
+    doubles: bool,
 }
 
 impl<'a> CheckpointReader<'a> {
@@ -12562,6 +12778,7 @@ impl<'a> CheckpointReader<'a> {
             offset: 0,
             explicit_ids: false,
             floats: false,
+            doubles: false,
         }
     }
 
@@ -12715,6 +12932,7 @@ fn decode_checkpoint(
     let mut reader = CheckpointReader::new(&image[CHECKPOINT_HEADER_LEN..]);
     reader.explicit_ids = explicit_ids;
     reader.floats = features.floats;
+    reader.doubles = features.doubles;
     verify_program_identity(&mut reader, identity)?;
     let outcome_tag = reader.u8()?;
     let next_request_sequence = reader.u64()?;
@@ -12891,6 +13109,7 @@ fn decode_value(
         3 => Ok(Some(Value::Object(reader.object_id()?))),
         4 => Ok(Some(Value::Long(reader.i64()?))),
         5 if reader.floats => Ok(Some(Value::Float(reader.i32()? as u32))),
+        6 if reader.doubles => Ok(Some(Value::Double(reader.u64()?))),
         _ => Err(CheckpointError::InvalidEncoding),
     }
 }
@@ -13609,6 +13828,7 @@ fn uses_object_arrays(program: &IntProgram) -> bool {
 #[derive(Clone, Copy)]
 struct HeapFeatures {
     floats: bool,
+    doubles: bool,
     typed_arrays: bool,
     boolean_arrays: bool,
     forms: bool,
@@ -13638,6 +13858,7 @@ impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
             floats: uses_floats(program),
+            doubles: uses_doubles(program),
             typed_arrays: uses_typed_arrays(program),
             boolean_arrays: uses_boolean_arrays(program),
             forms: form::uses(program),
@@ -13671,7 +13892,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.alerts {
+        if self.doubles {
+            DOUBLE_CHECKPOINT_RUNTIME_VERSION
+        } else if self.alerts {
             ALERT_CHECKPOINT_RUNTIME_VERSION
         } else if self.choices {
             CHOICE_CHECKPOINT_RUNTIME_VERSION
@@ -13757,6 +13980,8 @@ fn uses_floats(program: &IntProgram) -> bool {
                             | Op::LongToFloat
                             | Op::FloatToInt
                             | Op::FloatToLong
+                            | Op::FloatToDouble
+                            | Op::DoubleToFloat
                             | Op::CompareFloat { .. }
                             | Op::ReturnFloat
                     )
@@ -13764,12 +13989,46 @@ fn uses_floats(program: &IntProgram) -> bool {
         })
 }
 
+fn uses_doubles(program: &IntProgram) -> bool {
+    program
+        .fields
+        .iter()
+        .any(|field| field.value_type == ValueType::Double)
+        || program.methods.iter().any(|method| {
+            method.return_type == ReturnType::Double
+                || method.parameters.contains(&ValueType::Double)
+                || method.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction.op,
+                        Op::PushDouble(_)
+                            | Op::LoadDouble(_)
+                            | Op::StoreDouble(_)
+                            | Op::AddDouble
+                            | Op::SubtractDouble
+                            | Op::MultiplyDouble
+                            | Op::DivideDouble
+                            | Op::RemainderDouble
+                            | Op::NegateDouble
+                            | Op::IntToDouble
+                            | Op::LongToDouble
+                            | Op::FloatToDouble
+                            | Op::DoubleToInt
+                            | Op::DoubleToLong
+                            | Op::DoubleToFloat
+                            | Op::CompareDouble { .. }
+                            | Op::ReturnDouble
+                    )
+                })
+        })
+}
 fn uses_typed_arrays(program: &IntProgram) -> bool {
     program_references_class(program, |class| matches!(class, ClassId::TypedArray(_)))
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if form::uses_alerts(program) {
+    if uses_doubles(program) {
+        SCHEDULER_DOUBLE_RUNTIME_VERSION
+    } else if form::uses_alerts(program) {
         SCHEDULER_ALERT_RUNTIME_VERSION
     } else if form::uses_choice(program) {
         SCHEDULER_CHOICE_RUNTIME_VERSION
@@ -13877,6 +14136,7 @@ fn encode_scheduler_checkpoint(
         expected_runtime.max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else if expected_runtime == SCHEDULER_THREAD_RUNTIME_VERSION
         || features.floats
+        || features.doubles
         || features.rms
         || is_midlet_runtime_version(expected_runtime)
         || features.ui
@@ -14122,6 +14382,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
             | SCHEDULER_CHOICE_RUNTIME_VERSION
             | SCHEDULER_ALERT_RUNTIME_VERSION
+            | SCHEDULER_DOUBLE_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -14147,6 +14408,7 @@ fn decode_scheduler_checkpoint(
     };
     let fixed_profile = explicit_ids
         || features.floats
+        || features.doubles
         || features.rms
         || features.boolean_arrays
         || java_thread::uses(program)
@@ -14172,6 +14434,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
             | SCHEDULER_CHOICE_RUNTIME_VERSION
             | SCHEDULER_ALERT_RUNTIME_VERSION
+            | SCHEDULER_DOUBLE_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -14190,6 +14453,7 @@ fn decode_scheduler_checkpoint(
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
     let flexible_contexts = explicit_ids
         || features.floats
+        || features.doubles
         || features.rms
         || features.boolean_arrays
         || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
@@ -14213,6 +14477,7 @@ fn decode_scheduler_checkpoint(
         return Err(CheckpointError::ProgramMismatch);
     }
     reader.floats = features.floats;
+    reader.doubles = features.doubles;
     if runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION {
         verify_method_entries(
             &mut reader,
@@ -15770,7 +16035,7 @@ fn validate_scheduler_frame_against_shape(
     {
         return Err(CheckpointError::InvalidFrame);
     }
-    validate_long_local_pairs(frame, shape)?;
+    validate_wide_local_pairs(frame, shape)?;
     if check_stack {
         for (actual, expected) in frame.stack.iter().zip(&shape.stack) {
             validate_scheduler_value_against_fact(*actual, *expected, program, objects)?;
@@ -15778,8 +16043,8 @@ fn validate_scheduler_frame_against_shape(
     }
     for (actual, expected) in frame.locals.iter().zip(&shape.locals) {
         match (actual, expected) {
-            (None, Some(VerificationValue::LongTail)) => {}
-            (None, Some(_)) | (Some(_), Some(VerificationValue::LongTail)) => {
+            (None, Some(VerificationValue::WideTail)) => {}
+            (None, Some(_)) | (Some(_), Some(VerificationValue::WideTail)) => {
                 return Err(CheckpointError::InvalidFrame)
             }
             (Some(actual), Some(expected)) => {
@@ -15803,6 +16068,7 @@ fn validate_scheduler_value_against_fact(
         (Value::Int(_), VerificationValue::Int) => true,
         (Value::Long(_), VerificationValue::Long) => true,
         (Value::Float(_), VerificationValue::Float) => true,
+        (Value::Double(_), VerificationValue::Double) => true,
         (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
         (Value::Object(id), VerificationValue::Reference(class)) => {
             let actual = heap_object(objects, id)
@@ -15835,7 +16101,7 @@ fn validate_frame_against_shape(
     {
         return Err(CheckpointError::InvalidFrame);
     }
-    validate_long_local_pairs(frame, shape)?;
+    validate_wide_local_pairs(frame, shape)?;
     if check_stack {
         for (actual, expected) in frame.stack.iter().zip(&shape.stack) {
             validate_value_against_fact(*actual, *expected, program, objects)?;
@@ -15843,8 +16109,8 @@ fn validate_frame_against_shape(
     }
     for (actual, expected) in frame.locals.iter().zip(&shape.locals) {
         match (actual, expected) {
-            (None, Some(VerificationValue::LongTail)) => {}
-            (None, Some(_)) | (Some(_), Some(VerificationValue::LongTail)) => {
+            (None, Some(VerificationValue::WideTail)) => {}
+            (None, Some(_)) | (Some(_), Some(VerificationValue::WideTail)) => {
                 return Err(CheckpointError::InvalidFrame)
             }
             (Some(actual), Some(expected)) => {
@@ -15857,38 +16123,50 @@ fn validate_frame_against_shape(
     Ok(())
 }
 
-fn validate_long_local_pairs(frame: &IntFrame, shape: &FrameShape) -> Result<(), CheckpointError> {
+fn validate_wide_local_pairs(frame: &IntFrame, shape: &FrameShape) -> Result<(), CheckpointError> {
     if frame.locals.len() != shape.locals.len() {
         return Err(CheckpointError::InvalidFrame);
     }
     for index in 0..frame.locals.len() {
-        match (frame.locals[index], shape.locals[index]) {
-            (Some(Value::Long(_)), Some(VerificationValue::Long)) => {
-                if frame.locals.get(index + 1) != Some(&None)
-                    || shape.locals.get(index + 1) != Some(&Some(VerificationValue::LongTail))
+        let actual = frame.locals[index];
+        let expected = shape.locals[index];
+        match (actual, expected) {
+            (Some(value), Some(fact)) if value.is_wide() || fact.is_wide() => {
+                let same_type = matches!(
+                    (value, fact),
+                    (Value::Long(_), VerificationValue::Long)
+                        | (Value::Double(_), VerificationValue::Double)
+                );
+                if !same_type
+                    || frame.locals.get(index + 1) != Some(&None)
+                    || shape.locals.get(index + 1) != Some(&Some(VerificationValue::WideTail))
                 {
                     return Err(CheckpointError::InvalidFrame);
                 }
             }
-            (Some(Value::Long(_)), None) => {
+            (Some(value), None) if value.is_wide() => {
                 if frame.locals.get(index + 1) != Some(&None)
                     || shape.locals.get(index + 1) != Some(&None)
                 {
                     return Err(CheckpointError::InvalidFrame);
                 }
             }
-            (None, Some(VerificationValue::LongTail)) => {
+            (None, Some(VerificationValue::WideTail)) => {
                 if index == 0
-                    || !matches!(frame.locals[index - 1], Some(Value::Long(_)))
-                    || shape.locals[index - 1] != Some(VerificationValue::Long)
+                    || !matches!(
+                        (frame.locals[index - 1], shape.locals[index - 1]),
+                        (Some(Value::Long(_)), Some(VerificationValue::Long))
+                            | (Some(Value::Double(_)), Some(VerificationValue::Double))
+                    )
                 {
                     return Err(CheckpointError::InvalidFrame);
                 }
             }
-            (Some(Value::Long(_)), _)
-            | (Some(_), Some(VerificationValue::Long | VerificationValue::LongTail))
-            | (None, Some(_)) => return Err(CheckpointError::InvalidFrame),
-            (None, None) | (Some(_), None) | (Some(_), Some(_)) => {}
+            (Some(_), Some(VerificationValue::WideTail))
+            | (None, Some(VerificationValue::Long | VerificationValue::Double)) => {
+                return Err(CheckpointError::InvalidFrame)
+            }
+            (None, Some(_)) | (None, None) | (Some(_), None) | (Some(_), Some(_)) => {}
         }
     }
     Ok(())
@@ -15905,6 +16183,7 @@ fn validate_value_against_fact(
         (Value::Int(_), VerificationValue::Int) => true,
         (Value::Long(_), VerificationValue::Long) => true,
         (Value::Float(_), VerificationValue::Float) => true,
+        (Value::Double(_), VerificationValue::Double) => true,
         (Value::Null, VerificationValue::Null | VerificationValue::Reference(_)) => true,
         (Value::Object(id), VerificationValue::Reference(class)) => {
             let actual = heap_object(objects, id)
@@ -15947,6 +16226,7 @@ fn validate_typed_value(
         (Value::Int(_), ValueType::Int) => true,
         (Value::Long(_), ValueType::Long) => true,
         (Value::Float(_), ValueType::Float) => true,
+        (Value::Double(_), ValueType::Double) => true,
         (Value::Null, ValueType::Reference(_)) => true,
         (Value::Object(id), ValueType::Reference(class)) => {
             let actual = heap_object(objects, id)
@@ -15965,7 +16245,7 @@ fn validate_typed_value(
 
 fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(), CheckpointError> {
     match value {
-        Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Null => Ok(()),
+        Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Double(_) | Value::Null => Ok(()),
         Value::Object(id) => match heap_object(objects, id) {
             Some(object) if object.construction_complete => Ok(()),
             _ => Err(CheckpointError::InvalidObjectGraph),
@@ -16069,7 +16349,11 @@ fn reference_identity(value: Value) -> Option<ObjectId> {
     match value {
         Value::Null => None,
         Value::Object(id) => Some(id),
-        Value::UninitializedObject(_) | Value::Int(_) | Value::Long(_) | Value::Float(_) => {
+        Value::UninitializedObject(_)
+        | Value::Int(_)
+        | Value::Long(_)
+        | Value::Float(_)
+        | Value::Double(_) => {
             unreachable!("verified reference comparison operands")
         }
     }
@@ -16095,6 +16379,41 @@ fn promote_frame_reference(frame: &mut IntFrame, id: ObjectId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joining_distinct_wide_local_types_erases_both_slots() {
+        let mut states = [Some(FrameShape {
+            locals: vec![
+                Some(VerificationValue::Long),
+                Some(VerificationValue::WideTail),
+            ],
+            stack: Vec::new(),
+            constructor_super_initialized: true,
+        })];
+        let incoming = FrameShape {
+            locals: vec![
+                Some(VerificationValue::Double),
+                Some(VerificationValue::WideTail),
+            ],
+            stack: Vec::new(),
+            constructor_super_initialized: true,
+        };
+        let mut pending = VecDeque::new();
+        merge_successor_state(
+            &[Instruction {
+                pc: 0,
+                op: Op::ReturnVoid,
+            }],
+            &mut states,
+            &mut pending,
+            0,
+            &incoming,
+            &ClassEnvironment::bootstrap(),
+        )
+        .unwrap();
+        assert_eq!(states[0].as_ref().unwrap().locals, [None, None]);
+        assert_eq!(pending.pop_front(), Some(0));
+    }
     use std::fs;
     use std::io::Write;
     use std::process::Command;
@@ -17341,6 +17660,7 @@ mod tests {
             &env,
             HeapFeatures {
                 floats: false,
+                doubles: false,
                 typed_arrays: false,
                 boolean_arrays: false,
                 forms: false,
@@ -17420,6 +17740,7 @@ mod tests {
                     &env,
                     HeapFeatures {
                         floats: false,
+                        doubles: false,
                         typed_arrays: false,
                         boolean_arrays: false,
                         forms: false,
@@ -20029,6 +20350,7 @@ mod tests {
         let environment = ClassEnvironment::test_environment();
         let features = HeapFeatures {
             floats: false,
+            doubles: false,
             typed_arrays: false,
             boolean_arrays: false,
             forms: false,

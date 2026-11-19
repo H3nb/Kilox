@@ -857,7 +857,7 @@ operands, retaining the exact `Z` descriptor when resolving calls.
 [JVMS Second Edition `ireturn`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)
 
 The closed bundle initializes primitive static fields from `ConstantValue`
-for the admitted `I`, `Z`, `J`, and `F` descriptors. The fixed-width
+for the admitted `I`, `Z`, `J`, `F`, and `D` descriptors. The fixed-width
 attribute must occur at most once per field and reference the matching
 constant-pool kind. A well-formed instance-field attribute has no effect.
 This follows [JVMS Second Edition §4.7.2](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
@@ -873,8 +873,21 @@ uses the standard value set from
 [JVMS Second Edition §§3.3.2 and 3.8](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html).
 Kilox canonicalizes NaNs produced by arithmetic for reproducible state.
 Recovery preserves stored bits and uses runtime profiles 21 (standalone)
-and 34 (scheduler) to gate the float value tag. Double precision and float
+and 34 (scheduler) to gate the float value tag.
+
+Scalar `double` (`D`) uses IEEE 754 binary64 and two guest words in
+locals, argument lists and operand stacks. The typed paths support
+`dconst`, double constants through `ldc2_w`, double loads and stores,
+arithmetic, both NaN comparison variants, narrowing and widening
+conversions, and `dreturn`. Double and long share the verifier's
+two-word layout rules and retain distinct types. A write to either word
+invalidates the corresponding old local. Arithmetic uses the standard
+value set and canonicalizes generated NaNs. Constant, field and frame
+storage preserve raw bits, including signed zero. Standalone profile 28
+and scheduler profile 41 gate the double wire value. Float and double
 arrays remain outside this slice.
+[JVMS Second Edition §§3.3.2 and 3.8](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html)
+[JVMS Second Edition Chapter 6](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc3.html)
 
 For prepared closed-bundle methods, the optional legacy `StackMap` can be
 checked against the instruction-entry types inferred by the existing verifier.
@@ -885,9 +898,9 @@ The layout follows the published CLDC typechecker appendix §2.1. The
 [specification map](specification-map.md) records the historical edition gap.
 
 This path continues to infer the whole method independently of the supplied
-frames. It accepts the supported type tags, including float, and leaves double,
-other nested `Code` attributes, full CLDC preverification and historical error
-mapping outside the experimental contract.
+frames. It admits the float and double type tags. Remaining nested `Code`
+attributes, full CLDC preverification and historical error mapping remain
+outside the experimental contract.
 
 This path admits public and package-private guest classes and abstract
 interfaces, superclass chains, supported inherited and hidden instance/static

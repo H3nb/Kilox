@@ -808,7 +808,9 @@ fn call_method(call: Call, access_flags: u16, parameters: Vec<ValueType>) -> Met
             None => Op::ReturnVoid,
             Some(ValueType::Int) => Op::ReturnInt,
             Some(ValueType::Reference(_)) => Op::ReturnReference,
-            Some(ValueType::Long | ValueType::Float) => unreachable!("Form result"),
+            Some(ValueType::Long | ValueType::Float | ValueType::Double) => {
+                unreachable!("Form result")
+            }
         },
     });
     MethodProgram {
@@ -821,7 +823,9 @@ fn call_method(call: Call, access_flags: u16, parameters: Vec<ValueType>) -> Met
             None => ReturnType::Void,
             Some(ValueType::Int) => ReturnType::Int,
             Some(ValueType::Reference(class)) => ReturnType::Reference(class),
-            Some(ValueType::Long | ValueType::Float) => unreachable!("Form result"),
+            Some(ValueType::Long | ValueType::Float | ValueType::Double) => {
+                unreachable!("Form result")
+            }
         },
         owner: call.owner(),
         access_flags,
@@ -839,6 +843,6 @@ fn load_op(value_type: ValueType, local: usize) -> Op {
     match value_type {
         ValueType::Int => Op::LoadInt(local),
         ValueType::Reference(_) => Op::LoadReference(local),
-        ValueType::Long | ValueType::Float => unreachable!("Form parameter"),
+        ValueType::Long | ValueType::Float | ValueType::Double => unreachable!("Form parameter"),
     }
 }
