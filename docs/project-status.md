@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `0c0c632` passed formatting,
-strict all-target Clippy and 496 tests in the locked Cargo suite on Windows
+runtime. The application and test code at `b639e4e` passed formatting,
+strict all-target Clippy and 497 tests in the locked Cargo suite on Windows
 MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -43,8 +43,10 @@ MSVC.
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
 preparation. The package probe reports seven invalid class references, three
 field descriptors outside the supported subset and one bundle size limit.
-Accepting package-private fields moves the GameCanvas sample past its
-`Display` field. Its first unsupported descriptor is now `Z` (boolean).
+Package-private and boolean field support moves the GameCanvas sample past
+its package-private `Display` and `Z` fields. Its first unsupported
+descriptor is now `F` (float). An original boolean-field fixture also
+completed after checkpoint restore in a separate process.
 The other descriptor failures first encounter `String[]` and
 `javax.microedition.apdu.APDUConnection`. The latter belongs to the optional
 [JSR 177 SATSA API](https://www.jcp.org/en/jsr/proposalDetails?id=177).
