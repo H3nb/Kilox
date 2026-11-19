@@ -919,6 +919,12 @@ its subclasses. The verifier and runtime both enforce that receiver
 constraint. See JVMS Second Edition
 [§4.5 and §4.8.2](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html).
 
+Scalar `byte`, `short`, and `char` fields use `int` operands as described
+by [JVMS Second Edition field instructions](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html).
+Kilox canonicalizes field writes and integer `ConstantValue` initializers
+to the declared width, then sign-extends `byte` and `short` and zero-extends
+`char`. Restore requires the same canonical representation.
+
 Constructor descriptors must return void and resolve to the exact declaration
 in the symbolic owner; constructors are not inherited, and a missing overload
 cannot fall back to a bootstrap no-argument constructor. A long argument uses
@@ -1060,8 +1066,8 @@ The unpublished typed reference and closed-bundle paths admit exact
 ObjectId namespace, are complete on allocation, and start with zero values.
 References preserve identity through locals, fields, calls and checkpoints.
 They are assignable to their exact array type and Object. Array interfaces,
-multidimensional arrays, other primitive arrays and general scalar B/S/C
-declarations remain outside this subset. Ordinary `new` and subclassing
+multidimensional arrays and other primitive arrays remain outside this
+subset. Ordinary `new` and subclassing
 cannot create an array.
 
 The executable operations are `newarray` atypes 4, 5, 8 and 10, `arraylength`,

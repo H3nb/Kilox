@@ -1820,6 +1820,9 @@ impl FieldProgram {
     fn normalize_store_value(&self, value: Value) -> Value {
         match (self.descriptor.as_slice(), value) {
             (b"Z", Value::Int(raw)) => Value::Int(raw & 1),
+            (b"B", Value::Int(raw)) => Value::Int(i32::from(raw as i8)),
+            (b"C", Value::Int(raw)) => Value::Int(i32::from(raw as u16)),
+            (b"S", Value::Int(raw)) => Value::Int(i32::from(raw as i16)),
             _ => value,
         }
     }
@@ -6042,7 +6045,7 @@ fn parse_reference_descriptor_type_in(
 
 fn parse_field_descriptor(descriptor: &[u8], environment: &ClassEnvironment) -> Option<ValueType> {
     match descriptor {
-        b"I" | b"Z" => Some(ValueType::Int),
+        b"I" | b"Z" | b"B" | b"C" | b"S" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
         b"F" => Some(ValueType::Float),
         b"D" => Some(ValueType::Double),
@@ -6120,7 +6123,7 @@ fn parse_reference_descriptor_type(
 
 fn parse_guest_field_descriptor(descriptor: &[u8], guest_name: &[u8]) -> Option<ValueType> {
     match descriptor {
-        b"I" | b"Z" => Some(ValueType::Int),
+        b"I" | b"Z" | b"B" | b"C" | b"S" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
         b"F" => Some(ValueType::Float),
         b"D" => Some(ValueType::Double),
@@ -6439,7 +6442,7 @@ fn primitive_constant_value(
         .constant_pool
         .get(usize::from(u16::from_be_bytes(index)));
     let value = match (descriptor, constant) {
-        (b"I" | b"Z", Some(Constant::Integer(value))) => Value::Int(*value),
+        (b"I" | b"Z" | b"B" | b"C" | b"S", Some(Constant::Integer(value))) => Value::Int(*value),
         (b"J", Some(Constant::Long(value))) => Value::Long(*value),
         (b"F", Some(Constant::Float(bits))) => Value::Float(*bits),
         (b"D", Some(Constant::Double(bits))) => Value::Double(*bits),
@@ -18150,6 +18153,96 @@ mod tests {
                 Err(CheckpointError::InvalidObjectGraph)
             );
             assert_eq!(target.checkpoint().unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn narrow_scalar_fields_store_canonical_jvm_values() {
+        let fixture = include_bytes!("../tests/fixtures/compiled/BooleanFieldsProof.class");
+        const NAME: &[u8] = b"BooleanFieldsProof";
+        const RAW: i32 = 0x0001_80ff;
+
+        for (descriptor, expected) in [
+            (b"B".as_slice(), -1),
+            (b"C".as_slice(), 33_023),
+            (b"S".as_slice(), -32_513),
+        ] {
+            let mut class = parse_class(fixture).unwrap();
+            for entry in &mut class.constant_pool {
+                if matches!(entry, Constant::Utf8(bytes) if *bytes == b"Z") {
+                    *entry = Constant::Utf8(descriptor);
+                }
+            }
+            let field_index = |name: &[u8]| {
+                (1..class.constant_pool.len() as u16)
+                    .find(|&index| {
+                        field_reference(&class, index, 0) == Ok((NAME, name, descriptor))
+                    })
+                    .unwrap()
+                    .to_be_bytes()
+            };
+            let [static_hi, static_lo] = field_index(b"shared");
+            let [instance_hi, instance_lo] = field_index(b"enabled");
+            let [class_hi, class_lo] = class.this_class.to_be_bytes();
+            let [init_hi, init_lo] =
+                method_reference_index(&class, NAME, b"<init>", b"()V").to_be_bytes();
+            let [raw_hi, raw_lo] = (class.constant_pool.len() as u16).to_be_bytes();
+            class.constant_pool.push(Constant::Integer(RAW));
+
+            // JVM field stores take int operands; the guest deliberately omits a conversion.
+            let code = [
+                0xbb,
+                class_hi,
+                class_lo,
+                0x59,
+                0xb7,
+                init_hi,
+                init_lo,
+                0x4b,
+                0x13,
+                raw_hi,
+                raw_lo,
+                0xb3,
+                static_hi,
+                static_lo,
+                0x2a,
+                0x13,
+                raw_hi,
+                raw_lo,
+                0xb5,
+                instance_hi,
+                instance_lo,
+                0xb2,
+                static_hi,
+                static_lo,
+                0x2a,
+                0xb4,
+                instance_hi,
+                instance_lo,
+                0x60,
+                0xac,
+            ];
+            let mut modified = class;
+            replace_method_code(&mut modified, b"answer", &code, 2, 1);
+            let roots = [(NAME, b"answer".as_slice(), b"()I".as_slice())];
+            let program =
+                prepare_bundle_program(&[modified], &roots, &[], BundleMode::Singleton).unwrap();
+            let mut vm = IntMachine::new(program);
+            assert_eq!(vm.run(100), Some(expected * 2));
+            assert_eq!(vm.static_fields[0], Value::Int(expected));
+            assert_eq!(
+                vm.objects[0].instance_fields().unwrap()[0],
+                Value::Int(expected)
+            );
+            assert_eq!(
+                validate_object_graph(&vm.program, &vm.static_fields, &vm.objects),
+                Ok(())
+            );
+            vm.objects[0].instance_fields_mut().unwrap()[0] = Value::Int(RAW);
+            assert_eq!(
+                validate_object_graph(&vm.program, &vm.static_fields, &vm.objects),
+                Err(CheckpointError::InvalidObjectGraph)
+            );
         }
     }
 
