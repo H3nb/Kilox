@@ -256,6 +256,8 @@ impl<'a> Marker<'a> {
                         .copied()
                         .chain(form.title)
                         .chain(form.listener)
+                        .chain(form.commands.iter().copied())
+                        .chain(form.command_listener)
                     {
                         self.object(id)?;
                     }
@@ -579,6 +581,8 @@ mod tests {
                         .iter_mut()
                         .chain(form.title.iter_mut())
                         .chain(form.listener.iter_mut())
+                        .chain(form.commands.iter_mut())
+                        .chain(form.command_listener.iter_mut())
                     {
                         id.0 += 1;
                     }

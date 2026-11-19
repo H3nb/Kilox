@@ -107,6 +107,8 @@ pub(super) struct FormState {
     pub title: Option<ObjectId>,
     pub items: Vec<ObjectId>,
     pub listener: Option<ObjectId>,
+    pub commands: Vec<ObjectId>,
+    pub command_listener: Option<ObjectId>,
     pub scroll: u32,
     pub dirty: bool,
 }
@@ -638,10 +640,22 @@ pub(super) fn encode(
                 optional(writer, form.listener)?;
             }
             writer.u32(form.scroll as usize)?;
-            writer.u8(u8::from(form.dirty))?;
+            let has_commands = !form.commands.is_empty() || form.command_listener.is_some();
+            if has_commands && !features.commands {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            // Older Form records only set bit zero for the repaint flag.
+            writer.u8(u8::from(form.dirty) | (u8::from(has_commands) << 1))?;
             writer.u16(form.items.len())?;
             for &id in &form.items {
                 writer.object_id(id)?;
+            }
+            if has_commands {
+                optional(writer, form.command_listener)?;
+                writer.u16(form.commands.len())?;
+                for &id in &form.commands {
+                    writer.object_id(id)?;
+                }
             }
             encode_instance_fields(writer, &form.fields)?;
         }
@@ -683,11 +697,11 @@ pub(super) fn decode(
                 None
             };
             let scroll = reader.u32()? as u32;
-            let dirty = match reader.u8()? {
-                0 => false,
-                1 => true,
-                _ => return Err(CheckpointError::InvalidEncoding),
-            };
+            let flags = reader.u8()?;
+            let has_commands = flags & 2 != 0;
+            if flags & !3 != 0 || has_commands && !features.commands {
+                return Err(CheckpointError::InvalidEncoding);
+            }
             let count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
             let mut items = Vec::new();
             items
@@ -696,13 +710,30 @@ pub(super) fn decode(
             for _ in 0..count {
                 items.push(reader.object_id()?);
             }
+            let mut commands = Vec::new();
+            let mut command_listener = None;
+            if has_commands {
+                command_listener = optional(reader)?;
+                let count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+                if count == 0 && command_listener.is_none() {
+                    return Err(CheckpointError::InvalidEncoding);
+                }
+                commands
+                    .try_reserve_exact(count)
+                    .map_err(|_| CheckpointError::AllocationFailed)?;
+                for _ in 0..count {
+                    commands.push(reader.object_id()?);
+                }
+            }
             Ok(ObjectBody::Form(FormState {
                 fields: decode_instance_fields(reader)?,
                 title,
                 listener,
                 items,
+                commands,
+                command_listener,
                 scroll,
-                dirty,
+                dirty: flags & 1 != 0,
             }))
         }
         ClassId::StringItem => Ok(ObjectBody::StringItem(ItemState {
@@ -770,6 +801,19 @@ pub(super) fn valid(
                         object.construction_complete
                             && environment.is_assignable(object.class, ClassId::ItemStateListener)
                     })
+                })
+                && form.command_listener.is_none_or(|id| {
+                    heap_object(objects, id).is_some_and(|object| {
+                        object.construction_complete
+                            && environment.is_assignable(object.class, ClassId::CommandListener)
+                    })
+                })
+                && form.commands.len() < MAX_OBJECTS
+                && form.commands.iter().enumerate().all(|(index, &id)| {
+                    !form.commands[..index].contains(&id)
+                        && heap_object(objects, id).is_some_and(|object| {
+                            object.construction_complete && object.class == ClassId::Command
+                        })
                 })
                 && form.items.len() < MAX_OBJECTS
                 && form.scroll as usize <= max_lines

@@ -708,6 +708,13 @@ impl IntMachine {
                         register_command(call, argument, &mut alert.commands, &mut alert.listener)?;
                         alert.dirty |= previous_modal != (alert.commands.len() > 1);
                     }
+                } else if let Some(form) = form::get_mut(&mut self.objects, receiver) {
+                    register_command(
+                        call,
+                        argument,
+                        &mut form.commands,
+                        &mut form.command_listener,
+                    )?;
                 } else {
                     let canvas = self
                         .ui
@@ -801,7 +808,7 @@ impl IntMachine {
     }
 }
 
-/// A registered command on the visible Canvas. Labels borrow VM-owned UTF-16.
+/// A registered command on the visible displayable. Labels borrow VM-owned UTF-16.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DisplayCommand<'a> {
     pub handle: HostObjectHandle,
@@ -875,6 +882,9 @@ impl SchedulerMachine {
                 &alert.commands
             };
             return Some((id, commands, alert.listener));
+        }
+        if let Some(form) = form::get(&self.engine.objects, id) {
+            return Some((id, &form.commands, form.command_listener));
         }
         let canvas = self
             .engine
@@ -2020,7 +2030,9 @@ pub(super) fn validate(
             if !is_instance(active.displayable, ClassId::Form) {
                 return Err(invalid);
             }
-        } else if !(active.kind == COMMAND_EVENT && is_alert(active.displayable)) {
+        } else if !(active.kind == COMMAND_EVENT
+            && (is_alert(active.displayable) || is_instance(active.displayable, ClassId::Form)))
+        {
             let canvas = ui.canvas(active.displayable).ok_or(invalid)?;
             if match active.kind {
                 0 => canvas.sized || canvas.shown,

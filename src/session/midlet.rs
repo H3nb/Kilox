@@ -376,7 +376,7 @@ impl<'a> MidletRuntime<'a> {
         self.session.resume();
     }
 
-    /// Activates a command on the current foreground Canvas or Alert.
+    /// Activates a command on the current foreground Canvas, Form or Alert.
     pub fn activate_command(
         &mut self,
         displayable: HostObjectHandle,

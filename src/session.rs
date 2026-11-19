@@ -197,7 +197,7 @@ impl<'a> HeadlessSession<'a> {
         self.streams.close(handle)
     }
 
-    /// Activates a visible Canvas or Alert command for the run or step driver.
+    /// Activates a visible Canvas, Form or Alert command for the run or step driver.
     ///
     /// The default Alert listener requests a return to the previous screen.
     ///

@@ -3685,6 +3685,108 @@
       ],
       "expected": "ProtectedAccessProof.answer()I returns 42. ProtectedBase.ownProtectedCalls(10) exercises a same-class protected invokevirtual and invokestatic and returns 23; same-package ProtectedPeer calls protectedValue on a ProtectedBase receiver (11) and protectedStaticValue (12). Cross-package ProtectedChild calls inherited protectedValue on this and on a ProtectedChild-typed receiver (20 each); its superProtectedValue(I)I emits invokespecial to org/j2mevm/protectedproof/ProtectedBase.protectedValue:(I)I and returns 11. A same-package virtual call with a ProtectedChild receiver dispatches to the override and returns 20. Base.publicProbe()I returns 42. Separate valid roots ProtectedChild.receiverProbe()I and UnrelatedProbe.unrelatedProbe()I each call publicProbe on an actual and statically Base-typed ProtectedBase object and return 42 while publicProbe is public; each call-site owner is org/j2mevm/protectedproof/ProtectedBase.publicProbe:()I. All five classes have public no-argument constructors. These two independent roots support later access-flag mutation tests; no mutated inputs are included.",
       "specification": "JLS Second Edition \u00a76.6.2 protected member access; JVMS Second Edition \u00a74.8.1 protected receiver constraints and Chapter 6 invocation instructions (invokevirtual, invokespecial, invokestatic). Official cross-checks: https://docs.oracle.com/javase/specs/jls/se6/html/names.html and https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html, https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html. Original source only; no implementation or conformance claim."
+    },
+    {
+      "path": "lcdui-form-command-48_0.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original Form command MIDlet. Only the original class and manifest are packaged.",
+      "sources": [
+        {
+          "path": "api-command/javax/microedition/lcdui/Displayable.java",
+          "bytes": 395,
+          "sha256": "f64596052714600101b5ad4d466535c405ef6c843da33d3efd7c7ae3e5326596",
+          "compiler_input_sha256": "f64596052714600101b5ad4d466535c405ef6c843da33d3efd7c7ae3e5326596"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/Display.java",
+          "bytes": 372,
+          "sha256": "37da250300baee52afd437b5e61df9b8761bad16719a500e954ecbd898289c42",
+          "compiler_input_sha256": "37da250300baee52afd437b5e61df9b8761bad16719a500e954ecbd898289c42"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/Command.java",
+          "bytes": 810,
+          "sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976",
+          "compiler_input_sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/CommandListener.java",
+          "bytes": 257,
+          "sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb",
+          "compiler_input_sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Screen.java",
+          "bytes": 267,
+          "sha256": "447c057d8d1da0fa28a19dd39aa1e901004db1e87088ca8d63012b6b8336976e",
+          "compiler_input_sha256": "447c057d8d1da0fa28a19dd39aa1e901004db1e87088ca8d63012b6b8336976e"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Item.java",
+          "bytes": 312,
+          "sha256": "45726be591121f0f5e9f44ef99d60de048a780a740f89a8019e2aa38be6264ac",
+          "compiler_input_sha256": "45726be591121f0f5e9f44ef99d60de048a780a740f89a8019e2aa38be6264ac"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/ItemStateListener.java",
+          "bytes": 228,
+          "sha256": "039a1e9bba481908586d823c9fef880739234997077654c85e7ff9a2268aa0a8",
+          "compiler_input_sha256": "039a1e9bba481908586d823c9fef880739234997077654c85e7ff9a2268aa0a8"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Form.java",
+          "bytes": 675,
+          "sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3",
+          "compiler_input_sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "bytes": 430,
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011",
+          "compiler_input_sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "bytes": 266,
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813",
+          "compiler_input_sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/FormCommandProof.java",
+          "bytes": 1517,
+          "sha256": "dcb5241bf9e1500b5e1b44d8abbe9ce33298a52ebabca938f296fa95b4045dc8",
+          "compiler_input_sha256": "dcb5241bf9e1500b5e1b44d8abbe9ce33298a52ebabca938f296fa95b4045dc8"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 LF-normalized sources match staged ECJ inputs",
+      "compiler_input_note": "Normalize all sources to LF before compiling. The MIDP API declarations are compile-only.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5 with Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/form-command-classes tests/fixtures/api-command/javax/microedition/lcdui/Displayable.java tests/fixtures/api-command/javax/microedition/lcdui/Display.java tests/fixtures/api-command/javax/microedition/lcdui/Command.java tests/fixtures/api-command/javax/microedition/lcdui/CommandListener.java tests/fixtures/api-form/javax/microedition/lcdui/Screen.java tests/fixtures/api-form/javax/microedition/lcdui/Item.java tests/fixtures/api-form/javax/microedition/lcdui/ItemStateListener.java tests/fixtures/api-form/javax/microedition/lcdui/Form.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/FormCommandProof.java",
+      "packaging": "python tests/fixtures/generate_lcdui_form_command.py target/form-command-classes",
+      "generator_sha256": "aaa97515df8981387558da993a9d8345c8e2081e95dead6e6a769fc81fae91e0",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "FormCommandProof.class",
+          "bytes": 1500,
+          "sha256": "d2d85c3ece9e2dad242b659402cbc5ed065dd4a859e674a73eda9dfd56d121e1"
+        }
+      ],
+      "bytes": 1987,
+      "sha256": "8ea1d7780737153edc206d567cf16151439dc0179019358e8d5121932afb68f6",
+      "expected": "After 80 throwaway String allocations, Form exposes one command. The callback removes its command and listener, checks the Displayable identity and command type, and finishes with phase=42 and deliveries=1. Registered and in-flight states restore in a new process.",
+      "specification": "MIDP 2.0 Displayable registration and CommandListener callback contracts.",
+      "packaged_resources": [
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "bytes": 229,
+          "sha256": "8c300cfc7b05ed7d5dc3436ae62f23c4e3867b6f6a01170b0f313a6248c51505",
+          "source": "resources/lcdui-form-command/MANIFEST.MF",
+          "source_bytes": 220,
+          "source_sha256": "0920ee2a705505bcdd5764d128dfb2575ddd0b3dbf890f2a1a90473d0ae5878d"
+        }
+      ]
     }
   ]
 }

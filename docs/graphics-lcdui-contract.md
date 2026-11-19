@@ -744,8 +744,7 @@ pending UI callback defers another edit with ContextStillActive. UNEDITABLE
 blocks user edits and uses dimmed text in the raster. Password text is
 masked in the raster and omitted from field metadata. The guest String
 remains part of the heap and checkpoint. The host supplies its own editor. Caret navigation, input
-method hints, direct char-array editing, explicit layout and Form commands
-remain open.
+method hints, direct char-array editing and explicit layout remain open.
 
 A changed value from the user delivers itemStateChanged(Item) to the
 Form's registered ItemStateListener. Assignments from application code and
@@ -818,7 +817,7 @@ Scheduler checkpoint profile 40 includes the return target, deadline and
 any in-flight delivery. AlertType sound and Gauge activity indicators
 remain open.
 
-## Canvas commands
+## Canvas and Form commands
 
 The MIDP 2.0 API contracts define command metadata, reference-based
 registration, listener replacement and the two callback arguments.
@@ -828,10 +827,10 @@ the listener. [Command](https://docs.oracle.com/javame/config/cldc/ref-impl/midp
 [Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html)
 [CommandListener](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CommandListener.html)
 
-The host lists commands on the visible Canvas in registration order through
-SchedulerMachine.visible_commands. Each entry exposes a scoped handle,
+The host lists commands on the visible Canvas or Form in registration order
+through SchedulerMachine.visible_commands. Each entry exposes a scoped handle,
 UTF-16 labels, type and priority. HeadlessSession.activate_command and
-MidletRuntime.activate_command accept current Canvas and Command handles.
+MidletRuntime.activate_command accept the current displayable and Command handles.
 The lifecycle entry point requires an active MIDlet. A busy UI reports
 ContextStillActive, leaving retry and presentation to the host. Delivery shares
 the LCDUI callback lane with paint, keys and visibility callbacks. Menu
@@ -846,6 +845,16 @@ the visible Canvas and the prepared callback context. The host reacquires
 scoped handles after restore. Earlier programs retain their checkpoint
 layout. The original command fixture tests callback identity, metadata,
 serialization and fresh-process continuation.
+
+Form command registration uses the same rules and callback lane as Canvas.
+The Form retains the registered commands and command listener separately
+from its item listener. A Form command section is present only when the
+Form retains registrations or a command listener. A bit in the Form record
+marks the section, so earlier Form records retain their encoding. An active
+callback retains its original command and displayable after guest removal
+or listener replacement. A packaged fixture verifies retention during
+collection and resumes both registration and active delivery in fresh
+processes.
 
 ## GameCanvas buffers and keys
 
