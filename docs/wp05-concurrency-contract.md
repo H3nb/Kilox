@@ -158,9 +158,11 @@ on an already-started object reports `IllegalThreadStateException`, and
 `IllegalMonitorStateException`. `setPriority` validates the CLDC priority
 range. Implement these as guest
 exceptions with their required identities, never as host errors. The CLDC 1.1
-API defines `NORM_PRIORITY` as the default-priority constant. Verify from the
-final JSR text whether a new thread inherits its creator's priority before API
-admission; the constant alone does not settle that constructor behavior.
+API defines `NORM_PRIORITY` as the default-priority constant. New thread
+objects inherit the creating thread's priority. CLDC 1.1 section 6.2 preserves
+the included J2SE 1.3.1 API semantics, and section 5.1.2 excludes thread groups.
+[CLDC 1.1 final specification](https://vsis-www.informatik.uni-hamburg.de/oldServer/teaching/ws-06.07/dbms/materialien/j2me/CLDCSpecification1.1.pdf)
+[J2SE 1.3.1 Thread API](https://leopard-adc.pepas.com/documentation/Java/Reference/1.3.1/Java131API_J2SEAndAppleExtensions/api/java/lang/Thread.html)
 
 Scheduling is project policy. The CLDC API says higher-priority threads are
 preferred but gives no quantum or starvation bound. Every ready thread has a
@@ -826,18 +828,27 @@ live state. On termination, the scheduler retires the context and the object
 retains its start history. A second `start()` throws
 `IllegalThreadStateException`. [CLDC 1.1 Thread API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html)
 
-The scheduler uses equal-priority round-robin dispatch. `yield()` ends the
-current quantum. Positive `sleep(long)` uses the session's virtual clock and
-preserves monitor ownership. The local policy treats zero milliseconds as
-a yield and rejects delays beyond the virtual clock horizon before registering
-a timer. Named constructors, priority control, `currentThread()`, `join()`,
-interruption, and host elapsed-time mapping remain open.
+With reachable `getPriority()` or `setPriority(int)`, each Thread object
+stores its priority. Construction copies the creator's priority, with
+`NORM_PRIORITY` for host-owned launch and callback contexts. The setter admits
+the CLDC range of 1–10, including changes before start and while sleeping, and
+throws `IllegalArgumentException` on an out-of-range write. The scheduler picks
+the highest-priority ready context, with queue order breaking ties. A priority
+change takes effect at the next selection. Explicit `yield()` lets another ready
+context run, including a lower-priority one.
 
-Scheduler checkpoint profile 31 records active VM context–Thread object
-associations and checks them against live object state and the prepared
-`run()` method before restore. The guest-only fixture exercises subclass and
-target dispatch, liveness across a three-second virtual sleep, completion, and
-duplicate-start rejection after continuation in a fresh process.
+Positive `sleep(long)` uses the virtual clock and preserves monitor ownership.
+The local policy treats zero milliseconds as a yield and rejects delays beyond
+the virtual clock horizon before registering a timer. Named constructors,
+`currentThread()`, `join()`, interruption, and host elapsed-time mapping
+remain open.
+
+The scheduler image records active context–Thread object associations and
+checks their live state and prepared `run()` method. Priorities use the existing
+typed object encoding with the layout derived from the exact prepared program.
+Restore validates each stored priority before committing. A MIDlet fixture
+restores three sleeping workers, checks the order in which they run, and
+verifies inherited priority and an identical final image in a fresh process.
 
 ## Local Canvas event lane
 

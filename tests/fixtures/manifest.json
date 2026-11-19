@@ -2,6 +2,34 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/ThreadPriorityMidlet.class",
+      "bytes": 731,
+      "sha256": "3f90503ebc373522e56cddc80749b889a7bcbe0a17d9222848694884a4c8d742",
+      "source": "java/ThreadPriorityMidlet.java",
+      "source_sha256": "79bb7a732d1522a6bc859983707bb014ed8dc98b06184f9b053a19564f8fc788",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet and Thread subclass. The suite excludes compile-only MIDlet declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/thread-priority-classes tests/fixtures/java/ThreadPriorityMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy ThreadPriorityMidlet.class and PriorityWorker.class from the output root to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "compiled/PriorityWorker.class",
+          "bytes": 468,
+          "sha256": "5695b40881fc1ca0d5674c61f2c888e6cdd62e833abe8ea774f8cc8f28bf8816"
+        },
+        {
+          "path": "compiled/ThreadPriorityMidlet.class",
+          "bytes": 731,
+          "sha256": "3f90503ebc373522e56cddc80749b889a7bcbe0a17d9222848694884a4c8d742"
+        }
+      ],
+      "expected": "Thread priorities default for the lifecycle context, reject out-of-range writes atomically, and change sleeping workers' dispatch order after a fresh-process restore. A child created by a high-priority worker inherits the creator's priority. Thread.yield allows the lower-priority worker a turn.",
+      "specification": "CLDC 1.1 section 6.2 and Thread public API, targeted J2SE 1.3.1 Thread contract, and Kilox scheduler policy."
+    },
+    {
       "path": "compiled/package-methods/org/j2mevm/packageproof/PackageAccessProof.class",
       "license": "GPL-3.0-only",
       "authoring": "Original six-class package access fixture using only the JVM language surface.",

@@ -12,12 +12,18 @@ const TARGET_NAME: &[u8] = b"target";
 const TARGET_DESCRIPTOR: &[u8] = b"Ljava/lang/Runnable;";
 const STATE_NAME: &[u8] = b"state";
 const STATE_DESCRIPTOR: &[u8] = b"I";
-pub(super) const METHOD_ALLOWANCE: usize = 7;
+const PRIORITY_NAME: &[u8] = b"priority";
+const MIN_PRIORITY: i32 = 1;
+pub(super) const NORM_PRIORITY: i32 = 5;
+const MAX_PRIORITY: i32 = 10;
+pub(super) const METHOD_ALLOWANCE: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadCall {
     Start,
     IsAlive,
+    GetPriority,
+    SetPriority,
     Yield,
     Sleep,
 }
@@ -27,6 +33,8 @@ impl ThreadCall {
         match (name, descriptor) {
             (b"start", b"()V") => Some(Self::Start),
             (b"isAlive", b"()Z") => Some(Self::IsAlive),
+            (b"getPriority", b"()I") => Some(Self::GetPriority),
+            (b"setPriority", b"(I)V") => Some(Self::SetPriority),
             (b"yield", b"()V") => Some(Self::Yield),
             (b"sleep", b"(J)V") => Some(Self::Sleep),
             _ => None,
@@ -37,6 +45,8 @@ impl ThreadCall {
         match self {
             Self::Start => (b"start", b"()V"),
             Self::IsAlive => (b"isAlive", b"()Z"),
+            Self::GetPriority => (b"getPriority", b"()I"),
+            Self::SetPriority => (b"setPriority", b"(I)V"),
             Self::Yield => (b"yield", b"()V"),
             Self::Sleep => (b"sleep", b"(J)V"),
         }
@@ -45,12 +55,13 @@ impl ThreadCall {
     pub(super) fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::Sleep => &[ValueType::Long],
+            Self::SetPriority => &[ValueType::Int],
             _ => &[],
         }
     }
 
     pub(super) fn result(self) -> Option<ValueType> {
-        (self == Self::IsAlive).then_some(ValueType::Int)
+        matches!(self, Self::IsAlive | Self::GetPriority).then_some(ValueType::Int)
     }
 
     pub(super) fn is_static(self) -> bool {
@@ -60,8 +71,8 @@ impl ThreadCall {
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match self {
             Self::Start => class == ClassId::IllegalThreadStateException,
-            Self::Sleep => class == ClassId::IllegalArgumentException,
-            Self::IsAlive | Self::Yield => false,
+            Self::Sleep | Self::SetPriority => class == ClassId::IllegalArgumentException,
+            Self::IsAlive | Self::GetPriority | Self::Yield => false,
         }
     }
 }
@@ -110,6 +121,8 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             (b"run", b"()V", 0x0001),
             (b"start", b"()V", 0x0001),
             (b"isAlive", b"()Z", 0x0011),
+            (b"getPriority", b"()I", 0x0011),
+            (b"setPriority", b"(I)V", 0x0011),
             (b"yield", b"()V", 0x0009),
             (b"sleep", b"(J)V", 0x0009),
         ]
@@ -129,22 +142,35 @@ pub(super) fn ensure_fields(
     fields: &mut Vec<FieldProgram>,
     pc: usize,
 ) -> Result<(), PrepareError> {
-    if !environment
+    if environment
         .class(ClassId::Thread)
         .expect("Thread bootstrap class")
-        .declared_fields
-        .is_empty()
+        .instance_field_count
+        != 0
     {
         return Ok(());
     }
-    let specifications: &[(&[u8], &[u8], ValueType)] = &[
-        (
-            TARGET_NAME,
-            TARGET_DESCRIPTOR,
-            ValueType::Reference(ClassId::Runnable),
-        ),
-        (STATE_NAME, STATE_DESCRIPTOR, ValueType::Int),
-    ];
+    append_instance_fields(
+        environment,
+        fields,
+        &[
+            (
+                TARGET_NAME,
+                TARGET_DESCRIPTOR,
+                ValueType::Reference(ClassId::Runnable),
+            ),
+            (STATE_NAME, STATE_DESCRIPTOR, ValueType::Int),
+        ],
+        pc,
+    )
+}
+
+fn append_instance_fields(
+    environment: &mut ClassEnvironment,
+    fields: &mut Vec<FieldProgram>,
+    specifications: &[(&[u8], &[u8], ValueType)],
+    pc: usize,
+) -> Result<(), PrepareError> {
     if fields.len()
         > environment
             .bundle_limits()
@@ -159,11 +185,11 @@ pub(super) fn ensure_fields(
     fields
         .try_reserve(specifications.len())
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    let mut ids = Vec::new();
-    ids.try_reserve_exact(specifications.len())
-        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    for (slot, &(name, descriptor, value_type)) in specifications.iter().enumerate() {
-        ids.push(fields.len());
+    let class = environment
+        .class_mut(ClassId::Thread)
+        .expect("Thread bootstrap class");
+    for &(name, descriptor, value_type) in specifications {
+        let id = fields.len();
         fields.push(FieldProgram {
             owner: ClassId::Thread,
             name: name.to_vec(),
@@ -172,16 +198,107 @@ pub(super) fn ensure_fields(
             constant_value: None,
             access_flags: 0x0002,
             is_static: false,
-            slot,
+            slot: class.instance_field_count,
         });
+        class.declared_fields.push(id);
+        class.instance_layout.push(id);
+        class.instance_field_count += 1;
     }
-    let class = environment
-        .class_mut(ClassId::Thread)
-        .expect("Thread bootstrap class");
-    class.instance_field_count = specifications.len();
-    class.instance_layout = ids.clone();
-    class.declared_fields = ids;
     rebuild_instance_layouts(environment, fields)
+}
+
+pub(super) fn resolve_priority_constant(
+    environment: &mut ClassEnvironment,
+    fields: &mut Vec<FieldProgram>,
+    owner: ClassId,
+    name: &[u8],
+    descriptor: &[u8],
+    pc: usize,
+) -> Result<Option<usize>, PrepareError> {
+    if descriptor != b"I" || !environment.is_class_assignable(owner, ClassId::Thread) {
+        return Ok(None);
+    }
+    let value = match name {
+        b"MIN_PRIORITY" => MIN_PRIORITY,
+        b"NORM_PRIORITY" => NORM_PRIORITY,
+        b"MAX_PRIORITY" => MAX_PRIORITY,
+        _ => return Ok(None),
+    };
+    if fields.len() >= environment.bundle_limits().fields {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("field count limit"),
+        ));
+    }
+    fields
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let id = fields.len();
+    let slot = fields.iter().filter(|field| field.is_static).count();
+    environment
+        .class_mut(ClassId::Thread)
+        .expect("Thread bootstrap class")
+        .declared_fields
+        .push(id);
+    fields.push(FieldProgram {
+        owner: ClassId::Thread,
+        name: name.to_vec(),
+        descriptor: b"I".to_vec(),
+        value_type: ValueType::Int,
+        constant_value: Some(Value::Int(value)),
+        access_flags: 0x0019,
+        is_static: true,
+        slot,
+    });
+    Ok(Some(id))
+}
+
+fn priority_slot(environment: &ClassEnvironment, fields: &[FieldProgram]) -> Option<usize> {
+    environment
+        .class(ClassId::Thread)?
+        .declared_fields
+        .iter()
+        .find_map(|&id| {
+            let field = &fields[id];
+            (field.name == PRIORITY_NAME).then_some(field.slot)
+        })
+}
+
+pub(super) fn has_priorities(program: &IntProgram) -> bool {
+    priority_slot(&program.class_environment, &program.fields).is_some()
+}
+
+pub(super) fn valid_priority(value: i32) -> bool {
+    (MIN_PRIORITY..=MAX_PRIORITY).contains(&value)
+}
+
+pub(super) fn priority(
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+    id: ObjectId,
+) -> Option<i32> {
+    let object = heap_object(objects, id)?;
+    let slot = priority_slot(&program.class_environment, &program.fields)?;
+    let Value::Int(value) = *object.instance_fields()?.get(slot)? else {
+        return None;
+    };
+    valid_priority(value).then_some(value)
+}
+
+pub(super) fn set_priority(
+    program: &IntProgram,
+    objects: &mut [ObjectRecord],
+    id: ObjectId,
+    value: i32,
+) -> Result<(), ExecutionError> {
+    let slot = priority_slot(&program.class_environment, &program.fields)
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let current = heap_object_mut(objects, id)
+        .and_then(ObjectRecord::instance_fields_mut)
+        .and_then(|fields| fields.get_mut(slot))
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    *current = Value::Int(value);
+    Ok(())
 }
 
 pub(super) fn thread_class_referenced_in_bundle(class_files: &[ClassFile<'_>]) -> bool {
@@ -303,6 +420,12 @@ pub(super) fn valid_object_state(program: &IntProgram, object: &ObjectRecord) ->
     thread_state_field(program)
         .and_then(|field| object.instance_fields()?.get(field.slot))
         .is_some_and(|value| matches!(value, Value::Int(NEW | ALIVE | TERMINATED)))
+        && priority_slot(&program.class_environment, &program.fields).is_none_or(|slot| {
+            matches!(
+                object.instance_fields().and_then(|fields| fields.get(slot)),
+                Some(Value::Int(value)) if valid_priority(*value)
+            )
+        })
 }
 
 pub(super) fn is_alive(
@@ -324,6 +447,7 @@ pub(super) fn initialize(
     receiver: ObjectId,
     constructor: ThreadConstructor,
     target: Value,
+    creator_priority: i32,
 ) -> Result<(), ExecutionError> {
     let target_field = thread_target_field(program).ok_or(ExecutionError::InvalidHeapState)?;
     let state_field = thread_state_field(program).ok_or(ExecutionError::InvalidHeapState)?;
@@ -361,6 +485,9 @@ pub(super) fn initialize(
         .get_mut(state_field.slot)
         .ok_or(ExecutionError::InvalidHeapState)?;
     *state = Value::Int(NEW);
+    if let Some(slot) = priority_slot(&program.class_environment, &program.fields) {
+        fields[slot] = Value::Int(creator_priority);
+    }
     Ok(())
 }
 
@@ -399,6 +526,18 @@ pub(super) fn enqueue_builtin(
     ensure_fields(queue.environment, queue.fields, pc)?;
     let constructor = ThreadConstructor::resolve(&declaration.name, &declaration.descriptor);
     let call = ThreadCall::resolve(&declaration.name, &declaration.descriptor);
+    if matches!(
+        call,
+        Some(ThreadCall::GetPriority | ThreadCall::SetPriority)
+    ) && priority_slot(queue.environment, queue.fields).is_none()
+    {
+        append_instance_fields(
+            queue.environment,
+            queue.fields,
+            &[(PRIORITY_NAME, b"I", ValueType::Int)],
+            pc,
+        )?;
+    }
     if constructor.is_none() && call.is_none() && declaration.name != b"run" {
         return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
     }
@@ -486,6 +625,9 @@ fn build_method(
         let mut operations = Vec::new();
         if !call.is_static() {
             operations.push(Op::LoadReference(0));
+            if call == ThreadCall::SetPriority {
+                operations.push(Op::LoadInt(1));
+            }
         } else if call == ThreadCall::Sleep {
             operations.push(Op::LoadLong(0));
         }
@@ -502,7 +644,11 @@ fn build_method(
                 .enumerate()
                 .map(|(pc, op)| Instruction { pc, op })
                 .collect(),
-            max_stack: if call == ThreadCall::Sleep { 2 } else { 1 },
+            max_stack: if matches!(call, ThreadCall::Sleep | ThreadCall::SetPriority) {
+                2
+            } else {
+                1
+            },
             max_locals: call
                 .parameters()
                 .iter()
@@ -521,7 +667,7 @@ fn build_method(
                 }),
             owner: ClassId::Thread,
             access_flags: match call {
-                ThreadCall::IsAlive => 0x0011,
+                ThreadCall::IsAlive | ThreadCall::GetPriority | ThreadCall::SetPriority => 0x0011,
                 ThreadCall::Yield | ThreadCall::Sleep => 0x0009,
                 ThreadCall::Start => 0x0001,
             },

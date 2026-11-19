@@ -84,7 +84,9 @@ impl SchedulerMachine {
                     result = Some(Step::TimerBlocked { deadline, sequence });
                 }
             }
-            ThreadCall::IsAlive => unreachable!("object query uses the interpreter"),
+            ThreadCall::IsAlive | ThreadCall::GetPriority | ThreadCall::SetPriority => {
+                unreachable!("Thread object operation uses the interpreter")
+            }
         }
         let frame = self
             .engine

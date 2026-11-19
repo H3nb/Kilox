@@ -7733,9 +7733,21 @@ fn prepare_bundle_program(
                             PrepareErrorKind::InvalidFieldReference,
                         ));
                     }
-                    let field_id = environment
-                        .resolve_field(&fields, field_owner, name, descriptor)
-                        .ok_or_else(|| error(instruction.pc, PrepareErrorKind::UnresolvedField))?;
+                    let field_id =
+                        match environment.resolve_field(&fields, field_owner, name, descriptor) {
+                            Some(field_id) => field_id,
+                            None => java_thread::resolve_priority_constant(
+                                &mut environment,
+                                &mut fields,
+                                field_owner,
+                                name,
+                                descriptor,
+                                instruction.pc,
+                            )?
+                            .ok_or_else(|| {
+                                error(instruction.pc, PrepareErrorKind::UnresolvedField)
+                            })?,
+                        };
                     let field = &fields[field_id];
                     let is_static = matches!(instruction.op, Op::GetStatic(_) | Op::PutStatic(_));
                     let is_write = matches!(instruction.op, Op::PutField(..) | Op::PutStatic(_));
@@ -9200,6 +9212,7 @@ struct MonitorRecord {
 
 struct SchedulerInstructionContext<'a, 'services> {
     thread_id: u64,
+    guest_thread: Option<ObjectId>,
     thread_count: usize,
     owns_monitor: bool,
     monitors: &'a mut [Option<MonitorRecord>],
@@ -11556,12 +11569,18 @@ impl IntMachine {
             } else {
                 Value::Null
             };
+            let creator_priority = scheduler
+                .as_ref()
+                .and_then(|context| context.guest_thread)
+                .and_then(|id| java_thread::priority(&self.program, &self.objects, id))
+                .unwrap_or(java_thread::NORM_PRIORITY);
             match java_thread::initialize(
                 &self.program,
                 &mut self.objects,
                 receiver,
                 constructor,
                 target,
+                creator_priority,
             ) {
                 Ok(()) => {
                     self.frames[current].position += 1;
@@ -11574,29 +11593,54 @@ impl IntMachine {
             }
         }
         if let Op::JavaThread(call) = instruction.op {
-            if call == ThreadCall::IsAlive {
-                let start = self.frames[current].stack.len() - 1;
-                let receiver = self.frames[current].stack[start];
-                let alive = match java_thread::is_alive(&self.program, &self.objects, receiver) {
-                    Ok(alive) => alive,
-                    Err(reason) => {
-                        self.outcome = MachineOutcome::Failed(reason);
-                        return Step::Failed(reason);
+            use java_thread::ThreadCall::{GetPriority, IsAlive, SetPriority};
+            let frame = &self.frames[current];
+            let start =
+                frame.stack.len() - call.parameters().len() - usize::from(!call.is_static());
+            let result = match call {
+                IsAlive => java_thread::is_alive(&self.program, &self.objects, frame.stack[start])
+                    .map(Some),
+                GetPriority => {
+                    let Value::Object(id) = frame.stack[start] else {
+                        unreachable!("verified Thread receiver");
+                    };
+                    java_thread::priority(&self.program, &self.objects, id)
+                        .map(Some)
+                        .ok_or(ExecutionError::InvalidHeapState)
+                }
+                SetPriority => {
+                    let [Value::Object(id), Value::Int(value)] = frame.stack[start..] else {
+                        unreachable!("verified Thread receiver and priority");
+                    };
+                    if !java_thread::valid_priority(value) {
+                        return self.throw_implicit_exception(
+                            ClassId::IllegalArgumentException,
+                            instruction.pc,
+                            owns_monitor,
+                        );
                     }
-                };
-                let frame = &mut self.frames[current];
-                frame.stack.truncate(start);
-                frame.stack.push(Value::Int(alive));
-                frame.position += 1;
-                return Step::Advanced { next_pc: self.pc() };
-            }
-            let reason = if scheduler.is_none() {
-                ExecutionError::SchedulerContextRequired
-            } else {
-                ExecutionError::UnsupportedClassOperation
+                    java_thread::set_priority(&self.program, &mut self.objects, id, value)
+                        .map(|()| None)
+                }
+                _ => Err(if scheduler.is_none() {
+                    ExecutionError::SchedulerContextRequired
+                } else {
+                    ExecutionError::UnsupportedClassOperation
+                }),
             };
-            self.outcome = MachineOutcome::Failed(reason);
-            return Step::Failed(reason);
+            return match result {
+                Ok(result) => {
+                    let frame = &mut self.frames[current];
+                    frame.stack.truncate(start);
+                    frame.stack.extend(result.map(Value::Int));
+                    frame.position += 1;
+                    Step::Advanced { next_pc: self.pc() }
+                }
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    Step::Failed(reason)
+                }
+            };
         }
         if let Op::Lcdui(call) = instruction.op {
             return self.step_lcdui(
@@ -13417,6 +13461,7 @@ impl SchedulerMachine {
             .sum();
         let owns_monitor = self.owns_monitor(thread_id);
         let worker = timer::worker_receiver(&self.engine.program, context);
+        let guest_thread = context.guest_thread;
 
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
@@ -13440,6 +13485,7 @@ impl SchedulerMachine {
         } else {
             let mut scheduler_context = SchedulerInstructionContext {
                 thread_id,
+                guest_thread,
                 thread_count: self.contexts.len(),
                 owns_monitor,
                 monitors: &mut self.monitors,
@@ -13476,9 +13522,16 @@ impl SchedulerMachine {
                 self.engine.outcome = MachineOutcome::Running;
                 self.wake_released_monitors();
                 if yielded {
-                    self.remaining_quantum = 1;
+                    self.finish_selected(thread_id);
+                    if self.selected.is_some() {
+                        self.ready.push_back(thread_id);
+                    } else {
+                        self.selected = Some(thread_id);
+                        self.remaining_quantum = SCHEDULER_QUANTUM;
+                    }
+                } else {
+                    self.consume_quantum(thread_id);
                 }
-                self.consume_quantum(thread_id);
                 SchedulerStep::Advanced {
                     thread_id,
                     method_id,
@@ -13827,7 +13880,28 @@ impl SchedulerMachine {
     }
 
     fn select_next(&mut self) {
-        self.selected = self.ready.pop_front();
+        self.selected = if self.ready.len() > 1 && java_thread::has_priorities(&self.engine.program)
+        {
+            let index = self
+                .ready
+                .iter()
+                .enumerate()
+                .max_by_key(|&(index, thread)| {
+                    let priority = self
+                        .context(*thread)
+                        .and_then(|context| context.guest_thread)
+                        .and_then(|id| {
+                            java_thread::priority(&self.engine.program, &self.engine.objects, id)
+                        })
+                        .unwrap_or(java_thread::NORM_PRIORITY);
+                    (priority, std::cmp::Reverse(index))
+                })
+                .map(|(index, _)| index)
+                .expect("nonempty ready queue");
+            self.ready.remove(index)
+        } else {
+            self.ready.pop_front()
+        };
         self.remaining_quantum = if self.selected.is_some() {
             SCHEDULER_QUANTUM
         } else {
@@ -17794,6 +17868,13 @@ fn validate_object_graph(
             .get(field.slot)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
         validate_field_value(value, field, program, objects)?;
+        if field.owner == ClassId::Thread
+            && field
+                .constant_value
+                .is_some_and(|constant| constant != value)
+        {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
     }
     let features = HeapFeatures::of(program);
     if !media::within_budget(objects) {
