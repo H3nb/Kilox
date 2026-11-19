@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `a1de9a0` passed formatting,
-strict all-target Clippy and 544 tests in the locked offline Cargo suite on
+runtime. The application and test code at `c5f02a7` passed formatting,
+strict all-target Clippy and 548 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -33,6 +33,9 @@ Windows MSVC.
   Closed bundles also admit `new NumberFormatException()`. The constructor
   fixture throws, catches and restores the same exception with its trace
   in a program without floating-point operations.
+- [StringBuffer](cldc-library-coverage.md#mutable-stringbuffer) supports
+  empty construction, append of guest Strings and conversion to immutable
+  Strings. A fresh process resumes an append blocked at the buffer's monitor.
 - The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores registered
@@ -93,15 +96,19 @@ The package that previously exposed missing ItemStateListener metadata
 still stops in class-reference admission. Its metadata also references file,
 media and AMMS extension APIs.
 
-An additional 12 CLDC 1.1/MIDP 2.0 pairs still stop in preparation. Five hit
-the size limit, six hit class-reference resolution, and one hits
-field-descriptor admission. The pair that exposed TextField, ChoiceGroup,
-and Alert now passes its own protected virtual call and stops when
-allocating `java.lang.StringBuffer`. Its scanned metadata has no
-optional-package class references.
-Another pair passed Form subclass admission and first encounters
-java.util.TimerTask. Its class metadata also references optional media
-types.
+Of the 12 additional CLDC 1.1/MIDP 2.0 pairs, one now completes startup and
+reaches `Active`. A local probe committed edits to two visible TextFields,
+activated a Form command and captured a checkpoint before executing the
+listener. A fresh process resumed the command and produced the same final
+checkpoint bytes. The uninterrupted run also completed `pauseApp`, a second
+`startApp` and `destroyApp`, reaching `Paused`, `Active` and `Destroyed`
+in order. This sample previously stopped at `StringBuffer` allocation.
+
+Across both MIDP versions, the other 22 pairs still stop in preparation.
+Twelve hit class-reference resolution, six hit package limits and four hit
+field-descriptor admission. One MIDP 2.0 pair passed Form subclass admission
+and first encounters `java.util.TimerTask`. Its metadata also references
+optional media types.
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
