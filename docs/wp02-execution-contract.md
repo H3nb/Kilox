@@ -943,12 +943,20 @@ owner, so competing contexts stay blocked until ordinary guest execution
 releases the monitor. The singleton bundle entry point excludes these
 instructions.
 
-The initial access subset is public guest members and private members declared
-in the caller class. The host can prepare public or protected callbacks.
-Protected ordinary guest calls and package access, interface default/static
-methods, interface fields, reflection, `Class`,
-general linkage errors and their timing, `<clinit>`, native hooks, and other
-unsupported forms remain excluded. A non-implementing interface receiver or
+Guest calls admit public methods, private methods declared in the caller,
+and protected methods accessible from the caller's runtime package or
+class hierarchy. Cross-package protected instance calls require a receiver
+compatible with both the symbolic owner and the caller. Resolution uses
+the resolved declaration's accessibility, and virtual selection preserves
+public and protected override semantics. The host separately admits public
+and protected callback roots.
+[JVMS Second Edition §5.4.4](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html)
+[JVMS Second Edition §§4.8.2 and 4.9.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
+
+General package-private method access, interface default/static methods,
+interface fields, reflection, `Class`, general linkage errors and their timing,
+`<clinit>`, and native hooks remain outside this slice.
+A non-implementing interface receiver or
 unavailable/abstract call target stops atomically with an explicit execution
 failure; no Java linkage error is fabricated. Legacy one-class preparers keep
 their existing admission boundaries. Ordinary private and superclass calls may

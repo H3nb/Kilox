@@ -898,6 +898,57 @@ fn protected_field_receiver(
             && environment.is_class_assignable(receiver, caller)
 }
 
+fn is_protected_method(flags: u16) -> bool {
+    flags & 0x0007 == 0x0004
+}
+
+fn check_protected_guest_access(
+    environment: &ClassEnvironment,
+    declaring_owner: ClassId,
+    flags: u16,
+    caller: ClassId,
+    pc: usize,
+) -> Result<bool, PrepareError> {
+    if !is_protected_method(flags) {
+        return Ok(false);
+    }
+    if !matches!(declaring_owner, ClassId::User(_)) {
+        reject_protected_guest_call(flags, pc)?;
+    }
+    if !same_runtime_package(environment, declaring_owner, caller)
+        && !environment.is_class_assignable(caller, declaring_owner)
+    {
+        return Err(error(pc, PrepareErrorKind::InvalidMethodReference));
+    }
+    Ok(true)
+}
+
+fn protected_receiver_owner(
+    environment: &ClassEnvironment,
+    declaring_owner: ClassId,
+    symbolic_owner: ClassId,
+    caller: ClassId,
+) -> Option<ClassId> {
+    if same_runtime_package(environment, declaring_owner, caller) {
+        return Some(symbolic_owner);
+    }
+    if !environment.is_class_assignable(caller, declaring_owner) {
+        return None;
+    }
+
+    // A cross-package protected invocation must satisfy both the symbolic
+    // receiver type and the caller-subclass restriction. The hierarchy makes
+    // legal intersections comparable, so the more specific class expresses
+    // both checks in the call site's existing receiver constraint.
+    if environment.is_class_assignable(symbolic_owner, caller) {
+        Some(symbolic_owner)
+    } else if environment.is_class_assignable(caller, symbolic_owner) {
+        Some(caller)
+    } else {
+        None
+    }
+}
+
 const BOOTSTRAP_CLASS_COUNT: usize = 26;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1480,7 +1531,7 @@ fn is_host_callback_access(flags: u16) -> bool {
 }
 
 fn reject_protected_guest_call(flags: u16, pc: usize) -> Result<(), PrepareError> {
-    if flags & 0x0004 != 0 {
+    if is_protected_method(flags) {
         return Err(error(
             pc,
             PrepareErrorKind::UnsupportedMethod("protected guest invocation unsupported"),
@@ -7056,7 +7107,13 @@ fn prepare_bundle_program(
                         .class(declaring_owner)
                         .expect("declaring class")
                         .methods[target_index];
-                    reject_protected_guest_call(target.access_flags, instruction.pc)?;
+                    check_protected_guest_access(
+                        &environment,
+                        declaring_owner,
+                        target.access_flags,
+                        owner,
+                        instruction.pc,
+                    )?;
                     if target.access_flags & ACC_STATIC == 0
                         || target.access_flags & ACC_PRIVATE != 0 && declaring_owner != owner
                     {
@@ -7225,15 +7282,20 @@ fn prepare_bundle_program(
                                 name,
                                 descriptor,
                             );
-                        if !protected_get_graphics {
-                            reject_protected_guest_call(declaration.access_flags, instruction.pc)?;
-                        }
+                        let protected_guest = !protected_get_graphics
+                            && check_protected_guest_access(
+                                &environment,
+                                resolved_owner,
+                                declaration.access_flags,
+                                owner,
+                                instruction.pc,
+                            )?;
                         let required_access = if resolved_owner == owner {
                             ACC_PRIVATE
                         } else {
                             ACC_PUBLIC
                         };
-                        let access_matches = if protected_get_graphics {
+                        let access_matches = if protected_get_graphics || protected_guest {
                             declaration.access_flags & (ACC_PRIVATE | ACC_STATIC) == 0
                         } else {
                             declaration.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_STATIC)
@@ -7264,7 +7326,7 @@ fn prepare_bundle_program(
                             .expect("method owner")
                             .methods[target_index]
                             .access_flags;
-                        if !protected_get_graphics {
+                        if !protected_get_graphics && !protected_guest {
                             reject_protected_guest_call(target_flags, instruction.pc)?;
                         }
                         if target_owner == ClassId::Midlet {
@@ -7396,9 +7458,14 @@ fn prepare_bundle_program(
                             name,
                             descriptor,
                         );
-                    if !protected_get_graphics {
-                        reject_protected_guest_call(declaration.access_flags, instruction.pc)?;
-                    }
+                    let protected_guest = !protected_get_graphics
+                        && check_protected_guest_access(
+                            &environment,
+                            resolved.0,
+                            declaration.access_flags,
+                            owner,
+                            instruction.pc,
+                        )?;
                     if declaration.access_flags & (ACC_STATIC | ACC_PRIVATE) != 0 {
                         return Err(error(
                             instruction.pc,
@@ -7440,6 +7507,11 @@ fn prepare_bundle_program(
                     }
                     let receiver_owner = if protected_get_graphics {
                         owner
+                    } else if protected_guest {
+                        protected_receiver_owner(&environment, resolved.0, symbolic_owner, owner)
+                            .ok_or_else(|| {
+                                error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
+                            })?
                     } else {
                         symbolic_owner
                     };
@@ -7490,11 +7562,12 @@ fn prepare_bundle_program(
                             .methods[implementation_index];
                         let implementation_flags = implementation.access_flags;
                         let existing_target = implementation.program_method;
-                        if !protected_get_graphics {
+                        if !protected_get_graphics && !protected_guest {
                             reject_protected_guest_call(implementation_flags, instruction.pc)?;
                         }
                         let accessible_visibility = implementation_flags & ACC_PUBLIC != 0
-                            || protected_get_graphics && implementation_flags & 0x0004 != 0;
+                            || (protected_get_graphics || protected_guest)
+                                && is_protected_method(implementation_flags);
                         if !accessible_visibility || implementation_flags & ACC_ABSTRACT != 0 {
                             continue;
                         }

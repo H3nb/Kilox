@@ -3611,6 +3611,80 @@
       "sha256": "1d4ed23144e9742b821d338462ade69601b0382a7b9cafa157a676b67136e35c",
       "expected": "answer()I returns 42 after checking signed decimal input, leading-dot/exponent/D-suffix input padded with ASCII spaces, f suffix, trailing decimal point, largest finite/overflow-to-infinity parsing (including exact max-finite text), minimum subnormal and its exact shortest text, positive and negative underflow, and signed zero by reciprocal sign. Double.toString output is checked for fixed/scientific values around 1e-3 and 1e7, both zero signs, NaN, and both infinities. Invalid syntax must throw NumberFormatException; null must throw NullPointerException, inferred from parseDouble delegating to valueOf and valueOf(String) explicitly specifying NPE. The CLDC Javadoc does not separately settle NaN/Infinity parse tokens or the full whitespace-character set, so the fixture makes no assertion for those inputs and tests U+0020 spaces only. The installed Java 17 oracle returns 42. The public no-arg constructor supports bundle admission. Private static formatted:Ljava/lang/String; holds \"1.7976931348623157E308\" and private static parseFault:Ljava/lang/Object; references the caught NumberFormatException after answer()I; public observer()I returns 17.",
       "specification": "Oracle CLDC 1.1 Double public API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html. parseDouble delegates to valueOf(String); valueOf describes Signopt FloatingPointLiteral per JLS \u00a73.10.2, leading/trailing whitespace, and round-to-nearest conversion. toString(double) specifies NaN/Infinity/zero spellings and fixed notation for magnitudes in [1e-3,1e7), scientific notation otherwise. This original fixture does not redistribute API documentation or implementation code."
+    },
+    {
+      "path": "compiled/protected-invoke/org/j2mevm/protectedproof/ProtectedAccessProof.class",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored protected access and invocation fixture; five package-separated class files with no API stubs",
+      "sources": [
+        {
+          "path": "java/ProtectedBase.java",
+          "bytes": 555,
+          "sha256": "68c922cb7bf00ee4b75272857f322c049a6a970a03d1bc126f833b7faece0984",
+          "compiler_input_sha256": "68c922cb7bf00ee4b75272857f322c049a6a970a03d1bc126f833b7faece0984"
+        },
+        {
+          "path": "java/ProtectedPeer.java",
+          "bytes": 455,
+          "sha256": "163c268dbc2318d40a716caed44194da5ad99ddf81526a1b3f00968b14150e64",
+          "compiler_input_sha256": "163c268dbc2318d40a716caed44194da5ad99ddf81526a1b3f00968b14150e64"
+        },
+        {
+          "path": "java/ProtectedChild.java",
+          "bytes": 815,
+          "sha256": "e8336fbf404850dffc7effb3ccf0b7baf939f0b83b0ff50eafbd038b4a66bef8",
+          "compiler_input_sha256": "e8336fbf404850dffc7effb3ccf0b7baf939f0b83b0ff50eafbd038b4a66bef8"
+        },
+        {
+          "path": "java/UnrelatedProbe.java",
+          "bytes": 375,
+          "sha256": "3924a5c6528344a907849a1ed1b36ac35f0dae5a3fcdc5a5bfc84f4593440de1",
+          "compiler_input_sha256": "3924a5c6528344a907849a1ed1b36ac35f0dae5a3fcdc5a5bfc84f4593440de1"
+        },
+        {
+          "path": "java/ProtectedAccessProof.java",
+          "bytes": 1259,
+          "sha256": "67b60e375a835888d5bdc42fec0a1d7a92bb9b2ca1fb9152cb7a74800d530e2f",
+          "compiler_input_sha256": "67b60e375a835888d5bdc42fec0a1d7a92bb9b2ca1fb9152cb7a74800d530e2f"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; hashes match ECJ input bytes and Git blobs",
+      "compiler_input_note": "All five sources are compiled directly as UTF-8 LF; no external API declarations or implementation classes are used.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/protected-invoke-classes tests/fixtures/java/ProtectedBase.java tests/fixtures/java/ProtectedPeer.java tests/fixtures/java/ProtectedChild.java tests/fixtures/java/UnrelatedProbe.java tests/fixtures/java/ProtectedAccessProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 909,
+      "sha256": "54153e4ec9eeee1019137fb6d8a016f1ebade355fd8cdfca48ae9af5808fce48",
+      "classes": [
+        {
+          "path": "compiled/protected-invoke/org/j2mevm/protectedproof/ProtectedAccessProof.class",
+          "bytes": 909,
+          "sha256": "54153e4ec9eeee1019137fb6d8a016f1ebade355fd8cdfca48ae9af5808fce48"
+        },
+        {
+          "path": "compiled/protected-invoke/org/j2mevm/protectedproof/ProtectedBase.class",
+          "bytes": 387,
+          "sha256": "5f6d43c2caee060de9547fff7e82a7e80fe725b673dd1cc09b5d62bb60f3b18a"
+        },
+        {
+          "path": "compiled/protected-invoke/org/j2mevm/protectedproof/ProtectedPeer.class",
+          "bytes": 415,
+          "sha256": "b96444252930fcd8ca4406ae1d9becb3a36837898c3333940e0990d80b984aff"
+        },
+        {
+          "path": "compiled/protected-invoke/org/j2mevm/protectedproof/other/ProtectedChild.class",
+          "bytes": 549,
+          "sha256": "cddff15f18cbf79fb9cebf5c9539d903d7c1912e28ab1ea48a696e553665a4d1"
+        },
+        {
+          "path": "compiled/protected-invoke/org/j2mevm/protectedproof/other/UnrelatedProbe.class",
+          "bytes": 295,
+          "sha256": "586aa8ec68dc908b7f840b4bca14d57cdfda1cca1589be52d787858c9778e432"
+        }
+      ],
+      "expected": "ProtectedAccessProof.answer()I returns 42. ProtectedBase.ownProtectedCalls(10) exercises a same-class protected invokevirtual and invokestatic and returns 23; same-package ProtectedPeer calls protectedValue on a ProtectedBase receiver (11) and protectedStaticValue (12). Cross-package ProtectedChild calls inherited protectedValue on this and on a ProtectedChild-typed receiver (20 each); its superProtectedValue(I)I emits invokespecial to org/j2mevm/protectedproof/ProtectedBase.protectedValue:(I)I and returns 11. A same-package virtual call with a ProtectedChild receiver dispatches to the override and returns 20. Base.publicProbe()I returns 42. Separate valid roots ProtectedChild.receiverProbe()I and UnrelatedProbe.unrelatedProbe()I each call publicProbe on an actual and statically Base-typed ProtectedBase object and return 42 while publicProbe is public; each call-site owner is org/j2mevm/protectedproof/ProtectedBase.publicProbe:()I. All five classes have public no-argument constructors. These two independent roots support later access-flag mutation tests; no mutated inputs are included.",
+      "specification": "JLS Second Edition \u00a76.6.2 protected member access; JVMS Second Edition \u00a74.8.1 protected receiver constraints and Chapter 6 invocation instructions (invokevirtual, invokespecial, invokestatic). Official cross-checks: https://docs.oracle.com/javase/specs/jls/se6/html/names.html and https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html, https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html. Original source only; no implementation or conformance claim."
     }
   ]
 }

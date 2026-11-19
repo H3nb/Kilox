@@ -188,8 +188,8 @@ modified variants fail preparation. The unmodified class SHA-256 is
 recorded `SessionClock`. It has a protected abstract declaration, a concrete
 protected override, and inherited protected callbacks. The close callback
 is final. The enter, suspend, enter, close sequence produces trace 123124.
-Separate static roots attempt guest virtual, static and superclass calls
-to protected methods and must fail preparation.
+Separate static roots run guest virtual, static and superclass calls to
+protected methods. The virtual path waits for the host clock before returning.
 
 ```text
 java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/protected-callback-classes tests/fixtures/java/ProtectedCallbackBase.java tests/fixtures/java/ProtectedCallbackProof.java tests/fixtures/java/org/j2mevm/probe/SessionClock.java

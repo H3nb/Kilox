@@ -3,7 +3,8 @@ use kilox::{
     classfile::parse_class,
     execution::{
         HostObjectHandle, IntMachine, IntProgram, PrepareError, PrepareErrorKind,
-        ReferenceProgramError, SchedulerActivationError, SchedulerRunStop, Value,
+        ReferenceProgramError, SchedulerActivationError, SchedulerRunStop,
+        SchedulerTerminalOutcome, Value,
     },
     session::{CallbackEntry, HeadlessSession},
     surface::Surface,
@@ -135,16 +136,13 @@ fn legacy_stack_map_is_checked_against_the_executed_method() {
 }
 
 #[test]
-fn protected_guest_calls_are_rejected_before_execution() {
-    use kilox::execution::PackageProgramError;
-    use kilox::session::SessionError;
-
+fn guest_protected_calls_and_host_callback_visibility() {
     for name in [
         b"callProtected".as_slice(),
         b"callProtectedStatic",
         b"callProtectedSuper",
     ] {
-        let result = HeadlessSession::new(
+        let mut session = HeadlessSession::new(
             PROTECTED_JAR,
             &[
                 (b"ProtectedCallbackProof", name, b"()I"),
@@ -152,20 +150,16 @@ fn protected_guest_calls_are_rejected_before_execution() {
             ],
             Surface::new(1, 1, 0).unwrap(),
         )
-        .err();
-        assert!(
-            matches!(
-                &result,
-                Some(SessionError::Program(PackageProgramError::Program(
-                    ReferenceProgramError::Prepare(PrepareError {
-                        kind: PrepareErrorKind::UnsupportedMethod(
-                            "protected guest invocation unsupported"
-                        ),
-                        ..
-                    })
-                )))
-            ),
-            "{name:?}: {result:?}"
+        .unwrap_or_else(|error| panic!("{name:?}: {error:?}"));
+        if name == b"callProtected" {
+            assert_eq!(session.run(100), SchedulerRunStop::Quiescent);
+            session.advance_time(5).unwrap();
+        }
+        assert_eq!(session.run(100), SchedulerRunStop::Complete);
+        let thread = session.scheduler().thread_id_at(0).unwrap();
+        assert_eq!(
+            session.scheduler().thread_terminal_outcome(thread),
+            Some(SchedulerTerminalOutcome::Returned(0))
         );
     }
     for name in [b"secret".as_slice(), b"staticHook"] {
