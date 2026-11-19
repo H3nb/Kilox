@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod byte_io;
 mod command;
+mod game_canvas;
+mod game_canvas_binding;
 mod gc;
 mod java_thread;
 mod lcdui;
@@ -22,6 +24,7 @@ use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use byte_io::{IoCall, IoFault, IoMethod};
 use command::{CommandCall, CommandConstructor};
+use game_canvas_binding::GameCanvasCall;
 use java_thread::{ThreadCall, ThreadConstructor};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
 pub(crate) use rms::{RmsMutation, RmsServiceError};
@@ -69,6 +72,7 @@ const SCHEDULER_BYTE_IO_RUNTIME_VERSION: u16 = 29;
 const SCHEDULER_COMMAND_RUNTIME_VERSION: u16 = 30;
 const SCHEDULER_THREAD_RUNTIME_VERSION: u16 = 31;
 const SCHEDULER_RMS_RUNTIME_VERSION: u16 = 32;
+const SCHEDULER_GAME_CANVAS_RUNTIME_VERSION: u16 = 33;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -526,6 +530,8 @@ enum Op {
     ByteIoInit(IoMethod),
     JavaThread(ThreadCall),
     ThreadInit(ThreadConstructor),
+    GameCanvas(GameCanvasCall),
+    GameCanvasInit,
     LoadInt(usize),
     StoreInt(usize),
     LoadLong(usize),
@@ -641,6 +647,7 @@ enum ClassId {
     Display,
     Displayable,
     Canvas,
+    GameCanvas,
     Command,
     CommandListener,
     OutputStream,
@@ -2098,6 +2105,61 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::GameCanvasInit => {
+                    if !self.constructor
+                        || self.owner != ClassId::GameCanvas
+                        || self.name != b"<init>"
+                        || self.descriptor != b"(Z)V"
+                        || !out.constructor_super_initialized
+                        || !out.stack.is_empty()
+                        || out.locals.get(1).copied().flatten() != Some(VerificationValue::Int)
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
+                    }
+                    vec![index + 1]
+                }
+                Op::GameCanvas(call) => {
+                    let (name, descriptor) = call.signature();
+                    let result = call.result();
+                    if self.owner != ClassId::GameCanvas
+                        || self.constructor
+                        || self.name != name
+                        || self.descriptor != descriptor
+                        || self.parameters.as_slice() != call.parameters()
+                        || self.return_type
+                            != match result {
+                                None => ReturnType::Void,
+                                Some(ValueType::Int) => ReturnType::Int,
+                                Some(ValueType::Reference(class)) => ReturnType::Reference(class),
+                                Some(ValueType::Long) => unreachable!("GameCanvas result"),
+                            }
+                    {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(ClassId::GameCanvas),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if let Some(result) = result {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
                 Op::ByteIo(call) => {
                     for parameter in call.parameters().iter().rev() {
                         if !assignable_to(
@@ -3057,6 +3119,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Displayable
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Canvas => Some(ClassId::Displayable),
+        ClassId::GameCanvas => Some(ClassId::Canvas),
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
@@ -3122,6 +3185,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/ArrayStoreException" => Some(ClassId::ArrayStoreException),
         b"javax/microedition/lcdui/Image" => Some(ClassId::Image),
         b"javax/microedition/lcdui/Graphics" => Some(ClassId::Graphics),
+        b"javax/microedition/lcdui/game/GameCanvas" => Some(ClassId::GameCanvas),
         b"javax/microedition/lcdui/Command" => Some(ClassId::Command),
         b"javax/microedition/lcdui/CommandListener" => Some(ClassId::CommandListener),
         b"javax/microedition/rms/RecordStore" => Some(ClassId::RecordStore),
@@ -3180,6 +3244,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Display
         | ClassId::Displayable
         | ClassId::Canvas
+        | ClassId::GameCanvas
         | ClassId::Command
         | ClassId::CommandListener
         | ClassId::OutputStream
@@ -3285,6 +3350,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Display => Some("javax.microedition.lcdui.Display"),
         ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
         ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
+        ClassId::GameCanvas => Some("javax.microedition.lcdui.game.GameCanvas"),
         ClassId::Command => Some("javax.microedition.lcdui.Command"),
         ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),
         ClassId::OutputStream => Some("java.io.OutputStream"),
@@ -5306,6 +5372,7 @@ fn build_class_environment(
                                 b"javax/microedition/lcdui/Canvas"
                                     | b"javax/microedition/lcdui/Display"
                                     | b"javax/microedition/lcdui/Displayable"
+                                    | b"javax/microedition/lcdui/game/GameCanvas"
                             )
                         })
                     }
@@ -6504,15 +6571,31 @@ fn prepare_bundle_program(
                             .class(resolved_owner)
                             .expect("resolved owner")
                             .methods[resolved_index];
-                        reject_protected_guest_call(declaration.access_flags, instruction.pc)?;
+                        let protected_get_graphics =
+                            game_canvas_binding::permits_protected_get_graphics(
+                                &environment,
+                                owner,
+                                resolved_owner,
+                                declaration.access_flags,
+                                name,
+                                descriptor,
+                            );
+                        if !protected_get_graphics {
+                            reject_protected_guest_call(declaration.access_flags, instruction.pc)?;
+                        }
                         let required_access = if resolved_owner == owner {
                             ACC_PRIVATE
                         } else {
                             ACC_PUBLIC
                         };
+                        let access_matches = if protected_get_graphics {
+                            declaration.access_flags & (ACC_PRIVATE | ACC_STATIC) == 0
+                        } else {
+                            declaration.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_STATIC)
+                                == required_access
+                        };
                         if !environment.is_class_assignable(owner, resolved_owner)
-                            || declaration.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_STATIC)
-                                != required_access
+                            || !access_matches
                         {
                             return Err(invalid_reference());
                         }
@@ -6531,14 +6614,14 @@ fn prepare_bundle_program(
                         } else {
                             (resolved_owner, resolved_index)
                         };
-                        reject_protected_guest_call(
-                            environment
-                                .class(target_owner)
-                                .expect("method owner")
-                                .methods[target_index]
-                                .access_flags,
-                            instruction.pc,
-                        )?;
+                        let target_flags = environment
+                            .class(target_owner)
+                            .expect("method owner")
+                            .methods[target_index]
+                            .access_flags;
+                        if !protected_get_graphics {
+                            reject_protected_guest_call(target_flags, instruction.pc)?;
+                        }
                         if target_owner == ClassId::Midlet {
                             if let Some(notification) =
                                 MidletNotification::resolve(name, descriptor)
@@ -6659,7 +6742,18 @@ fn prepare_bundle_program(
                         .class(resolved.0)
                         .expect("resolved owner")
                         .methods[resolved.1];
-                    reject_protected_guest_call(declaration.access_flags, instruction.pc)?;
+                    let protected_get_graphics =
+                        game_canvas_binding::permits_protected_get_graphics(
+                            &environment,
+                            owner,
+                            resolved.0,
+                            declaration.access_flags,
+                            name,
+                            descriptor,
+                        );
+                    if !protected_get_graphics {
+                        reject_protected_guest_call(declaration.access_flags, instruction.pc)?;
+                    }
                     if declaration.access_flags & (ACC_STATIC | ACC_PRIVATE) != 0 {
                         return Err(error(
                             instruction.pc,
@@ -6699,6 +6793,11 @@ fn prepare_bundle_program(
                             continue;
                         }
                     }
+                    let receiver_owner = if protected_get_graphics {
+                        owner
+                    } else {
+                        symbolic_owner
+                    };
                     let mut targets = Vec::new();
                     let receiver_classes = environment
                         .users
@@ -6719,6 +6818,7 @@ fn prepare_bundle_program(
                         if receiver.is_interface
                             || receiver.is_abstract
                             || !environment.is_assignable(receiver_class, symbolic_owner)
+                            || !environment.is_assignable(receiver_class, receiver_owner)
                         {
                             continue;
                         }
@@ -6738,10 +6838,12 @@ fn prepare_bundle_program(
                             .methods[implementation_index];
                         let implementation_flags = implementation.access_flags;
                         let existing_target = implementation.program_method;
-                        reject_protected_guest_call(implementation_flags, instruction.pc)?;
-                        if implementation_flags & ACC_PUBLIC == 0
-                            || implementation_flags & ACC_ABSTRACT != 0
-                        {
+                        if !protected_get_graphics {
+                            reject_protected_guest_call(implementation_flags, instruction.pc)?;
+                        }
+                        let accessible_visibility = implementation_flags & ACC_PUBLIC != 0
+                            || protected_get_graphics && implementation_flags & 0x0004 != 0;
+                        if !accessible_visibility || implementation_flags & ACC_ABSTRACT != 0 {
                             continue;
                         }
                         let target_id = match existing_target {
@@ -6772,7 +6874,7 @@ fn prepare_bundle_program(
                     }
                     let site_id = call_sites.len();
                     call_sites.push(CallSiteProgram {
-                        owner: symbolic_owner,
+                        owner: receiver_owner,
                         kind: if is_interface_instruction {
                             CallKind::Interface
                         } else {
@@ -7005,6 +7107,9 @@ fn enqueue_bundle_method(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
+    if owner == ClassId::GameCanvas {
+        return game_canvas_binding::enqueue_builtin(owner, member_index, queue, pc);
+    }
     if ui::is_ui_class(owner) {
         return ui::enqueue_builtin(owner, member_index, queue, pc);
     }
@@ -8820,7 +8925,7 @@ impl IntMachine {
         let pressure = self
             .frames
             .last()
-            .and_then(|frame| gc::allocation_need(&self.program, frame, &self.objects, None))
+            .and_then(|frame| gc::allocation_need(self, frame, None))
             .is_some_and(|need| gc::under_pressure(self, need));
         if self.outcome == MachineOutcome::Running && (pressure || gc::incomplete_cleanup(self)) {
             match self.plan_collection(&[], &[]) {
@@ -9011,6 +9116,27 @@ impl IntMachine {
             self.frames[current].stack.pop();
             self.frames[current].position += 1;
             return Step::Advanced { next_pc: self.pc() };
+        }
+        if instruction.op == Op::GameCanvasInit {
+            return match self.initialize_game_canvas(current) {
+                Ok(()) => {
+                    self.frames[current].position += 1;
+                    Step::Advanced { next_pc: self.pc() }
+                }
+                Err(error) => {
+                    self.outcome = MachineOutcome::Failed(error);
+                    Step::Failed(error)
+                }
+            };
+        }
+        if let Op::GameCanvas(call) = instruction.op {
+            return self.step_game_canvas(
+                current,
+                call,
+                instruction.pc,
+                owns_monitor,
+                scheduler.as_ref().map(|c| c.thread_id),
+            );
         }
         if let Op::RmsCall(call) = instruction.op {
             let services = scheduler
@@ -10037,6 +10163,8 @@ impl IntMachine {
             | Op::ByteIoInit(_)
             | Op::JavaThread(_)
             | Op::ThreadInit(_)
+            | Op::GameCanvas(_)
+            | Op::GameCanvasInit
             | Op::Lcdui(_) => {
                 unreachable!("handled or rejected before execution")
             }
@@ -10978,7 +11106,7 @@ impl SchedulerMachine {
                 let records = services
                     .as_deref()
                     .and_then(SessionServiceHandler::rms_records);
-                gc::allocation_need(&self.engine.program, frame, &self.engine.objects, records)
+                gc::allocation_need(&self.engine, frame, records)
             });
         let pressure = need.is_some_and(|need| gc::under_pressure(&self.engine, need))
             || services.is_some()
@@ -12137,6 +12265,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Display => 20,
         ClassId::Displayable => 21,
         ClassId::Canvas => 22,
+        ClassId::GameCanvas => 40,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -12205,6 +12334,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         20 => Ok(ClassId::Display),
         21 => Ok(ClassId::Displayable),
         22 => Ok(ClassId::Canvas),
+        40 => environment
+            .class(ClassId::GameCanvas)
+            .map(|_| ClassId::GameCanvas)
+            .ok_or(CheckpointError::InvalidObjectGraph),
         29 => environment
             .class(ClassId::Command)
             .map(|_| ClassId::Command)
@@ -12640,7 +12773,8 @@ fn uses_reference_checks(program: &IntProgram) -> bool {
 }
 
 fn uses_lcdui(program: &IntProgram) -> bool {
-    program_references_class(program, is_lcdui_class)
+    game_canvas_binding::uses(program)
+        || program_references_class(program, is_lcdui_class)
         || program
             .methods
             .iter()
@@ -12791,7 +12925,9 @@ struct HeapDecodeBudget {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if rms_binding::uses(program) {
+    if game_canvas_binding::uses(program) {
+        SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
+    } else if rms_binding::uses(program) {
         SCHEDULER_RMS_RUNTIME_VERSION
     } else if java_thread::uses(program) {
         SCHEDULER_THREAD_RUNTIME_VERSION
@@ -12936,6 +13072,7 @@ fn encode_scheduler_checkpoint(
                 .as_ref()
                 .ok_or(CheckpointError::UnsupportedState)?,
             features.commands,
+            game_canvas_binding::uses(&machine.engine.program),
         )?;
     }
     let active_monitors = machine
@@ -13116,6 +13253,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_COMMAND_RUNTIME_VERSION
             | SCHEDULER_THREAD_RUNTIME_VERSION
             | SCHEDULER_RMS_RUNTIME_VERSION
+            | SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -13156,6 +13294,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_COMMAND_RUNTIME_VERSION
             | SCHEDULER_THREAD_RUNTIME_VERSION
             | SCHEDULER_RMS_RUNTIME_VERSION
+            | SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -13262,7 +13401,11 @@ fn decode_scheduler_checkpoint(
     }
     validate_heap_counter(&objects, next_object_id)?;
     let ui = if features.ui {
-        Some(ui::decode(&mut reader, features.commands)?)
+        Some(ui::decode(
+            &mut reader,
+            features.commands,
+            game_canvas_binding::uses(program),
+        )?)
     } else {
         None
     };
@@ -13487,6 +13630,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
     MAX_METHODS
         + 6
         + if ui::uses_ui(program) { 16 } else { 0 }
+        + if game_canvas_binding::uses(program) {
+            game_canvas_binding::METHOD_ALLOWANCE
+        } else {
+            0
+        }
         + if command::uses(program) {
             command::METHOD_ALLOWANCE + ui::COMMAND_METHOD_ALLOWANCE
         } else {
@@ -13581,6 +13729,7 @@ fn validate_checkpoint_state(
         if !(matches!(method.owner, ClassId::User(_))
             || byte_io::resumable_frame(method)
             || command::resumable_frame(method)
+            || game_canvas_binding::resumable_frame(method)
             || java_thread::resumable_frame(method))
             || method.constructor
             || method.native_hook.is_some()
@@ -13975,6 +14124,7 @@ fn validate_scheduler_checkpoint_state(
                 || is_prepared_callback(method)
                 || byte_io::resumable_frame(method)
                 || command::resumable_frame(method)
+                || game_canvas_binding::resumable_frame(method)
                 || java_thread::resumable_frame(method))
                 || method.constructor
                 || method.native_hook.is_some()
@@ -14352,6 +14502,7 @@ fn validate_throwable_trace(
         if !matches!(method.owner, ClassId::User(_))
             && !string_constructor_fault
             && !byte_io::generated(method)
+            && !game_canvas_binding::generated(method)
             && !java_thread::generated(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -14440,6 +14591,10 @@ fn validate_throwable_trace(
                 }),
                 _ => false,
             };
+            let implicit_game_canvas_fault = match instruction.op {
+                Op::GameCanvas(call) => call.can_throw(object_class),
+                _ => false,
+            };
             let implicit_copy_fault = instruction.op == Op::ArrayCopy
                 && matches!(
                     object_class,
@@ -14451,6 +14606,7 @@ fn validate_throwable_trace(
                 && !implicit_array_fault
                 && !implicit_string_fault
                 && !implicit_io_fault
+                && !implicit_game_canvas_fault
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
                 && !implicit_arithmetic_fault
@@ -14884,7 +15040,8 @@ fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(),
 fn is_prepared_callback(method: &MethodProgram) -> bool {
     (matches!(method.owner, ClassId::User(_))
         || method.owner == ClassId::Canvas
-            && ui::CALLBACKS.contains(&(method.name.as_slice(), method.descriptor.as_slice())))
+            && ui::CALLBACKS.contains(&(method.name.as_slice(), method.descriptor.as_slice()))
+        || game_canvas_binding::is_default_paint(method))
         && !method.is_static
         && is_host_callback_access(method.access_flags)
         && !method.constructor

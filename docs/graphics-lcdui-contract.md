@@ -713,3 +713,30 @@ the visible Canvas and the prepared callback context. The host reacquires
 scoped handles after restore. Earlier programs retain their checkpoint
 layout. The original command fixture tests callback identity, metadata,
 serialization and fresh-process continuation.
+
+## GameCanvas buffers and keys
+
+Each GameCanvas creates a white mutable buffer at the host's fixed drawable
+dimensions. Its getGraphics calls return separate Graphics objects with
+independent drawing state and a shared destination. The default paint method
+draws this buffer through the supplied Graphics, including its clip and
+translation. Full and regional flushes copy pixels synchronously to the
+visible screen and leave the buffer intact. A flush on a hidden Canvas has
+no effect. [MIDP 2.0 GameCanvas](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/GameCanvas.html)
+
+The host can send ASCII 2, 4, 6, 8 and 5 for up, left, right, down and fire.
+Logical codes -1 through -9 represent up, down, left, right, fire and game
+keys A through D. These codes are a Kilox input policy. A GameCanvas tracks
+each incoming code separately and reports a mask of actions that are held
+or latched by a press since the last poll. Polling clears only the latches.
+Key state starts empty when shown. With suppression enabled, mapped game
+keys update polling state on the LCDUI event lane while ordinary press and
+release callbacks continue. The host input model has no key-repeat events.
+
+Scheduler checkpoint profile 33 keeps the buffer identity, key state and
+suppression setting with the Canvas. Restore checks the buffer type,
+dimensions and identity before changing the target. The original MIDlet
+fixture exercises inherited buffer painting, independent Graphics state,
+full and clipped flush, and a pressed-and-released key that remains latched across
+fresh-process recovery. Device key mapping, variable drawable geometry and
+the remaining Game API classes are outside this slice.

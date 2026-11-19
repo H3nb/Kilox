@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use crate::surface::{Point, Rect};
+use game_canvas_binding::GameCanvasCall;
+
+const GAME_KEY_MASK: u16 = 0x1f66;
+const GAME_KEYS: &[(i32, u8)] = &[
+    (-1, 1),
+    (-2, 6),
+    (-3, 2),
+    (-4, 5),
+    (-5, 8),
+    (-6, 9),
+    (-7, 10),
+    (-8, 11),
+    (-9, 12),
+    (50, 1),
+    (56, 6),
+    (52, 2),
+    (54, 5),
+    (53, 8),
+];
+const PHYSICAL_KEY_MASK: u16 = (1 << GAME_KEYS.len()) - 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct GameCanvasState {
+    pub buffer: ObjectId,
+    pub suppress: bool,
+    pub held: u16,
+    pub latched: u16,
+}
+
+impl GameCanvasState {
+    pub(super) fn note_key(&mut self, pressed: bool, code: i32) {
+        let Some((index, &(_, action))) =
+            GAME_KEYS.iter().enumerate().find(|(_, key)| key.0 == code)
+        else {
+            return;
+        };
+        let physical = 1 << index;
+        if pressed {
+            if self.held & physical == 0 {
+                self.latched |= 1 << action;
+            }
+            self.held |= physical;
+        } else {
+            self.held &= !physical;
+        }
+    }
+
+    fn poll_keys(&mut self) -> i32 {
+        let pressed =
+            GAME_KEYS
+                .iter()
+                .enumerate()
+                .fold(self.latched, |bits, (index, &(_, action))| {
+                    if self.held & (1 << index) != 0 {
+                        bits | (1 << action)
+                    } else {
+                        bits
+                    }
+                });
+        self.latched = 0;
+        i32::from(pressed)
+    }
+
+    pub(super) fn clear_keys(&mut self) {
+        self.held = 0;
+        self.latched = 0;
+    }
+
+    pub(super) fn valid(
+        &self,
+        objects: &[ObjectRecord],
+        dimensions: (u32, u32),
+        shown: bool,
+    ) -> bool {
+        self.held & !PHYSICAL_KEY_MASK == 0
+            && self.latched & !GAME_KEY_MASK == 0
+            && (shown || (self.held | self.latched) == 0)
+            && heap_object(objects, self.buffer).is_some_and(|object| {
+                matches!(&object.body, ObjectBody::Image(image)
+                    if object.class == ClassId::Image
+                    && object.construction_complete
+                    && image.is_mutable()
+                    && image.surface().dimensions() == dimensions
+                    && image.surface().pixels().iter().all(|pixel| pixel >> 24 == 255))
+            })
+    }
+}
+
+/// Canonical logical key codes are a host policy. The numeric keypad has
+/// equivalent directional and fire keys.
+pub(super) fn is_game_key(code: i32) -> bool {
+    GAME_KEYS.iter().any(|&(key, _)| key == code)
+}
+
+impl IntMachine {
+    pub(super) fn initialize_game_canvas(&mut self, frame: usize) -> Result<(), ExecutionError> {
+        let frame = &self.frames[frame];
+        let id = frame
+            .invocation_receiver
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        let suppress = frame.locals[1] != Some(Value::Int(0));
+        let ui = self
+            .ui
+            .as_ref()
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        let canvas = ui
+            .canvas(id)
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        if canvas.game.is_some() {
+            return Err(ExecutionError::InvalidConstructorState);
+        }
+        let (width, height) = ui.screen.dimensions();
+        let buffer = self.call_lcdui(
+            LcduiCall::CreateImage,
+            &[Value::Int(width as i32), Value::Int(height as i32)],
+            None,
+        );
+        let buffer = match buffer {
+            Ok(Some(Value::Object(id))) => id,
+            Err(LcduiFault::Host(reason)) => return Err(reason),
+            _ => return Err(ExecutionError::InvalidConstructorState),
+        };
+        self.ui
+            .as_mut()
+            .and_then(|ui| ui.canvas_mut(id))
+            .expect("constructor Canvas remains registered")
+            .game = Some(GameCanvasState {
+            buffer,
+            suppress,
+            held: 0,
+            latched: 0,
+        });
+        Ok(())
+    }
+
+    pub(super) fn step_game_canvas(
+        &mut self,
+        frame: usize,
+        call: GameCanvasCall,
+        pc: usize,
+        owns_monitor: bool,
+        context_id: Option<u64>,
+    ) -> Step {
+        let count = call.parameters().len() + 1;
+        let start = self.frames[frame].stack.len() - count;
+        let mut args = [Value::Null; 5];
+        args[..count].copy_from_slice(&self.frames[frame].stack[start..]);
+        match self.call_game_canvas(call, &args[..count], context_id) {
+            Ok(value) => {
+                let frame = &mut self.frames[frame];
+                frame.stack.truncate(start);
+                frame.stack.extend(value);
+                frame.position += 1;
+                Step::Advanced { next_pc: self.pc() }
+            }
+            Err(LcduiFault::Guest(class)) => self.throw_implicit_exception(class, pc, owns_monitor),
+            Err(LcduiFault::Host(reason)) => {
+                self.outcome = MachineOutcome::Failed(reason);
+                Step::Failed(reason)
+            }
+        }
+    }
+
+    fn call_game_canvas(
+        &mut self,
+        call: GameCanvasCall,
+        args: &[Value],
+        context_id: Option<u64>,
+    ) -> Result<Option<Value>, LcduiFault> {
+        let id = match args[0] {
+            Value::Object(id) => id,
+            Value::Null => return Err(LcduiFault::Guest(ClassId::NullPointerException)),
+            _ => return Err(ExecutionError::UnsupportedClassOperation.into()),
+        };
+        let ui = self
+            .ui
+            .as_mut()
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let canvas = ui
+            .canvas_mut(id)
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let game = canvas
+            .game
+            .as_mut()
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let buffer = game.buffer;
+        match call {
+            GameCanvasCall::GetGraphics => {
+                self.call_lcdui(LcduiCall::GetGraphics, &[Value::Object(buffer)], context_id)
+            }
+            GameCanvasCall::GetKeyStates => {
+                let pressed = if canvas.shown { game.poll_keys() } else { 0 };
+                Ok(Some(Value::Int(pressed)))
+            }
+            GameCanvasCall::Flush | GameCanvasCall::FlushRegion => {
+                if !canvas.shown {
+                    return Ok(None);
+                }
+                let (width, height) = ui.screen.dimensions();
+                let rect = if call == GameCanvasCall::Flush {
+                    Some(Rect {
+                        origin: Point { x: 0, y: 0 },
+                        width,
+                        height,
+                    })
+                } else {
+                    ui::clipped_region(args, width, height)
+                };
+                if let Some(rect) = rect {
+                    let Some(ObjectRecord {
+                        body: ObjectBody::Image(image),
+                        ..
+                    }) = heap_object(&self.objects, buffer)
+                    else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    let screen = &mut self.ui.as_mut().expect("existing UI").screen;
+                    screen.blit(image.surface(), rect, rect.origin);
+                }
+                Ok(None)
+            }
+            GameCanvasCall::Paint => self.call_lcdui(
+                LcduiCall::DrawImage,
+                &[
+                    args[1],
+                    Value::Object(buffer),
+                    Value::Int(0),
+                    Value::Int(0),
+                    Value::Int(20),
+                ],
+                context_id,
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_aliases_keep_the_action_down_until_both_are_released() {
+        let mut game = GameCanvasState {
+            buffer: ObjectId(1),
+            suppress: false,
+            held: 0,
+            latched: 0,
+        };
+        game.note_key(true, -5);
+        game.note_key(true, 53);
+        game.note_key(false, -5);
+        assert_eq!(game.poll_keys(), 0x100);
+        game.note_key(false, 53);
+        assert_eq!(game.poll_keys(), 0);
+        game.note_key(true, -5);
+        game.clear_keys();
+        assert_eq!(game.poll_keys(), 0);
+    }
+}

@@ -22,11 +22,12 @@ pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
 }
 
 pub(super) fn allocation_need(
-    program: &IntProgram,
+    machine: &IntMachine,
     frame: &IntFrame,
-    objects: &[ObjectRecord],
     records: Option<&crate::session::SessionRecords>,
 ) -> Option<AllocationNeed> {
+    let program = &machine.program;
+    let objects = &machine.objects;
     let instruction = program
         .methods
         .get(frame.method)?
@@ -46,6 +47,11 @@ pub(super) fn allocation_need(
             rms::record_read_allocation(frame, objects, records)
         }
         Op::RmsCall(_) => Some(AllocationNeed::Object),
+        Op::GameCanvasInit => {
+            let (width, height) = machine.ui.as_ref()?.screen.dimensions();
+            Some(AllocationNeed::Image(width as usize * height as usize * 4))
+        }
+        Op::GameCanvas(_) => Some(AllocationNeed::Object),
         Op::NewArray(kind) => {
             let Some(Value::Int(length)) = frame.stack.last() else {
                 return None;
@@ -206,6 +212,9 @@ impl<'a> Marker<'a> {
             if let Some(canvas) = ui.and_then(|ui| ui.canvas(objects[index].id)) {
                 for id in canvas.commands.iter().copied().chain(canvas.listener) {
                     self.object(id)?;
+                }
+                if let Some(game) = &canvas.game {
+                    self.object(game.buffer)?;
                 }
             }
             match &objects[index].body {

@@ -57,7 +57,7 @@ pub(super) fn prepare_command_listeners(
 pub(super) fn is_ui_class(class: ClassId) -> bool {
     matches!(
         class,
-        ClassId::Display | ClassId::Displayable | ClassId::Canvas
+        ClassId::Display | ClassId::Displayable | ClassId::Canvas | ClassId::GameCanvas
     )
 }
 
@@ -176,6 +176,7 @@ impl ClassEnvironment {
                 methods: Vec::new(),
             });
         }
+        game_canvas_binding::register_class(self);
     }
 }
 
@@ -243,6 +244,7 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
             if name == b"paint" { 0x0404 } else { 4 },
         );
     }
+    game_canvas_binding::register_methods(environment);
 }
 
 pub(super) fn enqueue_builtin(
@@ -420,6 +422,7 @@ pub(super) struct CanvasState {
     pub dirty: Option<Rect>,
     pub commands: Vec<ObjectId>,
     pub listener: Option<ObjectId>,
+    pub game: Option<game_canvas::GameCanvasState>,
 }
 
 impl CanvasState {
@@ -431,6 +434,7 @@ impl CanvasState {
             dirty: None,
             commands: Vec::new(),
             listener: None,
+            game: None,
         }
     }
 }
@@ -480,6 +484,10 @@ impl UiState {
 
     pub(super) fn canvas(&self, id: ObjectId) -> Option<&CanvasState> {
         self.canvases.iter().find(|c| c.id == id)
+    }
+
+    pub(super) fn canvas_mut(&mut self, id: ObjectId) -> Option<&mut CanvasState> {
+        self.canvases.iter_mut().find(|canvas| canvas.id == id)
     }
 }
 
@@ -964,6 +972,9 @@ impl SchedulerMachine {
                     .expect("shown Canvas");
                 hidden.shown = false;
                 hidden.dirty = None;
+                if let Some(game) = &mut hidden.game {
+                    game.clear_keys();
+                }
                 return Ok(());
             }
         }
@@ -994,19 +1005,35 @@ impl SchedulerMachine {
         if !canvas.shown {
             return self.start_ui_callback(ui, current, 1, OwnedCallbackArgument::None);
         }
-        if let Some((pressed, code)) = handler.ui_input() {
-            if !completed_input || canvas.dirty.is_none() {
+        let dirty = canvas.dirty;
+        while let Some((pressed, code)) = handler.ui_input() {
+            if completed_input && dirty.is_some() {
+                break;
+            }
+            let suppress = ui
+                .canvas(current)
+                .and_then(|canvas| canvas.game.as_ref())
+                .is_some_and(|game| game.suppress && game_canvas::is_game_key(code));
+            if !suppress {
                 self.start_ui_callback(
                     ui,
                     current,
                     if pressed { 3 } else { 4 },
                     OwnedCallbackArgument::Int(code),
                 )?;
-                handler.consume_ui_input();
+            }
+            if let Some(game) = ui
+                .canvas_mut(current)
+                .and_then(|canvas| canvas.game.as_mut())
+            {
+                game.note_key(pressed, code);
+            }
+            handler.consume_ui_input();
+            if !suppress {
                 return Ok(());
             }
         }
-        if let Some(dirty) = canvas.dirty {
+        if let Some(dirty) = dirty {
             if self.engine.objects.len() >= MAX_OBJECTS {
                 return Err(ExecutionError::ObjectLimitExceeded);
             }
@@ -1083,6 +1110,7 @@ pub(super) fn encode(
     writer: &mut CheckpointWriter,
     ui: &UiState,
     commands: bool,
+    game_canvas: bool,
 ) -> Result<(), CheckpointError> {
     let (width, height) = ui.screen.dimensions();
     writer.u32(width as usize)?;
@@ -1122,6 +1150,15 @@ pub(super) fn encode(
             }
             writer.object_id(canvas.listener.unwrap_or(ObjectId(0)))?;
         }
+        if game_canvas {
+            writer.u8(u8::from(canvas.game.is_some()))?;
+            if let Some(game) = &canvas.game {
+                writer.object_id(game.buffer)?;
+                writer.u8(u8::from(game.suppress))?;
+                writer.u16(usize::from(game.held))?;
+                writer.u16(usize::from(game.latched))?;
+            }
+        }
     }
     writer.u8(u8::from(ui.active.is_some()))?;
     if let Some(active) = ui.active {
@@ -1155,6 +1192,7 @@ fn optional_id(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, Ch
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     commands: bool,
+    game_canvas: bool,
 ) -> Result<UiState, CheckpointError> {
     let width = reader.u32()?;
     let height = reader.u32()?;
@@ -1222,6 +1260,14 @@ pub(super) fn decode(
                 canvas.commands.push(reader.object_id()?);
             }
             canvas.listener = optional_id(reader)?;
+        }
+        if game_canvas && boolean(reader)? {
+            canvas.game = Some(game_canvas::GameCanvasState {
+                buffer: reader.object_id()?,
+                suppress: boolean(reader)?,
+                held: reader.u16()? as u16,
+                latched: reader.u16()? as u16,
+            });
         }
         canvases.push(canvas);
     }
@@ -1307,6 +1353,21 @@ pub(super) fn validate(
             || !canvas.shown && canvas.dirty.is_some()
         {
             return Err(invalid);
+        }
+        if canvas.game.is_some() != is_instance(canvas.id, ClassId::GameCanvas) {
+            return Err(invalid);
+        }
+        if let Some(game) = &canvas.game {
+            if !game.valid(objects, (width, height), canvas.shown)
+                || ui.canvases[..i].iter().any(|other| {
+                    other
+                        .game
+                        .as_ref()
+                        .is_some_and(|other| other.buffer == game.buffer)
+                })
+            {
+                return Err(invalid);
+            }
         }
         if (!commands && (!canvas.commands.is_empty() || canvas.listener.is_some()))
             || canvas.commands.len() > MAX_OBJECTS
@@ -1441,21 +1502,17 @@ pub(super) fn validate(
     Ok(())
 }
 
-fn clipped_region(arguments: &[Value], width: u32, height: u32) -> Option<Rect> {
-    let ints = arguments[1..]
-        .iter()
-        .map(|v| match v {
-            Value::Int(n) => i64::from(*n),
-            _ => unreachable!("verified UI region"),
-        })
-        .collect::<Vec<_>>();
-    if ints[2] <= 0 || ints[3] <= 0 {
+pub(super) fn clipped_region(arguments: &[Value], width: u32, height: u32) -> Option<Rect> {
+    let [_, Value::Int(x), Value::Int(y), Value::Int(w), Value::Int(h)] = arguments else {
+        unreachable!("verified UI region");
+    };
+    if *w <= 0 || *h <= 0 {
         return None;
     }
-    let left = ints[0].max(0);
-    let top = ints[1].max(0);
-    let right = (ints[0] + ints[2]).min(i64::from(width));
-    let bottom = (ints[1] + ints[3]).min(i64::from(height));
+    let left = i64::from(*x).max(0);
+    let top = i64::from(*y).max(0);
+    let right = (i64::from(*x) + i64::from(*w)).min(i64::from(width));
+    let bottom = (i64::from(*y) + i64::from(*h)).min(i64::from(height));
     (left < right && top < bottom).then_some(Rect {
         origin: Point {
             x: left as i32,

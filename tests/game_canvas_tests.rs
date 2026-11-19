@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use kilox::{
+    execution::{HostObjectHandle, Value},
+    session::{KeyInput, MidletRuntime, MidletState, TimedInput},
+    surface::Surface,
+};
+use std::{fs, path::PathBuf, process::Command};
+
+const WHITE: u32 = 0xffff_ffff;
+const RED: u32 = 0xffff_0000;
+const BLACK: u32 = 0xff00_0000;
+const GREEN: u32 = 0xff00_ff00;
+const BLUE: u32 = 0xff00_00ff;
+
+fn runtime() -> MidletRuntime<'static> {
+    MidletRuntime::new(
+        include_bytes!("fixtures/lcdui-game-canvas-45_3.jar"),
+        b"GameCanvasMidlet",
+        Surface::new(4, 1, BLACK).unwrap(),
+    )
+    .unwrap()
+}
+
+fn canvas(vm: &MidletRuntime<'_>) -> HostObjectHandle {
+    vm.session().scheduler().current_canvas().unwrap()
+}
+
+fn integer_field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+    match vm
+        .session()
+        .scheduler()
+        .instance_field(canvas(vm), name, b"I")
+    {
+        Some(Value::Int(value)) => value,
+        _ => panic!("missing GameCanvas field {name:?}"),
+    }
+}
+
+fn keys(vm: &mut MidletRuntime<'_>, events: &[KeyInput]) {
+    let at_nanos = vm.session().timeline().now_nanos();
+    for &key in events {
+        vm.enqueue_input(TimedInput { at_nanos, key }).unwrap();
+    }
+    vm.run(2_000).unwrap();
+}
+
+fn initial_frame(vm: &MidletRuntime<'_>) {
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(vm.session().surface().pixels(), &[WHITE, RED, BLACK, WHITE]);
+    assert_eq!(integer_field(vm, b"paintCalls"), 1);
+    assert_eq!(integer_field(vm, b"keyPressedCalls"), 0);
+    let vm_scheduler = vm.session().scheduler();
+    let handle = |name| {
+        vm_scheduler
+            .instance_object_field(canvas(vm), name, b"Ljavax/microedition/lcdui/Graphics;")
+            .unwrap()
+    };
+    assert_ne!(handle(b"firstGraphics"), handle(b"secondGraphics"));
+}
+
+fn finish(vm: &mut MidletRuntime<'_>) {
+    initial_frame(vm);
+    keys(vm, &[KeyInput::Pressed(i32::from(b'1'))]);
+    assert_eq!(integer_field(vm, b"firstKeyStates"), 0x100);
+    assert_eq!(integer_field(vm, b"secondKeyStates"), 0);
+    assert_eq!(integer_field(vm, b"keyPressedCalls"), 1);
+    assert_eq!(vm.session().surface().pixels(), &[WHITE, RED, BLACK, GREEN]);
+
+    keys(vm, &[KeyInput::Pressed(i32::from(b'*'))]);
+    assert_eq!(vm.session().surface().pixels(), &[BLUE, RED, BLACK, GREEN]);
+    assert_eq!(integer_field(vm, b"paintCalls"), 1);
+
+    keys(vm, &[KeyInput::Pressed(i32::from(b'#'))]);
+    assert_eq!(vm.session().surface().pixels(), &[BLUE, RED, BLACK, GREEN]);
+    assert_eq!(integer_field(vm, b"paintCalls"), 2);
+}
+
+#[test]
+fn game_canvas_process_worker() {
+    let Ok(mode) = std::env::var("KILOX_GAME_CANVAS_MODE") else {
+        return;
+    };
+    let path = PathBuf::from(std::env::var_os("KILOX_GAME_CANVAS_IMAGE").unwrap());
+    let mut vm = runtime();
+    if mode == "produce" {
+        vm.run(2_000).unwrap();
+        vm.request_start().unwrap();
+        vm.run(2_000).unwrap();
+        keys(
+            &mut vm,
+            &[
+                KeyInput::Pressed(i32::from(b'5')),
+                KeyInput::Released(i32::from(b'5')),
+            ],
+        );
+        fs::write(&path, vm.checkpoint().unwrap()).unwrap();
+        finish(&mut vm);
+        fs::write(path.with_extension("expected"), vm.checkpoint().unwrap()).unwrap();
+    } else {
+        assert_eq!(mode, "restore");
+        vm.restore_checkpoint(&fs::read(&path).unwrap()).unwrap();
+        finish(&mut vm);
+        assert_eq!(
+            vm.checkpoint().unwrap(),
+            fs::read(path.with_extension("expected")).unwrap()
+        );
+    }
+}
+
+#[test]
+fn game_canvas_buffer_and_latched_key_survive_fresh_process_restore() {
+    let path = std::env::temp_dir().join(format!(
+        "kilox-game-canvas-{}-{}.image",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    for mode in ["produce", "restore"] {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "game_canvas_process_worker", "--nocapture"])
+            .env("KILOX_GAME_CANVAS_MODE", mode)
+            .env("KILOX_GAME_CANVAS_IMAGE", &path)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success(),
+            "{mode}: {} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+    }
+    fs::remove_file(path.with_extension("expected")).unwrap();
+    fs::remove_file(path).unwrap();
+}
