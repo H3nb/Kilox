@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `bec4288` passed formatting,
-strict all-target Clippy and 555 tests in the locked offline Cargo suite on
+runtime. The application and test code at `e4f8799` passed formatting,
+strict all-target Clippy and 558 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -44,6 +44,10 @@ Windows MSVC.
   support zero-argument and String construction, guest subclasses, and
   checked catch matching. A fresh process resumes `Throwable.getMessage()`
   with the original exception, trace, and message identity.
+- [Guest byte input](cldc-library-coverage.md#guest-byte-input) supports
+  virtual `InputStream` reads, partial transfers after an I/O fault and
+  byte-array streams with a shared backing array. A fresh process recovers
+  the marked stream and its array alias.
 - The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores registered
@@ -121,7 +125,10 @@ and the two constructors.
 The six packages previously blocked by size contain 236–1,096 classes and
 609,222–2,515,446 uncompressed class bytes. All six now reach hierarchy
 resolution under the normal MIDlet limits. They first need
-`ByteArrayInputStream`, `PlayerListener` or another unresolved interface.
+`PlayerListener` or another unresolved interface. The MIDP 2.0 package that
+previously needed `ByteArrayInputStream` now reaches
+`javax.microedition.io.Connection`. Its class metadata also references
+`Connector.open`, `StreamConnection` and the file connection APIs.
 
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
