@@ -9,6 +9,10 @@
 /// not a limit imposed by the Java class-file specification.
 pub const MAX_CLASS_BYTES: usize = 16 * 1024 * 1024;
 
+pub(crate) fn is_supported_version(major: u16, minor: u16) -> bool {
+    major == 45 || ((46..=48).contains(&major) && minor == 0)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
     pub offset: usize,
@@ -550,7 +554,7 @@ pub fn parse_class(input: &[u8]) -> Result<ClassFile<'_>, ParseError> {
     }
     let minor_version = r.u2()?;
     let major_version = r.u2()?;
-    if !(major_version == 45 || ((46..=48).contains(&major_version) && minor_version == 0)) {
+    if !is_supported_version(major_version, minor_version) {
         return Err(r.error(ParseErrorKind::UnsupportedVersion {
             major: major_version,
             minor: minor_version,

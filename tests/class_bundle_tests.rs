@@ -33,6 +33,19 @@ fn run(name: &[u8], expected: i32) -> IntMachine {
     machine
 }
 
+fn minimal_class_with_version(major: u16, minor: u16) -> Vec<u8> {
+    class_with_version(include_bytes!("fixtures/compiled/MinimalClass.class"), major, minor)
+}
+
+fn class_with_version(original: &[u8], major: u16, minor: u16) -> Vec<u8> {
+    // Keep the manifested original class unchanged; vary only its version header.
+    let mut class = original.to_vec();
+    assert_eq!(&class[..4], b"\xca\xfe\xba\xbe");
+    class[4..6].copy_from_slice(&minor.to_be_bytes());
+    class[6..8].copy_from_slice(&major.to_be_bytes());
+    class
+}
+
 #[test]
 fn jar_and_exact_class_bytes_share_a_checkpoint_identity() {
     let mut source = IntMachine::new(
@@ -49,6 +62,67 @@ fn jar_and_exact_class_bytes_share_a_checkpoint_identity() {
     restored.restore_checkpoint(&image).unwrap();
     assert_eq!(source, restored);
     assert_eq!(restored.run(20), Some(42));
+}
+
+#[test]
+fn bundles_execute_legacy_versions_and_allow_mixed_class_versions() {
+    for (major, minor) in [(45, 0), (46, 0), (47, 0)] {
+        let class = minimal_class_with_version(major, minor);
+        let program = IntProgram::prepare_class_bundle_from_bytes(
+            &[&class],
+            b"MinimalClass",
+            b"answer",
+            b"()I",
+        )
+        .unwrap_or_else(|error| panic!("prepare class-file version {major}.{minor}: {error:?}"));
+        assert_eq!(IntMachine::new(program).run(20), Some(42));
+    }
+
+    let mut mixed_classes: Vec<Vec<u8>> = BUNDLE.iter().map(|class| class.to_vec()).collect();
+    mixed_classes[6] = class_with_version(BUNDLE[6], 47, 0);
+    mixed_classes[7] = class_with_version(BUNDLE[7], 45, 3);
+    let mixed_class_refs: Vec<&[u8]> = mixed_classes.iter().map(Vec::as_slice).collect();
+    let program = IntProgram::prepare_class_bundle_from_bytes(
+        &mixed_class_refs,
+        b"BundleRoot",
+        b"process",
+        b"()I",
+    )
+    .unwrap_or_else(|error| panic!("prepare mixed 45.3/47.0 bundle: {error:?}"));
+    assert_eq!(IntMachine::new(program).run(20_000), Some(47));
+}
+
+#[test]
+fn checkpoint_identity_remains_bound_to_exact_class_file_version_bytes() {
+    let class_47 = minimal_class_with_version(47, 0);
+    let mut source = IntMachine::new(
+        IntProgram::prepare_class_bundle_from_bytes(
+            &[&class_47],
+            b"MinimalClass",
+            b"answer",
+            b"()I",
+        )
+        .unwrap(),
+    );
+    source.step();
+    let image = source.checkpoint().unwrap();
+
+    let class_48 = include_bytes!("fixtures/compiled/MinimalClass.class");
+    let mut target = IntMachine::new(
+        IntProgram::prepare_class_bundle_from_bytes(
+            &[class_48],
+            b"MinimalClass",
+            b"answer",
+            b"()I",
+        )
+        .unwrap(),
+    );
+    let before = target.checkpoint().unwrap();
+    assert_eq!(
+        target.restore_checkpoint(&image),
+        Err(CheckpointError::ProgramMismatch)
+    );
+    assert_eq!(target.checkpoint().unwrap(), before);
 }
 
 #[test]

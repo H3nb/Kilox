@@ -20,7 +20,9 @@ use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
 
 use crate::archive::{ArchiveError, PackageArchive};
-use crate::classfile::{parse_class, ClassFile, Code, Constant, Member, ParseError};
+use crate::classfile::{
+    is_supported_version, parse_class, ClassFile, Code, Constant, Member, ParseError,
+};
 
 const MAX_CODE: usize = 4096;
 const MAX_STACK: usize = 64;
@@ -5009,13 +5011,12 @@ fn build_class_environment(
         if midlet && (name.starts_with(b"java/") || name.starts_with(b"javax/")) {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
-        if !matches!(
-            (class.major_version, class.minor_version),
-            (45, 3) | (48, 0)
-        ) {
+        if !is_supported_version(class.major_version, class.minor_version) {
             return Err(error(
                 0,
-                PrepareErrorKind::UnsupportedMethod("class bundle requires version 45.3 or 48.0"),
+                PrepareErrorKind::UnsupportedMethod(
+                    "class bundle requires version 45.x or 46.0 through 48.0",
+                ),
             ));
         }
         if class.access_flags & !CLASS_FLAGS != 0

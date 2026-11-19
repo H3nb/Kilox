@@ -806,15 +806,24 @@ not resolve final CLDC text, the CLDC memory-model crosswalk, or use rights.
 
 ## W21 bounded closed class bundle
 
-The byte-based bundle preparers accept one to 64 class files with exact
-versions 45.3 or 48.0, bounded to 512 KiB total, with one static `()I` root for the singleton
-machine or two to 64 ordered static `()I` roots for the scheduler. Class bytes
-are canonicalized by internal class name. The complete class set and each
-qualified root `(class, name, descriptor)` bind the v7 image. This is one
+The byte-based bundle preparers accept one to 64 class files in the parser's
+legacy version range: 45.x or 46.0, 47.0, or 48.0 (minor 0 for majors 46–48),
+bounded to 512 KiB total, with one static `()I` root for the singleton machine
+or two to 64 ordered static `()I` roots for the scheduler. Class bytes are
+canonicalized by internal class name. The complete class set and each qualified
+root `(class, name, descriptor)` bind the v7 image. This is one
 caller-supplied closed environment, not a JAR reader, filesystem loader,
 general resolver, or class-initialization implementation. Missing or
 unsupported reachable dependencies fail preparation; `<clinit>` remains
 excluded.
+
+This range follows the class-file version admission recorded for CLDC 1.1
+§5.3.1 in the [specification map](specification-map.md#g1-parser-traceability-implementation-scope-not-verification),
+and is applied independently to each class, so a bundle may mix admitted
+versions. Accepting a header version does not establish CLDC preverification or
+type verification. Prepared methods with nested `Code` attributes still fail
+admission, including methods with a legacy `StackMap`; verifier work remains
+separate.
 
 The closed bundle uses two fixed definition contexts: all supplied application
 classes share one context; VM-provided bootstrap/library classes use another.
@@ -824,13 +833,6 @@ An application class named java/io/... therefore gains no package privilege
 over VM library fields. This is a bounded identity/access model, without a
 ClassLoader API or general loading. Guest-to-guest package access remains
 outside the admitted member subset.
-
-Version 45.3 is a local fixture admission choice under the existing
-class-file layout ([JVMS Second Edition §4.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)).
-It exercises the same bounded preparation and execution paths as 48.0.
-Prepared methods with nested `Code` attributes still fail admission, including
-methods with a legacy `StackMap`. This leaves CLDC preverification and broader
-version acceptance open.
 
 This path admits public guest classes, superclass chains, public abstract
 interfaces, supported inherited and hidden instance/static fields, stepped
