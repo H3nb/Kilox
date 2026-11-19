@@ -58,11 +58,12 @@ pub(super) fn is_ui_class(class: ClassId) -> bool {
     matches!(
         class,
         ClassId::Display | ClassId::Displayable | ClassId::Canvas | ClassId::GameCanvas
-    )
+    ) || form_binding::is_class(class)
 }
 
 pub(super) fn uses_ui(program: &IntProgram) -> bool {
-    program_references_class(program, is_ui_class)
+    form::uses(program)
+        || program_references_class(program, is_ui_class)
         || program.methods.iter().any(|m| is_ui_class(m.owner))
 }
 
@@ -562,9 +563,11 @@ impl IntMachine {
                 let next = if arguments[1] == Value::Null {
                     None
                 } else {
-                    Some(self.ui_object(arguments[1], ClassId::Canvas)?)
+                    Some(self.ui_object(arguments[1], ClassId::Displayable)?)
                 };
-                if next.is_some_and(|id| self.ui.as_ref().expect("UI").canvas(id).is_none()) {
+                if next.is_some_and(|id| {
+                    ui.canvas(id).is_none() && form::get(&self.objects, id).is_none()
+                }) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 self.ui.as_mut().expect("UI").pending = Some(next);
@@ -572,16 +575,25 @@ impl IntMachine {
                 Ok(None)
             }
             UiCall::Width | UiCall::Height => {
-                if ui.canvas(receiver).is_none() {
+                let form = form::get(&self.objects, receiver);
+                if ui.canvas(receiver).is_none() && form.is_none() {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 let (width, height) = ui.screen.dimensions();
-                Ok(Some(Value::Int(
-                    if call == UiCall::Width { width } else { height } as i32,
-                )))
+                let size = if call == UiCall::Width {
+                    width
+                } else {
+                    form.map_or(height, |form| {
+                        form::content_height(&self.objects, form, &ui.screen)
+                    })
+                };
+                Ok(Some(Value::Int(size as i32)))
             }
             UiCall::IsShown => Ok(Some(Value::Int(i32::from(
-                ui.canvas(receiver).is_some_and(|c| c.shown),
+                ui.canvas(receiver).is_some_and(|c| c.shown)
+                    || ui.foreground
+                        && ui.current == Some(receiver)
+                        && form::get(&self.objects, receiver).is_some(),
             )))),
             UiCall::AddCommand | UiCall::RemoveCommand | UiCall::SetCommandListener => {
                 let argument = if arguments[1] == Value::Null && call != UiCall::AddCommand {
@@ -784,11 +796,15 @@ impl SchedulerMachine {
 
     /// The single current Canvas, independently of the foreground grant.
     pub fn current_canvas(&self) -> Option<HostObjectHandle> {
-        self.engine
-            .ui
-            .as_ref()?
-            .current
-            .map(|id| self.engine.host_handle(id))
+        let ui = self.engine.ui.as_ref()?;
+        let id = ui.current?;
+        ui.canvas(id).map(|_| self.engine.host_handle(id))
+    }
+
+    /// The applied display selection, including a high-level screen.
+    pub fn current_displayable(&self) -> Option<HostObjectHandle> {
+        let id = self.engine.ui.as_ref()?.current?;
+        Some(self.engine.host_handle(id))
     }
     pub fn display_object(&self) -> Option<HostObjectHandle> {
         self.engine
@@ -978,6 +994,7 @@ impl SchedulerMachine {
                 return Ok(());
             }
         }
+        let previous_visible = ui.current.filter(|_| ui.foreground);
         if let Some(next) = ui.pending.take() {
             if next.is_some() {
                 ui.current = next;
@@ -990,6 +1007,29 @@ impl SchedulerMachine {
             }
             return Ok(());
         };
+        if let Some(form) = form::get(&self.engine.objects, current) {
+            if form.dirty || previous_visible != Some(current) {
+                let scroll = form.scroll;
+                form::paint(&mut self.engine.objects, current, &mut ui.screen, scroll)?;
+            }
+            while let Some((pressed, code)) = handler.ui_input() {
+                if pressed {
+                    let current_scroll = form::get(&self.engine.objects, current)
+                        .expect("live Form")
+                        .scroll;
+                    let requested = match code {
+                        -1 | 50 => current_scroll.saturating_sub(1),
+                        -2 | 56 => current_scroll.saturating_add(1),
+                        _ => current_scroll,
+                    };
+                    if requested != current_scroll {
+                        form::paint(&mut self.engine.objects, current, &mut ui.screen, requested)?;
+                    }
+                }
+                handler.consume_ui_input();
+            }
+            return Ok(());
+        }
         let canvas = ui
             .canvas(current)
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
@@ -1392,16 +1432,17 @@ pub(super) fn validate(
             }
         }
     }
+    let is_displayable = |id| {
+        ui.canvas(id).is_some()
+            || is_instance(id, ClassId::Form) && form::get(objects, id).is_some()
+    };
     if objects.iter().any(|o| {
         program
             .class_environment
             .is_assignable(o.class, ClassId::Canvas)
             && ui.canvas(o.id).is_none()
-    }) || ui.current.is_some_and(|id| ui.canvas(id).is_none())
-        || ui
-            .pending
-            .flatten()
-            .is_some_and(|id| ui.canvas(id).is_none())
+    }) || ui.current.is_some_and(|id| !is_displayable(id))
+        || ui.pending.flatten().is_some_and(|id| !is_displayable(id))
     {
         return Err(invalid);
     }

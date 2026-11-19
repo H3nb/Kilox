@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Guest-owned high-level screen and item state.
+
+use super::{form_binding::Call, *};
+use crate::surface::Surface;
+
+const NAMES: &[&[u8]] = &[
+    b"javax/microedition/lcdui/Screen",
+    b"javax/microedition/lcdui/Form",
+    b"javax/microedition/lcdui/Item",
+    b"javax/microedition/lcdui/StringItem",
+];
+
+pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> bool {
+    classes.iter().any(|class| {
+        let uses_descriptor = |index| {
+            class.utf8_bytes(index).is_some_and(|descriptor| {
+                NAMES.iter().any(|api| {
+                    descriptor.windows(api.len() + 2).any(|part| {
+                        part[0] == b'L'
+                            && part[part.len() - 1] == b';'
+                            && &part[1..part.len() - 1] == *api
+                    })
+                })
+            })
+        };
+        class.constant_pool.iter().any(|entry| match entry {
+            Constant::Class { name_index } => class.utf8_bytes(*name_index).is_some_and(|name| {
+                NAMES.contains(&name) || name.starts_with(b"[") && uses_descriptor(*name_index)
+            }),
+            Constant::NameAndType {
+                descriptor_index, ..
+            } => uses_descriptor(*descriptor_index),
+            _ => false,
+        }) || class
+            .fields
+            .iter()
+            .chain(&class.methods)
+            .any(|member| uses_descriptor(member.descriptor_index))
+    })
+}
+
+pub(super) fn uses(program: &IntProgram) -> bool {
+    program.class_environment.class(ClassId::Form).is_some()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct FormState {
+    pub title: Option<ObjectId>,
+    pub items: Vec<ObjectId>,
+    pub scroll: u32,
+    pub dirty: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct StringItemState {
+    pub label: Option<ObjectId>,
+    pub text: Option<ObjectId>,
+    pub owner: Option<ObjectId>,
+}
+
+pub(super) fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&FormState> {
+    match &heap_object(objects, id)?.body {
+        ObjectBody::Form(state) => Some(state),
+        _ => None,
+    }
+}
+
+pub(super) fn get_mut(objects: &mut [ObjectRecord], id: ObjectId) -> Option<&mut FormState> {
+    match &mut heap_object_mut(objects, id)?.body {
+        ObjectBody::Form(state) => Some(state),
+        _ => None,
+    }
+}
+
+fn item(objects: &[ObjectRecord], id: ObjectId) -> Option<&StringItemState> {
+    match &heap_object(objects, id)?.body {
+        ObjectBody::StringItem(state) => Some(state),
+        _ => None,
+    }
+}
+
+fn item_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut StringItemState {
+    let ObjectBody::StringItem(state) = &mut heap_object_mut(objects, id).expect("live item").body
+    else {
+        unreachable!("verified StringItem");
+    };
+    state
+}
+
+fn string(objects: &[ObjectRecord], id: Option<ObjectId>) -> Option<&[u16]> {
+    match &heap_object(objects, id?)?.body {
+        ObjectBody::String { value, .. } => Some(value.as_units()),
+        _ => None,
+    }
+}
+
+pub(super) fn content_height(objects: &[ObjectRecord], form: &FormState, screen: &Surface) -> u32 {
+    form_render::content_height(screen, string(objects, form.title))
+}
+
+pub(super) fn paint(
+    objects: &mut [ObjectRecord],
+    id: ObjectId,
+    screen: &mut Surface,
+    scroll: u32,
+) -> Result<(), ExecutionError> {
+    let form = get(objects, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let rows = form.items.iter().map(|&id| {
+        let item = item(objects, id).expect("live Form item");
+        (string(objects, item.label), string(objects, item.text))
+    });
+    let scroll = form_render::render(screen, string(objects, form.title), rows, scroll)?;
+    let form = get_mut(objects, id).expect("live Form");
+    form.scroll = scroll;
+    form.dirty = false;
+    Ok(())
+}
+
+fn nullable_object(value: Value) -> Option<ObjectId> {
+    match value {
+        Value::Null => None,
+        Value::Object(id) => Some(id),
+        _ => unreachable!("verified reference"),
+    }
+}
+
+fn index(value: Value, len: usize, insertion: bool) -> Result<usize, LcduiFault> {
+    let Value::Int(value) = value else {
+        unreachable!("verified Form index");
+    };
+    usize::try_from(value)
+        .ok()
+        .filter(|&index| index < len || insertion && index == len)
+        .ok_or(LcduiFault::Guest(ClassId::IndexOutOfBoundsException))
+}
+
+impl IntMachine {
+    pub(super) fn step_form(
+        &mut self,
+        current: usize,
+        call: Call,
+        pc: usize,
+        owns_monitor: bool,
+    ) -> Step {
+        let len = call.parameters().len() + 1;
+        let base = self.frames[current].stack.len() - len;
+        let mut arguments = [Value::Null; 3];
+        arguments[..len].copy_from_slice(&self.frames[current].stack[base..]);
+        match self.call_form(call, &arguments[..len]) {
+            Ok(result) => {
+                let frame = &mut self.frames[current];
+                frame.stack.truncate(base);
+                frame.stack.extend(result);
+                frame.position += 1;
+                Step::Advanced { next_pc: self.pc() }
+            }
+            Err(LcduiFault::Guest(class)) => self.throw_implicit_exception(class, pc, owns_monitor),
+            Err(LcduiFault::Host(error)) => {
+                self.outcome = MachineOutcome::Failed(error);
+                Step::Failed(error)
+            }
+        }
+    }
+
+    fn call_form(&mut self, call: Call, args: &[Value]) -> Result<Option<Value>, LcduiFault> {
+        let receiver =
+            nullable_object(args[0]).ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
+        match call {
+            Call::GetTitle => Ok(Some(
+                get(&self.objects, receiver)
+                    .and_then(|form| form.title)
+                    .map_or(Value::Null, Value::Object),
+            )),
+            Call::FormInit => {
+                let form = get_mut(&mut self.objects, receiver).expect("allocated Form");
+                form.title = nullable_object(args[1]);
+                Ok(None)
+            }
+            Call::StringItemInit => {
+                let item = item_mut(&mut self.objects, receiver);
+                item.label = nullable_object(args[1]);
+                item.text = nullable_object(args[2]);
+                Ok(None)
+            }
+            Call::GetLabel | Call::GetText => {
+                let item = item(&self.objects, receiver).expect("live item");
+                let value = if call == Call::GetLabel {
+                    item.label
+                } else {
+                    item.text
+                };
+                Ok(Some(value.map_or(Value::Null, Value::Object)))
+            }
+            Call::SetLabel | Call::SetText => {
+                let item = item_mut(&mut self.objects, receiver);
+                let value = nullable_object(args[1]);
+                if call == Call::SetLabel {
+                    item.label = value;
+                } else {
+                    item.text = value;
+                }
+                if let Some(owner) = item.owner {
+                    get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
+                }
+                Ok(None)
+            }
+            Call::Size => {
+                let count = get(&self.objects, receiver).expect("live Form").items.len();
+                Ok(Some(Value::Int(count as i32)))
+            }
+            Call::Get | Call::Delete => {
+                let form = get_mut(&mut self.objects, receiver).expect("live Form");
+                let index = index(args[1], form.items.len(), false)?;
+                if call == Call::Get {
+                    return Ok(Some(Value::Object(form.items[index])));
+                }
+                let deleted = form.items.remove(index);
+                form.dirty = true;
+                item_mut(&mut self.objects, deleted).owner = None;
+                Ok(None)
+            }
+            Call::DeleteAll => {
+                let form = get_mut(&mut self.objects, receiver).expect("live Form");
+                if !form.items.is_empty() {
+                    let removed = std::mem::take(&mut form.items);
+                    form.dirty = true;
+                    for id in removed {
+                        item_mut(&mut self.objects, id).owner = None;
+                    }
+                }
+                Ok(None)
+            }
+            Call::AppendItem | Call::Insert | Call::Set | Call::AppendString => {
+                self.put_form_item(call, receiver, args)
+            }
+        }
+    }
+
+    fn put_form_item(
+        &mut self,
+        call: Call,
+        receiver: ObjectId,
+        args: &[Value],
+    ) -> Result<Option<Value>, LcduiFault> {
+        let len = get(&self.objects, receiver).expect("live Form").items.len();
+        let append = matches!(call, Call::AppendItem | Call::AppendString);
+        let index = if append {
+            len
+        } else {
+            index(args[1], len, call == Call::Insert)?
+        };
+        let value = nullable_object(args[if append { 1 } else { 2 }])
+            .ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
+        if call != Call::AppendString
+            && item(&self.objects, value)
+                .expect("live item")
+                .owner
+                .is_some()
+        {
+            return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+        }
+        if call != Call::Set {
+            get_mut(&mut self.objects, receiver)
+                .expect("live Form")
+                .items
+                .try_reserve(1)
+                .map_err(|_| ExecutionError::AllocationFailed)?;
+        }
+        let new_item = if call == Call::AppendString {
+            let id = self.allocate_object(ClassId::StringItem)?;
+            let record = heap_object_mut(&mut self.objects, id).expect("new item");
+            record.construction_complete = true;
+            item_mut(&mut self.objects, id).text = Some(value);
+            id
+        } else {
+            value
+        };
+        let form = get_mut(&mut self.objects, receiver).expect("live Form");
+        let replaced = if call == Call::Set {
+            Some(std::mem::replace(&mut form.items[index], new_item))
+        } else {
+            form.items.insert(index, new_item);
+            None
+        };
+        form.dirty = true;
+        if let Some(id) = replaced {
+            item_mut(&mut self.objects, id).owner = None;
+        }
+        item_mut(&mut self.objects, new_item).owner = Some(receiver);
+        Ok(append.then_some(Value::Int(index as i32)))
+    }
+}
+
+pub(super) fn encode(
+    writer: &mut CheckpointWriter,
+    body: &ObjectBody,
+) -> Result<(), CheckpointError> {
+    let optional = |writer: &mut CheckpointWriter, id: Option<ObjectId>| {
+        writer.object_id(id.unwrap_or(ObjectId(0)))
+    };
+    match body {
+        ObjectBody::Form(form) => {
+            optional(writer, form.title)?;
+            writer.u32(form.scroll as usize)?;
+            writer.u8(u8::from(form.dirty))?;
+            writer.u16(form.items.len())?;
+            for &id in &form.items {
+                writer.object_id(id)?;
+            }
+        }
+        ObjectBody::StringItem(item) => {
+            optional(writer, item.label)?;
+            optional(writer, item.text)?;
+            optional(writer, item.owner)?;
+        }
+        _ => return Err(CheckpointError::InvalidObjectGraph),
+    }
+    Ok(())
+}
+
+pub(super) fn decode(
+    reader: &mut CheckpointReader<'_>,
+    class: ClassId,
+) -> Result<ObjectBody, CheckpointError> {
+    fn optional(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, CheckpointError> {
+        let id = reader.object_id()?;
+        Ok((id.0 != 0).then_some(id))
+    }
+    match class {
+        ClassId::Form => {
+            let title = optional(reader)?;
+            let scroll = reader.u32()? as u32;
+            let dirty = match reader.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(CheckpointError::InvalidEncoding),
+            };
+            let count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+            let mut items = Vec::new();
+            items
+                .try_reserve_exact(count)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for _ in 0..count {
+                items.push(reader.object_id()?);
+            }
+            Ok(ObjectBody::Form(FormState {
+                title,
+                items,
+                scroll,
+                dirty,
+            }))
+        }
+        ClassId::StringItem => Ok(ObjectBody::StringItem(StringItemState {
+            label: optional(reader)?,
+            text: optional(reader)?,
+            owner: optional(reader)?,
+        })),
+        _ => Err(CheckpointError::InvalidObjectGraph),
+    }
+}
+
+pub(super) fn valid(record: &ObjectRecord, objects: &[ObjectRecord]) -> bool {
+    let live_string = |id| {
+        heap_object(objects, id).is_some_and(|object| {
+            object.construction_complete
+                && object.class == ClassId::String
+                && matches!(object.body, ObjectBody::String { .. })
+        })
+    };
+    if record.throwable_trace.is_some() {
+        return false;
+    }
+    match (record.class, &record.body) {
+        (ClassId::Form, ObjectBody::Form(form)) => {
+            let max_lines = (strings::MAX_STRING_BYTES / 2 + 1) * MAX_OBJECTS * 2;
+            form.title.is_none_or(live_string)
+                && form.items.len() < MAX_OBJECTS
+                && form.scroll as usize <= max_lines
+                && form.items.iter().enumerate().all(|(i, &id)| {
+                    !form.items[..i].contains(&id)
+                        && heap_object(objects, id).is_some_and(|object| {
+                            object.construction_complete && object.class == ClassId::StringItem
+                                && matches!(&object.body, ObjectBody::StringItem(item)
+                                    if item.owner == Some(record.id))
+                        })
+                })
+        }
+        (ClassId::StringItem, ObjectBody::StringItem(item)) => {
+            item.label.is_none_or(live_string)
+                && item.text.is_none_or(live_string)
+                && item.owner.is_none_or(|id| {
+                    heap_object(objects, id).is_some_and(|object| {
+                        object.construction_complete && object.class == ClassId::Form
+                            && matches!(&object.body, ObjectBody::Form(form) if form.items.contains(&record.id))
+                    })
+                })
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: u64, class: ClassId, body: ObjectBody) -> ObjectRecord {
+        ObjectRecord {
+            id: ObjectId(id),
+            class,
+            body,
+            construction_complete: true,
+            throwable_trace: None,
+        }
+    }
+
+    #[test]
+    fn checkpoint_form_and_item_must_agree_about_ownership() {
+        let mut objects = vec![
+            record(
+                1,
+                ClassId::Form,
+                ObjectBody::Form(FormState {
+                    items: vec![ObjectId(2)],
+                    ..FormState::default()
+                }),
+            ),
+            record(
+                2,
+                ClassId::StringItem,
+                ObjectBody::StringItem(StringItemState {
+                    owner: Some(ObjectId(1)),
+                    ..StringItemState::default()
+                }),
+            ),
+        ];
+        assert!(objects.iter().all(|record| valid(record, &objects)));
+        item_mut(&mut objects, ObjectId(2)).owner = None;
+        assert!(!valid(&objects[0], &objects));
+        item_mut(&mut objects, ObjectId(2)).owner = Some(ObjectId(1));
+        get_mut(&mut objects, ObjectId(1))
+            .unwrap()
+            .items
+            .push(ObjectId(2));
+        assert!(!valid(&objects[0], &objects));
+        get_mut(&mut objects, ObjectId(1)).unwrap().items.clear();
+        assert!(!valid(&objects[1], &objects));
+    }
+}

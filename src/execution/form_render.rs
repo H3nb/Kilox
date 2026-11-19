@@ -66,17 +66,20 @@ pub(super) fn render<'a>(
         );
     }
 
-    let total_lines = count_content_lines(items.clone(), text_width, font);
-    let visible_lines = visible_line_count(content_height, font.height(), line_step);
-    let max_scroll = total_lines
-        .saturating_sub(visible_lines)
-        .min(u64::from(u32::MAX));
-    let actual_scroll = u64::from(requested_scroll).min(max_scroll);
+    let visible_lines = visible_line_count(content_height, font.height(), line_step) as usize;
+    let scroll = if requested_scroll == 0 || visible_lines == 0 {
+        0
+    } else {
+        let requested = requested_scroll as usize;
+        content_lines(items.clone(), text_width, font)
+            .take(requested.saturating_add(visible_lines))
+            .count()
+            .saturating_sub(visible_lines)
+    };
 
     let mut state = GraphicsState::new(screen);
     let mut graphics =
         Graphics::bind(screen, &mut state).map_err(|_| ExecutionError::InvalidHeapState)?;
-
     if let Some(title) = title {
         draw_title(
             &mut graphics,
@@ -88,50 +91,25 @@ pub(super) fn render<'a>(
         )?;
     }
 
-    let mut absolute_line = 0u64;
-    let mut rendered_line = 0u64;
-    for (label, text) in items {
-        if let Some(label) = label {
-            render_wrapped_text(
-                &mut graphics,
-                label,
-                RowKind::Label,
-                text_width,
-                horizontal_padding,
-                content_top,
-                line_step,
-                actual_scroll,
-                visible_lines,
+    for (row, (text, color)) in content_lines(items, text_width, font)
+        .skip(scroll)
+        .take(visible_lines)
+        .enumerate()
+    {
+        graphics.state_mut().set_color(color);
+        graphics
+            .draw_text(
                 font,
-                &mut absolute_line,
-                &mut rendered_line,
-            )?;
-        }
-        if rendered_line >= visible_lines {
-            break;
-        }
-        if let Some(text) = text {
-            render_wrapped_text(
-                &mut graphics,
                 text,
-                RowKind::Text,
-                text_width,
-                horizontal_padding,
-                content_top,
-                line_step,
-                actual_scroll,
-                visible_lines,
-                font,
-                &mut absolute_line,
-                &mut rendered_line,
-            )?;
-        }
-        if rendered_line >= visible_lines {
-            break;
-        }
+                Point {
+                    x: horizontal_padding as i32,
+                    y: (content_top + row as u32 * line_step) as i32,
+                },
+                0,
+            )
+            .map_err(map_text_error)?;
     }
-
-    Ok(actual_scroll as u32)
+    Ok(scroll as u32)
 }
 
 fn title_row_height(font: BitmapFont) -> u32 {
@@ -153,78 +131,17 @@ fn visible_line_count(viewport_height: u32, line_height: u32, line_step: u32) ->
     1 + u64::from((viewport_height - line_height) / line_step)
 }
 
-fn count_content_lines<'a>(
+fn content_lines<'a>(
     items: impl Iterator<Item = (Option<&'a [u16]>, Option<&'a [u16]>)>,
     width: u32,
     font: BitmapFont,
-) -> u64 {
-    let mut count = 0u64;
-    for (label, text) in items {
-        if let Some(label) = label {
-            count = count.saturating_add(count_wrapped_lines(label, width, font));
-        }
-        if let Some(text) = text {
-            count = count.saturating_add(count_wrapped_lines(text, width, font));
-        }
-    }
-    count
-}
-
-fn count_wrapped_lines(text: &[u16], width: u32, font: BitmapFont) -> u64 {
-    let mut lines = WrappedLines::new(text, width, font);
-    let mut count = 0u64;
-    while lines.next().is_some() {
-        count = count.saturating_add(1);
-    }
-    count
-}
-
-#[derive(Clone, Copy)]
-enum RowKind {
-    Label,
-    Text,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_wrapped_text(
-    graphics: &mut Graphics<'_>,
-    text: &[u16],
-    kind: RowKind,
-    width: u32,
-    horizontal_padding: u32,
-    content_top: u32,
-    line_step: u32,
-    scroll: u64,
-    visible_lines: u64,
-    font: BitmapFont,
-    absolute_line: &mut u64,
-    rendered_line: &mut u64,
-) -> Result<(), ExecutionError> {
-    let mut lines = WrappedLines::new(text, width, font);
-    while let Some(range) = lines.next() {
-        if *absolute_line >= scroll && *rendered_line < visible_lines {
-            let y = u64::from(content_top)
-                .saturating_add(rendered_line.saturating_mul(u64::from(line_step)));
-            let point = Point {
-                x: i32::try_from(horizontal_padding)
-                    .map_err(|_| ExecutionError::InvalidHeapState)?,
-                y: i32::try_from(y).map_err(|_| ExecutionError::InvalidHeapState)?,
-            };
-            graphics.state_mut().set_color(match kind {
-                RowKind::Label => LABEL_COLOR,
-                RowKind::Text => TEXT_COLOR,
-            });
-            graphics
-                .draw_text(font, &text[range], point, 0)
-                .map_err(map_text_error)?;
-            *rendered_line = rendered_line.saturating_add(1);
-        }
-        *absolute_line = absolute_line.saturating_add(1);
-        if *rendered_line >= visible_lines {
-            break;
-        }
-    }
-    Ok(())
+) -> impl Iterator<Item = (&'a [u16], u32)> {
+    items
+        .flat_map(|(label, text)| [(label, LABEL_COLOR), (text, TEXT_COLOR)])
+        .filter_map(|(units, color)| Some((units?, color)))
+        .flat_map(move |(units, color)| {
+            WrappedLines::new(units, width, font).map(move |range| (&units[range], color))
+        })
 }
 
 fn draw_title(
@@ -339,10 +256,7 @@ struct WrappedLines<'a> {
     text: &'a [u16],
     width: u32,
     font: BitmapFont,
-    next: usize,
-    trailing_empty: bool,
-    empty_input_pending: bool,
-    done: bool,
+    next: Option<usize>,
 }
 
 impl<'a> WrappedLines<'a> {
@@ -351,10 +265,7 @@ impl<'a> WrappedLines<'a> {
             text,
             width,
             font,
-            next: 0,
-            trailing_empty: false,
-            empty_input_pending: text.is_empty(),
-            done: false,
+            next: Some(0),
         }
     }
 }
@@ -363,26 +274,7 @@ impl Iterator for WrappedLines<'_> {
     type Item = std::ops::Range<usize>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.done {
-            return None;
-        }
-        if self.empty_input_pending {
-            self.empty_input_pending = false;
-            self.done = true;
-            return Some(0..0);
-        }
-        if self.trailing_empty {
-            self.trailing_empty = false;
-            self.done = true;
-            return Some(self.text.len()..self.text.len());
-        }
-
-        let start = self.next;
-        if start >= self.text.len() {
-            self.done = true;
-            return None;
-        }
-
+        let start = self.next.take()?;
         let mut index = start;
         let mut used_width = 0u32;
         let mut last_space = None;
@@ -393,29 +285,24 @@ impl Iterator for WrappedLines<'_> {
                 if unit == b'\r' as u16 && self.text.get(next) == Some(&(b'\n' as u16)) {
                     next += 1;
                 }
-                self.next = next;
-                self.trailing_empty = next == self.text.len();
+                self.next = Some(next);
                 return Some(start..index);
             }
 
             let next_width = used_width.saturating_add(self.font.char_width(unit));
             if index > start && next_width > self.width {
-                if let Some((end, next)) = last_space {
-                    self.next = next;
-                    return Some(start..end);
-                }
-                self.next = index;
-                return Some(start..index);
+                let end = last_space.unwrap_or(index);
+                self.next = Some(end);
+                return Some(start..end);
             }
 
             used_width = next_width;
             index += 1;
             if unit == b' ' as u16 {
-                last_space = Some((index, index));
+                last_space = Some(index);
             }
         }
 
-        self.done = true;
         Some(start..self.text.len())
     }
 }

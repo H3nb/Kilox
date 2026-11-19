@@ -685,6 +685,45 @@ processes continue timer, clipped repaint and foreground-show images and
 compare exact final lifecycle/session bytes and pixels. This is a bounded
 headless proof, not device, commercial-game, full MIDP or Nokia UI qualification.
 
+## Form and display-only items
+
+The MIDlet bundle can construct and show a Form with plain StringItems.
+The class hierarchy includes Screen and Item. The application can append
+an Item or a String, insert, replace, delete, clear, and retrieve items in
+index order. Appending a String creates a guest StringItem with a null label.
+Label and text getters return the stored guest String identities, and their
+setters invalidate the containing Form if there is one.
+
+An Item belongs to at most one Form. Duplicate insertion and replacement
+with an already owned Item raise IllegalStateException. A null item raises
+NullPointerException, and a bad index raises IndexOutOfBoundsException.
+Failure preserves the list and ownership links. A removed item can be
+inserted into either its previous Form or another Form.
+[Form](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Form.html)
+[Item](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Item.html)
+[StringItem](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/StringItem.html)
+
+Display.setCurrent uses the existing pending selection and foreground
+authority. A live Form renders at the display boundary, without activating
+Canvas callbacks. Its logical viewport reserves a row for a title and
+scrolls wrapped text vertically using the platform up/down key codes.
+This host layout uses the pinned bitmap font and provides a visible indication
+when a title is truncated. Guest dimension queries describe the item area.
+[Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html)
+[MIDP 2.1 maintenance changes](https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf)
+
+The scheduler's host inspection can obtain the current Displayable handle.
+The VM heap owns title, text, label, item order and owner links. The
+collector traces the same links, and scheduler checkpoint profile 36
+validates reciprocal ownership and preserves the selected screen, pixels
+and scroll position. The original Form MIDlet fixture exercises dynamic
+list and text changes and a fresh-process checkpoint.
+
+This slice covers the default StringItem appearance. Item interaction,
+focus, text editing, ItemStateListener delivery, explicit layout
+directives, Form commands, and application subclasses of these high-level
+classes are outside the admitted behavior.
+
 ## Canvas commands
 
 The MIDP 2.0 API contracts define command metadata, reference-based

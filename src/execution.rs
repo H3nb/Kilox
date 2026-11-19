@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod byte_io;
 mod command;
+mod form;
+mod form_binding;
+mod form_render;
 mod game_canvas;
 mod game_canvas_binding;
 mod gc;
@@ -77,6 +80,7 @@ const SCHEDULER_RMS_RUNTIME_VERSION: u16 = 32;
 const SCHEDULER_GAME_CANVAS_RUNTIME_VERSION: u16 = 33;
 const SCHEDULER_FLOAT_RUNTIME_VERSION: u16 = 34;
 const SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION: u16 = 35;
+const SCHEDULER_FORM_RUNTIME_VERSION: u16 = 36;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -537,6 +541,7 @@ enum Op {
     ThreadInit(ThreadConstructor),
     GameCanvas(GameCanvasCall),
     GameCanvasInit,
+    Form(form_binding::Call),
     LoadInt(usize),
     StoreInt(usize),
     LoadLong(usize),
@@ -668,6 +673,10 @@ enum ClassId {
     Displayable,
     Canvas,
     GameCanvas,
+    Screen,
+    Form,
+    Item,
+    StringItem,
     Command,
     CommandListener,
     OutputStream,
@@ -2346,6 +2355,49 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::Form(call) => {
+                    let (name, descriptor) = call.signature();
+                    let result = call.result();
+                    let return_type = match result {
+                        None => ReturnType::Void,
+                        Some(ValueType::Int) => ReturnType::Int,
+                        Some(ValueType::Reference(class)) => ReturnType::Reference(class),
+                        _ => unreachable!("Form result"),
+                    };
+                    if self.owner != call.owner()
+                        || self.name != name
+                        || self.descriptor != descriptor
+                        || self.parameters.as_slice() != call.parameters()
+                        || self.return_type != return_type
+                        || self.constructor != call.is_constructor()
+                        || self.constructor && !out.constructor_super_initialized
+                    {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(call.owner()),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if let Some(result) = result {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
                 Op::ByteIo(call) => {
                     for parameter in call.parameters().iter().rev() {
                         if !assignable_to(
@@ -3354,6 +3406,10 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Canvas => Some(ClassId::Displayable),
         ClassId::GameCanvas => Some(ClassId::Canvas),
+        ClassId::Screen => Some(ClassId::Displayable),
+        ClassId::Form => Some(ClassId::Screen),
+        ClassId::Item => Some(ClassId::Object),
+        ClassId::StringItem => Some(ClassId::Item),
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
@@ -3480,6 +3536,10 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Displayable
         | ClassId::Canvas
         | ClassId::GameCanvas
+        | ClassId::Screen
+        | ClassId::Form
+        | ClassId::Item
+        | ClassId::StringItem
         | ClassId::Command
         | ClassId::CommandListener
         | ClassId::OutputStream
@@ -3586,6 +3646,10 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
         ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
         ClassId::GameCanvas => Some("javax.microedition.lcdui.game.GameCanvas"),
+        ClassId::Screen => Some("javax.microedition.lcdui.Screen"),
+        ClassId::Form => Some("javax.microedition.lcdui.Form"),
+        ClassId::Item => Some("javax.microedition.lcdui.Item"),
+        ClassId::StringItem => Some("javax.microedition.lcdui.StringItem"),
         ClassId::Command => Some("javax.microedition.lcdui.Command"),
         ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),
         ClassId::OutputStream => Some("java.io.OutputStream"),
@@ -5159,7 +5223,7 @@ fn parse_reference_descriptor_type_in(
     environment: &ClassEnvironment,
 ) -> Option<ValueType> {
     match *signature.get(*at)? {
-        b'I' => {
+        b'I' | b'Z' => {
             *at += 1;
             Some(ValueType::Int)
         }
@@ -5635,8 +5699,10 @@ fn build_class_environment(
     rms_binding::register_classes(&mut environment);
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
+    let form_referenced = midlet && form::referenced_in_bundle(class_files);
     if midlet
         && (command_referenced
+            || form_referenced
             || class_files.iter().any(|class| {
                 class.constant_pool.iter().any(|constant| match constant {
                     Constant::Class { name_index } => {
@@ -5655,6 +5721,9 @@ fn build_class_environment(
             }))
     {
         environment.enable_ui();
+        if form_referenced {
+            form_binding::register_classes(&mut environment);
+        }
     }
     if midlet {
         environment.enable_midlet();
@@ -5758,6 +5827,7 @@ fn build_class_environment(
             }
             if is_lcdui_object_class(parent)
                 || matches!(parent, ClassId::Display | ClassId::Displayable)
+                || form_binding::is_class(parent)
             {
                 return Err(error(
                     0,
@@ -6397,6 +6467,9 @@ fn prepare_bundle_program(
     }
 
     ui::register_methods(&mut environment);
+    if environment.class(ClassId::Form).is_some() {
+        form_binding::register_methods(&mut environment);
+    }
 
     for ((owner, member_index), method_id) in &method_ids {
         let declaration = environment
@@ -7078,7 +7151,7 @@ fn prepare_bundle_program(
                         .users
                         .iter()
                         .chain(environment.bootstrap.iter().filter(|c| {
-                            c.id == ClassId::Display
+                            matches!(c.id, ClassId::Display | ClassId::Form | ClassId::StringItem)
                                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayOutputStream
                                     && !c.declared_fields.is_empty())
@@ -7384,6 +7457,16 @@ fn enqueue_bundle_method(
 ) -> Result<usize, PrepareError> {
     if owner == ClassId::GameCanvas {
         return game_canvas_binding::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if form_binding::is_class(owner)
+        || owner == ClassId::Displayable
+            && queue
+                .environment
+                .class(owner)
+                .and_then(|class| class.methods.get(member_index))
+                .is_some_and(|method| method.name == b"getTitle")
+    {
+        return form_binding::enqueue_builtin(owner, member_index, queue, pc);
     }
     if ui::is_ui_class(owner) {
         return ui::enqueue_builtin(owner, member_index, queue, pc);
@@ -7751,6 +7834,8 @@ enum ObjectBody {
     Display {
         midlet: ObjectId,
     },
+    Form(form::FormState),
+    StringItem(form::StringItemState),
     RecordStore {
         name: String,
         opens: u32,
@@ -7817,6 +7902,8 @@ impl ObjectRecord {
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
             | ObjectBody::Display { .. }
+            | ObjectBody::Form(_)
+            | ObjectBody::StringItem(_)
             | ObjectBody::RecordStore { .. } => Some(0),
             ObjectBody::IntArray(values) => values.len().checked_mul(4),
             ObjectBody::ByteArray(values) => Some(values.len()),
@@ -7832,6 +7919,8 @@ impl ObjectRecord {
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
             | ObjectBody::Display { .. }
+            | ObjectBody::Form(_)
+            | ObjectBody::StringItem(_)
             | ObjectBody::RecordStore { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
@@ -8594,13 +8683,14 @@ impl IntMachine {
             class,
             construction_complete: false,
             throwable_trace: None,
-            body: if class == ClassId::String {
-                ObjectBody::String {
+            body: match class {
+                ClassId::String => ObjectBody::String {
                     value: JavaString::empty(),
                     interned: false,
-                }
-            } else {
-                ObjectBody::Instance(fields)
+                },
+                ClassId::Form => ObjectBody::Form(form::FormState::default()),
+                ClassId::StringItem => ObjectBody::StringItem(form::StringItemState::default()),
+                _ => ObjectBody::Instance(fields),
             },
         });
         self.consume_object_id(id);
@@ -9454,6 +9544,9 @@ impl IntMachine {
                 owns_monitor,
                 scheduler.as_ref().map(|c| c.thread_id),
             );
+        }
+        if let Op::Form(call) = instruction.op {
+            return self.step_form(current, call, instruction.pc, owns_monitor);
         }
         if let Op::RmsCall(call) = instruction.op {
             let services = scheduler
@@ -10565,6 +10658,7 @@ impl IntMachine {
             | Op::ThreadInit(_)
             | Op::GameCanvas(_)
             | Op::GameCanvasInit
+            | Op::Form(_)
             | Op::Lcdui(_) => {
                 unreachable!("handled or rejected before execution")
             }
@@ -12685,6 +12779,9 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Displayable => 21,
         ClassId::Canvas => 22,
         ClassId::GameCanvas => 40,
+        ClassId::Form => 41,
+        ClassId::StringItem => 42,
+        ClassId::Screen | ClassId::Item => unreachable!("abstract types have no heap objects"),
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -12757,6 +12854,17 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::GameCanvas)
             .map(|_| ClassId::GameCanvas)
             .ok_or(CheckpointError::InvalidObjectGraph),
+        41 | 42 => {
+            let class = if tag == 41 {
+                ClassId::Form
+            } else {
+                ClassId::StringItem
+            };
+            environment
+                .class(class)
+                .map(|_| class)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         29 => environment
             .class(ClassId::Command)
             .map(|_| ClassId::Command)
@@ -12810,7 +12918,8 @@ fn encode_object_record(
         || (!features.arrays
             && (is_array_class(object.class)
                 || (is_array_exception(object.class)
-                    && !(features.strings && object.class == ClassId::IndexOutOfBoundsException))))
+                    && !((features.strings || features.forms)
+                        && object.class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && object.class == ClassId::CharArray)
         || (!features.object_arrays && object.class == ClassId::ObjectArray)
         || (!features.typed_arrays && matches!(object.class, ClassId::TypedArray(_)))
@@ -12820,7 +12929,8 @@ fn encode_object_record(
         || (!features.lcdui
             && is_lcdui_class(object.class)
             && !((features.byte_io || features.rms)
-                && object.class == ClassId::IllegalArgumentException))
+                && object.class == ClassId::IllegalArgumentException)
+            && !(features.forms && object.class == ClassId::IllegalStateException))
         || (!features.ui && ui::is_ui_class(object.class))
     {
         return Err(CheckpointError::UnsupportedState);
@@ -12837,6 +12947,12 @@ fn encode_object_record(
         }
         ObjectBody::Display { midlet } if features.ui && object.class == ClassId::Display => {
             writer.object_id(*midlet)?;
+        }
+        ObjectBody::Form(_) if features.forms && object.class == ClassId::Form => {
+            form::encode(writer, &object.body)?;
+        }
+        ObjectBody::StringItem(_) if features.forms && object.class == ClassId::StringItem => {
+            form::encode(writer, &object.body)?;
         }
         ObjectBody::RecordStore { name, opens }
             if features.rms && object.class == ClassId::RecordStore =>
@@ -12931,14 +13047,16 @@ fn decode_object_record(
         || (!features.arrays
             && (is_array_class(class)
                 || (is_array_exception(class)
-                    && !(features.strings && class == ClassId::IndexOutOfBoundsException))))
+                    && !((features.strings || features.forms)
+                        && class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && class == ClassId::CharArray)
         || (!features.object_arrays && class == ClassId::ObjectArray)
         || (!features.typed_arrays && matches!(class, ClassId::TypedArray(_)))
         || (!features.arraycopy && !features.typed_arrays && class == ClassId::ArrayStoreException)
         || (!features.lcdui
             && is_lcdui_class(class)
-            && !((features.byte_io || features.rms) && class == ClassId::IllegalArgumentException))
+            && !((features.byte_io || features.rms) && class == ClassId::IllegalArgumentException)
+            && !(features.forms && class == ClassId::IllegalStateException))
         || (!features.ui && ui::is_ui_class(class))
     {
         return Err(CheckpointError::InvalidObjectGraph);
@@ -12979,6 +13097,11 @@ fn decode_object_record(
         ObjectBody::Display {
             midlet: reader.object_id()?,
         }
+    } else if matches!(class, ClassId::Form | ClassId::StringItem) {
+        if !features.forms || !construction_complete {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        form::decode(reader, class)?
     } else if class == ClassId::RecordStore {
         if !features.rms || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -13262,6 +13385,7 @@ fn uses_object_arrays(program: &IntProgram) -> bool {
 struct HeapFeatures {
     floats: bool,
     typed_arrays: bool,
+    forms: bool,
     strings: bool,
     commands: bool,
     byte_io: bool,
@@ -13282,6 +13406,7 @@ impl HeapFeatures {
         Self {
             floats: uses_floats(program),
             typed_arrays: uses_typed_arrays(program),
+            forms: form::uses(program),
             strings: uses_strings(program),
             commands: command::uses(program),
             byte_io: byte_io::uses(program),
@@ -13397,7 +13522,9 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_typed_arrays(program) {
+    if form::uses(program) {
+        SCHEDULER_FORM_RUNTIME_VERSION
+    } else if uses_typed_arrays(program) {
         SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
     } else if uses_floats(program) {
         SCHEDULER_FLOAT_RUNTIME_VERSION
@@ -13733,6 +13860,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
             | SCHEDULER_FLOAT_RUNTIME_VERSION
             | SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_FORM_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -13777,6 +13905,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
             | SCHEDULER_FLOAT_RUNTIME_VERSION
             | SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_FORM_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -14114,6 +14243,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
     MAX_METHODS
         + 6
         + if ui::uses_ui(program) { 16 } else { 0 }
+        + if form::uses(program) {
+            form_binding::METHOD_ALLOWANCE
+        } else {
+            0
+        }
         + if game_canvas_binding::uses(program) {
             game_canvas_binding::METHOD_ALLOWANCE
         } else {
@@ -14983,8 +15117,11 @@ fn validate_throwable_trace(
             && method.constructor
             && index + 1 == trace.len()
             && matches!(instruction.op, Op::StringInit(_));
+        let form_fault = index + 1 == trace.len()
+            && matches!(instruction.op, Op::Form(call) if call.can_throw(object_class));
         if !matches!(method.owner, ClassId::User(_))
             && !string_constructor_fault
+            && !form_fault
             && !byte_io::generated(method)
             && !game_canvas_binding::generated(method)
             && !java_thread::generated(method)
@@ -15093,6 +15230,7 @@ fn validate_throwable_trace(
                 && !implicit_string_fault
                 && !implicit_io_fault
                 && !implicit_game_canvas_fault
+                && !form_fault
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
                 && !implicit_arithmetic_fault
@@ -15232,6 +15370,12 @@ fn validate_object_graph(
         }
         if object.class == ClassId::RecordStore {
             if !features.rms || !rms::valid_body(object, objects) {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            continue;
+        }
+        if matches!(object.class, ClassId::Form | ClassId::StringItem) {
+            if !features.forms || !form::valid(object, objects) {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
             continue;
@@ -16786,6 +16930,7 @@ mod tests {
             HeapFeatures {
                 floats: false,
                 typed_arrays: false,
+                forms: false,
                 byte_io: false,
                 strings: false,
                 commands: false,
@@ -16860,6 +17005,7 @@ mod tests {
                     HeapFeatures {
                         floats: false,
                         typed_arrays: false,
+                        forms: false,
                         byte_io: false,
                         strings: false,
                         commands: false,
@@ -19464,6 +19610,7 @@ mod tests {
         let features = HeapFeatures {
             floats: false,
             typed_arrays: false,
+            forms: false,
             byte_io: false,
             strings: false,
             commands: false,

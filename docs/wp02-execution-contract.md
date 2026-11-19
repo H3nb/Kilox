@@ -852,7 +852,9 @@ and the legacy [field instructions](https://docs.oracle.com/javase/specs/jvms/se
 Stores keep the low bit, the explicit rule in
 [JVMS SE 17 §6.5](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-6.html#jvms-6.5.putfield).
 Checkpoint validation rejects other stored representations before restore.
-This increment covers field descriptors.
+Bundled methods also admit boolean parameters and results as single-word int
+operands, retaining the exact `Z` descriptor when resolving calls.
+[JVMS Second Edition `ireturn`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)
 
 The closed bundle initializes primitive static fields from `ConstantValue`
 for the admitted `I`, `Z`, `J`, and `F` descriptors. The fixed-width

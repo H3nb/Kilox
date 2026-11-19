@@ -51,7 +51,7 @@ pub(super) fn allocation_need(
             let (width, height) = machine.ui.as_ref()?.screen.dimensions();
             Some(AllocationNeed::Image(width as usize * height as usize * 4))
         }
-        Op::GameCanvas(_) => Some(AllocationNeed::Object),
+        Op::GameCanvas(_) | Op::Form(_) => Some(AllocationNeed::Object),
         Op::NewArray(kind) => {
             let Some(Value::Int(length)) = frame.stack.last() else {
                 return None;
@@ -233,6 +233,16 @@ impl<'a> Marker<'a> {
                     GraphicsTarget::Screen { canvas, .. } => self.object(*canvas)?,
                 },
                 ObjectBody::Display { midlet } => self.object(*midlet)?,
+                ObjectBody::Form(form) => {
+                    for id in form.items.iter().copied().chain(form.title) {
+                        self.object(id)?;
+                    }
+                }
+                ObjectBody::StringItem(item) => {
+                    for id in [item.label, item.text, item.owner].into_iter().flatten() {
+                        self.object(id)?;
+                    }
+                }
                 ObjectBody::String { .. }
                 | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
@@ -503,6 +513,19 @@ mod tests {
                     }
                 }
                 ObjectBody::Display { midlet } => midlet.0 += 1,
+                ObjectBody::Form(form) => {
+                    for id in form.items.iter_mut().chain(form.title.iter_mut()) {
+                        id.0 += 1;
+                    }
+                }
+                ObjectBody::StringItem(item) => {
+                    for id in [&mut item.label, &mut item.text, &mut item.owner]
+                        .into_iter()
+                        .flatten()
+                    {
+                        id.0 += 1;
+                    }
+                }
                 ObjectBody::Graphics { target, .. } => match target {
                     GraphicsTarget::Image(image) => image.0 += 1,
                     GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
