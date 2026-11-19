@@ -8,7 +8,9 @@ mod records;
 mod resource_streams;
 mod timeline;
 pub use crate::execution::{CallbackArgument, CallbackEntry};
-pub use midlet::{MidletError, MidletFault, MidletOperation, MidletRuntime, MidletState};
+pub use midlet::{
+    MidletError, MidletFault, MidletOperation, MidletPackageError, MidletRuntime, MidletState,
+};
 pub use pacing::SpeedError;
 pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
@@ -140,6 +142,15 @@ impl<'a> HeadlessSession<'a> {
         surface: Surface,
     ) -> Result<Self, SessionError> {
         let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
+        Self::from_midlet_archive(jar, archive, receiver_class, surface)
+    }
+
+    fn from_midlet_archive(
+        jar: &'a [u8],
+        archive: PackageArchive<'a>,
+        receiver_class: &[u8],
+        surface: Surface,
+    ) -> Result<Self, SessionError> {
         let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, receiver_class)
             .map_err(SessionError::Program)?;
         Self::from_archive(jar, archive, program, surface)

@@ -2,6 +2,9 @@
 //! Single-MIDlet lifecycle control for the local bootstrap subset.
 
 use super::{CallbackArgument, HeadlessSession, SessionError, SpeedError, TimelineError};
+use crate::descriptor::{
+    open_suite_archive, ApplicationDescriptor, DescriptorError, PackageMatchError, SUITE_IDENTITY,
+};
 use crate::execution::{
     MidletNotification, ObjectId, SchedulerActivationError, SchedulerFailure, SchedulerMachine,
     SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
@@ -40,8 +43,21 @@ pub enum MidletFault {
     InvalidCompletion,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MidletPackageError {
+    Descriptor(DescriptorError),
+    Match(PackageMatchError),
+    MissingAttribute(&'static str),
+    UnsupportedConfiguration,
+    UnsupportedProfile,
+    InvalidEntryNumber,
+    MissingEntry(u16),
+    InvalidEntry(u16),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MidletError {
+    Package(MidletPackageError),
     Session(SessionError),
     Timeline(TimelineError),
     Activation(SchedulerActivationError),
@@ -85,6 +101,29 @@ impl Lifecycle {
     }
 }
 
+fn trim_attribute(value: &str) -> &str {
+    value.trim_matches([' ', '\t'])
+}
+
+fn package_midlet_class(entry: &str) -> Option<&str> {
+    let mut fields = entry.split(',').map(trim_attribute);
+    let name = fields.next()?;
+    let _icon = fields.next()?;
+    let class = fields.next()?;
+    if name.is_empty() || fields.next().is_some() {
+        return None;
+    }
+    let identifier_start = |byte: u8| byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'$');
+    class
+        .split('.')
+        .all(|component| {
+            let mut bytes = component.bytes();
+            bytes.next().is_some_and(identifier_start)
+                && bytes.all(|byte| identifier_start(byte) || byte.is_ascii_digit())
+        })
+        .then_some(class)
+}
+
 #[derive(Clone, Copy)]
 struct DestroyRefusal {
     prior: MidletState,
@@ -109,8 +148,85 @@ pub struct MidletRuntime<'a> {
 
 impl<'a> MidletRuntime<'a> {
     pub fn new(jar: &'a [u8], class: &[u8], surface: Surface) -> Result<Self, MidletError> {
-        let mut session =
+        let session =
             HeadlessSession::new_for_midlet(jar, class, surface).map_err(MidletError::Session)?;
+        Self::from_session(jar, class, session)
+    }
+
+    /// Prepare one numbered MIDlet from a caller-supplied JAR and optional UTF-8 JAD.
+    ///
+    /// Accepts CLDC-1.1 and MIDP-2.0 declarations for the bounded pilot.
+    /// JAD attributes take precedence under the untrusted packaging rules.
+    /// The first missing ordinal ends the list. The JAR URL is metadata.
+    /// Package properties are used only for host-side admission and selection.
+    pub fn new_from_package(
+        jar: &'a [u8],
+        jad: Option<&[u8]>,
+        number: u16,
+        surface: Surface,
+    ) -> Result<Self, MidletError> {
+        use MidletPackageError as PackageError;
+
+        let descriptor = jad
+            .map(ApplicationDescriptor::parse)
+            .transpose()
+            .map_err(|error| MidletError::Package(PackageError::Descriptor(error)))?;
+        let (archive, manifest) = match &descriptor {
+            Some(descriptor) => descriptor.open_matching_suite(jar),
+            None => open_suite_archive(jar),
+        }
+        .map_err(|error| MidletError::Package(PackageError::Match(error)))?;
+        for name in SUITE_IDENTITY {
+            if manifest
+                .get(name)
+                .map(trim_attribute)
+                .is_none_or(str::is_empty)
+            {
+                return Err(MidletError::Package(PackageError::MissingAttribute(name)));
+            }
+        }
+
+        let attribute = |name: &str| {
+            descriptor
+                .as_ref()
+                .and_then(|descriptor| descriptor.get(name))
+                .or_else(|| manifest.get(name))
+                .map(trim_attribute)
+        };
+        let required = |name: &'static str| {
+            attribute(name)
+                .filter(|value| !value.is_empty())
+                .ok_or(MidletError::Package(PackageError::MissingAttribute(name)))
+        };
+        if required("MicroEdition-Configuration")? != "CLDC-1.1" {
+            return Err(MidletError::Package(PackageError::UnsupportedConfiguration));
+        }
+        if required("MicroEdition-Profile")? != "MIDP-2.0" {
+            return Err(MidletError::Package(PackageError::UnsupportedProfile));
+        }
+        if number == 0 {
+            return Err(MidletError::Package(PackageError::InvalidEntryNumber));
+        }
+        for ordinal in 1..number {
+            if attribute(&format!("MIDlet-{ordinal}")).is_none() {
+                return Err(MidletError::Package(PackageError::MissingEntry(ordinal)));
+            }
+        }
+        let entry = attribute(&format!("MIDlet-{number}"))
+            .ok_or(MidletError::Package(PackageError::MissingEntry(number)))?;
+        let class = package_midlet_class(entry)
+            .ok_or(MidletError::Package(PackageError::InvalidEntry(number)))?
+            .replace('.', "/");
+        let session = HeadlessSession::from_midlet_archive(jar, archive, class.as_bytes(), surface)
+            .map_err(MidletError::Session)?;
+        Self::from_session(jar, class.as_bytes(), session)
+    }
+
+    fn from_session(
+        jar: &'a [u8],
+        class: &[u8],
+        mut session: HeadlessSession<'a>,
+    ) -> Result<Self, MidletError> {
         session.scheduler.enable_lifecycle_ui_control();
         let mut owned_class = Vec::new();
         owned_class

@@ -3,7 +3,9 @@
 
 use std::collections::{btree_map::Entry, BTreeMap};
 
-use crate::archive::{ArchiveError, ManifestError, PackageArchive};
+use crate::archive::{ArchiveError, ManifestError, ManifestMain, PackageArchive};
+
+pub(crate) const SUITE_IDENTITY: [&str; 3] = ["MIDlet-Name", "MIDlet-Version", "MIDlet-Vendor"];
 
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_ATTRIBUTES: usize = 4096;
@@ -138,8 +140,14 @@ impl<'a> ApplicationDescriptor<'a> {
         &self,
         jar: &'jar [u8],
     ) -> Result<PackageArchive<'jar>, PackageMatchError> {
-        const IDENTITY: [&str; 3] = ["MIDlet-Name", "MIDlet-Version", "MIDlet-Vendor"];
-        for name in IDENTITY
+        self.open_matching_suite(jar).map(|(archive, _)| archive)
+    }
+
+    pub(crate) fn open_matching_suite<'jar>(
+        &self,
+        jar: &'jar [u8],
+    ) -> Result<(PackageArchive<'jar>, ManifestMain), PackageMatchError> {
+        for name in SUITE_IDENTITY
             .into_iter()
             .chain(["MIDlet-Jar-URL", "MIDlet-Jar-Size"])
         {
@@ -157,18 +165,25 @@ impl<'a> ApplicationDescriptor<'a> {
         if size != jar.len() as u64 {
             return Err(PackageMatchError::JarSizeMismatch);
         }
-        let archive = PackageArchive::open(jar).map_err(PackageMatchError::Archive)?;
-        let manifest = archive
-            .manifest_main()
-            .map_err(PackageMatchError::Manifest)?
-            .ok_or(PackageMatchError::MissingManifest)?;
-        for name in IDENTITY {
+        let (archive, manifest) = open_suite_archive(jar)?;
+        for name in SUITE_IDENTITY {
             if manifest.get(name) != self.get(name) {
                 return Err(PackageMatchError::IdentityMismatch(name));
             }
         }
-        Ok(archive)
+        Ok((archive, manifest))
     }
+}
+
+pub(crate) fn open_suite_archive(
+    jar: &[u8],
+) -> Result<(PackageArchive<'_>, ManifestMain), PackageMatchError> {
+    let archive = PackageArchive::open(jar).map_err(PackageMatchError::Archive)?;
+    let manifest = archive
+        .manifest_main()
+        .map_err(PackageMatchError::Manifest)?
+        .ok_or(PackageMatchError::MissingManifest)?;
+    Ok((archive, manifest))
 }
 
 #[cfg(test)]

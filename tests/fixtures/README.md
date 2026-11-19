@@ -1907,6 +1907,11 @@ script checks the two-class allowlist/version and fixes ZIP timestamps. API
 classes and compiler binaries are excluded. The manifest records normalized
 source/compiler-input, class, JAR and original PNG hashes and expected results.
 
+The composition test harness wraps the unchanged original class entries in a
+package with an original manifest and generates a matching UTF-8 JAD. The JAD
+overrides the second entry's class. Both the producer and the fresh-process
+restorer select that ordinal through `MidletRuntime::new_from_package`.
+
 The host captures phase 1 before the factory and phase 2 after Image storage,
 with paint still active and a key queued for virtual time 7. Pause preserves
 all checkpoint bytes; a 250% host rate scales elapsed times 3 then 1 to virtual

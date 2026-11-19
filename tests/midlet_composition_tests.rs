@@ -1,19 +1,114 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::{
+    archive::PackageArchive,
+    descriptor::PackageMatchError,
     execution::{HostObjectHandle, SchedulerRunStop, Value},
-    session::{KeyInput, MidletRuntime, TimedInput},
+    session::{KeyInput, MidletError, MidletPackageError, MidletRuntime, MidletState, TimedInput},
     surface::Surface,
 };
+use std::io::Write;
+use std::sync::OnceLock;
 
-const JAR: &[u8] = include_bytes!("fixtures/midlet-composition-45_3.jar");
+const COMPOSITION_CLASSES: &[u8] = include_bytes!("fixtures/midlet-composition-45_3.jar");
+
+fn surface() -> Surface {
+    Surface::new(3, 2, 0xff00_0000).unwrap()
+}
+
+fn suite_jar() -> &'static [u8] {
+    static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
+    SUITE.get_or_init(|| {
+        let classes = PackageArchive::open(COMPOSITION_CLASSES).unwrap();
+        let manifest = b"Manifest-Version: 1.0\n\
+MIDlet-Name: Composition Suite\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.0\n\
+MIDlet-1: Composition, , CompositionMidlet\n\
+MIDlet-2: Override Class, , CompositionCanvas\n\
+MIDlet-4: After Gap, , CompositionMidlet\n\n";
+        let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+        let resources = classes
+            .names()
+            .map(|name| (name, classes.read(name).unwrap().unwrap()));
+        let manifest_entry = (
+            "META-INF/MANIFEST.MF",
+            std::borrow::Cow::Borrowed(&manifest[..]),
+        );
+        for (name, bytes) in std::iter::once(manifest_entry).chain(resources) {
+            let (entry, config) = archive.new_file(name).start().unwrap();
+            let mut writer = config.wrap(entry);
+            writer.write_all(&bytes).unwrap();
+            let (entry, descriptor) = writer.finish().unwrap();
+            entry.finish(descriptor).unwrap();
+        }
+        archive.finish().unwrap()
+    })
+}
+
+fn jad(jar_size: usize, extra: &str) -> String {
+    format!(
+        "MIDlet-Name: Composition Suite\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MIDlet-Jar-URL: composition.jar\n\
+MIDlet-Jar-Size: {jar_size}\n{extra}"
+    )
+}
 
 fn runtime() -> MidletRuntime<'static> {
-    MidletRuntime::new(
-        JAR,
-        b"CompositionMidlet",
-        Surface::new(3, 2, 0xff00_0000).unwrap(),
-    )
-    .unwrap()
+    let jar = suite_jar();
+    let descriptor = jad(jar.len(), "MIDlet-2: Composition, , CompositionMidlet\n");
+    MidletRuntime::new_from_package(jar, Some(descriptor.as_bytes()), 2, surface()).unwrap()
+}
+
+#[test]
+fn manifest_only_package_launch_runs_midlet_lifecycle() {
+    let mut vm = MidletRuntime::new_from_package(suite_jar(), None, 1, surface()).unwrap();
+    assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+    assert!(canvas(&vm).is_none());
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert!(canvas(&vm).is_some());
+}
+
+#[test]
+fn package_launch_rejects_invalid_metadata_before_execution() {
+    let jar = suite_jar();
+    assert!(matches!(
+        MidletRuntime::new_from_package(jar, None, 4, surface()),
+        Err(MidletError::Package(MidletPackageError::MissingEntry(3)))
+    ));
+    assert!(matches!(
+        MidletRuntime::new_from_package(jar, None, 2, surface()),
+        Err(MidletError::Session(_))
+    ));
+    for (size, attributes, expected) in [
+        (
+            jar.len() - 1,
+            "",
+            MidletPackageError::Match(PackageMatchError::JarSizeMismatch),
+        ),
+        (
+            jar.len(),
+            "MicroEdition-Profile: MIDP-3.0\n",
+            MidletPackageError::UnsupportedProfile,
+        ),
+        (
+            jar.len(),
+            "MIDlet-1: Invalid, , org..CompositionMidlet\n",
+            MidletPackageError::InvalidEntry(1),
+        ),
+    ] {
+        let descriptor = jad(size, attributes);
+        assert!(matches!(
+            MidletRuntime::new_from_package(jar, Some(descriptor.as_bytes()), 1, surface()),
+            Err(MidletError::Package(error)) if error == expected
+        ));
+    }
 }
 
 fn canvas(vm: &MidletRuntime<'_>) -> Option<HostObjectHandle> {

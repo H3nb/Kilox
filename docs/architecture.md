@@ -66,9 +66,24 @@ provides the descriptor syntax. `open_matching_archive` requires nonempty
 values for its five mandatory attributes, checks the declared byte length
 against caller-supplied JAR bytes, opens the bounded archive and compares
 name, version and vendor with its CRC-checked manifest. The method returns
-the indexed archive. Transport, URL/version syntax, property precedence,
-signatures, profile requirements and MIDlet entry selection need further
-validation before installation.
+the indexed archive.
+
+`MidletRuntime::new_from_package` launches one numbered entry from local JAR
+bytes and an optional UTF-8 JAD. It follows the JSR 118 MIDP 2.0 package
+sections on the manifest, application descriptor and MIDlet attributes.
+Identity must match for a supplied JAD. Its other attributes override manifest
+defaults for this untrusted runtime. The first missing ordinal ends the list.
+The selected entry needs a display name and a dotted ASCII class name. The
+existing bundle preparer checks the selected class and its public no-argument
+constructor. The launcher currently admits requests for CLDC-1.1 and MIDP-2.0
+as the declared configuration and sole profile.
+
+The host supplies the bytes directly. The URL stays metadata, and icon
+resolution, installation, signature validation, guest application properties
+and concurrent MIDlets in a shared suite remain open. The JAD is borrowed for
+selection only. Recovery binds the exact JAR and selected class through the
+existing session and program identity. There is no JAD-dependent guest state
+in this slice.
 
 ## 3. Early target and exclusions
 
