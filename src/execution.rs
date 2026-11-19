@@ -70,6 +70,7 @@ const FLOAT_CHECKPOINT_RUNTIME_VERSION: u16 = 21;
 const TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 22;
 const FORM_CHECKPOINT_RUNTIME_VERSION: u16 = 23;
 const TEXT_FIELD_CHECKPOINT_RUNTIME_VERSION: u16 = 24;
+const BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 25;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -85,6 +86,7 @@ const SCHEDULER_FLOAT_RUNTIME_VERSION: u16 = 34;
 const SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION: u16 = 35;
 const SCHEDULER_FORM_RUNTIME_VERSION: u16 = 36;
 const SCHEDULER_TEXT_FIELD_RUNTIME_VERSION: u16 = 37;
+const SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION: u16 = 38;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -667,6 +669,7 @@ enum ClassId {
     MidletStateChangeException,
     IntArray,
     ByteArray,
+    BooleanArray,
     CharArray,
     ObjectArray,
     IndexOutOfBoundsException,
@@ -707,6 +710,7 @@ enum ClassId {
 enum ArrayKind {
     Int,
     Byte,
+    Boolean,
     Char,
     Reference,
 }
@@ -716,6 +720,7 @@ impl ArrayKind {
         match self {
             Self::Int => ClassId::IntArray,
             Self::Byte => ClassId::ByteArray,
+            Self::Boolean => ClassId::BooleanArray,
             Self::Char => ClassId::CharArray,
             Self::Reference => ClassId::ObjectArray,
         }
@@ -723,7 +728,7 @@ impl ArrayKind {
     fn element_bytes(self) -> usize {
         match self {
             Self::Int => 4,
-            Self::Byte => 1,
+            Self::Byte | Self::Boolean => 1,
             Self::Char => 2,
             Self::Reference => 8,
         }
@@ -735,6 +740,7 @@ fn is_array_class(class: ClassId) -> bool {
         class,
         ClassId::IntArray
             | ClassId::ByteArray
+            | ClassId::BooleanArray
             | ClassId::CharArray
             | ClassId::ObjectArray
             | ClassId::TypedArray(_)
@@ -814,7 +820,7 @@ fn protected_field_receiver(
             && environment.is_class_assignable(receiver, caller)
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 24;
+const BOOTSTRAP_CLASS_COUNT: usize = 25;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -894,6 +900,11 @@ impl ClassEnvironment {
             ),
             (ClassId::IntArray, b"[I".as_slice(), Some(ClassId::Object)),
             (ClassId::ByteArray, b"[B".as_slice(), Some(ClassId::Object)),
+            (
+                ClassId::BooleanArray,
+                b"[Z".as_slice(),
+                Some(ClassId::Object),
+            ),
             (ClassId::CharArray, b"[C".as_slice(), Some(ClassId::Object)),
             (
                 ClassId::ObjectArray,
@@ -1750,6 +1761,7 @@ impl MethodProgram {
                     let atype = operand(bytes, at, pc)?;
                     pc += 1;
                     Op::NewArray(match atype {
+                        4 => ArrayKind::Boolean,
                         5 => ArrayKind::Char,
                         8 => ArrayKind::Byte,
                         10 => ArrayKind::Int,
@@ -1757,7 +1769,7 @@ impl MethodProgram {
                             return Err(error(
                                 at,
                                 PrepareErrorKind::UnsupportedMethod(
-                                    "newarray supports byte and int only",
+                                    "unsupported newarray element type",
                                 ),
                             ))
                         }
@@ -2602,7 +2614,10 @@ impl MethodProgram {
                                     error(instruction.pc, PrepareErrorKind::TypeMismatch)
                                 })?
                         }
-                        VerificationValue::Reference(array) if array == kind.class() => {
+                        VerificationValue::Reference(array)
+                            if array == kind.class()
+                                || (kind == ArrayKind::Byte && array == ClassId::BooleanArray) =>
+                        {
                             VerificationValue::Int
                         }
                         _ => return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch)),
@@ -3410,6 +3425,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Midlet
         | ClassId::IntArray
         | ClassId::ByteArray
+        | ClassId::BooleanArray
         | ClassId::CharArray
         | ClassId::ObjectArray
         | ClassId::TypedArray(_)
@@ -3482,6 +3498,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/Thread" => Some(ClassId::Thread),
         b"[I" => Some(ClassId::IntArray),
         b"[B" => Some(ClassId::ByteArray),
+        b"[Z" => Some(ClassId::BooleanArray),
         b"[C" => Some(ClassId::CharArray),
         b"[Ljava/lang/Object;" => Some(ClassId::ObjectArray),
         b"java/lang/IndexOutOfBoundsException" => Some(ClassId::IndexOutOfBoundsException),
@@ -3535,6 +3552,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::User(_)
         | ClassId::IntArray
         | ClassId::ByteArray
+        | ClassId::BooleanArray
         | ClassId::CharArray
         | ClassId::ObjectArray
         | ClassId::TypedArray(_)
@@ -3649,6 +3667,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         }
         ClassId::IntArray => Some("[I"),
         ClassId::ByteArray => Some("[B"),
+        ClassId::BooleanArray => Some("[Z"),
         ClassId::CharArray => Some("[C"),
         ClassId::ObjectArray => Some("[Ljava/lang/Object;"),
         ClassId::IndexOutOfBoundsException => Some("java.lang.IndexOutOfBoundsException"),
@@ -5313,7 +5332,7 @@ fn parse_reference_descriptor_type(
     guest_name: &[u8],
 ) -> Option<ValueType> {
     match *signature.get(*at)? {
-        b'I' => {
+        b'I' | b'Z' => {
             *at += 1;
             Some(ValueType::Int)
         }
@@ -5333,6 +5352,7 @@ fn parse_reference_descriptor_type(
                 let class = match remaining.get(1)? {
                     b'I' => ClassId::IntArray,
                     b'B' => ClassId::ByteArray,
+                    b'Z' => ClassId::BooleanArray,
                     b'C' => ClassId::CharArray,
                     _ => return None,
                 };
@@ -5360,11 +5380,12 @@ fn parse_reference_descriptor_type(
 
 fn parse_guest_field_descriptor(descriptor: &[u8], guest_name: &[u8]) -> Option<ValueType> {
     match descriptor {
-        b"I" => Some(ValueType::Int),
+        b"I" | b"Z" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
         b"F" => Some(ValueType::Float),
         b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
         b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
+        b"[Z" => Some(ValueType::Reference(ClassId::BooleanArray)),
         b"[C" => Some(ValueType::Reference(ClassId::CharArray)),
         b"[Ljava/lang/Object;" => Some(ValueType::Reference(ClassId::ObjectArray)),
         _ if !descriptor.contains(&b'[')
@@ -7855,6 +7876,7 @@ enum ObjectBody {
     Instance(Vec<Value>),
     IntArray(Box<[i32]>),
     ByteArray(Box<[i8]>),
+    BooleanArray(Box<[bool]>),
     CharArray(Box<[u16]>),
     // Zero is the reserved null ObjectId; all live guest identities are nonzero.
     ReferenceArray(Box<[ObjectId]>),
@@ -7947,6 +7969,7 @@ impl ObjectRecord {
             | ObjectBody::RecordStore { .. } => Some(0),
             ObjectBody::IntArray(values) => values.len().checked_mul(4),
             ObjectBody::ByteArray(values) => Some(values.len()),
+            ObjectBody::BooleanArray(values) => Some(values.len()),
             ObjectBody::CharArray(values) => values.len().checked_mul(2),
             ObjectBody::ReferenceArray(values) => values.len().checked_mul(8),
         }
@@ -7965,6 +7988,7 @@ impl ObjectRecord {
             | ObjectBody::RecordStore { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
+            ObjectBody::BooleanArray(values) => Some(values.len()),
             ObjectBody::CharArray(values) => Some(values.len()),
             ObjectBody::ReferenceArray(values) => Some(values.len()),
         }
@@ -8520,6 +8544,9 @@ impl IntMachine {
                 ObjectBody::ByteArray(values) => {
                     values.copy_within(source_offset..source_end, destination_offset)
                 }
+                ObjectBody::BooleanArray(values) => {
+                    values.copy_within(source_offset..source_end, destination_offset)
+                }
                 ObjectBody::CharArray(values) => {
                     values.copy_within(source_offset..source_end, destination_offset)
                 }
@@ -8557,6 +8584,9 @@ impl IntMachine {
                     [destination_offset..destination_end]
                     .copy_from_slice(&from[source_offset..source_end]),
                 (ObjectBody::ByteArray(from), ObjectBody::ByteArray(to)) => to
+                    [destination_offset..destination_end]
+                    .copy_from_slice(&from[source_offset..source_end]),
+                (ObjectBody::BooleanArray(from), ObjectBody::BooleanArray(to)) => to
                     [destination_offset..destination_end]
                     .copy_from_slice(&from[source_offset..source_end]),
                 (ObjectBody::CharArray(from), ObjectBody::CharArray(to)) => to
@@ -8626,6 +8656,7 @@ impl IntMachine {
         let kind = match class {
             ClassId::IntArray => ArrayKind::Int,
             ClassId::ByteArray => ArrayKind::Byte,
+            ClassId::BooleanArray => ArrayKind::Boolean,
             ClassId::CharArray => ArrayKind::Char,
             ClassId::ObjectArray | ClassId::TypedArray(_) => ArrayKind::Reference,
             _ => unreachable!("verified array allocation"),
@@ -8647,6 +8678,14 @@ impl IntMachine {
                     .map_err(|_| ExecutionError::AllocationFailed)?;
                 values.resize(length, 0);
                 ObjectBody::ByteArray(values.into_boxed_slice())
+            }
+            ArrayKind::Boolean => {
+                let mut values = Vec::new();
+                values
+                    .try_reserve_exact(length)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                values.resize(length, false);
+                ObjectBody::BooleanArray(values.into_boxed_slice())
             }
             ArrayKind::Char => {
                 let mut values = Vec::new();
@@ -10263,6 +10302,7 @@ impl IntMachine {
                 },
                 Op::ArrayLoad(ArrayKind::Byte) => match &object.body {
                     ObjectBody::ByteArray(values) => Some(Value::Int(i32::from(values[index]))),
+                    ObjectBody::BooleanArray(values) => Some(Value::Int(i32::from(values[index]))),
                     _ => unreachable!("verified byte array"),
                 },
                 Op::ArrayLoad(ArrayKind::Char) => match &object.body {
@@ -10321,6 +10361,9 @@ impl IntMachine {
                             (ArrayKind::Int, ObjectBody::IntArray(values)) => values[index] = value,
                             (ArrayKind::Byte, ObjectBody::ByteArray(values)) => {
                                 values[index] = value as i8
+                            }
+                            (ArrayKind::Byte, ObjectBody::BooleanArray(values)) => {
+                                values[index] = value & 1 != 0
                             }
                             (ArrayKind::Char, ObjectBody::CharArray(values)) => {
                                 values[index] = value as u16
@@ -12816,6 +12859,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::MidletStateChangeException => 8,
         ClassId::IntArray => 9,
         ClassId::ByteArray => 10,
+        ClassId::BooleanArray => 44,
         ClassId::CharArray => 24,
         ClassId::ObjectArray => 28,
         ClassId::String => 25,
@@ -12882,6 +12926,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .ok_or(CheckpointError::InvalidObjectGraph),
         9 => Ok(ClassId::IntArray),
         10 => Ok(ClassId::ByteArray),
+        44 => Ok(ClassId::BooleanArray),
         24 => Ok(ClassId::CharArray),
         28 => Ok(ClassId::ObjectArray),
         25 => Ok(ClassId::String),
@@ -13005,6 +13050,7 @@ fn encode_object_record(
                     && !((features.strings || features.forms)
                         && object.class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && object.class == ClassId::CharArray)
+        || (!features.boolean_arrays && object.class == ClassId::BooleanArray)
         || (!features.object_arrays && object.class == ClassId::ObjectArray)
         || (!features.typed_arrays && matches!(object.class, ClassId::TypedArray(_)))
         || (!features.arraycopy
@@ -13063,6 +13109,14 @@ fn encode_object_record(
             writer.u32(values.len())?;
             for value in values {
                 writer.u8(*value as u8)?;
+            }
+        }
+        ObjectBody::BooleanArray(values)
+            if features.boolean_arrays && object.class == ClassId::BooleanArray =>
+        {
+            writer.u32(values.len())?;
+            for value in values {
+                writer.u8(u8::from(*value))?;
             }
         }
         ObjectBody::CharArray(values)
@@ -13130,6 +13184,7 @@ fn decode_object_record(
                     && !((features.strings || features.forms)
                         && class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && class == ClassId::CharArray)
+        || (!features.boolean_arrays && class == ClassId::BooleanArray)
         || (!features.object_arrays && class == ClassId::ObjectArray)
         || (!features.typed_arrays && matches!(class, ClassId::TypedArray(_)))
         || (!features.arraycopy && !features.typed_arrays && class == ClassId::ArrayStoreException)
@@ -13226,6 +13281,19 @@ fn decode_object_record(
                 values.push(i32::from_be_bytes(*chunk));
             }
             ObjectBody::IntArray(values.into_boxed_slice())
+        } else if class == ClassId::BooleanArray {
+            let mut values = Vec::new();
+            values
+                .try_reserve_exact(length)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for byte in raw {
+                match byte {
+                    0 => values.push(false),
+                    1 => values.push(true),
+                    _ => return Err(CheckpointError::InvalidObjectGraph),
+                }
+            }
+            ObjectBody::BooleanArray(values.into_boxed_slice())
         } else if class == ClassId::CharArray {
             let mut values = Vec::new();
             values
@@ -13439,6 +13507,15 @@ fn uses_char_arrays(program: &IntProgram) -> bool {
             })
 }
 
+fn uses_boolean_arrays(program: &IntProgram) -> bool {
+    program_references_class(program, |class| class == ClassId::BooleanArray)
+        || program
+            .methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| instruction.op == Op::NewArray(ArrayKind::Boolean))
+}
+
 fn uses_object_arrays(program: &IntProgram) -> bool {
     program_references_class(program, |class| class == ClassId::ObjectArray)
         || program
@@ -13459,6 +13536,7 @@ fn uses_object_arrays(program: &IntProgram) -> bool {
 struct HeapFeatures {
     floats: bool,
     typed_arrays: bool,
+    boolean_arrays: bool,
     forms: bool,
     text_fields: bool,
     strings: bool,
@@ -13481,6 +13559,7 @@ impl HeapFeatures {
         Self {
             floats: uses_floats(program),
             typed_arrays: uses_typed_arrays(program),
+            boolean_arrays: uses_boolean_arrays(program),
             forms: form::uses(program),
             text_fields: form::uses_text(program),
             strings: uses_strings(program),
@@ -13503,14 +13582,16 @@ impl HeapFeatures {
             UI_CHECKPOINT_FORMAT_VERSION
         } else if self.lcdui {
             LCDUI_CHECKPOINT_FORMAT_VERSION
-        } else if self.arrays || self.strings {
+        } else if self.arrays || self.boolean_arrays || self.strings {
             ARRAY_CHECKPOINT_FORMAT_VERSION
         } else {
             CHECKPOINT_FORMAT_VERSION
         }
     }
     fn runtime(self) -> u16 {
-        if self.text_fields {
+        if self.boolean_arrays {
+            BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION
+        } else if self.text_fields {
             TEXT_FIELD_CHECKPOINT_RUNTIME_VERSION
         } else if self.forms {
             FORM_CHECKPOINT_RUNTIME_VERSION
@@ -13551,7 +13632,7 @@ impl HeapFeatures {
             MAX_UI_CHECKPOINT_BYTES
         } else if self.lcdui {
             MAX_LCDUI_CHECKPOINT_BYTES
-        } else if self.arrays || self.strings {
+        } else if self.arrays || self.boolean_arrays || self.strings {
             MAX_ARRAY_CHECKPOINT_BYTES
         } else {
             MAX_CHECKPOINT_BYTES
@@ -13602,7 +13683,9 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if form::uses_text(program) {
+    if uses_boolean_arrays(program) {
+        SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
+    } else if form::uses_text(program) {
         SCHEDULER_TEXT_FIELD_RUNTIME_VERSION
     } else if form::uses(program) {
         SCHEDULER_FORM_RUNTIME_VERSION
@@ -13945,6 +14028,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
             | SCHEDULER_FORM_RUNTIME_VERSION
             | SCHEDULER_TEXT_FIELD_RUNTIME_VERSION
+            | SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -13971,6 +14055,7 @@ fn decode_scheduler_checkpoint(
     let fixed_profile = explicit_ids
         || features.floats
         || features.rms
+        || features.boolean_arrays
         || java_thread::uses(program)
         || features.commands
         || features.ui
@@ -13991,6 +14076,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
             | SCHEDULER_FORM_RUNTIME_VERSION
             | SCHEDULER_TEXT_FIELD_RUNTIME_VERSION
+            | SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -14010,6 +14096,7 @@ fn decode_scheduler_checkpoint(
     let flexible_contexts = explicit_ids
         || features.floats
         || features.rms
+        || features.boolean_arrays
         || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
         || runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION
         || is_midlet_runtime_version(runtime_version)
@@ -15482,6 +15569,7 @@ fn validate_object_graph(
         if is_array_class(object.class) {
             if !features.arrays
                 || (!features.char_arrays && object.class == ClassId::CharArray)
+                || (!features.boolean_arrays && object.class == ClassId::BooleanArray)
                 || (!features.object_arrays && object.class == ClassId::ObjectArray)
                 || (!features.typed_arrays && matches!(object.class, ClassId::TypedArray(_)))
                 || object.throwable_trace.is_some()
@@ -15489,6 +15577,7 @@ fn validate_object_graph(
                     (&object.body, object.class),
                     (ObjectBody::IntArray(_), ClassId::IntArray)
                         | (ObjectBody::ByteArray(_), ClassId::ByteArray)
+                        | (ObjectBody::BooleanArray(_), ClassId::BooleanArray)
                         | (ObjectBody::CharArray(_), ClassId::CharArray)
                         | (
                             ObjectBody::ReferenceArray(_),
@@ -16755,6 +16844,113 @@ mod tests {
     }
 
     #[test]
+    fn boolean_array_uses_a_canonical_low_bit_and_round_trips() {
+        for (stored, expected) in [(2u8, 0), (3, 1)] {
+            let code = vec![
+                0x04, 0xbc, 4, 0x59, 0x03, 0x10, stored, 0x54, 0x03, 0x33, 0xac,
+            ];
+            let mut vm = IntMachine::new(primitive_array_program(&code, 4).unwrap());
+            assert_eq!(vm.run(20), Some(expected));
+            assert_eq!(
+                vm.objects[0].body,
+                ObjectBody::BooleanArray(vec![expected != 0].into_boxed_slice())
+            );
+            assert_eq!(vm.byte_array(ObjectId(1)), None);
+            assert_eq!(vm.objects[0].array_bytes(), Some(1));
+
+            let features = HeapFeatures::of(&vm.program);
+            assert!(features.boolean_arrays);
+            assert_eq!(features.runtime(), BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION);
+            let identity = ProgramIdentity {
+                preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
+                entry_class: Vec::new(),
+                entry_name: Vec::new(),
+                entry_descriptor: Vec::new(),
+                launch_entries: Vec::new(),
+                callback_entries: Vec::new(),
+                class_files: Vec::new(),
+            };
+            assert_eq!(
+                scheduler_runtime_version(&vm.program, &identity),
+                SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
+            );
+            assert_eq!(class_name(ClassId::BooleanArray), Some("[Z"));
+            assert_eq!(class_tag(ClassId::BooleanArray), 44);
+            let mut writer = CheckpointWriter::new(100);
+            encode_object_record(&mut writer, 1, &vm.objects[0], features).unwrap();
+            let mut reader = CheckpointReader::new(&writer.bytes);
+            let record = decode_object_record(
+                &mut reader,
+                1,
+                &vm.program.class_environment,
+                features,
+                &mut HeapDecodeBudget::default(),
+            )
+            .unwrap();
+            assert_eq!(record, vm.objects[0]);
+            reader.finish().unwrap();
+
+            let prior_profile = HeapFeatures {
+                boolean_arrays: false,
+                ..features
+            };
+            assert_eq!(
+                decode_object_record(
+                    &mut CheckpointReader::new(&writer.bytes),
+                    1,
+                    &vm.program.class_environment,
+                    prior_profile,
+                    &mut HeapDecodeBudget::default(),
+                ),
+                Err(CheckpointError::InvalidObjectGraph)
+            );
+
+            // The wire stores boolean values as exactly 0 or 1, rejecting
+            // hostile noncanonical values before constructing a heap record.
+            let mut malformed = Vec::new();
+            malformed.extend_from_slice(&1u16.to_be_bytes());
+            malformed.extend_from_slice(&44u16.to_be_bytes());
+            malformed.push(1);
+            malformed.extend_from_slice(&1u32.to_be_bytes());
+            malformed.push(2);
+            malformed.push(0);
+            assert_eq!(
+                decode_object_record(
+                    &mut CheckpointReader::new(&malformed),
+                    1,
+                    &vm.program.class_environment,
+                    features,
+                    &mut HeapDecodeBudget::default(),
+                ),
+                Err(CheckpointError::InvalidObjectGraph)
+            );
+        }
+
+        let mut vm = IntMachine::new(
+            primitive_array_program(&[0x04, 0xbc, 4, 0x03, 0x33, 0xac], 2).unwrap(),
+        );
+        let source = vm.allocate_array(ClassId::BooleanArray, 3).unwrap();
+        let destination = vm.allocate_array(ClassId::BooleanArray, 3).unwrap();
+        let mismatched = vm.allocate_array(ClassId::ByteArray, 3).unwrap();
+        let ObjectBody::BooleanArray(values) =
+            &mut heap_object_mut(&mut vm.objects, source).unwrap().body
+        else {
+            unreachable!();
+        };
+        values.copy_from_slice(&[true, false, true]);
+        vm.copy_array(Value::Object(source), 0, Value::Object(destination), 0, 3)
+            .unwrap();
+        assert_eq!(
+            heap_object(&vm.objects, destination).unwrap().body,
+            ObjectBody::BooleanArray(vec![true, false, true].into_boxed_slice())
+        );
+        assert_eq!(
+            vm.copy_array(Value::Object(source), 0, Value::Object(mismatched), 0, 3),
+            Err(ClassId::ArrayStoreException)
+        );
+    }
+
+    #[test]
     fn char_store_truncates_and_load_zero_extends_independent_of_i2c() {
         // JVMS Second Edition caload/castore: unsigned char load, low 16-bit store.
         for (push, expected) in [
@@ -16943,23 +17139,44 @@ mod tests {
                 PrepareErrorKind::TypeMismatch
             );
         }
-        assert!(matches!(
-            primitive_array_program(&[0x04, 0xbc, 4, 0xbe, 0xac], 1)
-                .unwrap_err()
-                .kind,
-            PrepareErrorKind::UnsupportedMethod(_)
-        ));
+        let mut boolean_length =
+            IntMachine::new(primitive_array_program(&[0x04, 0xbc, 4, 0xbe, 0xac], 1).unwrap());
+        assert_eq!(boolean_length.run(5), Some(1));
         let env = ClassEnvironment::bootstrap();
-        for descriptor in [b"L[I;".as_slice(), b"L[B;", b"[[I", b"[Z"] {
+        for descriptor in [b"L[I;".as_slice(), b"L[B;", b"[[I"] {
             assert!(parse_field_descriptor(descriptor, &env).is_none());
         }
+        assert_eq!(
+            parse_field_descriptor(b"[Z", &env),
+            Some(ValueType::Reference(ClassId::BooleanArray))
+        );
+        assert_eq!(
+            class_id_for_name(b"[Z", b"TestGuest"),
+            Some(ClassId::BooleanArray)
+        );
+        assert_eq!(
+            parse_guest_field_descriptor(b"[Z", b"TestGuest"),
+            Some(ValueType::Reference(ClassId::BooleanArray))
+        );
+        assert_eq!(
+            parse_guest_field_descriptor(b"Z", b"TestGuest"),
+            Some(ValueType::Int)
+        );
         assert_eq!(
             parse_field_descriptor(b"[Ljava/lang/Object;", &env),
             Some(ValueType::Reference(ClassId::ObjectArray))
         );
-        for descriptor in [b"(L[I;)I".as_slice(), b"()[[I", b"()[Z"] {
+        for descriptor in [b"(L[I;)I".as_slice(), b"()[[I"] {
             assert!(parse_reference_descriptor_in(descriptor, &env).is_none());
         }
+        assert_eq!(
+            parse_reference_descriptor_in(b"([Z)I", &env),
+            Some((
+                vec![ValueType::Reference(ClassId::BooleanArray)],
+                ReturnType::Int
+            ))
+        );
+        assert!(parse_reference_descriptor(b"([Z)I", b"TestGuest").is_some());
     }
 
     #[test]
@@ -17022,6 +17239,7 @@ mod tests {
             HeapFeatures {
                 floats: false,
                 typed_arrays: false,
+                boolean_arrays: false,
                 forms: false,
                 text_fields: false,
                 byte_io: false,
@@ -17098,6 +17316,7 @@ mod tests {
                     HeapFeatures {
                         floats: false,
                         typed_arrays: false,
+                        boolean_arrays: false,
                         forms: false,
                         text_fields: false,
                         byte_io: false,
@@ -19704,6 +19923,7 @@ mod tests {
         let features = HeapFeatures {
             floats: false,
             typed_arrays: false,
+            boolean_arrays: false,
             forms: false,
             text_fields: false,
             byte_io: false,

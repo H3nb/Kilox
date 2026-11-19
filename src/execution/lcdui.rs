@@ -1207,6 +1207,7 @@ mod tests {
         let old = HeapFeatures {
             floats: false,
             typed_arrays: false,
+            boolean_arrays: false,
             forms: false,
             text_fields: false,
             byte_io: false,
