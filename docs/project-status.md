@@ -1,6 +1,31 @@
 # Kilox project status
 
-This page separates the **integrated private handoff repository** from earlier **public research history**. Verify live GitHub branches, issues, PRs and CI before resuming. Historical evidence below is dated and should not be mistaken for current `main`.
+Current local work is tracked here alongside dated private and public
+baselines. Consult live GitHub and local refs for current branch state.
+
+## Local CLDC 1.1 and MIDP 2.1 integration
+
+The local `codex/cldc-midp-runtime` branch contains the integrated bounded
+runtime. The verified tree at `5db21e2` passed formatting, strict all-target
+Clippy and the complete locked Cargo suite on Windows MSVC.
+
+- The [package launcher](architecture.md#2-boundary-of-responsibility)
+  selects a numbered MIDlet from local JAR/JAD metadata. The composition
+  fixture uses the MIDP 2.1 `MIDP.CLDC` declaration and restores Canvas input
+  and graphics state in a fresh process.
+- The [closed bundle](wp02-execution-contract.md#w21-bounded-closed-class-bundle)
+  accepts legacy class-file versions through 48.0 under the existing limits.
+  Optional legacy `StackMap` frames are checked against inferred method types.
+- In-memory CLDC output streams preserve guest buffer identity and resume
+  stepped write loops. Session record storage preserves named stores and
+  record ID history across recovery. Guest `RecordStore` binding and durable
+  commit ordering remain open.
+
+Local application probes now pass the 47.0 header boundary and stop in bundle
+preparation. The next admission gap observed is package-private classes.
+The [project plan](project-plan.md#1-purpose-and-success) defines runtime
+acceptance for CLDC 1.1 and MIDP 2.1. The
+[specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
 
 ## Integrated private baseline — 2026-11-12
 
