@@ -6,14 +6,18 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `a471f8a` passed formatting,
-strict all-target Clippy and 551 tests in the locked offline Cargo suite on
+runtime. The application and test code at `bec4288` passed formatting,
+strict all-target Clippy and 555 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
   selects a numbered MIDlet from local JAR/JAD metadata. The composition
   fixture uses the MIDP 2.1 `MIDP.CLDC` declaration and restores Canvas input
   and graphics state in a fresh process.
+- MIDlet launch [admits 2,048 classes and 4 MiB of class bytes](wp02-execution-contract.md#explicit-roots-from-package-bytes).
+  An original 1,101-class MIDP 2.1 package restores a typed array holding its
+  MIDlet instance in a fresh process. Pause and restart produce the same
+  checkpoint bytes as uninterrupted execution.
 - The [closed bundle](wp02-execution-contract.md#w21-bounded-closed-class-bundle)
   accepts legacy class-file versions through 48.0 under the existing limits.
   Optional legacy `StackMap` frames are checked against inferred method types.
@@ -81,11 +85,11 @@ Windows MSVC.
   and rejection of a checkpoint older than the committed records.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
-preparation. Seven fail class resolution. One needs the MIDP
-`java.util.TimerTask` superclass. Six first need interfaces from SIP
-Connections (two pairs), RMI, Content Handler, Location, or Payment. Three
-pairs have field descriptors outside the supported subset and one reaches
-the bundle size limit.
+preparation. Eight fail class resolution. One first needs the MIDP
+`java.util.TimerTask` superclass. The others first need interfaces from SIP
+Connections (two pairs), RMI, Content Handler, Location, Payment or
+`javax.microedition.media.PlayerListener`. Three pairs have field descriptors
+outside the supported subset.
 Package-private access and scalar support move the GameCanvas sample past its
 `Display`, `Z` and `F` fields. Its first unsupported descriptor now
 refers to `javax.microedition.khronos.egl.EGL10` from optional
@@ -107,25 +111,18 @@ checkpoint bytes. The uninterrupted run also completed `pauseApp`, a second
 in order. This sample previously stopped at `StringBuffer` allocation.
 
 Across both MIDP versions, the other 22 pairs still stop in preparation.
-Twelve hit class-reference resolution, six hit package limits and four hit
-field-descriptor admission. Two MIDP 2.0 pairs also first require
+Eighteen hit class-reference resolution and four hit field-descriptor
+admission. Two MIDP 2.0 pairs also first require
 `TimerTask`. Across those three pairs, the recorded API references include
 relative one-shot and fixed-delay schedules, timer and task cancellation,
-and the two constructors. Their bundles have 103–496 fields and 71–278
-declared methods, above the current limits of 64 each.
+and the two constructors.
 [MIDP Timer API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/util/Timer.html)
 
-A local preparation experiment allowed up to 2,048 classes, 4 MiB of
-uncompressed class bytes and 4,096 entries each in the field and method
-tables. The six packages blocked by size contain 236–1,096 classes and
-609,222–2,515,446 uncompressed class bytes. All six progressed to hierarchy
-resolution and stopped there. The MIDP 2.1 pair first needed
-`java.io.IOException`. With that class bound, the next required interface
-under the same experimental limits was `javax.microedition.media.PlayerListener`.
-The other packages first needed
-`ByteArrayInputStream`, a media listener interface, or another missing
-interface. Current runtime limits remain 64 classes and 512 KiB of class
-bytes.
+The six packages previously blocked by size contain 236–1,096 classes and
+609,222–2,515,446 uncompressed class bytes. All six now reach hierarchy
+resolution under the normal MIDlet limits. They first need
+`ByteArrayInputStream`, `PlayerListener` or another unresolved interface.
+
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
