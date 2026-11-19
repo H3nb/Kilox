@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `2a2a581` passed formatting,
-strict all-target Clippy and 562 tests in the locked offline Cargo suite on
+runtime. The application and test code at `2e02a0e` passed formatting,
+strict all-target Clippy and 565 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -58,6 +58,11 @@ Windows MSVC.
   `writeInt()` without repeating its first byte. The round-trip checks flush
   before close and preserves the closed state across restore. Ten local
   packages reference `DataOutputStream`.
+- [Class reflection and suite resources](cldc-library-coverage.md#class-reflection-and-suite-resources)
+  support closed-bundle type lookup and guest reads from the suite JAR. A
+  packaged MIDP 2.1 fixture resumes two independent resource cursors in a
+  fresh process and reaches the same final checkpoint. Thirteen local
+  packages reference this resource API.
 - The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores registered
@@ -124,6 +129,7 @@ checkpoint bytes. The uninterrupted run also completed `pauseApp`, a second
 `startApp` and `destroyApp`, reaching `Paused`, `Active` and `Destroyed`
 in order. This sample previously stopped at `StringBuffer` allocation.
 
+The Class and resource binding leaves the launch distribution unchanged.
 Across both MIDP versions, the other 22 pairs still stop in preparation.
 Eighteen hit class-reference resolution and four hit field-descriptor
 admission. Two MIDP 2.0 pairs also first require
