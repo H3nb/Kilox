@@ -77,8 +77,11 @@ Windows MSVC.
   and rejection of a checkpoint older than the committed records.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
-preparation. The package probe reports seven invalid class references, three
-field descriptors outside the supported subset and one bundle size limit.
+preparation. Seven fail class resolution. One needs the MIDP
+`java.util.TimerTask` superclass. Six first need interfaces from SIP
+Connections (two pairs), RMI, Content Handler, Location, or Payment. Three
+pairs have field descriptors outside the supported subset and one reaches
+the bundle size limit.
 Package-private access and scalar support move the GameCanvas sample past its
 `Display`, `Z` and `F` fields. Its first unsupported descriptor now
 refers to `javax.microedition.khronos.egl.EGL10` from optional
@@ -90,11 +93,6 @@ A second sample advanced past `String[]` to `javax.microedition.global.Formatter
 from optional [JSR 238](https://www.jcp.org/en/jsr/detail?id=238). The third
 descriptor failure first encounters `javax.microedition.apdu.APDUConnection`
 from optional [JSR 177](https://www.jcp.org/en/jsr/proposalDetails?id=177).
-The size-limited package contains 1,081 class files, above the current
-64-class limit.
-The package that previously exposed missing ItemStateListener metadata
-still stops in class-reference admission. Its metadata also references file,
-media and AMMS extension APIs.
 
 Of the 12 additional CLDC 1.1/MIDP 2.0 pairs, one now completes startup and
 reaches `Active`. A local probe committed edits to two visible TextFields,
@@ -106,9 +104,22 @@ in order. This sample previously stopped at `StringBuffer` allocation.
 
 Across both MIDP versions, the other 22 pairs still stop in preparation.
 Twelve hit class-reference resolution, six hit package limits and four hit
-field-descriptor admission. One MIDP 2.0 pair passed Form subclass admission
-and first encounters `java.util.TimerTask`. Its metadata also references
-optional media types.
+field-descriptor admission. Two MIDP 2.0 pairs also first require
+`TimerTask`. Across those three pairs, the recorded API references include
+relative one-shot and fixed-delay schedules, timer and task cancellation,
+and the two constructors. Their bundles have 103–496 fields and 71–278
+declared methods, above the current limits of 64 each.
+[MIDP Timer API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/util/Timer.html)
+
+A local preparation experiment allowed up to 2,048 classes, 4 MiB of
+uncompressed class bytes and 4,096 entries each in the field and method
+tables. The six packages blocked by size contain 236–1,096 classes and
+609,222–2,515,446 uncompressed class bytes. All six progressed to hierarchy
+resolution and stopped there. The MIDP 2.1 pair first needed
+`java.io.IOException`. The other packages first needed
+`ByteArrayInputStream`, a media listener interface, or another missing
+interface. Current runtime limits remain 64 classes and 512 KiB of class
+bytes.
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
