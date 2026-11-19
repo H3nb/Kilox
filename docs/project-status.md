@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `68f6937` passed formatting,
-strict all-target Clippy and 585 tests in the locked offline Cargo suite on
+runtime. The application and test code at `0b27db2` passed formatting,
+strict all-target Clippy and 589 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -22,7 +22,12 @@ Windows MSVC.
   accepts legacy class-file versions through 48.0 under the existing limits.
   Optional legacy `StackMap` frames are checked against inferred method types.
   Package-private classes and interfaces follow the shared runtime-package
-  access model. Exact `Object[]` preserves referenced identities across GC,
+  access model. [Class initialization](wp02-execution-contract.md#local-class-initialization)
+  runs at first active use, including MIDlet launch. A packaged MIDlet
+  restores a sleeping initializer with a second thread waiting for it in a
+  fresh process, then checks both successful and erroneous classes on pause.
+  A session that cancels the host request of an initializing context releases
+  its peer with `NoClassDefFoundError` and preserves the failed status on restore. Exact `Object[]` preserves referenced identities across GC,
   overlapping array copy and fresh-process recovery.
   Exact `boolean[]` supports CLDC allocation, low-bit stores, same-kind
   array copy, and validated recovery.
@@ -158,12 +163,13 @@ checkpoint bytes. The uninterrupted run also completed `pauseApp`, a second
 in order. This sample previously stopped at `StringBuffer` allocation.
 
 Across both MIDP versions, the other 22 pairs still stop in preparation.
-Twelve hit class-reference resolution, seven reach field-descriptor
-admission, and three reach class-initializer admission. Six have advanced
-beyond resolution of `Player` or `PlayerListener` type identities. Three
-MIDP 2.0 pairs now pass `short[][]`, `long[]`, and LCDUI `Font`, then
-stop at the restriction on guest `<clinit>`. These archives have identical
-class bytes, with 14 initializer declarations across 236 classes.
+Twelve hit class-reference resolution and seven reach field-descriptor
+admission. Three MIDP 2.0 pairs now pass `short[][]`, `long[]`, LCDUI
+`Font`, and class-initializer declaration admission. Their first remaining
+blocker is an ordinary package-private class method declaration. These
+three archives have identical class bytes, with 14 initializer declarations
+across 236 classes. Six local pairs have advanced beyond resolution of
+`Player` or `PlayerListener` type identities.
 The pair previously blocked by `byte[][]` and `float[][]` now stops at CLDC
 `java.util.Random`.
 The fifth MIDP 2.0 pair encounters `VideoControl`, and the MIDP 2.1 pair
