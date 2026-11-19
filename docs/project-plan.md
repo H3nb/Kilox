@@ -10,9 +10,13 @@ Build an independent Java ME runtime that can run original JARs and give its
 host controlled execution, inspection, and reliable recovery of supported
 sessions. It may later power JL-Mod Plus or a separate Android application.
 Neither host is selected yet. Preserve the existing JL-Mod Plus engine.
-Prioritize declared MIDP 1.0–2.1 compatibility while designing for later MIDP
-3.0 on CLDC. The [profile study](profile-evolution.md) identifies differences,
-normative gaps and bounded experiments; it is not a MIDP 3 implementation claim.
+The runtime acceptance target is CLDC 1.1 with MIDP 2.1. It requires the
+targeted mandatory JVM and library behavior integrated with MIDlet lifecycle,
+I/O, graphics, input, persistence and runtime services. Reproducible specification
+tests, integration tests and end-to-end runs of real Java ME applications provide
+the acceptance evidence. Preserve verified earlier-profile behavior where
+applicable. MIDP 3.0 is a later development target. The
+[profile study](profile-evolution.md) records relevant architectural constraints.
 
 The first useful outcome is a desktop research runtime that executes an
 original guest program, exposes its state, and restores it in a fresh process
@@ -90,11 +94,11 @@ follow measured compatibility demand, not an exhaustive API checklist.
 
 - Rust, host-neutral library, initially one crate; GPL-3.0-only and the existing
   clean-room rules remain in force. No borrowed emulator/runtime internals.
-- CLDC 1.1 is the initial execution investigation baseline; compare 1.1.1
-  before freezing verification/linking decisions. Deliver MIDP 1.0/2.0/2.1
-  with version-specific evidence; JSR 271 informs future constraints. Do not
-  conflate configuration, profile, optional packages or vendor quirks. A modern
-  JVM is not authority over CLDC. See [specification-map.md](specification-map.md).
+- Use CLDC 1.1 and MIDP 2.1 as the acceptance baselines. Compare CLDC 1.1.1
+  where it clarifies verification or linking differences and use JSR 271 to
+  identify future constraints. Keep configuration, profile, optional packages
+  and vendor quirks distinct. See [specification-map.md](specification-map.md)
+  for the applicable editions and evidence gaps.
 - Original public fixtures; private compatibility assets stay outside the repo
   and public CI under [testing.md](testing.md).
 - Explicit state and host boundaries, structured failure, safe Rust core,
