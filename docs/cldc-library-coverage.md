@@ -151,10 +151,10 @@ the CLDC class library. The distinctions below are source-level observations.
   `Object[]` subset described in the [execution contract](wp02-execution-contract.md#local-reference-array-execution).
   The bounded String and StringBuffer bindings below preserve code units
   and guest identities.
-- `java.io` and `javax.microedition.io` have no class-library bindings. The
-  project-specific `SessionServices`, `PackageStreams`, `SessionClock`, and
-  `SessionHost` calls are private probe hooks, not Generic Connection Framework
-  implementations.
+- `java.io` has [memory-only output streams](#memory-only-byte-array-output)
+  and [checked exception bindings](#checked-io-exceptions). Generic Connection
+  Framework APIs remain unbound. The `SessionServices`, `PackageStreams`,
+  `SessionClock`, and `SessionHost` calls are private probe hooks.
 - Separate MIDP/UI experiments recognize bounded `Image`, `Graphics`,
   `Display`, `Displayable`, and `Canvas` signatures. Their
   [owning contract](graphics-lcdui-contract.md) records that partial surface;
@@ -503,7 +503,7 @@ cases and encoding/host effects until their contracts and proof are ready.
 | Scope / primary API | Required behavior and current integration boundary |
 | --- | --- |
 | [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | getClass requires canonical VM-owned Class objects, including array class identities and the monitors used by static synchronized methods. Default equality/hash and identityHashCode need a consistent identity contract. forName needs loading/linking; newInstance also needs access, construction and applicable initialization/error semantics beyond the closed bundle. getResourceAsStream needs String names, relative/absolute JAR lookup and a guest InputStream. |
-| [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Existing zero-argument constructors have bounded trace/null-message behavior. String-message constructors and getMessage/toString need retained String references; printStackTrace needs System.err and guest output policy. Most error types remain absent as runtime identities. Host object/allocation exhaustion is not a guest OutOfMemoryError implementation. |
+| [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Establish VM-controlled epoch-millisecond time, properties and out/err identities, VM termination policy, and VM memory-accounting values. Private collection does not bind gc; arraycopy remains limited to int[]/byte[]/char[]. Exit terminates the guest application and never returns normally; it must not become an unowned host-process action. |
 | [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) / [Math](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Math.html) | Implement F/D execution and conversions, NaN/signed-zero rules, canonicalizing bit conversion, and version-correct parsing/formatting and numeric accuracy. Wrapper equality/hash are not ordinary Rust float equality/hash. Integer/long abs of the minimum value returns that same negative value; host checked absolute-value behavior is not its contract. |

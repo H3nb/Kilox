@@ -1007,8 +1007,8 @@ A MIDlet-mode bundle that contains an exact Class constant for
 `javax/microedition/midlet/MIDletStateChangeException` also prepares that
 optional public Exception subclass and its public no-argument constructor.
 The VM-owned constructor chains to Exception. Bundles without that reference
-retain their earlier bootstrap and method IDs. The String constructor and
-inherited message APIs remain unavailable in this subset. The class and
+retain their earlier bootstrap and method IDs. Inherited `getMessage()` returns
+null. The String constructor remains unbound. The class and
 constructor basis is the MIDP 2.0
 [MIDletStateChangeException API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDletStateChangeException.html).
 

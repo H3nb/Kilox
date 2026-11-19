@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `c5f02a7` passed formatting,
-strict all-target Clippy and 548 tests in the locked offline Cargo suite on
+runtime. The application and test code at `a471f8a` passed formatting,
+strict all-target Clippy and 551 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -36,6 +36,10 @@ Windows MSVC.
 - [StringBuffer](cldc-library-coverage.md#mutable-stringbuffer) supports
   empty construction, append of guest Strings and conversion to immutable
   Strings. A fresh process resumes an append blocked at the buffer's monitor.
+- [Checked I/O exceptions](cldc-library-coverage.md#checked-io-exceptions)
+  support zero-argument and String construction, guest subclasses, and
+  checked catch matching. A fresh process resumes `Throwable.getMessage()`
+  with the original exception, trace, and message identity.
 - The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores registered
@@ -116,7 +120,9 @@ uncompressed class bytes and 4,096 entries each in the field and method
 tables. The six packages blocked by size contain 236–1,096 classes and
 609,222–2,515,446 uncompressed class bytes. All six progressed to hierarchy
 resolution and stopped there. The MIDP 2.1 pair first needed
-`java.io.IOException`. The other packages first needed
+`java.io.IOException`. With that class bound, the next required interface
+under the same experimental limits was `javax.microedition.media.PlayerListener`.
+The other packages first needed
 `ByteArrayInputStream`, a media listener interface, or another missing
 interface. Current runtime limits remain 64 classes and 512 KiB of class
 bytes.
