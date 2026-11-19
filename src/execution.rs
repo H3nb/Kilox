@@ -1145,6 +1145,7 @@ struct ClassEnvironment {
     nested_array_name_bytes: usize,
     by_name: BTreeMap<Vec<u8>, ClassId>,
     initializers: BTreeMap<ClassId, usize>,
+    reflection_factories: BTreeMap<ClassId, usize>,
 }
 
 impl ClassEnvironment {
@@ -1341,6 +1342,7 @@ impl ClassEnvironment {
             nested_array_name_bytes: 0,
             by_name,
             initializers: BTreeMap::new(),
+            reflection_factories: BTreeMap::new(),
         };
         java_thread::register_classes(&mut environment);
         string_buffer::register_methods(&mut environment);
@@ -7522,6 +7524,7 @@ fn prepare_bundle_program(
     let mut call_sites = Vec::new();
     let mut stack_maps = BTreeMap::new();
     let mut user_method_count = root_members.len();
+    let mut reflection_callers = std::collections::BTreeSet::new();
     let mut queue = BundleMethodQueue {
         class_files,
         environment: &mut environment,
@@ -8264,6 +8267,19 @@ fn prepare_bundle_program(
                                     "class resources require a package session",
                                 ),
                             ));
+                        }
+                        if call == ClassCall::NewInstance && reflection_callers.insert(owner) {
+                            let mut queue = BundleMethodQueue {
+                                class_files,
+                                environment: &mut environment,
+                                methods: &mut methods,
+                                queued: &mut pending,
+                                method_ids: &mut method_ids,
+                                user_method_count: &mut user_method_count,
+                                fields: &mut fields,
+                                call_sites: &mut call_sites,
+                            };
+                            class_reflection::prepare_factories(&mut queue, owner, instruction.pc)?;
                         }
                         instruction.op = Op::ClassCall(call);
                         continue;
@@ -11060,6 +11076,14 @@ impl IntMachine {
             return self.step_media(current, call, instruction.pc, owns_monitor, services);
         }
         if let Op::ClassCall(call) = instruction.op {
+            if call == ClassCall::NewInstance {
+                return self.step_reflective_new(
+                    current,
+                    instruction.pc,
+                    owns_monitor,
+                    reserved_frames,
+                );
+            }
             let services = scheduler
                 .as_ref()
                 .and_then(|context| context.session_services.as_deref());
@@ -16687,6 +16711,7 @@ enum RequestedFact {
 fn checkpoint_method_limit(program: &IntProgram) -> usize {
     program.class_environment.bundle_limits().methods
         + program.class_environment.initializers.len()
+        + program.class_environment.reflection_factories.len()
         + 6
         + if ui::uses_ui(program) {
             ui::BASE_METHOD_ALLOWANCE
@@ -16838,6 +16863,7 @@ fn validate_checkpoint_state(
             || method.owner == ClassId::DataOutputStream
             || string_buffer::generated(method)
             || checked_exception::is_generated_getter(method)
+            || class_reflection::is_factory(method)
             || command::resumable_frame(method)
             || form_binding::resumable_frame(method)
             || game_canvas_binding::resumable_frame(method)
@@ -16894,6 +16920,7 @@ fn validate_checkpoint_state(
         if parent.position != call_position + 1
             || !checkpoint_call_matches(
                 &program.methods[parent.method].instructions[call_position].op,
+                parent_method.owner,
                 child,
                 program,
                 objects,
@@ -16992,6 +17019,7 @@ fn validate_checkpoint_state(
                     let instruction = &program.methods[parent.method].instructions[*position];
                     if !checkpoint_call_matches(
                         &instruction.op,
+                        program.methods[parent.method].owner,
                         &frames[child_index],
                         program,
                         objects,
@@ -17250,6 +17278,7 @@ fn validate_scheduler_checkpoint_state(
                 || method.owner == ClassId::DataOutputStream
                 || string_buffer::generated(method)
                 || checked_exception::is_generated_getter(method)
+                || class_reflection::is_factory(method)
                 || command::resumable_frame(method)
                 || form_binding::resumable_frame(method)
                 || game_canvas_binding::resumable_frame(method)
@@ -17521,6 +17550,7 @@ fn validate_scheduler_checkpoint_state(
             if parent.position != call_position + 1
                 || !checkpoint_call_matches(
                     &parent_method.instructions[call_position].op,
+                    parent_method.owner,
                     child,
                     program,
                     objects,
@@ -17610,7 +17640,13 @@ fn validate_scheduler_checkpoint_state(
                         .instructions
                         .get(*position)
                         .ok_or(CheckpointError::InvalidFrame)?;
-                    if !checkpoint_call_matches(&instruction.op, callee, program, objects) {
+                    if !checkpoint_call_matches(
+                        &instruction.op,
+                        method.owner,
+                        callee,
+                        program,
+                        objects,
+                    ) {
                         return Err(CheckpointError::InvalidFrame);
                     }
                     let callee_method = &program.methods[callee.method];
@@ -17675,6 +17711,7 @@ fn validate_throwable_trace(
             && !java_thread::generated(method)
             && !timer::resumable_frame(method)
             && !media::generated(method)
+            && !class_reflection::is_factory(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -17686,6 +17723,9 @@ fn validate_throwable_trace(
             let links_to_next = initializing
                 || match instruction.op {
                     Op::Call(target) => target == next.method_id,
+                    Op::ClassCall(ClassCall::NewInstance) => {
+                        class_reflection::trace_edge(program, method.owner, next.method_id)
+                    }
                     Op::CallInstance(site) => program.call_sites.get(site).is_some_and(|call| {
                         call.targets
                             .iter()
@@ -18457,12 +18497,16 @@ fn validate_frame_invocation_receiver(
 
 fn checkpoint_call_matches(
     operation: &Op,
+    caller: ClassId,
     child: &IntFrame,
     program: &IntProgram,
     objects: &[ObjectRecord],
 ) -> bool {
     match operation {
         Op::Call(target) => *target == child.method && child.invocation_receiver.is_none(),
+        Op::ClassCall(ClassCall::NewInstance) => {
+            class_reflection::checkpoint_edge(program, caller, child, objects)
+        }
         Op::CallInstance(site_id) => {
             let Some(receiver_id) = child.invocation_receiver else {
                 return false;

@@ -572,8 +572,21 @@ in the prepared environment, including supported array classes and interfaces.
 Equal represented types share one live guest Class identity. Restore validates
 the represented type and rejects duplicate identities before installing state.
 `forName` resolves types already present in the closed environment and raises
-`ClassNotFoundException` for absent names. Loading additional classes,
-`Class.newInstance` and class initialization remain outside this binding.
+`ClassNotFoundException` for absent names. This lookup stays inside the closed
+bundle and leaves class initialization to active use.
+
+`Class.newInstance()` checks the caller's class and constructor access, then
+uses the VM's ordinary class initialization, allocation and no-argument
+constructor instructions. A constructor-thrown exception reaches the caller.
+Arrays, interfaces, abstract classes and guest classes without a no-argument
+constructor raise `InstantiationException`. Denied access raises
+`IllegalAccessException`. Preparation includes accessible guest factories and
+the supported bootstrap constructors for `Object`, the String classes, and
+selected exceptions. Package MIDlet creation remains owned by the launcher.
+The [execution test](../tests/reflective_construction_tests.rs) resumes a
+reflective call suspended in class initialization in a fresh process. Active
+constructor frames remain outside the checkpoint boundary.
+[CLDC 1.1 Class.newInstance](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html#newInstance--)
 
 Closed bundles support explicit construction of `InstantiationException` and
 `IllegalAccessException` with either no arguments or a String detail message.
@@ -600,7 +613,7 @@ and [MIDP 2.1 Application Resource Files](https://docs.oracle.com/javame/config/
 
 | Scope / primary API | Required behavior and current integration boundary |
 | --- | --- |
-| [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | The local [Class binding](#class-reflection-and-suite-resources) provides type queries, closed-bundle lookup and packaged resources. Static synchronization and object identity contracts still need integration. Class.newInstance requires access checks, construction and initialization. |
+| [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | The local [Class binding](#class-reflection-and-suite-resources) provides type queries, closed-bundle lookup, no-argument construction and packaged resources. Additional platform constructors, static synchronization and object identity contracts still need integration. |
 | [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions, InstantiationException and IllegalAccessException have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Establish VM-controlled epoch-millisecond time, properties and out/err identities, VM termination policy, and VM memory-accounting values. Private collection does not bind gc. Exit terminates the guest application and never returns normally; it must not become an unowned host-process action. |

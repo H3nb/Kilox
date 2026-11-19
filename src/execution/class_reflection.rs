@@ -4,6 +4,8 @@
 use super::{gc::AllocationNeed, *};
 
 const CLASS_NAME: &[u8] = b"java/lang/Class";
+const FACTORY: &[u8] = b"<kilox-reflective-new>";
+const EMPTY_CONSTRUCTOR: &[u8] = b"()V";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ClassCall {
@@ -16,10 +18,11 @@ pub(super) enum ClassCall {
     IsAssignableFrom,
     ToString,
     GetResourceAsStream,
+    NewInstance,
 }
 
 impl ClassCall {
-    const METHODS: [Self; 8] = [
+    const METHODS: [Self; 9] = [
         Self::ForName,
         Self::GetName,
         Self::IsArray,
@@ -28,6 +31,7 @@ impl ClassCall {
         Self::IsAssignableFrom,
         Self::ToString,
         Self::GetResourceAsStream,
+        Self::NewInstance,
     ];
 
     fn signature(self) -> (&'static [u8], &'static [u8]) {
@@ -44,6 +48,7 @@ impl ClassCall {
                 b"getResourceAsStream",
                 b"(Ljava/lang/String;)Ljava/io/InputStream;",
             ),
+            Self::NewInstance => (b"newInstance", b"()Ljava/lang/Object;"),
         }
     }
 
@@ -92,9 +97,11 @@ impl ClassCall {
         match self {
             Self::GetClass(_) => &[Reference(Object)],
             Self::ForName => &[Reference(String)],
-            Self::GetName | Self::IsArray | Self::IsInterface | Self::ToString => {
-                &[Reference(Class)]
-            }
+            Self::GetName
+            | Self::IsArray
+            | Self::IsInterface
+            | Self::ToString
+            | Self::NewInstance => &[Reference(Class)],
             Self::IsInstance => &[Reference(Class), Reference(Object)],
             Self::IsAssignableFrom => &[Reference(Class), Reference(Class)],
             Self::GetResourceAsStream => &[Reference(Class), Reference(String)],
@@ -106,6 +113,7 @@ impl ClassCall {
             Self::GetClass(_) | Self::ForName => ValueType::Reference(ClassId::Class),
             Self::GetName | Self::ToString => ValueType::Reference(ClassId::String),
             Self::GetResourceAsStream => ValueType::Reference(ClassId::InputStream),
+            Self::NewInstance => ValueType::Reference(ClassId::Object),
             _ => ValueType::Int,
         }
     }
@@ -113,7 +121,186 @@ impl ClassCall {
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         class == ClassId::NullPointerException
             || (self == Self::ForName && class == ClassId::ClassNotFoundException)
+            || (self == Self::NewInstance
+                && matches!(
+                    class,
+                    ClassId::InstantiationException | ClassId::IllegalAccessException
+                ))
     }
+}
+
+fn empty_constructor(info: &ClassInfo) -> Option<(usize, &MethodDeclaration)> {
+    info.methods
+        .iter()
+        .enumerate()
+        .find(|(_, method)| method.name == b"<init>" && method.descriptor == EMPTY_CONSTRUCTOR)
+}
+
+fn check_factory_access(
+    environment: &ClassEnvironment,
+    class: ClassId,
+    caller: ClassId,
+) -> Result<(), StringFault> {
+    let info = environment.class(class).expect("valid Class mirror");
+    if info.is_abstract || info.is_interface || is_array_class(class) || class == ClassId::Class {
+        return Err(StringFault::Guest(ClassId::InstantiationException));
+    }
+    if !class_is_accessible_from(environment, class, caller) {
+        return Err(StringFault::Guest(ClassId::IllegalAccessException));
+    }
+    let flags = match empty_constructor(info) {
+        Some((_, declaration)) => declaration.access_flags,
+        None if matches!(class, ClassId::String | ClassId::NumberFormatException) => 0x0001,
+        None if matches!(class, ClassId::User(_)) => {
+            return Err(StringFault::Guest(ClassId::InstantiationException));
+        }
+        None => return Err(ExecutionError::UnsupportedClassOperation.into()),
+    };
+    // A cross-package protected superclass constructor is accessible on the
+    // subclass's own receiver, so it cannot construct the declaring class here.
+    if !member_is_accessible_from(environment, class, flags, caller)
+        || is_protected_method(flags) && !same_runtime_package(environment, class, caller)
+    {
+        return Err(StringFault::Guest(ClassId::IllegalAccessException));
+    }
+    Ok(())
+}
+
+pub(super) fn prepare_factories(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    caller: ClassId,
+    pc: usize,
+) -> Result<(), PrepareError> {
+    let environment = &*queue.environment;
+    let candidates = environment
+        .users
+        .iter()
+        .chain(&environment.bootstrap)
+        .filter(|info| {
+            let class = info.id;
+            !environment.reflection_factories.contains_key(&class)
+                && !environment.is_class_assignable(class, ClassId::Midlet)
+                && (matches!(
+                    class,
+                    ClassId::User(_)
+                        | ClassId::Object
+                        | ClassId::Throwable
+                        | ClassId::Exception
+                        | ClassId::RuntimeException
+                        | ClassId::NullPointerException
+                        | ClassId::IllegalMonitorStateException
+                        | ClassId::MidletStateChangeException
+                        | ClassId::String
+                        | ClassId::StringBuffer
+                        | ClassId::NumberFormatException
+                ) || checked_exception::is_class(class))
+                && check_factory_access(environment, class, caller).is_ok()
+        })
+        .map(|info| info.id)
+        .collect::<Vec<_>>();
+    for class in candidates {
+        let constructor = match class {
+            ClassId::String => strings::constructor_target(EMPTY_CONSTRUCTOR, queue.methods, pc)?,
+            ClassId::StringBuffer => {
+                string_buffer::constructor_target(EMPTY_CONSTRUCTOR, queue.methods, pc)?
+            }
+            ClassId::NumberFormatException => {
+                number_format_exception_constructor_target(queue.environment, queue.methods, pc)?
+            }
+            _ => {
+                let info = queue.environment.class(class).expect("factory class");
+                let (index, method) = empty_constructor(info).expect("factory constructor");
+                match method.program_method {
+                    Some(id) => id,
+                    None => enqueue_bundle_method(class, index, queue, pc)?,
+                }
+            }
+        };
+        class_init::enqueue(class, queue)?;
+        if queue.methods.len() >= u16::MAX as usize {
+            return Err(error(
+                pc,
+                PrepareErrorKind::UnsupportedMethod("reflective method count limit"),
+            ));
+        }
+        queue
+            .methods
+            .try_reserve(1)
+            .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+        queue
+            .environment
+            .reflection_factories
+            .insert(class, queue.methods.len());
+        // Ordinary allocation and constructor instructions keep initialization,
+        // collection, guest throws and the final reference on the VM stack.
+        let ops = [
+            Op::AllocateObject(class),
+            Op::Duplicate,
+            Op::Call(constructor),
+            Op::ReturnReference,
+        ];
+        queue.methods.push(Some(MethodProgram {
+            instructions: ops
+                .into_iter()
+                .enumerate()
+                .map(|(pc, op)| Instruction { pc, op })
+                .collect(),
+            code_len: ops.len(),
+            max_stack: 2,
+            max_locals: 1,
+            parameters: vec![ValueType::Reference(ClassId::Class)],
+            return_type: ReturnType::Reference(ClassId::Object),
+            owner: class,
+            access_flags: 0x0008,
+            is_static: true,
+            constructor: false,
+            name: FACTORY.to_vec(),
+            descriptor: b"(Ljava/lang/Class;)Ljava/lang/Object;".to_vec(),
+            exception_handlers: Vec::new(),
+            native_hook: None,
+            switches: Vec::new(),
+        }));
+    }
+    Ok(())
+}
+
+pub(super) fn is_factory(method: &MethodProgram) -> bool {
+    method.name == FACTORY
+}
+
+fn factory_target(
+    environment: &ClassEnvironment,
+    class: ClassId,
+    caller: ClassId,
+) -> Result<usize, StringFault> {
+    check_factory_access(environment, class, caller)?;
+    environment
+        .reflection_factories
+        .get(&class)
+        .copied()
+        .ok_or(ExecutionError::UnsupportedClassOperation.into())
+}
+
+pub(super) fn checkpoint_edge(
+    program: &IntProgram,
+    caller: ClassId,
+    child: &IntFrame,
+    objects: &[ObjectRecord],
+) -> bool {
+    let [Some(Value::Object(id))] = child.locals.as_slice() else {
+        return false;
+    };
+    child.invocation_receiver.is_none()
+        && heap_object(objects, *id)
+            .and_then(|object| represented_class(&program.class_environment, object))
+            .and_then(|class| factory_target(&program.class_environment, class, caller).ok())
+            == Some(child.method)
+}
+
+pub(super) fn trace_edge(program: &IntProgram, caller: ClassId, callee: usize) -> bool {
+    program.methods.get(callee).is_some_and(|method| {
+        factory_target(&program.class_environment, method.owner, caller).ok() == Some(callee)
+    })
 }
 
 pub(super) fn is_class(id: ClassId) -> bool {
@@ -460,11 +647,52 @@ impl IntMachine {
                 };
                 return Ok(Value::Object(self.install_resource_input(&bytes)?));
             }
-            ClassCall::GetClass(_) | ClassCall::ForName => {
-                unreachable!("handled before mirror access")
+            ClassCall::GetClass(_) | ClassCall::ForName | ClassCall::NewInstance => {
+                unreachable!("handled by dedicated dispatch")
             }
         };
         Ok(Value::Int(i32::from(flag)))
+    }
+
+    pub(super) fn step_reflective_new(
+        &mut self,
+        current: usize,
+        pc: usize,
+        owns_monitor: bool,
+        reserved_frames: usize,
+    ) -> Step {
+        let caller = &self.frames[current];
+        let receiver = *caller.stack.last().expect("verified Class receiver");
+        let owner = self.program.methods[caller.method].owner;
+        let target = match self
+            .mirror_type(receiver)
+            .and_then(|class| factory_target(&self.program.class_environment, class, owner))
+        {
+            Ok(target) => target,
+            Err(StringFault::Guest(class)) => {
+                return self.throw_implicit_exception(class, pc, owns_monitor)
+            }
+            Err(StringFault::Host(reason)) => {
+                self.outcome = MachineOutcome::Failed(reason);
+                return Step::Failed(reason);
+            }
+        };
+        if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
+            self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
+            return Step::Failed(ExecutionError::CallDepthExceeded);
+        }
+        let factory = IntFrame::new(
+            target,
+            &self.program.methods[target],
+            None,
+            &[receiver],
+            Some(pc),
+        );
+        let caller = &mut self.frames[current];
+        caller.stack.pop();
+        caller.position += 1;
+        self.frames.push(factory);
+        Step::Advanced { next_pc: self.pc() }
     }
 
     pub(super) fn step_class(
