@@ -2866,6 +2866,72 @@
       "bytes": 1797,
       "sha256": "466d2a54496971d605c59659b69fc326d4503e48586d9e112d06e917a0083edc",
       "expected": "prepare()I returns 15 after opening the named store twice and checking object identity, adding an offset slice containing [0x12,0x23,0x34] and a zero-length record with distinct positive IDs, closing once, and retaining a reference that still reports two records for the checkpoint. After that checkpoint, finish()I returns 127 after checking count two and copied bytes, copy independence, null result for the zero-length record, setRecord offset data [0x44,0x55], positive-ID deletion leaving count one and InvalidRecordIDException, closed-store RecordStoreNotOpenException, reopen with count one, final record deletion leaving count zero, deleteRecordStore, and RecordStoreNotFoundException on a later open. Negative values identify failure stages; not a conformance result."
+    },
+    {
+      "path": "lcdui-game-canvas-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDlet and GameCanvas; independently authored compile-only API declarations are excluded from the application archive",
+      "sources": [
+        {
+          "path": "java/GameCanvasMidlet.java",
+          "sha256": "ba764b0af3d92c774f993ebd9e1cf8502c6772093b184ae3b40a174fe4d9c8e0"
+        },
+        {
+          "path": "java/GameCanvasProof.java",
+          "sha256": "89ab67d899e9125a57436b50e9f2eaca72e9bcaaf811e0e491b48aa2dfd3a7c2"
+        },
+        {
+          "path": "api-game-canvas/javax/microedition/lcdui/game/GameCanvas.java",
+          "sha256": "cccc279b4dc92e4fe9f82864501666e9c3d65b2fd4a9a47250f4174f926652df"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Canvas.java",
+          "sha256": "a16f60e136a0d71a9819b8f01dbac79fd74ee4bd70f3ad7fc3d59985c0097c0a"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-graphics-state/javax/microedition/lcdui/Graphics.java",
+          "sha256": "15c4867e976a8e9cbc6afb783b5c894664b7c529cca83acb86276b851cc03bd3"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/lcdui-game-canvas-classes tests/fixtures/api-canvas/javax/microedition/lcdui/Displayable.java tests/fixtures/api-canvas/javax/microedition/lcdui/Canvas.java tests/fixtures/api-canvas/javax/microedition/lcdui/Display.java tests/fixtures/api-graphics-state/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-game-canvas/javax/microedition/lcdui/game/GameCanvas.java tests/fixtures/java/GameCanvasMidlet.java tests/fixtures/java/GameCanvasProof.java",
+      "packaging": "python tests/fixtures/generate_lcdui_game_canvas.py target/lcdui-game-canvas-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-class allowlist; API declarations excluded",
+      "generator_sha256": "6e57f80a7368ce8a99c8b263996fbbdb5609af4704ba43126681f0de03d48386",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "Oracle MIDP 2.0 GameCanvas public API page used for API names and signatures only: https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/GameCanvas.html. Its linked API documentation license is evaluation-oriented; no implementation, distribution-rights, or conformance claim is made.",
+      "classes": [
+        {
+          "path": "GameCanvasMidlet.class",
+          "bytes": 601,
+          "sha256": "002110ce33322c7b880b34a4d665cd1ffdce8b51ae871f4711f107e1d5e6c823"
+        },
+        {
+          "path": "GameCanvasProof.class",
+          "bytes": 1124,
+          "sha256": "06ea791167be6c5ebd35da719064d18c60bad985d3e58eb432bcc497f36c4473"
+        }
+      ],
+      "bytes": 1985,
+      "sha256": "e2af0c5c9c9fdf230708056d1a7a3357f613df90fc9ccd4ca76d1d9abc9dc6ab",
+      "expected": "A 4x1 display begins white, red, black, white after the MIDlet selects its GameCanvas. A suppressed FIRE press/release followed by ordinary key code 49 records the latched FIRE bit on the first getKeyStates call and clears it on the second; offscreen blue at x=0 is not shown by the flush of only x=3 (requested width 20), which shows green. Ordinary key code 35 requests repaint, after which the display is blue, red, black, green. Public fields expose both Graphics objects, both key masks, paint count, and ordinary key callback count."
     }
   ]
 }

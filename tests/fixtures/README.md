@@ -2073,6 +2073,20 @@ contracts, plus the MIDP 2.0 long-label constructor and getter
 [Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),
 [CommandListener](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CommandListener.html)). These are API references, not implementation source or a determination of implementation-use rights. The fixture is not a conformance claim.
 
+## MIDP LCDUI GameCanvas fixture
+
+`lcdui-game-canvas-45_3.jar` contains the original MIDlet and GameCanvas source
+classes. Source hashes are UTF-8 with LF normalization; class and archive hashes
+cover the exact compiled and packaged bytes.
+
+| Kind | Path | SHA-256 |
+| --- | --- | --- |
+| Source | `java/GameCanvasMidlet.java` | `ba764b0af3d92c774f993ebd9e1cf8502c6772093b184ae3b40a174fe4d9c8e0` |
+| Source | `java/GameCanvasProof.java` | `89ab67d899e9125a57436b50e9f2eaca72e9bcaaf811e0e491b48aa2dfd3a7c2` |
+| Class | `GameCanvasMidlet.class` | `002110ce33322c7b880b34a4d665cd1ffdce8b51ae871f4711f107e1d5e6c823` |
+| Class | `GameCanvasProof.class` | `06ea791167be6c5ebd35da719064d18c60bad985d3e58eb432bcc497f36c4473` |
+| JAR | `lcdui-game-canvas-45_3.jar` (1,985 bytes) | `e2af0c5c9c9fdf230708056d1a7a3357f613df90fc9ccd4ca76d1d9abc9dc6ab` |
+
 ## MIDP RecordStore integration fixture
 
 `midp-rms-45_3.jar` contains only the original `RmsProof` application class.
