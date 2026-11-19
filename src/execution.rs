@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod byte_io;
+mod command;
 mod gc;
 mod lcdui;
 mod stack_map;
@@ -16,9 +17,11 @@ mod ui;
 use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use byte_io::{IoCall, IoFault, IoMethod};
+use command::{CommandCall, CommandConstructor};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
 use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
+pub use ui::DisplayCommand;
 
 use crate::archive::{ArchiveError, PackageArchive};
 use crate::classfile::{
@@ -47,6 +50,7 @@ const SCHEDULER_LCDUI_RUNTIME_VERSION: u16 = 21;
 const UI_CHECKPOINT_FORMAT_VERSION: u16 = 10;
 const UI_CHECKPOINT_RUNTIME_VERSION: u16 = 12;
 const SCHEDULER_UI_RUNTIME_VERSION: u16 = 23;
+const COMMAND_CHECKPOINT_RUNTIME_VERSION: u16 = 19;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -54,6 +58,7 @@ const STRING_RUNTIME_VERSION: u16 = 16;
 const SCHEDULER_STRING_RUNTIME_VERSION: u16 = 27;
 const BYTE_IO_RUNTIME_VERSION: u16 = 18;
 const SCHEDULER_BYTE_IO_RUNTIME_VERSION: u16 = 29;
+const SCHEDULER_COMMAND_RUNTIME_VERSION: u16 = 30;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -163,6 +168,7 @@ pub(crate) enum OwnedCallbackArgument {
     Boolean(bool),
     IntPair(i32, i32),
     Graphics(ObjectId),
+    Command(ObjectId, ObjectId),
 }
 
 impl OwnedCallbackArgument {
@@ -176,6 +182,11 @@ impl OwnedCallbackArgument {
                 b"(Ljavax/microedition/lcdui/Graphics;)V",
                 [Value::Object(id), Value::Null],
                 1,
+            ),
+            Self::Command(command, canvas) => (
+                command::ACTION.1,
+                [Value::Object(command), Value::Object(canvas)],
+                2,
             ),
         }
     }
@@ -493,6 +504,8 @@ enum Op {
     StringLiteral(usize),
     StringCall(StringCall),
     StringInit(StringConstructor),
+    CommandCall(CommandCall),
+    CommandInit(CommandConstructor),
     ByteIo(IoCall),
     ByteIoInit(IoMethod),
     LoadInt(usize),
@@ -606,6 +619,8 @@ enum ClassId {
     Display,
     Displayable,
     Canvas,
+    Command,
+    CommandListener,
     OutputStream,
     ByteArrayOutputStream,
     User(u16),
@@ -2023,6 +2038,15 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::CommandInit(_) => {
+                    if !self.constructor
+                        || self.owner != ClassId::Command
+                        || !out.constructor_super_initialized
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
+                    }
+                    vec![index + 1]
+                }
                 Op::ByteIo(call) => {
                     for parameter in call.parameters().iter().rev() {
                         if !assignable_to(
@@ -2065,6 +2089,17 @@ impl MethodProgram {
                     if let Some(result) = call.result() {
                         out.stack.push(verification_value_type(result));
                     }
+                    vec![index + 1]
+                }
+                Op::CommandCall(call) => {
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(ClassId::Command),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(verification_value_type(call.result()));
                     vec![index + 1]
                 }
                 Op::Lcdui(call) => {
@@ -2910,6 +2945,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Displayable
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Canvas => Some(ClassId::Displayable),
+        ClassId::Command | ClassId::CommandListener => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
         ClassId::ArrayIndexOutOfBoundsException => Some(ClassId::IndexOutOfBoundsException),
@@ -2964,6 +3000,8 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/ArrayStoreException" => Some(ClassId::ArrayStoreException),
         b"javax/microedition/lcdui/Image" => Some(ClassId::Image),
         b"javax/microedition/lcdui/Graphics" => Some(ClassId::Graphics),
+        b"javax/microedition/lcdui/Command" => Some(ClassId::Command),
+        b"javax/microedition/lcdui/CommandListener" => Some(ClassId::CommandListener),
         b"java/lang/IllegalArgumentException" => Some(ClassId::IllegalArgumentException),
         b"java/lang/IllegalStateException" => Some(ClassId::IllegalStateException),
         b"java/lang/ArithmeticException" => Some(ClassId::ArithmeticException),
@@ -3003,6 +3041,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Display
         | ClassId::Displayable
         | ClassId::Canvas
+        | ClassId::Command
+        | ClassId::CommandListener
         | ClassId::OutputStream
         | ClassId::ByteArrayOutputStream => None,
     }
@@ -3097,6 +3137,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Display => Some("javax.microedition.lcdui.Display"),
         ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
         ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
+        ClassId::Command => Some("javax.microedition.lcdui.Command"),
+        ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),
         ClassId::OutputStream => Some("java.io.OutputStream"),
         ClassId::ByteArrayOutputStream => Some("java.io.ByteArrayOutputStream"),
         ClassId::User(_) => None,
@@ -5087,22 +5129,26 @@ fn build_class_environment(
 
     let mut environment = ClassEnvironment::bootstrap();
     byte_io::register_classes(&mut environment);
+    command::register_classes(&mut environment);
+    let command_referenced = command::referenced_in_bundle(class_files);
+    let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
     if midlet
-        && class_files.iter().any(|class| {
-            class.constant_pool.iter().any(|constant| match constant {
-                Constant::Class { name_index } => {
-                    class.utf8_bytes(*name_index).is_some_and(|name| {
-                        matches!(
-                            name,
-                            b"javax/microedition/lcdui/Canvas"
-                                | b"javax/microedition/lcdui/Display"
-                                | b"javax/microedition/lcdui/Displayable"
-                        )
-                    })
-                }
-                _ => false,
-            })
-        })
+        && (command_referenced
+            || class_files.iter().any(|class| {
+                class.constant_pool.iter().any(|constant| match constant {
+                    Constant::Class { name_index } => {
+                        class.utf8_bytes(*name_index).is_some_and(|name| {
+                            matches!(
+                                name,
+                                b"javax/microedition/lcdui/Canvas"
+                                    | b"javax/microedition/lcdui/Display"
+                                    | b"javax/microedition/lcdui/Displayable"
+                            )
+                        })
+                    }
+                    _ => false,
+                })
+            }))
     {
         environment.enable_ui();
     }
@@ -5488,6 +5534,9 @@ fn build_class_environment(
         }
     }
 
+    if command_object_referenced {
+        command::ensure_fields(&mut environment, &mut fields, 0)?;
+    }
     let allocates_byte_array_output = class_files.iter().enumerate().any(|(index, class)| {
         let references_class = class.constant_pool.iter().any(|constant| {
             matches!(constant, Constant::Class { name_index }
@@ -5880,6 +5929,7 @@ fn prepare_bundle_program(
             enqueue_bundle_method(owner, index, &mut queue, 0)?;
         }
     }
+    ui::prepare_command_listeners(&mut queue)?;
     while let Some((owner, member_index)) = pending.pop_front() {
         let method_id = *method_ids
             .get(&(owner, member_index))
@@ -6184,6 +6234,14 @@ fn prepare_bundle_program(
                         )?);
                         continue;
                     }
+                    if symbolic_owner == ClassId::Command && name == b"<init>" {
+                        instruction.op = Op::Call(command::constructor_target(
+                            descriptor,
+                            &mut methods,
+                            instruction.pc,
+                        )?);
+                        continue;
+                    }
                     if name == b"<init>" {
                         if parse_reference_descriptor_in(descriptor, &environment)
                             .is_none_or(|(_, result)| result != ReturnType::Void)
@@ -6443,6 +6501,7 @@ fn prepare_bundle_program(
                             c.id == ClassId::Display
                                 || (c.id == ClassId::ByteArrayOutputStream
                                     && !c.declared_fields.is_empty())
+                                || (c.id == ClassId::Command && !c.declared_fields.is_empty())
                         }))
                         .map(|info| info.id)
                         .collect::<Vec<_>>();
@@ -6741,6 +6800,9 @@ fn enqueue_bundle_method(
 ) -> Result<usize, PrepareError> {
     if ui::is_ui_class(owner) {
         return ui::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if owner == ClassId::Command {
+        return command::enqueue_builtin(owner, member_index, queue, pc);
     }
     if byte_io::is_class(owner) {
         return byte_io::enqueue_builtin(owner, member_index, queue, pc);
@@ -7603,6 +7665,38 @@ impl IntMachine {
         }
         frame.position += 1;
         Step::Advanced { next_pc: self.pc() }
+    }
+
+    fn step_command(
+        &mut self,
+        current: usize,
+        call: CommandCall,
+        pc: usize,
+        owns_monitor: bool,
+    ) -> Step {
+        let count = 1;
+        let start = self.frames[current].stack.len() - count;
+        let arguments = [self.frames[current].stack[start]];
+        match self.call_command(call, &arguments) {
+            Ok(Some(value)) => {
+                let frame = &mut self.frames[current];
+                frame.stack.truncate(start);
+                frame.stack.push(value);
+                frame.position += 1;
+                Step::Advanced { next_pc: self.pc() }
+            }
+            Ok(None) => {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                Step::Failed(ExecutionError::UnsupportedClassOperation)
+            }
+            Err(command::CommandFault::Guest(class)) => {
+                self.throw_implicit_exception(class, pc, owns_monitor)
+            }
+            Err(command::CommandFault::Host(reason)) => {
+                self.outcome = MachineOutcome::Failed(reason);
+                Step::Failed(reason)
+            }
+        }
     }
 
     fn create(program: IntProgram, arguments: &[Value]) -> Self {
@@ -8998,12 +9092,7 @@ impl IntMachine {
                     self.outcome = MachineOutcome::Failed(ExecutionError::AllocationFailed);
                     return Step::Failed(ExecutionError::AllocationFailed);
                 }
-                ui.canvases.push(ui::CanvasState {
-                    id,
-                    sized: false,
-                    shown: false,
-                    dirty: None,
-                });
+                ui.canvases.push(ui::CanvasState::new(id));
             }
             let returning = self.frames.pop().expect("active frame");
             let method = &self.program.methods[returning.method];
@@ -9090,6 +9179,24 @@ impl IntMachine {
             }
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
+        }
+        if let Op::CommandInit(constructor) = instruction.op {
+            match self.initialize_command(current, constructor) {
+                Ok(()) => {
+                    self.frames[current].position += 1;
+                    return Step::Advanced { next_pc: self.pc() };
+                }
+                Err(command::CommandFault::Guest(class)) => {
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                }
+                Err(command::CommandFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
+        }
+        if let Op::CommandCall(call) = instruction.op {
+            return self.step_command(current, call, instruction.pc, owns_monitor);
         }
         if let Op::ByteIo(call) = instruction.op {
             return self.step_byte_io(current, call, instruction.pc, owns_monitor);
@@ -9630,6 +9737,8 @@ impl IntMachine {
             | Op::StringLiteral(_)
             | Op::StringCall(_)
             | Op::StringInit(_)
+            | Op::CommandCall(_)
+            | Op::CommandInit(_)
             | Op::ByteIo(_)
             | Op::ByteIoInit(_)
             | Op::Lcdui(_) => {
@@ -11695,6 +11804,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Display => 20,
         ClassId::Displayable => 21,
         ClassId::Canvas => 22,
+        ClassId::Command => 29,
+        ClassId::CommandListener => 30,
     }
 }
 
@@ -11743,6 +11854,11 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         20 => Ok(ClassId::Display),
         21 => Ok(ClassId::Displayable),
         22 => Ok(ClassId::Canvas),
+        29 => environment
+            .class(ClassId::Command)
+            .map(|_| ClassId::Command)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        30 => Err(CheckpointError::InvalidObjectGraph),
         0x0100..=0x013f => {
             let id = ClassId::User((tag - 0x0100) as u16);
             environment
@@ -11760,6 +11876,9 @@ fn encode_object_record(
     object: &ObjectRecord,
     features: HeapFeatures,
 ) -> Result<(), CheckpointError> {
+    if object.class == ClassId::CommandListener {
+        return Err(CheckpointError::UnsupportedState);
+    }
     if !writer.explicit_ids && object.id.0 != id as u64 {
         return Err(CheckpointError::UnsupportedState);
     }
@@ -11767,6 +11886,7 @@ fn encode_object_record(
     writer.u16(usize::from(class_tag(object.class)))?;
     writer.u8(u8::from(object.construction_complete))?;
     if (!features.byte_io && byte_io::is_class(object.class))
+        || (!features.commands && object.class == ClassId::Command)
         || (!features.strings && object.class == ClassId::String)
         || (!features.reference_checks && object.class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
@@ -11873,6 +11993,7 @@ fn decode_object_record(
         _ => return Err(CheckpointError::InvalidEncoding),
     };
     if (!features.byte_io && byte_io::is_class(class))
+        || (!features.commands && class == ClassId::Command)
         || (!features.strings && class == ClassId::String)
         || (!features.reference_checks && class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && class == ClassId::ArithmeticException)
@@ -12197,6 +12318,7 @@ fn uses_object_arrays(program: &IntProgram) -> bool {
 #[derive(Clone, Copy)]
 struct HeapFeatures {
     strings: bool,
+    commands: bool,
     byte_io: bool,
     char_arrays: bool,
     object_arrays: bool,
@@ -12212,6 +12334,7 @@ impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
             strings: uses_strings(program),
+            commands: command::uses(program),
             byte_io: byte_io::uses(program),
             char_arrays: uses_char_arrays(program),
             object_arrays: uses_object_arrays(program),
@@ -12235,7 +12358,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.byte_io {
+        if self.commands {
+            COMMAND_CHECKPOINT_RUNTIME_VERSION
+        } else if self.byte_io {
             BYTE_IO_RUNTIME_VERSION
         } else if self.object_arrays {
             OBJECT_ARRAY_RUNTIME_VERSION
@@ -12280,7 +12405,9 @@ struct HeapDecodeBudget {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if byte_io::uses(program) {
+    if command::uses(program) {
+        SCHEDULER_COMMAND_RUNTIME_VERSION
+    } else if byte_io::uses(program) {
         SCHEDULER_BYTE_IO_RUNTIME_VERSION
     } else if uses_object_arrays(program) {
         SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
@@ -12416,6 +12543,7 @@ fn encode_scheduler_checkpoint(
                 .ui
                 .as_ref()
                 .ok_or(CheckpointError::UnsupportedState)?,
+            features.commands,
         )?;
     }
     let active_monitors = machine
@@ -12584,6 +12712,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_STRING_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_COMMAND_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -12608,6 +12737,7 @@ fn decode_scheduler_checkpoint(
         scheduler_runtime_version(program, identity)
     };
     let fixed_profile = explicit_ids
+        || features.commands
         || features.ui
         || features.strings
         || features.object_arrays
@@ -12618,6 +12748,7 @@ fn decode_scheduler_checkpoint(
     let extended_runtime = matches!(
         runtime_version,
         SCHEDULER_STRING_RUNTIME_VERSION
+            | SCHEDULER_COMMAND_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -12635,6 +12766,7 @@ fn decode_scheduler_checkpoint(
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
     let flexible_contexts = explicit_ids
+        || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
         || is_midlet_runtime_version(runtime_version)
         || features.ui
         || features.strings
@@ -12721,7 +12853,7 @@ fn decode_scheduler_checkpoint(
     }
     validate_heap_counter(&objects, next_object_id)?;
     let ui = if features.ui {
-        Some(ui::decode(&mut reader)?)
+        Some(ui::decode(&mut reader, features.commands)?)
     } else {
         None
     };
@@ -12936,6 +13068,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
     MAX_METHODS
         + 6
         + if ui::uses_ui(program) { 16 } else { 0 }
+        + if command::uses(program) {
+            command::METHOD_ALLOWANCE + ui::COMMAND_METHOD_ALLOWANCE
+        } else {
+            0
+        }
         + if byte_io::uses(program) {
             byte_io::METHOD_ALLOWANCE
         } else {
@@ -13009,7 +13146,9 @@ fn validate_checkpoint_state(
             .methods
             .get(frame.method)
             .ok_or(CheckpointError::InvalidFrame)?;
-        if !(matches!(method.owner, ClassId::User(_)) || byte_io::resumable_frame(method))
+        if !(matches!(method.owner, ClassId::User(_))
+            || byte_io::resumable_frame(method)
+            || command::resumable_frame(method))
             || method.constructor
             || method.native_hook.is_some()
             || frame.constructor_super_initialized
@@ -13312,6 +13451,16 @@ fn validate_scheduler_checkpoint_state(
             .methods
             .get(context.root_method)
             .ok_or(CheckpointError::InvalidFrame)?;
+        if ui::is_command_action(root)
+            && (fixed_root.is_some()
+                || !ui.is_some_and(|ui| {
+                    ui.active.is_some_and(|active| {
+                        active.context == context.id && active.delivery.is_some()
+                    })
+                }))
+        {
+            return Err(CheckpointError::InvalidFrame);
+        }
         let callback = fixed_root != Some(&context.root_method);
         if callback && (context.id <= fixed_count || !is_prepared_callback(root)) {
             return Err(CheckpointError::InvalidFrame);
@@ -13370,7 +13519,8 @@ fn validate_scheduler_checkpoint_state(
                 .ok_or(CheckpointError::InvalidFrame)?;
             if !(matches!(method.owner, ClassId::User(_))
                 || is_prepared_callback(method)
-                || byte_io::resumable_frame(method))
+                || byte_io::resumable_frame(method)
+                || command::resumable_frame(method))
                 || method.constructor
                 || method.native_hook.is_some()
                 || frame.constructor_super_initialized
@@ -13800,6 +13950,11 @@ fn validate_throwable_trace(
                 Op::StringInit(constructor) => constructor.can_throw(object_class),
                 _ => false,
             };
+            let implicit_command_fault = match instruction.op {
+                Op::CommandCall(call) => call.can_throw(object_class),
+                Op::CommandInit(constructor) => constructor.can_throw(object_class),
+                _ => false,
+            };
             let implicit_io_fault = match instruction.op {
                 Op::ByteIo(call) => call.can_throw(object_class),
                 Op::ByteIoInit(constructor) => constructor.can_throw(object_class),
@@ -13826,6 +13981,7 @@ fn validate_throwable_trace(
                 && !implicit_lcdui_fault
                 && !implicit_arithmetic_fault
                 && !implicit_cast_fault
+                && !implicit_command_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -13899,6 +14055,13 @@ fn validate_object_graph(
         }
         if !object.construction_complete {
             return Err(CheckpointError::UnsupportedState);
+        }
+        if program
+            .class_environment
+            .is_assignable(object.class, ClassId::Command)
+            && (!features.commands || !command::valid_object(program, object, objects))
+        {
+            return Err(CheckpointError::InvalidObjectGraph);
         }
         let class = program
             .class_environment
@@ -14234,7 +14397,7 @@ fn is_prepared_callback(method: &MethodProgram) -> bool {
         && is_host_callback_access(method.access_flags)
         && !method.constructor
         && method.native_hook.is_none()
-        && is_callback_descriptor(&method.descriptor)
+        && (is_callback_descriptor(&method.descriptor) || ui::is_command_action(method))
 }
 
 fn prepared_callback(
@@ -15168,6 +15331,7 @@ mod tests {
             HeapFeatures {
                 byte_io: false,
                 strings: false,
+                commands: false,
                 char_arrays: false,
                 object_arrays: false,
                 reference_checks: false,
@@ -15237,6 +15401,7 @@ mod tests {
                     HeapFeatures {
                         byte_io: false,
                         strings: false,
+                        commands: false,
                         char_arrays: false,
                         object_arrays: false,
                         reference_checks: false,
@@ -17832,6 +17997,7 @@ mod tests {
         let features = HeapFeatures {
             byte_io: false,
             strings: false,
+            commands: false,
             char_arrays: false,
             object_arrays: false,
             reference_checks: false,

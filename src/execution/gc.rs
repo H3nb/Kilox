@@ -194,9 +194,14 @@ impl<'a> Marker<'a> {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<CollectionPlan, ExecutionError> {
+    fn finish(mut self, ui: Option<&ui::UiState>) -> Result<CollectionPlan, ExecutionError> {
         let objects = self.objects;
         while let Some(index) = self.pending.pop() {
+            if let Some(canvas) = ui.and_then(|ui| ui.canvas(objects[index].id)) {
+                for id in canvas.commands.iter().copied().chain(canvas.listener) {
+                    self.object(id)?;
+                }
+            }
             match &objects[index].body {
                 ObjectBody::Instance(fields) => {
                     for value in fields {
@@ -288,9 +293,13 @@ impl IntMachine {
                 if let Some(graphics) = active.graphics {
                     marker.object(graphics)?;
                 }
+                if let Some(delivery) = active.delivery {
+                    marker.object(delivery.receiver)?;
+                    marker.object(delivery.command)?;
+                }
             }
         }
-        marker.finish()
+        marker.finish(self.ui.as_ref())
     }
 
     pub(super) fn apply_collection(
@@ -837,9 +846,41 @@ mod tests {
         marker.object(display).unwrap();
         marker.object(image_graphics).unwrap();
         marker.object(screen_graphics).unwrap();
-        let plan = marker.finish().unwrap();
+        let plan = marker.finish(None).unwrap();
         assert_eq!(plan.marked, [true, true, true, true, true, true, false]);
         assert_eq!(plan.reclaimed, 1);
+    }
+
+    #[test]
+    fn canvas_commands_and_listener_are_heap_edges() {
+        let objects = [ClassId::Canvas, ClassId::Command, ClassId::User(0)]
+            .into_iter()
+            .enumerate()
+            .map(|(index, class)| ObjectRecord {
+                id: ObjectId(index as u64 + 1),
+                class,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::Instance(Vec::new()),
+            })
+            .collect::<Vec<_>>();
+        let mut ui = ui::UiState::new(Surface::new(1, 1, 0xff00_0000).unwrap());
+        let mut canvas = ui::CanvasState::new(ObjectId(1));
+        canvas.commands.push(ObjectId(2));
+        canvas.listener = Some(ObjectId(3));
+        ui.canvases.push(canvas);
+
+        let mut marker = Marker::new(&objects).unwrap();
+        marker.object(ObjectId(1)).unwrap();
+        assert_eq!(marker.finish(Some(&ui)).unwrap().reclaimed, 0);
+        assert_eq!(
+            Marker::new(&objects)
+                .unwrap()
+                .finish(Some(&ui))
+                .unwrap()
+                .reclaimed,
+            3
+        );
     }
 
     #[test]

@@ -193,6 +193,20 @@ impl<'a> HeadlessSession<'a> {
         self.streams.close(handle)
     }
 
+    /// Queues a visible Canvas command for the run or step driver.
+    ///
+    /// Both handles belong to this session. A busy UI reports ContextStillActive.
+    pub fn activate_command(
+        &mut self,
+        displayable: HostObjectHandle,
+        command: HostObjectHandle,
+    ) -> Result<(), SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
+        self.scheduler.activate_command(displayable, command)
+    }
+
     /// Sets the host foreground grant at the next UI callback boundary.
     /// A denial remains binding across guest requests and restore; pause defers delivery.
     pub fn set_foreground(&mut self, foreground: bool) -> Result<(), SchedulerActivationError> {

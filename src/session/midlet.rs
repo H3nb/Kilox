@@ -6,8 +6,8 @@ use crate::descriptor::{
     open_suite_archive, ApplicationDescriptor, DescriptorError, PackageMatchError, SUITE_IDENTITY,
 };
 use crate::execution::{
-    MidletNotification, ObjectId, SchedulerActivationError, SchedulerFailure, SchedulerMachine,
-    SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
+    HostObjectHandle, MidletNotification, ObjectId, SchedulerActivationError, SchedulerFailure,
+    SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
 };
 use crate::surface::Surface;
 
@@ -366,6 +366,21 @@ impl<'a> MidletRuntime<'a> {
 
     pub fn resume(&mut self) {
         self.session.resume();
+    }
+
+    /// Starts delivery of a registered command on the current foreground Canvas.
+    pub fn activate_command(
+        &mut self,
+        displayable: HostObjectHandle,
+        command: HostObjectHandle,
+    ) -> Result<(), MidletError> {
+        self.check_request()?;
+        if self.state() != Some(MidletState::Active) {
+            return Err(MidletError::InvalidState);
+        }
+        self.session
+            .activate_command(displayable, command)
+            .map_err(MidletError::Activation)
     }
 
     /// Queues logical key input; emulator pause preserves it without delivery.

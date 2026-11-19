@@ -13,6 +13,47 @@ pub(super) const CALLBACKS: &[(&[u8], &[u8])] = &[
     (b"hideNotify", b"()V"),
 ];
 
+pub(super) const COMMAND_METHOD_ALLOWANCE: usize = 3;
+const COMMAND_EVENT: u8 = 6;
+
+pub(super) fn is_command_action(method: &MethodProgram) -> bool {
+    (method.name.as_slice(), method.descriptor.as_slice()) == command::ACTION
+}
+
+pub(super) fn prepare_command_listeners(
+    queue: &mut BundleMethodQueue<'_, '_>,
+) -> Result<(), PrepareError> {
+    const ACC_PUBLIC: u16 = 0x0001;
+    const ACC_ABSTRACT: u16 = 0x0400;
+    if queue.environment.class(ClassId::CommandListener).is_none() {
+        return Ok(());
+    }
+    for class_index in 0..queue.environment.users.len() {
+        let class = &queue.environment.users[class_index];
+        if class.is_abstract
+            || class.is_interface
+            || !queue
+                .environment
+                .is_assignable(class.id, ClassId::CommandListener)
+        {
+            continue;
+        }
+        let (owner, index) = select_class_implementation(
+            queue.environment,
+            class.id,
+            command::ACTION.0,
+            command::ACTION.1,
+        )
+        .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
+        let declaration = &queue.environment.class(owner).expect("known owner").methods[index];
+        if declaration.access_flags & (ACC_ABSTRACT | ACC_PUBLIC) != ACC_PUBLIC {
+            return Err(error(0, PrepareErrorKind::InvalidMethodReference));
+        }
+        enqueue_bundle_method(owner, index, queue, 0)?;
+    }
+    Ok(())
+}
+
 pub(super) fn is_ui_class(class: ClassId) -> bool {
     matches!(
         class,
@@ -35,13 +76,21 @@ pub(super) enum UiCall {
     IsShown,
     Repaint,
     RepaintRegion,
+    AddCommand,
+    RemoveCommand,
+    SetCommandListener,
 }
 
 impl UiCall {
     pub(super) fn owner(self) -> ClassId {
         match self {
             Self::GetDisplay | Self::GetCurrent | Self::SetCurrent => ClassId::Display,
-            Self::Width | Self::Height | Self::IsShown => ClassId::Displayable,
+            Self::Width
+            | Self::Height
+            | Self::IsShown
+            | Self::AddCommand
+            | Self::RemoveCommand
+            | Self::SetCommandListener => ClassId::Displayable,
             Self::Repaint | Self::RepaintRegion => ClassId::Canvas,
         }
     }
@@ -52,6 +101,8 @@ impl UiCall {
             Self::GetDisplay => &[Reference(ClassId::Midlet)],
             Self::SetCurrent => &[Reference(ClassId::Displayable)],
             Self::RepaintRegion => &[Int, Int, Int, Int],
+            Self::AddCommand | Self::RemoveCommand => &[Reference(ClassId::Command)],
+            Self::SetCommandListener => &[Reference(ClassId::CommandListener)],
             _ => &[],
         }
     }
@@ -78,6 +129,12 @@ impl UiCall {
             Self::IsShown => (b"isShown", b"()Z"),
             Self::Repaint => (b"repaint", b"()V"),
             Self::RepaintRegion => (b"repaint", b"(IIII)V"),
+            Self::AddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
+            Self::RemoveCommand => (b"removeCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
+            Self::SetCommandListener => (
+                b"setCommandListener",
+                b"(Ljavax/microedition/lcdui/CommandListener;)V",
+            ),
         }
     }
 }
@@ -131,12 +188,16 @@ const CALLS: &[UiCall] = &[
     UiCall::IsShown,
     UiCall::Repaint,
     UiCall::RepaintRegion,
+    UiCall::AddCommand,
+    UiCall::RemoveCommand,
+    UiCall::SetCommandListener,
 ];
 
 pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     if environment.class(ClassId::Canvas).is_none() {
         return;
     }
+    let has_commands = environment.class(ClassId::Command).is_some();
     let mut declare = |owner, name: &[u8], descriptor: &[u8], access_flags| {
         environment
             .class_mut(owner)
@@ -152,6 +213,14 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     declare(ClassId::Displayable, b"<init>", b"()V", 0);
     declare(ClassId::Canvas, b"<init>", b"()V", 4);
     for &call in CALLS {
+        if !has_commands
+            && matches!(
+                call,
+                UiCall::AddCommand | UiCall::RemoveCommand | UiCall::SetCommandListener
+            )
+        {
+            continue;
+        }
         let (name, descriptor) = call.signature();
         declare(
             call.owner(),
@@ -349,6 +418,21 @@ pub(super) struct CanvasState {
     pub sized: bool,
     pub shown: bool,
     pub dirty: Option<Rect>,
+    pub commands: Vec<ObjectId>,
+    pub listener: Option<ObjectId>,
+}
+
+impl CanvasState {
+    pub(super) fn new(id: ObjectId) -> Self {
+        Self {
+            id,
+            sized: false,
+            shown: false,
+            dirty: None,
+            commands: Vec::new(),
+            listener: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -370,6 +454,13 @@ pub(super) struct UiActivation {
     pub canvas: ObjectId,
     pub kind: u8,
     pub graphics: Option<ObjectId>,
+    pub delivery: Option<CommandDelivery>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CommandDelivery {
+    pub receiver: ObjectId,
+    pub command: ObjectId,
 }
 
 impl UiState {
@@ -387,7 +478,7 @@ impl UiState {
         }
     }
 
-    fn canvas(&self, id: ObjectId) -> Option<&CanvasState> {
+    pub(super) fn canvas(&self, id: ObjectId) -> Option<&CanvasState> {
         self.canvases.iter().find(|c| c.id == id)
     }
 }
@@ -484,6 +575,44 @@ impl IntMachine {
             UiCall::IsShown => Ok(Some(Value::Int(i32::from(
                 ui.canvas(receiver).is_some_and(|c| c.shown),
             )))),
+            UiCall::AddCommand | UiCall::RemoveCommand | UiCall::SetCommandListener => {
+                let argument = if arguments[1] == Value::Null && call != UiCall::AddCommand {
+                    None
+                } else {
+                    Some(self.ui_object(
+                        arguments[1],
+                        if call == UiCall::SetCommandListener {
+                            ClassId::CommandListener
+                        } else {
+                            ClassId::Command
+                        },
+                    )?)
+                };
+                let canvas = self
+                    .ui
+                    .as_mut()
+                    .expect("UI")
+                    .canvases
+                    .iter_mut()
+                    .find(|canvas| canvas.id == receiver)
+                    .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                match call {
+                    UiCall::AddCommand => {
+                        let command = argument.expect("non-null command");
+                        if !canvas.commands.contains(&command) {
+                            canvas
+                                .commands
+                                .try_reserve(1)
+                                .map_err(|_| ExecutionError::AllocationFailed)?;
+                            canvas.commands.push(command);
+                        }
+                    }
+                    UiCall::RemoveCommand => canvas.commands.retain(|id| Some(*id) != argument),
+                    UiCall::SetCommandListener => canvas.listener = argument,
+                    _ => unreachable!("command registration"),
+                }
+                Ok(None)
+            }
             UiCall::Repaint | UiCall::RepaintRegion => {
                 let (width, height) = ui.screen.dimensions();
                 let rect = if call == UiCall::Repaint {
@@ -543,7 +672,92 @@ impl IntMachine {
     }
 }
 
+/// A registered command on the visible Canvas. Labels borrow VM-owned UTF-16.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayCommand<'a> {
+    pub handle: HostObjectHandle,
+    pub short_label: &'a [u16],
+    pub long_label: Option<&'a [u16]>,
+    pub command_type: i32,
+    pub priority: i32,
+}
+
 impl SchedulerMachine {
+    fn visible_canvas_for_commands(&self) -> Option<&CanvasState> {
+        let ui = self.engine.ui.as_ref()?;
+        if !ui.foreground
+            || !ui.desired_foreground
+            || !self.ui_foreground_override.unwrap_or(ui.started)
+            || ui.pending.is_some()
+        {
+            return None;
+        }
+        ui.canvas(ui.current?).filter(|canvas| canvas.shown)
+    }
+
+    /// Lists commands in registration order. Presentation and placement are host policy.
+    pub fn visible_commands(&self) -> impl Iterator<Item = DisplayCommand<'_>> {
+        self.visible_canvas_for_commands()
+            .into_iter()
+            .flat_map(|canvas| canvas.commands.iter().copied())
+            .filter_map(|id| {
+                let data = self.engine.command_data(id)?;
+                Some(DisplayCommand {
+                    handle: self.engine.host_handle(id),
+                    short_label: data.short_label,
+                    long_label: data.long_label,
+                    command_type: data.command_type,
+                    priority: data.priority,
+                })
+            })
+    }
+
+    pub(crate) fn activate_command(
+        &mut self,
+        displayable: HostObjectHandle,
+        command: HostObjectHandle,
+    ) -> Result<(), SchedulerActivationError> {
+        let displayable = self
+            .engine
+            .resolve_host_handle(displayable)
+            .ok_or(SchedulerActivationError::InvalidReceiver)?;
+        let command = self
+            .engine
+            .resolve_host_handle(command)
+            .ok_or(SchedulerActivationError::InvalidArgument)?;
+        let canvas = self
+            .visible_canvas_for_commands()
+            .filter(|canvas| canvas.id == displayable)
+            .ok_or(SchedulerActivationError::InvalidContext)?;
+        if !canvas.commands.contains(&command) {
+            return Err(SchedulerActivationError::InvalidArgument);
+        }
+        let receiver = canvas
+            .listener
+            .ok_or(SchedulerActivationError::InvalidContext)?;
+        if self
+            .engine
+            .ui
+            .as_ref()
+            .is_some_and(|ui| ui.active.is_some())
+        {
+            return Err(SchedulerActivationError::ContextStillActive);
+        }
+        let context = self.spawn_callback_owned(
+            receiver,
+            command::ACTION.0,
+            OwnedCallbackArgument::Command(command, displayable),
+        )?;
+        self.engine.ui.as_mut().expect("visible Canvas").active = Some(UiActivation {
+            context,
+            canvas: displayable,
+            kind: COMMAND_EVENT,
+            graphics: None,
+            delivery: Some(CommandDelivery { receiver, command }),
+        });
+        Ok(())
+    }
+
     pub(crate) fn configure_ui(&mut self, mut surface: Surface) -> Option<Surface> {
         if uses_ui(&self.engine.program) {
             for pixel in surface.pixels_mut() {
@@ -696,7 +910,7 @@ impl SchedulerMachine {
                 return Ok(());
             };
             // The completion record also supplies the bounded input/paint alternation.
-            completed_input = matches!(active.kind, 3 | 4);
+            completed_input = matches!(active.kind, 3 | 4 | COMMAND_EVENT);
             // Terminal contexts cannot reuse a lease, even on unsupported exits.
             ui.active = None;
             if terminal != SchedulerTerminalOutcome::ReturnedVoid {
@@ -859,12 +1073,17 @@ impl SchedulerMachine {
             canvas,
             kind,
             graphics: None,
+            delivery: None,
         });
         Ok(())
     }
 }
 
-pub(super) fn encode(writer: &mut CheckpointWriter, ui: &UiState) -> Result<(), CheckpointError> {
+pub(super) fn encode(
+    writer: &mut CheckpointWriter,
+    ui: &UiState,
+    commands: bool,
+) -> Result<(), CheckpointError> {
     let (width, height) = ui.screen.dimensions();
     writer.u32(width as usize)?;
     writer.u32(height as usize)?;
@@ -896,6 +1115,13 @@ pub(super) fn encode(writer: &mut CheckpointWriter, ui: &UiState) -> Result<(), 
             writer.u32(rect.width as usize)?;
             writer.u32(rect.height as usize)?;
         }
+        if commands {
+            writer.u16(canvas.commands.len())?;
+            for command in &canvas.commands {
+                writer.object_id(*command)?;
+            }
+            writer.object_id(canvas.listener.unwrap_or(ObjectId(0)))?;
+        }
     }
     writer.u8(u8::from(ui.active.is_some()))?;
     if let Some(active) = ui.active {
@@ -903,6 +1129,10 @@ pub(super) fn encode(writer: &mut CheckpointWriter, ui: &UiState) -> Result<(), 
         writer.object_id(active.canvas)?;
         writer.u8(active.kind)?;
         writer.object_id(active.graphics.unwrap_or(ObjectId(0)))?;
+        if let Some(delivery) = active.delivery {
+            writer.object_id(delivery.receiver)?;
+            writer.object_id(delivery.command)?;
+        }
     }
     writer.u8(u8::from(ui.started))?;
     Ok(())
@@ -922,7 +1152,10 @@ fn optional_id(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, Ch
     })
 }
 
-pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<UiState, CheckpointError> {
+pub(super) fn decode(
+    reader: &mut CheckpointReader<'_>,
+    commands: bool,
+) -> Result<UiState, CheckpointError> {
     let width = reader.u32()?;
     let height = reader.u32()?;
     let expected = crate::surface::pixel_count(width as u32, height as u32)
@@ -975,19 +1208,42 @@ pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<UiState, Check
         } else {
             None
         };
-        canvases.push(CanvasState {
-            id,
-            sized,
-            shown,
-            dirty,
-        });
+        let mut canvas = CanvasState::new(id);
+        canvas.sized = sized;
+        canvas.shown = shown;
+        canvas.dirty = dirty;
+        if commands {
+            let count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+            canvas
+                .commands
+                .try_reserve_exact(count)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for _ in 0..count {
+                canvas.commands.push(reader.object_id()?);
+            }
+            canvas.listener = optional_id(reader)?;
+        }
+        canvases.push(canvas);
     }
     let active = if boolean(reader)? {
+        let context = reader.u64()?;
+        let canvas = reader.object_id()?;
+        let kind = reader.u8()?;
+        let graphics = optional_id(reader)?;
+        let delivery = if commands && kind == COMMAND_EVENT {
+            Some(CommandDelivery {
+                receiver: reader.object_id()?,
+                command: reader.object_id()?,
+            })
+        } else {
+            None
+        };
         Some(UiActivation {
-            context: reader.u64()?,
-            canvas: reader.object_id()?,
-            kind: reader.u8()?,
-            graphics: optional_id(reader)?,
+            context,
+            canvas,
+            kind,
+            graphics,
+            delivery,
         })
     } else {
         None
@@ -1025,14 +1281,13 @@ pub(super) fn validate(
         return Err(invalid);
     }
     let object = |id: ObjectId| heap_object(objects, id);
-    let is_canvas = |id: ObjectId| {
+    let is_instance = |id: ObjectId, class| {
         object(id).is_some_and(|o| {
-            o.construction_complete
-                && program
-                    .class_environment
-                    .is_assignable(o.class, ClassId::Canvas)
+            o.construction_complete && program.class_environment.is_assignable(o.class, class)
         })
     };
+    let is_canvas = |id| is_instance(id, ClassId::Canvas);
+    let commands = command::uses(program);
     let displays = objects
         .iter()
         .enumerate()
@@ -1050,6 +1305,17 @@ pub(super) fn validate(
             || ui.canvases[..i].iter().any(|other| other.id == canvas.id)
             || canvas.shown && (!canvas.sized || ui.current != Some(canvas.id) || !ui.foreground)
             || !canvas.shown && canvas.dirty.is_some()
+        {
+            return Err(invalid);
+        }
+        if (!commands && (!canvas.commands.is_empty() || canvas.listener.is_some()))
+            || canvas.commands.len() > MAX_OBJECTS
+            || canvas.commands.iter().enumerate().any(|(index, &id)| {
+                !is_instance(id, ClassId::Command) || canvas.commands[..index].contains(&id)
+            })
+            || canvas
+                .listener
+                .is_some_and(|id| !is_instance(id, ClassId::CommandListener))
         {
             return Err(invalid);
         }
@@ -1117,14 +1383,15 @@ pub(super) fn validate(
     }
     if let Some(active) = ui.active {
         let canvas = ui.canvas(active.canvas).ok_or(invalid)?;
-        if usize::from(active.kind) >= CALLBACKS.len()
+        if active.kind > COMMAND_EVENT
+            || (active.kind == COMMAND_EVENT) != active.delivery.is_some()
             || ui.current != Some(active.canvas)
             || !ui.foreground
             || active.context >= next_thread_id
             || active.context <= program.entries.len() as u64
             || active.kind == 0 && (canvas.sized || canvas.shown)
             || active.kind == 1 && (!canvas.sized || canvas.shown)
-            || (2..=4).contains(&active.kind) && !canvas.shown
+            || matches!(active.kind, 2..=4 | COMMAND_EVENT) && !canvas.shown
             || active.kind == 5 && canvas.shown
         {
             return Err(invalid);
@@ -1134,17 +1401,27 @@ pub(super) fn validate(
             .skip(program.entries.len())
             .find(|c| c.id == active.context)
             .ok_or(invalid)?;
-        let (name, descriptor) = CALLBACKS[usize::from(active.kind)];
+        let (receiver, (name, descriptor)) = if let Some(delivery) = active.delivery {
+            if !commands
+                || !is_instance(delivery.receiver, ClassId::CommandListener)
+                || !is_instance(delivery.command, ClassId::Command)
+            {
+                return Err(invalid);
+            }
+            (delivery.receiver, command::ACTION)
+        } else {
+            (active.canvas, CALLBACKS[usize::from(active.kind)])
+        };
         if prepared_callback(
             program,
-            object(active.canvas).ok_or(invalid)?.class,
+            object(receiver).ok_or(invalid)?.class,
             name,
             descriptor,
         ) != Some(context.root_method)
             || context
                 .frames
                 .first()
-                .is_some_and(|f| f.invocation_receiver != Some(active.canvas))
+                .is_some_and(|f| f.invocation_receiver != Some(receiver))
             || context
                 .terminal
                 .is_some_and(|terminal| terminal != SchedulerTerminalOutcome::ReturnedVoid)

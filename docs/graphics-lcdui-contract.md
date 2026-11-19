@@ -604,8 +604,9 @@ dimensions are available after Canvas.super() even before the user constructor
 returns. UI callbacks wait for both MIDlet and Canvas construction to finish.
 The existing completed-object checkpoint restriction still applies.
 
-Geometry is a fixed logical drawable area with no title, ticker, commands or
-system-screen occlusion. The initial host-supplied RGB raster becomes opaque
+Geometry is a fixed logical drawable area. Titles, tickers, command
+presentation and system-screen occlusion do not affect its dimensions. The
+initial host-supplied RGB raster becomes opaque
 when adopted as the canonical screen. HeadlessSession.surface() borrows it
 read-only. surface_mut() returns Some only for legacy private probe rasters
 and None for UI sessions; hosts cannot replace UI geometry or write arbitrary
@@ -664,7 +665,7 @@ live records and fails explicitly when they are all reachable. See the
 serviceRepaints is rejected during preparation; there is no successful stub.
 Its synchronous/reentrant exception to event serialization requires a real
 continuation mechanism before admission. High-level screens, input mappings
-to game actions, resizing, fonts/text, commands, full-screen mode, pointer
+to game actions, resizing, fonts/text, full-screen mode, pointer
 events and general device AMS behavior remain outside this slice.
 
 The behavior basis is MIDP 2.0 [Display](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Display.html),
@@ -683,3 +684,32 @@ image rejection. Producer/restorer child
 processes continue timer, clipped repaint and foreground-show images and
 compare exact final lifecycle/session bytes and pixels. This is a bounded
 headless proof, not device, commercial-game, full MIDP or Nokia UI qualification.
+
+## Canvas commands
+
+The MIDP 2.0 API contracts define command metadata, reference-based
+registration, listener replacement and the two callback arguments.
+Add registers each Command identity once. Remove ignores null and absent
+commands, while add rejects null. Passing null to setCommandListener clears
+the listener. [Command](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Command.html)
+[Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html)
+[CommandListener](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CommandListener.html)
+
+The host lists commands on the visible Canvas in registration order through
+SchedulerMachine.visible_commands. Each entry exposes a scoped handle,
+UTF-16 labels, type and priority. HeadlessSession.activate_command and
+MidletRuntime.activate_command accept current Canvas and Command handles.
+The lifecycle entry point requires an active MIDlet. A busy UI reports
+ContextStillActive, leaving retry and presentation to the host. Delivery shares
+the LCDUI callback lane with paint, keys and visibility callbacks. Menu
+placement, implicit List selection, and the full-screen soft-key behavior
+added by MIDP 2.1 change 12 remain open. [LCDUI callback serialization](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/package-summary.html)
+[MIDP 2.1 maintenance changes](https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf)
+
+The Canvas owns its command and listener edges. An active delivery holds
+its original receiver and command while the callback changes registration.
+Scheduler checkpoint profile 30 records these IDs and validates their types,
+the visible Canvas and the prepared callback context. The host reacquires
+scoped handles after restore. Earlier programs retain their checkpoint
+layout. The original command fixture tests callback identity, metadata,
+serialization and fresh-process continuation.
