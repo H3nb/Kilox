@@ -673,6 +673,16 @@ fn same_runtime_package(environment: &ClassEnvironment, left: ClassId, right: Cl
         .is_some_and(|(left, right)| left == right)
 }
 
+fn class_is_accessible_from(
+    environment: &ClassEnvironment,
+    target: ClassId,
+    caller: ClassId,
+) -> bool {
+    environment.class(target).is_some_and(|class| {
+        class.access_flags & 0x0001 != 0 || same_runtime_package(environment, target, caller)
+    })
+}
+
 fn protected_field_receiver(
     environment: &ClassEnvironment,
     field: &FieldProgram,
@@ -1105,7 +1115,11 @@ fn callback_member(
         .id_for_name(callback.receiver_class)
         .and_then(|id| environment.class(id))
         .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
-    if !matches!(receiver.id, ClassId::User(_)) || receiver.is_interface || receiver.is_abstract {
+    if !matches!(receiver.id, ClassId::User(_))
+        || receiver.access_flags & 0x0001 == 0
+        || receiver.is_interface
+        || receiver.is_abstract
+    {
         return Err(error(
             0,
             PrepareErrorKind::UnsupportedMethod("callback receiver must be a concrete guest class"),
@@ -5116,7 +5130,6 @@ fn build_class_environment(
             ));
         }
         if class.access_flags & !CLASS_FLAGS != 0
-            || class.access_flags & ACC_PUBLIC == 0
             || class.access_flags & ACC_FINAL != 0 && class.access_flags & ACC_ABSTRACT != 0
         {
             return Err(error(0, PrepareErrorKind::InvalidClassAccessFlags));
@@ -5174,6 +5187,9 @@ fn build_class_environment(
             let parent = environment
                 .id_for_name(name)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+            if !class_is_accessible_from(&environment, parent, id) {
+                return Err(error(0, PrepareErrorKind::InvalidClassReference));
+            }
             if is_lcdui_object_class(parent)
                 || matches!(parent, ClassId::Display | ClassId::Displayable)
             {
@@ -5208,6 +5224,9 @@ fn build_class_environment(
             let interface = environment
                 .id_for_name(name)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+            if !class_is_accessible_from(&environment, interface, id) {
+                return Err(error(0, PrepareErrorKind::InvalidClassReference));
+            }
             if !environment
                 .class(interface)
                 .is_some_and(|info| info.is_interface)
@@ -5636,6 +5655,12 @@ fn prepare_bundle_program(
         let info = environment
             .class(owner)
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+        if info.access_flags & ACC_PUBLIC == 0 {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("entry class must be public"),
+            ));
+        }
         if midlet && !environment.is_class_assignable(owner, ClassId::Midlet) {
             return Err(error(
                 0,
@@ -5933,6 +5958,12 @@ fn prepare_bundle_program(
                     let target = environment.id_for_name(name).ok_or_else(|| {
                         error(instruction.pc, PrepareErrorKind::InvalidClassReference)
                     })?;
+                    if !class_is_accessible_from(&environment, target, owner) {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidClassReference,
+                        ));
+                    }
                     instruction.op = if matches!(instruction.op, Op::CheckCastConstant(_)) {
                         Op::CheckCast(target)
                     } else {
@@ -5944,6 +5975,12 @@ fn prepare_bundle_program(
                     let allocated = environment.id_for_name(name).ok_or_else(|| {
                         error(instruction.pc, PrepareErrorKind::InvalidClassReference)
                     })?;
+                    if !class_is_accessible_from(&environment, allocated, owner) {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidClassReference,
+                        ));
+                    }
                     let info = environment.class(allocated).expect("resolved class");
                     if midlet && environment.is_class_assignable(allocated, ClassId::Midlet) {
                         return Err(error(
@@ -5990,6 +6027,12 @@ fn prepare_bundle_program(
                         environment.id_for_name(field_owner_name).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidFieldReference)
                         })?;
+                    if !class_is_accessible_from(&environment, field_owner, owner) {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidFieldReference,
+                        ));
+                    }
                     let field_id = environment
                         .resolve_field(&fields, field_owner, name, descriptor)
                         .ok_or_else(|| error(instruction.pc, PrepareErrorKind::UnresolvedField))?;
@@ -6029,6 +6072,12 @@ fn prepare_bundle_program(
                         environment.id_for_name(target_owner).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
                         })?;
+                    if !class_is_accessible_from(&environment, symbolic_owner, owner) {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
                     let (declaring_owner, target_index) =
                         resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
                             .ok_or_else(|| {
@@ -6098,6 +6147,12 @@ fn prepare_bundle_program(
                         environment.id_for_name(target_owner_name).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
                         })?;
+                    if !class_is_accessible_from(&environment, symbolic_owner, owner) {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
                     let symbolic_class = environment.class(symbolic_owner).expect("symbolic owner");
                     if symbolic_class.is_interface {
                         return Err(error(
@@ -6288,6 +6343,12 @@ fn prepare_bundle_program(
                         environment.id_for_name(target_owner_name).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
                         })?;
+                    if !class_is_accessible_from(&environment, symbolic_owner, owner) {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::InvalidMethodReference,
+                        ));
+                    }
                     let owner_is_interface = environment
                         .class(symbolic_owner)
                         .is_some_and(|info| info.is_interface);
@@ -6619,6 +6680,12 @@ fn bundle_method_shape(
                 ),
             )
         })?;
+        if !class_is_accessible_from(environment, catch, owner) {
+            return Err(error(
+                handler.start_pc as usize,
+                PrepareErrorKind::InvalidClassReference,
+            ));
+        }
         if catch == ClassId::Object {
             return Err(error(
                 handler.start_pc as usize,
@@ -14281,6 +14348,13 @@ mod tests {
     const NESTED_STATIC_CALLS: &[u8] =
         include_bytes!("../tests/fixtures/compiled/NestedStaticCalls.class");
     const MONITOR_PROOF: &[u8] = include_bytes!("../tests/fixtures/compiled/MonitorProof.class");
+    const SERVICE_ARCHIVE: &[u8] = include_bytes!("../tests/fixtures/service-archive.jar");
+    const ACCESS_CALLER: &[u8] =
+        include_bytes!("../tests/fixtures/compiled/access/external/AccessCaller.class");
+    const HIDDEN_BASE: &[u8] =
+        include_bytes!("../tests/fixtures/compiled/access/internal/HiddenBase.class");
+    const VISIBLE_CHILD: &[u8] =
+        include_bytes!("../tests/fixtures/compiled/access/internal/VisibleChild.class");
 
     #[derive(Clone, Copy)]
     struct TestIdentityProvider {
@@ -14306,6 +14380,163 @@ mod tests {
             owner: Ok(HostIdentity::new([owner; 16])),
             activation: Ok(HostIdentity::new([activation; 16])),
         }
+    }
+
+    fn bundle_fixture_classes() -> Vec<ClassFile<'static>> {
+        [
+            include_bytes!("../tests/fixtures/compiled/BundleAction.class").as_slice(),
+            include_bytes!("../tests/fixtures/compiled/BundleBase.class").as_slice(),
+            include_bytes!("../tests/fixtures/compiled/BundleMiddle.class").as_slice(),
+            include_bytes!("../tests/fixtures/compiled/BundleLeft.class").as_slice(),
+            include_bytes!("../tests/fixtures/compiled/BundleRight.class").as_slice(),
+            include_bytes!("../tests/fixtures/compiled/BundleFault.class").as_slice(),
+            include_bytes!("../tests/fixtures/compiled/BundleRoot.class").as_slice(),
+            include_bytes!("../tests/fixtures/compiled/BundleBackground.class").as_slice(),
+        ]
+        .into_iter()
+        .map(|bytes| parse_class(bytes).unwrap())
+        .collect()
+    }
+
+    fn rename_fixture_class(class: &mut ClassFile<'static>, old: &[u8], new: &'static [u8]) {
+        let Some(Constant::Utf8(name)) = class
+            .constant_pool
+            .iter_mut()
+            .find(|constant| matches!(constant, Constant::Utf8(name) if *name == old))
+        else {
+            panic!("fixture class name {old:?} is absent");
+        };
+        *name = new;
+    }
+
+    #[test]
+    fn package_private_classes_and_interfaces_run_within_their_package() {
+        let mut classes = bundle_fixture_classes();
+        for class in &mut classes {
+            if matches!(
+                class.class_name_bytes(),
+                Some(name) if name == b"BundleAction" || name == b"BundleBase"
+            ) {
+                class.access_flags &= !0x0001;
+            }
+        }
+        let roots = [(
+            b"BundleRoot".as_slice(),
+            b"process".as_slice(),
+            b"()I".as_slice(),
+        )];
+        let program = prepare_bundle_program(&classes, &roots, &[], BundleMode::Singleton).unwrap();
+        assert_eq!(IntMachine::new(program).run(20_000), Some(47));
+    }
+
+    #[test]
+    fn package_private_class_cannot_be_a_host_entrypoint() {
+        let mut classes = bundle_fixture_classes();
+        let root = classes
+            .iter_mut()
+            .find(|class| class.class_name_bytes() == Some(b"BundleRoot".as_slice()))
+            .unwrap();
+        root.access_flags &= !0x0001;
+        let roots = [(
+            b"BundleRoot".as_slice(),
+            b"process".as_slice(),
+            b"()I".as_slice(),
+        )];
+        assert_eq!(
+            prepare_bundle_program(&classes, &roots, &[], BundleMode::Singleton)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::UnsupportedMethod("entry class must be public")
+        );
+    }
+
+    #[test]
+    fn cross_package_symbolic_references_reject_package_private_classes() {
+        let archive = PackageArchive::open(SERVICE_ARCHIVE).unwrap();
+        let proof = archive.read("SessionServiceProof.class").unwrap().unwrap();
+        let services = archive
+            .read("org/j2mevm/probe/SessionServices.class")
+            .unwrap()
+            .unwrap();
+        let proof = parse_class(&proof).unwrap();
+        let mut services = parse_class(&services).unwrap();
+        services.access_flags &= !0x0001;
+        let classes = [proof, services];
+        let roots = [
+            (
+                b"SessionServiceProof".as_slice(),
+                b"boot".as_slice(),
+                b"()I".as_slice(),
+            ),
+            (
+                b"SessionServiceProof".as_slice(),
+                b"peer".as_slice(),
+                b"()I".as_slice(),
+            ),
+        ];
+        assert_eq!(
+            prepare_bundle_program(&classes, &roots, &[], BundleMode::Session)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidMethodReference
+        );
+    }
+
+    #[test]
+    fn package_private_superclass_must_be_accessible_to_subclass() {
+        let base = parse_class(HIDDEN_BASE).unwrap();
+        let mut child = parse_class(VISIBLE_CHILD).unwrap();
+        rename_fixture_class(
+            &mut child,
+            b"access/internal/VisibleChild",
+            b"access/external/VisibleChild",
+        );
+        assert_eq!(
+            build_class_environment(&[base, child], false, false)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidClassReference
+        );
+    }
+
+    #[test]
+    fn package_private_interface_must_be_accessible_to_implementing_class() {
+        let mut interface = parse_class(include_bytes!(
+            "../tests/fixtures/compiled/BundleAction.class"
+        ))
+        .unwrap();
+        interface.access_flags &= !0x0001;
+        let base = parse_class(include_bytes!(
+            "../tests/fixtures/compiled/BundleBase.class"
+        ))
+        .unwrap();
+        let mut implementor = parse_class(include_bytes!(
+            "../tests/fixtures/compiled/BundleLeft.class"
+        ))
+        .unwrap();
+        rename_fixture_class(&mut implementor, b"BundleLeft", b"p/LeftName");
+        assert_eq!(
+            build_class_environment(&[interface, base, implementor], false, false)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidClassReference
+        );
+    }
+
+    #[test]
+    fn public_symbolic_owner_can_inherit_public_member_from_package_private_base() {
+        let classes = [
+            parse_class(HIDDEN_BASE).unwrap(),
+            parse_class(VISIBLE_CHILD).unwrap(),
+            parse_class(ACCESS_CALLER).unwrap(),
+        ];
+        let roots = [(
+            b"access/external/AccessCaller".as_slice(),
+            b"answer".as_slice(),
+            b"()I".as_slice(),
+        )];
+        let program = prepare_bundle_program(&classes, &roots, &[], BundleMode::Singleton).unwrap();
+        assert_eq!(IntMachine::new(program).run(100), Some(42));
     }
 
     fn prepare_host_request(entry: &[u8]) -> IntProgram {

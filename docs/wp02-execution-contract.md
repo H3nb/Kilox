@@ -822,14 +822,23 @@ This range follows the class-file version admission recorded for CLDC 1.1
 and is applied independently to each class, so a bundle may mix admitted
 versions.
 
-The closed bundle uses two fixed definition contexts: all supplied application
-classes share one context; VM-provided bootstrap/library classes use another.
-Runtime-package equality requires both this context and the package name
+The closed bundle admits public and package-private application class and
+interface declarations. All supplied application classes share one definition
+context; VM-provided bootstrap/library classes use another. Runtime-package
+equality requires both this context and the package name
 ([JVMS Second Edition §5.3](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html)).
 An application class named java/io/... therefore gains no package privilege
 over VM library fields. This is a bounded identity/access model, without a
-ClassLoader API or general loading. Guest-to-guest package access remains
-outside the admitted member subset.
+ClassLoader API or general loading.
+
+Class references and direct superclass/superinterface edges must be accessible
+to the referencing class: the target is public or in the same runtime package.
+The host-selected root class and callback receiver class must remain public.
+Member access stays limited to public members and private members declared in
+the caller class; package-private member access is outside the admitted subset.
+When an accessible symbolic class inherits a public member from a
+package-private declaration, member resolution uses that symbolic class and
+does not separately require the declaring class to be public.
 
 For prepared closed-bundle methods, the optional legacy `StackMap` can be
 checked against the instruction-entry types inferred by the existing verifier.
@@ -844,14 +853,15 @@ frames. It accepts the supported type tags and leaves floating-point types,
 other nested `Code` attributes, full CLDC preverification and historical error
 mapping outside the experimental contract.
 
-This path admits public guest classes, superclass chains, public abstract
-interfaces, supported inherited and hidden instance/static fields, stepped
-constructors with supported scalar/reference arguments, cross-class static
-calls, virtual calls, private same-class calls, superclass calls, and interface calls through
-`invokeinterface`. Instance field access checks the receiver against the
-symbolic owner and uses the declaring owner's field slot. Superclass calls
-resolve the symbolic method before applying `ACC_SUPER` selection, following
-JVMS Second Edition §4.8.2 and chapter 6 (`invokespecial`).
+This path admits public and package-private guest classes and abstract
+interfaces, superclass chains, supported inherited and hidden instance/static
+fields, stepped constructors with supported scalar/reference arguments,
+cross-class static calls, virtual calls, private same-class calls, superclass
+calls, and interface calls through `invokeinterface`. Instance field access
+checks the receiver against the symbolic owner and uses the declaring owner's
+field slot. Superclass calls resolve the symbolic method before applying
+`ACC_SUPER` selection, following JVMS Second Edition §4.8.2 and chapter 6
+(`invokespecial`).
 
 Constructor descriptors must return void and resolve to the exact declaration
 in the symbolic owner; constructors are not inherited, and a missing overload

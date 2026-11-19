@@ -681,6 +681,17 @@ class initialization, full verifier, CLDC-preverified bytecode, MIDP runtime,
 or compatibility result. The class files are original compiler outputs and
 are not preverified.
 
+The package-access proof adds `access/internal/HiddenBase.java`,
+`VisibleChild.java`, and `access/external/AccessCaller.java`. They are original
+GPL-3.0-only sources. Microsoft OpenJDK `javac` 17.0.20 compiles them with
+`-source 7 -target 7 -g:none`; `generate_access_control.py` changes only the
+class-file major header from 51 to 48 so the binaries fit the bounded parser
+range. These straight-line classes use no `StackMapTable` or newer bytecodes.
+The fixture manifest records exact commands, lengths, and hashes. Its public
+caller invokes `VisibleChild.value()I`, inherited from package-private
+`HiddenBase`, and returns 42. This is original language-level test evidence,
+not a conformance or implementation-use-rights claim.
+
 ## Original MIDlet construction fixture
 
 `midlet-launch.jar` contains only `MidletCreationProof.class` and

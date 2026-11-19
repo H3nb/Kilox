@@ -2,6 +2,45 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/access/external/AccessCaller.class",
+      "source": "java/access/external/AccessCaller.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored package-access proof; no API or implementation classes",
+      "compiler": "javac 17.0.20 (Microsoft OpenJDK)",
+      "command": "javac -source 7 -target 7 -g:none -d target/access-control-fixture-classes tests/fixtures/java/access/internal/HiddenBase.java tests/fixtures/java/access/internal/VisibleChild.java tests/fixtures/java/access/external/AccessCaller.java; python tests/fixtures/generate_access_control.py target/access-control-fixture-classes",
+      "class_file_version": "48.0 (51.0 compiler output with major header adapted)",
+      "preverified": false,
+      "sha256": "d593e450eff6896b21e0ed8ad67ecfa047993f0d4845d3f306d24833d64a1848",
+      "expected": "answer()I calls access/internal/VisibleChild.value()I through the public symbolic owner and returns 42; the declaration is in package-private HiddenBase",
+      "specification": "JVMS Second Edition §§4.1,5.3.5,5.4.3.1,5.4.4 as a local access-control crosswalk; this original fixture is not conformance or implementation-use-rights evidence"
+    },
+    {
+      "path": "compiled/access/internal/HiddenBase.class",
+      "source": "java/access/internal/HiddenBase.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored package-access proof; no API or implementation classes",
+      "compiler": "javac 17.0.20 (Microsoft OpenJDK)",
+      "command": "javac -source 7 -target 7 -g:none -d target/access-control-fixture-classes tests/fixtures/java/access/internal/HiddenBase.java tests/fixtures/java/access/internal/VisibleChild.java tests/fixtures/java/access/external/AccessCaller.java; python tests/fixtures/generate_access_control.py target/access-control-fixture-classes",
+      "class_file_version": "48.0 (51.0 compiler output with major header adapted)",
+      "preverified": false,
+      "sha256": "8eb3bdf8b1c010b18a6b0b1add46bdef7bcf5f48af4cf8c8754c145b94f4d6c7",
+      "expected": "Package-private superclass declares public static value()I returning 40",
+      "specification": "JVMS Second Edition §§4.1,5.3.5,5.4.3.1,5.4.4 as a local access-control crosswalk; this original fixture is not conformance or implementation-use-rights evidence"
+    },
+    {
+      "path": "compiled/access/internal/VisibleChild.class",
+      "source": "java/access/internal/VisibleChild.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored package-access proof; no API or implementation classes",
+      "compiler": "javac 17.0.20 (Microsoft OpenJDK)",
+      "command": "javac -source 7 -target 7 -g:none -d target/access-control-fixture-classes tests/fixtures/java/access/internal/HiddenBase.java tests/fixtures/java/access/internal/VisibleChild.java tests/fixtures/java/access/external/AccessCaller.java; python tests/fixtures/generate_access_control.py target/access-control-fixture-classes",
+      "class_file_version": "48.0 (51.0 compiler output with major header adapted)",
+      "preverified": false,
+      "sha256": "df625d5aee21c610d5d0799b6ba227b9152520d3ff4db2e4b07d023b82c98342",
+      "expected": "Public subclass inherits HiddenBase.value()I within access.internal",
+      "specification": "JVMS Second Edition §§4.1,5.3.5,5.4.3.1,5.4.4 as a local access-control crosswalk; this original fixture is not conformance or implementation-use-rights evidence"
+    },
+    {
       "path": "compiled/MinimalClass.class",
       "source": "java/MinimalClass.java",
       "license": "GPL-3.0-only",
