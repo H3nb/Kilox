@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `2dd124e` passed formatting,
-strict all-target Clippy and 598 tests in the locked offline Cargo suite on
+runtime. The application and test code at `059fd20` passed formatting,
+strict all-target Clippy and 600 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -71,6 +71,9 @@ Windows MSVC.
 - [StringBuffer](cldc-library-coverage.md#mutable-stringbuffer) supports
   empty construction, append of guest Strings and conversion to immutable
   Strings. A fresh process resumes an append blocked at the buffer's monitor.
+- `String.equalsIgnoreCase(String)` compares UTF-16 code units using the
+  default CLDC Latin-1 case pairs. A fresh process restores the compared
+  Strings and the exception thrown by a call on a null receiver.
 - [Checked I/O exceptions](cldc-library-coverage.md#checked-io-exceptions)
   support zero-argument and String construction, guest subclasses, and
   checked catch matching. A fresh process resumes `Throwable.getMessage()`
@@ -181,8 +184,10 @@ Twelve hit class-reference resolution and seven reach field-descriptor
 admission. Three MIDP 2.0 pairs now pass `short[][]`, `long[]`, LCDUI
 `Font`, class-initializer declarations, package-private methods, and CLDC
 `Thread.setPriority(int)`. They now resolve MIDP `Canvas.getGameAction(int)`
-through a guest subclass, pass JVM stack permutation decoding, and first stop
-at CLDC `String.equalsIgnoreCase(String)`.
+through a guest subclass and pass JVM stack permutations and CLDC
+`String.equalsIgnoreCase(String)`. Preparation now stops at the catch type
+`java.lang.InstantiationException`. The same method references
+`Class.newInstance()` and also catches `java.lang.IllegalAccessException`.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
