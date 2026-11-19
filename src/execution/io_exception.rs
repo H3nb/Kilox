@@ -8,7 +8,10 @@ const GET_MESSAGE_DESCRIPTOR: &[u8] = b"()Ljava/lang/String;";
 const MESSAGE_CONSTRUCTOR: &[u8] = b"(Ljava/lang/String;)V";
 
 pub(super) fn is_class(class: ClassId) -> bool {
-    matches!(class, ClassId::IoException | ClassId::EofException)
+    matches!(
+        class,
+        ClassId::IoException | ClassId::EofException | ClassId::UtfDataFormatException
+    )
 }
 
 pub(super) fn is_getter(name: &[u8], descriptor: &[u8]) -> bool {
@@ -29,6 +32,11 @@ pub(super) fn register(environment: &mut ClassEnvironment) {
         (
             ClassId::EofException,
             b"java/io/EOFException".as_slice(),
+            ClassId::IoException,
+        ),
+        (
+            ClassId::UtfDataFormatException,
+            b"java/io/UTFDataFormatException".as_slice(),
             ClassId::IoException,
         ),
     ] {

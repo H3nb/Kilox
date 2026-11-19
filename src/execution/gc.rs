@@ -43,6 +43,15 @@ pub(super) fn allocation_need(
             Some(byte_io::allocation_need(program, frame, objects))
         }
         Op::ByteIo(IoCall::Input(_)) | Op::ByteInputInit(_) => Some(AllocationNeed::Object),
+        Op::DataInputDecode(data_input::Decode::ModifiedUtf) => {
+            let bytes = match frame.stack.last() {
+                Some(Value::Object(id)) => {
+                    machine.byte_array(*id).map_or(0, |array| array.len() * 2)
+                }
+                _ => 0,
+            };
+            Some(AllocationNeed::String(bytes))
+        }
         Op::StringLiteral(index) => Some(AllocationNeed::String(
             program.string_literals.get(index)?.as_units().len() * 2,
         )),

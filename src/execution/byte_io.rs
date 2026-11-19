@@ -277,30 +277,26 @@ pub(super) fn virtual_site(
 ) -> Result<usize, PrepareError> {
     let (parameters, return_type) = parse_reference_descriptor_in(descriptor, queue.environment)
         .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
-    let buffer = match stream {
-        ClassId::InputStream => ClassId::ByteArrayInputStream,
-        ClassId::OutputStream => ClassId::ByteArrayOutputStream,
-        _ => unreachable!("stream virtual dispatch"),
-    };
     let receivers: Vec<_> = queue
         .environment
         .users
         .iter()
+        .chain(queue.environment.bootstrap.iter().filter(|class| {
+            matches!(
+                class.id,
+                ClassId::ByteArrayInputStream
+                    | ClassId::ByteArrayOutputStream
+                    | ClassId::DataInputStream
+            ) && !class.declared_fields.is_empty()
+        }))
         .map(|class| class.id)
-        .chain(
-            queue
-                .environment
-                .class(buffer)
-                .is_some_and(|class| !class.declared_fields.is_empty())
-                .then_some(buffer),
-        )
         .collect();
     let mut targets = Vec::new();
     for receiver in receivers {
         let info = queue.environment.class(receiver).unwrap();
         if info.is_abstract
             || info.is_interface
-            || !queue.environment.is_class_assignable(receiver, stream)
+            || !queue.environment.is_assignable(receiver, stream)
         {
             continue;
         }
@@ -326,7 +322,11 @@ pub(super) fn virtual_site(
     let id = queue.call_sites.len();
     queue.call_sites.push(CallSiteProgram {
         owner: stream,
-        kind: CallKind::Virtual,
+        kind: if queue.environment.class(stream).unwrap().is_interface {
+            CallKind::Interface
+        } else {
+            CallKind::Virtual
+        },
         name: name.to_vec(),
         descriptor: descriptor.to_vec(),
         parameters,

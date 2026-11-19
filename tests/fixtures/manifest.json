@@ -3980,6 +3980,23 @@
       "sha256": "bdb938ae7d2ec4bad1c3947a704e8f0c3827d196ad8a4e7e6a5bdcb59c233aec",
       "expected": "answer()I returns 42 after first-byte IOException propagation, partial read on a later IOException, bounded long skip and inherited InputStream defaults. The test restores a checkpoint while a default read is suspended inside skip.",
       "specification": "CLDC 1.1 InputStream and ByteArrayInputStream; Kilox decisions for conflicting API wording are recorded in docs/cldc-library-coverage.md."
+    },
+    {
+      "path": "compiled/BinaryInputProof.class",
+      "source": "java/BinaryInputProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC DataInputStream fixture",
+      "source_sha256": "88cad1ccbbc43beb60451e233150a6156ca12bb338346cdf70795e8c25c966be",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "ECJ resolves public API signatures from the installed OpenJDK boot API. Only the original application class is in the fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d tests/fixtures/compiled tests/fixtures/java/BinaryInputProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1955,
+      "sha256": "c580fee0856768b932811e39076891d8a38bc65d37800185eaeeb47c58d3f46a",
+      "expected": "answer()I returns 42 after checking inherited stream operations, signed and unsigned reads, signed zero and binary64, static and instance DataInput UTF decoding, skipBytes handling of EOF, and retained destination bytes on EOF. The scheduler restores a partially assembled readInt() in a separate process.",
+      "specification": "CLDC 1.1 DataInput and DataInputStream Method Detail, including the stream modified UTF-8 grouping rules. JVMS Second Edition i2b/i2c/i2s."
     }
   ]
 }

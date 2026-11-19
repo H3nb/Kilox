@@ -25,46 +25,46 @@ java.io.ByteArrayOutputStream	method	toByteArray	()[B	public			copy-valid-prefix
 java.io.ByteArrayOutputStream	method	toString	()Ljava/lang/String;	public			none	missing
 java.io.ByteArrayOutputStream	method	write	(I)V	public			byte-buffer-low8	partial
 java.io.ByteArrayOutputStream	method	write	([BII)V	public			byte-buffer-range	partial
-java.io.DataInput	method	readBoolean	()Z	public	java.io.IOException		none	missing
-java.io.DataInput	method	readByte	()B	public	java.io.IOException		none	missing
-java.io.DataInput	method	readChar	()C	public	java.io.IOException		none	missing
-java.io.DataInput	method	readDouble	()D	public	java.io.IOException		none	missing
-java.io.DataInput	method	readFloat	()F	public	java.io.IOException		none	missing
-java.io.DataInput	method	readFully	([B)V	public	java.io.IOException		none	missing
-java.io.DataInput	method	readFully	([BII)V	public	java.io.IOException		none	missing
-java.io.DataInput	method	readInt	()I	public	java.io.IOException		none	missing
-java.io.DataInput	method	readLong	()J	public	java.io.IOException		none	missing
-java.io.DataInput	method	readShort	()S	public	java.io.IOException		none	missing
-java.io.DataInput	method	readUTF	()Ljava/lang/String;	public	java.io.IOException		none	missing
-java.io.DataInput	method	readUnsignedByte	()I	public	java.io.IOException		none	missing
-java.io.DataInput	method	readUnsignedShort	()I	public	java.io.IOException		none	missing
-java.io.DataInput	method	skipBytes	(I)I	public	java.io.IOException		none	missing
-java.io.DataInputStream	constructor	<init>	(Ljava/io/InputStream;)V	public			none	missing
-java.io.DataInputStream	field	in	Ljava/io/InputStream;	protected			none	missing
-java.io.DataInputStream	method	available	()I	public	java.io.IOException		none	missing
-java.io.DataInputStream	method	close	()V	public	java.io.IOException		none	missing
-java.io.DataInputStream	method	mark	(I)V	public			none	missing
-java.io.DataInputStream	method	markSupported	()Z	public			none	missing
-java.io.DataInputStream	method	read	()I	public	java.io.IOException		none	missing
-java.io.DataInputStream	method	read	([B)I	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	read	([BII)I	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readBoolean	()Z	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readByte	()B	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readChar	()C	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readDouble	()D	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readFloat	()F	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readFully	([B)V	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readFully	([BII)V	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readInt	()I	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readLong	()J	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readShort	()S	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readUTF	()Ljava/lang/String;	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readUTF	(Ljava/io/DataInput;)Ljava/lang/String;	public static final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readUnsignedByte	()I	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	readUnsignedShort	()I	public final	java.io.IOException		none	missing
-java.io.DataInputStream	method	reset	()V	public	java.io.IOException		none	missing
-java.io.DataInputStream	method	skip	(J)J	public	java.io.IOException		none	missing
-java.io.DataInputStream	method	skipBytes	(I)I	public final	java.io.IOException		none	missing
+java.io.DataInput	method	readBoolean	()Z	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readByte	()B	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readChar	()C	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readDouble	()D	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readFloat	()F	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readFully	([B)V	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readFully	([BII)V	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readInt	()I	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readLong	()J	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readShort	()S	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readUTF	()Ljava/lang/String;	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readUnsignedByte	()I	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	readUnsignedShort	()I	public	java.io.IOException		guest-data-input	partial
+java.io.DataInput	method	skipBytes	(I)I	public	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	constructor	<init>	(Ljava/io/InputStream;)V	public			guest-data-input	partial
+java.io.DataInputStream	field	in	Ljava/io/InputStream;	protected			guest-data-input	partial
+java.io.DataInputStream	method	available	()I	public	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	close	()V	public	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	mark	(I)V	public			guest-data-input	partial
+java.io.DataInputStream	method	markSupported	()Z	public			guest-data-input	partial
+java.io.DataInputStream	method	read	()I	public	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	read	([B)I	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	read	([BII)I	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readBoolean	()Z	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readByte	()B	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readChar	()C	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readDouble	()D	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readFloat	()F	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readFully	([B)V	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readFully	([BII)V	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readInt	()I	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readLong	()J	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readShort	()S	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readUTF	()Ljava/lang/String;	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readUTF	(Ljava/io/DataInput;)Ljava/lang/String;	public static final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readUnsignedByte	()I	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	readUnsignedShort	()I	public final	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	reset	()V	public	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	skip	(J)J	public	java.io.IOException		guest-data-input	partial
+java.io.DataInputStream	method	skipBytes	(I)I	public final	java.io.IOException		guest-data-input	partial
 java.io.DataOutput	method	write	(I)V	public	java.io.IOException		none	missing
 java.io.DataOutput	method	write	([B)V	public	java.io.IOException		none	missing
 java.io.DataOutput	method	write	([BII)V	public	java.io.IOException		none	missing
@@ -172,8 +172,8 @@ java.io.Reader	method	read	([CII)I	public abstract	java.io.IOException		none	mis
 java.io.Reader	method	ready	()Z	public	java.io.IOException		none	missing
 java.io.Reader	method	reset	()V	public	java.io.IOException		none	missing
 java.io.Reader	method	skip	(J)J	public	java.io.IOException		none	missing
-java.io.UTFDataFormatException	constructor	<init>	()V	public			none	missing
-java.io.UTFDataFormatException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.io.UTFDataFormatException	constructor	<init>	()V	public			throwable-constructor	partial
+java.io.UTFDataFormatException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-constructor	partial
 java.io.UnsupportedEncodingException	constructor	<init>	()V	public			none	missing
 java.io.UnsupportedEncodingException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.io.Writer	constructor	<init>	()V	protected			none	missing

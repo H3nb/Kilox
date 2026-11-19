@@ -442,8 +442,8 @@ a fresh process and restore a default read suspended inside skip.
 ## Checked I/O exceptions
 
 Closed bundles bind the zero-argument and String constructors of
-`IOException` and `EOFException`. Guest classes can extend `IOException`.
-Catch selection follows the checked hierarchy from `EOFException` through
+`IOException`, `EOFException` and `UTFDataFormatException`. Guest classes can
+extend `IOException`. Catch selection follows the checked hierarchy through
 `IOException`, `Exception` and `Throwable`. `Throwable.getMessage()`
 returns the original guest String reference or null. The private message
 slot uses the existing instance layout, garbage collector and checkpoint
@@ -451,6 +451,26 @@ validation. The [execution test](../tests/io_exception_tests.rs) resumes a
 message read in a fresh process with the caught exception and its trace.
 [CLDC 1.1 IOException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/IOException.html),
 [CLDC 1.1 EOFException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/EOFException.html)
+
+## Data input
+
+`DataInputStream` retains its underlying guest `InputStream` in the protected
+`in` field. Ordinary reads, availability, skip and lifecycle operations
+dispatch to that stream. Calls through the `DataInput` interface use the same
+linked receiver types. Integer and floating-point reads consume big-endian
+bytes and preserve signed, unsigned and IEEE 754 representations. The
+closed-bundle method descriptor parser represents byte, short and char
+as JVM int stack values. The library wrappers apply the corresponding
+signed or unsigned conversion.
+
+`readFully` retains bytes written before an exception. A short stream throws
+`EOFException`. `skipBytes` returns the accumulated count at EOF.
+`readUTF` consumes a 16-bit length and uses the stream modified UTF-8
+decoder below. The static overload dispatches through the supplied
+`DataInput`. A fresh process resumes a suspended primitive read with its
+accumulated bytes and the original underlying stream. [Guest data input tests](../tests/data_input_guest.rs)
+[CLDC 1.1 DataInput](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataInput.html),
+[CLDC 1.1 DataInputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataInputStream.html)
 
 ## java.io stream binding dependencies
 
@@ -462,10 +482,10 @@ subset above is bound; the remaining dependencies below are unimplemented.
 | Library scope | Required integration before guest support |
 | --- | --- |
 | Byte-array streams | Memory input and output are bound as described above. BAOS close and character conversion remain unbound. |
-| Primitive data IO | Preserve big-endian widths and signed/unsigned results: InputStream.read is 0..255 or -1, while readByte returns a signed byte. Generic B/S/C/Z method descriptors and normalization are absent from the current I/J/reference subset; existing byte[] operations or LCDUI-specific booleans do not supply them. DataOutput.writeByte/writeShort/writeChar take int parameters. Float/double methods additionally need F/D values and the specified Float/Double bit-conversion contracts. |
-| Data stream wrappers and interfaces | Add DataInput/DataOutput, the data streams and their underlying in/out references. Delegate to virtual stream methods, including interface dispatch for static DataInputStream.readUTF(DataInput). |
+| Primitive data IO | Data input binds big-endian widths, signed and unsigned reads, and bit-preserving float and double conversion. Data output needs the corresponding writers, including int parameters for writeByte, writeShort and writeChar. |
+| Data stream wrappers and interfaces | Data output still needs DataOutput and DataOutputStream with a protected out reference and virtual delegation. |
 | Character streams | Bind String and char-array operations, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object, not necessarily the stream receiver, governs guest synchronization. Named/default encodings need a version-correct encoding contract and VM policy; Rust UTF-8 decoding or a host default charset is not an established choice. |
-| IO exceptions | IOException and EOFException use the checked hierarchy and message state described above. InterruptedIOException, UnsupportedEncodingException and UTFDataFormatException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
+| IO exceptions | InterruptedIOException and UnsupportedEncodingException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
 | PrintStream | Preserve its error flag and protected setError. Its IOExceptions are recorded rather than propagated, and checkError flushes before returning status. Default encoding, String.valueOf/virtual toString and the line.separator property are dependencies; float/double overloads remain blocked by their numeric prerequisites. Its only constructor takes OutputStream and does not enable automatic flushing. |
 | External streams and restore | Any blocking read/write needs an explicit VM continuation and partial-transfer state. Persist guest references, cursors, marks, buffers, error/closed state and supported decoder state; never serialize host descriptors or native stacks. Output/flush/close may affect external resources and need explicit host replay/recovery policy before restore can claim to reproduce them. |
 
@@ -487,13 +507,10 @@ explicit sentence about overlong encodings. DataOutput.writeUTF specifies
 canonical encoding ranges, including C0 80 for NUL, and limits encoded length
 to 65,535 bytes. UTF-16 unit count is not that byte count.
 
-Consequently, the strict class-file JavaString::from_modified_utf8 helper is
-not an interchangeable DataInput.readUTF decoder. Conversely, stream decoding
-must not relax class-file admission. Invalid/truncated character groups within
-the declared record produce UTFDataFormatException; an underlying EOF before
-the declared bytes arrive produces EOFException. Exact binding/error timing
-still needs executable guest proof. The version-specific final-text and rights
-gaps above remain open; no stream decoder is implemented here.
+The stream decoder follows those grouping rules and the class-file decoder
+retains its stricter rules. Invalid or truncated character groups within the
+declared record produce UTFDataFormatException. Underlying EOF before the
+declared byte count produces EOFException.
 
 ### Source conflicts and bounded next step
 
