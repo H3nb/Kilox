@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `97f6804` passed formatting,
-strict all-target Clippy and 500 tests in the locked Cargo suite on Windows
+runtime. The application and test code at `128aaf0` passed formatting,
+strict all-target Clippy and 502 tests in the locked Cargo suite on Windows
 MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -47,16 +47,21 @@ Package-private access and scalar support move the GameCanvas sample past its
 `Display`, `Z` and `F` fields. Its first unsupported descriptor now
 refers to `javax.microedition.khronos.egl.EGL10` from optional
 [JSR 239](https://www.jcp.org/en/jsr/proposalDetails?id=239).
-Original boolean and scalar float proofs completed after checkpoint restore
-in separate processes. A local MIDlet composed with the float proof also
-restored its active state and completed a subsequent pause request.
-The other descriptor failures first encounter `String[]` and
-`javax.microedition.apdu.APDUConnection`. The latter belongs to the optional
-[JSR 177 SATSA API](https://www.jcp.org/en/jsr/proposalDetails?id=177).
+Original boolean, scalar float and typed reference-array proofs completed
+after checkpoint restore in separate processes. A local MIDlet using both
+float and typed arrays restored its active state and completed a pause.
+A second sample advanced past `String[]` to `javax.microedition.global.Formatter`
+from optional [JSR 238](https://www.jcp.org/en/jsr/detail?id=238). The third
+descriptor failure first encounters `javax.microedition.apdu.APDUConnection`
+from optional [JSR 177](https://www.jcp.org/en/jsr/proposalDetails?id=177).
 The size-limited package contains 1,081 class files, above the current
 64-class limit.
 Among the seven remaining class-reference failures, one first encounters
 `ItemStateListener` from MIDP and six first encounter extension API types.
+
+An additional 12 CLDC 1.1/MIDP 2.0 pairs also stop in preparation. Five hit
+the size limit, five hit class-reference resolution, one hits field-descriptor
+admission, and one first needs `ConstantValue` for a static int field.
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
