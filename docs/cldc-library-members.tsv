@@ -256,10 +256,10 @@ java.lang.Double	method	isNaN	()Z	public			none	missing
 java.lang.Double	method	isNaN	(D)Z	public static			none	missing
 java.lang.Double	method	longBitsToDouble	(J)D	public static			none	missing
 java.lang.Double	method	longValue	()J	public			none	missing
-java.lang.Double	method	parseDouble	(Ljava/lang/String;)D	public static	java.lang.NumberFormatException		none	missing
+java.lang.Double	method	parseDouble	(Ljava/lang/String;)D	public static	java.lang.NumberFormatException		decimal-parse	partial
 java.lang.Double	method	shortValue	()S	public			none	missing
 java.lang.Double	method	toString	()Ljava/lang/String;	public			none	missing
-java.lang.Double	method	toString	(D)Ljava/lang/String;	public static			none	missing
+java.lang.Double	method	toString	(D)Ljava/lang/String;	public static			decimal-format	partial
 java.lang.Double	method	valueOf	(Ljava/lang/String;)Ljava/lang/Double;	public static	java.lang.NumberFormatException		none	missing
 java.lang.Error	constructor	<init>	()V	public			none	missing
 java.lang.Error	constructor	<init>	(Ljava/lang/String;)V	public			none	missing

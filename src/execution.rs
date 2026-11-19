@@ -11,6 +11,7 @@ mod alert_constants;
 mod byte_io;
 mod choice;
 mod command;
+mod double_text;
 mod form;
 mod form_binding;
 mod form_render;
@@ -115,6 +116,7 @@ const MAX_CLASSES: usize = 64;
 const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
+const DOUBLE_CLASS_NAME: &[u8] = b"java/lang/Double";
 pub(crate) const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 const CHECKPOINT_FORMAT_VERSION: u16 = 7;
 const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
@@ -532,6 +534,49 @@ enum Comparison {
     LessOrEqual,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DoubleTextCall {
+    ParseDouble,
+    ToString,
+}
+
+impl DoubleTextCall {
+    fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        if owner != DOUBLE_CLASS_NAME {
+            return None;
+        }
+        match (name, descriptor) {
+            (b"parseDouble", b"(Ljava/lang/String;)D") => Some(Self::ParseDouble),
+            (b"toString", b"(D)Ljava/lang/String;") => Some(Self::ToString),
+            _ => None,
+        }
+    }
+
+    fn parameters(self) -> &'static [ValueType] {
+        match self {
+            Self::ParseDouble => &[ValueType::Reference(ClassId::String)],
+            Self::ToString => &[ValueType::Double],
+        }
+    }
+
+    fn result(self) -> ValueType {
+        match self {
+            Self::ParseDouble => ValueType::Double,
+            Self::ToString => ValueType::Reference(ClassId::String),
+        }
+    }
+
+    fn can_throw(self, class: ClassId) -> bool {
+        match self {
+            Self::ParseDouble => matches!(
+                class,
+                ClassId::NullPointerException | ClassId::NumberFormatException
+            ),
+            Self::ToString => false,
+        }
+    }
+}
+
 impl Comparison {
     fn test(self, lhs: i32, rhs: i32) -> bool {
         match self {
@@ -555,6 +600,7 @@ enum Op {
     LoadConstant(u16),
     StringLiteral(usize),
     StringCall(StringCall),
+    DoubleText(DoubleTextCall),
     StringInit(StringConstructor),
     CommandCall(CommandCall),
     CommandInit(CommandConstructor),
@@ -709,6 +755,7 @@ enum ClassId {
     IllegalStateException,
     ArithmeticException,
     ClassCastException,
+    NumberFormatException,
     Display,
     Displayable,
     Canvas,
@@ -851,7 +898,7 @@ fn protected_field_receiver(
             && environment.is_class_assignable(receiver, caller)
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 25;
+const BOOTSTRAP_CLASS_COUNT: usize = 26;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -991,6 +1038,11 @@ impl ClassEnvironment {
                 ClassId::ClassCastException,
                 b"java/lang/ClassCastException".as_slice(),
                 Some(ClassId::RuntimeException),
+            ),
+            (
+                ClassId::NumberFormatException,
+                b"java/lang/NumberFormatException".as_slice(),
+                Some(ClassId::IllegalArgumentException),
             ),
         ];
         let mut bootstrap = Vec::with_capacity(BOOTSTRAP_CLASS_COUNT);
@@ -1140,7 +1192,17 @@ impl ClassEnvironment {
     }
 
     fn enable_typed_arrays(&mut self) {
-        for component in self.bootstrap.iter().chain(&self.users) {
+        let number_format_exception = self
+            .bootstrap
+            .iter()
+            .find(|component| component.id == ClassId::NumberFormatException);
+        for component in self
+            .bootstrap
+            .iter()
+            .chain(&self.users)
+            .filter(|component| component.id != ClassId::NumberFormatException)
+            .chain(number_format_exception)
+        {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
             }
@@ -2592,6 +2654,19 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::DoubleText(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    out.stack.push(verification_value_type(call.result()));
+                    vec![index + 1]
+                }
                 Op::CommandCall(call) => {
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
@@ -3577,6 +3652,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::RecordStoreFullException
         | ClassId::InvalidRecordIdException => Some(ClassId::RecordStoreException),
         ClassId::ArrayIndexOutOfBoundsException => Some(ClassId::IndexOutOfBoundsException),
+        ClassId::NumberFormatException => Some(ClassId::IllegalArgumentException),
         ClassId::IllegalThreadStateException => Some(ClassId::IllegalArgumentException),
         ClassId::Exception => Some(ClassId::Throwable),
         ClassId::InterruptedException => Some(ClassId::Exception),
@@ -3655,6 +3731,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/IllegalStateException" => Some(ClassId::IllegalStateException),
         b"java/lang/ArithmeticException" => Some(ClassId::ArithmeticException),
         b"java/lang/ClassCastException" => Some(ClassId::ClassCastException),
+        b"java/lang/NumberFormatException" => Some(ClassId::NumberFormatException),
         name if name == guest_name => Some(ClassId::User(0)),
         _ => None,
     }
@@ -3689,6 +3766,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Image
         | ClassId::Graphics
         | ClassId::IllegalArgumentException
+        | ClassId::NumberFormatException
         | ClassId::IllegalStateException
         | ClassId::ArithmeticException
         | ClassId::ClassCastException
@@ -3809,6 +3887,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::IllegalStateException => Some("java.lang.IllegalStateException"),
         ClassId::ArithmeticException => Some("java.lang.ArithmeticException"),
         ClassId::ClassCastException => Some("java.lang.ClassCastException"),
+        ClassId::NumberFormatException => Some("java.lang.NumberFormatException"),
         ClassId::Display => Some("javax.microedition.lcdui.Display"),
         ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
         ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
@@ -4391,6 +4470,7 @@ impl IntProgram {
         if class.major_version != 48
             || class.minor_version != 0
             || class_id_for_name(guest_name, b"").is_some()
+            || guest_name == DOUBLE_CLASS_NAME
             || guest_name == SYSTEM_CLASS_NAME
             || !class.interfaces.is_empty()
             || referenced_class_name(class, class.super_class, 0)? != OBJECT_NAME
@@ -4840,6 +4920,11 @@ impl IntProgram {
                     Op::Invoke(cp_index) => {
                         let (owner, target_name, descriptor) =
                             method_reference(class, cp_index, instruction.pc)?;
+                        if let Some(call) = DoubleTextCall::resolve(owner, target_name, descriptor)
+                        {
+                            instruction.op = Op::DoubleText(call);
+                            continue;
+                        }
                         if is_system_arraycopy(owner, target_name, descriptor) {
                             instruction.op = Op::ArrayCopy;
                             continue;
@@ -5978,6 +6063,7 @@ fn build_class_environment(
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
         if environment.by_name.contains_key(name)
+            || name == DOUBLE_CLASS_NAME
             || name == SYSTEM_CLASS_NAME
             || names.iter().any(|other| other == name)
         {
@@ -6927,6 +7013,10 @@ fn prepare_bundle_program(
                 Op::Invoke(cp) => {
                     let (target_owner, name, descriptor) =
                         method_reference(class, cp, instruction.pc)?;
+                    if let Some(call) = DoubleTextCall::resolve(target_owner, name, descriptor) {
+                        instruction.op = Op::DoubleText(call);
+                        continue;
+                    }
                     if let Some(call) = RmsCall::resolve(target_owner, name, descriptor, true) {
                         instruction.op = Op::RmsCall(call);
                         continue;
@@ -9449,6 +9539,30 @@ impl IntMachine {
         self.dispatch_throw(id, fault_pc, owns_monitor)
     }
 
+    fn call_double_text(
+        &mut self,
+        call: DoubleTextCall,
+        argument: Value,
+    ) -> Result<Value, StringFault> {
+        match call {
+            DoubleTextCall::ParseDouble => {
+                let source = self.string_value(argument)?;
+                match double_text::parse(source.as_units())? {
+                    Some(bits) => Ok(Value::Double(bits)),
+                    None => Err(StringFault::Guest(ClassId::NumberFormatException)),
+                }
+            }
+            DoubleTextCall::ToString => {
+                let Value::Double(bits) = argument else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let units = double_text::format(bits)?;
+                let string = JavaString::from_owned_units(units)?;
+                self.allocate_string(string, false).map(Value::Object)
+            }
+        }
+    }
+
     fn exception_handler_target(
         &self,
         thrown_class: ClassId,
@@ -10247,6 +10361,27 @@ impl IntMachine {
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
+        if let Op::DoubleText(call) = instruction.op {
+            let Some(argument) = self.frames[current].stack.last().copied() else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            };
+            let value = match self.call_double_text(call, argument) {
+                Ok(value) => value,
+                Err(StringFault::Guest(class)) => {
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                }
+                Err(StringFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let frame = &mut self.frames[current];
+            frame.stack.pop();
+            frame.stack.push(value);
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if let Op::CommandInit(constructor) = instruction.op {
             match self.initialize_command(current, constructor) {
                 Ok(()) => {
@@ -10994,6 +11129,7 @@ impl IntMachine {
             | Op::ArrayCopy
             | Op::StringLiteral(_)
             | Op::StringCall(_)
+            | Op::DoubleText(_)
             | Op::StringInit(_)
             | Op::CommandCall(_)
             | Op::CommandInit(_)
@@ -13154,6 +13290,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::IllegalStateException => 18,
         ClassId::ArithmeticException => 19,
         ClassId::ClassCastException => 23,
+        ClassId::NumberFormatException => 48,
         ClassId::Display => 20,
         ClassId::Displayable => 21,
         ClassId::Canvas => 22,
@@ -13232,6 +13369,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         17 => Ok(ClassId::IllegalArgumentException),
         18 => Ok(ClassId::IllegalStateException),
         19 => Ok(ClassId::ArithmeticException),
+        48 => environment
+            .class(ClassId::NumberFormatException)
+            .map(|_| ClassId::NumberFormatException)
+            .ok_or(CheckpointError::InvalidObjectGraph),
         23 => Ok(ClassId::ClassCastException),
         20 => Ok(ClassId::Display),
         21 => Ok(ClassId::Displayable),
@@ -13329,6 +13470,7 @@ fn encode_object_record(
         || (!features.strings && object.class == ClassId::String)
         || (!features.reference_checks && object.class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
+        || (!features.doubles && object.class == ClassId::NumberFormatException)
         || (!features.arrays
             && (is_array_class(object.class)
                 || (is_array_exception(object.class)
@@ -13467,6 +13609,7 @@ fn decode_object_record(
         || (!features.strings && class == ClassId::String)
         || (!features.reference_checks && class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && class == ClassId::ArithmeticException)
+        || (!features.doubles && class == ClassId::NumberFormatException)
         || (!features.arrays
             && (is_array_class(class)
                 || (is_array_exception(class)
@@ -13778,7 +13921,10 @@ fn uses_strings(program: &IntProgram) -> bool {
             .any(|i| {
                 matches!(
                     i.op,
-                    Op::StringLiteral(_) | Op::StringCall(_) | Op::StringInit(_)
+                    Op::StringLiteral(_)
+                        | Op::StringCall(_)
+                        | Op::DoubleText(_)
+                        | Op::StringInit(_)
                 )
             })
 }
@@ -14017,6 +14163,7 @@ fn uses_doubles(program: &IntProgram) -> bool {
                             | Op::DoubleToFloat
                             | Op::CompareDouble { .. }
                             | Op::ReturnDouble
+                            | Op::DoubleText(_)
                     )
                 })
         })
@@ -15712,6 +15859,10 @@ fn validate_throwable_trace(
                 && matches!(instruction.op, Op::CheckCast(_));
             let implicit_arithmetic_fault = object_class == ClassId::ArithmeticException
                 && is_division_or_remainder(instruction.op);
+            let implicit_double_text_fault = match instruction.op {
+                Op::DoubleText(call) => call.can_throw(object_class),
+                _ => false,
+            };
             let implicit_lcdui_fault = match instruction.op {
                 Op::Lcdui(call) => call.can_throw(object_class),
                 Op::Call(target) => program
@@ -15770,6 +15921,7 @@ fn validate_throwable_trace(
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
                 && !implicit_arithmetic_fault
+                && !implicit_double_text_fault
                 && !implicit_cast_fault
                 && !implicit_command_fault
                 && !implicit_thread_fault
@@ -15845,6 +15997,7 @@ fn validate_object_graph(
     for object in objects {
         if (object.class == ClassId::ClassCastException && !features.reference_checks)
             || (object.class == ClassId::ArithmeticException && !features.arithmetic_faults)
+            || (object.class == ClassId::NumberFormatException && !features.doubles)
             || (!features.threads
                 && matches!(
                     object.class,

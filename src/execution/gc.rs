@@ -44,6 +44,11 @@ pub(super) fn allocation_need(
         Op::StringCall(_) | Op::StringInit(_) => {
             Some(super::strings::allocation_need(program, frame, objects))
         }
+        Op::DoubleText(DoubleTextCall::ParseDouble) => Some(AllocationNeed::Object),
+        Op::DoubleText(DoubleTextCall::ToString) => {
+            // Covers a shortest binary64 spelling, including its sign and exponent.
+            Some(AllocationNeed::String(32 * 2))
+        }
         Op::RmsCall(rms_binding::RmsCall::GetRecord) => {
             rms::record_read_allocation(frame, objects, records)
         }

@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! CLDC 1.1 decimal text conversion for `double` values.
+//!
+//! The input grammar follows CLDC 1.1 `Double.valueOf`: boundary whitespace is
+//! interpreted using CLDC `String.trim`'s <= U+0020 rule, then the input must
+//! match `Sign? FloatingPointLiteral` from JLS Second Edition §3.10.2. The
+//! Double page does not name `String.trim`, so this is the explicit whitespace
+//! interpretation used here. Grammar validation prevents host-only syntax from
+//! leaking into guest behavior.
+//!
+//! Formatting follows CLDC 1.1 `Double.toString` notation and delegates
+//! shortest-digit selection to Rust's host float formatter. The public Rust
+//! fmt contract does not promise the same shortest-candidate selection as a
+//! particular JDK; multiple shortest decimals can satisfy the CLDC contract.
+
+use std::fmt::{self, Write as _};
+
+use super::ExecutionError;
+
+/// Parse a CLDC 1.1 `Double.valueOf` decimal string to IEEE-754 bits.
+///
+/// `Ok(None)` means the input does not have the specified decimal literal
+/// form. Allocation failure while adapting UTF-16 to Rust's decimal parser is
+/// returned separately.
+pub(super) fn parse(units: &[u16]) -> Result<Option<u64>, ExecutionError> {
+    let mut start = 0;
+    let mut end = units.len();
+    while start < end && units[start] <= 0x20 {
+        start += 1;
+    }
+    while start < end && units[end - 1] <= 0x20 {
+        end -= 1;
+    }
+
+    let Some(parse_end) = decimal_literal_end(&units[start..end]) else {
+        return Ok(None);
+    };
+
+    let source = &units[start..start + parse_end];
+    let mut decimal = String::new();
+    decimal
+        .try_reserve_exact(source.len())
+        .map_err(|_| ExecutionError::AllocationFailed)?;
+    for &unit in source {
+        // `decimal_literal_end` has already checked every code unit against
+        // the ASCII grammar below.
+        decimal.push(char::from(unit as u8));
+    }
+
+    Ok(decimal.parse::<f64>().ok().map(f64::to_bits))
+}
+
+/// Return the length of the numeric spelling, excluding a legal type suffix.
+/// A bare integer is intentionally rejected: CLDC's documented FloatValue is
+/// `Sign? FloatingPointLiteral`, and JLS 2 §3.10.2 requires a dot, exponent, or
+/// type suffix in the decimal literal.
+fn decimal_literal_end(units: &[u16]) -> Option<usize> {
+    let mut index = 0;
+    if matches!(units.get(index), Some(0x2b | 0x2d)) {
+        index += 1;
+    }
+
+    let mut digits = 0usize;
+    while units
+        .get(index)
+        .is_some_and(|unit| matches!(*unit, 0x30..=0x39))
+    {
+        digits += 1;
+        index += 1;
+    }
+
+    let has_point = units.get(index) == Some(&u16::from(b'.'));
+    if has_point {
+        index += 1;
+        while units
+            .get(index)
+            .is_some_and(|unit| matches!(*unit, 0x30..=0x39))
+        {
+            digits += 1;
+            index += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+
+    let mut has_exponent = false;
+    if matches!(units.get(index), Some(0x65 | 0x45)) {
+        has_exponent = true;
+        index += 1;
+        if matches!(units.get(index), Some(0x2b | 0x2d)) {
+            index += 1;
+        }
+        let exponent_start = index;
+        while units
+            .get(index)
+            .is_some_and(|unit| matches!(*unit, 0x30..=0x39))
+        {
+            index += 1;
+        }
+        if index == exponent_start {
+            return None;
+        }
+    }
+
+    let parse_end = index;
+    let has_suffix = matches!(units.get(index), Some(0x66 | 0x46 | 0x64 | 0x44));
+    if has_suffix {
+        index += 1;
+    }
+
+    if index != units.len() || !(has_point || has_exponent || has_suffix) {
+        return None;
+    }
+    Some(parse_end)
+}
+
+/// Render raw IEEE-754 bits using CLDC 1.1 notation and ASCII UTF-16 units.
+pub(super) fn format(value: u64) -> Result<Vec<u16>, ExecutionError> {
+    let value = f64::from_bits(value);
+    let negative = value.is_sign_negative();
+    if value.is_nan() {
+        return ascii_string(b"NaN");
+    }
+    if value.is_infinite() {
+        return if negative {
+            ascii_string(b"-Infinity")
+        } else {
+            ascii_string(b"Infinity")
+        };
+    }
+
+    let magnitude = value.abs();
+    let scientific = magnitude != 0.0 && !(1.0e-3..1.0e7).contains(&magnitude);
+    let mut decimal = FixedText::new();
+    if scientific {
+        write!(&mut decimal, "{magnitude:E}").map_err(|_| ExecutionError::InvalidHeapState)?;
+        if !decimal.as_bytes().contains(&b'.') {
+            // The required fractional digit can express a nearer decimal,
+            // especially for subnormals such as 4.9E-324.
+            let mut rounded = FixedText::new();
+            write!(&mut rounded, "{magnitude:.1E}")
+                .map_err(|_| ExecutionError::InvalidHeapState)?;
+            let parsed = std::str::from_utf8(rounded.as_bytes())
+                .ok()
+                .and_then(|text| text.parse::<f64>().ok());
+            if parsed == Some(magnitude) {
+                decimal = rounded;
+            }
+        }
+    } else {
+        write!(&mut decimal, "{magnitude}").map_err(|_| ExecutionError::InvalidHeapState)?;
+    }
+
+    let bytes = decimal.as_bytes();
+    let (mantissa, exponent) = if scientific {
+        let separator = bytes
+            .iter()
+            .position(|byte| *byte == b'E')
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        let exponent = &bytes[separator + 1..];
+        (
+            &bytes[..separator],
+            Some(exponent.strip_prefix(b"+").unwrap_or(exponent)),
+        )
+    } else {
+        (bytes, None)
+    };
+    let fraction: &[u8] = if mantissa.contains(&b'.') { b"" } else { b".0" };
+
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(
+            mantissa.len()
+                + fraction.len()
+                + exponent.map_or(0, |digits| 1 + digits.len())
+                + usize::from(negative),
+        )
+        .map_err(|_| ExecutionError::AllocationFailed)?;
+    if negative {
+        output.push(u16::from(b'-'));
+    }
+    append_ascii(&mut output, mantissa);
+    append_ascii(&mut output, fraction);
+    if let Some(exponent) = exponent {
+        output.push(u16::from(b'E'));
+        append_ascii(&mut output, exponent);
+    }
+    Ok(output)
+}
+
+fn ascii_string(bytes: &[u8]) -> Result<Vec<u16>, ExecutionError> {
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(bytes.len())
+        .map_err(|_| ExecutionError::AllocationFailed)?;
+    append_ascii(&mut output, bytes);
+    Ok(output)
+}
+
+fn append_ascii(output: &mut Vec<u16>, bytes: &[u8]) {
+    output.extend(bytes.iter().copied().map(u16::from));
+}
+
+struct FixedText {
+    bytes: [u8; 64],
+    length: usize,
+}
+
+impl FixedText {
+    fn new() -> Self {
+        Self {
+            bytes: [0; 64],
+            length: 0,
+        }
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.length]
+    }
+}
+
+impl fmt::Write for FixedText {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        let end = self.length.checked_add(value.len()).ok_or(fmt::Error)?;
+        let destination = self.bytes.get_mut(self.length..end).ok_or(fmt::Error)?;
+        destination.copy_from_slice(value.as_bytes());
+        self.length = end;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format, parse};
+
+    fn units(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+
+    fn text(units: &[u16]) -> String {
+        String::from_utf16(units).expect("formatter emits ASCII UTF-16")
+    }
+
+    #[test]
+    fn parse_accepts_only_cldc_decimal_literal_forms() {
+        for valid in [".5", "5.", "5e2", "5F", "+1.25d", "-1.25E-2f"] {
+            assert!(parse(&units(valid)).unwrap().is_some(), "{valid}");
+        }
+        for invalid in ["", "5", "+5", "NaN", "Infinity", "0x1.0p0", "1_0.0"] {
+            assert_eq!(parse(&units(invalid)).unwrap(), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn parse_uses_trim_boundaries_and_nearest_even_conversion() {
+        assert_eq!(
+            parse(&units("\u{0}\t 1.5f\u{1f}")).unwrap(),
+            Some(1.5f64.to_bits())
+        );
+        assert_eq!(
+            parse(&units("9007199254740993.0")).unwrap(),
+            Some(9007199254740992.0f64.to_bits())
+        );
+        assert_eq!(
+            parse(&units("1.0000000596046448f")).unwrap(),
+            parse(&units("1.0000000596046448")).unwrap()
+        );
+        assert_eq!(
+            parse(&units("-1e-9999")).unwrap(),
+            Some((-0.0f64).to_bits())
+        );
+        assert_eq!(parse(&units("1.0\u{00a0}")).unwrap(), None);
+    }
+
+    #[test]
+    fn format_uses_cldc_special_values_and_notation_thresholds() {
+        for (bits, expected) in [
+            (0.0f64.to_bits(), "0.0"),
+            ((-0.0f64).to_bits(), "-0.0"),
+            (f64::INFINITY.to_bits(), "Infinity"),
+            (f64::NEG_INFINITY.to_bits(), "-Infinity"),
+            (f64::NAN.to_bits(), "NaN"),
+            (0.001f64.to_bits(), "0.001"),
+            (0.0001f64.to_bits(), "1.0E-4"),
+            (10_000_000.0f64.to_bits(), "1.0E7"),
+            (10_000_001.0f64.to_bits(), "1.0000001E7"),
+            (1.0e20f64.to_bits(), "1.0E20"),
+            (f64::from_bits(1).to_bits(), "4.9E-324"),
+            (f64::MAX.to_bits(), "1.7976931348623157E308"),
+        ] {
+            assert_eq!(text(&format(bits).unwrap()), expected);
+        }
+    }
+
+    #[test]
+    fn finite_formatted_values_round_trip() {
+        for bits in [
+            0x0000_0000_0000_0001,
+            0x0010_0000_0000_0000,
+            0x3fb9_9999_9999_999a,
+            0x3ff0_0000_0000_0000,
+            0x4340_0000_0000_0000,
+            0x7fef_ffff_ffff_ffff,
+            0x8000_0000_0000_0001,
+        ] {
+            let value = f64::from_bits(bits);
+            let printed = format(bits).unwrap();
+            assert_eq!(parse(&printed).unwrap(), Some(value.to_bits()));
+        }
+    }
+}

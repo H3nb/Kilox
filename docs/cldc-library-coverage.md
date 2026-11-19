@@ -58,9 +58,10 @@ feature sections below. All reviewed pages identify the CLDC 1.1 API; that
 label is not authentication of the full final VM specification.
 
 `guest=partial` covers the six no-argument bootstrap constructors, primitive
-System.arraycopy, bounded String members and memory-only byte output described below. Other
-entries are missing guest bindings. `backend=none` means no dedicated helper; other backend labels
-cover only the stated calculation/content or bounded bootstrap behavior.
+System.arraycopy, bounded String members, scalar Double conversion and
+memory-only byte output described below. Other entries are missing guest
+bindings. `backend=none` means no dedicated helper. Other labels cover
+the stated calculation, content handling or bounded bootstrap behavior.
 Object allocation, dispatch, null checks and exception mapping may still be
 pending. Access modifiers are observed declarations, not a complete class-file
 flag model.
@@ -286,10 +287,30 @@ The original helper uses at most 65 stack UTF-16 units and then the String
 backend's fallible allocation. It introduces no crate or host resource. The
 [original Rust tests](../tests/integral_backend_tests.rs) check boundary
 magnitudes, radices, invalid-radix fallback and signed/unsigned distinctions.
-These are **backend-only** operations: guest Integer/Long objects and bindings,
-String.valueOf bindings, parsing, Character.digit, floating-point formatting
-and wrapper conversions are still absent. The same source/rights and
-publication limitations apply as above.
+These integral formatting operations remain backend-only. Guest Integer and
+Long objects, integral parsing, the integral String.valueOf overloads and
+Character.digit remain outside this slice. The same source-use and publication
+limitations apply.
+
+## Scalar Double conversion
+
+The typed and closed-bundle paths bind static `Double.parseDouble(String)`
+and `Double.toString(double)`. Parsing validates the CLDC decimal literal
+grammar before rounding to binary64. Boundary whitespace uses the CLDC
+`String.trim()` rule, which removes units up to U+0020. The CLDC Double
+contract describes ignoring whitespace without specifying that set. Invalid
+text throws `NumberFormatException`, a subtype of
+`IllegalArgumentException`. A null argument throws `NullPointerException`.
+[CLDC 1.1 Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html)
+[CLDC 1.1 String](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html)
+[CLDC 1.1 NumberFormatException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/NumberFormatException.html)
+
+Formatting produces a guest String with CLDC notation, signed zero and
+special-value spellings. Finite values use Rust's shortest round-trip
+digits. When more than one shortest output satisfies the contract, the
+choice can differ from a specific JDK. The scheduler can recover a
+formatted String and a caught parse failure with its guest trace. Boxed
+Double and guest NumberFormatException constructors are outside this slice.
 
 ## Local seeded Random integral backend
 
