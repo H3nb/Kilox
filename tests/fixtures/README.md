@@ -1909,7 +1909,8 @@ source/compiler-input, class, JAR and original PNG hashes and expected results.
 
 The composition test harness wraps the unchanged original class entries in a
 package with an original manifest and generates a matching UTF-8 JAD. The JAD
-overrides the second entry's class. Both the producer and the fresh-process
+selects the MIDP-2.1 declaration and MIDP.CLDC environment and overrides the
+second entry's class. Both the producer and the fresh-process
 restorer select that ordinal through `MidletRuntime::new_from_package`.
 
 The host captures phase 1 before the factory and phase 2 after Image storage,

@@ -75,8 +75,13 @@ Identity must match for a supplied JAD. Its other attributes override manifest
 defaults for this untrusted runtime. The first missing ordinal ends the list.
 The selected entry needs a display name and a dotted ASCII class name. The
 existing bundle preparer checks the selected class and its public no-argument
-constructor. The launcher currently admits requests for CLDC-1.1 and MIDP-2.0
-as the declared configuration and sole profile.
+constructor. The bounded launcher accepts CLDC-1.1 with one profile
+declaration, either MIDP-2.0 or MIDP-2.1. For MIDP-2.1 it also checks
+the effective runtime environment. `MIDP.CLDC` is the sole accepted value and
+the default when the attribute is absent, as defined by
+[JSR 118 MR2, accepted change 22](https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf).
+Profile declarations select package admission rules. Supported guest
+behavior remains defined by the execution and library contracts.
 
 The host supplies the bytes directly. The URL stays metadata, and icon
 resolution, installation, signature validation, guest application properties

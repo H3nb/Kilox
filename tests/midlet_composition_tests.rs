@@ -59,7 +59,12 @@ MIDlet-Jar-Size: {jar_size}\n{extra}"
 
 fn runtime() -> MidletRuntime<'static> {
     let jar = suite_jar();
-    let descriptor = jad(jar.len(), "MIDlet-2: Composition, , CompositionMidlet\n");
+    let descriptor = jad(
+        jar.len(),
+        "MIDlet-2: Composition, , CompositionMidlet\n\
+MicroEdition-Profile: MIDP-2.1\n\
+Runtime-Execution-Environment: MIDP.CLDC\n",
+    );
     MidletRuntime::new_from_package(jar, Some(descriptor.as_bytes()), 2, surface()).unwrap()
 }
 
@@ -73,6 +78,16 @@ fn manifest_only_package_launch_runs_midlet_lifecycle() {
     assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert!(canvas(&vm).is_some());
+}
+
+#[test]
+fn midp_21_defaults_to_midp_cldc_environment() {
+    let jar = suite_jar();
+    let descriptor = jad(jar.len(), "MicroEdition-Profile: MIDP-2.1\n");
+    let mut vm =
+        MidletRuntime::new_from_package(jar, Some(descriptor.as_bytes()), 1, surface()).unwrap();
+    assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Paused));
 }
 
 #[test]
@@ -96,6 +111,16 @@ fn package_launch_rejects_invalid_metadata_before_execution() {
             jar.len(),
             "MicroEdition-Profile: MIDP-3.0\n",
             MidletPackageError::UnsupportedProfile,
+        ),
+        (
+            jar.len(),
+            "MicroEdition-Profile: MIDP-2.1\nRuntime-Execution-Environment: UNKNOWN\n",
+            MidletPackageError::UnsupportedRuntimeEnvironment,
+        ),
+        (
+            jar.len(),
+            "MicroEdition-Configuration: CLDC-1.0\n",
+            MidletPackageError::UnsupportedConfiguration,
         ),
         (
             jar.len(),

@@ -50,6 +50,7 @@ pub enum MidletPackageError {
     MissingAttribute(&'static str),
     UnsupportedConfiguration,
     UnsupportedProfile,
+    UnsupportedRuntimeEnvironment,
     InvalidEntryNumber,
     MissingEntry(u16),
     InvalidEntry(u16),
@@ -155,7 +156,7 @@ impl<'a> MidletRuntime<'a> {
 
     /// Prepare one numbered MIDlet from a caller-supplied JAR and optional UTF-8 JAD.
     ///
-    /// Accepts CLDC-1.1 and MIDP-2.0 declarations for the bounded pilot.
+    /// Accepts CLDC-1.1 and MIDP-2.0 or MIDP-2.1 declarations for the bounded pilot.
     /// JAD attributes take precedence under the untrusted packaging rules.
     /// The first missing ordinal ends the list. The JAR URL is metadata.
     /// Package properties are used only for host-side admission and selection.
@@ -201,8 +202,18 @@ impl<'a> MidletRuntime<'a> {
         if required("MicroEdition-Configuration")? != "CLDC-1.1" {
             return Err(MidletError::Package(PackageError::UnsupportedConfiguration));
         }
-        if required("MicroEdition-Profile")? != "MIDP-2.0" {
-            return Err(MidletError::Package(PackageError::UnsupportedProfile));
+        match required("MicroEdition-Profile")? {
+            "MIDP-2.0" => {}
+            "MIDP-2.1" => {
+                // JSR 118 MR2 change 22 defines MIDP.CLDC as the implicit environment.
+                if attribute("Runtime-Execution-Environment").unwrap_or("MIDP.CLDC") != "MIDP.CLDC"
+                {
+                    return Err(MidletError::Package(
+                        PackageError::UnsupportedRuntimeEnvironment,
+                    ));
+                }
+            }
+            _ => return Err(MidletError::Package(PackageError::UnsupportedProfile)),
         }
         if number == 0 {
             return Err(MidletError::Package(PackageError::InvalidEntryNumber));
