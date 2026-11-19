@@ -160,7 +160,12 @@ pub(super) fn ensure_fields(
         (b"buf", b"[B", ValueType::Reference(ClassId::ByteArray)),
         (b"count", b"I", ValueType::Int),
     ];
-    if fields.len() > MAX_FIELDS.saturating_sub(specifications.len()) {
+    if fields.len()
+        > environment
+            .bundle_limits()
+            .fields
+            .saturating_sub(specifications.len())
+    {
         return Err(error(
             pc,
             PrepareErrorKind::UnsupportedMethod("field count limit"),

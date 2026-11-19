@@ -3928,6 +3928,24 @@
       "sha256": "c03ae3a6b84565f9d721b8a389a5a9040fae9bbc7b8dd79ea17332c9ee3dcc9a",
       "expected": "answer()I returns 42 with checked catch selection, original message identity, inherited access and null messages on default and implicit construction. The Rust fixture checkpoints the suspended getMessage() call while retaining the caught EOFException and resumes it in a fresh process. The independent scheduler observer returns 17.",
       "specification": "CLDC 1.1 IOException and EOFException constructor details and inherited Throwable.getMessage; JVMS Second Edition exception table matching."
+    },
+    {
+      "path": "compiled/CapacityMidlet.class",
+      "source": "java/CapacityMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP packaging and checkpoint fixture",
+      "source_sha256": "b530482a82306e8e898055615178541ec146849423583fabd9a4c4f6b4d8d9cc",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "The original api-lifecycle MIDlet and MIDletStateChangeException declarations are compile-only. Only CapacityMidlet.class is copied into this fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/capacity-classes tests/fixtures/java/CapacityMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 434,
+      "sha256": "b710b60f23eef9879a14986da9da1c64dd1b3481e20b873436b62cb5c7a361f8",
+      "packaging": "tests/midlet_capacity_tests.rs generates the stored MIDP 2.1 archive in memory, with 1,100 original abstract classes containing 5 static fields, 7 abstract methods and 2,048 ignored attribute bytes each. No platform class file is packaged.",
+      "expected": "The MIDlet reaches Active, stores its receiver in a typed array and records one activation. A separate process restores the array and its receiver, pauses and restarts the MIDlet, and reaches activation two with the same final checkpoint bytes as the uninterrupted run.",
+      "specification": "MIDP 2.1 application management and MIDlet lifecycle, JVMS Second Edition class-file and reference-array layout. Package table ceilings are host resource policy."
     }
   ]
 }

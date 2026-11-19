@@ -78,7 +78,7 @@ fn ensure_message_field(
     if let Some(&field) = throwable.instance_layout.first() {
         return Ok(field);
     }
-    if queue.fields.len() >= MAX_FIELDS {
+    if queue.fields.len() >= queue.environment.bundle_limits().fields {
         return Err(error(
             pc,
             PrepareErrorKind::UnsupportedMethod("field count limit"),

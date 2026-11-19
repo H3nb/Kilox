@@ -255,7 +255,12 @@ pub(super) fn ensure_fields(
         (b"commandType", b"I", ValueType::Int),
         (b"priority", b"I", ValueType::Int),
     ];
-    if fields.len() > MAX_FIELDS.saturating_sub(specifications.len()) {
+    if fields.len()
+        > environment
+            .bundle_limits()
+            .fields
+            .saturating_sub(specifications.len())
+    {
         return Err(error(
             pc,
             PrepareErrorKind::UnsupportedMethod("field count limit"),

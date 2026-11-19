@@ -172,6 +172,34 @@ enum BundleMode {
     MidletSession,
 }
 
+#[derive(Clone, Copy)]
+struct BundleLimits {
+    classes: usize,
+    class_bytes: usize,
+    fields: usize,
+    methods: usize,
+}
+
+impl BundleLimits {
+    fn for_midlet(midlet: bool) -> Self {
+        if midlet {
+            Self {
+                classes: 2_048,
+                class_bytes: 4 * 1024 * 1024,
+                fields: 8_192,
+                methods: 16_384,
+            }
+        } else {
+            Self {
+                classes: MAX_CLASSES,
+                class_bytes: MAX_CHECKPOINT_CLASS_BYTES,
+                fields: MAX_FIELDS,
+                methods: MAX_METHODS,
+            }
+        }
+    }
+}
+
 /// A host callback resolved against the named concrete receiver class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CallbackEntry<'a> {
@@ -529,6 +557,12 @@ struct ProgramIdentity {
     launch_entries: Vec<QualifiedMethod>,
     callback_entries: Vec<QualifiedMethod>,
     class_files: Vec<Vec<u8>>,
+}
+
+impl ProgramIdentity {
+    fn is_midlet(&self) -> bool {
+        self.preparation_mode == CHECKPOINT_MIDLET_PREPARATION_MODE
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -995,6 +1029,10 @@ struct ClassEnvironment {
 }
 
 impl ClassEnvironment {
+    fn bundle_limits(&self) -> BundleLimits {
+        BundleLimits::for_midlet(self.class(ClassId::Midlet).is_some())
+    }
+
     fn bootstrap() -> Self {
         let names = [
             (ClassId::Object, b"java/lang/Object".as_slice(), None),
@@ -1294,8 +1332,8 @@ impl ClassEnvironment {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
             }
-            let index = u8::try_from(self.typed_arrays.len()).expect("bounded component classes");
-            let id = ClassId::TypedArray(u16::from(index));
+            let index = u16::try_from(self.typed_arrays.len()).expect("bounded component classes");
+            let id = ClassId::TypedArray(index);
             let mut name = Vec::with_capacity(component.name.len() + 3);
             name.extend_from_slice(b"[L");
             name.extend_from_slice(&component.name);
@@ -1353,6 +1391,9 @@ impl ClassEnvironment {
                 .is_some_and(|actual_component| {
                     self.is_assignable(actual_component, expected_component)
                 });
+        }
+        if !self.class(expected).is_some_and(|info| info.is_interface) {
+            return self.is_class_assignable(actual, expected);
         }
         let mut pending = vec![actual];
         let mut visited = Vec::new();
@@ -4257,12 +4298,13 @@ impl IntProgram {
         mode: BundleMode,
     ) -> Result<Self, PackageProgramError> {
         let mut class_inputs = Vec::new();
-        let mut remaining = MAX_CHECKPOINT_CLASS_BYTES;
+        let limits = BundleLimits::for_midlet(mode == BundleMode::MidletSession);
+        let mut remaining = limits.class_bytes;
         for path in archive.names() {
             let Some(name) = path.strip_suffix(".class") else {
                 continue;
             };
-            if class_inputs.len() == MAX_CLASSES {
+            if class_inputs.len() == limits.classes {
                 return Err(PackageProgramError::Program(
                     ReferenceProgramError::InputTooLarge,
                 ));
@@ -4292,6 +4334,7 @@ impl IntProgram {
         mode: BundleMode,
     ) -> Result<Self, ReferenceProgramError> {
         let scheduler = mode != BundleMode::Singleton;
+        let limits = BundleLimits::for_midlet(mode == BundleMode::MidletSession);
         let root_count = match mode {
             BundleMode::Singleton | BundleMode::ConstructorSession | BundleMode::MidletSession => {
                 1..=1
@@ -4299,7 +4342,7 @@ impl IntProgram {
             BundleMode::Scheduler | BundleMode::Session => 2..=MAX_THREADS,
         };
         if class_bytes.len() == 0
-            || class_bytes.len() > MAX_CLASSES
+            || class_bytes.len() > limits.classes
             || !root_count.contains(&roots.len())
             || callbacks.len() > MAX_CALLBACK_ENTRIES
             || callbacks.iter().any(|callback| {
@@ -4318,7 +4361,7 @@ impl IntProgram {
         let total_source_bytes = class_bytes
             .clone()
             .try_fold(0usize, |total, (bytes, _)| total.checked_add(bytes.len()));
-        if total_source_bytes.is_none_or(|total| total > MAX_CHECKPOINT_CLASS_BYTES) {
+        if total_source_bytes.is_none_or(|total| total > limits.class_bytes) {
             return Err(ReferenceProgramError::InputTooLarge);
         }
         let mut parsed = Vec::new();
@@ -6180,7 +6223,8 @@ fn build_class_environment(
     const ACC_ABSTRACT: u16 = 0x0400;
     const CLASS_FLAGS: u16 = ACC_PUBLIC | ACC_FINAL | 0x0020 | ACC_INTERFACE | ACC_ABSTRACT;
 
-    if class_files.is_empty() || class_files.len() > MAX_CLASSES {
+    let limits = BundleLimits::for_midlet(midlet);
+    if class_files.is_empty() || class_files.len() > limits.classes {
         return Err(error(
             0,
             PrepareErrorKind::UnsupportedMethod("class bundle count limit"),
@@ -6243,11 +6287,6 @@ fn build_class_environment(
         .users
         .try_reserve_exact(class_files.len())
         .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
-    let mut names = Vec::new();
-    names
-        .try_reserve_exact(class_files.len())
-        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
-
     for (index, class) in class_files.iter().enumerate() {
         let name = class
             .class_name_bytes()
@@ -6281,7 +6320,6 @@ fn build_class_environment(
         if environment.by_name.contains_key(name)
             || name == DOUBLE_CLASS_NAME
             || name == SYSTEM_CLASS_NAME
-            || names.iter().any(|other| other == name)
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
@@ -6296,7 +6334,6 @@ fn build_class_environment(
             return Err(error(0, PrepareErrorKind::InvalidClassAccessFlags));
         }
         environment.by_name.insert(name.to_vec(), id);
-        names.push(name.to_vec());
         environment.users.push(ClassInfo {
             id,
             name: name.to_vec(),
@@ -6376,14 +6413,15 @@ fn build_class_environment(
         info.interfaces = interfaces;
     }
 
-    validate_bundle_hierarchy(&environment)?;
+    bundle_hierarchy_order(&environment)?;
     environment.enable_typed_arrays();
 
     let mut fields = Vec::new();
     let mut static_slot = 0usize;
     for (class_index, class) in class_files.iter().enumerate() {
         let owner = ClassId::User(class_index as u16);
-        if class.fields.len() > MAX_FIELDS.saturating_sub(fields.len()) {
+        let class_fields_start = fields.len();
+        if class.fields.len() > limits.fields.saturating_sub(class_fields_start) {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("field count limit"),
@@ -6422,9 +6460,10 @@ fn build_class_environment(
                     PrepareErrorKind::UnsupportedMethod("interface fields unsupported"),
                 ));
             }
-            if fields.iter().any(|field: &FieldProgram| {
-                field.owner == owner && field.name == name && field.descriptor == descriptor
-            }) {
+            if fields[class_fields_start..]
+                .iter()
+                .any(|field: &FieldProgram| field.name == name && field.descriptor == descriptor)
+            {
                 return Err(error(0, PrepareErrorKind::DuplicateField));
             }
             let field_id = fields.len();
@@ -6459,7 +6498,7 @@ fn build_class_environment(
     for (class_index, class) in class_files.iter().enumerate() {
         let owner = ClassId::User(class_index as u16);
         let owner_is_interface = environment.class(owner).expect("known owner").is_interface;
-        if class.methods.len() > MAX_METHODS.saturating_sub(declared_method_count) {
+        if class.methods.len() > limits.methods.saturating_sub(declared_method_count) {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("declared method count limit"),
@@ -6682,49 +6721,22 @@ fn rebuild_instance_layouts(
     environment: &mut ClassEnvironment,
     fields: &mut [FieldProgram],
 ) -> Result<(), PrepareError> {
-    let mut pending = environment
-        .users
-        .iter()
-        .map(|info| info.id)
-        .collect::<Vec<_>>();
-    let mut completed = Vec::new();
-    completed
-        .try_reserve_exact(pending.len())
-        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
-    while !pending.is_empty() {
-        let before = pending.len();
-        let mut index = 0;
-        while index < pending.len() {
-            let id = pending[index];
-            let info = environment.class(id).expect("known class");
-            let parent_ready = info.superclass.is_none_or(|parent| {
-                !matches!(parent, ClassId::User(_)) || completed.contains(&parent)
-            });
-            if !parent_ready {
-                index += 1;
-                continue;
-            }
-            let mut layout = info
-                .superclass
-                .and_then(|parent| environment.class(parent))
-                .map_or_else(Vec::new, |parent| parent.instance_layout.clone());
-            let own_fields = info.declared_fields.clone();
-            for field_id in own_fields {
-                if fields[field_id].is_static {
-                    continue;
-                }
-                fields[field_id].slot = layout.len();
+    for index in bundle_hierarchy_order(environment)? {
+        let info = &environment.users[index];
+        let mut layout = info
+            .superclass
+            .and_then(|parent| environment.class(parent))
+            .map_or_else(Vec::new, |parent| parent.instance_layout.clone());
+        for &field_id in &info.declared_fields {
+            let field = &mut fields[field_id];
+            if !field.is_static {
+                field.slot = layout.len();
                 layout.push(field_id);
             }
-            let class = environment.class_mut(id).expect("known class");
-            class.instance_field_count = layout.len();
-            class.instance_layout = layout;
-            completed.push(id);
-            pending.remove(index);
         }
-        if pending.len() == before {
-            return Err(error(0, PrepareErrorKind::InvalidClassReference));
-        }
+        let class = &mut environment.users[index];
+        class.instance_field_count = layout.len();
+        class.instance_layout = layout;
     }
     Ok(())
 }
@@ -7882,45 +7894,34 @@ fn bundle_method_reference<'bytes>(
     })
 }
 
-fn validate_bundle_hierarchy(environment: &ClassEnvironment) -> Result<(), PrepareError> {
-    for info in &environment.users {
-        let mut class = Some(info.id);
-        let mut seen = Vec::new();
-        while let Some(id) = class {
-            if seen.contains(&id) {
-                return Err(error(0, PrepareErrorKind::InvalidClassReference));
-            }
-            seen.push(id);
-            class = environment.class(id).and_then(|class| class.superclass);
-        }
-        let mut stack = info.interfaces.clone();
-        let mut visited = Vec::new();
-        while let Some(interface) = stack.pop() {
-            if interface == info.id {
-                return Err(error(0, PrepareErrorKind::InvalidClassReference));
-            }
-            if visited.contains(&interface) {
-                continue;
-            }
-            visited.push(interface);
-            if let Some(class) = environment.class(interface) {
-                stack.extend(class.interfaces.iter().copied());
-            }
-            if let Some(parent) = environment
-                .class(interface)
-                .and_then(|class| class.superclass)
-            {
-                stack.extend(
-                    environment
-                        .class(parent)
-                        .map_or(&[][..], |class| class.interfaces.as_slice())
-                        .iter()
-                        .copied(),
-                );
+fn bundle_hierarchy_order(environment: &ClassEnvironment) -> Result<Vec<usize>, PrepareError> {
+    let count = environment.users.len();
+    let mut remaining_parents = vec![0; count];
+    let mut dependents = vec![Vec::new(); count];
+    for (index, info) in environment.users.iter().enumerate() {
+        for class in info.superclass.iter().chain(&info.interfaces) {
+            if let ClassId::User(parent) = *class {
+                dependents[usize::from(parent)].push(index);
+                remaining_parents[index] += 1;
             }
         }
     }
-    Ok(())
+    let mut order = Vec::with_capacity(count);
+    order.extend((0..count).filter(|&index| remaining_parents[index] == 0));
+    let mut next = 0;
+    while let Some(&index) = order.get(next) {
+        for &dependent in &dependents[index] {
+            remaining_parents[dependent] -= 1;
+            if remaining_parents[dependent] == 0 {
+                order.push(dependent);
+            }
+        }
+        next += 1;
+    }
+    if order.len() != count {
+        return Err(error(0, PrepareErrorKind::InvalidClassReference));
+    }
+    Ok(order)
 }
 
 fn bundle_method_shape(
@@ -8053,7 +8054,7 @@ fn enqueue_bundle_method(
     if let Some(id) = queue.method_ids.get(&(owner, member_index)) {
         return Ok(*id);
     }
-    if *queue.user_method_count >= MAX_METHODS {
+    if *queue.user_method_count >= queue.environment.bundle_limits().methods {
         return Err(error(
             pc,
             PrepareErrorKind::UnsupportedMethod("reachable method count limit"),
@@ -12987,15 +12988,16 @@ impl CheckpointWriter {
 }
 
 fn checkpoint_identity_within_limits(identity: &ProgramIdentity) -> bool {
+    let limits = BundleLimits::for_midlet(identity.is_midlet());
     identity.launch_entries.len() <= MAX_THREADS
         && !identity.launch_entries.is_empty()
         && !identity.class_files.is_empty()
-        && identity.class_files.len() <= MAX_CLASSES
+        && identity.class_files.len() <= limits.classes
         && identity
             .class_files
             .iter()
             .try_fold(0usize, |total, bytes| total.checked_add(bytes.len()))
-            .is_some_and(|total| total <= MAX_CHECKPOINT_CLASS_BYTES)
+            .is_some_and(|total| total <= limits.class_bytes)
         && identity
             .launch_entries
             .iter()
@@ -13031,13 +13033,14 @@ fn verify_program_identity(
         return Err(CheckpointError::ProgramMismatch);
     }
     verify_method_entries(reader, &identity.launch_entries, MAX_THREADS)?;
-    let class_count = bounded_count(reader.u16()?, MAX_CLASSES)?;
+    let limits = BundleLimits::for_midlet(identity.is_midlet());
+    let class_count = bounded_count(reader.u16()?, limits.classes)?;
     if class_count != identity.class_files.len() {
         return Err(CheckpointError::ProgramMismatch);
     }
     for class_file in &identity.class_files {
         let class_len = reader.u32()?;
-        if class_len > MAX_CHECKPOINT_CLASS_BYTES {
+        if class_len > limits.class_bytes {
             return Err(CheckpointError::InputTooLarge);
         }
         if reader.take(class_len)? != class_file {
@@ -13091,7 +13094,7 @@ fn encode_checkpoint(
         return Err(CheckpointError::UnsupportedState);
     }
     let features = HeapFeatures::of(&machine.program);
-    let limit = features.limit();
+    let limit = features.limit(identity);
     validate_heap_counter(&machine.objects, machine.next_object_id)?;
     let explicit_ids = machine.needs_explicit_heap_ids();
     let format_version = if explicit_ids {
@@ -13349,7 +13352,7 @@ fn decode_checkpoint(
     image: &[u8],
 ) -> Result<CheckpointCandidate, CheckpointError> {
     let features = HeapFeatures::of(program);
-    if image.len() > features.limit() {
+    if image.len() > features.limit(identity) {
         return Err(CheckpointError::InputTooLarge);
     }
     if image.len() < CHECKPOINT_HEADER_LEN || &image[..8] != CHECKPOINT_MAGIC {
@@ -13410,14 +13413,7 @@ fn decode_checkpoint(
         _ => return Err(CheckpointError::InvalidEncoding),
     };
 
-    let static_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
-    let mut static_fields = Vec::new();
-    static_fields
-        .try_reserve_exact(static_count)
-        .map_err(|_| CheckpointError::AllocationFailed)?;
-    for _ in 0..static_count {
-        static_fields.push(decode_value(&mut reader, false)?.expect("nonempty field value"));
-    }
+    let static_fields = decode_field_values(&mut reader, program.fields.len())?;
 
     let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
     let next_object_id = if explicit_ids {
@@ -13566,8 +13562,10 @@ fn decode_value(
 
 fn class_tag(class: ClassId) -> u16 {
     match class {
-        ClassId::User(index) => 0x0100 + index,
-        ClassId::TypedArray(index) => 0x0200 + index,
+        ClassId::User(index @ 0..=63) => 0x0100 + index,
+        ClassId::TypedArray(index @ 0..=255) => 0x0200 + index,
+        ClassId::User(index) => 0x1000 + index,
+        ClassId::TypedArray(index) => 0x2000 + index,
         ClassId::Object => 1,
         ClassId::Runnable => unreachable!("interface types have no heap objects"),
         ClassId::Throwable => 2,
@@ -13732,15 +13730,17 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .map(|_| ClassId::Command)
             .ok_or(CheckpointError::InvalidObjectGraph),
         30 => Err(CheckpointError::InvalidObjectGraph),
-        0x0100..=0x013f => {
-            let id = ClassId::User((tag - 0x0100) as u16);
+        0x0100..=0x013f | 0x1040..=0x17ff => {
+            let base = if tag < 0x1000 { 0x0100 } else { 0x1000 };
+            let id = ClassId::User((tag - base) as u16);
             environment
                 .class(id)
                 .map(|_| id)
                 .ok_or(CheckpointError::InvalidObjectGraph)
         }
-        0x0200..=0x02ff => {
-            let id = ClassId::TypedArray((tag - 0x0200) as u16);
+        0x0200..=0x02ff | 0x2100..=0x2fff => {
+            let base = if tag < 0x2000 { 0x0200 } else { 0x2000 };
+            let id = ClassId::TypedArray((tag - base) as u16);
             environment
                 .class(id)
                 .map(|_| id)
@@ -13761,10 +13761,11 @@ fn encode_instance_fields(
     Ok(())
 }
 
-fn decode_instance_fields(
+fn decode_field_values(
     reader: &mut CheckpointReader<'_>,
+    limit: usize,
 ) -> Result<Vec<Value>, CheckpointError> {
-    let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
+    let field_count = bounded_count(reader.u16()?, limit)?;
     let mut fields = Vec::new();
     fields
         .try_reserve_exact(field_count)
@@ -14047,7 +14048,12 @@ fn decode_object_record(
         if !features.forms || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        form::decode(reader, base, features)?
+        let field_limit = environment
+            .class(class)
+            .expect("decoded class")
+            .instance_layout
+            .len();
+        form::decode(reader, base, features, field_limit)?
     } else if class == ClassId::RecordStore {
         if !features.rms || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -14131,7 +14137,12 @@ fn decode_object_record(
             ObjectBody::ByteArray(values.into_boxed_slice())
         }
     } else {
-        ObjectBody::Instance(decode_instance_fields(reader)?)
+        let field_limit = environment
+            .class(class)
+            .ok_or(CheckpointError::InvalidObjectGraph)?
+            .instance_layout
+            .len();
+        ObjectBody::Instance(decode_field_values(reader, field_limit)?)
     };
     let throwable_trace = match reader.u8()? {
         0 => None,
@@ -14475,8 +14486,8 @@ impl HeapFeatures {
             CHECKPOINT_RUNTIME_SEMANTICS_VERSION
         }
     }
-    fn limit(self) -> usize {
-        if self.ui {
+    fn limit(self, identity: &ProgramIdentity) -> usize {
+        if self.ui || identity.is_midlet() {
             MAX_UI_CHECKPOINT_BYTES
         } else if self.lcdui {
             MAX_LCDUI_CHECKPOINT_BYTES
@@ -14675,7 +14686,7 @@ fn encode_scheduler_checkpoint(
         return Err(CheckpointError::UnsupportedState);
     }
     let features = HeapFeatures::of(&machine.engine.program);
-    let limit = features.limit();
+    let limit = features.limit(identity);
     validate_heap_counter(&machine.engine.objects, machine.engine.next_object_id)?;
     let explicit_ids = machine.engine.needs_explicit_heap_ids();
     let format_version = if explicit_ids {
@@ -14891,7 +14902,7 @@ fn decode_scheduler_checkpoint(
     image: &[u8],
 ) -> Result<SchedulerCheckpointCandidate, CheckpointError> {
     let features = HeapFeatures::of(program);
-    if image.len() > features.limit() {
+    if image.len() > features.limit(identity) {
         return Err(CheckpointError::InputTooLarge);
     }
     if image.len() < CHECKPOINT_HEADER_LEN || &image[..8] != CHECKPOINT_MAGIC {
@@ -15080,14 +15091,7 @@ fn decode_scheduler_checkpoint(
         ready.push_back(reader.u64()?);
     }
 
-    let static_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
-    let mut static_fields = Vec::new();
-    static_fields
-        .try_reserve_exact(static_count)
-        .map_err(|_| CheckpointError::AllocationFailed)?;
-    for _ in 0..static_count {
-        static_fields.push(decode_value(&mut reader, false)?.expect("nonempty field value"));
-    }
+    let static_fields = decode_field_values(&mut reader, program.fields.len())?;
 
     let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
     let next_object_id = if explicit_ids {
@@ -15339,7 +15343,7 @@ enum RequestedFact {
 }
 
 fn checkpoint_method_limit(program: &IntProgram) -> usize {
-    MAX_METHODS
+    program.class_environment.bundle_limits().methods
         + 6
         + if ui::uses_ui(program) { 16 } else { 0 }
         + if form::uses(program) {
@@ -15699,7 +15703,7 @@ fn validate_scheduler_checkpoint_state(
         || objects.len() > MAX_OBJECTS
         || monitors.len() != MAX_OBJECTS
         || program.methods.len() > checkpoint_method_limit(program)
-        || program.fields.len() > MAX_FIELDS
+        || program.fields.len() > program.class_environment.bundle_limits().fields
         || program
             .methods
             .iter()
@@ -17022,6 +17026,24 @@ fn promote_frame_reference(frame: &mut IntFrame, id: ObjectId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundle_hierarchy_orders_parents_and_rejects_cycles() {
+        let mut environment = ClassEnvironment::test_environment();
+        let mut parent = environment.users[0].clone();
+        parent.id = ClassId::User(1);
+        parent.name = b"Parent".to_vec();
+        environment.users[0].superclass = Some(parent.id);
+        environment.users.push(parent);
+
+        assert_eq!(bundle_hierarchy_order(&environment).unwrap(), [1, 0]);
+
+        environment.users[1].superclass = Some(ClassId::User(0));
+        assert_eq!(
+            bundle_hierarchy_order(&environment).unwrap_err().kind,
+            PrepareErrorKind::InvalidClassReference
+        );
+    }
 
     #[test]
     fn joining_distinct_wide_local_types_erases_both_slots() {

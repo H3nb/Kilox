@@ -435,7 +435,10 @@ pub(super) fn encode(
     encode_instance_fields(writer, &group.item.fields)
 }
 
-pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<ObjectBody, CheckpointError> {
+pub(super) fn decode(
+    reader: &mut CheckpointReader<'_>,
+    field_limit: usize,
+) -> Result<ObjectBody, CheckpointError> {
     fn optional(id: ObjectId) -> Option<ObjectId> {
         (id.0 != 0).then_some(id)
     }
@@ -462,7 +465,7 @@ pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<ObjectBody, Ch
     }
     Ok(ObjectBody::ChoiceGroup(ChoiceGroupState {
         item: ItemState {
-            fields: decode_instance_fields(reader)?,
+            fields: decode_field_values(reader, field_limit)?,
             label,
             text: None,
             owner,

@@ -683,6 +683,7 @@ pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     class: ClassId,
     features: HeapFeatures,
+    field_limit: usize,
 ) -> Result<ObjectBody, CheckpointError> {
     fn optional(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, CheckpointError> {
         let id = reader.object_id()?;
@@ -726,7 +727,7 @@ pub(super) fn decode(
                 }
             }
             Ok(ObjectBody::Form(FormState {
-                fields: decode_instance_fields(reader)?,
+                fields: decode_field_values(reader, field_limit)?,
                 title,
                 listener,
                 items,
@@ -740,7 +741,7 @@ pub(super) fn decode(
             label: optional(reader)?,
             text: optional(reader)?,
             owner: optional(reader)?,
-            fields: decode_instance_fields(reader)?,
+            fields: decode_field_values(reader, field_limit)?,
         })),
         ClassId::TextField if features.text_fields => {
             let label = optional(reader)?;
@@ -748,7 +749,7 @@ pub(super) fn decode(
             let owner = optional(reader)?;
             let max_size = reader.u16()?;
             let constraints = reader.i32()?;
-            let fields = decode_instance_fields(reader)?;
+            let fields = decode_field_values(reader, field_limit)?;
             Ok(ObjectBody::TextField(TextFieldState {
                 item: ItemState {
                     fields,
@@ -760,8 +761,8 @@ pub(super) fn decode(
                 constraints,
             }))
         }
-        ClassId::Alert if features.alerts => alert::decode(reader),
-        ClassId::ChoiceGroup if features.choices => choice::decode(reader),
+        ClassId::Alert if features.alerts => alert::decode(reader, field_limit),
+        ClassId::ChoiceGroup if features.choices => choice::decode(reader, field_limit),
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
 }

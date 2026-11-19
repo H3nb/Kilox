@@ -145,7 +145,12 @@ pub(super) fn ensure_fields(
         ),
         (STATE_NAME, STATE_DESCRIPTOR, ValueType::Int),
     ];
-    if fields.len() > MAX_FIELDS.saturating_sub(specifications.len()) {
+    if fields.len()
+        > environment
+            .bundle_limits()
+            .fields
+            .saturating_sub(specifications.len())
+    {
         return Err(error(
             pc,
             PrepareErrorKind::UnsupportedMethod("field count limit"),

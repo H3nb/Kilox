@@ -506,9 +506,18 @@ or 19 for SchedulerMachine. The later arraycopy, LCDUI and arithmetic
 capabilities determine the combined profiles. The array feature is
 derived from prepared instructions, method/field types and handler types,
 not from the bootstrap metadata's presence. Without arrays or LCDUI bodies,
-wire version 7 and the 1 MiB core-image limit remain applicable. Array-profile images have an 8 MiB core-image limit; embedded class
-bytes retain their 512 KiB bound. The session envelope admits that larger
-core image while the core reader enforces its own profile's bound.
+wire version 7 and the 1 MiB core-image limit remain applicable to the base
+profile. Array-profile images have an 8 MiB core-image limit. MIDlet
+scheduler images allow up to 16 MiB, including up to 4 MiB of exact class
+bytes. Other bundle modes retain their 512 KiB class-byte bound. The
+session envelope admits the larger core image while the core reader
+enforces the applicable bound.
+
+The expanded MIDlet class table uses reserved scheduler record tags
+`0x1040..=0x17ff` for application class indexes starting at 64 and tags
+`0x2100..=0x2fff` for typed-array indexes starting at 256. Earlier
+indexes retain their original tags. Decode resolves each index against the
+prepared class environment and bounds each field payload by its layout.
 
 Class tags 1–8 and user tags remain unchanged. Tags 9/10 denote int[]/byte[];
 11/12/13 denote IndexOutOfBoundsException, ArrayIndexOutOfBoundsException and

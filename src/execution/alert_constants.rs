@@ -14,7 +14,7 @@ pub(super) fn register(
     fields: &mut Vec<FieldProgram>,
 ) -> Result<(), PrepareError> {
     let count = TYPES.len() + 2;
-    if fields.len().saturating_add(count) > MAX_FIELDS {
+    if fields.len().saturating_add(count) > environment.bundle_limits().fields {
         return Err(error(
             0,
             PrepareErrorKind::UnsupportedMethod("field count limit"),

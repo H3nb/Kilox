@@ -982,10 +982,16 @@ or specification-use rights.
 
 The JAR entry points apply the bounded [package reader](architecture.md#package-bytes)
 to caller-owned bytes and select every exact `.class` file. Each path stem
-must byte-match the class file's slash-separated internal name. The existing
-64-class and 512 KiB combined source limits apply before each class payload
-is read. Preparation then uses the same validation and canonicalization as
-the exact-class-byte entry points.
+must byte-match the class file's slash-separated internal name. Class count
+and combined source limits are checked before each payload is read.
+Preparation then validates and canonicalizes the exact class bytes.
+
+MIDlet preparation accepts up to 2,048 classes and 4 MiB of uncompressed
+class bytes. Its tables allow 8,192 fields including registered bootstrap
+fields, 16,384 application method declarations and 16,384 reached application
+methods. The 64-class and 512 KiB limits apply to the other bundle entry
+points. Hierarchy validation visits declarations in parent-first order and
+rejects cycles before linking. These bounds are host resource policy.
 
 A v7 image binds the canonical class bytes and ordered qualified roots.
 Different ZIP compression and entry order therefore preserve execution
@@ -1254,7 +1260,7 @@ Closed-bundle preparation binds the limited OutputStream/ByteArrayOutputStream
 surface listed in [library coverage](cldc-library-coverage.md#memory-only-byte-array-output).
 The stream is an ordinary instance: protected buf:[B and count:I are the sole
 authoritative state, inherited by application subclasses. These two fields count
-within the existing 64-field total table/layout budget and are registered only
+within the active bundle's field budget and are registered only
 when the prepared bundle needs this capability. Non-IO field identities and
 profiles remain unchanged. Protected access resolves the declaring class, then
 checks the caller and the receiver separately from the symbolic Fieldref owner
