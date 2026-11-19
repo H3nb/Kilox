@@ -1254,6 +1254,7 @@ mod tests {
             media: false,
             threads: false,
             char_arrays: false,
+            short_arrays: false,
             object_arrays: false,
             reference_checks: false,
             ui: false,

@@ -1061,23 +1061,24 @@ This remains unpublished local evidence under issue #30's rights review.
 ## Local primitive-array execution subset
 
 The unpublished typed reference and closed-bundle paths admit exact
-`int[]` (`[I`), `byte[]` (`[B`), `char[]` (`[C`) and `boolean[]`
-(`[Z`) field, parameter and return types. Arrays share the ordinary VM-owned
-ObjectId namespace, are complete on allocation, and start with zero values.
+`int[]` (`[I`), `byte[]` (`[B`), `char[]` (`[C`), `short[]` (`[S`)
+and `boolean[]` (`[Z`) field, parameter and return types. Arrays share the
+ordinary VM-owned ObjectId namespace. Allocation sets every element to zero.
 References preserve identity through locals, fields, calls and checkpoints.
 They are assignable to their exact array type and Object. Array interfaces,
 multidimensional arrays and other primitive arrays remain outside this
-subset. Ordinary `new` and subclassing
-cannot create an array.
+subset. Ordinary `new` and subclassing cannot create an array.
 
-The executable operations are `newarray` atypes 4, 5, 8 and 10, `arraylength`,
-`iaload`/`iastore`, `baload`/`bastore`, `caload`/`castore`, and integer
-narrowing instructions. Byte stores retain the low eight bits. Byte loads
+The executable operations are `newarray` atypes 4, 5, 8, 9 and 10, `arraylength`,
+`iaload`/`iastore`, `baload`/`bastore`, `caload`/`castore`,
+`saload`/`sastore`, and integer narrowing instructions. Byte stores retain
+the low eight bits. Byte loads
 and `i2b` sign-extend to int. On a boolean array `bastore` stores the low
 bit and `baload` yields 0 or 1. Char stores retain the low 16 bits even without
 a preceding `i2c`. Char loads zero-extend to int. A char payload contains
 unsigned 16-bit units, including isolated surrogates, without Rust Unicode
-scalar validation. Null access throws an implicit NullPointerException before checking the index. Negative sizes throw
+scalar validation. Short stores retain the low 16 bits and loads sign-extend.
+Null access throws NullPointerException before checking the index. Negative sizes throw
 NegativeArraySizeException; negative or past-end indexes throw
 ArrayIndexOutOfBoundsException. The latter extends IndexOutOfBoundsException,
 which extends RuntimeException. NegativeArraySizeException extends
@@ -1090,6 +1091,7 @@ Normative inputs are JVMS Second Edition chapter 6 instruction definitions
 [arraylength](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html),
 [byte operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc1.html),
 [char operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc2.html),
+[short operations](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc13.html),
 [int operations and i2b](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html))
 and the Oracle-hosted CLDC 1.1
 [ArrayIndexOutOfBoundsException hierarchy](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ArrayIndexOutOfBoundsException.html).
@@ -1098,8 +1100,8 @@ excluded from the design. The final CLDC clauses and specification-use basis
 remain unresolved under the existing publication gate.
 
 Host policy bounds each array to 1,048,576 elements and the combined array
-payload to 4 MiB, within the existing 64-live-object heap. Char elements are
-charged two bytes each and boolean elements one byte. A 240 by 320 int
+payload to 4 MiB, within the existing 64-live-object heap. Char and short
+elements are charged two bytes each and boolean elements one byte. A 240 by 320 int
 pixel buffer fits. Exceeding either array bound reports ArrayLimitExceeded.
 Allocation failure reports AllocationFailed. These are terminal host resource
 failures, not guest negative-size or OutOfMemoryError behavior. The failed
@@ -1112,6 +1114,12 @@ Checkpoints encode `boolean[]` elements as bytes 0 and 1 and reject other
 values before committing the heap. The capability uses standalone profile 25
 and scheduler profile 38. The ChoiceGroup fixture captures boolean arrays
 in its scheduler profile 39 checkpoint.
+
+The short-array record stores big-endian signed elements. Standalone runtime
+profile 31 and scheduler profile 44 admit the record when the program uses
+`short[]`. An original MIDP 2.1 fixture restores a nested copy helper with
+its arrays live and verifies signed values, overlap, invalid cross-kind copy,
+and aliasing when the MIDlet pauses after recovery.
 
 ## Local System.arraycopy and wider calls
 
