@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `f2dba09` passed formatting,
-strict all-target Clippy and 582 tests in the locked offline Cargo suite on
+runtime. The application and test code at `68f6937` passed formatting,
+strict all-target Clippy and 585 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -83,6 +83,10 @@ Windows MSVC.
   guest input streams or suite resources. An original MIDlet resumes a
   suspended read and an active loop in fresh processes. The headless host
   can render PCM with the restored offset, gain and loop count.
+- [LCDUI Font and text](graphics-lcdui-contract.md#guest-font-and-graphics-text)
+  use the bundled bitmap for metrics and Canvas or image drawing. An
+  original MIDlet retains an image font across collection and resumes a
+  Canvas paint with matching pixels and checkpoint bytes in a fresh process.
 - The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores registered
@@ -154,11 +158,14 @@ checkpoint bytes. The uninterrupted run also completed `pauseApp`, a second
 in order. This sample previously stopped at `StringBuffer` allocation.
 
 Across both MIDP versions, the other 22 pairs still stop in preparation.
-Twelve hit class-reference resolution and ten hit field-descriptor
-admission. Six have advanced beyond resolution of `Player` or
-`PlayerListener` type identities. Three MIDP 2.0 pairs now pass
-`short[][]` and `long[]` and stop at LCDUI `Font`. The pair previously
-blocked by `byte[][]` and `float[][]` now stops at CLDC `java.util.Random`.
+Twelve hit class-reference resolution, seven reach field-descriptor
+admission, and three reach class-initializer admission. Six have advanced
+beyond resolution of `Player` or `PlayerListener` type identities. Three
+MIDP 2.0 pairs now pass `short[][]`, `long[]`, and LCDUI `Font`, then
+stop at the restriction on guest `<clinit>`. These archives have identical
+class bytes, with 14 initializer declarations across 236 classes.
+The pair previously blocked by `byte[][]` and `float[][]` now stops at CLDC
+`java.util.Random`.
 The fifth MIDP 2.0 pair encounters `VideoControl`, and the MIDP 2.1 pair
 encounters `java.util.Enumeration`.
 The two pairs previously held at
