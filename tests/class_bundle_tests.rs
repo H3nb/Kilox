@@ -34,7 +34,11 @@ fn run(name: &[u8], expected: i32) -> IntMachine {
 }
 
 fn minimal_class_with_version(major: u16, minor: u16) -> Vec<u8> {
-    class_with_version(include_bytes!("fixtures/compiled/MinimalClass.class"), major, minor)
+    class_with_version(
+        include_bytes!("fixtures/compiled/MinimalClass.class"),
+        major,
+        minor,
+    )
 }
 
 fn class_with_version(original: &[u8], major: u16, minor: u16) -> Vec<u8> {
