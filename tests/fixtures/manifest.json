@@ -2962,6 +2962,23 @@
       "sha256": "aee40cbe8981ebe458124ee616002c1d894f8202041ab45f374dd575e56f8b22",
       "expected": "answer()I returns 42 after checking float static/instance fields, add(F)F argument/return, add/subtract/multiply/divide/remainder, comparisons, positive and negative f2i truncation, runtime 0/0 NaN comparisons, and signed-zero distinctions through reciprocal infinities. The checkpoint seam is answer()I PC 67, immediately before invokevirtual checkpoint(F)F: locals 1-7 are floats [4.0, 6.25, 9.75, 8.5, 17.0, 4.25, 2.0], staticValue is 3.5, the receiver's instanceValue is 2.25, and checkpointValue is 0.0. At checkpoint(F)F entry, local 1 is 4.25 and the receiver fields remain inspectable before the method stores checkpointValue. This is a bounded opcode fixture, not CLDC conformance evidence.",
       "specification": "JVMS Second Edition Chapter 6 float constants, loads/stores, arithmetic, negation, comparisons and f2i conversion; project-authored source only, with no Float/Double library calls, arrays, or double values."
+    },
+    {
+      "path": "compiled/TypedReferenceArrayProof.class",
+      "source": "java/TypedReferenceArrayProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored one-dimensional typed reference-array execution fixture",
+      "source_sha256": "f3e8cc4c5243b5885625c221b4304ddee61e84b78b70eb8caf6349aa72411061",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
+      "compiler_input_note": "Compiler input staged as UTF-8 with LF line endings.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled target/typed-reference-array-input/TypedReferenceArrayProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1346,
+      "sha256": "f39f9864c42816c407fa43598dfed31ce26b6993a8e34aee78623394b556e25b",
+      "expected": "answer()I returns 42 after checking String[] static/instance fields, locals, identity method arguments/returns, allocation with String component type, widening to Object[], typed aaload, compatible covariant aastore, instanceof, and successful/failed checkcast across String[] and TypedReferenceArrayProof[]. An incompatible direct aastore throws ArrayStoreException without changing the existing String[] element. System.arraycopy from Object[] [String, proof object, String] into String[] copies element 0, throws ArrayStoreException at element 1, and preserves the destination suffix. The checkpoint seam is answer()I PC 93 immediately before invokestatic checkpoint([Ljava/lang/Object;[Ljava/lang/String;[LTypedReferenceArrayProof;I)I; at callee entry the arrays are [first, middle, last], the same String[] is held in staticStrings and receiver.instanceStrings, peerValues is [receiver, null], and index is 1. No multidimensional arrays or reflection are used; this is a bounded fixture, not a complete verifier or conformance claim.",
+      "specification": "JVMS Second Edition Chapter 6 reference-array instructions anewarray, aaload, aastore, instanceof, and checkcast; Java 1.4 System.arraycopy public API contract."
     }
   ]
 }
