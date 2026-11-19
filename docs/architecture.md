@@ -385,13 +385,24 @@ record-only bytes. New state uses the marked section. Both session checkpoints
 and host record files validate the complete record section before publishing
 the candidate state.
 
-This is a backend increment, not a guest `javax.microedition.rms` binding.
+The guest `RecordStore` binding covers same-package open, close, store
+deletion, record count, and record add, copy-read, set and delete.
+Repeated opens return the same object until the last close. A live open
+object keeps its reference count and store name in the core checkpoint.
+Session restore validates the name against its accompanying record collection.
+Open stores retain their VM identities through collection. Closed references
+remain closed when a store is reopened.
+
 MIDP 2.0's [RecordStore API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordStore.html)
-requires `addRecord` to write persistent storage before returning. Backend
-changes are currently in memory; they become durable only when the host
-explicitly commits through `RecordSlot`. Therefore the backend alone does not
-claim guest `addRecord` persistence, complete MIDP RMS behavior, listener or
-enumeration support, cross-suite sharing, access control, or timestamp support.
+requires `addRecord` to write persistent storage before returning. A host
+can attach an exclusive `RecordSlot` to the session. Guest mutations stage
+a bounded candidate, publish it through the slot, then replace the session
+collection before the guest call returns. A commit failure preserves the
+previous collection. Sessions without an attached slot keep their changes
+in memory for isolated execution and recovery tests.
+
+Record listeners, enumeration, cross-suite access, suite upgrades,
+timestamps and the remaining RMS overloads are outside this slice.
 The implementation-use conditions on the [JSR 118 final release](https://jcp.org/aboutJava/communityprocess/final/jsr118/)
 remain a separate rights gate; this partial subset and its tests do not
 establish that the grant applies.
@@ -417,10 +428,11 @@ same-directory replacement. Power-loss durability remains unverified.
 The record file stores eight-byte magic `J2MREC\0\0`, big-endian u16
 version 1, the exact JAR's 32-byte SHA-256, the session record section, and
 a final big-endian u32 CRC-32. Its size bound follows the bounded section
-codec. Loading it preserves scheduler and raster state. Restoring a
-checkpoint changes in-memory records only; the host can explicitly save that
-timeline while it holds the lease. Ordinary persistence and checkpoint restore
-are separate operations, and the host owns their commit boundary.
+codec. Loading it preserves scheduler and raster state. A session with an
+attached slot rejects a checkpoint whose records differ from that slot's
+current committed collection. The host owns the storage directory and
+decides when to attach the slot. The checkpoint carries guest record data
+and open identities, while the file lease stays with the host.
 
 ## 12. Inspection and future execution engines
 

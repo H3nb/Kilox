@@ -25,6 +25,7 @@ pub(super) fn allocation_need(
     program: &IntProgram,
     frame: &IntFrame,
     objects: &[ObjectRecord],
+    records: Option<&crate::session::SessionRecords>,
 ) -> Option<AllocationNeed> {
     let instruction = program
         .methods
@@ -41,6 +42,10 @@ pub(super) fn allocation_need(
         Op::StringCall(_) | Op::StringInit(_) => {
             Some(super::strings::allocation_need(program, frame, objects))
         }
+        Op::RmsCall(rms_binding::RmsCall::GetRecord) => {
+            rms::record_read_allocation(frame, objects, records)
+        }
+        Op::RmsCall(_) => Some(AllocationNeed::Object),
         Op::NewArray(kind) => {
             let Some(Value::Int(length)) = frame.stack.last() else {
                 return None;
@@ -223,6 +228,7 @@ impl<'a> Marker<'a> {
                 | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
                 | ObjectBody::CharArray(_)
+                | ObjectBody::RecordStore { .. }
                 | ObjectBody::Image(_) => {}
             }
         }
@@ -247,7 +253,9 @@ impl IntMachine {
     ) -> Result<CollectionPlan, ExecutionError> {
         let mut marker = Marker::new(&self.objects)?;
         for object in &self.objects {
-            if matches!(object.body, ObjectBody::String { interned: true, .. }) {
+            if matches!(object.body, ObjectBody::String { interned: true, .. })
+                || matches!(object.body, ObjectBody::RecordStore { opens, .. } if opens != 0)
+            {
                 marker.object(object.id)?;
             }
         }
@@ -494,6 +502,7 @@ mod tests {
                 | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
                 | ObjectBody::CharArray(_)
+                | ObjectBody::RecordStore { .. }
                 | ObjectBody::Image(_) => {}
             }
         }

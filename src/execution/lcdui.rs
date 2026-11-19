@@ -1208,6 +1208,7 @@ mod tests {
             byte_io: false,
             strings: false,
             commands: false,
+            rms: false,
             threads: false,
             char_arrays: false,
             object_arrays: false,

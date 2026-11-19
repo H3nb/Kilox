@@ -25,9 +25,9 @@ use crate::archive::{ArchiveError, PackageArchive};
 use crate::execution::{
     CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
     HostObjectHandle, HostTerminalOutcome, HostToken, IntProgram, MidletNotification,
-    PackageProgramError, PrepareError, SchedulerActivationError, SchedulerMachine,
-    SchedulerRunStop, SchedulerStep, SessionCallOutcome, SessionService, SessionServiceHandler,
-    MAX_VIRTUAL_NANOS,
+    PackageProgramError, PrepareError, RmsMutation, RmsServiceError, SchedulerActivationError,
+    SchedulerMachine, SchedulerRunStop, SchedulerStep, SessionCallOutcome, SessionService,
+    SessionServiceHandler, MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 use pacing::Pacing;
@@ -65,6 +65,8 @@ pub enum SessionError {
     UnsupportedVersion,
     ChecksumMismatch,
     PackageMismatch,
+    RecordSlotUnavailable,
+    DurableRecordsMismatch,
     AllocationFailed,
 }
 
@@ -78,6 +80,7 @@ pub struct HeadlessSession<'a> {
     scheduler: SchedulerMachine,
     surface: Option<Surface>,
     records: SessionRecords,
+    record_slot: Option<RecordSlot>,
     timeline: SessionTimeline,
     streams: ResourceStreams<'a>,
     pacing: Pacing,
@@ -170,6 +173,7 @@ impl<'a> HeadlessSession<'a> {
             scheduler,
             surface,
             records: SessionRecords::default(),
+            record_slot: None,
             timeline: SessionTimeline::default(),
             streams: ResourceStreams::default(),
             pacing: Pacing::default(),
@@ -467,13 +471,56 @@ impl<'a> HeadlessSession<'a> {
     }
 
     /// Loads committed records into this session. An empty slot leaves the
-    /// collection as-is and returns false.
+    /// collection as-is and returns false. Loading is refused while guest store
+    /// handles are open so their state cannot be detached from the records.
     pub fn load_records_from(&mut self, slot: &RecordSlot) -> Result<bool, RecordSlotError> {
+        if self.record_slot.is_some() {
+            return Err(RecordSlotError::AlreadyAttached);
+        }
+        if self.scheduler.has_open_record_stores() {
+            return Err(RecordSlotError::RecordsInUse);
+        }
         let Some(records) = slot.load(&self.package_digest)? else {
             return Ok(false);
         };
         self.records = records;
         Ok(true)
+    }
+
+    /// Attaches a durable host slot, loading its committed state when present.
+    /// The slot remains leased by this session until it is replaced or dropped.
+    pub fn attach_record_slot(&mut self, slot: RecordSlot) -> Result<bool, RecordSlotError> {
+        if self.scheduler.has_open_record_stores() {
+            return Err(RecordSlotError::RecordsInUse);
+        }
+        let candidate = slot.load(&self.package_digest)?;
+        let loaded = candidate.is_some();
+        if let Some(records) = candidate {
+            self.records = records;
+        }
+        self.record_slot = Some(slot);
+        Ok(loaded)
+    }
+
+    pub(super) fn ensure_candidate_records_durable(
+        &self,
+        candidate: &SessionRecords,
+    ) -> Result<(), SessionError> {
+        let Some(slot) = self.record_slot.as_ref() else {
+            return Ok(());
+        };
+        let committed = slot
+            .load(&self.package_digest)
+            .map_err(|_| SessionError::RecordSlotUnavailable)?;
+        let matches = match committed {
+            Some(records) => &records == candidate,
+            None => candidate == &SessionRecords::default(),
+        };
+        if matches {
+            Ok(())
+        } else {
+            Err(SessionError::DurableRecordsMismatch)
+        }
     }
 
     /// Commits the current records independently of scheduler and pixel state.
@@ -492,6 +539,8 @@ impl<'a> HeadlessSession<'a> {
         let mut services = ServiceState {
             surface: self.surface.as_mut(),
             records: &mut self.records,
+            record_slot: &mut self.record_slot,
+            package_digest: &self.package_digest,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
             midlet,
@@ -514,6 +563,8 @@ impl<'a> HeadlessSession<'a> {
         let mut services = ServiceState {
             surface: self.surface.as_mut(),
             records: &mut self.records,
+            record_slot: &mut self.record_slot,
+            package_digest: &self.package_digest,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
             midlet,
@@ -523,6 +574,9 @@ impl<'a> HeadlessSession<'a> {
 
     /// Captures the session state bound to the exact package bytes.
     pub fn checkpoint(&self) -> Result<Vec<u8>, SessionError> {
+        self.scheduler
+            .validate_record_stores(&self.records)
+            .map_err(SessionError::CoreCheckpoint)?;
         let scheduler = self
             .scheduler
             .checkpoint()
@@ -614,10 +668,12 @@ impl<'a> HeadlessSession<'a> {
         if candidate.surface.is_some() != self.surface.is_some() {
             return Err(SessionError::InvalidImage);
         }
+        self.ensure_candidate_records_durable(&candidate.records)?;
         self.scheduler
             .restore_checkpoint_with_context(
                 candidate.scheduler,
                 Some(candidate.timeline.now_nanos()),
+                Some(&candidate.records),
                 provider,
             )
             .map_err(SessionError::CoreCheckpoint)?;
@@ -633,12 +689,53 @@ impl<'a> HeadlessSession<'a> {
 struct ServiceState<'a, 'jar> {
     surface: Option<&'a mut Surface>,
     records: &'a mut SessionRecords,
+    record_slot: &'a mut Option<RecordSlot>,
+    package_digest: &'a [u8; 32],
     streams: &'a mut ResourceStreams<'jar>,
     timeline: &'a mut SessionTimeline,
     midlet: Option<&'a mut midlet::Lifecycle>,
 }
 
+fn apply_rms_mutation(
+    records: &mut SessionRecords,
+    mutation: RmsMutation<'_>,
+) -> Result<Option<u32>, RecordError> {
+    match mutation {
+        RmsMutation::Create(store) => records.create_store(store).map(|_| None),
+        RmsMutation::DeleteStore(store) => records.delete_store(store).map(|_| None),
+        RmsMutation::Add(store, payload) => records.add_record(store, payload).map(Some),
+        RmsMutation::Set(store, id, payload) => {
+            records.set_record(store, id, payload).map(|()| None)
+        }
+        RmsMutation::DeleteRecord(store, id) => records.delete_record(store, id).map(|()| None),
+    }
+}
+
 impl SessionServiceHandler for ServiceState<'_, '_> {
+    fn rms_records(&self) -> Option<&SessionRecords> {
+        Some(self.records)
+    }
+
+    fn rms_mutate(&mut self, mutation: RmsMutation<'_>) -> Result<Option<u32>, RmsServiceError> {
+        if self.record_slot.is_none() {
+            return apply_rms_mutation(self.records, mutation).map_err(RmsServiceError::Record);
+        }
+
+        let mut candidate = self
+            .records
+            .staged_clone()
+            .map_err(RmsServiceError::Record)?;
+        let result =
+            apply_rms_mutation(&mut candidate, mutation).map_err(RmsServiceError::Record)?;
+        self.record_slot
+            .as_mut()
+            .expect("checked attached record slot")
+            .save(self.package_digest, &candidate)
+            .map_err(|_| RmsServiceError::Commit)?;
+        *self.records = candidate;
+        Ok(result)
+    }
+
     fn notify_midlet(&mut self, notification: MidletNotification) -> Result<(), ExecutionError> {
         let lifecycle = self
             .midlet

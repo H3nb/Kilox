@@ -419,6 +419,23 @@ impl SessionRecords {
         }
     }
 
+    /// Builds a bounded independent copy through the canonical session codec.
+    pub(super) fn staged_clone(&self) -> Result<Self, RecordError> {
+        let wire_len = self.wire_len();
+        if wire_len > MAX_WIRE_BYTES {
+            return Err(RecordError::LimitExceeded);
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(wire_len)
+            .map_err(|_| RecordError::AllocationFailed)?;
+        self.encode_into(&mut bytes);
+        if bytes.len() != wire_len {
+            return Err(RecordError::InvalidImage);
+        }
+        Self::decode(&bytes)
+    }
+
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, RecordError> {
         if bytes.len() > MAX_WIRE_BYTES {
             return Err(RecordError::LimitExceeded);

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Single-MIDlet lifecycle control for the local bootstrap subset.
 
-use super::{CallbackArgument, HeadlessSession, SessionError, SpeedError, TimelineError};
+use super::{
+    CallbackArgument, HeadlessSession, RecordSlot, RecordSlotError, SessionError, SpeedError,
+    TimelineError,
+};
 use crate::descriptor::{
     open_suite_archive, ApplicationDescriptor, DescriptorError, PackageMatchError, SUITE_IDENTITY,
 };
@@ -271,6 +274,11 @@ impl<'a> MidletRuntime<'a> {
     /// Read-only access prevents bypassing lifecycle ordering through raw hooks.
     pub fn session(&self) -> &HeadlessSession<'a> {
         &self.session
+    }
+
+    /// Attaches a durable host record slot to this MIDlet session.
+    pub fn attach_record_slot(&mut self, slot: RecordSlot) -> Result<bool, RecordSlotError> {
+        self.session.attach_record_slot(slot)
     }
 
     /// Ordinary construction has no reported state. A constructor may notify
@@ -627,6 +635,10 @@ impl<'a> MidletRuntime<'a> {
         candidate
             .scheduler
             .preserve_ui_host_control(&self.session.scheduler);
+        self.session
+            .ensure_candidate_records_durable(&candidate.records)
+            .map_err(MidletError::Session)?;
+        candidate.record_slot = self.session.record_slot.take();
         self.session = candidate;
         self.lifecycle = lifecycle;
         self.fault = None;

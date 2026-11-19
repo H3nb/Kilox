@@ -22,6 +22,8 @@ pub enum RecordSlotError {
     ChecksumMismatch,
     PackageMismatch,
     AllocationFailed,
+    RecordsInUse,
+    AlreadyAttached,
     Records(RecordError),
 }
 

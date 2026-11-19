@@ -11,6 +11,8 @@ mod command;
 mod gc;
 mod java_thread;
 mod lcdui;
+mod rms;
+mod rms_binding;
 mod stack_map;
 mod strings;
 mod switch;
@@ -22,6 +24,8 @@ use byte_io::{IoCall, IoFault, IoMethod};
 use command::{CommandCall, CommandConstructor};
 use java_thread::{ThreadCall, ThreadConstructor};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
+pub(crate) use rms::{RmsMutation, RmsServiceError};
+use rms_binding::RmsCall;
 use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
 pub use ui::DisplayCommand;
@@ -64,6 +68,7 @@ const BYTE_IO_RUNTIME_VERSION: u16 = 18;
 const SCHEDULER_BYTE_IO_RUNTIME_VERSION: u16 = 29;
 const SCHEDULER_COMMAND_RUNTIME_VERSION: u16 = 30;
 const SCHEDULER_THREAD_RUNTIME_VERSION: u16 = 31;
+const SCHEDULER_RMS_RUNTIME_VERSION: u16 = 32;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -245,6 +250,12 @@ pub(crate) trait SessionServiceHandler {
         None
     }
     fn consume_ui_input(&mut self) {}
+    fn rms_records(&self) -> Option<&crate::session::SessionRecords> {
+        None
+    }
+    fn rms_mutate(&mut self, _mutation: RmsMutation<'_>) -> Result<Option<u32>, RmsServiceError> {
+        Err(RmsServiceError::Unavailable)
+    }
     fn call(
         &mut self,
         service: SessionService,
@@ -544,6 +555,7 @@ enum Op {
     ArrayStore(ArrayKind),
     ArrayCopy,
     Lcdui(LcduiCall),
+    RmsCall(RmsCall),
     AddLong,
     SubtractLong,
     MultiplyLong,
@@ -633,6 +645,12 @@ enum ClassId {
     CommandListener,
     OutputStream,
     ByteArrayOutputStream,
+    RecordStore,
+    RecordStoreException,
+    RecordStoreNotFoundException,
+    RecordStoreNotOpenException,
+    RecordStoreFullException,
+    InvalidRecordIdException,
     User(u16),
 }
 
@@ -2171,6 +2189,30 @@ impl MethodProgram {
                     out.stack.push(verification_value_type(call.result()));
                     vec![index + 1]
                 }
+                Op::RmsCall(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if !call.is_static()
+                        && !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            ValueType::Reference(ClassId::RecordStore),
+                            environment,
+                        )
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
                 Op::Lcdui(call) => {
                     for parameter in call.parameters().iter().rev() {
                         let value = pop_type(&mut out.stack, instruction.pc)?;
@@ -3015,9 +3057,14 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Displayable
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Canvas => Some(ClassId::Displayable),
-        ClassId::Command | ClassId::CommandListener => Some(ClassId::Object),
+        ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
+        ClassId::RecordStoreException => Some(ClassId::Exception),
+        ClassId::RecordStoreNotFoundException
+        | ClassId::RecordStoreNotOpenException
+        | ClassId::RecordStoreFullException
+        | ClassId::InvalidRecordIdException => Some(ClassId::RecordStoreException),
         ClassId::ArrayIndexOutOfBoundsException => Some(ClassId::IndexOutOfBoundsException),
         ClassId::IllegalThreadStateException => Some(ClassId::IllegalArgumentException),
         ClassId::Exception => Some(ClassId::Throwable),
@@ -3077,6 +3124,20 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"javax/microedition/lcdui/Graphics" => Some(ClassId::Graphics),
         b"javax/microedition/lcdui/Command" => Some(ClassId::Command),
         b"javax/microedition/lcdui/CommandListener" => Some(ClassId::CommandListener),
+        b"javax/microedition/rms/RecordStore" => Some(ClassId::RecordStore),
+        b"javax/microedition/rms/RecordStoreException" => Some(ClassId::RecordStoreException),
+        b"javax/microedition/rms/RecordStoreNotFoundException" => {
+            Some(ClassId::RecordStoreNotFoundException)
+        }
+        b"javax/microedition/rms/RecordStoreNotOpenException" => {
+            Some(ClassId::RecordStoreNotOpenException)
+        }
+        b"javax/microedition/rms/RecordStoreFullException" => {
+            Some(ClassId::RecordStoreFullException)
+        }
+        b"javax/microedition/rms/InvalidRecordIDException" => {
+            Some(ClassId::InvalidRecordIdException)
+        }
         b"java/lang/IllegalArgumentException" => Some(ClassId::IllegalArgumentException),
         b"java/lang/IllegalStateException" => Some(ClassId::IllegalStateException),
         b"java/lang/ArithmeticException" => Some(ClassId::ArithmeticException),
@@ -3122,7 +3183,13 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Command
         | ClassId::CommandListener
         | ClassId::OutputStream
-        | ClassId::ByteArrayOutputStream => None,
+        | ClassId::ByteArrayOutputStream
+        | ClassId::RecordStore
+        | ClassId::RecordStoreException
+        | ClassId::RecordStoreNotFoundException
+        | ClassId::RecordStoreNotOpenException
+        | ClassId::RecordStoreFullException
+        | ClassId::InvalidRecordIdException => None,
     }
 }
 
@@ -3222,6 +3289,20 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),
         ClassId::OutputStream => Some("java.io.OutputStream"),
         ClassId::ByteArrayOutputStream => Some("java.io.ByteArrayOutputStream"),
+        ClassId::RecordStore => Some("javax.microedition.rms.RecordStore"),
+        ClassId::RecordStoreException => Some("javax.microedition.rms.RecordStoreException"),
+        ClassId::RecordStoreNotFoundException => {
+            Some("javax.microedition.rms.RecordStoreNotFoundException")
+        }
+        ClassId::RecordStoreNotOpenException => {
+            Some("javax.microedition.rms.RecordStoreNotOpenException")
+        }
+        ClassId::RecordStoreFullException => {
+            Some("javax.microedition.rms.RecordStoreFullException")
+        }
+        ClassId::InvalidRecordIdException => {
+            Some("javax.microedition.rms.InvalidRecordIDException")
+        }
         ClassId::User(_) => None,
     }
 }
@@ -5211,6 +5292,7 @@ fn build_class_environment(
     let mut environment = ClassEnvironment::bootstrap();
     byte_io::register_classes(&mut environment);
     command::register_classes(&mut environment);
+    rms_binding::register_classes(&mut environment);
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
     if midlet
@@ -6223,6 +6305,10 @@ fn prepare_bundle_program(
                 Op::Invoke(cp) => {
                     let (target_owner, name, descriptor) =
                         method_reference(class, cp, instruction.pc)?;
+                    if let Some(call) = RmsCall::resolve(target_owner, name, descriptor, true) {
+                        instruction.op = Op::RmsCall(call);
+                        continue;
+                    }
                     if let Some(call) = LcduiCall::resolve(target_owner, name, descriptor, true) {
                         instruction.op = Op::Lcdui(call);
                         continue;
@@ -6246,6 +6332,14 @@ fn prepare_bundle_program(
                             .ok_or_else(|| {
                                 error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
                             })?;
+                    if declaring_owner == ClassId::RecordStore {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "RecordStore calls require the exact API owner",
+                            ),
+                        ));
+                    }
                     let target = &environment
                         .class(declaring_owner)
                         .expect("declaring class")
@@ -6530,6 +6624,12 @@ fn prepare_bundle_program(
                         ));
                     }
                     if !is_interface_instruction {
+                        if let Some(call) =
+                            RmsCall::resolve(target_owner_name, name, descriptor, false)
+                        {
+                            instruction.op = Op::RmsCall(call);
+                            continue;
+                        }
                         if let Some(call) = StringCall::resolve(target_owner_name, name, descriptor)
                         {
                             instruction.op = Op::StringCall(call);
@@ -6547,6 +6647,14 @@ fn prepare_bundle_program(
                             .ok_or_else(|| {
                                 error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
                             })?;
+                    if resolved.0 == ClassId::RecordStore {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::UnsupportedMethod(
+                                "RecordStore calls require the exact API owner",
+                            ),
+                        ));
+                    }
                     let declaration = &environment
                         .class(resolved.0)
                         .expect("resolved owner")
@@ -7258,6 +7366,10 @@ enum ObjectBody {
     Display {
         midlet: ObjectId,
     },
+    RecordStore {
+        name: String,
+        opens: u32,
+    },
     Graphics {
         target: GraphicsTarget,
         state: GraphicsState,
@@ -7319,7 +7431,8 @@ impl ObjectRecord {
             | ObjectBody::String { .. }
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
-            | ObjectBody::Display { .. } => Some(0),
+            | ObjectBody::Display { .. }
+            | ObjectBody::RecordStore { .. } => Some(0),
             ObjectBody::IntArray(values) => values.len().checked_mul(4),
             ObjectBody::ByteArray(values) => Some(values.len()),
             ObjectBody::CharArray(values) => values.len().checked_mul(2),
@@ -7333,7 +7446,8 @@ impl ObjectRecord {
             | ObjectBody::String { .. }
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
-            | ObjectBody::Display { .. } => None,
+            | ObjectBody::Display { .. }
+            | ObjectBody::RecordStore { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
             ObjectBody::CharArray(values) => Some(values.len()),
@@ -8706,7 +8820,7 @@ impl IntMachine {
         let pressure = self
             .frames
             .last()
-            .and_then(|frame| gc::allocation_need(&self.program, frame, &self.objects))
+            .and_then(|frame| gc::allocation_need(&self.program, frame, &self.objects, None))
             .is_some_and(|need| gc::under_pressure(self, need));
         if self.outcome == MachineOutcome::Running && (pressure || gc::incomplete_cleanup(self)) {
             match self.plan_collection(&[], &[]) {
@@ -8897,6 +9011,12 @@ impl IntMachine {
             self.frames[current].stack.pop();
             self.frames[current].position += 1;
             return Step::Advanced { next_pc: self.pc() };
+        }
+        if let Op::RmsCall(call) = instruction.op {
+            let services = scheduler
+                .as_mut()
+                .and_then(|context| context.session_services.take());
+            return self.step_rms(current, call, instruction.pc, owns_monitor, services);
         }
         if let Op::SessionCall(service) = instruction.op {
             let Some(context) = scheduler.as_mut() else {
@@ -9912,6 +10032,7 @@ impl IntMachine {
             | Op::StringInit(_)
             | Op::CommandCall(_)
             | Op::CommandInit(_)
+            | Op::RmsCall(_)
             | Op::ByteIo(_)
             | Op::ByteIoInit(_)
             | Op::JavaThread(_)
@@ -10854,7 +10975,10 @@ impl SchedulerMachine {
             .and_then(|id| self.context(id))
             .and_then(|context| context.frames.last())
             .and_then(|frame| {
-                gc::allocation_need(&self.engine.program, frame, &self.engine.objects)
+                let records = services
+                    .as_deref()
+                    .and_then(SessionServiceHandler::rms_records);
+                gc::allocation_need(&self.engine.program, frame, &self.engine.objects, records)
             });
         let pressure = need.is_some_and(|need| gc::under_pressure(&self.engine, need))
             || services.is_some()
@@ -11175,13 +11299,14 @@ impl SchedulerMachine {
     /// Decode and validate the whole candidate before replacing any scheduler
     /// state. An invalid image leaves the target timeline unchanged.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
-        self.restore_checkpoint_with_context(image, None, None)
+        self.restore_checkpoint_with_context(image, None, None, None)
     }
 
     pub(crate) fn restore_checkpoint_with_context(
         &mut self,
         image: &[u8],
         now_nanos: Option<u64>,
+        records: Option<&crate::session::SessionRecords>,
         provider: Option<&mut dyn HostIdentityProvider>,
     ) -> Result<(), CheckpointError> {
         if self.engine.host_binding == HostBindingState::Retired {
@@ -11194,6 +11319,7 @@ impl SchedulerMachine {
             .as_ref()
             .ok_or(CheckpointError::UnboundProgram)?;
         let candidate = decode_scheduler_checkpoint(&self.engine.program, identity, image)?;
+        rms::validate_records(&candidate.objects, records)?;
         validate_scheduler_checkpoint_state(
             &self.engine.program,
             identity,
@@ -11983,6 +12109,12 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Thread => 31,
         ClassId::IllegalThreadStateException => 32,
         ClassId::InterruptedException => 33,
+        ClassId::RecordStore => 34,
+        ClassId::RecordStoreException => 35,
+        ClassId::RecordStoreNotFoundException => 36,
+        ClassId::RecordStoreNotOpenException => 37,
+        ClassId::RecordStoreFullException => 38,
+        ClassId::InvalidRecordIdException => 39,
         ClassId::Midlet => 7,
         ClassId::MidletStateChangeException => 8,
         ClassId::IntArray => 9,
@@ -12021,6 +12153,21 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         31 => Ok(ClassId::Thread),
         32 => Ok(ClassId::IllegalThreadStateException),
         33 => Ok(ClassId::InterruptedException),
+        34..=39 => {
+            let id = match tag {
+                34 => ClassId::RecordStore,
+                35 => ClassId::RecordStoreException,
+                36 => ClassId::RecordStoreNotFoundException,
+                37 => ClassId::RecordStoreNotOpenException,
+                38 => ClassId::RecordStoreFullException,
+                39 => ClassId::InvalidRecordIdException,
+                _ => unreachable!(),
+            };
+            environment
+                .class(id)
+                .map(|_| id)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         7 => environment
             .class(ClassId::Midlet)
             .map(|_| ClassId::Midlet)
@@ -12110,7 +12257,8 @@ fn encode_object_record(
         || (!features.arraycopy && object.class == ClassId::ArrayStoreException)
         || (!features.lcdui
             && is_lcdui_class(object.class)
-            && !(features.byte_io && object.class == ClassId::IllegalArgumentException))
+            && !((features.byte_io || features.rms)
+                && object.class == ClassId::IllegalArgumentException))
         || (!features.ui && ui::is_ui_class(object.class))
     {
         return Err(CheckpointError::UnsupportedState);
@@ -12127,6 +12275,11 @@ fn encode_object_record(
         }
         ObjectBody::Display { midlet } if features.ui && object.class == ClassId::Display => {
             writer.object_id(*midlet)?;
+        }
+        ObjectBody::RecordStore { name, opens }
+            if features.rms && object.class == ClassId::RecordStore =>
+        {
+            rms::encode_body(writer, name, *opens)?;
         }
         ObjectBody::Image(_) if features.lcdui && object.class == ClassId::Image => {
             lcdui::encode_body(writer, &object.body, features.ui)?
@@ -12224,7 +12377,7 @@ fn decode_object_record(
         || (!features.arraycopy && class == ClassId::ArrayStoreException)
         || (!features.lcdui
             && is_lcdui_class(class)
-            && !(features.byte_io && class == ClassId::IllegalArgumentException))
+            && !((features.byte_io || features.rms) && class == ClassId::IllegalArgumentException))
         || (!features.ui && ui::is_ui_class(class))
     {
         return Err(CheckpointError::InvalidObjectGraph);
@@ -12265,6 +12418,11 @@ fn decode_object_record(
         ObjectBody::Display {
             midlet: reader.object_id()?,
         }
+    } else if class == ClassId::RecordStore {
+        if !features.rms || !construction_complete {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        rms::decode_body(reader)?
     } else if is_lcdui_object_class(class) {
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -12410,6 +12568,10 @@ fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) 
                         Op::AllocateObject(class)
                         | Op::CheckCast(class)
                         | Op::InstanceOf(class) => matches(class),
+                        Op::RmsCall(call) => {
+                            call.parameters().iter().copied().any(matches_type)
+                                || call.result().is_some_and(matches_type)
+                        }
                         _ => false,
                     })
         })
@@ -12547,6 +12709,7 @@ struct HeapFeatures {
     arrays: bool,
     arraycopy: bool,
     lcdui: bool,
+    rms: bool,
 }
 
 impl HeapFeatures {
@@ -12564,6 +12727,7 @@ impl HeapFeatures {
             arrays: uses_arrays(program),
             arraycopy: uses_arraycopy(program),
             lcdui: uses_lcdui(program),
+            rms: rms_binding::uses(program),
         }
     }
     fn format(self) -> u16 {
@@ -12627,7 +12791,9 @@ struct HeapDecodeBudget {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if java_thread::uses(program) {
+    if rms_binding::uses(program) {
+        SCHEDULER_RMS_RUNTIME_VERSION
+    } else if java_thread::uses(program) {
         SCHEDULER_THREAD_RUNTIME_VERSION
     } else if command::uses(program) {
         SCHEDULER_COMMAND_RUNTIME_VERSION
@@ -12716,6 +12882,7 @@ fn encode_scheduler_checkpoint(
     let runtime_version = if explicit_ids {
         expected_runtime.max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else if expected_runtime == SCHEDULER_THREAD_RUNTIME_VERSION
+        || features.rms
         || is_midlet_runtime_version(expected_runtime)
         || features.ui
         || features.strings
@@ -12808,7 +12975,7 @@ fn encode_scheduler_checkpoint(
     for context in &machine.contexts {
         payload.u64(context.id)?;
         payload.u16(context.root_method)?;
-        if runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION {
+        if features.threads {
             match context.guest_thread {
                 Some(id) => {
                     payload.u8(1)?;
@@ -12948,6 +13115,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_COMMAND_RUNTIME_VERSION
             | SCHEDULER_THREAD_RUNTIME_VERSION
+            | SCHEDULER_RMS_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -12972,6 +13140,7 @@ fn decode_scheduler_checkpoint(
         scheduler_runtime_version(program, identity)
     };
     let fixed_profile = explicit_ids
+        || features.rms
         || java_thread::uses(program)
         || features.commands
         || features.ui
@@ -12986,6 +13155,7 @@ fn decode_scheduler_checkpoint(
         SCHEDULER_STRING_RUNTIME_VERSION
             | SCHEDULER_COMMAND_RUNTIME_VERSION
             | SCHEDULER_THREAD_RUNTIME_VERSION
+            | SCHEDULER_RMS_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -13003,6 +13173,7 @@ fn decode_scheduler_checkpoint(
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
     let flexible_contexts = explicit_ids
+        || features.rms
         || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
         || runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION
         || is_midlet_runtime_version(runtime_version)
@@ -13157,7 +13328,7 @@ fn decode_scheduler_checkpoint(
         {
             return Err(CheckpointError::InvalidEncoding);
         }
-        let guest_thread = if runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION {
+        let guest_thread = if features.threads {
             match reader.u8()? {
                 0 => None,
                 1 => Some(reader.object_id()?),
@@ -14254,6 +14425,10 @@ fn validate_throwable_trace(
                 Op::JavaThread(call) => call.can_throw(object_class),
                 _ => false,
             };
+            let implicit_rms_fault = match instruction.op {
+                Op::RmsCall(call) => call.can_throw(object_class),
+                _ => false,
+            };
             let implicit_io_fault = match instruction.op {
                 Op::ByteIo(call) => call.can_throw(object_class),
                 Op::ByteIoInit(constructor) => constructor.can_throw(object_class),
@@ -14282,6 +14457,7 @@ fn validate_throwable_trace(
                 && !implicit_cast_fault
                 && !implicit_command_fault
                 && !implicit_thread_fault
+                && !implicit_rms_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -14408,6 +14584,12 @@ fn validate_object_graph(
                             .is_assignable(owner.class, ClassId::Midlet)
                 })
             {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            continue;
+        }
+        if object.class == ClassId::RecordStore {
+            if !features.rms || !rms::valid_body(object, objects) {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
             continue;
@@ -15651,6 +15833,7 @@ mod tests {
                 arrays: true,
                 arraycopy: false,
                 lcdui: false,
+                rms: false,
             },
             &mut budget,
         )
@@ -15721,7 +15904,8 @@ mod tests {
                         arithmetic_faults: false,
                         arrays: allowed,
                         arraycopy: false,
-                        lcdui: false
+                        lcdui: false,
+                        rms: false,
                     },
                     &mut budget
                 ),
@@ -18319,6 +18503,7 @@ mod tests {
             arrays: false,
             arraycopy: false,
             lcdui: false,
+            rms: false,
         };
         assert_eq!(
             decode_object_record(
