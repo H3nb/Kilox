@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `77e59b7` passed formatting,
-strict all-target Clippy and 602 tests in the locked offline Cargo suite on
+runtime. The application and test code at `f8b4f5b` passed formatting,
+strict all-target Clippy and 605 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -82,6 +82,10 @@ Windows MSVC.
   [reflection exceptions](cldc-library-coverage.md#class-reflection-and-suite-resources).
   A fresh process restores caught `InstantiationException` and
   `IllegalAccessException` objects with their traces and detail messages.
+- [CLDC reflective construction](cldc-library-coverage.md#class-reflection-and-suite-resources)
+  uses the caller's access rights and runs the ordinary class initializer
+  and zero-argument constructor. A fresh process resumes the reflective call
+  during class initialization and constructs two distinct objects.
 - [Guest byte input](cldc-library-coverage.md#guest-byte-input) supports
   virtual `InputStream` reads, partial transfers after an I/O fault and
   byte-array streams with a shared backing array. A fresh process recovers
@@ -190,8 +194,9 @@ admission. Three MIDP 2.0 pairs now pass `short[][]`, `long[]`, LCDUI
 `Thread.setPriority(int)`. They now resolve MIDP `Canvas.getGameAction(int)`
 through a guest subclass and pass JVM stack permutations and CLDC
 `String.equalsIgnoreCase(String)`. Preparation accepts the checked catch
-types `InstantiationException` and `IllegalAccessException` and now stops
-at resolution of `Class.newInstance()`.
+types `InstantiationException` and `IllegalAccessException` and resolves
+`Class.newInstance()`. The next missing method is MIDP
+`Canvas.setFullScreenMode(boolean)`, referenced through a guest subclass.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
