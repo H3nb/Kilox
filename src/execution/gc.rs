@@ -305,10 +305,15 @@ impl<'a> Marker<'a> {
                         self.object(id)?;
                     }
                 }
-                ObjectBody::Graphics { target, .. } => match target {
-                    GraphicsTarget::Image(image) => self.object(*image)?,
-                    GraphicsTarget::Screen { canvas, .. } => self.object(*canvas)?,
-                },
+                ObjectBody::Graphics { target, font, .. } => {
+                    match target {
+                        GraphicsTarget::Image(image) => self.object(*image)?,
+                        GraphicsTarget::Screen { canvas, .. } => self.object(*canvas)?,
+                    }
+                    if let Some(font) = font {
+                        self.object(*font)?;
+                    }
+                }
                 ObjectBody::Display { midlet } => self.object(*midlet)?,
                 ObjectBody::Form(form) => {
                     for id in form
@@ -394,6 +399,7 @@ impl<'a> Marker<'a> {
                 | ObjectBody::FloatArray(_)
                 | ObjectBody::DoubleArray(_)
                 | ObjectBody::RecordStore { .. }
+                | ObjectBody::Font(_)
                 | ObjectBody::Image(_) => {}
             }
         }
@@ -690,10 +696,15 @@ mod tests {
                         id.0 += 1;
                     }
                 }
-                ObjectBody::Graphics { target, .. } => match target {
-                    GraphicsTarget::Image(image) => image.0 += 1,
-                    GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
-                },
+                ObjectBody::Graphics { target, font, .. } => {
+                    match target {
+                        GraphicsTarget::Image(image) => image.0 += 1,
+                        GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
+                    }
+                    if let Some(font) = font {
+                        font.0 += 1;
+                    }
+                }
                 ObjectBody::Alert(alert) => {
                     for id in [
                         &mut alert.title,
@@ -762,6 +773,7 @@ mod tests {
                 | ObjectBody::FloatArray(_)
                 | ObjectBody::DoubleArray(_)
                 | ObjectBody::RecordStore { .. }
+                | ObjectBody::Font(_)
                 | ObjectBody::Image(_) => {}
             }
         }
@@ -1088,6 +1100,7 @@ mod tests {
                 body: ObjectBody::Graphics {
                     target: GraphicsTarget::Image(image_id),
                     state: image_state,
+                    font: None,
                 },
             },
             ObjectRecord {
@@ -1105,6 +1118,7 @@ mod tests {
                 body: ObjectBody::Graphics {
                     target: GraphicsTarget::Screen { canvas, lease: 1 },
                     state: screen_state,
+                    font: None,
                 },
             },
             ObjectRecord {

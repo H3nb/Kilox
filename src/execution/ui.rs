@@ -1726,6 +1726,7 @@ impl SchedulerMachine {
                         lease,
                     },
                     state,
+                    font: None,
                 },
             });
             if let Err(error) =
@@ -2152,6 +2153,7 @@ pub(super) fn validate(
         if let ObjectBody::Graphics {
             target: GraphicsTarget::Screen { canvas, lease },
             state,
+            ..
         } = &item.body
         {
             if !is_canvas(*canvas)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Explicit host bitmap text, independent of guest Font identity and saved state.
+//! Bitmap text rendering independent of guest Font identity and saved state.
 //! Layout uses MIDP 2.0 Font metrics and Graphics text-anchor contracts. Literal
 //! UTF-16 traversal and control/fallback behavior below are project policy,
 //! not a guest language-layout contract. Font data retains upstream licensing.
@@ -36,6 +36,9 @@ impl std::error::Error for TextError {}
 #[derive(Clone, Copy)]
 pub struct BitmapFont {
     data: &'static [u8; DATA_BYTES],
+    height: u8,
+    monospace: bool,
+    style: u8,
 }
 
 impl std::fmt::Debug for BitmapFont {
@@ -46,22 +49,37 @@ impl std::fmt::Debug for BitmapFont {
 
 impl BitmapFont {
     pub const fn unifont() -> Self {
-        Self { data: UNIFONT }
+        Self {
+            data: UNIFONT,
+            height: 16,
+            monospace: false,
+            style: 0,
+        }
+    }
+
+    pub(crate) fn with_appearance(height: u8, monospace: bool, style: u8) -> Self {
+        debug_assert!(matches!(height, 12 | 16 | 24));
+        Self {
+            height,
+            monospace,
+            style,
+            ..Self::unifont()
+        }
     }
 
     pub fn height(self) -> u32 {
-        u32::from(word(&self.data[8..10]))
+        u32::from(self.height)
     }
 
     pub fn baseline(self) -> u32 {
-        u32::from(word(&self.data[10..12]))
+        self.scale(u32::from(word(&self.data[10..12])))
     }
 
     /// Advance of one UTF-16 unit, including the font's inter-character space.
     /// C0/C1 controls, surrogate units and absent glyphs use U+FFFD. Pairs are
     /// not combined; tabs/newlines do not move the pen to another position/line.
     pub fn char_width(self, unit: u16) -> u32 {
-        u32::from(self.glyph(unit).width)
+        self.advance(self.glyph(unit))
     }
 
     /// Measures literal code-unit order; no kerning, bidi, composition or shaping.
@@ -76,6 +94,56 @@ impl BitmapFont {
     /// against MAX_TEXT_UNITS; invalid bounds cannot partially measure or draw.
     pub fn measure_range(self, units: &[u16], offset: i32, length: i32) -> Result<u32, TextError> {
         self.measure(selected(units, offset, length)?)
+    }
+
+    fn scale(self, native: u32) -> u32 {
+        native * self.height() / u32::from(word(&self.data[8..10]))
+    }
+
+    fn italic_shift(self, row: u32) -> u32 {
+        if self.style & 2 != 0 {
+            (self.height() - 1 - row) / 6
+        } else {
+            0
+        }
+    }
+
+    fn advance(self, glyph: Glyph) -> u32 {
+        let width = if self.monospace {
+            16
+        } else {
+            u32::from(glyph.width)
+        };
+        self.scale(width) + u32::from(self.style & 1 != 0) + self.italic_shift(0)
+    }
+
+    fn row_mask(self, glyph: Glyph, row: u32) -> u32 {
+        let native_height = u32::from(word(&self.data[8..10]));
+        let source_row = row * native_height / self.height();
+        let native = word(&glyph.rows[source_row as usize * 2..]);
+        if self.height() == native_height && self.style == 0 && !self.monospace {
+            return u32::from(native) << 16;
+        }
+        if self.style & 4 != 0 && row == self.baseline() {
+            return u32::MAX;
+        }
+        let width = self.scale(u32::from(glyph.width));
+        let inset = if self.monospace {
+            (self.scale(16) - width) / 2
+        } else {
+            0
+        };
+        let mut mask = 0;
+        for x in 0..width {
+            let source = x * native_height / self.height();
+            if native & (0x8000 >> source) != 0 {
+                mask |= 0x8000_0000 >> x;
+            }
+        }
+        if self.style & 1 != 0 {
+            mask |= mask >> 1;
+        }
+        mask >> (inset + self.italic_shift(row))
     }
 
     fn glyph(self, unit: u16) -> Glyph {
@@ -95,6 +163,7 @@ impl BitmapFont {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Glyph {
     width: u8,
     rows: &'static [u8],
@@ -181,14 +250,14 @@ impl Graphics<'_> {
                 break;
             }
             let glyph = font.glyph(*unit);
-            let end = x + i64::from(glyph.width);
+            let end = x + i64::from(font.advance(glyph));
             let first = x.max(left);
             let last = end.min(right);
             if first < last {
                 for row in top..bottom {
-                    let bits = word(&glyph.rows[(row - y) as usize * 2..]);
+                    let mask = font.row_mask(glyph, (row - y) as u32);
                     for column in first..last {
-                        if bits & (0x8000 >> (column - x)) != 0 {
+                        if mask & (0x8000_0000 >> (column - x)) != 0 {
                             let index = row as usize * stride + column as usize;
                             pixels[index] = source_over(color, pixels[index]);
                         }

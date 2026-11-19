@@ -199,9 +199,8 @@ Backend-only callers still own their own target association and persistence.
 `graphics::text::BitmapFont::unifont` selects the immutable pinned GNU Unifont
 17.0.05 data. `measure`, `measure_range` and `char_width` report literal UTF-16
 advances; `Graphics::draw_text` and `draw_text_range` receive that font explicitly.
-They do not install a font in GraphicsState, create guest Font identities, add
-saved fields, or admit guest drawString/drawChars calls. Face/style/size selection,
-scaling, kerning, shaping and bidi are not implemented by this increment.
+The bitmap renderer takes an explicit font for each call. VM-owned selection
+and persistence are described under [guest text](#guest-font-and-graphics-text).
 
 The API/layout basis is **MIDP 2.0**
 [Font](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Font.html)
@@ -217,12 +216,10 @@ width/2 as in the API examples. These contracts do not prescribe handset pixels.
 
 Project backend policy is one glyph per UTF-16 unit in logical left-to-right
 order. C0/C1 controls, surrogate units and absent glyphs use U+FFFD with its
-8-pixel advance; tabs/newlines do not reposition the pen. Surrogate pairs become
-two fallback glyphs. Other mapped units use the pinned glyph even when its
-linguistic meaning would require combining or contextual layout. The font's
-57,086 BMP glyphs therefore do not imply full Unicode, language or shaping
-support. This is not yet a guest text contract. The source/licensing basis and
-original notices are retained in the [font assets](../assets/fonts/unifont-17.0.05/README.md).
+8-pixel native advance. Surrogate pairs become two fallback glyphs. Mapped
+units use their pinned glyph even where language layout would require
+combining or shaping. The source and original notices are retained in the
+[font assets](../assets/fonts/unifont-17.0.05/README.md).
 
 Measurement and drawing accept at most 1,048,576 selected units. Ranges allow
 nonnegative length and an empty range at the end. Invalid range/anchor/limit
@@ -239,9 +236,34 @@ Original backend tests exercise real Latin/CJK/Hangul masks, metrics, fallback,
 range/anchor atomicity, widened coordinates, clipped translation and compositing.
 `cargo run --locked --example text_probe -- output.png` writes a native Surface
 QA image with ASCII/CJK/Hangul, aligned TOP/BASELINE/BOTTOM text and clipping.
-It uses the bundled glyphs and existing PNG encoder, with no system font or
-image-generation oracle. This remains host backend evidence, not guest Font,
-commercial-game or device qualification.
+It uses the bundled glyphs and existing PNG encoder.
+
+## Guest Font and Graphics text
+
+Closed bundles bind the public Font factories, attributes and metrics, plus
+`Graphics.getFont`, `setFont`, `drawChar`, `drawChars`, `drawString` and
+`drawSubstring`. Image contexts and Canvas paint leases use the same
+renderer. Each context begins with the system, plain, medium font.
+`setFont(null)` returns the context to that selection. Both high-level text
+roles use the same default.
+
+Kilox rasterizes small, medium and large at 12, 16 and 24 pixels from the
+pinned bitmap. System and proportional faces use variable glyph advances.
+Monospace uses uniform cells. Bold thickens a mask by one pixel, italic
+slants its rows, and underline marks the baseline. Width measurement and
+drawing use the same advances, including style spacing. Kerning, shaping and
+bidirectional layout remain open.
+
+Each Font is an immutable guest object. Factory calls reuse the same live
+identity for matching attributes. A Graphics object retains its explicit
+selection through collection and restore. Checkpoints validate the Font
+attributes and reference type before committing the heap. Older programs
+retain their previous Graphics record layout. Font usage selects standalone
+runtime profile 33 and scheduler profile 46.
+
+The original package fixture verifies invalid ranges and anchors, clipped
+image text, collection, and restoring a Canvas paint from a fresh process.
+Continuation matches the uninterrupted pixels and final checkpoint.
 
 ## PNG image backend
 
@@ -410,7 +432,7 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-Guest Font selection, DOTTED strokes, arcs, resource/stream image factories, high-level screens,
+DOTTED strokes, arcs, resource/stream image factories, high-level screens,
 serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
@@ -549,9 +571,9 @@ Each Image ObjectId owns one RasterImage. RGB factories copy from the real
 int[] heap body, retaining ARGB bits when requested; later array writes cannot
 change the image. Mutable images start opaque white. Each successful
 getGraphics creates a new Graphics ObjectId with its own black color, zero
-origin and full-image clip, targeting the same mutable Image ID. Font/stroke
-selection is not bound; the admitted non-text operations use the default
-solid behavior. Immutable getGraphics throws IllegalStateException. Setter
+origin and full-image clip, targeting the same mutable Image ID. Text uses
+the [guest Font selection](#guest-font-and-graphics-text). The admitted
+non-text operations use solid strokes. Immutable getGraphics throws IllegalStateException. Setter
 state persists across native calls and snapshot restore.
 
 Native readback writes directly into the VM int[] after the backend validates
@@ -762,8 +784,8 @@ Guest calls can construct groups with String and Image arrays, inspect and
 edit the ordered elements, and read or change the selection using indexes
 or boolean arrays. A nonempty exclusive or popup group always has one
 selection. The host chooses the first element when construction or deletion
-requires a default. The group retains up to 1,024 options. Font selection
-depends on the future guest Font binding.
+requires a default. The group retains up to 1,024 options. Per-option font
+selection remains open.
 [ChoiceGroup contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/ChoiceGroup.html)
 
 The original Image identity is returned to guest code. The display retains

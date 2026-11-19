@@ -16,6 +16,7 @@ mod command;
 mod data_input;
 mod data_output;
 mod double_text;
+mod font;
 mod form;
 mod form_binding;
 mod form_render;
@@ -99,6 +100,7 @@ const NUMBER_FORMAT_EXCEPTION_CONSTRUCTOR_METHOD_ALLOWANCE: usize = 2;
 const STRING_BUFFER_CHECKPOINT_RUNTIME_VERSION: u16 = 30;
 const SHORT_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 31;
 const WIDE_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 32;
+const FONT_CHECKPOINT_RUNTIME_VERSION: u16 = 33;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -122,6 +124,7 @@ const SCHEDULER_NUMBER_FORMAT_EXCEPTION_RUNTIME_VERSION: u16 = 42;
 const SCHEDULER_STRING_BUFFER_RUNTIME_VERSION: u16 = 43;
 const SCHEDULER_SHORT_ARRAY_RUNTIME_VERSION: u16 = 44;
 const SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION: u16 = 45;
+const SCHEDULER_FONT_RUNTIME_VERSION: u16 = 46;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -843,10 +846,12 @@ enum ClassId {
     ObjectArray,
     IndexOutOfBoundsException,
     ArrayIndexOutOfBoundsException,
+    StringIndexOutOfBoundsException,
     NegativeArraySizeException,
     ArrayStoreException,
     Image,
     Graphics,
+    Font,
     IllegalArgumentException,
     IllegalStateException,
     ArithmeticException,
@@ -1211,6 +1216,11 @@ impl ClassEnvironment {
                 Some(ClassId::IndexOutOfBoundsException),
             ),
             (
+                ClassId::StringIndexOutOfBoundsException,
+                b"java/lang/StringIndexOutOfBoundsException".as_slice(),
+                Some(ClassId::IndexOutOfBoundsException),
+            ),
+            (
                 ClassId::NegativeArraySizeException,
                 b"java/lang/NegativeArraySizeException".as_slice(),
                 Some(ClassId::RuntimeException),
@@ -1228,6 +1238,11 @@ impl ClassEnvironment {
             (
                 ClassId::Graphics,
                 b"javax/microedition/lcdui/Graphics".as_slice(),
+                Some(ClassId::Object),
+            ),
+            (
+                ClassId::Font,
+                b"javax/microedition/lcdui/Font".as_slice(),
                 Some(ClassId::Object),
             ),
             (
@@ -1270,7 +1285,7 @@ impl ClassEnvironment {
                 access_flags: if id == ClassId::Runnable {
                     0x0601
                 } else if is_array_class(id)
-                    || matches!(id, ClassId::String | ClassId::StringBuffer)
+                    || matches!(id, ClassId::String | ClassId::StringBuffer | ClassId::Font)
                 {
                     0x0011
                 } else {
@@ -1448,6 +1463,7 @@ impl ClassEnvironment {
                     && !data_output::is_class(component.id)
                     && !class_reflection::is_class(component.id)
                     && !timer::is_class(component.id)
+                    && !font::is_class(component.id)
                     && !matches!(
                         component.id,
                         ClassId::NumberFormatException | ClassId::StringBuffer
@@ -1468,6 +1484,11 @@ impl ClassEnvironment {
                 self.bootstrap
                     .iter()
                     .filter(|class| timer::is_class(class.id)),
+            )
+            .chain(
+                self.bootstrap
+                    .iter()
+                    .filter(|class| font::is_class(class.id)),
             )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
@@ -4081,6 +4102,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::PcmPlayer
         | ClassId::Image
         | ClassId::Graphics
+        | ClassId::Font
         | ClassId::Thread
         | ClassId::Display
         | ClassId::Displayable
@@ -4105,7 +4127,9 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::RecordStoreNotOpenException
         | ClassId::RecordStoreFullException
         | ClassId::InvalidRecordIdException => Some(ClassId::RecordStoreException),
-        ClassId::ArrayIndexOutOfBoundsException => Some(ClassId::IndexOutOfBoundsException),
+        ClassId::ArrayIndexOutOfBoundsException | ClassId::StringIndexOutOfBoundsException => {
+            Some(ClassId::IndexOutOfBoundsException)
+        }
         ClassId::NumberFormatException => Some(ClassId::IllegalArgumentException),
         ClassId::IllegalThreadStateException => Some(ClassId::IllegalArgumentException),
         ClassId::Exception => Some(ClassId::Throwable),
@@ -4171,6 +4195,10 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/ArrayStoreException" => Some(ClassId::ArrayStoreException),
         b"javax/microedition/lcdui/Image" => Some(ClassId::Image),
         b"javax/microedition/lcdui/Graphics" => Some(ClassId::Graphics),
+        b"javax/microedition/lcdui/Font" => Some(ClassId::Font),
+        b"java/lang/StringIndexOutOfBoundsException" => {
+            Some(ClassId::StringIndexOutOfBoundsException)
+        }
         b"javax/microedition/lcdui/game/GameCanvas" => Some(ClassId::GameCanvas),
         b"javax/microedition/lcdui/Command" => Some(ClassId::Command),
         b"javax/microedition/lcdui/CommandListener" => Some(ClassId::CommandListener),
@@ -4227,10 +4255,12 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::StringBuffer
         | ClassId::IndexOutOfBoundsException
         | ClassId::ArrayIndexOutOfBoundsException
+        | ClassId::StringIndexOutOfBoundsException
         | ClassId::NegativeArraySizeException
         | ClassId::ArrayStoreException
         | ClassId::Image
         | ClassId::Graphics
+        | ClassId::Font
         | ClassId::IllegalArgumentException
         | ClassId::NumberFormatException
         | ClassId::IoException
@@ -4443,10 +4473,14 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::ObjectArray => Some("[Ljava/lang/Object;"),
         ClassId::IndexOutOfBoundsException => Some("java.lang.IndexOutOfBoundsException"),
         ClassId::ArrayIndexOutOfBoundsException => Some("java.lang.ArrayIndexOutOfBoundsException"),
+        ClassId::StringIndexOutOfBoundsException => {
+            Some("java.lang.StringIndexOutOfBoundsException")
+        }
         ClassId::NegativeArraySizeException => Some("java.lang.NegativeArraySizeException"),
         ClassId::ArrayStoreException => Some("java.lang.ArrayStoreException"),
         ClassId::Image => Some("javax.microedition.lcdui.Image"),
         ClassId::Graphics => Some("javax.microedition.lcdui.Graphics"),
+        ClassId::Font => Some("javax.microedition.lcdui.Font"),
         ClassId::IllegalArgumentException => Some("java.lang.IllegalArgumentException"),
         ClassId::IllegalStateException => Some("java.lang.IllegalStateException"),
         ClassId::ArithmeticException => Some("java.lang.ArithmeticException"),
@@ -7014,6 +7048,7 @@ fn build_class_environment(
     if lists {
         list::register_constant(&mut environment, &mut fields)?;
     }
+    font::register_constants(class_files, &mut environment, &mut fields)?;
     let allocates_byte_array_output = class_files.iter().enumerate().any(|(index, class)| {
         let references_class = class.constant_pool.iter().any(|constant| {
             matches!(constant, Constant::Class { name_index }
@@ -8917,7 +8952,9 @@ enum ObjectBody {
     Graphics {
         target: GraphicsTarget,
         state: GraphicsState,
+        font: Option<ObjectId>,
     },
+    Font(font::FontSpec),
 }
 
 fn distinct_objects_mut(
@@ -8990,6 +9027,7 @@ impl ObjectRecord {
             | ObjectBody::StringBuffer(_)
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
+            | ObjectBody::Font(_)
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
             | ObjectBody::List(_)
@@ -9018,6 +9056,7 @@ impl ObjectRecord {
             | ObjectBody::StringBuffer(_)
             | ObjectBody::Image(_)
             | ObjectBody::Graphics { .. }
+            | ObjectBody::Font(_)
             | ObjectBody::Display { .. }
             | ObjectBody::Form(_)
             | ObjectBody::List(_)
@@ -14247,6 +14286,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::ArrayStoreException => 14,
         ClassId::Image => 15,
         ClassId::Graphics => 16,
+        ClassId::Font => 81,
+        ClassId::StringIndexOutOfBoundsException => 82,
         ClassId::IllegalArgumentException => 17,
         ClassId::IllegalStateException => 18,
         ClassId::ArithmeticException => 19,
@@ -14355,6 +14396,8 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         14 => Ok(ClassId::ArrayStoreException),
         15 => Ok(ClassId::Image),
         16 => Ok(ClassId::Graphics),
+        81 => Ok(ClassId::Font),
+        82 => Ok(ClassId::StringIndexOutOfBoundsException),
         17 => Ok(ClassId::IllegalArgumentException),
         18 => Ok(ClassId::IllegalStateException),
         19 => Ok(ClassId::ArithmeticException),
@@ -14521,6 +14564,7 @@ fn encode_object_record(
         || (!features.char_arrays && object.class == ClassId::CharArray)
         || (!features.short_arrays && object.class == ClassId::ShortArray)
         || (!features.wide_arrays && is_wide_array(object.class))
+        || (!features.fonts && font::is_class(object.class))
         || (!features.boolean_arrays && object.class == ClassId::BooleanArray)
         || (!features.object_arrays && object.class == ClassId::ObjectArray)
         || (!features.typed_arrays && matches!(object.class, ClassId::TypedArray(_)))
@@ -14588,10 +14632,13 @@ fn encode_object_record(
             rms::encode_body(writer, name, *opens)?;
         }
         ObjectBody::Image(_) if features.lcdui && object.class == ClassId::Image => {
-            lcdui::encode_body(writer, &object.body, features.ui)?
+            lcdui::encode_body(writer, &object.body, features.ui, features.fonts)?
         }
         ObjectBody::Graphics { .. } if features.lcdui && object.class == ClassId::Graphics => {
-            lcdui::encode_body(writer, &object.body, features.ui)?
+            lcdui::encode_body(writer, &object.body, features.ui, features.fonts)?
+        }
+        ObjectBody::Font(_) if features.fonts && object.class == ClassId::Font => {
+            lcdui::encode_body(writer, &object.body, features.ui, features.fonts)?
         }
         ObjectBody::Instance(fields)
             if !is_array_class(object.class) && !is_lcdui_object_class(object.class) =>
@@ -14734,6 +14781,7 @@ fn decode_object_record(
         || (!features.char_arrays && class == ClassId::CharArray)
         || (!features.short_arrays && class == ClassId::ShortArray)
         || (!features.wide_arrays && is_wide_array(class))
+        || (!features.fonts && font::is_class(class))
         || (!features.boolean_arrays && class == ClassId::BooleanArray)
         || (!features.object_arrays && class == ClassId::ObjectArray)
         || (!features.typed_arrays && matches!(class, ClassId::TypedArray(_)))
@@ -14839,7 +14887,13 @@ fn decode_object_record(
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        lcdui::decode_body(reader, class, &mut budget.image_bytes, features.ui)?
+        lcdui::decode_body(
+            reader,
+            class,
+            &mut budget.image_bytes,
+            features.ui,
+            features.fonts,
+        )?
     } else if is_array_class(class) {
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -15049,6 +15103,9 @@ fn uses_arrays(program: &IntProgram) -> bool {
                             LcduiCall::CreateEncodedImage
                                 | LcduiCall::CreateRgbImage
                                 | LcduiCall::GetRgb
+                                | LcduiCall::Text(
+                                    font::TextCall::DrawChars | font::TextCall::CharsWidth
+                                )
                         )
                 )
             })
@@ -15213,6 +15270,7 @@ struct HeapFeatures {
     char_arrays: bool,
     short_arrays: bool,
     wide_arrays: bool,
+    fonts: bool,
     object_arrays: bool,
     reference_checks: bool,
     ui: bool,
@@ -15255,6 +15313,7 @@ impl HeapFeatures {
             char_arrays: uses_char_arrays(program),
             short_arrays: uses_short_arrays(program),
             wide_arrays: uses_wide_arrays(program),
+            fonts: font::uses(program),
             object_arrays: uses_object_arrays(program),
             reference_checks: uses_reference_checks(program),
             ui: ui::uses_ui(program),
@@ -15279,7 +15338,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.wide_arrays {
+        if self.fonts {
+            FONT_CHECKPOINT_RUNTIME_VERSION
+        } else if self.wide_arrays {
             WIDE_ARRAY_CHECKPOINT_RUNTIME_VERSION
         } else if self.short_arrays {
             SHORT_ARRAY_CHECKPOINT_RUNTIME_VERSION
@@ -15438,7 +15499,9 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_wide_arrays(program) {
+    if font::uses(program) {
+        SCHEDULER_FONT_RUNTIME_VERSION
+    } else if uses_wide_arrays(program) {
         SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION
     } else if uses_short_arrays(program) {
         SCHEDULER_SHORT_ARRAY_RUNTIME_VERSION
@@ -15560,6 +15623,7 @@ fn encode_scheduler_checkpoint(
         || features.doubles
         || features.number_format_exception_constructor
         || features.rms
+        || features.fonts
         || is_midlet_runtime_version(expected_runtime)
         || features.ui
         || features.strings
@@ -15809,6 +15873,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_STRING_BUFFER_RUNTIME_VERSION
             | SCHEDULER_SHORT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_FONT_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -15838,6 +15903,7 @@ fn decode_scheduler_checkpoint(
         || features.number_format_exception_constructor
         || features.string_buffers
         || features.rms
+        || features.fonts
         || features.boolean_arrays
         || java_thread::uses(program)
         || features.commands
@@ -15867,6 +15933,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_STRING_BUFFER_RUNTIME_VERSION
             | SCHEDULER_SHORT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION
+            | SCHEDULER_FONT_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -15889,6 +15956,7 @@ fn decode_scheduler_checkpoint(
         || features.number_format_exception_constructor
         || features.string_buffers
         || features.rms
+        || features.fonts
         || features.boolean_arrays
         || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
         || runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION
@@ -17518,7 +17586,7 @@ fn validate_object_graph(
             if !features.lcdui || object.throwable_trace.is_some() {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
-            lcdui::validate_body(object, objects, &mut image_bytes)?;
+            lcdui::validate_body(object, objects, &mut image_bytes, features.fonts)?;
             continue;
         }
         if is_array_class(object.class) {
@@ -19268,6 +19336,7 @@ mod tests {
                 char_arrays: false,
                 short_arrays: false,
                 wide_arrays: false,
+                fonts: false,
                 ..features
             };
             assert_eq!(
@@ -19535,6 +19604,7 @@ mod tests {
                 char_arrays: false,
                 short_arrays: false,
                 wide_arrays: false,
+                fonts: false,
                 object_arrays: false,
                 reference_checks: false,
                 ui: false,
@@ -19623,6 +19693,7 @@ mod tests {
                         char_arrays: false,
                         short_arrays: false,
                         wide_arrays: false,
+                        fonts: false,
                         object_arrays: false,
                         reference_checks: false,
                         ui: false,
@@ -22182,6 +22253,7 @@ mod tests {
             char_arrays: false,
             short_arrays: false,
             wide_arrays: false,
+            fonts: false,
             reference_checks: false,
             ..HeapFeatures::of(&vm.program)
         };
@@ -22241,6 +22313,7 @@ mod tests {
             char_arrays: false,
             short_arrays: false,
             wide_arrays: false,
+            fonts: false,
             object_arrays: false,
             reference_checks: false,
             ui: false,

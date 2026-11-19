@@ -14,7 +14,7 @@ use crate::surface::{Point, SurfaceError, MAX_PIXELS};
 pub(super) const MAX_IMAGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) fn is_lcdui_object_class(class: ClassId) -> bool {
-    matches!(class, ClassId::Image | ClassId::Graphics)
+    matches!(class, ClassId::Image | ClassId::Graphics | ClassId::Font)
 }
 
 pub(super) fn is_lcdui_class(class: ClassId) -> bool {
@@ -28,6 +28,7 @@ pub(super) fn is_lcdui_class(class: ClassId) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum LcduiCall {
     Ui(super::ui::UiCall),
+    Text(super::font::TextCall),
     CreateImage,
     CreateEncodedImage,
     CreateRgbImage,
@@ -180,11 +181,14 @@ impl LcduiCall {
             (b"javax/microedition/lcdui/Graphics", b"setClip", b"(IIII)V", false) => {
                 Some(Self::SetClip)
             }
-            _ => None,
+            _ => super::font::TextCall::resolve(owner, name, descriptor, is_static).map(Self::Text),
         }
     }
 
     pub(super) fn is_static(self) -> bool {
+        if let Self::Text(call) = self {
+            return call.is_static();
+        }
         matches!(
             self,
             Self::CreateImage
@@ -197,6 +201,7 @@ impl LcduiCall {
     pub(super) fn owner(self) -> ClassId {
         match self {
             Self::Ui(call) => call.owner(),
+            Self::Text(call) => call.owner(),
             Self::CreateImage
             | Self::CreateEncodedImage
             | Self::CreateRgbImage
@@ -213,6 +218,7 @@ impl LcduiCall {
         use ValueType::{Int, Reference};
         match self {
             Self::Ui(call) => call.parameters(),
+            Self::Text(call) => call.parameters(),
             Self::CreateImage | Self::Translate => &[Int, Int],
             Self::CreateEncodedImage => &[Reference(ClassId::ByteArray), Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
@@ -251,6 +257,9 @@ impl LcduiCall {
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
+        if let Self::Text(call) = self {
+            return call.can_throw(class);
+        }
         if let Self::Ui(call) = self {
             return class == ClassId::NullPointerException
                 || matches!(
@@ -288,6 +297,7 @@ impl LcduiCall {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::Ui(call) => call.result(),
+            Self::Text(call) => call.result(),
             Self::CreateImage | Self::CreateEncodedImage | Self::CreateRgbImage => {
                 Some(ValueType::Reference(ClassId::Image))
             }
@@ -469,7 +479,7 @@ fn surface_error(error: SurfaceError) -> LcduiFault {
     }
 }
 
-fn graphics_error(error: GraphicsError) -> LcduiFault {
+pub(super) fn graphics_error(error: GraphicsError) -> LcduiFault {
     match error {
         GraphicsError::InvalidRegion
         | GraphicsError::InvalidScanlength
@@ -508,7 +518,7 @@ impl IntMachine {
         }
     }
 
-    fn lcdui_index(&self, value: Value, class: ClassId) -> Result<usize, LcduiFault> {
+    pub(super) fn lcdui_index(&self, value: Value, class: ClassId) -> Result<usize, LcduiFault> {
         if value == Value::Null {
             return Err(LcduiFault::Guest(ClassId::NullPointerException));
         }
@@ -527,7 +537,7 @@ impl IntMachine {
         Ok(index)
     }
 
-    fn reserve_lcdui_object(&mut self) -> Result<(), LcduiFault> {
+    pub(super) fn reserve_lcdui_object(&mut self) -> Result<(), LcduiFault> {
         if self.objects.len() >= MAX_OBJECTS {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
@@ -538,7 +548,7 @@ impl IntMachine {
         Ok(())
     }
 
-    fn commit_lcdui_object(&mut self, class: ClassId, body: ObjectBody) -> Value {
+    pub(super) fn commit_lcdui_object(&mut self, class: ClassId, body: ObjectBody) -> Value {
         let id = self
             .available_object_id()
             .expect("reserved object identity");
@@ -613,6 +623,9 @@ impl IntMachine {
     ) -> Result<Option<Value>, LcduiFault> {
         if let LcduiCall::Ui(call) = call {
             return self.call_ui(call, arguments);
+        }
+        if let LcduiCall::Text(call) = call {
+            return self.call_text(call, arguments, context_id);
         }
         if call == LcduiCall::CreateEncodedImage {
             let source = encoded_image_source(arguments, &self.objects)?;
@@ -698,6 +711,7 @@ impl IntMachine {
                     ObjectBody::Graphics {
                         target: GraphicsTarget::Image(self.objects[receiver].id),
                         state,
+                        font: None,
                     },
                 )))
             }
@@ -919,6 +933,7 @@ pub(super) fn encode_body(
     writer: &mut super::CheckpointWriter,
     body: &ObjectBody,
     ui: bool,
+    fonts: bool,
 ) -> Result<(), super::CheckpointError> {
     match body {
         ObjectBody::Image(image) => {
@@ -931,7 +946,12 @@ pub(super) fn encode_body(
                 writer.push(&pixel.to_be_bytes())?;
             }
         }
-        ObjectBody::Graphics { target, state } => {
+        ObjectBody::Font(spec) if fonts => spec.encode(writer)?,
+        ObjectBody::Graphics {
+            target,
+            state,
+            font,
+        } => {
             match target {
                 GraphicsTarget::Image(target) => {
                     if ui {
@@ -958,6 +978,11 @@ pub(super) fn encode_body(
             writer.i32(clip.origin.y)?;
             writer.u32(clip.width as usize)?;
             writer.u32(clip.height as usize)?;
+            if fonts {
+                writer.object_id(font.unwrap_or(ObjectId(0)))?;
+            } else if font.is_some() {
+                return Err(super::CheckpointError::InvalidObjectGraph);
+            }
         }
         _ => return Err(super::CheckpointError::InvalidObjectGraph),
     }
@@ -969,10 +994,12 @@ pub(super) fn decode_body(
     class: ClassId,
     image_bytes: &mut usize,
     ui: bool,
+    fonts: bool,
 ) -> Result<ObjectBody, super::CheckpointError> {
     use super::CheckpointError;
     use crate::surface::{pixel_count, Rect, Surface};
     match class {
+        ClassId::Font if fonts => Ok(ObjectBody::Font(super::font::FontSpec::decode(reader)?)),
         ClassId::Image => {
             let width = reader.u32()? as u32;
             let height = reader.u32()? as u32;
@@ -1040,7 +1067,17 @@ pub(super) fn decode_body(
             };
             let state = GraphicsState::from_parts(dimensions, translation, clip, color)
                 .map_err(|_| CheckpointError::InvalidObjectGraph)?;
-            Ok(ObjectBody::Graphics { target, state })
+            let font = if fonts {
+                let id = reader.object_id()?;
+                (id.0 != 0).then_some(id)
+            } else {
+                None
+            };
+            Ok(ObjectBody::Graphics {
+                target,
+                state,
+                font,
+            })
         }
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
@@ -1050,6 +1087,7 @@ pub(super) fn validate_body(
     object: &ObjectRecord,
     objects: &[ObjectRecord],
     image_bytes: &mut usize,
+    fonts: bool,
 ) -> Result<(), super::CheckpointError> {
     use super::CheckpointError;
     match (&object.body, object.class) {
@@ -1072,7 +1110,35 @@ pub(super) fn validate_body(
                 .filter(|total| *total <= MAX_IMAGE_PAYLOAD_BYTES)
                 .ok_or(CheckpointError::InputTooLarge)?;
         }
-        (ObjectBody::Graphics { target, state }, ClassId::Graphics) => {
+        (ObjectBody::Font(spec), ClassId::Font) if fonts => {
+            if !object.construction_complete
+                || objects
+                    .iter()
+                    .take_while(|candidate| candidate.id.0 < object.id.0)
+                    .any(|candidate| candidate.body == ObjectBody::Font(*spec))
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+        }
+        (
+            ObjectBody::Graphics {
+                target,
+                state,
+                font,
+            },
+            ClassId::Graphics,
+        ) => {
+            if let Some(id) = font {
+                if !fonts
+                    || heap_object(objects, *id).is_none_or(|font| {
+                        font.class != ClassId::Font
+                            || !font.construction_complete
+                            || !matches!(font.body, ObjectBody::Font(_))
+                    })
+                {
+                    return Err(CheckpointError::InvalidObjectGraph);
+                }
+            }
             if matches!(target, GraphicsTarget::Screen { .. }) {
                 if object.class != ClassId::Graphics || state.alpha() != 255 {
                     return Err(CheckpointError::InvalidObjectGraph);
@@ -1223,7 +1289,8 @@ mod tests {
                 &mut CheckpointReader::new(&wire),
                 ClassId::Image,
                 &mut used,
-                false
+                false,
+                false,
             ),
             Err(CheckpointError::InputTooLarge)
         );
@@ -1256,6 +1323,7 @@ mod tests {
             char_arrays: false,
             short_arrays: false,
             wide_arrays: false,
+            fonts: false,
             object_arrays: false,
             reference_checks: false,
             ui: false,
