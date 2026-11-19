@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `c2fa1d1` passed formatting,
-strict all-target Clippy and 539 tests in the locked offline Cargo suite on
+runtime. The application and test code at `74e1ba8` passed formatting,
+strict all-target Clippy and 541 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -30,10 +30,11 @@ Windows MSVC.
 - [Double conversion](cldc-library-coverage.md#scalar-double-conversion)
   binds the two static CLDC decimal methods. A fresh process restores a
   formatted guest String and a caught parse exception with its guest trace.
-- The [Canvas command path](graphics-lcdui-contract.md#canvas-commands)
+- The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
-  the serialized LCDUI callback lane. A fresh process restores a queued
-  delivery with the original command and displayable identities.
+  the serialized LCDUI callback lane. A fresh process restores registered
+  Form commands after collection and resumes callbacks whose command and
+  listener have already been removed by the guest.
 - [Form](graphics-lcdui-contract.md#form-and-display-only-items) supports
   display-only StringItems, list mutations, line scrolling and guest subclass
   fields. A fresh process resumes both a visible scrolled Form and an
