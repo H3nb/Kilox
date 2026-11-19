@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `ed8ef2e` passed formatting,
-strict all-target Clippy and 581 tests in the locked offline Cargo suite on
+runtime. The application and test code at `f2dba09` passed formatting,
+strict all-target Clippy and 582 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -32,6 +32,9 @@ Windows MSVC.
   [Multidimensional arrays](wp02-execution-contract.md#local-reference-array-execution)
   support ragged rows, covariance and bounded tree allocation. A packaged
   MIDlet restores aliased and partially allocated rows in a fresh process.
+  All eight primitive element kinds support loads, stores and array copy.
+  A packaged MIDlet restores `long[]`, `float[][]`, and `double[]` with
+  signed zeros, NaN, subnormals and wide arguments in a suspended call.
   Scalar `double` uses two JVM slots for arguments, locals and operand
   stacks. A packaged MIDlet restores double-valued fields and a suspended
   nested call in a fresh process and reaches the same final state.
@@ -154,9 +157,10 @@ Across both MIDP versions, the other 22 pairs still stop in preparation.
 Twelve hit class-reference resolution and ten hit field-descriptor
 admission. Six have advanced beyond resolution of `Player` or
 `PlayerListener` type identities. Three MIDP 2.0 pairs now pass
-`short[][]` and stop at `long[]`. The pair previously blocked by
-`byte[][]` now stops at `float[][]`. The fifth MIDP 2.0 pair encounters
-`VideoControl`, and the MIDP 2.1 pair encounters `java.util.Enumeration`.
+`short[][]` and `long[]` and stop at LCDUI `Font`. The pair previously
+blocked by `byte[][]` and `float[][]` now stops at CLDC `java.util.Random`.
+The fifth MIDP 2.0 pair encounters `VideoControl`, and the MIDP 2.1 pair
+encounters `java.util.Enumeration`.
 The two pairs previously held at
 `TimerTask` still first need M3G `World` and AMMS `MediaProcessorListener`.
 
