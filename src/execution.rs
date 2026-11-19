@@ -27,6 +27,7 @@ mod java_thread;
 mod lcdui;
 mod list;
 mod media;
+mod multi_array;
 mod rms;
 mod rms_binding;
 mod stack_map;
@@ -710,6 +711,8 @@ enum Op {
     NewArray(ArrayKind),
     NewReferenceArrayConstant(u16),
     NewTypedArray(ClassId),
+    NewMultiArrayConstant { index: u16, dimensions: u8 },
+    NewMultiArray { class: ClassId, dimensions: u8 },
     ArrayLength,
     ArrayLoad(ArrayKind),
     ArrayStore(ArrayKind),
@@ -894,6 +897,18 @@ enum ArrayKind {
 }
 
 impl ArrayKind {
+    fn of_class(class: ClassId) -> Option<Self> {
+        Some(match class {
+            ClassId::IntArray => Self::Int,
+            ClassId::ByteArray => Self::Byte,
+            ClassId::BooleanArray => Self::Boolean,
+            ClassId::CharArray => Self::Char,
+            ClassId::ShortArray => Self::Short,
+            ClassId::ObjectArray | ClassId::TypedArray(_) => Self::Reference,
+            _ => return None,
+        })
+    }
+
     fn class(self) -> ClassId {
         match self {
             Self::Int => ClassId::IntArray,
@@ -962,10 +977,12 @@ fn same_runtime_package(environment: &ClassEnvironment, left: ClassId, right: Cl
 
 fn class_is_accessible_from(
     environment: &ClassEnvironment,
-    target: ClassId,
+    mut target: ClassId,
     caller: ClassId,
 ) -> bool {
-    let target = environment.reference_component(target).unwrap_or(target);
+    while let Some(component) = environment.reference_component(target) {
+        target = component;
+    }
     environment.class(target).is_some_and(|class| {
         class.access_flags & 0x0001 != 0 || same_runtime_package(environment, target, caller)
     })
@@ -1081,6 +1098,8 @@ struct ClassEnvironment {
     bootstrap: Vec<ClassInfo>,
     users: Vec<ClassInfo>,
     typed_arrays: Vec<(ClassInfo, ClassId)>,
+    arrays_by_component: BTreeMap<ClassId, ClassId>,
+    nested_array_name_bytes: usize,
     by_name: BTreeMap<Vec<u8>, ClassId>,
 }
 
@@ -1247,6 +1266,8 @@ impl ClassEnvironment {
             bootstrap,
             users: Vec::new(),
             typed_arrays: Vec::new(),
+            arrays_by_component: BTreeMap::new(),
+            nested_array_name_bytes: 0,
             by_name,
         };
         java_thread::register_classes(&mut environment);
@@ -1420,27 +1441,10 @@ impl ClassEnvironment {
             }
             let index = u16::try_from(self.typed_arrays.len()).expect("bounded component classes");
             let id = ClassId::TypedArray(index);
-            let mut name = Vec::with_capacity(component.name.len() + 3);
-            name.extend_from_slice(b"[L");
-            name.extend_from_slice(&component.name);
-            name.push(b';');
-            self.by_name.insert(name.clone(), id);
-            self.typed_arrays.push((
-                ClassInfo {
-                    id,
-                    name,
-                    access_flags: 0x0010 | (component.access_flags & 0x0001),
-                    superclass: Some(ClassId::Object),
-                    interfaces: Vec::new(),
-                    is_interface: false,
-                    is_abstract: false,
-                    instance_field_count: 0,
-                    instance_layout: Vec::new(),
-                    declared_fields: Vec::new(),
-                    methods: Vec::new(),
-                },
-                component.id,
-            ));
+            let info = multi_array::reference_array_info(id, component);
+            self.by_name.insert(info.name.clone(), id);
+            self.arrays_by_component.insert(component.id, id);
+            self.typed_arrays.push((info, component.id));
         }
     }
 
@@ -1458,9 +1462,7 @@ impl ClassEnvironment {
         if component == ClassId::Object {
             Some(ClassId::ObjectArray)
         } else {
-            self.typed_arrays
-                .iter()
-                .find_map(|(info, id)| (*id == component).then_some(info.id))
+            self.arrays_by_component.get(&component).copied()
         }
     }
 
@@ -2270,6 +2272,16 @@ impl MethodProgram {
                     pc += 2;
                     Op::NewReferenceArrayConstant(u16::from_be_bytes([hi, lo]))
                 }
+                0xc5 if allow_reference_ops => {
+                    let hi = operand(bytes, at, pc)?;
+                    let lo = operand(bytes, at, pc + 1)?;
+                    let dimensions = operand(bytes, at, pc + 2)?;
+                    pc += 3;
+                    Op::NewMultiArrayConstant {
+                        index: u16::from_be_bytes([hi, lo]),
+                        dimensions,
+                    }
+                }
                 0xbb if allow_reference_ops => {
                     let hi = operand(bytes, at, pc)?;
                     let lo = operand(bytes, at, pc + 1)?;
@@ -2657,6 +2669,15 @@ impl MethodProgram {
                         _ => unreachable!(),
                     };
                     out.stack.push(VerificationValue::Reference(array));
+                    vec![index + 1]
+                }
+                Op::NewMultiArray { class, dimensions } => {
+                    for _ in 0..dimensions {
+                        if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    out.stack.push(VerificationValue::Reference(class));
                     vec![index + 1]
                 }
                 Op::StringLiteral(_) => {
@@ -3722,6 +3743,7 @@ impl MethodProgram {
                 }
                 Op::New(_)
                 | Op::NewReferenceArrayConstant(_)
+                | Op::NewMultiArrayConstant { .. }
                 | Op::CheckCastConstant(_)
                 | Op::InstanceOfConstant(_) => {
                     return Err(error(
@@ -6029,11 +6051,7 @@ fn parse_reference_descriptor_type_in(
         }
         b'[' => {
             let remaining = signature.get(*at..end)?;
-            let length = if remaining.get(1) == Some(&b'L') {
-                remaining.iter().position(|byte| *byte == b';')? + 1
-            } else {
-                2
-            };
+            let length = multi_array::descriptor_len(remaining)?;
             let class = environment.id_for_name(remaining.get(..length)?)?;
             *at += length;
             Some(ValueType::Reference(class))
@@ -6695,6 +6713,7 @@ fn build_class_environment(
 
     bundle_hierarchy_order(&environment)?;
     environment.enable_typed_arrays();
+    environment.enable_nested_arrays(class_files)?;
 
     let mut fields = Vec::new();
     let mut static_slot = 0usize;
@@ -7507,18 +7526,38 @@ fn prepare_bundle_program(
                         .ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidClassReference)
                         })?;
-                    let array = environment.reference_array_of(component).ok_or_else(|| {
-                        error(
-                            instruction.pc,
-                            PrepareErrorKind::UnsupportedMethod(
-                                "nested reference arrays unsupported",
-                            ),
-                        )
-                    })?;
+                    let array =
+                        environment
+                            .prepare_anewarray(component, name)?
+                            .ok_or_else(|| {
+                                error(
+                                    instruction.pc,
+                                    PrepareErrorKind::UnsupportedMethod(
+                                        "anewarray component outside supported array dimensions",
+                                    ),
+                                )
+                            })?;
                     instruction.op = if array == ClassId::ObjectArray {
                         Op::NewArray(ArrayKind::Reference)
                     } else {
                         Op::NewTypedArray(array)
+                    };
+                }
+                Op::NewMultiArrayConstant { index, dimensions } => {
+                    let at = instruction.pc;
+                    let name = referenced_class_name(class, index, at)?;
+                    let target = environment
+                        .id_for_name(name)
+                        .filter(|&id| {
+                            is_array_class(id) && class_is_accessible_from(&environment, id, owner)
+                        })
+                        .ok_or_else(|| error(at, PrepareErrorKind::InvalidClassReference))?;
+                    if dimensions == 0 || usize::from(dimensions) > multi_array::rank(name) {
+                        return Err(error(at, PrepareErrorKind::InvalidClassReference));
+                    }
+                    instruction.op = Op::NewMultiArray {
+                        class: target,
+                        dimensions,
                     };
                 }
                 Op::GetField(cp, _)
@@ -9600,66 +9639,9 @@ impl IntMachine {
         class: ClassId,
         length: usize,
     ) -> Result<ObjectId, ExecutionError> {
-        let kind = match class {
-            ClassId::IntArray => ArrayKind::Int,
-            ClassId::ByteArray => ArrayKind::Byte,
-            ClassId::BooleanArray => ArrayKind::Boolean,
-            ClassId::CharArray => ArrayKind::Char,
-            ClassId::ShortArray => ArrayKind::Short,
-            ClassId::ObjectArray | ClassId::TypedArray(_) => ArrayKind::Reference,
-            _ => unreachable!("verified array allocation"),
-        };
+        let kind = ArrayKind::of_class(class).expect("verified array allocation");
         self.array_allocation_budget(kind, length)?;
-        let body = match kind {
-            ArrayKind::Int => {
-                let mut values = Vec::new();
-                values
-                    .try_reserve_exact(length)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                values.resize(length, 0);
-                ObjectBody::IntArray(values.into_boxed_slice())
-            }
-            ArrayKind::Byte => {
-                let mut values = Vec::new();
-                values
-                    .try_reserve_exact(length)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                values.resize(length, 0);
-                ObjectBody::ByteArray(values.into_boxed_slice())
-            }
-            ArrayKind::Boolean => {
-                let mut values = Vec::new();
-                values
-                    .try_reserve_exact(length)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                values.resize(length, false);
-                ObjectBody::BooleanArray(values.into_boxed_slice())
-            }
-            ArrayKind::Char => {
-                let mut values = Vec::new();
-                values
-                    .try_reserve_exact(length)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                values.resize(length, 0);
-                ObjectBody::CharArray(values.into_boxed_slice())
-            }
-            ArrayKind::Short => {
-                let mut values = Vec::new();
-                values
-                    .try_reserve_exact(length)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                values.resize(length, 0);
-                ObjectBody::ShortArray(values.into_boxed_slice())
-            }
-            ArrayKind::Reference => {
-                let mut values = Vec::new();
-                values
-                    .try_reserve_exact(length)
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                values.resize(length, ObjectId(0));
-                ObjectBody::ReferenceArray(values.into_boxed_slice())
-            }
-        };
+        let body = multi_array::zeroed_body(kind, length)?;
         let id = self.available_object_id()?;
         self.objects.push(ObjectRecord {
             id,
@@ -11345,6 +11327,29 @@ impl IntMachine {
             self.frames[current].position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
+        if let Op::NewMultiArray { class, dimensions } = instruction.op {
+            let dimensions = usize::from(dimensions);
+            match self.allocate_multi_array(current, class, dimensions) {
+                Ok(Some(id)) => {
+                    let frame = &mut self.frames[current];
+                    frame.stack.truncate(frame.stack.len() - dimensions);
+                    frame.stack.push(Value::Object(id));
+                    frame.position += 1;
+                    return Step::Advanced { next_pc: self.pc() };
+                }
+                Ok(None) => {
+                    return self.throw_implicit_exception(
+                        ClassId::NegativeArraySizeException,
+                        instruction.pc,
+                        owns_monitor,
+                    );
+                }
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
+        }
         let array_to_allocate = match instruction.op {
             Op::NewArray(kind) => Some(kind.class()),
             Op::NewTypedArray(class) => Some(class),
@@ -11903,6 +11908,7 @@ impl IntMachine {
             | Op::InvokeInterface { .. }
             | Op::New(_)
             | Op::NewReferenceArrayConstant(_)
+            | Op::NewMultiArrayConstant { .. }
             | Op::CheckCastConstant(_)
             | Op::InstanceOfConstant(_)
             | Op::CheckCast(_)
@@ -11913,6 +11919,7 @@ impl IntMachine {
             | Op::AllocateObject(_)
             | Op::NewArray(_)
             | Op::NewTypedArray(_)
+            | Op::NewMultiArray { .. }
             | Op::ArrayLength
             | Op::ArrayLoad(_)
             | Op::ArrayStore(_)
@@ -14833,6 +14840,21 @@ fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) 
                         | Op::NewTypedArray(class)
                         | Op::CheckCast(class)
                         | Op::InstanceOf(class) => matches(class),
+                        Op::NewMultiArray {
+                            mut class,
+                            dimensions,
+                        } => {
+                            for _ in 0..dimensions {
+                                if matches(class) {
+                                    return true;
+                                }
+                                class = match program.class_environment.reference_component(class) {
+                                    Some(component) => component,
+                                    None => return false,
+                                };
+                            }
+                            false
+                        }
                         Op::Media(call) => {
                             call.operands().iter().copied().any(matches_type)
                                 || call
@@ -17008,7 +17030,10 @@ fn validate_throwable_trace(
             let implicit_array_fault = (object_class == ClassId::ArrayIndexOutOfBoundsException
                 && matches!(instruction.op, Op::ArrayLoad(_) | Op::ArrayStore(_)))
                 || (object_class == ClassId::NegativeArraySizeException
-                    && matches!(instruction.op, Op::NewArray(_) | Op::NewTypedArray(_)))
+                    && matches!(
+                        instruction.op,
+                        Op::NewArray(_) | Op::NewTypedArray(_) | Op::NewMultiArray { .. }
+                    ))
                 || (object_class == ClassId::ArrayStoreException
                     && instruction.op == Op::ArrayStore(ArrayKind::Reference));
             let implicit_cast_fault = object_class == ClassId::ClassCastException

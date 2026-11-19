@@ -2,6 +2,19 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/NestedArrayMidlet.class",
+      "source": "java/NestedArrayMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet. Project-authored lifecycle signatures under api-lifecycle are compile-only and excluded from the package.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549, SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5)",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/nested-array-classes tests/fixtures/java/NestedArrayMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy target/nested-array-classes/NestedArrayMidlet.class to tests/fixtures/compiled/NestedArrayMidlet.class",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "sha256": "c54c4a731d3ffbdcd7ae76dec1b9b6f65bd30965b24a4e664ba7c94a2645acac",
+      "expected": "Collect unreachable arrays before a multi-object allocation, retain sparse and aliased rows, catch incompatible nested stores and negative sizes after a zero count, and reach the same stage 3 checkpoint after fresh-process restore.",
+      "specification": "JVMS Second Edition chapter 6 multianewarray, anewarray, aaload, aastore and checkcast; CLDC 1.1 System.arraycopy"
+    },
+    {
       "path": "compiled/ShortArrayMidlet.class",
       "source": "java/ShortArrayMidlet.java",
       "license": "GPL-3.0-only",

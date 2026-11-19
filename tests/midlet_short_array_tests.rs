@@ -1,32 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{SchedulerRunStop, Value},
+    execution::{SchedulerRunStop, SchedulerStep, Value},
     session::{MidletRuntime, MidletState},
     surface::Surface,
 };
 use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
 
 const TRANSFER: &str = "KILOX_SHORT_ARRAY_TRANSFER";
+const NESTED_TRANSFER: &str = "KILOX_NESTED_ARRAY_TRANSFER";
 
-fn runtime() -> MidletRuntime<'static> {
-    const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
+fn runtime(nested: bool) -> MidletRuntime<'static> {
+    const MANIFEST: &str = "Manifest-Version: 1.0\n\
 MIDlet-Name: Short Array Test\n\
 MIDlet-Version: 1.0\n\
 MIDlet-Vendor: Kilox Tests\n\
 MicroEdition-Configuration: CLDC-1.1\n\
-MicroEdition-Profile: MIDP-2.1\n\
-MIDlet-1: Arrays, , ShortArrayMidlet\n\n";
+MicroEdition-Profile: MIDP-2.1\n";
 
-    static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
-    let suite = SUITE.get_or_init(|| {
+    static SINGLE: OnceLock<Vec<u8>> = OnceLock::new();
+    static NESTED: OnceLock<Vec<u8>> = OnceLock::new();
+    let (suite, class, bytes): (&_, _, &[u8]) = if nested {
+        (
+            &NESTED,
+            "NestedArrayMidlet",
+            include_bytes!("fixtures/compiled/NestedArrayMidlet.class"),
+        )
+    } else {
+        (
+            &SINGLE,
+            "ShortArrayMidlet",
+            include_bytes!("fixtures/compiled/ShortArrayMidlet.class"),
+        )
+    };
+    let suite = suite.get_or_init(|| {
+        let manifest = format!("{MANIFEST}MIDlet-1: Arrays, , {class}\n\n");
+        let entry = format!("{class}.class");
         let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
         for (name, bytes) in [
-            ("META-INF/MANIFEST.MF", MANIFEST),
-            (
-                "ShortArrayMidlet.class",
-                include_bytes!("fixtures/compiled/ShortArrayMidlet.class"),
-            ),
+            ("META-INF/MANIFEST.MF", manifest.as_bytes()),
+            (entry.as_str(), bytes),
         ] {
             let (entry, config) = archive.new_file(name).start().unwrap();
             let mut writer = config.wrap(entry);
@@ -58,12 +71,17 @@ fn finish(vm: &mut MidletRuntime<'_>) {
 
 #[test]
 fn short_array_restore_worker() {
-    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
+    let nested_path = std::env::var_os(NESTED_TRANSFER);
+    let nested = nested_path.is_some();
+    let Some(path) = nested_path
+        .or_else(|| std::env::var_os(TRANSFER))
+        .map(PathBuf::from)
+    else {
         return;
     };
     let checkpoint = fs::read(&path).unwrap();
     let expected = fs::read(path.with_extension("final")).unwrap();
-    let mut vm = runtime();
+    let mut vm = runtime(nested);
     vm.restore_checkpoint(&checkpoint).unwrap();
     assert_eq!(vm.checkpoint().unwrap(), checkpoint);
     assert_eq!(stage(&vm), Value::Int(1));
@@ -73,7 +91,7 @@ fn short_array_restore_worker() {
 
 #[test]
 fn packaged_short_array_copy_and_nested_call_recover_in_a_new_process() {
-    let mut vm = runtime();
+    let mut vm = runtime(false);
     assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
     for _ in 0..128 {
@@ -85,7 +103,32 @@ fn packaged_short_array_copy_and_nested_call_recover_in_a_new_process() {
     assert_eq!(stage(&vm), Value::Int(1));
     let checkpoint = vm.checkpoint().unwrap();
     finish(&mut vm);
+    restore_in_new_process(TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
+}
 
+#[test]
+fn packaged_nested_arrays_recover_sparse_rows_and_shared_aliases() {
+    let mut vm = runtime(true);
+    assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    let mut collected = false;
+    for _ in 0..2048 {
+        if stage(&vm) == Value::Int(1) {
+            break;
+        }
+        collected |= matches!(vm.step().unwrap(), SchedulerStep::GarbageCollected { .. });
+    }
+    assert!(
+        collected,
+        "the entire matrix must drive collection before allocation"
+    );
+    assert_eq!(stage(&vm), Value::Int(1));
+    let checkpoint = vm.checkpoint().unwrap();
+    finish(&mut vm);
+    restore_in_new_process(NESTED_TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
+}
+
+fn restore_in_new_process(transfer: &str, checkpoint: &[u8], final_image: &[u8]) {
     let nonce = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
@@ -94,10 +137,10 @@ fn packaged_short_array_copy_and_nested_call_recover_in_a_new_process() {
         std::env::temp_dir().join(format!("kilox-short-array-{}-{nonce}", std::process::id()));
     let expected = path.with_extension("final");
     fs::write(&path, checkpoint).unwrap();
-    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
+    fs::write(&expected, final_image).unwrap();
     let child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "short_array_restore_worker", "--nocapture"])
-        .env(TRANSFER, &path)
+        .env(transfer, &path)
         .output();
     fs::remove_file(path).unwrap();
     fs::remove_file(expected).unwrap();

@@ -88,7 +88,21 @@ pub(super) fn allocation_need(
         }
         Op::GameCanvas(_) => Some(AllocationNeed::Object),
         Op::Form(call) => Some(form::allocation_need(call, frame, objects)),
-        Op::NewArray(kind) => {
+        Op::NewMultiArray { class, dimensions } => {
+            let start = frame.stack.len().checked_sub(usize::from(dimensions))?;
+            match multi_array::plan(&program.class_environment, class, &frame.stack[start..])
+                .ok()?
+            {
+                Some((objects, bytes)) => Some(AllocationNeed::ArrayBatch { objects, bytes }),
+                None => Some(AllocationNeed::Object),
+            }
+        }
+        Op::NewArray(_) | Op::NewTypedArray(_) => {
+            let kind = match instruction.op {
+                Op::NewArray(kind) => kind,
+                Op::NewTypedArray(_) => ArrayKind::Reference,
+                _ => unreachable!("array allocation"),
+            };
             let Some(Value::Int(length)) = frame.stack.last() else {
                 return None;
             };

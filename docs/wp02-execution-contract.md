@@ -1065,9 +1065,9 @@ The unpublished typed reference and closed-bundle paths admit exact
 and `boolean[]` (`[Z`) field, parameter and return types. Arrays share the
 ordinary VM-owned ObjectId namespace. Allocation sets every element to zero.
 References preserve identity through locals, fields, calls and checkpoints.
-They are assignable to their exact array type and Object. Array interfaces,
-multidimensional arrays and other primitive arrays remain outside this
-subset. Ordinary `new` and subclassing cannot create an array.
+They are assignable to their exact array type and Object. Array interfaces
+and other primitive element kinds remain outside this subset. Ordinary
+`new` and subclassing cannot create an array.
 
 The executable operations are `newarray` atypes 4, 5, 8, 9 and 10, `arraylength`,
 `iaload`/`iastore`, `baload`/`bastore`, `caload`/`castore`,
@@ -1317,8 +1317,8 @@ class initialization. Specification-use/publication restrictions remain open.
 
 ## Local reference-array execution
 
-The closed-bundle preparer resolves one-dimensional reference arrays whose
-component class or interface belongs to its class environment. Fields,
+The closed-bundle preparer resolves reference arrays whose component class,
+interface or array belongs to its class environment. Fields,
 parameters, results, array class constants and `anewarray` use the same
 component identity. The older typed single-class path admits `Object[]`.
 New arrays start with null elements. `aaload` yields the verified component
@@ -1326,8 +1326,17 @@ type, and `checkcast`, `instanceof` and assignments apply component
 covariance. `aastore` accepts null or a value assignable to the actual
 array component type, raising ArrayStoreException on an incompatible store.
 The published [CLDC typechecker appendix §3.3.5](https://docs.oracle.com/javame/8.0/api/cldc/api/Appendix1-verifier.pdf)
-provides the covariance crosswalk. Multidimensional array types and allocation
-remain outside this slice.
+provides the covariance crosswalk.
+
+Closed bundles resolve nested descriptors over supported primitive leaves
+and known reference types. `anewarray` allocates an outer array of null
+references. `multianewarray` checks every requested length for negative
+values, including lengths after zero. It then creates only the requested
+dimensions and leaves unallocated child rows null. The VM preflights the
+total number of objects and array bytes and commits the entire tree as one
+instruction. Each row has its own durable identity. Collection can reclaim
+unreachable records before allocation. This follows JVMS Second Edition
+[`multianewarray`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc9.html#multianewarray).
 
 Null and bounds faults follow the existing array path: null access dispatches
 NullPointerException, and a negative or past-end index dispatches
@@ -1345,6 +1354,12 @@ array programs use runtime profiles 22 (standalone) and 35 (scheduler).
 These bind array identities to the ordered component table reconstructed
 from the exact bundle. Existing `Object[]` tags and runtime profile selection
 for programs using the original array subset remain compatible.
+Nested types append to the ordered table under its 4,096-type limit. The
+bundle's class-byte limit also caps the sum of newly derived array descriptor
+lengths. Nested types use the same reference-array records and preserve row
+aliases. A packaged MIDP 2.1 fixture restores a sparse byte cube, aliased
+short rows, and an opaque boolean matrix after a collection and a caught
+negative-size fault.
 
 The independently authored in-Rust bytecode probes start from the
 provenance-recorded `ReferenceIdentity.class` constant pool and replace only
