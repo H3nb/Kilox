@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `2e02a0e` passed formatting,
-strict all-target Clippy and 565 tests in the locked offline Cargo suite on
+runtime. The application and test code at `8b88423` passed formatting,
+strict all-target Clippy and 567 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -63,6 +63,10 @@ Windows MSVC.
   packaged MIDP 2.1 fixture resumes two independent resource cursors in a
   fresh process and reaches the same final checkpoint. Thirteen local
   packages reference this resource API.
+- [MIDP timers](wp05-concurrency-contract.md#guest-midp-timers)
+  support relative one-shot, fixed-delay and fixed-rate callbacks, plus
+  cancellation. An original suite restores a sleeping task and its queued
+  peers in another process and reaches the same final checkpoint.
 - The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores registered
@@ -104,11 +108,9 @@ Windows MSVC.
   and rejection of a checkpoint older than the committed records.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
-preparation. Eight fail class resolution. One first needs the MIDP
-`java.util.TimerTask` superclass. The others first need interfaces from SIP
-Connections (two pairs), RMI, Content Handler, Location, Payment or
-`javax.microedition.media.PlayerListener`. Three pairs have field descriptors
-outside the supported subset.
+preparation. Eight fail class resolution at interfaces from SIP Connections
+(two pairs), RMI, Content Handler, Location, Payment, Media or AMMS.
+Three pairs have field descriptors outside the supported subset.
 Package-private access and scalar support move the GameCanvas sample past its
 `Display`, `Z` and `F` fields. Its first unsupported descriptor now
 refers to `javax.microedition.khronos.egl.EGL10` from optional
@@ -129,14 +131,12 @@ checkpoint bytes. The uninterrupted run also completed `pauseApp`, a second
 `startApp` and `destroyApp`, reaching `Paused`, `Active` and `Destroyed`
 in order. This sample previously stopped at `StringBuffer` allocation.
 
-The Class and resource binding leaves the launch distribution unchanged.
 Across both MIDP versions, the other 22 pairs still stop in preparation.
-Eighteen hit class-reference resolution and four hit field-descriptor
-admission. Two MIDP 2.0 pairs also first require
-`TimerTask`. Across those three pairs, the recorded API references include
-relative one-shot and fixed-delay schedules, timer and task cancellation,
-and the two constructors.
-[MIDP Timer API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/util/Timer.html)
+Seventeen hit class-reference resolution and five hit field-descriptor
+admission. The three packages that previously required the `TimerTask`
+superclass now reach different dependencies. The two MIDP 2.0 pairs
+first need LCDUI `List` and an M3G `World` field, respectively. The
+MIDP 2.1 pair first needs AMMS `MediaProcessorListener`.
 
 The six packages previously blocked by size contain 236–1,096 classes and
 609,222–2,515,446 uncompressed class bytes. All six now reach hierarchy

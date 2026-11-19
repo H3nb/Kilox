@@ -269,34 +269,6 @@ virtual-time tests alone do not establish real-time behavior. `sleep(long)`,
 `wait(long)` and `wait(long,int)` use category-2 `long` arguments in the
 typed operand model.
 
-## Guest MIDP timers
-
-The package scheduler binds the MIDP 2.1 `Timer` and `TimerTask`
-constructors, relative one-shot and fixed-delay `schedule` overloads,
-relative `scheduleAtFixedRate`, both `cancel` methods, and
-`TimerTask.scheduledExecutionTime`. Each timer runs tasks sequentially
-in its own recoverable scheduler context. An active task can suspend on
-`Thread.sleep` while a different timer continues. Fixed-delay recurrence
-uses the actual dispatch time. Fixed-rate recurrence uses the planned
-schedule and can catch up after a late wake. Cancellation leaves an
-ongoing execution intact and prevents future work covered by the call.
-An uncaught task exception ends that worker and clears its pending work.
-
-Due times, task ownership, registration order, and the active task live
-in VM-owned state. The virtual clock starts at zero and receives host
-deltas. Scheduled time is expressed in virtual milliseconds. Restore
-checks task state, ownership, worker frames, and pending deadlines before
-installing the checkpoint. Pending tasks and the active worker keep
-their guest references live through collection. The worker starts on
-schedulable work and retires when its queue empties. Open idle timers'
-non-daemon liveness semantics and the `Date` scheduling overloads remain
-open.
-
-The original MIDP 2.1 fixture saves a sleeping fixed-delay task and its
-queued peers. Another process restores the session and produces the same
-final checkpoint after fixed-rate catch-up and cancellation.
-[MIDP 2.1 Timer and TimerTask API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/util/package-summary.html)
-
 The VM records interrupt status per logical thread. The CLDC 1.1 API exposes
 `interrupt()` and interruption through `sleep`, `wait` and `join`; its listed
 surface does not expose the later `isInterrupted()`/`interrupted()` queries.
@@ -325,6 +297,34 @@ with `UnsupportedMonitorTermination` before committing that instruction or
 changing frames, heap, statics, monitors, or peer state. A caught exception can
 run guest cleanup, and an inner helper can return while its caller still holds
 the monitor. This refusal does not resolve the normative terminal disposition.
+
+## Guest MIDP timers
+
+The package scheduler binds the MIDP 2.1 `Timer` and `TimerTask`
+constructors, relative one-shot and fixed-delay `schedule` overloads,
+relative `scheduleAtFixedRate`, both `cancel` methods, and
+`TimerTask.scheduledExecutionTime`. Each timer runs tasks sequentially
+in its own recoverable scheduler context. An active task can suspend on
+`Thread.sleep` while a different timer continues. Fixed-delay recurrence
+uses the actual dispatch time. Fixed-rate recurrence uses the planned
+schedule and can catch up after a late wake. Cancellation leaves an
+ongoing execution intact and prevents future work covered by the call.
+An uncaught task exception ends that worker and clears its pending work.
+
+Due times, task ownership, registration order, and the active task live
+in VM-owned state. The virtual clock starts at zero and receives host
+deltas. Scheduled time is expressed in virtual milliseconds. Restore
+checks task state, ownership, worker frames, and pending deadlines before
+installing the checkpoint. Pending tasks and the active worker keep
+their guest references live through collection. The worker starts on
+schedulable work and retires when its queue empties. Open idle timers'
+non-daemon liveness semantics and the `Date` scheduling overloads remain
+open.
+
+The original MIDP 2.1 fixture saves a sleeping fixed-delay task and its
+queued peers. Another process restores the session and produces the same
+final checkpoint after fixed-rate catch-up and cancellation.
+[MIDP 2.1 Timer and TimerTask API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/util/package-summary.html)
 
 ## Host requests and callback authority
 
