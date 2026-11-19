@@ -2697,6 +2697,109 @@
       "bytes": 2433,
       "sha256": "399c6d5d03c29e970523c460865baf893616544e2e63a3f4bf70a3cd1f6050be",
       "expected": "After startApp(), current Canvas has one registered command: primary with short label Primary, long label Run Primary, type OK=4 and priority 1. Secondary (short label Secondary, BACK=2, priority 2) was added and removed. The Canvas listener is the MIDlet. For each of two identity-correct host deliveries (primary, canvas), callbackCount, commandIdentityMatches, commandMetadataMatches, displayableIdentityMatches and matchingCallbacks become 1 then 2; first delivery leaves primary registered, second removes it. A later activation of the unregistered primary must not deliver a callback."
+    },
+    {
+      "path": "compiled/ThreadProof.class",
+      "source": "java/ThreadProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC 1.1 Thread/Runnable scheduler fixture; the OpenJDK public boot API supplies compile-time signatures only. No platform API classes are included.",
+      "source_bytes_normalized": 1652,
+      "source_sha256": "a1b58d9f0160938842b010ce3832e607b77a092078bd8e8ffd492872e866f703",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler_input_bytes": 1652,
+      "compiler_input_sha256": "a1b58d9f0160938842b010ce3832e607b77a092078bd8e8ffd492872e866f703",
+      "compiler_input_note": "ECJ consumed the exact committed UTF-8/LF source bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled tests/fixtures/java/ThreadProof.java tests/fixtures/java/ThreadWorker.java tests/fixtures/java/ThreadAction.java",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "Official CLDC 1.1 java.lang.Thread and java.lang.Runnable API contracts for constructors ()V and (Ljava/lang/Runnable;)V, start()V, run()V, isAlive()Z, sleep(J)V, yield()V, plus InterruptedException and IllegalThreadStateException. JVMS Second Edition §§4.1, 4.3.2–4.3.3, 4.5–4.6, 4.7.3, 4.9.2–4.9.3 and chapter 6 new, invokespecial, invokevirtual, invokestatic, getstatic, putstatic, conditional branches, and returns. No CLDC StackMap/preverification, certification, or rights-clearance claim.",
+      "bytes": 893,
+      "sha256": "b0f6c2404ff4b45344b8c93c44d2fc9d20ae7a51d937382b4aed347a249e114a",
+      "expected": "start()I returns 42 after creating and starting both guest threads. observe()I returns 45 at 3,000,000,000 ns while the worker is sleeping and the Runnable callback has completed; it returns 15 after both threads finish. restart()I returns -1 before worker completion, 42 when duplicate start throws IllegalThreadStateException, and -2 if a repeated start incorrectly succeeds."
+    },
+    {
+      "path": "compiled/ThreadWorker.class",
+      "source": "java/ThreadWorker.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC 1.1 Thread/Runnable scheduler fixture; the OpenJDK public boot API supplies compile-time signatures only. No platform API classes are included.",
+      "source_bytes_normalized": 391,
+      "source_sha256": "a7563b4a9712889d8fc61c0b2703984f507ac510323889691fd03bde48ada87f",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler_input_bytes": 391,
+      "compiler_input_sha256": "a7563b4a9712889d8fc61c0b2703984f507ac510323889691fd03bde48ada87f",
+      "compiler_input_note": "ECJ consumed the exact committed UTF-8/LF source bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled tests/fixtures/java/ThreadProof.java tests/fixtures/java/ThreadWorker.java tests/fixtures/java/ThreadAction.java",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "Official CLDC 1.1 java.lang.Thread and java.lang.Runnable API contracts for constructors ()V and (Ljava/lang/Runnable;)V, start()V, run()V, isAlive()Z, sleep(J)V, yield()V, plus InterruptedException and IllegalThreadStateException. JVMS Second Edition §§4.1, 4.3.2–4.3.3, 4.5–4.6, 4.7.3, 4.9.2–4.9.3 and chapter 6 new, invokespecial, invokevirtual, invokestatic, getstatic, putstatic, conditional branches, and returns. No CLDC StackMap/preverification, certification, or rights-clearance claim.",
+      "bytes": 350,
+      "sha256": "f7b0eecf0121336b01c9f45aaefb15d0c4803b76ac6b68c42b66f60ec473af10",
+      "expected": "run()V marks worker entry, calls Thread.sleep(3000L), records any caught Exception in workerFailure, then marks worker completion."
+    },
+    {
+      "path": "compiled/ThreadAction.class",
+      "source": "java/ThreadAction.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC 1.1 Thread/Runnable scheduler fixture; the OpenJDK public boot API supplies compile-time signatures only. No platform API classes are included.",
+      "source_bytes_normalized": 261,
+      "source_sha256": "d87bcdf87b900fa0f099a68cb291cb83bccd22c3f757224ea20c0893c2917ae3",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler_input_bytes": 261,
+      "compiler_input_sha256": "d87bcdf87b900fa0f099a68cb291cb83bccd22c3f757224ea20c0893c2917ae3",
+      "compiler_input_note": "ECJ consumed the exact committed UTF-8/LF source bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled tests/fixtures/java/ThreadProof.java tests/fixtures/java/ThreadWorker.java tests/fixtures/java/ThreadAction.java",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "Official CLDC 1.1 java.lang.Thread and java.lang.Runnable API contracts for constructors ()V and (Ljava/lang/Runnable;)V, start()V, run()V, isAlive()Z, sleep(J)V, yield()V, plus InterruptedException and IllegalThreadStateException. JVMS Second Edition §§4.1, 4.3.2–4.3.3, 4.5–4.6, 4.7.3, 4.9.2–4.9.3 and chapter 6 new, invokespecial, invokevirtual, invokestatic, getstatic, putstatic, conditional branches, and returns. No CLDC StackMap/preverification, certification, or rights-clearance claim.",
+      "bytes": 312,
+      "sha256": "5f31c5dcd1c88d0e8cd230e5509b682104075f5b86afdcbf8270c5e7d679e74f",
+      "expected": "run()V marks Runnable entry, calls Thread.yield(), then marks Runnable completion."
+    },
+    {
+      "path": "cldc-thread-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored Java sources and deterministic packaging; only the three guest fixture classes are packaged",
+      "sources": [
+        {
+          "path": "java/ThreadProof.java",
+          "sha256": "a1b58d9f0160938842b010ce3832e607b77a092078bd8e8ffd492872e866f703"
+        },
+        {
+          "path": "java/ThreadWorker.java",
+          "sha256": "a7563b4a9712889d8fc61c0b2703984f507ac510323889691fd03bde48ada87f"
+        },
+        {
+          "path": "java/ThreadAction.java",
+          "sha256": "d87bcdf87b900fa0f099a68cb291cb83bccd22c3f757224ea20c0893c2917ae3"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled tests/fixtures/java/ThreadProof.java tests/fixtures/java/ThreadWorker.java tests/fixtures/java/ThreadAction.java",
+      "packaging": "python tests/fixtures/generate_cldc_thread.py; Python 3.14.4 standard-library ZIP, stored entries in fixed order, fixed 1980-01-01 timestamp and create_system=0",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "ThreadProof.class",
+          "sha256": "b0f6c2404ff4b45344b8c93c44d2fc9d20ae7a51d937382b4aed347a249e114a"
+        },
+        {
+          "path": "ThreadWorker.class",
+          "sha256": "f7b0eecf0121336b01c9f45aaefb15d0c4803b76ac6b68c42b66f60ec473af10"
+        },
+        {
+          "path": "ThreadAction.class",
+          "sha256": "5f31c5dcd1c88d0e8cd230e5509b682104075f5b86afdcbf8270c5e7d679e74f"
+        }
+      ],
+      "bytes": 1911,
+      "sha256": "118616c0c3c32cecbaa71241b5f12920d5f4a95c574a6b90af9695c538a8802c",
+      "expected": "Contains only ThreadProof.class, ThreadWorker.class, and ThreadAction.class. start()I returns 42; with the worker sleeping to 3,000,000,000 ns and the Runnable callback complete, observe()I returns 45; after worker completion observe()I returns 15 and restart()I returns 42 for the caught duplicate-start exception.",
+      "specification": "Official CLDC 1.1 java.lang.Thread and java.lang.Runnable API contracts for constructors ()V and (Ljava/lang/Runnable;)V, start()V, run()V, isAlive()Z, sleep(J)V, yield()V, plus InterruptedException and IllegalThreadStateException. JVMS Second Edition §§4.1, 4.3.2–4.3.3, 4.5–4.6, 4.7.3, 4.9.2–4.9.3 and chapter 6 new, invokespecial, invokevirtual, invokestatic, getstatic, putstatic, conditional branches, and returns. No CLDC StackMap/preverification, certification, or rights-clearance claim."
     }
   ]
 }

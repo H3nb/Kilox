@@ -698,6 +698,43 @@ ordinary `invokeinterface` selection, and the existing singleton checkpoint
 path. It does not implement `Thread`, `Thread.start()`, guest scheduling, or
 CLDC preverification and is not a conformance or rights-clearance result.
 
+### CLDC 1.1 guest Thread scheduler slice
+
+`ThreadProof.java`, `ThreadWorker.java`, and `ThreadAction.java` are original
+GPL-3.0-only fixture sources. ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) on
+Microsoft OpenJDK 17.0.20 compiles the exact UTF-8/LF source bytes with
+`-1.3 -g:none -warn:-unused -warn:-serial`, producing unpreverified version
+45.3 classes. ECJ's public OpenJDK boot API supplies compile-time signatures;
+only the three original guest classes are packaged. The exact source, class,
+and JAR hashes are in [`manifest.json`](manifest.json).
+
+Rebuild the classes and deterministic stored JAR with an approved local ECJ
+copy and Python 3:
+
+```sh
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled tests/fixtures/java/ThreadProof.java tests/fixtures/java/ThreadWorker.java tests/fixtures/java/ThreadAction.java
+python tests/fixtures/generate_cldc_thread.py
+```
+
+The standalone JAR contains only `ThreadProof.class`, `ThreadWorker.class`, and
+`ThreadAction.class`, in that order. `start()I` returns 42 after starting a
+`Thread` subclass and a base `Thread(Runnable)`. While the worker is sleeping
+for 3,000 ms and the Runnable callback has completed, `observe()I` returns 45:
+worker entered (1), Runnable entered and completed (4 + 8), and worker alive
+(32). After the worker wakes and both threads finish, it returns 15. `restart()I`
+returns -1 until worker completion, then returns 42 only when a second `start()`
+throws `IllegalThreadStateException`; an unexpected successful restart returns
+-2. A caught sleep exception sets `workerFailure` for inspection.
+
+The public API basis is the CLDC 1.1 `Thread` and `Runnable` contracts,
+including `Thread.sleep(J)V`, `Thread.yield()V`, and both constructors used
+here, together with `InterruptedException` and `IllegalThreadStateException`.
+The bytecode slice uses JVMS Second Edition §4 class/method descriptors and
+chapter 6 allocation, invocation, field-access, branch, and return instructions.
+This fixture is scheduler evidence only, not CLDC preverification, conformance,
+or rights-clearance evidence.
+
 The package-access proof adds `access/internal/HiddenBase.java`,
 `VisibleChild.java`, and `access/external/AccessCaller.java`. They are original
 GPL-3.0-only sources. Microsoft OpenJDK `javac` 17.0.20 compiles them with
