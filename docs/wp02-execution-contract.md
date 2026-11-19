@@ -845,6 +845,15 @@ When an accessible symbolic class inherits a public member from a
 package-private declaration, member resolution uses that symbolic class and
 does not separately require the declaring class to be public.
 
+The closed-bundle field subset includes `boolean` (`Z`). Boolean instance
+and static fields start at `false` and use int operands per
+[JVMS Second Edition §3.3.4](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html)
+and the legacy [field instructions](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc11.html).
+Stores keep the low bit, the explicit rule in
+[JVMS SE 17 §6.5](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-6.html#jvms-6.5.putfield).
+Checkpoint validation rejects other stored representations before restore.
+This increment covers field descriptors.
+
 For prepared closed-bundle methods, the optional legacy `StackMap` can be
 checked against the instruction-entry types inferred by the existing verifier.
 Each supplied frame must name an instruction boundary in increasing order.

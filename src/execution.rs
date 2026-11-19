@@ -1357,6 +1357,15 @@ struct FieldProgram {
     slot: usize,
 }
 
+impl FieldProgram {
+    fn normalize_store_value(&self, value: Value) -> Value {
+        match (self.descriptor.as_slice(), value) {
+            (b"Z", Value::Int(raw)) => Value::Int(raw & 1),
+            _ => value,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntProgram {
     methods: Vec<MethodProgram>,
@@ -4990,7 +4999,7 @@ fn parse_reference_descriptor_type_in(
 
 fn parse_field_descriptor(descriptor: &[u8], environment: &ClassEnvironment) -> Option<ValueType> {
     match descriptor {
-        b"I" => Some(ValueType::Int),
+        b"I" | b"Z" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
         b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
         b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
@@ -10113,7 +10122,8 @@ impl IntMachine {
             }
             Op::PutStatic(field_id) => {
                 let field = &self.program.fields[field_id];
-                self.static_fields[field.slot] = frame.stack.pop().expect("verified field value");
+                let value = frame.stack.pop().expect("verified field value");
+                self.static_fields[field.slot] = field.normalize_store_value(value);
             }
             Op::GetField(field_id, _) => {
                 let Some(Value::Object(id)) = frame.stack.pop() else {
@@ -10135,7 +10145,8 @@ impl IntMachine {
                 heap_object_mut(&mut self.objects, id)
                     .expect("live object")
                     .instance_fields_mut()
-                    .expect("validated instance field")[field.slot] = value;
+                    .expect("validated instance field")[field.slot] =
+                    field.normalize_store_value(value);
             }
             Op::Goto(target) => frame.position = target,
             Op::Switch(id) => {
@@ -14687,7 +14698,7 @@ fn validate_object_graph(
         let value = *static_fields
             .get(field.slot)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
-        validate_typed_value(value, field.value_type, program, objects)?;
+        validate_field_value(value, field, program, objects)?;
     }
     let features = HeapFeatures::of(program);
     let byte_array_output_layout_ready = program
@@ -14832,7 +14843,7 @@ fn validate_object_graph(
             let value = *fields
                 .get(field.slot)
                 .ok_or(CheckpointError::InvalidObjectGraph)?;
-            validate_typed_value(value, field.value_type, program, objects)?;
+            validate_field_value(value, field, program, objects)?;
         }
         if program.class_environment.is_throwable(object.class) {
             let trace = object
@@ -15016,6 +15027,18 @@ fn validate_value_against_fact(
     } else {
         Err(CheckpointError::InvalidFrame)
     }
+}
+
+fn validate_field_value(
+    value: Value,
+    field: &FieldProgram,
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+) -> Result<(), CheckpointError> {
+    if field.normalize_store_value(value) != value {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
+    validate_typed_value(value, field.value_type, program, objects)
 }
 
 fn validate_typed_value(
@@ -15406,6 +15429,67 @@ mod tests {
                 .kind,
             PrepareErrorKind::InvalidFieldReference
         );
+    }
+
+    #[test]
+    fn boolean_fields_normalize_writes_and_reject_noncanonical_checkpoint_values() {
+        let fixture = include_bytes!("../tests/fixtures/compiled/BooleanFieldsProof.class");
+        let prepare = |bytes: &[u8]| {
+            IntProgram::prepare_class_bundle_from_bytes(
+                &[bytes],
+                b"BooleanFieldsProof",
+                b"answer",
+                b"()I",
+            )
+            .unwrap()
+        };
+        assert_eq!(IntMachine::new(prepare(fixture)).run(100), Some(42));
+
+        let mut bytes = fixture.to_vec();
+        // Substitute iconst_2 before putstatic and iconst_3 before putfield.
+        for (store, value) in [(0xb3, 0x05), (0xb5, 0x06)] {
+            let pc = bytes
+                .windows(3)
+                .position(|window| window == [0x04, store, 0x00])
+                .expect("fixture stores iconst_1");
+            bytes[pc] = value;
+        }
+        let program = prepare(&bytes);
+        let mut source = IntMachine::new(program.clone());
+        for _ in 0..100 {
+            if source.frame_pc(0) == Some(32) {
+                break;
+            }
+            assert!(matches!(source.step(), Step::Advanced { .. }));
+        }
+        assert_eq!(source.frame_pc(0), Some(32));
+        assert_eq!(source.static_fields[0], Value::Int(0));
+        assert_eq!(
+            source.objects[0].instance_fields().unwrap()[0],
+            Value::Int(1)
+        );
+
+        let mut resumed = IntMachine::new(program.clone());
+        resumed
+            .restore_checkpoint(&source.checkpoint().unwrap())
+            .unwrap();
+        assert_eq!(resumed.run(100), Some(22));
+
+        let mut target = IntMachine::new(program);
+        let before = target.checkpoint().unwrap();
+        let identity = source.program.checkpoint_identity.clone().unwrap();
+        source.static_fields[0] = Value::Int(2);
+        let invalid_static = encode_checkpoint(&source, &identity).unwrap();
+        source.static_fields[0] = Value::Int(0);
+        source.objects[0].instance_fields_mut().unwrap()[0] = Value::Int(3);
+        let invalid_instance = encode_checkpoint(&source, &identity).unwrap();
+        for image in [invalid_static, invalid_instance] {
+            assert_eq!(
+                target.restore_checkpoint(&image),
+                Err(CheckpointError::InvalidObjectGraph)
+            );
+            assert_eq!(target.checkpoint().unwrap(), before);
+        }
     }
 
     #[test]

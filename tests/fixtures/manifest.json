@@ -2,6 +2,19 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/BooleanFieldsProof.class",
+      "source": "java/BooleanFieldsProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored field execution proof with no downloaded API or implementation classes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549, SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5)",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -d tests/fixtures/compiled tests/fixtures/java/BooleanFieldsProof.java",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "sha256": "c151aa2da0960befd7762f8042253730f05d623c4b4acb9605376f8ff4f1e631",
+      "expected": "answer()I returns 42 after reading default false and setting both fields true; the runtime test substitutes integer stores of 2 and 3 and expects 22",
+      "specification": "JVMS Second Edition §§3.3.4,4.3.2 and 6.5 for the field type and operand kind; Java SE 17 JVMS §6.5 for explicit low-bit normalization"
+    },
+    {
       "path": "compiled/access/external/AccessCaller.class",
       "source": "java/access/external/AccessCaller.java",
       "license": "GPL-3.0-only",
