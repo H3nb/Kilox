@@ -266,8 +266,8 @@ exhaustion refuses the wait before PC, operands, monitor ownership or timer
 state change. Clock input, value, timer order and the next timer-registration
 sequence are snapshot state. CLDC APIs describe elapsed real-time waits, so
 virtual-time tests alone do not establish real-time behavior. `sleep(long)`,
-`wait(long)` and `wait(long,int)` additionally require
-category-2 `long` values, which the current interpreter does not support.
+`wait(long)` and `wait(long,int)` use category-2 `long` arguments in the
+typed operand model.
 
 The VM records interrupt status per logical thread. The CLDC 1.1 API exposes
 `interrupt()` and interruption through `sleep`, `wait` and `join`; its listed

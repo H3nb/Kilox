@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `fde0993` passed formatting,
-strict all-target Clippy and 484 tests in the locked Cargo suite on Windows
+runtime. The application and test code at `08eb323` passed formatting,
+strict all-target Clippy and 487 tests in the locked Cargo suite on Windows
 MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -24,19 +24,24 @@ MSVC.
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores a queued
   delivery with the original command and displayable identities.
-- The CLDC `Runnable` interface resolves through ordinary guest
-  `invokeinterface` dispatch and its implementation can resume from a
-  checkpoint. The guest `Thread` API remains open.
+- The [guest Thread slice](wp05-concurrency-contract.md#local-guest-thread-slice)
+  runs subclasses and `Thread(Runnable)` targets on the shared scheduler.
+  A sleeping guest thread resumes in a fresh process at its virtual
+  deadline. The test also checks liveness, completion and duplicate-start
+  rejection.
 - In-memory CLDC output streams preserve guest buffer identity and resume
   stepped write loops. Session record storage preserves named stores and
   record ID history across recovery. Guest `RecordStore` binding and durable
   commit ordering remain open.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
-preparation. The package probe reports nine invalid class references, one
-field descriptor outside the supported subset and one bundle size limit.
-Separate inspection of the direct class hierarchies finds `Thread` as a
-required superclass in six pairs. The
+preparation. The package probe reports eight invalid class references, two
+field descriptors outside the supported subset and one bundle size limit.
+Since the Thread slice, one pair has advanced from class-reference resolution
+to field-descriptor admission. Its first unsupported field refers to
+`javax.microedition.apdu.APDUConnection` from the optional
+[JSR 177 SATSA API](https://jcp.org/aboutJava/communityprocess/maintenance/jsr177/177Change-1.html).
+Seven pairs declare direct Thread subclasses. The
 [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
