@@ -3074,6 +3074,42 @@
           "compiler_input_sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93"
         },
         {
+          "path": "api-form/javax/microedition/lcdui/Alert.java",
+          "bytes": 990,
+          "sha256": "9208db8accb1b891e1c0cb9f4e957fefa566cf99e88c59f52623bdf16a2abf73",
+          "compiler_input_sha256": "9208db8accb1b891e1c0cb9f4e957fefa566cf99e88c59f52623bdf16a2abf73"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/AlertType.java",
+          "bytes": 310,
+          "sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94",
+          "compiler_input_sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/Command.java",
+          "bytes": 810,
+          "sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976",
+          "compiler_input_sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/CommandListener.java",
+          "bytes": 257,
+          "sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb",
+          "compiler_input_sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "bytes": 618,
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb",
+          "compiler_input_sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "bytes": 431,
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170",
+          "compiler_input_sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
           "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
           "bytes": 430,
           "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011",
@@ -3088,7 +3124,7 @@
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match compiler input bytes",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/form-48-classes target/form-lifecycle-input/api-form/javax/microedition/lcdui/Displayable.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Screen.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Item.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/StringItem.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/ItemStateListener.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Form.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Display.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/form-lifecycle-input/java/FormProbeScreen.java target/form-lifecycle-input/java/FormLifecycleMidlet.java",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/form-48-classes target/form-lifecycle-input/api-form/javax/microedition/lcdui/Displayable.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Screen.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Item.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/StringItem.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/ItemStateListener.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Form.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Display.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Alert.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/AlertType.java target/form-lifecycle-input/api-command/javax/microedition/lcdui/Command.java target/form-lifecycle-input/api-command/javax/microedition/lcdui/CommandListener.java target/form-lifecycle-input/api-lcdui/javax/microedition/lcdui/Image.java target/form-lifecycle-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/form-lifecycle-input/java/FormProbeScreen.java target/form-lifecycle-input/java/FormLifecycleMidlet.java",
       "packaging": "python tests/fixtures/generate_lcdui_form_lifecycle.py target/form-48-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-class allowlist; compile-only API stubs excluded",
       "generator_sha256": "4c7fef3128b3f14477703c96caf5f221529eedb6b42f1dcedf5b8c17aa24902d",
       "class_file_version": "48.0",
@@ -3170,6 +3206,42 @@
           "compiler_input_sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93"
         },
         {
+          "path": "api-form/javax/microedition/lcdui/Alert.java",
+          "bytes": 990,
+          "sha256": "9208db8accb1b891e1c0cb9f4e957fefa566cf99e88c59f52623bdf16a2abf73",
+          "compiler_input_sha256": "9208db8accb1b891e1c0cb9f4e957fefa566cf99e88c59f52623bdf16a2abf73"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/AlertType.java",
+          "bytes": 310,
+          "sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94",
+          "compiler_input_sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/Command.java",
+          "bytes": 810,
+          "sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976",
+          "compiler_input_sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/CommandListener.java",
+          "bytes": 257,
+          "sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb",
+          "compiler_input_sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "bytes": 618,
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb",
+          "compiler_input_sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "bytes": 431,
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170",
+          "compiler_input_sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
           "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
           "bytes": 430,
           "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011",
@@ -3184,7 +3256,7 @@
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match compiler input bytes",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/text-field-48-classes target/text-field-input/api-form/javax/microedition/lcdui/Displayable.java target/text-field-input/api-form/javax/microedition/lcdui/Screen.java target/text-field-input/api-form/javax/microedition/lcdui/Item.java target/text-field-input/api-form/javax/microedition/lcdui/StringItem.java target/text-field-input/api-form/javax/microedition/lcdui/TextField.java target/text-field-input/api-form/javax/microedition/lcdui/ItemStateListener.java target/text-field-input/api-form/javax/microedition/lcdui/Form.java target/text-field-input/api-form/javax/microedition/lcdui/Display.java target/text-field-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/text-field-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/text-field-input/java/TextFieldStateMidlet.java",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/text-field-48-classes target/text-field-input/api-form/javax/microedition/lcdui/Displayable.java target/text-field-input/api-form/javax/microedition/lcdui/Screen.java target/text-field-input/api-form/javax/microedition/lcdui/Item.java target/text-field-input/api-form/javax/microedition/lcdui/StringItem.java target/text-field-input/api-form/javax/microedition/lcdui/TextField.java target/text-field-input/api-form/javax/microedition/lcdui/ItemStateListener.java target/text-field-input/api-form/javax/microedition/lcdui/Form.java target/text-field-input/api-form/javax/microedition/lcdui/Display.java target/text-field-input/api-form/javax/microedition/lcdui/Alert.java target/text-field-input/api-form/javax/microedition/lcdui/AlertType.java target/text-field-input/api-command/javax/microedition/lcdui/Command.java target/text-field-input/api-command/javax/microedition/lcdui/CommandListener.java target/text-field-input/api-lcdui/javax/microedition/lcdui/Image.java target/text-field-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/text-field-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/text-field-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/text-field-input/java/TextFieldStateMidlet.java",
       "packaging": "python tests/fixtures/generate_lcdui_text_field.py target/text-field-48-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact one-class allowlist; compile-only API stubs excluded",
       "generator_sha256": "fc5fa1d349e3d12fbfa1e20c21386ec731924fd573bc06495e4f90818c8cba54",
       "class_file_version": "48.0",
@@ -3261,6 +3333,30 @@
           "compiler_input_sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93"
         },
         {
+          "path": "api-form/javax/microedition/lcdui/Alert.java",
+          "bytes": 990,
+          "sha256": "9208db8accb1b891e1c0cb9f4e957fefa566cf99e88c59f52623bdf16a2abf73",
+          "compiler_input_sha256": "9208db8accb1b891e1c0cb9f4e957fefa566cf99e88c59f52623bdf16a2abf73"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/AlertType.java",
+          "bytes": 310,
+          "sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94",
+          "compiler_input_sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/Command.java",
+          "bytes": 810,
+          "sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976",
+          "compiler_input_sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/CommandListener.java",
+          "bytes": 257,
+          "sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb",
+          "compiler_input_sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb"
+        },
+        {
           "path": "api-lcdui/javax/microedition/lcdui/Image.java",
           "bytes": 618,
           "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb",
@@ -3287,7 +3383,7 @@
       ],
       "source_sha256_normalization": "UTF-8 source normalized to LF; source hash matches ECJ input bytes",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/choice-group-48-classes target/choice-group-input/api-form/javax/microedition/lcdui/Displayable.java target/choice-group-input/api-form/javax/microedition/lcdui/Screen.java target/choice-group-input/api-form/javax/microedition/lcdui/Item.java target/choice-group-input/api-form/javax/microedition/lcdui/Choice.java target/choice-group-input/api-form/javax/microedition/lcdui/ChoiceGroup.java target/choice-group-input/api-form/javax/microedition/lcdui/Form.java target/choice-group-input/api-form/javax/microedition/lcdui/ItemStateListener.java target/choice-group-input/api-form/javax/microedition/lcdui/Display.java target/choice-group-input/api-lcdui/javax/microedition/lcdui/Image.java target/choice-group-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/choice-group-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/choice-group-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/choice-group-input/java/ChoiceGroupStateMidlet.java",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/choice-group-48-classes target/choice-group-input/api-form/javax/microedition/lcdui/Displayable.java target/choice-group-input/api-form/javax/microedition/lcdui/Screen.java target/choice-group-input/api-form/javax/microedition/lcdui/Item.java target/choice-group-input/api-form/javax/microedition/lcdui/Choice.java target/choice-group-input/api-form/javax/microedition/lcdui/ChoiceGroup.java target/choice-group-input/api-form/javax/microedition/lcdui/Form.java target/choice-group-input/api-form/javax/microedition/lcdui/ItemStateListener.java target/choice-group-input/api-form/javax/microedition/lcdui/Display.java target/choice-group-input/api-form/javax/microedition/lcdui/Alert.java target/choice-group-input/api-form/javax/microedition/lcdui/AlertType.java target/choice-group-input/api-command/javax/microedition/lcdui/Command.java target/choice-group-input/api-command/javax/microedition/lcdui/CommandListener.java target/choice-group-input/api-lcdui/javax/microedition/lcdui/Image.java target/choice-group-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/choice-group-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/choice-group-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/choice-group-input/java/ChoiceGroupStateMidlet.java",
       "packaging": "python tests/fixtures/generate_lcdui_choice_group.py target/choice-group-48-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-entry allowlist (manifest and MIDlet class); API declarations excluded",
       "generator_sha256": "3b207ceebf9ad3f50241a302201cd0ce621a661ca004fbe70b2dd45b36d64d44",
       "class_file_version": "48.0",
@@ -3374,22 +3470,22 @@
           "compiler_input_sha256": "9208db8accb1b891e1c0cb9f4e957fefa566cf99e88c59f52623bdf16a2abf73"
         },
         {
+          "path": "api-command/javax/microedition/lcdui/CommandListener.java",
+          "bytes": 257,
+          "sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb",
+          "compiler_input_sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb"
+        },
+        {
           "path": "api-form/javax/microedition/lcdui/AlertType.java",
           "bytes": 310,
           "sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94",
           "compiler_input_sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94"
         },
         {
-          "path": "api-form/javax/microedition/lcdui/Command.java",
-          "bytes": 402,
-          "sha256": "c2222dc2615aa0d2618b915805366346ac2cae5bd6676e5e7abbe58f8109db6c",
-          "compiler_input_sha256": "c2222dc2615aa0d2618b915805366346ac2cae5bd6676e5e7abbe58f8109db6c"
-        },
-        {
-          "path": "api-form/javax/microedition/lcdui/CommandListener.java",
-          "bytes": 254,
-          "sha256": "a8cd9b5acf40a814c21f067eb86cfbbc0d489dee9c24c158cbd33da8c518d42b",
-          "compiler_input_sha256": "a8cd9b5acf40a814c21f067eb86cfbbc0d489dee9c24c158cbd33da8c518d42b"
+          "path": "api-command/javax/microedition/lcdui/Command.java",
+          "bytes": 810,
+          "sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976",
+          "compiler_input_sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976"
         },
         {
           "path": "api-lcdui/javax/microedition/lcdui/Image.java",
@@ -3418,7 +3514,7 @@
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match ECJ input bytes",
       "compiler": "ECJ 3.26.0 (v20210609-0549, SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5); Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/alert-48-classes tests/fixtures/api-form/javax/microedition/lcdui/Displayable.java tests/fixtures/api-form/javax/microedition/lcdui/Screen.java tests/fixtures/api-form/javax/microedition/lcdui/Item.java tests/fixtures/api-form/javax/microedition/lcdui/StringItem.java tests/fixtures/api-form/javax/microedition/lcdui/ItemStateListener.java tests/fixtures/api-form/javax/microedition/lcdui/Form.java tests/fixtures/api-form/javax/microedition/lcdui/Display.java tests/fixtures/api-form/javax/microedition/lcdui/Alert.java tests/fixtures/api-form/javax/microedition/lcdui/AlertType.java tests/fixtures/api-form/javax/microedition/lcdui/Command.java tests/fixtures/api-form/javax/microedition/lcdui/CommandListener.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/AlertStateMidlet.java",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/alert-48-classes tests/fixtures/api-form/javax/microedition/lcdui/Displayable.java tests/fixtures/api-form/javax/microedition/lcdui/Screen.java tests/fixtures/api-form/javax/microedition/lcdui/Item.java tests/fixtures/api-form/javax/microedition/lcdui/StringItem.java tests/fixtures/api-form/javax/microedition/lcdui/ItemStateListener.java tests/fixtures/api-form/javax/microedition/lcdui/Form.java tests/fixtures/api-form/javax/microedition/lcdui/Display.java tests/fixtures/api-form/javax/microedition/lcdui/Alert.java tests/fixtures/api-form/javax/microedition/lcdui/AlertType.java tests/fixtures/api-command/javax/microedition/lcdui/Command.java tests/fixtures/api-command/javax/microedition/lcdui/CommandListener.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/AlertStateMidlet.java",
       "packaging": "python tests/fixtures/generate_lcdui_alert.py target/alert-48-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-entry allowlist (manifest and MIDlet class); API declarations excluded",
       "generator_sha256": "195bca449777a436dfc92a3294cf4aa5fee7bc343cc8a088fdca6033e937a9d1",
       "class_file_version": "48.0",
