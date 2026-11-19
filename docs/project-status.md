@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `603fa69` passed formatting,
-strict all-target Clippy and 536 tests in the locked offline Cargo suite on
+runtime. The application and test code at `c2fa1d1` passed formatting,
+strict all-target Clippy and 539 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -25,6 +25,8 @@ Windows MSVC.
   Scalar `double` uses two JVM slots for arguments, locals and operand
   stacks. A packaged MIDlet restores double-valued fields and a suspended
   nested call in a fresh process and reaches the same final state.
+  Protected method calls enforce runtime-package and subclass receiver
+  access. A fresh process resumes a suspended protected superclass call.
 - [Double conversion](cldc-library-coverage.md#scalar-double-conversion)
   binds the two static CLDC decimal methods. A fresh process restores a
   formatted guest String and a caught parse exception with its guest trace.
@@ -88,11 +90,11 @@ still stops in class-reference admission. Its metadata also references file,
 media and AMMS extension APIs.
 
 An additional 12 CLDC 1.1/MIDP 2.0 pairs still stop in preparation. Five hit
-the size limit, five hit class-reference resolution, one hits field-descriptor
-admission, and one hits protected method invocation. The pair that exposed
-TextField, ChoiceGroup, and Alert now advances past the scalar `double`
-descriptor and the `java.lang.NumberFormatException` catch class. Its scanned
-metadata has no optional-package class references.
+the size limit, six hit class-reference resolution, and one hits
+field-descriptor admission. The pair that exposed TextField, ChoiceGroup,
+and Alert now passes its own protected virtual call and stops when
+allocating `java.lang.StringBuffer`. Its scanned metadata has no
+optional-package class references.
 Another pair passed Form subclass admission and first encounters
 java.util.TimerTask. Its class metadata also references optional media
 types.
