@@ -1027,8 +1027,8 @@ return types. Arrays share the ordinary VM-owned ObjectId namespace, are
 complete immediately after allocation, and have zero-initialized elements.
 References preserve identity through locals, fields, calls and checkpoints.
 They are assignable to their exact array type and Object. Array interfaces,
-reference/multidimensional arrays, other primitive arrays and general scalar
-B/S/C/Z declarations remain outside this subset. Ordinary `new` and subclassing
+multidimensional arrays, other primitive arrays and general scalar B/S/C
+declarations remain outside this subset. Ordinary `new` and subclassing
 cannot create an array.
 
 The executable operations are `newarray` atypes 5, 8 and 10, `arraylength`,
@@ -1201,8 +1201,8 @@ be called from protected exception ranges; the existing verifier still rejects
 uninitialized references in protected locals. Other guest constructor-handler
 admission is unchanged. Null/range String faults use existing catchable
 NullPointerException/IndexOutOfBoundsException identities with creation-time
-traces, including the linked terminal String initialization frame. Generic
-C/Z declarations are not admitted by charAt/boolean result adapters.
+traces, including the linked terminal String initialization frame. The
+`charAt` result adapter admits chars for the supported String calls.
 
 For prepared String-capable programs, an incomplete heap record also requests
 the shared collection plan at an instruction boundary. That plan traces all

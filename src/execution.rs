@@ -67,6 +67,7 @@ const COMMAND_CHECKPOINT_RUNTIME_VERSION: u16 = 19;
 const THREAD_CHECKPOINT_RUNTIME_VERSION: u16 = 20;
 const FLOAT_CHECKPOINT_RUNTIME_VERSION: u16 = 21;
 const TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 22;
+const FORM_CHECKPOINT_RUNTIME_VERSION: u16 = 23;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -5827,7 +5828,7 @@ fn build_class_environment(
             }
             if is_lcdui_object_class(parent)
                 || matches!(parent, ClassId::Display | ClassId::Displayable)
-                || form_binding::is_class(parent)
+                || matches!(parent, ClassId::Screen | ClassId::Item)
             {
                 return Err(error(
                     0,
@@ -7884,6 +7885,8 @@ impl ObjectRecord {
     fn instance_fields(&self) -> Option<&[Value]> {
         match &self.body {
             ObjectBody::Instance(fields) => Some(fields),
+            ObjectBody::Form(form) => Some(&form.fields),
+            ObjectBody::StringItem(item) => Some(&item.fields),
             _ => None,
         }
     }
@@ -7891,6 +7894,8 @@ impl ObjectRecord {
     fn instance_fields_mut(&mut self) -> Option<&mut [Value]> {
         match &mut self.body {
             ObjectBody::Instance(fields) => Some(fields),
+            ObjectBody::Form(form) => Some(&mut form.fields),
+            ObjectBody::StringItem(item) => Some(&mut item.fields),
             _ => None,
         }
     }
@@ -8678,20 +8683,28 @@ impl IntMachine {
             fields.push(default_value(field.value_type));
         }
         let id = self.available_object_id()?;
+        let body =
+            match form::storage_class(&self.program.class_environment, class).unwrap_or(class) {
+                ClassId::String => ObjectBody::String {
+                    value: JavaString::empty(),
+                    interned: false,
+                },
+                ClassId::Form => ObjectBody::Form(form::FormState {
+                    fields,
+                    ..Default::default()
+                }),
+                ClassId::StringItem => ObjectBody::StringItem(form::StringItemState {
+                    fields,
+                    ..Default::default()
+                }),
+                _ => ObjectBody::Instance(fields),
+            };
         self.objects.push(ObjectRecord {
             id,
             class,
             construction_complete: false,
             throwable_trace: None,
-            body: match class {
-                ClassId::String => ObjectBody::String {
-                    value: JavaString::empty(),
-                    interned: false,
-                },
-                ClassId::Form => ObjectBody::Form(form::FormState::default()),
-                ClassId::StringItem => ObjectBody::StringItem(form::StringItemState::default()),
-                _ => ObjectBody::Instance(fields),
-            },
+            body,
         });
         self.consume_object_id(id);
         Ok(id)
@@ -12888,6 +12901,31 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
     }
 }
 
+fn encode_instance_fields(
+    writer: &mut CheckpointWriter,
+    fields: &[Value],
+) -> Result<(), CheckpointError> {
+    writer.u16(fields.len())?;
+    for value in fields {
+        encode_value(writer, Some(*value))?;
+    }
+    Ok(())
+}
+
+fn decode_instance_fields(
+    reader: &mut CheckpointReader<'_>,
+) -> Result<Vec<Value>, CheckpointError> {
+    let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
+    let mut fields = Vec::new();
+    fields
+        .try_reserve_exact(field_count)
+        .map_err(|_| CheckpointError::AllocationFailed)?;
+    for _ in 0..field_count {
+        fields.push(decode_value(reader, false)?.expect("nonempty field value"));
+    }
+    Ok(fields)
+}
+
 fn encode_object_record(
     writer: &mut CheckpointWriter,
     id: usize,
@@ -12948,10 +12986,7 @@ fn encode_object_record(
         ObjectBody::Display { midlet } if features.ui && object.class == ClassId::Display => {
             writer.object_id(*midlet)?;
         }
-        ObjectBody::Form(_) if features.forms && object.class == ClassId::Form => {
-            form::encode(writer, &object.body)?;
-        }
-        ObjectBody::StringItem(_) if features.forms && object.class == ClassId::StringItem => {
+        ObjectBody::Form(_) | ObjectBody::StringItem(_) if features.forms => {
             form::encode(writer, &object.body)?;
         }
         ObjectBody::RecordStore { name, opens }
@@ -12968,10 +13003,7 @@ fn encode_object_record(
         ObjectBody::Instance(fields)
             if !is_array_class(object.class) && !is_lcdui_object_class(object.class) =>
         {
-            writer.u16(fields.len())?;
-            for value in fields {
-                encode_value(writer, Some(*value))?;
-            }
+            encode_instance_fields(writer, fields)?;
         }
         ObjectBody::IntArray(values) if features.arrays && object.class == ClassId::IntArray => {
             writer.u32(values.len())?;
@@ -13097,11 +13129,11 @@ fn decode_object_record(
         ObjectBody::Display {
             midlet: reader.object_id()?,
         }
-    } else if matches!(class, ClassId::Form | ClassId::StringItem) {
+    } else if let Some(base) = form::storage_class(environment, class) {
         if !features.forms || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        form::decode(reader, class)?
+        form::decode(reader, base)?
     } else if class == ClassId::RecordStore {
         if !features.rms || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -13172,15 +13204,7 @@ fn decode_object_record(
             ObjectBody::ByteArray(values.into_boxed_slice())
         }
     } else {
-        let field_count = bounded_count(reader.u16()?, MAX_FIELDS)?;
-        let mut fields = Vec::new();
-        fields
-            .try_reserve_exact(field_count)
-            .map_err(|_| CheckpointError::AllocationFailed)?;
-        for _ in 0..field_count {
-            fields.push(decode_value(reader, false)?.expect("nonempty field value"));
-        }
-        ObjectBody::Instance(fields)
+        ObjectBody::Instance(decode_instance_fields(reader)?)
     };
     let throwable_trace = match reader.u8()? {
         0 => None,
@@ -13434,7 +13458,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.typed_arrays {
+        if self.forms {
+            FORM_CHECKPOINT_RUNTIME_VERSION
+        } else if self.typed_arrays {
             TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION
         } else if self.floats {
             FLOAT_CHECKPOINT_RUNTIME_VERSION
@@ -14347,6 +14373,7 @@ fn validate_checkpoint_state(
         if !(matches!(method.owner, ClassId::User(_))
             || byte_io::resumable_frame(method)
             || command::resumable_frame(method)
+            || form_binding::resumable_frame(method)
             || game_canvas_binding::resumable_frame(method)
             || java_thread::resumable_frame(method))
             || method.constructor
@@ -14742,6 +14769,7 @@ fn validate_scheduler_checkpoint_state(
                 || is_prepared_callback(method)
                 || byte_io::resumable_frame(method)
                 || command::resumable_frame(method)
+                || form_binding::resumable_frame(method)
                 || game_canvas_binding::resumable_frame(method)
                 || java_thread::resumable_frame(method))
                 || method.constructor
@@ -15374,11 +15402,12 @@ fn validate_object_graph(
             }
             continue;
         }
-        if matches!(object.class, ClassId::Form | ClassId::StringItem) {
-            if !features.forms || !form::valid(object, objects) {
+        if let Some(base) = form::storage_class(&program.class_environment, object.class) {
+            if !features.forms || !form::valid(base, object, objects) {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
-            continue;
+        } else if matches!(object.body, ObjectBody::Form(_) | ObjectBody::StringItem(_)) {
+            return Err(CheckpointError::InvalidObjectGraph);
         }
         if is_lcdui_object_class(object.class) {
             if !features.lcdui || object.throwable_trace.is_some() {

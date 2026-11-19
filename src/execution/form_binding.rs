@@ -31,6 +31,14 @@ const CALLS: &[Call] = &[
 
 pub(super) const METHOD_ALLOWANCE: usize = CALLS.len() + 2;
 
+pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
+    !method.constructor
+        && method
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction.op, Op::Form(_)))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
     FormInit,

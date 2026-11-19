@@ -44,16 +44,25 @@ pub(super) fn uses(program: &IntProgram) -> bool {
     program.class_environment.class(ClassId::Form).is_some()
 }
 
+pub(super) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> Option<ClassId> {
+    environment.class(ClassId::Form)?;
+    [ClassId::Form, ClassId::StringItem]
+        .into_iter()
+        .find(|&base| environment.is_class_assignable(class, base))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct FormState {
+    pub fields: Vec<Value>,
     pub title: Option<ObjectId>,
     pub items: Vec<ObjectId>,
     pub scroll: u32,
     pub dirty: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct StringItemState {
+    pub fields: Vec<Value>,
     pub label: Option<ObjectId>,
     pub text: Option<ObjectId>,
     pub owner: Option<ObjectId>,
@@ -308,11 +317,13 @@ pub(super) fn encode(
             for &id in &form.items {
                 writer.object_id(id)?;
             }
+            encode_instance_fields(writer, &form.fields)?;
         }
         ObjectBody::StringItem(item) => {
             optional(writer, item.label)?;
             optional(writer, item.text)?;
             optional(writer, item.owner)?;
+            encode_instance_fields(writer, &item.fields)?;
         }
         _ => return Err(CheckpointError::InvalidObjectGraph),
     }
@@ -345,6 +356,7 @@ pub(super) fn decode(
                 items.push(reader.object_id()?);
             }
             Ok(ObjectBody::Form(FormState {
+                fields: decode_instance_fields(reader)?,
                 title,
                 items,
                 scroll,
@@ -355,12 +367,13 @@ pub(super) fn decode(
             label: optional(reader)?,
             text: optional(reader)?,
             owner: optional(reader)?,
+            fields: decode_instance_fields(reader)?,
         })),
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
 }
 
-pub(super) fn valid(record: &ObjectRecord, objects: &[ObjectRecord]) -> bool {
+pub(super) fn valid(base: ClassId, record: &ObjectRecord, objects: &[ObjectRecord]) -> bool {
     let live_string = |id| {
         heap_object(objects, id).is_some_and(|object| {
             object.construction_complete
@@ -371,7 +384,7 @@ pub(super) fn valid(record: &ObjectRecord, objects: &[ObjectRecord]) -> bool {
     if record.throwable_trace.is_some() {
         return false;
     }
-    match (record.class, &record.body) {
+    match (base, &record.body) {
         (ClassId::Form, ObjectBody::Form(form)) => {
             let max_lines = (strings::MAX_STRING_BYTES / 2 + 1) * MAX_OBJECTS * 2;
             form.title.is_none_or(live_string)
@@ -380,7 +393,7 @@ pub(super) fn valid(record: &ObjectRecord, objects: &[ObjectRecord]) -> bool {
                 && form.items.iter().enumerate().all(|(i, &id)| {
                     !form.items[..i].contains(&id)
                         && heap_object(objects, id).is_some_and(|object| {
-                            object.construction_complete && object.class == ClassId::StringItem
+                            object.construction_complete
                                 && matches!(&object.body, ObjectBody::StringItem(item)
                                     if item.owner == Some(record.id))
                         })
@@ -391,7 +404,7 @@ pub(super) fn valid(record: &ObjectRecord, objects: &[ObjectRecord]) -> bool {
                 && item.text.is_none_or(live_string)
                 && item.owner.is_none_or(|id| {
                     heap_object(objects, id).is_some_and(|object| {
-                        object.construction_complete && object.class == ClassId::Form
+                        object.construction_complete
                             && matches!(&object.body, ObjectBody::Form(form) if form.items.contains(&record.id))
                     })
                 })
@@ -434,16 +447,18 @@ mod tests {
                 }),
             ),
         ];
-        assert!(objects.iter().all(|record| valid(record, &objects)));
+        assert!(objects
+            .iter()
+            .all(|record| valid(record.class, record, &objects)));
         item_mut(&mut objects, ObjectId(2)).owner = None;
-        assert!(!valid(&objects[0], &objects));
+        assert!(!valid(ClassId::Form, &objects[0], &objects));
         item_mut(&mut objects, ObjectId(2)).owner = Some(ObjectId(1));
         get_mut(&mut objects, ObjectId(1))
             .unwrap()
             .items
             .push(ObjectId(2));
-        assert!(!valid(&objects[0], &objects));
+        assert!(!valid(ClassId::Form, &objects[0], &objects));
         get_mut(&mut objects, ObjectId(1)).unwrap().items.clear();
-        assert!(!valid(&objects[1], &objects));
+        assert!(!valid(ClassId::StringItem, &objects[1], &objects));
     }
 }

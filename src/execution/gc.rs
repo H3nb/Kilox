@@ -217,12 +217,12 @@ impl<'a> Marker<'a> {
                     self.object(game.buffer)?;
                 }
             }
-            match &objects[index].body {
-                ObjectBody::Instance(fields) => {
-                    for value in fields {
-                        self.value(*value)?;
-                    }
+            if let Some(fields) = objects[index].instance_fields() {
+                for value in fields {
+                    self.value(*value)?;
                 }
+            }
+            match &objects[index].body {
                 ObjectBody::ReferenceArray(values) => {
                     for id in values.iter().copied().filter(|id| id.0 != 0) {
                         self.object(id)?;
@@ -243,7 +243,8 @@ impl<'a> Marker<'a> {
                         self.object(id)?;
                     }
                 }
-                ObjectBody::String { .. }
+                ObjectBody::Instance(_)
+                | ObjectBody::String { .. }
                 | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
                 | ObjectBody::CharArray(_)
@@ -501,12 +502,12 @@ mod tests {
     fn shift_scheduler_heap_ids(machine: &mut SchedulerMachine) {
         for object in &mut machine.engine.objects {
             object.id.0 += 1;
-            match &mut object.body {
-                ObjectBody::Instance(fields) => {
-                    for value in fields {
-                        shift_value_id(value);
-                    }
+            if let Some(fields) = object.instance_fields_mut() {
+                for value in fields {
+                    shift_value_id(value);
                 }
+            }
+            match &mut object.body {
                 ObjectBody::ReferenceArray(values) => {
                     for id in values.iter_mut().filter(|id| id.0 != 0) {
                         id.0 += 1;
@@ -530,7 +531,8 @@ mod tests {
                     GraphicsTarget::Image(image) => image.0 += 1,
                     GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
                 },
-                ObjectBody::String { .. }
+                ObjectBody::Instance(_)
+                | ObjectBody::String { .. }
                 | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
                 | ObjectBody::CharArray(_)

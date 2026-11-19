@@ -16,9 +16,9 @@ use crate::surface::{Point, Rect, Surface};
 
 const WHITE: u32 = 0xffff_ffff;
 const TITLE_COLOR: u32 = 0xff18_3550;
-const LABEL_COLOR: u32 = 0xff24_3f_58;
+const LABEL_COLOR: u32 = 0xff24_3f58;
 const TEXT_COLOR: u32 = 0xff00_0000;
-const TITLE_RULE_COLOR: u32 = 0xffa0_a0_a0;
+const TITLE_RULE_COLOR: u32 = 0xffa0_a0a0;
 const TITLE_VERTICAL_PADDING: u32 = 4;
 const SIDE_PADDING_LIMIT: u32 = 4;
 const LINE_GAP: u32 = 2;

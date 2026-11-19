@@ -721,8 +721,9 @@ list and text changes and a fresh-process checkpoint.
 
 This slice covers the default StringItem appearance. Item interaction,
 focus, text editing, ItemStateListener delivery, explicit layout
-directives, Form commands, and application subclasses of these high-level
-classes are outside the admitted behavior.
+directives and Form commands are outside the admitted behavior. Application
+subclasses of Form and StringItem retain their own instance fields beside
+the inherited screen or item state.
 
 ## Canvas commands
 

@@ -8,7 +8,7 @@ use std::{
 };
 
 use kilox::{
-    execution::Value,
+    execution::{SchedulerStep, Value},
     session::{KeyInput, MidletRuntime, MidletState, TimedInput},
     surface::Surface,
 };
@@ -33,6 +33,32 @@ fn start(vm: &mut MidletRuntime<'_>) {
     assert_eq!(vm.state(), Some(MidletState::Active));
 }
 
+fn start_until_append_has_run(vm: &mut MidletRuntime<'_>) {
+    vm.request_start().unwrap();
+    for _ in 0..1_000 {
+        let SchedulerStep::Advanced { thread_id, .. } = vm.step().unwrap() else {
+            continue;
+        };
+        let scheduler = vm.session().scheduler();
+        let Some(frames) = scheduler.thread_frames(thread_id) else {
+            continue;
+        };
+        let Some(frame) = frames.last() else {
+            continue;
+        };
+        if scheduler.thread_frame_method_signature(thread_id, frames.len() - 1)
+            == Some((
+                b"append".as_slice(),
+                b"(Ljavax/microedition/lcdui/Item;)I".as_slice(),
+            ))
+            && frame.operand_stack() == [Value::Int(0)]
+        {
+            return;
+        }
+    }
+    panic!("guest did not reach the completed append before returning");
+}
+
 fn scroll(vm: &mut MidletRuntime<'_>, key: i32) {
     let at_nanos = vm.session().timeline().now_nanos();
     for key in [KeyInput::Pressed(key), KeyInput::Released(key)] {
@@ -46,7 +72,15 @@ fn continue_from_scroll(vm: &mut MidletRuntime<'_>) {
     let current = scheduler.current_displayable().expect("visible Form");
     assert_eq!(
         scheduler.object_class_name(current),
-        Some(b"javax/microedition/lcdui/Form".as_slice())
+        Some(b"FormProbeScreen".as_slice())
+    );
+    assert_eq!(
+        scheduler.instance_object_field(
+            scheduler.launch_receiver().unwrap(),
+            b"form",
+            b"Ljavax/microedition/lcdui/Form;",
+        ),
+        Some(current)
     );
     assert!(scheduler.current_canvas().is_none());
     assert_eq!(field(vm, b"initialDiagnostic"), Some(Value::Int(42)));
@@ -81,7 +115,10 @@ fn form_process_worker() {
         "produce" => {
             vm.run(4_000).unwrap();
             assert_eq!(vm.state(), Some(MidletState::Paused));
-            start(&mut vm);
+            start_until_append_has_run(&mut vm);
+            fs::write(path.with_extension("active"), vm.checkpoint().unwrap()).unwrap();
+            vm.run(4_000).unwrap();
+            assert_eq!(vm.state(), Some(MidletState::Active));
             let initial = vm.session().surface().clone();
             assert!(initial.pixels().contains(&0xffff_ffff));
             assert!(initial.pixels().iter().any(|pixel| *pixel != 0xffff_ffff));
@@ -92,6 +129,11 @@ fn form_process_worker() {
             fs::write(path.with_extension("expected"), vm.checkpoint().unwrap()).unwrap();
         }
         "restore" => {
+            vm.restore_checkpoint(&fs::read(path.with_extension("active")).unwrap())
+                .unwrap();
+            vm.run(4_000).unwrap();
+            assert_eq!(field(&vm, b"initialDiagnostic"), Some(Value::Int(42)));
+            vm = runtime();
             let image = fs::read(&path).unwrap();
             vm.restore_checkpoint(&image).unwrap();
             assert_eq!(vm.checkpoint().unwrap(), image);
@@ -128,5 +170,6 @@ fn form_pixels_and_item_ownership_resume_in_a_separate_process() {
         );
     }
     fs::remove_file(path.with_extension("expected")).unwrap();
+    fs::remove_file(path.with_extension("active")).unwrap();
     fs::remove_file(path).unwrap();
 }
