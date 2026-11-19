@@ -51,7 +51,8 @@ pub(super) fn allocation_need(
             let (width, height) = machine.ui.as_ref()?.screen.dimensions();
             Some(AllocationNeed::Image(width as usize * height as usize * 4))
         }
-        Op::GameCanvas(_) | Op::Form(_) => Some(AllocationNeed::Object),
+        Op::GameCanvas(_) => Some(AllocationNeed::Object),
+        Op::Form(call) => Some(form::allocation_need(call, frame, objects)),
         Op::NewArray(kind) => {
             let Some(Value::Int(length)) = frame.stack.last() else {
                 return None;
@@ -234,11 +235,18 @@ impl<'a> Marker<'a> {
                 },
                 ObjectBody::Display { midlet } => self.object(*midlet)?,
                 ObjectBody::Form(form) => {
-                    for id in form.items.iter().copied().chain(form.title) {
+                    for id in form
+                        .items
+                        .iter()
+                        .copied()
+                        .chain(form.title)
+                        .chain(form.listener)
+                    {
                         self.object(id)?;
                     }
                 }
-                ObjectBody::StringItem(item) => {
+                ObjectBody::StringItem(item)
+                | ObjectBody::TextField(form::TextFieldState { item, .. }) => {
                     for id in [item.label, item.text, item.owner].into_iter().flatten() {
                         self.object(id)?;
                     }
@@ -321,13 +329,13 @@ impl IntMachine {
                 marker.object(id)?;
             }
             if let Some(active) = ui.active {
-                marker.object(active.canvas)?;
+                marker.object(active.displayable)?;
                 if let Some(graphics) = active.graphics {
                     marker.object(graphics)?;
                 }
                 if let Some(delivery) = active.delivery {
                     marker.object(delivery.receiver)?;
-                    marker.object(delivery.command)?;
+                    marker.object(delivery.argument)?;
                 }
             }
         }
@@ -515,11 +523,17 @@ mod tests {
                 }
                 ObjectBody::Display { midlet } => midlet.0 += 1,
                 ObjectBody::Form(form) => {
-                    for id in form.items.iter_mut().chain(form.title.iter_mut()) {
+                    for id in form
+                        .items
+                        .iter_mut()
+                        .chain(form.title.iter_mut())
+                        .chain(form.listener.iter_mut())
+                    {
                         id.0 += 1;
                     }
                 }
-                ObjectBody::StringItem(item) => {
+                ObjectBody::StringItem(item)
+                | ObjectBody::TextField(form::TextFieldState { item, .. }) => {
                     for id in [&mut item.label, &mut item.text, &mut item.owner]
                         .into_iter()
                         .flatten()

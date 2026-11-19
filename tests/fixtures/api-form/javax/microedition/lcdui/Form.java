@@ -19,6 +19,8 @@ public class Form extends Screen {
 
     public native int size();
 
+    public native void setItemStateListener(ItemStateListener listener);
+
     public native void delete(int itemNum);
 
     public native void deleteAll();

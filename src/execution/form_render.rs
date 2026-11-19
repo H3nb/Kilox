@@ -18,6 +18,7 @@ const WHITE: u32 = 0xffff_ffff;
 const TITLE_COLOR: u32 = 0xff18_3550;
 const LABEL_COLOR: u32 = 0xff24_3f58;
 const TEXT_COLOR: u32 = 0xff00_0000;
+const READ_ONLY_COLOR: u32 = 0xff60_6060;
 const TITLE_RULE_COLOR: u32 = 0xffa0_a0a0;
 const TITLE_VERTICAL_PADDING: u32 = 4;
 const SIDE_PADDING_LIMIT: u32 = 4;
@@ -31,6 +32,13 @@ pub(super) fn content_height(screen: &Surface, title: Option<&[u16]>) -> u32 {
     height.saturating_sub(reserved)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ItemRow<'a> {
+    pub label: Option<&'a [u16]>,
+    pub text: Option<&'a [u16]>,
+    pub read_only: bool,
+}
+
 /// Renders labels and text as vertically stacked, width-wrapped rows.
 ///
 /// `requested_scroll` and the returned offset count visual content lines. The
@@ -38,7 +46,7 @@ pub(super) fn content_height(screen: &Surface, title: Option<&[u16]>) -> u32 {
 pub(super) fn render<'a>(
     screen: &mut Surface,
     title: Option<&'a [u16]>,
-    items: impl Iterator<Item = (Option<&'a [u16]>, Option<&'a [u16]>)> + Clone,
+    items: impl Iterator<Item = ItemRow<'a>> + Clone,
     requested_scroll: u32,
 ) -> Result<u32, ExecutionError> {
     let font = BitmapFont::unifont();
@@ -132,12 +140,19 @@ fn visible_line_count(viewport_height: u32, line_height: u32, line_step: u32) ->
 }
 
 fn content_lines<'a>(
-    items: impl Iterator<Item = (Option<&'a [u16]>, Option<&'a [u16]>)>,
+    items: impl Iterator<Item = ItemRow<'a>>,
     width: u32,
     font: BitmapFont,
 ) -> impl Iterator<Item = (&'a [u16], u32)> {
     items
-        .flat_map(|(label, text)| [(label, LABEL_COLOR), (text, TEXT_COLOR)])
+        .flat_map(|item| {
+            let text_color = if item.read_only {
+                READ_ONLY_COLOR
+            } else {
+                TEXT_COLOR
+            };
+            [(item.label, LABEL_COLOR), (item.text, text_color)]
+        })
         .filter_map(|(units, color)| Some((units?, color)))
         .flat_map(move |(units, color)| {
             WrappedLines::new(units, width, font).map(move |range| (&units[range], color))
@@ -326,7 +341,11 @@ mod tests {
         let font = BitmapFont::unifont();
         assert_eq!(font.char_width(b'i' as u16), 8);
         let text = [b'i' as u16; 8];
-        let items = std::iter::once((None, Some(text.as_slice())));
+        let items = std::iter::once(ItemRow {
+            label: None,
+            text: Some(&text),
+            read_only: false,
+        });
         let mut screen = Surface::new(40, 18, WHITE).unwrap();
 
         assert_eq!(render(&mut screen, None, items.clone(), 0).unwrap(), 0);
@@ -337,13 +356,7 @@ mod tests {
     fn truncated_title_draws_a_visible_marker_on_a_white_surface() {
         let title = [b'i' as u16; 8];
         let mut screen = Surface::new(32, 40, 0).unwrap();
-        render(
-            &mut screen,
-            Some(&title),
-            std::iter::empty::<(Option<&[u16]>, Option<&[u16]>)>(),
-            0,
-        )
-        .unwrap();
+        render(&mut screen, Some(&title), std::iter::empty(), 0).unwrap();
 
         let (width, _) = screen.dimensions();
         let title_pixels = &screen.pixels()

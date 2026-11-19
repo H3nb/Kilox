@@ -15,36 +15,34 @@ pub(super) const CALLBACKS: &[(&[u8], &[u8])] = &[
 
 pub(super) const COMMAND_METHOD_ALLOWANCE: usize = 3;
 const COMMAND_EVENT: u8 = 6;
+const ITEM_STATE_EVENT: u8 = 7;
 
-pub(super) fn is_command_action(method: &MethodProgram) -> bool {
-    (method.name.as_slice(), method.descriptor.as_slice()) == command::ACTION
+pub(super) fn is_listener_callback(method: &MethodProgram) -> bool {
+    let signature = (method.name.as_slice(), method.descriptor.as_slice());
+    signature == command::ACTION || signature == form_binding::ITEM_STATE_CHANGED
 }
 
-pub(super) fn prepare_command_listeners(
+pub(super) fn prepare_listeners(
     queue: &mut BundleMethodQueue<'_, '_>,
+    listener: ClassId,
+    (name, descriptor): (&[u8], &[u8]),
 ) -> Result<(), PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_ABSTRACT: u16 = 0x0400;
-    if queue.environment.class(ClassId::CommandListener).is_none() {
+    if queue.environment.class(listener).is_none() {
         return Ok(());
     }
     for class_index in 0..queue.environment.users.len() {
         let class = &queue.environment.users[class_index];
         if class.is_abstract
             || class.is_interface
-            || !queue
-                .environment
-                .is_assignable(class.id, ClassId::CommandListener)
+            || !queue.environment.is_assignable(class.id, listener)
         {
             continue;
         }
-        let (owner, index) = select_class_implementation(
-            queue.environment,
-            class.id,
-            command::ACTION.0,
-            command::ACTION.1,
-        )
-        .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
+        let (owner, index) =
+            select_class_implementation(queue.environment, class.id, name, descriptor)
+                .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
         let declaration = &queue.environment.class(owner).expect("known owner").methods[index];
         if declaration.access_flags & (ACC_ABSTRACT | ACC_PUBLIC) != ACC_PUBLIC {
             return Err(error(0, PrepareErrorKind::InvalidMethodReference));
@@ -456,16 +454,16 @@ pub(super) struct UiState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct UiActivation {
     pub context: u64,
-    pub canvas: ObjectId,
+    pub displayable: ObjectId,
     pub kind: u8,
     pub graphics: Option<ObjectId>,
-    pub delivery: Option<CommandDelivery>,
+    pub delivery: Option<UiDelivery>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct CommandDelivery {
+pub(super) struct UiDelivery {
     pub receiver: ObjectId,
-    pub command: ObjectId,
+    pub argument: ObjectId,
 }
 
 impl UiState {
@@ -481,6 +479,17 @@ impl UiState {
             canvases: Vec::new(),
             active: None,
         }
+    }
+
+    fn can_show(&self, objects: &[ObjectRecord], target: ObjectId) -> bool {
+        self.display
+            .and_then(|id| heap_object(objects, id))
+            .and_then(|object| match object.body {
+                ObjectBody::Display { midlet } => heap_object(objects, midlet),
+                _ => None,
+            })
+            .is_some_and(|owner| owner.construction_complete)
+            && heap_object(objects, target).is_some_and(|object| object.construction_complete)
     }
 
     pub(super) fn canvas(&self, id: ObjectId) -> Option<&CanvasState> {
@@ -677,7 +686,7 @@ impl IntMachine {
         let valid = self.ui.as_ref().is_some_and(|ui| {
             ui.active.is_some_and(|active| {
                 active.kind == 2
-                    && active.canvas == *canvas
+                    && active.displayable == *canvas
                     && active.context == *lease
                     && context == Some(*lease)
                     && active.graphics == Some(self.objects[index].id)
@@ -702,8 +711,18 @@ pub struct DisplayCommand<'a> {
     pub priority: i32,
 }
 
+/// Host presentation data for a TextField in the foreground Form.
+pub struct DisplayTextField<'a> {
+    pub handle: HostObjectHandle,
+    pub label: Option<&'a [u16]>,
+    /// Password fields omit their contents from host presentation metadata.
+    pub text: Option<&'a [u16]>,
+    pub max_size: usize,
+    pub constraints: i32,
+}
+
 impl SchedulerMachine {
-    fn visible_canvas_for_commands(&self) -> Option<&CanvasState> {
+    fn visible_displayable_for_input(&self) -> Option<ObjectId> {
         let ui = self.engine.ui.as_ref()?;
         if !ui.foreground
             || !ui.desired_foreground
@@ -712,7 +731,117 @@ impl SchedulerMachine {
         {
             return None;
         }
-        ui.canvas(ui.current?).filter(|canvas| canvas.shown)
+        ui.current
+    }
+
+    fn visible_canvas_for_commands(&self) -> Option<&CanvasState> {
+        let id = self.visible_displayable_for_input()?;
+        self.engine
+            .ui
+            .as_ref()?
+            .canvas(id)
+            .filter(|canvas| canvas.shown)
+    }
+
+    /// Lists TextFields in the foreground Form in item order.
+    pub fn visible_text_fields(&self) -> impl Iterator<Item = DisplayTextField<'_>> {
+        let objects = &self.engine.objects;
+        self.visible_displayable_for_input()
+            .and_then(|id| form::get(objects, id))
+            .into_iter()
+            .flat_map(|form| form.items.iter().copied())
+            .filter_map(|id| {
+                let field = form::field(objects, id)?;
+                let password = field.constraints & text_field_value::PASSWORD != 0;
+                Some(DisplayTextField {
+                    handle: self.engine.host_handle(id),
+                    label: form::string(objects, field.item.label),
+                    text: if password {
+                        None
+                    } else {
+                        form::string(objects, field.item.text)
+                    },
+                    max_size: field.max_size,
+                    constraints: field.constraints,
+                })
+            })
+    }
+
+    pub(crate) fn edit_text_field(
+        &mut self,
+        field: HostObjectHandle,
+        text: &[u16],
+    ) -> Result<bool, SchedulerActivationError> {
+        use SchedulerActivationError as Error;
+
+        if self.failure.is_some() {
+            return Err(Error::ExecutionFailed);
+        }
+        let id = self
+            .engine
+            .resolve_host_handle(field)
+            .ok_or(Error::InvalidReceiver)?;
+        let field = form::field(&self.engine.objects, id).ok_or(Error::InvalidReceiver)?;
+        let displayable = self
+            .visible_displayable_for_input()
+            .filter(|&owner| field.item.owner == Some(owner))
+            .ok_or(Error::InvalidContext)?;
+        let ui = self.engine.ui.as_ref().expect("foreground Form");
+        if ui.active.is_some() {
+            return Err(Error::ContextStillActive);
+        }
+        if field.constraints & text_field_value::UNEDITABLE != 0
+            || text.len() > field.max_size
+            || !text_field_value::valid_text(field.constraints, text)
+        {
+            return Err(Error::InvalidArgument);
+        }
+        if form::string(&self.engine.objects, field.item.text) == Some(text) {
+            return Ok(false);
+        }
+        let listener = form::get(&self.engine.objects, displayable)
+            .expect("foreground Form")
+            .listener;
+        let value = JavaString::from_units(text).map_err(|_| Error::AllocationFailed)?;
+        let need = gc::AllocationNeed::String(text.len() * 2);
+        if gc::under_pressure(&self.engine, need) {
+            let plan = self
+                .engine
+                .plan_collection(&self.contexts, &self.monitors)
+                .map_err(|_| Error::AllocationFailed)?;
+            self.engine.apply_collection(plan, &mut self.monitors);
+        }
+        let value = self
+            .engine
+            .allocate_string(value, false)
+            .map_err(|_| Error::AllocationFailed)?;
+        if let Some(receiver) = listener {
+            let context = match self.spawn_callback_owned(
+                receiver,
+                form_binding::ITEM_STATE_CHANGED.0,
+                OwnedCallbackArgument::Item(id),
+            ) {
+                Ok(context) => context,
+                Err(error) => {
+                    let discarded = self.engine.objects.pop().expect("new String");
+                    debug_assert_eq!(discarded.id, value);
+                    self.engine.next_object_id = value.0;
+                    return Err(error);
+                }
+            };
+            self.engine.ui.as_mut().expect("foreground Form").active = Some(UiActivation {
+                context,
+                displayable,
+                kind: ITEM_STATE_EVENT,
+                graphics: None,
+                delivery: Some(UiDelivery {
+                    receiver,
+                    argument: id,
+                }),
+            });
+        }
+        self.engine.update_text_field(id, value);
+        Ok(true)
     }
 
     /// Lists commands in registration order. Presentation and placement are host policy.
@@ -770,10 +899,13 @@ impl SchedulerMachine {
         )?;
         self.engine.ui.as_mut().expect("visible Canvas").active = Some(UiActivation {
             context,
-            canvas: displayable,
+            displayable,
             kind: COMMAND_EVENT,
             graphics: None,
-            delivery: Some(CommandDelivery { receiver, command }),
+            delivery: Some(UiDelivery {
+                receiver,
+                argument: command,
+            }),
         });
         Ok(())
     }
@@ -872,7 +1004,15 @@ impl SchedulerMachine {
         if ui.pending.is_some() {
             return true;
         }
+        let Some(id) = ui.current else {
+            return false;
+        };
         let allowed = self.ui_foreground_override.unwrap_or(ui.started);
+        if let Some(form) = form::get(&self.engine.objects, id) {
+            let foreground =
+                ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, id);
+            return foreground != ui.foreground || foreground && form.dirty;
+        }
         if ui
             .canvases
             .iter()
@@ -880,24 +1020,13 @@ impl SchedulerMachine {
         {
             return true;
         }
-        let Some(current) = ui.current.and_then(|id| ui.canvas(id)) else {
+        let Some(current) = ui.canvas(id) else {
             return false;
         };
         if current.shown {
             return current.dirty.is_some();
         }
-        ui.desired_foreground
-            && allowed
-            && ui
-                .display
-                .and_then(|id| heap_object(&self.engine.objects, id))
-                .and_then(|object| match object.body {
-                    ObjectBody::Display { midlet } => heap_object(&self.engine.objects, midlet),
-                    _ => None,
-                })
-                .is_some_and(|owner| owner.construction_complete)
-            && heap_object(&self.engine.objects, current.id)
-                .is_some_and(|object| object.construction_complete)
+        ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, current.id)
     }
 
     pub(crate) fn lifecycle_ui_contexts_only(&self) -> bool {
@@ -934,7 +1063,7 @@ impl SchedulerMachine {
                 return Ok(());
             };
             // The completion record also supplies the bounded input/paint alternation.
-            completed_input = matches!(active.kind, 3 | 4 | COMMAND_EVENT);
+            completed_input = matches!(active.kind, 3 | 4 | COMMAND_EVENT | ITEM_STATE_EVENT);
             // Terminal contexts cannot reuse a lease, even on unsupported exits.
             ui.active = None;
             if terminal != SchedulerTerminalOutcome::ReturnedVoid {
@@ -942,42 +1071,31 @@ impl SchedulerMachine {
             }
             self.retire_callback(active.context)
                 .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
-            let canvas = ui
-                .canvases
-                .iter_mut()
-                .find(|c| c.id == active.canvas)
-                .ok_or(ExecutionError::UnsupportedClassOperation)?;
-            if active.kind == 0 {
-                canvas.sized = true;
-            }
-            if active.kind == 1 {
-                canvas.shown = true;
-                let (width, height) = ui.screen.dimensions();
-                canvas.dirty = Some(Rect {
-                    origin: Point { x: 0, y: 0 },
-                    width,
-                    height,
-                });
+            if matches!(active.kind, 0 | 1) {
+                let canvas = ui
+                    .canvases
+                    .iter_mut()
+                    .find(|c| c.id == active.displayable)
+                    .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                if active.kind == 0 {
+                    canvas.sized = true;
+                } else {
+                    canvas.shown = true;
+                    let (width, height) = ui.screen.dimensions();
+                    canvas.dirty = Some(Rect {
+                        origin: Point { x: 0, y: 0 },
+                        width,
+                        height,
+                    });
+                }
             }
         }
         // AMS grants are host controls; application selection cannot undo a denial.
-        let owner_complete = ui
-            .display
-            .and_then(|id| heap_object(&self.engine.objects, id))
-            .and_then(|object| match object.body {
-                ObjectBody::Display { midlet } => heap_object(&self.engine.objects, midlet),
-                _ => None,
-            })
-            .is_some_and(|owner| owner.construction_complete);
-        // A pending setCurrent is a replacement request, not an event FIFO.
+        // A pending setCurrent is a replacement request.
         let target = ui.pending.flatten().or(ui.current);
-        let target_complete = target
-            .and_then(|id| heap_object(&self.engine.objects, id))
-            .is_some_and(|canvas| canvas.construction_complete);
         let foreground = ui.desired_foreground
             && self.ui_foreground_override.unwrap_or(ui.started)
-            && owner_complete
-            && target_complete;
+            && target.is_some_and(|id| ui.can_show(&self.engine.objects, id));
         if let Some(shown) = ui.canvases.iter().find(|c| c.shown).map(|c| c.id) {
             if Some(shown) != target || !foreground {
                 self.start_ui_callback(ui, shown, 5, OwnedCallbackArgument::None)?;
@@ -1137,7 +1255,7 @@ impl SchedulerMachine {
                 })?;
         ui.active = Some(UiActivation {
             context,
-            canvas,
+            displayable: canvas,
             kind,
             graphics: None,
             delivery: None,
@@ -1151,6 +1269,7 @@ pub(super) fn encode(
     ui: &UiState,
     commands: bool,
     game_canvas: bool,
+    text_fields: bool,
 ) -> Result<(), CheckpointError> {
     let (width, height) = ui.screen.dimensions();
     writer.u32(width as usize)?;
@@ -1203,12 +1322,15 @@ pub(super) fn encode(
     writer.u8(u8::from(ui.active.is_some()))?;
     if let Some(active) = ui.active {
         writer.u64(active.context)?;
-        writer.object_id(active.canvas)?;
+        writer.object_id(active.displayable)?;
         writer.u8(active.kind)?;
         writer.object_id(active.graphics.unwrap_or(ObjectId(0)))?;
+        if active.kind == ITEM_STATE_EVENT && !text_fields {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
         if let Some(delivery) = active.delivery {
             writer.object_id(delivery.receiver)?;
-            writer.object_id(delivery.command)?;
+            writer.object_id(delivery.argument)?;
         }
     }
     writer.u8(u8::from(ui.started))?;
@@ -1233,6 +1355,7 @@ pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     commands: bool,
     game_canvas: bool,
+    text_fields: bool,
 ) -> Result<UiState, CheckpointError> {
     let width = reader.u32()?;
     let height = reader.u32()?;
@@ -1313,20 +1436,21 @@ pub(super) fn decode(
     }
     let active = if boolean(reader)? {
         let context = reader.u64()?;
-        let canvas = reader.object_id()?;
+        let displayable = reader.object_id()?;
         let kind = reader.u8()?;
         let graphics = optional_id(reader)?;
-        let delivery = if commands && kind == COMMAND_EVENT {
-            Some(CommandDelivery {
-                receiver: reader.object_id()?,
-                command: reader.object_id()?,
-            })
-        } else {
-            None
-        };
+        let delivery =
+            if commands && kind == COMMAND_EVENT || text_fields && kind == ITEM_STATE_EVENT {
+                Some(UiDelivery {
+                    receiver: reader.object_id()?,
+                    argument: reader.object_id()?,
+                })
+            } else {
+                None
+            };
         Some(UiActivation {
             context,
-            canvas,
+            displayable,
             kind,
             graphics,
             delivery,
@@ -1466,7 +1590,7 @@ pub(super) fn validate(
             }
             if ui.active.is_some_and(|a| {
                 a.context == *lease
-                    && (a.kind != 2 || a.canvas != *canvas || a.graphics != Some(item.id))
+                    && (a.kind != 2 || a.displayable != *canvas || a.graphics != Some(item.id))
             }) {
                 return Err(invalid);
             }
@@ -1484,19 +1608,30 @@ pub(super) fn validate(
         }
     }
     if let Some(active) = ui.active {
-        let canvas = ui.canvas(active.canvas).ok_or(invalid)?;
-        if active.kind > COMMAND_EVENT
-            || (active.kind == COMMAND_EVENT) != active.delivery.is_some()
-            || ui.current != Some(active.canvas)
+        if active.kind > ITEM_STATE_EVENT
+            || matches!(active.kind, COMMAND_EVENT | ITEM_STATE_EVENT) != active.delivery.is_some()
+            || ui.current != Some(active.displayable)
             || !ui.foreground
             || active.context >= next_thread_id
             || active.context <= program.entries.len() as u64
-            || active.kind == 0 && (canvas.sized || canvas.shown)
-            || active.kind == 1 && (!canvas.sized || canvas.shown)
-            || matches!(active.kind, 2..=4 | COMMAND_EVENT) && !canvas.shown
-            || active.kind == 5 && canvas.shown
         {
             return Err(invalid);
+        }
+        if active.kind == ITEM_STATE_EVENT {
+            if !is_instance(active.displayable, ClassId::Form) {
+                return Err(invalid);
+            }
+        } else {
+            let canvas = ui.canvas(active.displayable).ok_or(invalid)?;
+            if match active.kind {
+                0 => canvas.sized || canvas.shown,
+                1 => !canvas.sized || canvas.shown,
+                2..=4 | COMMAND_EVENT => !canvas.shown,
+                5 => canvas.shown,
+                _ => true,
+            } {
+                return Err(invalid);
+            }
         }
         let context = contexts
             .iter()
@@ -1504,15 +1639,26 @@ pub(super) fn validate(
             .find(|c| c.id == active.context)
             .ok_or(invalid)?;
         let (receiver, (name, descriptor)) = if let Some(delivery) = active.delivery {
-            if !commands
-                || !is_instance(delivery.receiver, ClassId::CommandListener)
-                || !is_instance(delivery.command, ClassId::Command)
-            {
-                return Err(invalid);
-            }
-            (delivery.receiver, command::ACTION)
+            let signature = if active.kind == ITEM_STATE_EVENT {
+                if !form::uses_text(program)
+                    || !is_instance(delivery.receiver, ClassId::ItemStateListener)
+                    || !is_instance(delivery.argument, ClassId::TextField)
+                {
+                    return Err(invalid);
+                }
+                form_binding::ITEM_STATE_CHANGED
+            } else {
+                if !commands
+                    || !is_instance(delivery.receiver, ClassId::CommandListener)
+                    || !is_instance(delivery.argument, ClassId::Command)
+                {
+                    return Err(invalid);
+                }
+                command::ACTION
+            };
+            (delivery.receiver, signature)
         } else {
-            (active.canvas, CALLBACKS[usize::from(active.kind)])
+            (active.displayable, CALLBACKS[usize::from(active.kind)])
         };
         if prepared_callback(
             program,
@@ -1532,7 +1678,7 @@ pub(super) fn validate(
         }
         if active.kind == 2 {
             let graphics = active.graphics.and_then(object).ok_or(invalid)?;
-            if !matches!(graphics.body, ObjectBody::Graphics { target: GraphicsTarget::Screen { canvas, lease }, .. } if canvas == active.canvas && lease == active.context)
+            if !matches!(graphics.body, ObjectBody::Graphics { target: GraphicsTarget::Screen { canvas, lease }, .. } if canvas == active.displayable && lease == active.context)
             {
                 return Err(invalid);
             }

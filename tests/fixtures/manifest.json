@@ -3056,10 +3056,16 @@
           "compiler_input_sha256": "72397d95fd81bc2b3f10857076c319bbc0ea2b7fef9d3574624e071374c01379"
         },
         {
+          "path": "api-form/javax/microedition/lcdui/ItemStateListener.java",
+          "bytes": 228,
+          "sha256": "039a1e9bba481908586d823c9fef880739234997077654c85e7ff9a2268aa0a8",
+          "compiler_input_sha256": "039a1e9bba481908586d823c9fef880739234997077654c85e7ff9a2268aa0a8"
+        },
+        {
           "path": "api-form/javax/microedition/lcdui/Form.java",
-          "bytes": 601,
-          "sha256": "b28e60d7e692fe40e5056727b09e6925b7a6c4de65f009436a703044476d3f4d",
-          "compiler_input_sha256": "b28e60d7e692fe40e5056727b09e6925b7a6c4de65f009436a703044476d3f4d"
+          "bytes": 675,
+          "sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3",
+          "compiler_input_sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3"
         },
         {
           "path": "api-form/javax/microedition/lcdui/Display.java",
@@ -3082,12 +3088,12 @@
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match compiler input bytes",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/form-48-classes target/form-lifecycle-input/api-form/javax/microedition/lcdui/Displayable.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Screen.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Item.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/StringItem.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Form.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Display.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/form-lifecycle-input/java/FormProbeScreen.java target/form-lifecycle-input/java/FormLifecycleMidlet.java",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/form-48-classes target/form-lifecycle-input/api-form/javax/microedition/lcdui/Displayable.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Screen.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Item.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/StringItem.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/ItemStateListener.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Form.java target/form-lifecycle-input/api-form/javax/microedition/lcdui/Display.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/form-lifecycle-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/form-lifecycle-input/java/FormProbeScreen.java target/form-lifecycle-input/java/FormLifecycleMidlet.java",
       "packaging": "python tests/fixtures/generate_lcdui_form_lifecycle.py target/form-48-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-class allowlist; compile-only API stubs excluded",
       "generator_sha256": "4c7fef3128b3f14477703c96caf5f221529eedb6b42f1dcedf5b8c17aa24902d",
       "class_file_version": "48.0",
       "preverified": false,
-      "specification": "MIDP 2.0 public API signatures for MIDlet lifecycle, Display/Displayable, Screen/Form, Item and StringItem. This is a bounded display-only fixture, not a full MIDP conformance claim.",
+      "specification": "MIDP 2.0 public API signatures for MIDlet lifecycle, Display/Displayable, Screen/Form, Item and StringItem. The shared Form declaration also includes setItemStateListener(ItemStateListener) for the TextField fixture; this Form fixture does not exercise listener behavior. This is a bounded display-only fixture, not a full MIDP conformance claim.",
       "classes": [
         {
           "path": "FormLifecycleMidlet.class",
@@ -3103,6 +3109,97 @@
       "bytes": 4732,
       "sha256": "44c33132f91bd941d315a889ee486d55c63290808c1ff27bec56b594c9a28f33",
       "expected": "After startApp(), initialDiagnostic=42 and current Form 'Form Probe' is shown with Status: Ready and Phase: Initial. The first phase checks append(Item) indices, get/size identity, Item labels, StringItem text, getTitle/isShown/getCurrent, duplicate same-Form and cross-Form ownership IllegalStateException, null append NullPointerException, and invalid get/delete IndexOutOfBoundsException. pauseApp() changes visible labels/texts to Paused status, Paused: awaiting resume, Pause phase, and Paused; pauseDiagnostic=42. The next startApp() validates that state, then append(String) creates a real StringItem with null label and text Transfer text; set(0,phase) releases that old StringItem so it can be appended again; insert(1,status) preserves item order; duplicate moved items remain rejected; deleteAll releases items so they can be appended to the main Form again. resumeDiagnostic=42 after restoring the two main items as Status: Resumed: verified and Phase: Complete. All displayed text is ASCII. Form remains the declared type of the visible field while its instance is FormProbeScreen; the subclass constructor fields and overridden size() are checked through lifecycle phases and virtual calls. The transfer form remains a base Form. No Commands, listeners or rich item styles are used."
+    },
+    {
+      "path": "lcdui-text-field-48_0.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP TextField and ItemStateListener MIDlet with compile-only public API declarations; API classes are excluded from the JAR",
+      "sources": [
+        {
+          "path": "java/TextFieldStateMidlet.java",
+          "bytes": 6717,
+          "sha256": "9e176879c49bfb94b0e56a39bee2316897a78e0a103cf6eea64c680ac0ec6c1b",
+          "compiler_input_sha256": "9e176879c49bfb94b0e56a39bee2316897a78e0a103cf6eea64c680ac0ec6c1b"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Displayable.java",
+          "bytes": 294,
+          "sha256": "df3c22701e8aa527c1e073a6a0aa09000e8f1d720fe30d8f0fd649df3c86bafa",
+          "compiler_input_sha256": "df3c22701e8aa527c1e073a6a0aa09000e8f1d720fe30d8f0fd649df3c86bafa"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Screen.java",
+          "bytes": 267,
+          "sha256": "447c057d8d1da0fa28a19dd39aa1e901004db1e87088ca8d63012b6b8336976e",
+          "compiler_input_sha256": "447c057d8d1da0fa28a19dd39aa1e901004db1e87088ca8d63012b6b8336976e"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Item.java",
+          "bytes": 312,
+          "sha256": "45726be591121f0f5e9f44ef99d60de048a780a740f89a8019e2aa38be6264ac",
+          "compiler_input_sha256": "45726be591121f0f5e9f44ef99d60de048a780a740f89a8019e2aa38be6264ac"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/StringItem.java",
+          "bytes": 357,
+          "sha256": "72397d95fd81bc2b3f10857076c319bbc0ea2b7fef9d3574624e071374c01379",
+          "compiler_input_sha256": "72397d95fd81bc2b3f10857076c319bbc0ea2b7fef9d3574624e071374c01379"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/TextField.java",
+          "bytes": 777,
+          "sha256": "cedaf4003fbd4458860800d22574f43ae5c5f902c826f3b121a686962a4398fc",
+          "compiler_input_sha256": "cedaf4003fbd4458860800d22574f43ae5c5f902c826f3b121a686962a4398fc"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/ItemStateListener.java",
+          "bytes": 228,
+          "sha256": "039a1e9bba481908586d823c9fef880739234997077654c85e7ff9a2268aa0a8",
+          "compiler_input_sha256": "039a1e9bba481908586d823c9fef880739234997077654c85e7ff9a2268aa0a8"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Form.java",
+          "bytes": 675,
+          "sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3",
+          "compiler_input_sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Display.java",
+          "bytes": 418,
+          "sha256": "7100f82a6f4bdf132b4e5703be04d4c75e036682c19a748ae53427a2ebb7b1f0",
+          "compiler_input_sha256": "7100f82a6f4bdf132b4e5703be04d4c75e036682c19a748ae53427a2ebb7b1f0"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "bytes": 430,
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011",
+          "compiler_input_sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "bytes": 266,
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813",
+          "compiler_input_sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match compiler input bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/text-field-48-classes target/text-field-input/api-form/javax/microedition/lcdui/Displayable.java target/text-field-input/api-form/javax/microedition/lcdui/Screen.java target/text-field-input/api-form/javax/microedition/lcdui/Item.java target/text-field-input/api-form/javax/microedition/lcdui/StringItem.java target/text-field-input/api-form/javax/microedition/lcdui/TextField.java target/text-field-input/api-form/javax/microedition/lcdui/ItemStateListener.java target/text-field-input/api-form/javax/microedition/lcdui/Form.java target/text-field-input/api-form/javax/microedition/lcdui/Display.java target/text-field-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/text-field-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/text-field-input/java/TextFieldStateMidlet.java",
+      "packaging": "python tests/fixtures/generate_lcdui_text_field.py target/text-field-48-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact one-class allowlist; compile-only API stubs excluded",
+      "generator_sha256": "fc5fa1d349e3d12fbfa1e20c21386ec731924fd573bc06495e4f90818c8cba54",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "specification": "MIDP 2.0 (JSR 118) public API signatures and behavior for MIDlet, Display/Displayable, Screen/Form, Item/StringItem, TextField and ItemStateListener. TextField null values, maximum-size truncation and validation, plus application-change listener suppression follow the public API contract. Oracle API documentation: https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/TextField.html and https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/ItemStateListener.html",
+      "classes": [
+        {
+          "path": "TextFieldStateMidlet.class",
+          "bytes": 3772,
+          "sha256": "f56f7ed50810daee2b32e71a205503a14c2261c617aa3aece3ab39901cb7fe38"
+        }
+      ],
+      "bytes": 3922,
+      "sha256": "41358722073fe5a61d4de8cd8cd7f42e578020a1bac9c79cbbc1ab11197d3373",
+      "expected": "After startApp(), initialDiagnostic=42 with visible Form \"TextField Probe\" and ordered items Any (ANY, empty, max 10, size 0), Digits (NUMERIC, \"12\", max 6, size 2), Locked (initially empty, max 6, PASSWORD|UNEDITABLE flags), and Callback (\"Ready\"). After listener registration, the guest checks invalid zero-size construction throws IllegalArgumentException; application setString(null) empties fields; setMaxSize(6) truncates \"abcdefghi\" to \"abcdef\"; setting Any to \"ready\" then changing constraints to NUMERIC clears incompatible text and size, and restoring ANY allows final Any=\"ready\"/size 5; numeric \"-7\" followed by setMaxSize(1) throws IllegalArgumentException and preserves its prior text and capacity; final Digits=\"42\"/size 2 and programmatic Locked=\"secret\"/size 6. programmaticDiagnostic=42 only if these checks pass with itemStateChangedCalls=0, lastChangedItem/text null and Callback still Ready. On host-driven itemStateChanged(anyField), the public callback increments itemStateChangedCalls, sets callbackStage=1 after the increment and before lastChangedItem assignment (checkpoint seam), records the Item and its current text, then completes at callbackStage=2 and sets Callback=\"Any changed\". callbackDiagnostic=42 only for the first Any callback whose text is \"edit\". Numeric callbacks record their Item/text and display \"Digits changed\"."
     }
   ]
 }

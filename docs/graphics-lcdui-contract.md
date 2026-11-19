@@ -719,11 +719,42 @@ validates reciprocal ownership and preserves the selected screen, pixels
 and scroll position. The original Form MIDlet fixture exercises dynamic
 list and text changes and a fresh-process checkpoint.
 
-This slice covers the default StringItem appearance. Item interaction,
-focus, text editing, ItemStateListener delivery, explicit layout
-directives and Form commands are outside the admitted behavior. Application
-subclasses of Form and StringItem retain their own instance fields beside
-the inherited screen or item state.
+The static Form slice uses the default StringItem appearance. Application
+subclasses of Form, StringItem and TextField retain their instance fields
+beside the inherited state.
+
+## TextField and item changes
+
+A Form also admits TextField items. Guest methods support construction,
+String access, size and capacity, and constraints. Capacity counts UTF-16
+code units and Kilox assigns at most 4,096 units. A null String produces an
+empty value. Changing capacity truncates the value when the resulting prefix
+satisfies the constraint. An invalid prefix raises IllegalArgumentException
+and preserves both the value and capacity. Changing constraints clears a
+value incompatible with the newly assigned constraint. The runtime checks
+NUMERIC and DECIMAL grammar. It preserves programmatic text for EMAILADDR,
+PHONENUMBER and URL, for which this slice has no device input mode.
+[TextField contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/TextField.html)
+
+SchedulerMachine.visible_text_fields enumerates the shown Form's TextFields
+in item order with session-scoped handles. HeadlessSession.edit_text_field
+and MidletRuntime.edit_text_field commit a complete UTF-16 edit for a
+foreground field. The MIDlet entry point requires an active MIDlet. A
+pending UI callback defers another edit with ContextStillActive. UNEDITABLE
+blocks user edits and uses dimmed text in the raster. Password text is
+masked in the raster and omitted from field metadata. The guest String
+remains part of the heap and checkpoint. The host supplies its own editor. Caret navigation, input
+method hints, direct char-array editing, explicit layout and Form commands
+remain open.
+
+A changed value from the user delivers itemStateChanged(Item) to the
+Form's registered ItemStateListener. Assignments from application code and
+submissions of identical text leave that callback idle. Deliveries share
+the LCDUI callback lane. Scheduler checkpoint profile 37 preserves the
+value, constraints, Form listener, and any pending or running delivery.
+Fresh-process tests restore both queued and partially executed callbacks
+and compare their final state and pixels.
+[ItemStateListener contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/ItemStateListener.html)
 
 ## Canvas commands
 

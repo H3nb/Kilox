@@ -211,6 +211,22 @@ impl<'a> HeadlessSession<'a> {
         self.scheduler.activate_command(displayable, command)
     }
 
+    /// Commits user text in a TextField on the foreground Form.
+    ///
+    /// Returns true for a change and false if the edit leaves the value intact.
+    /// A registered ItemStateListener runs through the same UI lane as other
+    /// callbacks. ContextStillActive allows retry at the next UI boundary.
+    pub fn edit_text_field(
+        &mut self,
+        field: HostObjectHandle,
+        text: &[u16],
+    ) -> Result<bool, SchedulerActivationError> {
+        if self.is_paused() {
+            return Err(SchedulerActivationError::Paused);
+        }
+        self.scheduler.edit_text_field(field, text)
+    }
+
     /// Sets the host foreground grant at the next UI callback boundary.
     /// A denial remains binding across guest requests and restore; pause defers delivery.
     pub fn set_foreground(&mut self, foreground: bool) -> Result<(), SchedulerActivationError> {

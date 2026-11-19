@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Guest-owned high-level screen and item state.
 
-use super::{form_binding::Call, *};
+use super::{form_binding::Call, text_field_value as text_field, *};
 use crate::surface::Surface;
 
 const NAMES: &[&[u8]] = &[
@@ -11,11 +11,16 @@ const NAMES: &[&[u8]] = &[
     b"javax/microedition/lcdui/StringItem",
 ];
 
-pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> bool {
+const TEXT_FIELD_NAMES: &[&[u8]] = &[
+    b"javax/microedition/lcdui/TextField",
+    b"javax/microedition/lcdui/ItemStateListener",
+];
+pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>], text: bool) -> bool {
+    let names = if text { TEXT_FIELD_NAMES } else { NAMES };
     classes.iter().any(|class| {
         let uses_descriptor = |index| {
             class.utf8_bytes(index).is_some_and(|descriptor| {
-                NAMES.iter().any(|api| {
+                names.iter().any(|api| {
                     descriptor.windows(api.len() + 2).any(|part| {
                         part[0] == b'L'
                             && part[part.len() - 1] == b';'
@@ -26,7 +31,7 @@ pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> bool {
         };
         class.constant_pool.iter().any(|entry| match entry {
             Constant::Class { name_index } => class.utf8_bytes(*name_index).is_some_and(|name| {
-                NAMES.contains(&name) || name.starts_with(b"[") && uses_descriptor(*name_index)
+                names.contains(&name) || name.starts_with(b"[") && uses_descriptor(*name_index)
             }),
             Constant::NameAndType {
                 descriptor_index, ..
@@ -44,9 +49,16 @@ pub(super) fn uses(program: &IntProgram) -> bool {
     program.class_environment.class(ClassId::Form).is_some()
 }
 
+pub(super) fn uses_text(program: &IntProgram) -> bool {
+    program
+        .class_environment
+        .class(ClassId::TextField)
+        .is_some()
+}
+
 pub(super) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> Option<ClassId> {
     environment.class(ClassId::Form)?;
-    [ClassId::Form, ClassId::StringItem]
+    [ClassId::Form, ClassId::StringItem, ClassId::TextField]
         .into_iter()
         .find(|&base| environment.is_class_assignable(class, base))
 }
@@ -56,16 +68,24 @@ pub(super) struct FormState {
     pub fields: Vec<Value>,
     pub title: Option<ObjectId>,
     pub items: Vec<ObjectId>,
+    pub listener: Option<ObjectId>,
     pub scroll: u32,
     pub dirty: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(super) struct StringItemState {
+pub(super) struct ItemState {
     pub fields: Vec<Value>,
     pub label: Option<ObjectId>,
     pub text: Option<ObjectId>,
     pub owner: Option<ObjectId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct TextFieldState {
+    pub item: ItemState,
+    pub max_size: usize,
+    pub constraints: i32,
 }
 
 pub(super) fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&FormState> {
@@ -82,22 +102,37 @@ pub(super) fn get_mut(objects: &mut [ObjectRecord], id: ObjectId) -> Option<&mut
     }
 }
 
-fn item(objects: &[ObjectRecord], id: ObjectId) -> Option<&StringItemState> {
+fn item(objects: &[ObjectRecord], id: ObjectId) -> Option<&ItemState> {
     match &heap_object(objects, id)?.body {
         ObjectBody::StringItem(state) => Some(state),
+        ObjectBody::TextField(state) => Some(&state.item),
         _ => None,
     }
 }
 
-fn item_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut StringItemState {
-    let ObjectBody::StringItem(state) = &mut heap_object_mut(objects, id).expect("live item").body
-    else {
-        unreachable!("verified StringItem");
-    };
-    state
+fn item_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut ItemState {
+    match &mut heap_object_mut(objects, id).expect("live item").body {
+        ObjectBody::StringItem(state) => state,
+        ObjectBody::TextField(state) => &mut state.item,
+        _ => unreachable!("verified Item"),
+    }
 }
 
-fn string(objects: &[ObjectRecord], id: Option<ObjectId>) -> Option<&[u16]> {
+pub(super) fn field(objects: &[ObjectRecord], id: ObjectId) -> Option<&TextFieldState> {
+    match &heap_object(objects, id)?.body {
+        ObjectBody::TextField(state) => Some(state),
+        _ => None,
+    }
+}
+
+fn field_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut TextFieldState {
+    match &mut heap_object_mut(objects, id).expect("live TextField").body {
+        ObjectBody::TextField(state) => state,
+        _ => unreachable!("verified TextField"),
+    }
+}
+
+pub(super) fn string(objects: &[ObjectRecord], id: Option<ObjectId>) -> Option<&[u16]> {
     match &heap_object(objects, id?)?.body {
         ObjectBody::String { value, .. } => Some(value.as_units()),
         _ => None,
@@ -117,7 +152,19 @@ pub(super) fn paint(
     let form = get(objects, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
     let rows = form.items.iter().map(|&id| {
         let item = item(objects, id).expect("live Form item");
-        (string(objects, item.label), string(objects, item.text))
+        let constraints = field(objects, id).map_or(0, |field| field.constraints);
+        let text = string(objects, item.text).map(|units| {
+            if constraints & text_field::PASSWORD != 0 {
+                &text_field::PASSWORD_MASK[..units.len()]
+            } else {
+                units
+            }
+        });
+        form_render::ItemRow {
+            label: string(objects, item.label),
+            text,
+            read_only: constraints & text_field::UNEDITABLE != 0,
+        }
     });
     let scroll = form_render::render(screen, string(objects, form.title), rows, scroll)?;
     let form = get_mut(objects, id).expect("live Form");
@@ -132,6 +179,43 @@ fn nullable_object(value: Value) -> Option<ObjectId> {
         Value::Object(id) => Some(id),
         _ => unreachable!("verified reference"),
     }
+}
+
+fn int(value: Value) -> i32 {
+    match value {
+        Value::Int(value) => value,
+        _ => unreachable!("verified int"),
+    }
+}
+
+const INVALID_TEXT: LcduiFault = LcduiFault::Guest(ClassId::IllegalArgumentException);
+
+fn string_fault(error: StringFault) -> LcduiFault {
+    match error {
+        StringFault::Guest(class) => LcduiFault::Guest(class),
+        StringFault::Host(error) => LcduiFault::Host(error),
+    }
+}
+
+pub(super) fn allocation_need(
+    call: Call,
+    frame: &IntFrame,
+    objects: &[ObjectRecord],
+) -> gc::AllocationNeed {
+    let requested = match (call, frame.stack.as_slice()) {
+        (Call::SetMaxSize, [.., Value::Object(id), Value::Int(size)]) => field(objects, *id)
+            .and_then(|field| string(objects, field.item.text))
+            .map(|units| (*size, units.len())),
+        (Call::TextFieldInit, [.., Value::Object(text), Value::Int(size), Value::Int(_)]) => {
+            string(objects, Some(*text)).map(|units| (*size, units.len()))
+        }
+        _ => None,
+    };
+    requested
+        .and_then(|(size, len)| text_field::capacity(size).filter(|&limit| len > limit))
+        .map_or(gc::AllocationNeed::Object, |limit| {
+            gc::AllocationNeed::String(limit * 2)
+        })
 }
 
 fn index(value: Value, len: usize, insertion: bool) -> Result<usize, LcduiFault> {
@@ -154,7 +238,7 @@ impl IntMachine {
     ) -> Step {
         let len = call.parameters().len() + 1;
         let base = self.frames[current].stack.len() - len;
-        let mut arguments = [Value::Null; 3];
+        let mut arguments = [Value::Null; 5];
         arguments[..len].copy_from_slice(&self.frames[current].stack[base..]);
         match self.call_form(call, &arguments[..len]) {
             Ok(result) => {
@@ -192,6 +276,20 @@ impl IntMachine {
                 item.text = nullable_object(args[2]);
                 Ok(None)
             }
+            Call::SetItemStateListener => {
+                get_mut(&mut self.objects, receiver)
+                    .expect("live Form")
+                    .listener = nullable_object(args[1]);
+                Ok(None)
+            }
+            Call::TextFieldInit
+            | Call::GetString
+            | Call::SetString
+            | Call::GetMaxSize
+            | Call::SetMaxSize
+            | Call::TextSize
+            | Call::GetConstraints
+            | Call::SetConstraints => self.call_text_field(call, receiver, args),
             Call::GetLabel | Call::GetText => {
                 let item = item(&self.objects, receiver).expect("live item");
                 let value = if call == Call::GetLabel {
@@ -243,6 +341,124 @@ impl IntMachine {
             Call::AppendItem | Call::Insert | Call::Set | Call::AppendString => {
                 self.put_form_item(call, receiver, args)
             }
+        }
+    }
+
+    fn call_text_field(
+        &mut self,
+        call: Call,
+        receiver: ObjectId,
+        args: &[Value],
+    ) -> Result<Option<Value>, LcduiFault> {
+        let state = field(&self.objects, receiver).expect("live TextField");
+        let current = state.item.text;
+        let units = string(&self.objects, current).unwrap_or_default();
+        let constraints = state.constraints;
+        let max_size = state.max_size;
+        match call {
+            Call::TextFieldInit => {
+                let text = nullable_object(args[2]);
+                let requested = int(args[3]);
+                let max_size = text_field::capacity(requested).ok_or(INVALID_TEXT)?;
+                let constraints = int(args[4]);
+                self.validate_text_field(text, requested as usize, constraints)?;
+                let units = string(&self.objects, text).unwrap_or_default();
+                let text = if units.len() > max_size {
+                    let prefix = &units[..max_size];
+                    if text_field::valid_text(constraints, prefix) {
+                        let value = JavaString::from_units(prefix)
+                            .map_err(|error| string_fault(error.into()))?;
+                        self.allocate_string(value, false).map_err(string_fault)?
+                    } else {
+                        self.nonnull_text(None)?
+                    }
+                } else {
+                    self.nonnull_text(text)?
+                };
+                let field = field_mut(&mut self.objects, receiver);
+                field.item.label = nullable_object(args[1]);
+                field.item.text = Some(text);
+                field.max_size = max_size;
+                field.constraints = constraints;
+                Ok(None)
+            }
+            Call::GetString => Ok(Some(Value::Object(
+                current.ok_or(ExecutionError::InvalidHeapState)?,
+            ))),
+            Call::TextSize => Ok(Some(Value::Int(units.len() as i32))),
+            Call::GetConstraints => Ok(Some(Value::Int(constraints))),
+            Call::GetMaxSize => Ok(Some(Value::Int(max_size as i32))),
+            Call::SetString => {
+                let text = nullable_object(args[1]);
+                self.validate_text_field(text, max_size, constraints)?;
+                let id = self.nonnull_text(text)?;
+                self.update_text_field(receiver, id);
+                Ok(None)
+            }
+            Call::SetMaxSize => {
+                let max_size = text_field::capacity(int(args[1])).ok_or(INVALID_TEXT)?;
+                if units.len() > max_size {
+                    let prefix = &units[..max_size];
+                    if !text_field::valid_text(constraints, prefix) {
+                        return Err(INVALID_TEXT);
+                    }
+                    let value = JavaString::from_units(prefix)
+                        .map_err(|error| string_fault(error.into()))?;
+                    let id = self.allocate_string(value, false).map_err(string_fault)?;
+                    self.update_text_field(receiver, id);
+                }
+                field_mut(&mut self.objects, receiver).max_size = max_size;
+                Ok(Some(Value::Int(max_size as i32)))
+            }
+            Call::SetConstraints => {
+                let constraints = int(args[1]);
+                if !text_field::valid_constraints(constraints) {
+                    return Err(INVALID_TEXT);
+                }
+                if !text_field::valid_text(constraints, units) {
+                    let id = self.nonnull_text(None)?;
+                    self.update_text_field(receiver, id);
+                }
+                let field = field_mut(&mut self.objects, receiver);
+                field.constraints = constraints;
+                if let Some(owner) = field.item.owner {
+                    get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
+                }
+                Ok(None)
+            }
+            _ => unreachable!("TextField call"),
+        }
+    }
+
+    fn validate_text_field(
+        &self,
+        text: Option<ObjectId>,
+        max_size: usize,
+        constraints: i32,
+    ) -> Result<(), LcduiFault> {
+        let units = string(&self.objects, text).unwrap_or_default();
+        if !text_field::valid_constraints(constraints)
+            || units.len() > max_size
+            || !text_field::valid_text(constraints, units)
+        {
+            return Err(INVALID_TEXT);
+        }
+        Ok(())
+    }
+
+    fn nonnull_text(&mut self, text: Option<ObjectId>) -> Result<ObjectId, LcduiFault> {
+        if let Some(id) = text.or_else(|| self.canonical_string(&[])) {
+            return Ok(id);
+        }
+        self.allocate_string(JavaString::empty(), true)
+            .map_err(string_fault)
+    }
+
+    pub(super) fn update_text_field(&mut self, id: ObjectId, text: ObjectId) {
+        let field = field_mut(&mut self.objects, id);
+        field.item.text = Some(text);
+        if let Some(owner) = field.item.owner {
+            get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
         }
     }
 
@@ -304,6 +520,7 @@ impl IntMachine {
 pub(super) fn encode(
     writer: &mut CheckpointWriter,
     body: &ObjectBody,
+    text_fields: bool,
 ) -> Result<(), CheckpointError> {
     let optional = |writer: &mut CheckpointWriter, id: Option<ObjectId>| {
         writer.object_id(id.unwrap_or(ObjectId(0)))
@@ -311,6 +528,9 @@ pub(super) fn encode(
     match body {
         ObjectBody::Form(form) => {
             optional(writer, form.title)?;
+            if text_fields {
+                optional(writer, form.listener)?;
+            }
             writer.u32(form.scroll as usize)?;
             writer.u8(u8::from(form.dirty))?;
             writer.u16(form.items.len())?;
@@ -319,10 +539,17 @@ pub(super) fn encode(
             }
             encode_instance_fields(writer, &form.fields)?;
         }
-        ObjectBody::StringItem(item) => {
+        ObjectBody::StringItem(item) | ObjectBody::TextField(TextFieldState { item, .. }) => {
             optional(writer, item.label)?;
             optional(writer, item.text)?;
             optional(writer, item.owner)?;
+            if let ObjectBody::TextField(field) = body {
+                if !text_fields {
+                    return Err(CheckpointError::InvalidObjectGraph);
+                }
+                writer.u16(field.max_size)?;
+                writer.i32(field.constraints)?;
+            }
             encode_instance_fields(writer, &item.fields)?;
         }
         _ => return Err(CheckpointError::InvalidObjectGraph),
@@ -333,6 +560,7 @@ pub(super) fn encode(
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     class: ClassId,
+    text_fields: bool,
 ) -> Result<ObjectBody, CheckpointError> {
     fn optional(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, CheckpointError> {
         let id = reader.object_id()?;
@@ -341,6 +569,7 @@ pub(super) fn decode(
     match class {
         ClassId::Form => {
             let title = optional(reader)?;
+            let listener = if text_fields { optional(reader)? } else { None };
             let scroll = reader.u32()? as u32;
             let dirty = match reader.u8()? {
                 0 => false,
@@ -358,22 +587,46 @@ pub(super) fn decode(
             Ok(ObjectBody::Form(FormState {
                 fields: decode_instance_fields(reader)?,
                 title,
+                listener,
                 items,
                 scroll,
                 dirty,
             }))
         }
-        ClassId::StringItem => Ok(ObjectBody::StringItem(StringItemState {
+        ClassId::StringItem => Ok(ObjectBody::StringItem(ItemState {
             label: optional(reader)?,
             text: optional(reader)?,
             owner: optional(reader)?,
             fields: decode_instance_fields(reader)?,
         })),
+        ClassId::TextField if text_fields => {
+            let label = optional(reader)?;
+            let text = optional(reader)?;
+            let owner = optional(reader)?;
+            let max_size = reader.u16()?;
+            let constraints = reader.i32()?;
+            let fields = decode_instance_fields(reader)?;
+            Ok(ObjectBody::TextField(TextFieldState {
+                item: ItemState {
+                    fields,
+                    label,
+                    text,
+                    owner,
+                },
+                max_size,
+                constraints,
+            }))
+        }
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
 }
 
-pub(super) fn valid(base: ClassId, record: &ObjectRecord, objects: &[ObjectRecord]) -> bool {
+pub(super) fn valid(
+    base: ClassId,
+    record: &ObjectRecord,
+    objects: &[ObjectRecord],
+    environment: &ClassEnvironment,
+) -> bool {
     let live_string = |id| {
         heap_object(objects, id).is_some_and(|object| {
             object.construction_complete
@@ -384,29 +637,45 @@ pub(super) fn valid(base: ClassId, record: &ObjectRecord, objects: &[ObjectRecor
     if record.throwable_trace.is_some() {
         return false;
     }
+    let valid_item = |item: &ItemState| {
+        item.label.is_none_or(live_string)
+            && item.text.is_none_or(live_string)
+            && item.owner.is_none_or(|id| {
+                heap_object(objects, id).is_some_and(|object| {
+                    object.construction_complete
+                        && matches!(&object.body, ObjectBody::Form(form) if form.items.contains(&record.id))
+                })
+            })
+    };
     match (base, &record.body) {
         (ClassId::Form, ObjectBody::Form(form)) => {
             let max_lines = (strings::MAX_STRING_BYTES / 2 + 1) * MAX_OBJECTS * 2;
             form.title.is_none_or(live_string)
+                && form.listener.is_none_or(|id| {
+                    heap_object(objects, id).is_some_and(|object| {
+                        object.construction_complete
+                            && environment.is_assignable(object.class, ClassId::ItemStateListener)
+                    })
+                })
                 && form.items.len() < MAX_OBJECTS
                 && form.scroll as usize <= max_lines
                 && form.items.iter().enumerate().all(|(i, &id)| {
                     !form.items[..i].contains(&id)
                         && heap_object(objects, id).is_some_and(|object| {
                             object.construction_complete
-                                && matches!(&object.body, ObjectBody::StringItem(item)
-                                    if item.owner == Some(record.id))
+                                && item(objects, id)
+                                    .is_some_and(|item| item.owner == Some(record.id))
                         })
                 })
         }
-        (ClassId::StringItem, ObjectBody::StringItem(item)) => {
-            item.label.is_none_or(live_string)
-                && item.text.is_none_or(live_string)
-                && item.owner.is_none_or(|id| {
-                    heap_object(objects, id).is_some_and(|object| {
-                        object.construction_complete
-                            && matches!(&object.body, ObjectBody::Form(form) if form.items.contains(&record.id))
-                    })
+        (ClassId::StringItem, ObjectBody::StringItem(item)) => valid_item(item),
+        (ClassId::TextField, ObjectBody::TextField(field)) => {
+            valid_item(&field.item)
+                && (1..=text_field::MAX_CAPACITY).contains(&field.max_size)
+                && text_field::valid_constraints(field.constraints)
+                && string(objects, field.item.text).is_some_and(|units| {
+                    units.len() <= field.max_size
+                        && text_field::valid_text(field.constraints, units)
                 })
         }
         _ => false,
@@ -428,6 +697,42 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_text_field_requires_a_value_compatible_with_its_capacity_and_constraints() {
+        let mut objects = vec![
+            record(
+                1,
+                ClassId::TextField,
+                ObjectBody::TextField(TextFieldState {
+                    item: ItemState {
+                        text: Some(ObjectId(2)),
+                        ..ItemState::default()
+                    },
+                    max_size: 2,
+                    constraints: 2,
+                }),
+            ),
+            record(
+                2,
+                ClassId::String,
+                ObjectBody::String {
+                    value: JavaString::from_units(&[b'-' as u16, b'7' as u16]).unwrap(),
+                    interned: false,
+                },
+            ),
+        ];
+        let environment = ClassEnvironment::bootstrap();
+        let valid_field = |objects: &[ObjectRecord]| {
+            valid(ClassId::TextField, &objects[0], objects, &environment)
+        };
+        assert!(valid_field(&objects));
+        field_mut(&mut objects, ObjectId(1)).max_size = 1;
+        assert!(!valid_field(&objects));
+        field_mut(&mut objects, ObjectId(1)).max_size = 2;
+        field_mut(&mut objects, ObjectId(1)).item.text = None;
+        assert!(!valid_field(&objects));
+    }
+
+    #[test]
     fn checkpoint_form_and_item_must_agree_about_ownership() {
         let mut objects = vec![
             record(
@@ -441,24 +746,30 @@ mod tests {
             record(
                 2,
                 ClassId::StringItem,
-                ObjectBody::StringItem(StringItemState {
+                ObjectBody::StringItem(ItemState {
                     owner: Some(ObjectId(1)),
-                    ..StringItemState::default()
+                    ..ItemState::default()
                 }),
             ),
         ];
+        let environment = ClassEnvironment::bootstrap();
         assert!(objects
             .iter()
-            .all(|record| valid(record.class, record, &objects)));
+            .all(|record| valid(record.class, record, &objects, &environment)));
         item_mut(&mut objects, ObjectId(2)).owner = None;
-        assert!(!valid(ClassId::Form, &objects[0], &objects));
+        assert!(!valid(ClassId::Form, &objects[0], &objects, &environment));
         item_mut(&mut objects, ObjectId(2)).owner = Some(ObjectId(1));
         get_mut(&mut objects, ObjectId(1))
             .unwrap()
             .items
             .push(ObjectId(2));
-        assert!(!valid(ClassId::Form, &objects[0], &objects));
+        assert!(!valid(ClassId::Form, &objects[0], &objects, &environment));
         get_mut(&mut objects, ObjectId(1)).unwrap().items.clear();
-        assert!(!valid(ClassId::StringItem, &objects[1], &objects));
+        assert!(!valid(
+            ClassId::StringItem,
+            &objects[1],
+            &objects,
+            &environment
+        ));
     }
 }

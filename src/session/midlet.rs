@@ -391,6 +391,21 @@ impl<'a> MidletRuntime<'a> {
             .map_err(MidletError::Activation)
     }
 
+    /// Commits user text in a TextField on the foreground Form of an active MIDlet.
+    pub fn edit_text_field(
+        &mut self,
+        field: HostObjectHandle,
+        text: &[u16],
+    ) -> Result<bool, MidletError> {
+        self.check_request()?;
+        if self.state() != Some(MidletState::Active) {
+            return Err(MidletError::InvalidState);
+        }
+        self.session
+            .edit_text_field(field, text)
+            .map_err(MidletError::Activation)
+    }
+
     /// Queues logical key input; emulator pause preserves it without delivery.
     pub fn enqueue_input(&mut self, input: super::TimedInput) -> Result<(), TimelineError> {
         self.session.enqueue_input(input)

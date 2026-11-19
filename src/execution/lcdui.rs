@@ -1208,6 +1208,7 @@ mod tests {
             floats: false,
             typed_arrays: false,
             forms: false,
+            text_fields: false,
             byte_io: false,
             strings: false,
             commands: false,
