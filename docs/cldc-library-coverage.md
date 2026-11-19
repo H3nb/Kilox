@@ -145,10 +145,10 @@ the CLDC class library. The distinctions below are source-level observations.
   below provide bounded construction/error paths, not those types' full APIs.
 - `System` is not a bootstrapped class. The exact
   `System.arraycopy(Object,int,Object,int,int)` reference is specially lowered
-  to the VM's array-copy operation for the supported primitive arrays and exact
-  `Object[]`. That single intrinsic does not implement the rest of `System`.
-- The represented arrays are `int[]`, `byte[]`, `char[]`, and the exact
-  `Object[]` subset described in the [execution contract](wp02-execution-contract.md#local-reference-array-execution).
+  to the VM's [array-copy operation](wp02-execution-contract.md#local-systemarraycopy-and-wider-calls)
+  for supported arrays.
+- The represented arrays include `int[]`, `byte[]`, `char[]`, `short[]`,
+  `boolean[]`, and the [typed reference array subset](wp02-execution-contract.md#local-reference-array-execution).
   The bounded String and StringBuffer bindings below preserve code units
   and guest identities.
 - `java.io` has [byte input](#guest-byte-input), [memory-only output](#memory-only-byte-array-output),
@@ -165,8 +165,8 @@ the six constructors `Object.<init>()V`, `Throwable.<init>()V`,
 `Exception.<init>()V`, `RuntimeException.<init>()V`,
 `NullPointerException.<init>()V`, `IllegalMonitorStateException.<init>()V`,
 and the intrinsic
-`System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V` restricted to
-the available int[]/byte[]/char[] and exact Object[] kinds, plus the String subset below. Other
+`System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V` for supported arrays,
+plus the String subset below. Other
 declared baseline members have no guest bindings. `IndexOutOfBoundsException`,
 `ArrayIndexOutOfBoundsException`, `NegativeArraySizeException`,
 `ArrayStoreException`, `IllegalArgumentException`, `ArithmeticException`,
@@ -587,7 +587,7 @@ and [MIDP 2.1 Application Resource Files](https://docs.oracle.com/javame/config/
 | [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | The local [Class binding](#class-reflection-and-suite-resources) provides type queries, closed-bundle lookup and packaged resources. Static synchronization and object identity contracts still need integration. Class.newInstance requires access checks, construction and initialization. |
 | [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
-| [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Establish VM-controlled epoch-millisecond time, properties and out/err identities, VM termination policy, and VM memory-accounting values. Private collection does not bind gc; arraycopy remains limited to int[]/byte[]/char[]. Exit terminates the guest application and never returns normally; it must not become an unowned host-process action. |
+| [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Establish VM-controlled epoch-millisecond time, properties and out/err identities, VM termination policy, and VM memory-accounting values. Private collection does not bind gc. Exit terminates the guest application and never returns normally; it must not become an unowned host-process action. |
 | [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) / [Math](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Math.html) | Implement F/D execution and conversions, NaN/signed-zero rules, canonicalizing bit conversion, and version-correct parsing/formatting and numeric accuracy. Wrapper equality/hash are not ordinary Rust float equality/hash. Integer/long abs of the minimum value returns that same negative value; host checked absolute-value behavior is not its contract. |
 | [StringBuffer](#mutable-stringbuffer) | The bound constructor, append and conversion preserve mutable UTF-16 content, per-instance ordering and independent String results. The remaining surface includes observable length and capacity, char[] transfer, primitive and object conversion, and additional mutations. Later method-detail gaps are explicit above. |
 | [Reference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/Reference.html) / [WeakReference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/WeakReference.html) | Integrate weak reachability and atomic clearing with GC, instead of tracing referents as strong fields. get/clear and restored cleared/referent state need VM-owned identities. Reference may not be directly subclassed; no reference queue or enqueue API belongs to this baseline. |
