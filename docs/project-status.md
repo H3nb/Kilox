@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `e4f8799` passed formatting,
-strict all-target Clippy and 558 tests in the locked offline Cargo suite on
+runtime. The application and test code at `7343e3e` passed formatting,
+strict all-target Clippy and 560 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -48,6 +48,11 @@ Windows MSVC.
   virtual `InputStream` reads, partial transfers after an I/O fault and
   byte-array streams with a shared backing array. A fresh process recovers
   the marked stream and its array alias.
+- [Data input](cldc-library-coverage.md#data-input) supports primitive binary
+  reads, `readFully`, `skipBytes` and modified UTF-8 through `DataInput`.
+  A fresh process resumes a suspended `readInt()`. Ten local packages
+  reference `DataInputStream` while their launch results retain the
+  distribution below.
 - The [Canvas and Form command path](graphics-lcdui-contract.md#canvas-and-form-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores registered
