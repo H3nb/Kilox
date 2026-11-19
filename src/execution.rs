@@ -11,6 +11,7 @@ mod alert_constants;
 mod byte_input;
 mod byte_io;
 mod choice;
+mod class_reflection;
 mod command;
 mod data_input;
 mod data_output;
@@ -37,6 +38,7 @@ use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use byte_io::{IoCall, IoFault, IoMethod};
 pub use choice::ChoiceGroupKind;
+use class_reflection::ClassCall;
 use command::{CommandCall, CommandConstructor};
 use game_canvas_binding::GameCanvasCall;
 use java_thread::{ThreadCall, ThreadConstructor};
@@ -324,6 +326,16 @@ pub(crate) trait SessionServiceHandler {
         None
     }
     fn consume_ui_input(&mut self) {}
+    fn resource_size(&self, _path: &str) -> Option<usize> {
+        None
+    }
+    fn read_resource(
+        &self,
+        _path: &str,
+        _limit: usize,
+    ) -> Result<Option<std::borrow::Cow<'_, [u8]>>, ExecutionError> {
+        Err(ExecutionError::SessionServiceUnavailable)
+    }
     fn rms_records(&self) -> Option<&crate::session::SessionRecords> {
         None
     }
@@ -695,6 +707,7 @@ enum Op {
     ArrayCopy,
     Lcdui(LcduiCall),
     RmsCall(RmsCall),
+    ClassCall(ClassCall),
     AddLong,
     SubtractLong,
     MultiplyLong,
@@ -778,6 +791,8 @@ enum Op {
 enum ClassId {
     Object,
     Runnable,
+    Class,
+    ClassNotFoundException,
     Thread,
     String,
     Throwable,
@@ -1347,6 +1362,7 @@ impl ClassEnvironment {
                     && !byte_input::is_class(component.id)
                     && !data_input::is_class(component.id)
                     && !data_output::is_class(component.id)
+                    && !class_reflection::is_class(component.id)
                     && !matches!(
                         component.id,
                         ClassId::NumberFormatException | ClassId::StringBuffer
@@ -1358,6 +1374,11 @@ impl ClassEnvironment {
             .chain(input_streams)
             .chain(data_input_types)
             .chain(data_output_types)
+            .chain(
+                self.bootstrap
+                    .iter()
+                    .filter(|class| class_reflection::is_class(class.id)),
+            )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
@@ -2918,6 +2939,25 @@ impl MethodProgram {
                     out.stack.push(verification_value_type(call.result()));
                     vec![index + 1]
                 }
+                Op::ClassCall(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        let parameter = match call {
+                            ClassCall::GetClass(symbolic_owner) => {
+                                ValueType::Reference(symbolic_owner)
+                            }
+                            _ => *parameter,
+                        };
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    out.stack.push(verification_value_type(call.result()));
+                    vec![index + 1]
+                }
                 Op::RmsCall(call) => {
                     for parameter in call.parameters().iter().rev() {
                         if !assignable_to(
@@ -3870,6 +3910,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::TypedArray(_)
         | ClassId::String
         | ClassId::StringBuffer
+        | ClassId::Class
         | ClassId::Image
         | ClassId::Graphics
         | ClassId::Thread
@@ -3902,7 +3943,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Exception => Some(ClassId::Throwable),
         ClassId::IoException => Some(ClassId::Exception),
         ClassId::EofException | ClassId::UtfDataFormatException => Some(ClassId::IoException),
-        ClassId::InterruptedException => Some(ClassId::Exception),
+        ClassId::InterruptedException | ClassId::ClassNotFoundException => Some(ClassId::Exception),
         ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
         ClassId::NullPointerException
         | ClassId::IllegalMonitorStateException
@@ -4046,6 +4087,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::DataInputStream
         | ClassId::DataOutput
         | ClassId::DataOutputStream
+        | ClassId::Class
+        | ClassId::ClassNotFoundException
         | ClassId::RecordStore
         | ClassId::RecordStoreException
         | ClassId::RecordStoreNotFoundException
@@ -4176,6 +4219,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
     match class {
         ClassId::Object => Some("java.lang.Object"),
         ClassId::Runnable => Some("java.lang.Runnable"),
+        ClassId::Class => Some("java.lang.Class"),
+        ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
         ClassId::String => Some("java.lang.String"),
         ClassId::StringBuffer => Some("java.lang.StringBuffer"),
         ClassId::Throwable => Some("java.lang.Throwable"),
@@ -6328,6 +6373,7 @@ fn build_class_environment(
     io_exception::register(&mut environment);
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
+    class_reflection::register_classes(&mut environment);
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
     let (form_referenced, text_fields, choices, alerts) = if midlet {
@@ -6806,14 +6852,16 @@ fn build_class_environment(
     } else {
         rebuild_instance_layouts(&mut environment, &mut fields)?;
     }
-    if class_files.iter().any(|class| {
-        class.constant_pool.iter().any(|constant| {
-            matches!(
-                constant, Constant::Class { name_index }
-                    if class.utf8_bytes(*name_index) == Some(byte_input::BUFFER_NAME)
-            )
+    if allow_session_services && class_reflection::resource_referenced(class_files)
+        || class_files.iter().any(|class| {
+            class.constant_pool.iter().any(|constant| {
+                matches!(
+                    constant, Constant::Class { name_index }
+                        if class.utf8_bytes(*name_index) == Some(byte_input::BUFFER_NAME)
+                )
+            })
         })
-    }) {
+    {
         byte_input::ensure_fields(&mut environment, &mut fields, 0)?;
     }
     if class_files.iter().any(|class| {
@@ -7284,6 +7332,7 @@ fn prepare_bundle_program(
                     }
                     if info.is_interface
                         || info.is_abstract
+                        || allocated == ClassId::Class
                         || is_array_class(allocated)
                         || is_lcdui_object_class(allocated)
                     {
@@ -7365,6 +7414,15 @@ fn prepare_bundle_program(
                         method_reference(class, cp, instruction.pc)?;
                     if let Some(call) = DoubleTextCall::resolve(target_owner, name, descriptor) {
                         instruction.op = Op::DoubleText(call);
+                        continue;
+                    }
+                    if let Some(call) = ClassCall::resolve_static(target_owner, name, descriptor) {
+                        class_reflection::ensure_field(
+                            &mut environment,
+                            &mut fields,
+                            instruction.pc,
+                        )?;
+                        instruction.op = Op::ClassCall(call);
                         continue;
                     }
                     if let Some(call) = RmsCall::resolve(target_owner, name, descriptor, true) {
@@ -7587,6 +7645,17 @@ fn prepare_bundle_program(
                         let (resolved_owner, resolved_index) =
                             resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
                                 .ok_or_else(unresolved)?;
+                        if let Some(call @ ClassCall::GetClass(_)) =
+                            ClassCall::resolve_virtual(resolved_owner, owner, name, descriptor)
+                        {
+                            class_reflection::ensure_field(
+                                &mut environment,
+                                &mut fields,
+                                instruction.pc,
+                            )?;
+                            instruction.op = Op::ClassCall(call);
+                            continue;
+                        }
                         let declaration = &environment
                             .class(resolved_owner)
                             .expect("resolved owner")
@@ -7755,6 +7824,27 @@ fn prepare_bundle_program(
                             .ok_or_else(|| {
                                 error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
                             })?;
+                    if let Some(call) =
+                        ClassCall::resolve_virtual(resolved.0, symbolic_owner, name, descriptor)
+                    {
+                        if matches!(call, ClassCall::GetClass(_)) {
+                            class_reflection::ensure_field(
+                                &mut environment,
+                                &mut fields,
+                                instruction.pc,
+                            )?;
+                        }
+                        if call == ClassCall::GetResourceAsStream && !allow_session_services {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "class resources require a package session",
+                                ),
+                            ));
+                        }
+                        instruction.op = Op::ClassCall(call);
+                        continue;
+                    }
                     if resolved.0 == ClassId::RecordStore {
                         return Err(error(
                             instruction.pc,
@@ -10380,6 +10470,12 @@ impl IntMachine {
         if let Op::Form(call) = instruction.op {
             return self.step_form(current, call, instruction.pc, owns_monitor);
         }
+        if let Op::ClassCall(call) = instruction.op {
+            let services = scheduler
+                .as_ref()
+                .and_then(|context| context.session_services.as_deref());
+            return self.step_class(current, call, instruction.pc, owns_monitor, services);
+        }
         if let Op::RmsCall(call) = instruction.op {
             let services = scheduler
                 .as_mut()
@@ -11620,6 +11716,7 @@ impl IntMachine {
             | Op::CommandCall(_)
             | Op::CommandInit(_)
             | Op::RmsCall(_)
+            | Op::ClassCall(_)
             | Op::ByteIo(_)
             | Op::ByteIoInit(_)
             | Op::ByteInputInit(_)
@@ -12600,12 +12697,7 @@ impl SchedulerMachine {
             .selected
             .and_then(|id| self.context(id))
             .and_then(|context| context.frames.last())
-            .and_then(|frame| {
-                let records = services
-                    .as_deref()
-                    .and_then(SessionServiceHandler::rms_records);
-                gc::allocation_need(&self.engine, frame, records)
-            });
+            .and_then(|frame| gc::allocation_need(&self.engine, frame, services.as_deref()));
         let pressure = need.is_some_and(|need| gc::under_pressure(&self.engine, need))
             || services.is_some()
                 && self.ui_work_ready()
@@ -13741,7 +13833,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::User(index) => 0x1000 + index,
         ClassId::TypedArray(index) => 0x2000 + index,
         ClassId::Object => 1,
-        ClassId::Runnable => unreachable!("interface types have no heap objects"),
+        ClassId::Runnable => 61,
         ClassId::Throwable => 2,
         ClassId::Exception => 3,
         ClassId::RuntimeException => 4,
@@ -13797,9 +13889,12 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::UtfDataFormatException => 56,
         ClassId::DataOutputStream => 57,
         ClassId::DataOutput => 58,
-        ClassId::Screen | ClassId::Item | ClassId::ItemStateListener | ClassId::Choice => {
-            unreachable!("abstract types have no heap objects")
-        }
+        ClassId::Class => 59,
+        ClassId::ClassNotFoundException => 60,
+        ClassId::Screen => 62,
+        ClassId::Item => 63,
+        ClassId::ItemStateListener => 64,
+        ClassId::Choice => 65,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -13916,7 +14011,22 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::Command)
             .map(|_| ClassId::Command)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        30 => Err(CheckpointError::InvalidObjectGraph),
+        30 | 59..=65 => {
+            let id = match tag {
+                30 => ClassId::CommandListener,
+                59 => ClassId::Class,
+                60 => ClassId::ClassNotFoundException,
+                61 => ClassId::Runnable,
+                62 => ClassId::Screen,
+                63 => ClassId::Item,
+                64 => ClassId::ItemStateListener,
+                _ => ClassId::Choice,
+            };
+            environment
+                .class(id)
+                .map(|_| id)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         0x0100..=0x013f | 0x1040..=0x17ff => {
             let base = if tag < 0x1000 { 0x0100 } else { 0x1000 };
             let id = ClassId::User((tag - base) as u16);
@@ -14403,6 +14513,10 @@ fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) 
                         | Op::NewTypedArray(class)
                         | Op::CheckCast(class)
                         | Op::InstanceOf(class) => matches(class),
+                        Op::ClassCall(call) => {
+                            call.parameters().iter().copied().any(matches_type)
+                                || matches_type(call.result())
+                        }
                         Op::RmsCall(call) => {
                             call.parameters().iter().copied().any(matches_type)
                                 || call.result().is_some_and(matches_type)
@@ -16559,8 +16673,9 @@ fn validate_throwable_trace(
                 Op::JavaThread(call) => call.can_throw(object_class),
                 _ => false,
             };
-            let implicit_rms_fault = match instruction.op {
+            let implicit_library_fault = match instruction.op {
                 Op::RmsCall(call) => call.can_throw(object_class),
+                Op::ClassCall(call) => call.can_throw(object_class),
                 _ => false,
             };
             let implicit_io_fault = match instruction.op {
@@ -16605,7 +16720,7 @@ fn validate_throwable_trace(
                 && !implicit_cast_fault
                 && !implicit_command_fault
                 && !implicit_thread_fault
-                && !implicit_rms_fault
+                && !implicit_library_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -16649,6 +16764,7 @@ fn validate_object_graph(
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
+    class_reflection::validate_mirrors(&program.class_environment, objects)?;
     if form::uses_alerts(program) && !alert_constants::valid(program, static_fields, objects) {
         return Err(CheckpointError::InvalidObjectGraph);
     }

@@ -575,6 +575,7 @@ impl<'a> HeadlessSession<'a> {
             records: &mut self.records,
             record_slot: &mut self.record_slot,
             package_digest: &self.package_digest,
+            archive: &self.archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
             midlet,
@@ -599,6 +600,7 @@ impl<'a> HeadlessSession<'a> {
             records: &mut self.records,
             record_slot: &mut self.record_slot,
             package_digest: &self.package_digest,
+            archive: &self.archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
             midlet,
@@ -725,6 +727,7 @@ struct ServiceState<'a, 'jar> {
     records: &'a mut SessionRecords,
     record_slot: &'a mut Option<RecordSlot>,
     package_digest: &'a [u8; 32],
+    archive: &'a PackageArchive<'jar>,
     streams: &'a mut ResourceStreams<'jar>,
     timeline: &'a mut SessionTimeline,
     midlet: Option<&'a mut midlet::Lifecycle>,
@@ -746,6 +749,23 @@ fn apply_rms_mutation(
 }
 
 impl SessionServiceHandler for ServiceState<'_, '_> {
+    fn resource_size(&self, path: &str) -> Option<usize> {
+        self.archive.entry_size(path)
+    }
+
+    fn read_resource(
+        &self,
+        path: &str,
+        limit: usize,
+    ) -> Result<Option<Cow<'_, [u8]>>, ExecutionError> {
+        self.archive
+            .read_bounded(path, limit)
+            .map_err(|error| match error {
+                ArchiveError::LimitExceeded => ExecutionError::ArrayLimitExceeded,
+                _ => ExecutionError::SessionServiceRejected,
+            })
+    }
+
     fn rms_records(&self) -> Option<&SessionRecords> {
         Some(self.records)
     }

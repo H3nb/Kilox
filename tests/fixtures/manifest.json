@@ -4014,6 +4014,23 @@
       "sha256": "36d8911005a9dbd103ff99c96cc3228056553b4a0fbeba5fc3f253d74f9c7eb6",
       "expected": "answer()I returns 42 after a binary round-trip with signed values, signed zero, canonical NaN, modified UTF and array writes. Oversized UTF is rejected before writing. Close invokes flush and seals the byte-array output. The Rust test resumes mid-write in a distinct process, then verifies that a restored closed buffer still rejects writes.",
       "specification": "CLDC 1.1 DataOutput, DataOutputStream and ByteArrayOutputStream Method Detail. The close assertion follows the CLDC byte-array stream contract."
+    },
+    {
+      "path": "compiled/ResourceMidlet.class",
+      "source": "java/ResourceMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDP suite resource fixture and test assets",
+      "source_sha256": "021d22a25f06d386a762460f8d5f3247a34ae946b915cb6f86215fa7f1df618c",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "ECJ uses public OpenJDK API signatures and original compile-only MIDlet declarations. The Rust test generates the JAR and its original data entries.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/resource-classes tests/fixtures/java/ResourceMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy assets/ResourceMidlet.class from the output to tests/fixtures/compiled/ResourceMidlet.class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2192,
+      "sha256": "e2c1da1280cf92766e1a424ebac0b3cd69688545a6eebdf64c1fe9ef9b72079e",
+      "expected": "A MIDP 2.1 suite reaches Active with result 17, after Class identity and type checks, canonical resource lookup, class file exclusion, independent cursor reads and mark/reset. The Rust integration test restores the partially consumed streams in a fresh process and compares the final checkpoint.",
+      "specification": "CLDC 1.1 Class and Object public contracts; MIDP 2.1 java.lang Application Resource Files."
     }
   ]
 }

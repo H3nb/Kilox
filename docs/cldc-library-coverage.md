@@ -555,11 +555,36 @@ unsigned reads or output writes, alias/copy identity, bounded state and
 cross-process restore. Its accepted method set should exclude the unresolved
 cases and encoding/host effects until their contracts and proof are ready.
 
+## Class reflection and suite resources
+
+Closed bundles bind `Object.getClass`, `Class.forName`, `getName`,
+`isArray`, `isInterface`, `isInstance`, `isAssignableFrom` and the
+direct `Class.toString` call. A VM-owned Class object identifies a class
+in the prepared environment, including supported array classes and interfaces.
+Equal represented types share one live guest Class identity. Restore validates
+the represented type and rejects duplicate identities before installing state.
+`forName` resolves types already present in the closed environment and raises
+`ClassNotFoundException` for absent names. Loading additional classes,
+`Class.newInstance` and class initialization remain outside this binding.
+
+In a package session, `Class.getResourceAsStream` resolves relative paths
+from the represented class's package and absolute paths from the suite JAR
+root. Dot segments are normalized within that namespace and class file
+entries are excluded. A missing entry yields `null`. The existing archive
+reader bounds expansion and verifies integrity. Each successful open copies
+up to 1 MiB of resource bytes into a guest byte-array stream, with an
+independent cursor and mark. The existing guest heap budgets also apply.
+An original MIDP 2.1 suite verifies these rules and resumes both streams
+from a checkpoint in another process with an identical final image.
+
+Sources are the [CLDC 1.1 Class contract](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html)
+and [MIDP 2.1 Application Resource Files](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/lang/package-summary.html#package_description).
+
 ## java.lang and reference binding dependencies
 
 | Scope / primary API | Required behavior and current integration boundary |
 | --- | --- |
-| [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | getClass requires canonical VM-owned Class objects, including array class identities and the monitors used by static synchronized methods. Default equality/hash and identityHashCode need a consistent identity contract. forName needs loading/linking; newInstance also needs access, construction and applicable initialization/error semantics beyond the closed bundle. getResourceAsStream needs String names, relative/absolute JAR lookup and a guest InputStream. |
+| [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | The local [Class binding](#class-reflection-and-suite-resources) provides type queries, closed-bundle lookup and packaged resources. Static synchronization and object identity contracts still need integration. Class.newInstance requires access checks, construction and initialization. |
 | [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Establish VM-controlled epoch-millisecond time, properties and out/err identities, VM termination policy, and VM memory-accounting values. Private collection does not bind gc; arraycopy remains limited to int[]/byte[]/char[]. Exit terminates the guest application and never returns normally; it must not become an unowned host-process action. |

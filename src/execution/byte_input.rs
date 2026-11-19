@@ -500,6 +500,57 @@ fn default_skip(site: usize) -> Vec<Op> {
 }
 
 impl IntMachine {
+    pub(super) fn install_resource_input(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<ObjectId, ExecutionError> {
+        if !has_layout(&self.program.class_environment) {
+            return Err(ExecutionError::UnsupportedClassOperation);
+        }
+        if self.objects.len() + 2 > MAX_OBJECTS {
+            return Err(ExecutionError::ObjectLimitExceeded);
+        }
+        let next_id = self
+            .next_object_id
+            .checked_add(2)
+            .ok_or(ExecutionError::ObjectIdExhausted)?;
+        self.array_allocation_budget(ArrayKind::Byte, bytes.len())?;
+        self.objects
+            .try_reserve(2)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+
+        let array = ObjectId(self.next_object_id);
+        let stream = ObjectId(next_id - 1);
+        let mut values = Vec::new();
+        values
+            .try_reserve_exact(bytes.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        values.extend(bytes.iter().map(|&byte| byte as i8));
+        let fields = vec![
+            Value::Object(array),
+            Value::Int(0),
+            Value::Int(0),
+            Value::Int(values.len() as i32),
+        ];
+        self.objects.extend([
+            ObjectRecord {
+                id: array,
+                class: ClassId::ByteArray,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::ByteArray(values.into_boxed_slice()),
+            },
+            ObjectRecord {
+                id: stream,
+                class: BUFFER,
+                construction_complete: true,
+                throwable_trace: None,
+                body: ObjectBody::Instance(fields),
+            },
+        ]);
+        self.next_object_id = next_id;
+        Ok(stream)
+    }
     pub(super) fn initialize_byte_input(
         &mut self,
         frame: usize,

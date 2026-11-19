@@ -6,6 +6,7 @@ use super::*;
 pub(super) enum AllocationNeed {
     Object,
     Array(usize),
+    ArrayBatch { objects: usize, bytes: usize },
     String(usize),
     StringBuffer(usize),
     Image(usize),
@@ -29,7 +30,7 @@ pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
 pub(super) fn allocation_need(
     machine: &IntMachine,
     frame: &IntFrame,
-    records: Option<&crate::session::SessionRecords>,
+    services: Option<&dyn SessionServiceHandler>,
 ) -> Option<AllocationNeed> {
     let program = &machine.program;
     let objects = &machine.objects;
@@ -69,9 +70,14 @@ pub(super) fn allocation_need(
             // Covers a shortest binary64 spelling, including its sign and exponent.
             Some(AllocationNeed::String(32 * 2))
         }
-        Op::RmsCall(rms_binding::RmsCall::GetRecord) => {
-            rms::record_read_allocation(frame, objects, records)
-        }
+        Op::ClassCall(call) => Some(class_reflection::allocation_need(
+            machine, frame, call, services,
+        )),
+        Op::RmsCall(rms_binding::RmsCall::GetRecord) => rms::record_read_allocation(
+            frame,
+            objects,
+            services.and_then(SessionServiceHandler::rms_records),
+        ),
         Op::RmsCall(_) => Some(AllocationNeed::Object),
         Op::GameCanvasInit => {
             let (width, height) = machine.ui.as_ref()?.screen.dimensions();
@@ -138,7 +144,9 @@ pub(super) fn allocation_need(
 
 pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool {
     let object_count = match need {
-        AllocationNeed::ImageBatch { objects, .. } => objects,
+        AllocationNeed::ImageBatch { objects, .. } | AllocationNeed::ArrayBatch { objects, .. } => {
+            objects
+        }
         _ => 1,
     };
     if engine.objects.len().saturating_add(object_count) > MAX_OBJECTS {
@@ -169,7 +177,10 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
             })
             .and_then(|used| used.checked_add(requested))
             .is_none_or(|total| total > super::string_buffer::MAX_BUFFER_BYTES),
-        AllocationNeed::Array(requested) => engine
+        AllocationNeed::Array(requested)
+        | AllocationNeed::ArrayBatch {
+            bytes: requested, ..
+        } => engine
             .objects
             .iter()
             .try_fold(0usize, |sum, object| sum.checked_add(object.array_bytes()?))

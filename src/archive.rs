@@ -223,6 +223,13 @@ impl<'a> PackageArchive<'a> {
             .transpose()
     }
 
+    pub(crate) fn entry_size(&self, name: &str) -> Option<usize> {
+        self.entries
+            .get(name)
+            .filter(|_| !name.ends_with('/'))
+            .map(|entry| entry.expanded_size)
+    }
+
     pub(crate) fn read_bounded(
         &self,
         name: &str,
