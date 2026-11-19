@@ -734,6 +734,23 @@ fn class_is_accessible_from(
     })
 }
 
+fn field_is_accessible_from(
+    environment: &ClassEnvironment,
+    field: &FieldProgram,
+    caller: ClassId,
+) -> bool {
+    match field.access_flags & 0x0007 {
+        0x0001 => true,
+        0x0002 => field.owner == caller,
+        0x0004 => {
+            same_runtime_package(environment, field.owner, caller)
+                || environment.is_class_assignable(caller, field.owner)
+        }
+        0 => same_runtime_package(environment, field.owner, caller),
+        _ => false,
+    }
+}
+
 fn protected_field_receiver(
     environment: &ClassEnvironment,
     field: &FieldProgram,
@@ -5558,13 +5575,14 @@ fn build_class_environment(
                     PrepareErrorKind::UnsupportedMethod("field descriptor outside bundle subset"),
                 )
             })?;
-            if (member.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED)).count_ones() != 1
+            let visibility = ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED;
+            let allowed = visibility | ACC_STATIC | ACC_FINAL | ACC_VOLATILE;
+            let final_volatile = ACC_FINAL | ACC_VOLATILE;
+            if (member.access_flags & visibility).count_ones() > 1
+                || member.access_flags & !allowed != 0
+                || member.access_flags & ACC_PROTECTED != 0
+                || member.access_flags & final_volatile == final_volatile
             {
-                return Err(error(0, PrepareErrorKind::InvalidFieldAccessFlags));
-            }
-            let allowed =
-                ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED | ACC_STATIC | ACC_FINAL | ACC_VOLATILE;
-            if member.access_flags & !allowed != 0 || member.access_flags & ACC_PROTECTED != 0 {
                 return Err(error(0, PrepareErrorKind::InvalidFieldAccessFlags));
             }
             if environment
@@ -5895,6 +5913,7 @@ fn prepare_bundle_program(
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
     const ACC_STATIC: u16 = 0x0008;
+    const ACC_FINAL: u16 = 0x0010;
     const ACC_SUPER: u16 = 0x0020;
     const ACC_SYNCHRONIZED: u16 = 0x0020;
     const ACC_NATIVE: u16 = 0x0100;
@@ -6350,11 +6369,10 @@ fn prepare_bundle_program(
                         .ok_or_else(|| error(instruction.pc, PrepareErrorKind::UnresolvedField))?;
                     let field = &fields[field_id];
                     let is_static = matches!(instruction.op, Op::GetStatic(_) | Op::PutStatic(_));
+                    let is_write = matches!(instruction.op, Op::PutField(..) | Op::PutStatic(_));
                     if field.is_static != is_static
-                        || field.access_flags & ACC_PRIVATE != 0 && field.owner != owner
-                        || field.access_flags & 4 != 0
-                            && !same_runtime_package(&environment, field.owner, owner)
-                            && !environment.is_class_assignable(owner, field.owner)
+                        || !field_is_accessible_from(&environment, field, owner)
+                        || (is_write && field.access_flags & ACC_FINAL != 0 && field.owner != owner)
                     {
                         return Err(error(
                             instruction.pc,
@@ -15317,6 +15335,77 @@ mod tests {
         )];
         let program = prepare_bundle_program(&classes, &roots, &[], BundleMode::Singleton).unwrap();
         assert_eq!(IntMachine::new(program).run(20_000), Some(47));
+    }
+
+    #[test]
+    fn package_private_fields_use_the_declaring_runtime_package() {
+        let mut classes = bundle_fixture_classes();
+        let base = classes
+            .iter_mut()
+            .find(|class| class.class_name_bytes() == Some(b"BundleBase".as_slice()))
+            .unwrap();
+        for field in &mut base.fields {
+            field.access_flags &= !0x0007;
+        }
+        let roots = [(
+            b"BundleRoot".as_slice(),
+            b"hiddenFieldsAndStatics".as_slice(),
+            b"()I".as_slice(),
+        )];
+        let program = prepare_bundle_program(&classes, &roots, &[], BundleMode::Singleton).unwrap();
+        assert_eq!(IntMachine::new(program).run(20_000), Some(45));
+
+        let root = classes
+            .iter_mut()
+            .find(|class| class.class_name_bytes() == Some(b"BundleRoot".as_slice()))
+            .unwrap();
+        rename_fixture_class(root, b"BundleRoot", b"other/BundleRoot");
+        let roots = [(b"other/BundleRoot".as_slice(), roots[0].1, roots[0].2)];
+        assert_eq!(
+            prepare_bundle_program(&classes, &roots, &[], BundleMode::Singleton)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidFieldReference
+        );
+    }
+
+    #[test]
+    fn inherited_package_private_final_field_rejects_a_subclass_write() {
+        let mut classes = bundle_fixture_classes();
+        let base = classes
+            .iter_mut()
+            .find(|class| class.class_name_bytes() == Some(b"BundleBase".as_slice()))
+            .unwrap();
+        let base_count = base
+            .fields
+            .iter()
+            .position(|field| base.utf8_bytes(field.name_index) == Some(b"count".as_slice()))
+            .unwrap();
+        base.fields[base_count].access_flags = 0x0018;
+
+        let left = classes
+            .iter_mut()
+            .find(|class| class.class_name_bytes() == Some(b"BundleLeft".as_slice()))
+            .unwrap();
+        let left_count = left
+            .fields
+            .iter()
+            .position(|field| left.utf8_bytes(field.name_index) == Some(b"count".as_slice()))
+            .unwrap();
+        // Resolve the unchanged BundleLeft.count reference to the inherited field.
+        left.fields.remove(left_count);
+
+        let roots = [(
+            b"BundleRoot".as_slice(),
+            b"virtual".as_slice(),
+            b"()I".as_slice(),
+        )];
+        assert_eq!(
+            prepare_bundle_program(&classes, &roots, &[], BundleMode::Singleton)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidFieldReference
+        );
     }
 
     #[test]

@@ -834,8 +834,13 @@ ClassLoader API or general loading.
 Class references and direct superclass/superinterface edges must be accessible
 to the referencing class: the target is public or in the same runtime package.
 The host-selected root class and callback receiver class must remain public.
-Member access stays limited to public members and private members declared in
-the caller class; package-private member access is outside the admitted subset.
+Field access includes package-private declarations when the caller and the
+declaring class share a runtime package. This check applies after field
+resolution, even when the symbolic owner is a different class. Following JVMS
+Second Edition §§4.5, 5.4.4 and 6.5, preparation rejects conflicting visibility
+bits, simultaneous `final` and `volatile`, and writes to a `final` field
+from a class other than the one that declares it. General package-private
+method access remains outside the admitted subset.
 When an accessible symbolic class inherits a public member from a
 package-private declaration, member resolution uses that symbolic class and
 does not separately require the declaring class to be public.
