@@ -6,8 +6,9 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The verified tree at `5db21e2` passed formatting, strict all-target
-Clippy and the complete locked Cargo suite on Windows MSVC.
+runtime. The application and test code at `d145d65` passed formatting,
+strict all-target Clippy and 479 tests in the locked Cargo suite on Windows
+MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
   selects a numbered MIDlet from local JAR/JAD metadata. The composition
@@ -16,14 +17,20 @@ Clippy and the complete locked Cargo suite on Windows MSVC.
 - The [closed bundle](wp02-execution-contract.md#w21-bounded-closed-class-bundle)
   accepts legacy class-file versions through 48.0 under the existing limits.
   Optional legacy `StackMap` frames are checked against inferred method types.
+  Package-private classes and interfaces follow the shared runtime-package
+  access model. Exact `Object[]` preserves referenced identities across GC,
+  overlapping array copy and fresh-process recovery.
 - In-memory CLDC output streams preserve guest buffer identity and resume
   stepped write loops. Session record storage preserves named stores and
   record ID history across recovery. Guest `RecordStore` binding and durable
   commit ordering remain open.
 
-Local application probes now pass the 47.0 header boundary and stop in bundle
-preparation. The next admission gap observed is package-private classes.
-The [project plan](project-plan.md#1-purpose-and-success) defines runtime
+The 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
+preparation. After widening version and class admission, ten pairs reach a
+class-reference error and one reaches the existing bundle limits. A separate
+check of the direct class hierarchies finds `CommandListener` as the first
+missing platform type in nine pairs and `Runnable` in one pair. The
+[project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
 
