@@ -646,6 +646,117 @@ fn record_quotas_preserve_values_and_allow_reusing_space() {
 }
 
 #[test]
+fn empty_named_stores_and_guest_names_are_bounded() {
+    let mut records = SessionRecords::default();
+    assert_eq!(records.create_store(""), Err(RecordError::InvalidKey));
+    assert_eq!(
+        records.create_store(&"x".repeat(33)),
+        Err(RecordError::InvalidKey)
+    );
+    assert!(records.create_store(&"🟢".repeat(32)).unwrap());
+
+    let mut records = SessionRecords::default();
+    for index in 0..256 {
+        records.create_store(&format!("store-{index:03}")).unwrap();
+    }
+    assert_eq!(records.store_names().count(), 256);
+    assert_eq!(
+        records.create_store("last"),
+        Err(RecordError::LimitExceeded)
+    );
+}
+
+#[test]
+fn named_records_survive_checkpoint_with_empty_stores_and_nonreused_ids() {
+    let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    let records = source.records_mut();
+    assert!(records.create_store("empty").unwrap());
+    assert!(!records.create_store("empty").unwrap());
+    assert!(records.create_store("scores").unwrap());
+    assert!(records.create_store("Scores").unwrap());
+    assert_eq!(records.add_record("scores", b"first").unwrap(), 1);
+    assert_eq!(records.add_record("scores", b"second").unwrap(), 2);
+    assert_eq!(
+        records.set_record("scores", 1, &vec![7; 64 * 1024 + 1]),
+        Err(RecordError::LimitExceeded)
+    );
+    assert_eq!(records.get("scores", 1), Some(b"first".as_slice()));
+    assert_eq!(records.store_version("scores"), Ok(3));
+    records.set_record("scores", 1, b"updated").unwrap();
+    records.delete_record("scores", 2).unwrap();
+    assert!(records.delete_store("Scores").unwrap());
+    assert!(records.create_store("Scores").unwrap());
+    assert_eq!(records.add_record("Scores", b"fresh").unwrap(), 1);
+    assert_eq!(records.next_record_id("scores"), Ok(3));
+    assert_eq!(records.store_version("scores"), Ok(5));
+    assert_eq!(records.record_count("scores"), Ok(1));
+    assert_eq!(
+        records.store_names().collect::<Vec<_>>(),
+        ["Scores", "empty", "scores"]
+    );
+    records.put("host-probe", 1, b"temporary").unwrap();
+    assert!(!records.store_names().any(|name| name == "host-probe"));
+    assert_eq!(records.remove("host-probe", 1), Some(b"temporary".to_vec()));
+    assert!(records.create_store("mixed").unwrap());
+    records.put("mixed", 1, b"host probe write").unwrap();
+    assert_eq!(
+        records.remove("mixed", 1),
+        Some(b"host probe write".to_vec())
+    );
+    assert_eq!(records.next_record_id("mixed"), Ok(2));
+    assert!(records.store_names().any(|name| name == "mixed"));
+
+    let image = source.checkpoint().unwrap();
+    let mut restored = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 77).unwrap()).unwrap();
+    restored.restore_checkpoint(&image).unwrap();
+    let records = restored.records();
+    assert_eq!(records.get("scores", 1), Some(b"updated".as_slice()));
+    assert_eq!(records.get("scores", 2), None);
+    assert_eq!(records.next_record_id("scores"), Ok(3));
+    assert_eq!(records.record_count("empty"), Ok(0));
+    assert_eq!(records.store_version("scores"), Ok(5));
+    assert_eq!(records.get("Scores", 1), Some(b"fresh".as_slice()));
+    assert_eq!(restored.records_mut().add_record("scores", b"third"), Ok(3));
+    assert_eq!(restored.records_mut().add_record("mixed", b"second"), Ok(2));
+    assert_eq!(
+        restored.records().get("scores", 3),
+        Some(b"third".as_slice())
+    );
+
+    let before = restored.checkpoint().unwrap();
+    let mut corrupt = before.clone();
+    let name_start = corrupt
+        .windows(8)
+        .rposition(|window| window == b"\0\x06scores")
+        .unwrap();
+    let next_id_offset = name_start + 2 + "scores".len();
+    corrupt[next_id_offset..next_id_offset + 4].copy_from_slice(&1u32.to_be_bytes());
+    let checksum_offset = corrupt.len() - 4;
+    let checksum = rawzip::crc32(&corrupt[..checksum_offset]);
+    corrupt[checksum_offset..].copy_from_slice(&checksum.to_be_bytes());
+    assert!(matches!(
+        restored.restore_checkpoint(&corrupt),
+        Err(SessionError::Records(RecordError::InvalidImage))
+    ));
+    assert_eq!(restored.checkpoint().unwrap(), before);
+}
+
+#[test]
+fn old_flat_record_state_migrates_deterministically_and_keeps_its_wire_image() {
+    let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    source.records_mut().put("save", 1, b"one").unwrap();
+    source.records_mut().put("save", 3, b"three").unwrap();
+    let old_image = source.checkpoint().unwrap();
+    assert!(!old_image.windows(4).any(|window| window == b"RMS\x02"));
+
+    let mut restored = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    restored.restore_checkpoint(&old_image).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), old_image);
+    assert_eq!(restored.records_mut().add_record("save", b"four"), Ok(4));
+    assert_eq!(restored.records().get("save", 4), Some(b"four".as_slice()));
+}
+
+#[test]
 fn committed_records_survive_reopen_without_restoring_other_state() {
     let directory = RecordTestDirectory::new();
     let mut slot = RecordSlot::open(&directory.0).unwrap();
@@ -732,6 +843,41 @@ fn invalid_record_slot_operations_preserve_committed_and_live_data() {
     ));
     assert_eq!(original.checkpoint().unwrap(), before);
     assert_eq!(fs::read(committed_path).unwrap(), corrupt);
+}
+
+#[test]
+fn named_store_metadata_survives_record_slot_reopen_and_explicit_commit() {
+    let directory = RecordTestDirectory::new();
+    let mut slot = RecordSlot::open(&directory.0).unwrap();
+    let mut source = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    source.records_mut().create_store("empty").unwrap();
+    source.records_mut().create_store("scores").unwrap();
+    source.records_mut().add_record("scores", b"one").unwrap();
+    source
+        .records_mut()
+        .add_record("scores", b"deleted")
+        .unwrap();
+    source.records_mut().delete_record("scores", 2).unwrap();
+    source.save_records_to(&mut slot).unwrap();
+    drop(slot);
+
+    let mut slot = RecordSlot::open(&directory.0).unwrap();
+    let mut fresh = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 99).unwrap()).unwrap();
+    assert!(fresh.load_records_from(&slot).unwrap());
+    assert_eq!(fresh.records().record_count("empty"), Ok(0));
+    assert_eq!(fresh.records().next_record_id("scores"), Ok(3));
+    assert_eq!(fresh.records_mut().add_record("scores", b"three"), Ok(3));
+    fresh.save_records_to(&mut slot).unwrap();
+    drop(slot);
+
+    let slot = RecordSlot::open(&directory.0).unwrap();
+    let mut reopened = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 12).unwrap()).unwrap();
+    assert!(reopened.load_records_from(&slot).unwrap());
+    assert_eq!(
+        reopened.records().get("scores", 3),
+        Some(b"three".as_slice())
+    );
+    assert_eq!(reopened.records().next_record_id("scores"), Ok(4));
 }
 
 struct RecordTestDirectory(PathBuf);

@@ -360,13 +360,47 @@ future events and reject old completions. Bound history and explain eviction.
 RMS persistence must survive ordinary application restart, while rewind must
 keep guest memory and managed storage mutually consistent.
 
-### Isolated host record slot
+### Session records and host persistence
+
+The session backend now has named, case-sensitive stores with byte records,
+including empty stores, a per-store next-ID high-water mark and version. Its
+guest-oriented operations cover store create/list/delete and record add/get/
+set/delete. Limits are 256 stores and 256 total records per session, 256 KiB
+of payloads total, and 64 KiB per record. The host backend accepts store names
+of 1–32 Unicode scalar values; that bound is not a verified mapping of Java
+UTF-16 name semantics. Explicit RMS stores appear in the backend store list.
+Legacy low-level `put`/`remove` namespaces stay hidden until promoted by
+`create_store` or a guest-oriented record operation, and removing the last
+probe record still removes its implicit namespace. Those low-level calls do
+not implement guest `RecordStore` commit or version behavior.
+
+The session record section accepts the original flat record-only encoding and
+a marked encoding that preserves empty stores, next IDs and versions. An old
+record-only section migrates deterministically: each nonempty store starts at
+version 1 and its next ID is one greater than the greatest surviving ID. The
+old format had no empty-store or deleted-ID history, so an ID deleted above
+all surviving records may be reused after that migration. If the metadata is
+fully expressible by the old format, the encoder continues to emit those same
+record-only bytes. New state uses the marked section. Both session checkpoints
+and host record files validate the complete record section before publishing
+the candidate state.
+
+This is a backend increment, not a guest `javax.microedition.rms` binding.
+MIDP 2.0's [RecordStore API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordStore.html)
+requires `addRecord` to write persistent storage before returning. Backend
+changes are currently in memory; they become durable only when the host
+explicitly commits through `RecordSlot`. Therefore the backend alone does not
+claim guest `addRecord` persistence, complete MIDP RMS behavior, listener or
+enumeration support, cross-suite sharing, access control, or timestamp support.
+The implementation-use conditions on the [JSR 118 final release](https://jcp.org/aboutJava/communityprocess/final/jsr118/)
+remain a separate rights gate; this partial subset and its tests do not
+establish that the grant applies.
 
 The host provides an existing private directory and holds one `RecordSlot`
 lease from startup load through the last save. The lease locks
 `.records.lock` for cooperating callers. A second opener receives `Busy`.
-The host owns the directory and lease. Sessions serialize record values
-only. Shared stores and access by unrelated writers are outside this policy.
+The host owns the directory and lease. Shared stores and access by unrelated
+writers are outside this policy.
 [Rust file locking](https://doc.rust-lang.org/std/fs/struct.File.html#method.try_lock)
 
 Explicit load replaces the session's records after validation. A missing
@@ -381,11 +415,12 @@ same-directory replacement. Power-loss durability remains unverified.
 [Rust rename](https://doc.rust-lang.org/std/fs/fn.rename.html)
 
 The record file stores eight-byte magic `J2MREC\0\0`, big-endian u16
-version 1, the exact JAR's 32-byte SHA-256, the canonical record section
-from the session format, and a final big-endian u32 CRC-32. Its size limit
-is 280,880 bytes. Loading it preserves scheduler and raster state. Restoring
-a checkpoint changes in-memory records only. The host can explicitly save
-that timeline while it holds the lease. Guest RMS semantics remain open.
+version 1, the exact JAR's 32-byte SHA-256, the session record section, and
+a final big-endian u32 CRC-32. Its size bound follows the bounded section
+codec. Loading it preserves scheduler and raster state. Restoring a
+checkpoint changes in-memory records only; the host can explicitly save that
+timeline while it holds the lease. Ordinary persistence and checkpoint restore
+are separate operations, and the host owns their commit boundary.
 
 ## 12. Inspection and future execution engines
 
