@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `08eb323` passed formatting,
-strict all-target Clippy and 487 tests in the locked Cargo suite on Windows
+runtime. The application and test code at `e7e3b21` passed formatting,
+strict all-target Clippy and 491 tests in the locked Cargo suite on Windows
 MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -30,9 +30,11 @@ MSVC.
   deadline. The test also checks liveness, completion and duplicate-start
   rejection.
 - In-memory CLDC output streams preserve guest buffer identity and resume
-  stepped write loops. Session record storage preserves named stores and
-  record ID history across recovery. Guest `RecordStore` binding and durable
-  commit ordering remain open.
+  stepped write loops. The [guest RecordStore binding](architecture.md#session-records-and-host-persistence)
+  supports same-package store and record operations. An attached host
+  `RecordSlot` commits each mutation before returning. Fresh-process tests
+  check committed bytes, recovery of an open handle, failed-commit isolation
+  and rejection of a checkpoint older than the committed records.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
 preparation. The package probe reports eight invalid class references, two
@@ -41,7 +43,11 @@ Since the Thread slice, one pair has advanced from class-reference resolution
 to field-descriptor admission. Its first unsupported field refers to
 `javax.microedition.apdu.APDUConnection` from the optional
 [JSR 177 SATSA API](https://jcp.org/aboutJava/communityprocess/maintenance/jsr177/177Change-1.html).
-Seven pairs declare direct Thread subclasses. The
+Seven pairs declare direct Thread subclasses. Repeating the probe after
+the RecordStore increment produced the same result for each pair. Two of
+the eight remaining class-reference failures first encounter required MIDP
+types (`ItemStateListener` and `GameCanvas`). Six first encounter extension
+API types. The
 [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
