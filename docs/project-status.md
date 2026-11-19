@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `0b27db2` passed formatting,
-strict all-target Clippy and 589 tests in the locked offline Cargo suite on
+runtime. The application and test code at `bc93c91` passed formatting,
+strict all-target Clippy and 591 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -21,8 +21,10 @@ Windows MSVC.
 - The [closed bundle](wp02-execution-contract.md#w21-bounded-closed-class-bundle)
   accepts legacy class-file versions through 48.0 under the existing limits.
   Optional legacy `StackMap` frames are checked against inferred method types.
-  Package-private classes and interfaces follow the shared runtime-package
-  access model. [Class initialization](wp02-execution-contract.md#local-class-initialization)
+  Package-private declarations follow the shared runtime-package access
+  model. Guest calls admit package-private methods and constructors, including
+  virtual and superclass dispatch. Package-private virtual calls skip
+  unrelated declarations in foreign subclasses. [Class initialization](wp02-execution-contract.md#local-class-initialization)
   runs at first active use, including MIDlet launch. A packaged MIDlet
   restores a sleeping initializer with a second thread waiting for it in a
   fresh process, then checks both successful and erroneous classes on pause.
@@ -165,8 +167,8 @@ in order. This sample previously stopped at `StringBuffer` allocation.
 Across both MIDP versions, the other 22 pairs still stop in preparation.
 Twelve hit class-reference resolution and seven reach field-descriptor
 admission. Three MIDP 2.0 pairs now pass `short[][]`, `long[]`, LCDUI
-`Font`, and class-initializer declaration admission. Their first remaining
-blocker is an ordinary package-private class method declaration. These
+`Font`, class-initializer declarations, and package-private methods.
+Their first remaining blocker is CLDC `Thread.setPriority(int)`. These
 three archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.

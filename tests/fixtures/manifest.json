@@ -8,18 +8,18 @@
       "sources": [
         {
           "path": "java/PackageBase.java",
-          "bytes": 633,
-          "sha256": "43ce2e852640d30abafcbc06db4ddeddb69bd971444d8c65be8f58b6c91ea57f"
+          "bytes": 614,
+          "sha256": "0499bd69ce5ed47862f87a3541fff28b5db0cf096989345a719021e4ef54e83b"
         },
         {
           "path": "java/ForeignPackageChild.java",
-          "bytes": 535,
-          "sha256": "e67758d7753cfec14a736e64207f03f84fdcdf30b57263c5a0ac4857700042c7"
+          "bytes": 521,
+          "sha256": "7ffb9f7ec31cfc7ab7a63ef8fad7480d0dc242426d3ce9b53bab9e968642329a"
         },
         {
           "path": "java/PackageAccessProof.java",
-          "bytes": 973,
-          "sha256": "5a5feb12f874c07e8711d64cd9805d7e3499082a9bf3fcf7d53e422584d106e0"
+          "bytes": 945,
+          "sha256": "3a5466f1b633f9bba508448f195bac0e41ce56262bfaaf91f7490589f6590bcb"
         }
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF",
