@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `45309d3` passed formatting,
-strict all-target Clippy and 578 tests in the locked offline Cargo suite on
+runtime. The application and test code at `ed8ef2e` passed formatting,
+strict all-target Clippy and 581 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -29,6 +29,9 @@ Windows MSVC.
   Exact `short[]` supports signed loads, narrowed stores, and same-kind
   array copy. A packaged MIDlet resumes a suspended copy helper in a fresh
   process and reaches the same checkpoint after pausing.
+  [Multidimensional arrays](wp02-execution-contract.md#local-reference-array-execution)
+  support ragged rows, covariance and bounded tree allocation. A packaged
+  MIDlet restores aliased and partially allocated rows in a fresh process.
   Scalar `double` uses two JVM slots for arguments, locals and operand
   stacks. A packaged MIDlet restores double-valued fields and a suspended
   nested call in a fresh process and reaches the same final state.
@@ -151,9 +154,10 @@ Across both MIDP versions, the other 22 pairs still stop in preparation.
 Twelve hit class-reference resolution and ten hit field-descriptor
 admission. Six have advanced beyond resolution of `Player` or
 `PlayerListener` type identities. Three MIDP 2.0 pairs now pass
-`short[]` and stop at `short[][]`. The remaining two MIDP 2.0 pairs
-stop at `byte[][]` and `VideoControl`, and the MIDP 2.1 pair encounters
-`java.util.Enumeration`. The two pairs previously held at
+`short[][]` and stop at `long[]`. The pair previously blocked by
+`byte[][]` now stops at `float[][]`. The fifth MIDP 2.0 pair encounters
+`VideoControl`, and the MIDP 2.1 pair encounters `java.util.Enumeration`.
+The two pairs previously held at
 `TimerTask` still first need M3G `World` and AMMS `MediaProcessorListener`.
 
 The six packages previously blocked by size contain 236–1,096 classes and
