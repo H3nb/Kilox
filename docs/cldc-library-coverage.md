@@ -149,9 +149,8 @@ the CLDC class library. The distinctions below are source-level observations.
   `Object[]`. That single intrinsic does not implement the rest of `System`.
 - The represented arrays are `int[]`, `byte[]`, `char[]`, and the exact
   `Object[]` subset described in the [execution contract](wp02-execution-contract.md#local-reference-array-execution).
-  This is not full CLDC array/class behavior. The bounded String/literal
-  bindings below preserve code units and guest identities. StringBuffer
-  remains unbound.
+  The bounded String and StringBuffer bindings below preserve code units
+  and guest identities.
 - `java.io` and `javax.microedition.io` have no class-library bindings. The
   project-specific `SessionServices`, `PackageStreams`, `SessionClock`, and
   `SessionHost` calls are private probe hooks, not Generic Connection Framework
@@ -263,10 +262,30 @@ String bodies, canonical membership and monotonic IDs are restored through the
 [guest tests](../tests/guest_string_tests.rs) cover identities, original UTF-16,
 allocation-pressure and incomplete-record cleanup, hostile decode, constructor
 launch, and core/session continuations in different processes. Encoding/case
-conversion, searches, replace, StringBuffer and valueOf remain unbound. The
+conversion, searches, replace and valueOf remain unbound. The
 existing [backend tests](../tests/string_backend_tests.rs) cover additional
 content helpers only. This is unpublished local execution research under the
 existing rights gate, not CLDC conformance.
+
+## Mutable StringBuffer
+
+Guest execution binds `StringBuffer()`, `append(String)` and `toString()`.
+The empty buffer starts with capacity for 16 UTF-16 code units. Append
+grows the buffer as needed, returns the receiver and adds the four code
+units of `"null"` for a null argument. Each `toString()` produces a separate
+immutable String. Both methods synchronize on the receiver. The CLDC 1.0
+API documents the overlapping append and conversion behavior whose method
+detail is missing from the available CLDC 1.1 page.
+[CLDC 1.1 StringBuffer](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/StringBuffer.html),
+[CLDC 1.0 API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.0/cldcapi.pdf)
+
+Kilox caps aggregate live buffer capacity at 1 MiB of UTF-16 storage.
+Core checkpoint version 30 and scheduler version 43 carry the logical
+capacity and contents. The scheduler restores an append blocked at the
+receiver's monitor. Original fixtures also restore a mutable buffer and a
+previously produced String in a fresh process. Other constructors and
+append overloads, indexing, length and capacity queries remain unbound.
+[StringBuffer tests](../tests/string_buffer_tests.rs)
 
 ## Local integral formatting backend
 
@@ -475,7 +494,7 @@ cases and encoding/host effects until their contracts and proof are ready.
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Establish VM-controlled epoch-millisecond time, properties and out/err identities, VM termination policy, and VM memory-accounting values. Private collection does not bind gc; arraycopy remains limited to int[]/byte[]/char[]. Exit terminates the guest application and never returns normally; it must not become an unowned host-process action. |
 | [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) / [Math](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Math.html) | Implement F/D execution and conversions, NaN/signed-zero rules, canonicalizing bit conversion, and version-correct parsing/formatting and numeric accuracy. Wrapper equality/hash are not ordinary Rust float equality/hash. Integer/long abs of the minimum value returns that same negative value; host checked absolute-value behavior is not its contract. |
-| StringBuffer | Preserve mutable UTF-16 content, observable length/capacity and per-instance serial ordering. Immutable String helpers alone do not implement mutation, snapshot-independent toString results, char[] transfer, conversion or capacity growth. Later method-detail gaps are explicit above. |
+| [StringBuffer](#mutable-stringbuffer) | The bound constructor, append and conversion preserve mutable UTF-16 content, per-instance ordering and independent String results. The remaining surface includes observable length and capacity, char[] transfer, primitive and object conversion, and additional mutations. Later method-detail gaps are explicit above. |
 | [Reference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/Reference.html) / [WeakReference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/WeakReference.html) | Integrate weak reachability and atomic clearing with GC, instead of tracing referents as strong fields. get/clear and restored cleared/referent state need VM-owned identities. Reference may not be directly subclassed; no reference queue or enqueue API belongs to this baseline. |
 
 This baseline declares no Object.clone/finalize, System.in, Thread name setter,

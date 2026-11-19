@@ -1245,6 +1245,7 @@ mod tests {
             text_fields: false,
             choices: false,
             alerts: false,
+            string_buffers: false,
             byte_io: false,
             strings: false,
             commands: false,

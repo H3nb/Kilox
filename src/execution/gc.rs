@@ -7,6 +7,7 @@ pub(super) enum AllocationNeed {
     Object,
     Array(usize),
     String(usize),
+    StringBuffer(usize),
     Image(usize),
     ImageBatch { objects: usize, bytes: usize },
 }
@@ -19,7 +20,9 @@ pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
         .objects
         .iter()
         .any(|object| !object.construction_complete)
-        && (uses_strings(&engine.program) || byte_io::uses(&engine.program))
+        && (uses_strings(&engine.program)
+            || string_buffer::uses(&engine.program)
+            || byte_io::uses(&engine.program))
 }
 
 pub(super) fn allocation_need(
@@ -44,6 +47,9 @@ pub(super) fn allocation_need(
         Op::StringCall(_) | Op::StringInit(_) => {
             Some(super::strings::allocation_need(program, frame, objects))
         }
+        Op::StringBuffer(_) | Op::StringBufferInit => Some(super::string_buffer::allocation_need(
+            program, frame, objects,
+        )),
         Op::DoubleText(DoubleTextCall::ParseDouble) => Some(AllocationNeed::Object),
         Op::DoubleText(DoubleTextCall::ToString) => {
             // Covers a shortest binary64 spelling, including its sign and exponent.
@@ -137,6 +143,18 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
             })
             .and_then(|used| used.checked_add(requested))
             .is_none_or(|n| n > super::strings::MAX_STRING_BYTES),
+        AllocationNeed::StringBuffer(requested) => engine
+            .objects
+            .iter()
+            .try_fold(0usize, |sum, object| {
+                let bytes = match &object.body {
+                    ObjectBody::StringBuffer(state) => state.capacity.checked_mul(2)?,
+                    _ => 0,
+                };
+                sum.checked_add(bytes)
+            })
+            .and_then(|used| used.checked_add(requested))
+            .is_none_or(|total| total > super::string_buffer::MAX_BUFFER_BYTES),
         AllocationNeed::Array(requested) => engine
             .objects
             .iter()
@@ -299,6 +317,7 @@ impl<'a> Marker<'a> {
                 }
                 ObjectBody::Instance(_)
                 | ObjectBody::String { .. }
+                | ObjectBody::StringBuffer(_)
                 | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
                 | ObjectBody::BooleanArray(_)
@@ -635,6 +654,7 @@ mod tests {
                 }
                 ObjectBody::Instance(_)
                 | ObjectBody::String { .. }
+                | ObjectBody::StringBuffer(_)
                 | ObjectBody::IntArray(_)
                 | ObjectBody::ByteArray(_)
                 | ObjectBody::BooleanArray(_)

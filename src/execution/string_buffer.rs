@@ -1,0 +1,633 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Bounded CLDC StringBuffer storage and the supported guest bindings.
+
+use super::*;
+
+pub(super) const MAX_BUFFER_BYTES: usize = 1024 * 1024;
+pub(super) const DEFAULT_CAPACITY: usize = 16;
+pub(super) const METHOD_ALLOWANCE: usize = 3;
+
+const MAX_CAPACITY: usize = MAX_BUFFER_BYTES / 2;
+const NULL_UNITS: [u16; 4] = [b'n' as u16, b'u' as u16, b'l' as u16, b'l' as u16];
+const PUBLIC_SYNCHRONIZED: u16 = 0x0021;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Call {
+    AppendString,
+    ToString,
+}
+
+impl Call {
+    pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        if owner != b"java/lang/StringBuffer" {
+            return None;
+        }
+        Some(match (name, descriptor) {
+            (b"append", b"(Ljava/lang/String;)Ljava/lang/StringBuffer;") => Self::AppendString,
+            (b"toString", b"()Ljava/lang/String;") => Self::ToString,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn owner(self) -> ClassId {
+        ClassId::StringBuffer
+    }
+
+    pub(super) fn signature(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Self::AppendString => (b"append", b"(Ljava/lang/String;)Ljava/lang/StringBuffer;"),
+            Self::ToString => (b"toString", b"()Ljava/lang/String;"),
+        }
+    }
+
+    /// Parameters exclude the receiver, as JVM method descriptors do.
+    pub(super) fn parameters(self) -> &'static [ValueType] {
+        match self {
+            Self::AppendString => &[ValueType::Reference(ClassId::String)],
+            Self::ToString => &[],
+        }
+    }
+
+    pub(super) fn result(self) -> ValueType {
+        ValueType::Reference(self.return_class())
+    }
+
+    fn return_class(self) -> ClassId {
+        match self {
+            Self::AppendString => ClassId::StringBuffer,
+            Self::ToString => ClassId::String,
+        }
+    }
+
+    pub(super) fn can_throw(self, class: ClassId) -> bool {
+        class == ClassId::NullPointerException
+    }
+}
+
+pub(super) fn register_methods(environment: &mut ClassEnvironment) {
+    let class = environment
+        .class_mut(ClassId::StringBuffer)
+        .expect("StringBuffer bootstrap class");
+    class.methods.extend([
+        MethodDeclaration {
+            name: b"<init>".to_vec(),
+            descriptor: b"()V".to_vec(),
+            access_flags: 0x0001,
+            program_method: None,
+        },
+        MethodDeclaration {
+            name: b"append".to_vec(),
+            descriptor: b"(Ljava/lang/String;)Ljava/lang/StringBuffer;".to_vec(),
+            access_flags: PUBLIC_SYNCHRONIZED,
+            program_method: None,
+        },
+        MethodDeclaration {
+            name: b"toString".to_vec(),
+            descriptor: b"()Ljava/lang/String;".to_vec(),
+            access_flags: PUBLIC_SYNCHRONIZED,
+            program_method: None,
+        },
+    ]);
+}
+
+fn method_kind(method: &MethodProgram) -> Option<Call> {
+    if method.owner != ClassId::StringBuffer || method.is_static || method.constructor {
+        return None;
+    }
+    Call::resolve(b"java/lang/StringBuffer", &method.name, &method.descriptor)
+}
+
+pub(super) fn is_class(class: ClassId) -> bool {
+    class == ClassId::StringBuffer
+}
+
+pub(super) fn generated(method: &MethodProgram) -> bool {
+    method_kind(method).is_some()
+}
+
+pub(super) fn wrapper_holds_monitor(method: &MethodProgram, position: usize) -> bool {
+    // Wrappers acquire at instruction 1 and release immediately before returning.
+    generated(method) && (2..method.instructions.len() - 1).contains(&position)
+}
+
+pub(super) fn valid_wrapper_receiver(
+    frame: &IntFrame,
+    method: &MethodProgram,
+    id: ObjectId,
+) -> bool {
+    let Some(call) = method_kind(method) else {
+        return true;
+    };
+    let receiver = Value::Object(id);
+    if frame.locals.first() != Some(&Some(receiver)) {
+        return false;
+    }
+    let Some(instruction) = method.instructions.get(frame.position) else {
+        return false;
+    };
+    // Each wrapper is straight-line and never changes its receiver or argument.
+    match instruction.op {
+        Op::MonitorEnter | Op::LoadReference(1) | Op::StringBuffer(Call::ToString) => {
+            frame.stack.first() == Some(&receiver)
+        }
+        Op::StringBuffer(Call::AppendString) => {
+            frame.stack.first() == Some(&receiver)
+                && frame.stack.get(1).copied() == frame.locals.get(1).copied().flatten()
+        }
+        Op::MonitorExit => {
+            frame.stack.last() == Some(&receiver)
+                && (call == Call::ToString || frame.stack.first() == Some(&receiver))
+        }
+        Op::ReturnReference => call == Call::ToString || frame.stack.first() == Some(&receiver),
+        Op::LoadReference(0) if frame.position == method.instructions.len() - 3 => {
+            call == Call::ToString || frame.stack.first() == Some(&receiver)
+        }
+        _ => true,
+    }
+}
+
+pub(super) fn enqueue_builtin(
+    owner: ClassId,
+    index: usize,
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    let declaration = queue
+        .environment
+        .class(owner)
+        .and_then(|class| class.methods.get(index))
+        .cloned()
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+    if let Some(id) = declaration.program_method {
+        return Ok(id);
+    }
+    let call = Call::resolve(
+        b"java/lang/StringBuffer",
+        &declaration.name,
+        &declaration.descriptor,
+    )
+    .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+    let id = call_target(call, queue.methods, pc)?;
+    queue
+        .environment
+        .class_mut(owner)
+        .expect("StringBuffer owner")
+        .methods[index]
+        .program_method = Some(id);
+    Ok(id)
+}
+
+pub(super) fn legacy_call_site(
+    call: Call,
+    methods: &mut Vec<Option<MethodProgram>>,
+    sites: &mut Vec<CallSiteProgram>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    let target = call_target(call, methods, pc)?;
+    if let Some(id) = sites
+        .iter()
+        .position(|site| site.targets.as_slice() == [(ClassId::StringBuffer, target)])
+    {
+        return Ok(id);
+    }
+    let (name, descriptor) = call.signature();
+    sites
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let id = sites.len();
+    sites.push(CallSiteProgram {
+        owner: ClassId::StringBuffer,
+        kind: CallKind::Virtual,
+        name: name.to_vec(),
+        descriptor: descriptor.to_vec(),
+        parameters: call.parameters().to_vec(),
+        return_type: ReturnType::Reference(call.return_class()),
+        targets: vec![(ClassId::StringBuffer, target)],
+    });
+    Ok(id)
+}
+
+fn call_target(
+    call: Call,
+    methods: &mut Vec<Option<MethodProgram>>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    if let Some(id) = methods
+        .iter()
+        .position(|method| method.as_ref().and_then(method_kind) == Some(call))
+    {
+        return Ok(id);
+    }
+    methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let id = methods.len();
+    methods.push(Some(build_method(call)));
+    Ok(id)
+}
+
+fn build_method(call: Call) -> MethodProgram {
+    let (name, descriptor) = call.signature();
+    let mut ops = vec![Op::LoadReference(0), Op::MonitorEnter, Op::LoadReference(0)];
+    if call == Call::AppendString {
+        ops.push(Op::LoadReference(1));
+    }
+    ops.extend([
+        Op::StringBuffer(call),
+        Op::LoadReference(0),
+        Op::MonitorExit,
+        Op::ReturnReference,
+    ]);
+    let parameters = call.parameters().to_vec();
+    let code_len = ops.len();
+    MethodProgram {
+        instructions: ops
+            .into_iter()
+            .enumerate()
+            .map(|(pc, op)| Instruction { pc, op })
+            .collect(),
+        code_len,
+        max_stack: 2,
+        max_locals: 1 + parameters.len(),
+        parameters,
+        return_type: ReturnType::Reference(call.return_class()),
+        owner: ClassId::StringBuffer,
+        access_flags: PUBLIC_SYNCHRONIZED,
+        is_static: false,
+        constructor: false,
+        name: name.to_vec(),
+        descriptor: descriptor.to_vec(),
+        exception_handlers: Vec::new(),
+        native_hook: None,
+        switches: Vec::new(),
+    }
+}
+
+pub(super) fn constructor_target(
+    descriptor: &[u8],
+    methods: &mut Vec<Option<MethodProgram>>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    if descriptor != b"()V" {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("StringBuffer constructor outside subset"),
+        ));
+    }
+    if let Some(id) = methods.iter().position(|method| {
+        method.as_ref().is_some_and(|method| {
+            method.owner == ClassId::StringBuffer
+                && method.constructor
+                && method.descriptor == descriptor
+        })
+    }) {
+        return Ok(id);
+    }
+    methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let id = methods.len();
+    let mut method = bootstrap_super_constructor(ClassId::StringBuffer, 1);
+    method.instructions.insert(
+        2,
+        Instruction {
+            pc: 4,
+            op: Op::StringBufferInit,
+        },
+    );
+    method.instructions[3].pc = 5;
+    method.code_len = 6;
+    methods.push(Some(method));
+    Ok(id)
+}
+
+pub(super) fn uses(program: &IntProgram) -> bool {
+    program
+        .methods
+        .iter()
+        .flat_map(|method| &method.instructions)
+        .any(|instruction| matches!(instruction.op, Op::StringBuffer(_) | Op::StringBufferInit))
+}
+
+pub(super) fn allocation_need(
+    program: &IntProgram,
+    frame: &IntFrame,
+    objects: &[ObjectRecord],
+) -> gc::AllocationNeed {
+    match program.methods[frame.method].instructions[frame.position].op {
+        Op::StringBufferInit => gc::AllocationNeed::StringBuffer(DEFAULT_CAPACITY * 2),
+        Op::StringBuffer(call) => {
+            let receiver_position = frame.stack.len() - call.parameters().len() - 1;
+            let Some(Value::Object(receiver_id)) = frame.stack.get(receiver_position).copied()
+            else {
+                return gc::AllocationNeed::Object;
+            };
+            let Some(object) = heap_object(objects, receiver_id) else {
+                return gc::AllocationNeed::Object;
+            };
+            let ObjectBody::StringBuffer(state) = &object.body else {
+                return gc::AllocationNeed::Object;
+            };
+            match call {
+                Call::AppendString => {
+                    let argument = frame.stack.last().copied().unwrap_or(Value::Null);
+                    let append_length = match argument {
+                        Value::Null => NULL_UNITS.len(),
+                        Value::Object(id) => heap_object(objects, id)
+                            .and_then(|object| match &object.body {
+                                ObjectBody::String { value, .. } => Some(value.as_units().len()),
+                                _ => None,
+                            })
+                            .unwrap_or(0),
+                        _ => 0,
+                    };
+                    state
+                        .capacity_after_append(append_length)
+                        .ok()
+                        .map(|capacity| {
+                            gc::AllocationNeed::StringBuffer(
+                                capacity.saturating_sub(state.capacity) * 2,
+                            )
+                        })
+                        .unwrap_or(gc::AllocationNeed::StringBuffer(MAX_BUFFER_BYTES))
+                }
+                Call::ToString => gc::AllocationNeed::String(state.units.len().saturating_mul(2)),
+            }
+        }
+        _ => gc::AllocationNeed::Object,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct State {
+    pub(super) units: Vec<u16>,
+    pub(super) capacity: usize,
+}
+
+impl State {
+    pub(super) fn uninitialized() -> Self {
+        Self {
+            units: Vec::new(),
+            capacity: 0,
+        }
+    }
+
+    pub(super) fn initialized() -> Result<Self, ExecutionError> {
+        let mut units = Vec::new();
+        units
+            .try_reserve_exact(DEFAULT_CAPACITY)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        Ok(Self {
+            units,
+            capacity: DEFAULT_CAPACITY,
+        })
+    }
+
+    pub(super) fn from_checkpoint(
+        units: Vec<u16>,
+        capacity: usize,
+    ) -> Result<Self, CheckpointError> {
+        if capacity < DEFAULT_CAPACITY || capacity < units.len() || capacity > MAX_CAPACITY {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        let mut units = units;
+        units
+            .try_reserve_exact(capacity - units.len())
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        Ok(Self { units, capacity })
+    }
+
+    pub(super) fn capacity_after_append(
+        &self,
+        append_length: usize,
+    ) -> Result<usize, ExecutionError> {
+        let required = self
+            .units
+            .len()
+            .checked_add(append_length)
+            .ok_or(ExecutionError::StringLimitExceeded)?;
+        if required <= self.capacity {
+            return Ok(self.capacity);
+        }
+        let doubled = self
+            .capacity
+            .checked_mul(2)
+            .and_then(|capacity| capacity.checked_add(2))
+            .unwrap_or(usize::MAX);
+        let capacity = required.max(doubled);
+        if capacity > MAX_CAPACITY {
+            return Err(ExecutionError::StringLimitExceeded);
+        }
+        Ok(capacity)
+    }
+
+    pub(super) fn append_with_capacity(
+        &mut self,
+        units: &[u16],
+        capacity: usize,
+    ) -> Result<(), ExecutionError> {
+        if capacity < self.units.len().saturating_add(units.len()) || capacity > MAX_CAPACITY {
+            return Err(ExecutionError::InvalidHeapState);
+        }
+        self.units
+            .try_reserve_exact(capacity.saturating_sub(self.units.len()))
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        self.units.extend_from_slice(units);
+        self.capacity = capacity;
+        Ok(())
+    }
+}
+
+impl IntMachine {
+    pub(super) fn initialize_string_buffer(
+        &mut self,
+        current: usize,
+    ) -> Result<(), ExecutionError> {
+        let receiver = self.frames[current]
+            .invocation_receiver
+            .ok_or(ExecutionError::InvalidConstructorState)?;
+        self.string_buffer_budget(receiver, DEFAULT_CAPACITY)?;
+        let initial = State::initialized()?;
+        let object =
+            heap_object_mut(&mut self.objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
+        if object.class != ClassId::StringBuffer
+            || object.construction_complete
+            || !matches!(&object.body, ObjectBody::StringBuffer(state) if state.units.is_empty() && state.capacity == 0)
+        {
+            return Err(ExecutionError::InvalidConstructorState);
+        }
+        object.body = ObjectBody::StringBuffer(initial);
+        Ok(())
+    }
+
+    fn string_buffer_state(&self, id: ObjectId) -> Result<&State, StringFault> {
+        match heap_object(&self.objects, id) {
+            Some(ObjectRecord {
+                class: ClassId::StringBuffer,
+                construction_complete: true,
+                body: ObjectBody::StringBuffer(state),
+                ..
+            }) => Ok(state),
+            _ => Err(ExecutionError::InvalidHeapState.into()),
+        }
+    }
+
+    fn string_buffer_budget(
+        &self,
+        receiver: ObjectId,
+        capacity: usize,
+    ) -> Result<(), ExecutionError> {
+        let mut used = 0usize;
+        for object in &self.objects {
+            let ObjectBody::StringBuffer(state) = &object.body else {
+                continue;
+            };
+            let bytes = state
+                .capacity
+                .checked_mul(2)
+                .ok_or(ExecutionError::StringLimitExceeded)?;
+            used = used
+                .checked_add(if object.id == receiver { 0 } else { bytes })
+                .ok_or(ExecutionError::StringLimitExceeded)?;
+        }
+        used.checked_add(
+            capacity
+                .checked_mul(2)
+                .ok_or(ExecutionError::StringLimitExceeded)?,
+        )
+        .filter(|total| *total <= MAX_BUFFER_BYTES)
+        .map(|_| ())
+        .ok_or(ExecutionError::StringLimitExceeded)
+    }
+
+    fn call_string_buffer(&mut self, call: Call, args: &[Value]) -> Result<Value, StringFault> {
+        let Value::Object(receiver) = args[0] else {
+            return Err(StringFault::Guest(ClassId::NullPointerException));
+        };
+        let state = self.string_buffer_state(receiver)?;
+        match call {
+            Call::AppendString => {
+                let source = args[1];
+                let append_length = match source {
+                    Value::Null => NULL_UNITS.len(),
+                    Value::Object(id) => self.string_value(Value::Object(id))?.as_units().len(),
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+                let capacity = state.capacity_after_append(append_length)?;
+                self.string_buffer_budget(receiver, capacity)?;
+                if let Value::Object(source_id) = source {
+                    let receiver_index = object_index(&self.objects, receiver)
+                        .ok_or(ExecutionError::InvalidHeapState)?;
+                    let source_index = object_index(&self.objects, source_id)
+                        .ok_or(ExecutionError::InvalidHeapState)?;
+                    if receiver_index == source_index {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    }
+                    let (buffer, source) =
+                        distinct_objects_mut(&mut self.objects, receiver_index, source_index);
+                    let ObjectBody::StringBuffer(state) = &mut buffer.body else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    let ObjectBody::String { value, .. } = &source.body else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    state.append_with_capacity(value.as_units(), capacity)?;
+                } else {
+                    let object = heap_object_mut(&mut self.objects, receiver)
+                        .ok_or(ExecutionError::InvalidHeapState)?;
+                    let ObjectBody::StringBuffer(state) = &mut object.body else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    state.append_with_capacity(&NULL_UNITS, capacity)?;
+                }
+                Ok(Value::Object(receiver))
+            }
+            Call::ToString => {
+                let units = self.string_buffer_state(receiver)?.units.as_slice();
+                self.string_budget(units.len().saturating_mul(2))?;
+                let value = JavaString::from_units(units).map_err(StringFault::from)?;
+                let string = self.allocate_string(value, false)?;
+                Ok(Value::Object(string))
+            }
+        }
+    }
+
+    pub(super) fn step_string_buffer(
+        &mut self,
+        current: usize,
+        call: Call,
+        instruction_pc: usize,
+        owns_monitor: bool,
+        scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
+    ) -> Step {
+        let count = call.parameters().len() + 1;
+        let start = self.frames[current].stack.len() - count;
+        let mut args = [Value::Null; 2];
+        args[..count].copy_from_slice(&self.frames[current].stack[start..]);
+        let result = self.call_string_buffer(call, &args[..count]);
+        let result = match result {
+            Ok(value) => value,
+            Err(fault) => {
+                let method = &self.program.methods[self.frames[current].method];
+                let acquired_receiver =
+                    if wrapper_holds_monitor(method, self.frames[current].position) {
+                        match args[0] {
+                            Value::Object(id) => Some(id),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                let mut fault_owns_monitor = owns_monitor;
+                if let (Some(receiver), Some(context)) = (acquired_receiver, scheduler) {
+                    let Some(object_index) = object_index(&self.objects, receiver) else {
+                        self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                        return Step::Failed(ExecutionError::InvalidMonitorState);
+                    };
+                    let Some(monitor) = context
+                        .monitors
+                        .get_mut(object_index)
+                        .and_then(Option::as_mut)
+                    else {
+                        self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                        return Step::Failed(ExecutionError::InvalidMonitorState);
+                    };
+                    if monitor.owner_thread != Some(context.thread_id) || monitor.reentry_count == 0
+                    {
+                        self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                        return Step::Failed(ExecutionError::InvalidMonitorState);
+                    }
+                    if monitor.reentry_count > 1 {
+                        monitor.reentry_count -= 1;
+                    } else {
+                        monitor.owner_thread = None;
+                        monitor.reentry_count = 0;
+                    }
+                    fault_owns_monitor = context
+                        .monitors
+                        .iter()
+                        .flatten()
+                        .any(|monitor| monitor.owner_thread == Some(context.thread_id));
+                }
+                match fault {
+                    StringFault::Guest(class) => {
+                        return self.throw_implicit_exception(
+                            class,
+                            instruction_pc,
+                            fault_owns_monitor,
+                        )
+                    }
+                    StringFault::Host(reason) => {
+                        self.outcome = MachineOutcome::Failed(reason);
+                        return Step::Failed(reason);
+                    }
+                }
+            }
+        };
+        let frame = &mut self.frames[current];
+        frame.stack.truncate(start);
+        frame.stack.push(result);
+        frame.position += 1;
+        Step::Advanced { next_pc: self.pc() }
+    }
+}

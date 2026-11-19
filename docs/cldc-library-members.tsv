@@ -446,7 +446,7 @@ java.lang.String	method	valueOf	(Ljava/lang/Object;)Ljava/lang/String;	public st
 java.lang.String	method	valueOf	(Z)Ljava/lang/String;	public static			none	missing
 java.lang.String	method	valueOf	([C)Ljava/lang/String;	public static			copy-units	missing
 java.lang.String	method	valueOf	([CII)Ljava/lang/String;	public static			copy-range	missing
-java.lang.StringBuffer	constructor	<init>	()V	public			none	missing
+java.lang.StringBuffer	constructor	<init>	()V	public			utf16-buffer	partial
 java.lang.StringBuffer	constructor	<init>	(I)V	public			none	missing
 java.lang.StringBuffer	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.StringBuffer	method	append	(C)Ljava/lang/StringBuffer;	public	?		none	missing
@@ -455,7 +455,7 @@ java.lang.StringBuffer	method	append	(F)Ljava/lang/StringBuffer;	public	?		none	
 java.lang.StringBuffer	method	append	(I)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	(J)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	(Ljava/lang/Object;)Ljava/lang/StringBuffer;	public	?		none	missing
-java.lang.StringBuffer	method	append	(Ljava/lang/String;)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	(Ljava/lang/String;)Ljava/lang/StringBuffer;	public	?		utf16-buffer	partial
 java.lang.StringBuffer	method	append	(Z)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	([C)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	([CII)Ljava/lang/StringBuffer;	public	?		none	missing
@@ -478,7 +478,7 @@ java.lang.StringBuffer	method	length	()I	public			none	missing
 java.lang.StringBuffer	method	reverse	()Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	setCharAt	(IC)V	public	?		none	missing
 java.lang.StringBuffer	method	setLength	(I)V	public			none	missing
-java.lang.StringBuffer	method	toString	()Ljava/lang/String;	public	?		none	missing
+java.lang.StringBuffer	method	toString	()Ljava/lang/String;	public	?		utf16-buffer	partial
 java.lang.StringIndexOutOfBoundsException	constructor	<init>	()V	public			none	missing
 java.lang.StringIndexOutOfBoundsException	constructor	<init>	(I)V	public			none	missing
 java.lang.StringIndexOutOfBoundsException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing

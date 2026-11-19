@@ -3804,6 +3804,113 @@
       "sha256": "6fbd6bfcf40f51d923bc2fd4b75d0f036651e3ae57686588ac4c2c652e984d63",
       "expected": "answer()I constructs a NumberFormatException with the public no-argument constructor, throws and catches that same instance, retains it in a static field, and returns 42; observer()I returns 17. The fixture contains no Double operations. The fresh-process checkpoint test preserves the retained exception class and its guest trace.",
       "specification": "Oracle CLDC 1.1 NumberFormatException API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/NumberFormatException.html. The public no-argument constructor creates an exception without a detail message, and NumberFormatException extends IllegalArgumentException. JVMS Second Edition \u00a7\u00a74.7.3, 4.9.2, and 6.5 cover Code/exception-table structure, constructor invocation, and athrow. This original fixture includes no API implementation classes."
+    },
+    {
+      "path": "compiled/string-buffer/StringBufferProof.class",
+      "source": "java/StringBufferProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC 1.1 StringBuffer append, snapshot, and monitor-contention proof; no library classes are packaged",
+      "sources": [
+        {
+          "path": "java/StringBufferProof.java",
+          "bytes": 3026,
+          "sha256": "8ad287210d62ccae1fc253115166e95ae6a8d97d349a97f28be58f5c55ec0f8a",
+          "compiler_input_sha256": "8ad287210d62ccae1fc253115166e95ae6a8d97d349a97f28be58f5c55ec0f8a"
+        },
+        {
+          "path": "java/StringBufferContentionHolder.java",
+          "bytes": 717,
+          "sha256": "6c7224fad6d8ab526bfb4c3bc62752338507d36b652c3ef20ecf4f9674d3aab2",
+          "compiler_input_sha256": "6c7224fad6d8ab526bfb4c3bc62752338507d36b652c3ef20ecf4f9674d3aab2"
+        },
+        {
+          "path": "java/StringBufferContentionAppender.java",
+          "bytes": 517,
+          "sha256": "117f71d179d6b988e2675f10bcfc96f8df6f8f809b1f76cf453cbc75bf82e3be",
+          "compiler_input_sha256": "117f71d179d6b988e2675f10bcfc96f8df6f8f809b1f76cf453cbc75bf82e3be"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match ECJ input bytes",
+      "compiler_input_note": "ECJ uses the installed host JRE for java.lang compile-time declarations; only the three original fixture class outputs are included.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/string-buffer-classes tests/fixtures/java/StringBufferProof.java tests/fixtures/java/StringBufferContentionHolder.java tests/fixtures/java/StringBufferContentionAppender.java",
+      "packaging": "The raw class outputs are committed under tests/fixtures/compiled/string-buffer/ with no compile-only API stubs; the packaged archive is recorded separately.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "compiled/string-buffer/StringBufferProof.class",
+          "bytes": 1598,
+          "sha256": "ced76c538a82a712a0615d977bb5e3a64b9c526012ea982801674d7c6be175da"
+        },
+        {
+          "path": "compiled/string-buffer/StringBufferContentionHolder.class",
+          "bytes": 584,
+          "sha256": "d926a20c4f5dd53470436023b4bbd67d6c9d0bd4bfeae29704e2cfffc23e16c5"
+        },
+        {
+          "path": "compiled/string-buffer/StringBufferContentionAppender.class",
+          "bytes": 485,
+          "sha256": "d819590b2abef04f1cdf0e2867598fdd92ea436b6bc588a3e0b4d73d76e218a6"
+        }
+      ],
+      "bytes": 1598,
+      "sha256": "ced76c538a82a712a0615d977bb5e3a64b9c526012ea982801674d7c6be175da",
+      "expected": "StringBufferProof.answer()I returns 42 after append returns the receiver; null String append contributes the literal null; supplementary UTF-16 surrogate-pair content and capacity growth beyond the no-argument constructor's initial capacity are preserved. retainedBuffer and retainedText are private static checkpoint roots: retainedText remains \"seed\" after later mutation and is distinct by identity from a later toString result. observer()I returns 17 when both recovered roots and the current contents agree. startContention()I starts a holder and appender thread. The holder allocates and initializes \"hold\" before synchronized(shared), sets holderEntered=1, and calls Thread.sleep(1L) while holding the monitor; the appender loops on Thread.yield(), sets appendStarted=1, calls append(\"!\"), then sets appendCompleted=1. At the blocked checkpoint the holder timer is live and appendCompleted is 0; after advancing virtual time 1 ms, contentionObserver()I returns 17 when both threads complete and sharedBuffer contains \"hold!\". The synchronized exception ranges contain no new instruction. The Java 17 oracle returns 42 and 17 for answer()/observer(), then 42 for startContention() and 17 after joining both workers.",
+      "specification": "Oracle CLDC 1.1 public StringBuffer API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/StringBuffer.html. The API defines append operations, mutable sequence behavior, initial capacity, automatic growth, and StringBuffer-to-String conversion. Oracle CLDC 1.1 String API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html. String values are immutable and String.length counts 16-bit Unicode code units. Thread.sleep/yield are used only to make the host scheduler checkpoint deterministic. Original fixture; not a conformance claim."
+    },
+    {
+      "path": "string-buffer-48_0.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored StringBuffer CLDC scheduler fixture and deterministic archive packaging",
+      "sources": [
+        {
+          "path": "java/StringBufferProof.java",
+          "bytes": 3026,
+          "sha256": "8ad287210d62ccae1fc253115166e95ae6a8d97d349a97f28be58f5c55ec0f8a",
+          "compiler_input_sha256": "8ad287210d62ccae1fc253115166e95ae6a8d97d349a97f28be58f5c55ec0f8a"
+        },
+        {
+          "path": "java/StringBufferContentionHolder.java",
+          "bytes": 717,
+          "sha256": "6c7224fad6d8ab526bfb4c3bc62752338507d36b652c3ef20ecf4f9674d3aab2",
+          "compiler_input_sha256": "6c7224fad6d8ab526bfb4c3bc62752338507d36b652c3ef20ecf4f9674d3aab2"
+        },
+        {
+          "path": "java/StringBufferContentionAppender.java",
+          "bytes": 517,
+          "sha256": "117f71d179d6b988e2675f10bcfc96f8df6f8f809b1f76cf453cbc75bf82e3be",
+          "compiler_input_sha256": "117f71d179d6b988e2675f10bcfc96f8df6f8f809b1f76cf453cbc75bf82e3be"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match ECJ input bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/string-buffer-classes tests/fixtures/java/StringBufferProof.java tests/fixtures/java/StringBufferContentionHolder.java tests/fixtures/java/StringBufferContentionAppender.java",
+      "packaging": "python tests/fixtures/generate_string_buffer.py; Python standard-library ZIP_STORED, three entries in fixed order, 1980-01-01 timestamp, create_system=0 and external_attr=0",
+      "generator_sha256": "e5ad4b9adf38cb1371f044b91b946b86615b17111ab38d70b07ae05057f25ca5",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "StringBufferProof.class",
+          "bytes": 1598,
+          "sha256": "ced76c538a82a712a0615d977bb5e3a64b9c526012ea982801674d7c6be175da"
+        },
+        {
+          "path": "StringBufferContentionHolder.class",
+          "bytes": 584,
+          "sha256": "d926a20c4f5dd53470436023b4bbd67d6c9d0bd4bfeae29704e2cfffc23e16c5"
+        },
+        {
+          "path": "StringBufferContentionAppender.class",
+          "bytes": 485,
+          "sha256": "d819590b2abef04f1cdf0e2867598fdd92ea436b6bc588a3e0b4d73d76e218a6"
+        }
+      ],
+      "bytes": 3103,
+      "sha256": "b6dff788d6535593a9e4259b7b94ac3aa0ff128bef210cf42284de244c8abfad",
+      "expected": "The archive contains only StringBufferProof and its two original worker classes. answer()I returns 42 after append identity, null append, UTF-16 surrogate-pair handling, growth beyond initial capacity, and immutable old toString state pass. A separate session roots startContention()I and contentionObserver()I. At quiescence holderEntered=1 and appendStarted=1, appendCompleted=0, with the holder sleeping for 1 ms while owning sharedBuffer's monitor and exactly one appender context queued at that monitor. The blocked checkpoint round-trips byte-for-byte in a fresh process; advancing virtual time by 1,000,000 ns lets append finish, then dispatch_ready_input reactivates the original observer root and it returns 17.",
+      "specification": "Oracle CLDC 1.1 public StringBuffer API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/StringBuffer.html; Oracle CLDC 1.1 String API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html; and Oracle CLDC 1.1 Thread API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html. Original source and class outputs only; no platform library class files are packaged; not a conformance claim."
     }
   ]
 }
