@@ -2,6 +2,19 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/NumericArrayMidlet.class",
+      "source": "java/NumericArrayMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet. Project-authored lifecycle signatures under api-lifecycle are compile-only and excluded from the package.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549, SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5)",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/numeric-array-classes tests/fixtures/java/NumericArrayMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy target/numeric-array-classes/NumericArrayMidlet.class to tests/fixtures/compiled/NumericArrayMidlet.class",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "sha256": "b80b2d81baa887437b2521945d0f62d3ad5c51455ef38dc12af2d0cd7669fd37",
+      "expected": "Restore during a call with long and double arguments loaded from arrays, keep signed zero, NaN, subnormals and long extrema through array copy and recovery, and reach the same final paused checkpoint.",
+      "specification": "JVMS Second Edition chapter 6 newarray, multianewarray, laload, lastore, faload, fastore, daload and dastore; CLDC 1.1 System.arraycopy"
+    },
+    {
       "path": "compiled/NestedArrayMidlet.class",
       "source": "java/NestedArrayMidlet.java",
       "license": "GPL-3.0-only",

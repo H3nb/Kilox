@@ -147,8 +147,8 @@ the CLDC class library. The distinctions below are source-level observations.
   `System.arraycopy(Object,int,Object,int,int)` reference is specially lowered
   to the VM's [array-copy operation](wp02-execution-contract.md#local-systemarraycopy-and-wider-calls)
   for supported arrays.
-- The represented arrays include `int[]`, `byte[]`, `char[]`, `short[]`,
-  `boolean[]`, and the [typed reference array subset](wp02-execution-contract.md#local-reference-array-execution).
+- The represented arrays include all eight primitive kinds and
+  [typed reference and nested arrays](wp02-execution-contract.md#local-reference-array-execution).
   The bounded String and StringBuffer bindings below preserve code units
   and guest identities.
 - `java.io` has [byte input](#guest-byte-input), [memory-only output](#memory-only-byte-array-output),

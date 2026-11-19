@@ -258,6 +258,9 @@ pub(super) fn zeroed_body(kind: ArrayKind, length: usize) -> Result<ObjectBody, 
         ArrayKind::Boolean => ObjectBody::BooleanArray(zeroed(length, false)?),
         ArrayKind::Char => ObjectBody::CharArray(zeroed(length, 0)?),
         ArrayKind::Short => ObjectBody::ShortArray(zeroed(length, 0)?),
+        ArrayKind::Long => ObjectBody::LongArray(zeroed(length, 0)?),
+        ArrayKind::Float => ObjectBody::FloatArray(zeroed(length, 0)?),
+        ArrayKind::Double => ObjectBody::DoubleArray(zeroed(length, 0)?),
         ArrayKind::Reference => ObjectBody::ReferenceArray(zeroed(length, ObjectId(0))?),
     })
 }

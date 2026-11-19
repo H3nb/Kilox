@@ -9,8 +9,15 @@ use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::
 
 const TRANSFER: &str = "KILOX_SHORT_ARRAY_TRANSFER";
 const NESTED_TRANSFER: &str = "KILOX_NESTED_ARRAY_TRANSFER";
+const NUMERIC_TRANSFER: &str = "KILOX_NUMERIC_ARRAY_TRANSFER";
 
-fn runtime(nested: bool) -> MidletRuntime<'static> {
+enum Fixture {
+    Short,
+    Nested,
+    Numeric,
+}
+
+fn runtime(fixture: Fixture) -> MidletRuntime<'static> {
     const MANIFEST: &str = "Manifest-Version: 1.0\n\
 MIDlet-Name: Short Array Test\n\
 MIDlet-Version: 1.0\n\
@@ -20,18 +27,23 @@ MicroEdition-Profile: MIDP-2.1\n";
 
     static SINGLE: OnceLock<Vec<u8>> = OnceLock::new();
     static NESTED: OnceLock<Vec<u8>> = OnceLock::new();
-    let (suite, class, bytes): (&_, _, &[u8]) = if nested {
-        (
+    static NUMERIC: OnceLock<Vec<u8>> = OnceLock::new();
+    let (suite, class, bytes): (&_, _, &[u8]) = match fixture {
+        Fixture::Nested => (
             &NESTED,
             "NestedArrayMidlet",
             include_bytes!("fixtures/compiled/NestedArrayMidlet.class"),
-        )
-    } else {
-        (
+        ),
+        Fixture::Short => (
             &SINGLE,
             "ShortArrayMidlet",
             include_bytes!("fixtures/compiled/ShortArrayMidlet.class"),
-        )
+        ),
+        Fixture::Numeric => (
+            &NUMERIC,
+            "NumericArrayMidlet",
+            include_bytes!("fixtures/compiled/NumericArrayMidlet.class"),
+        ),
     };
     let suite = suite.get_or_init(|| {
         let manifest = format!("{MANIFEST}MIDlet-1: Arrays, , {class}\n\n");
@@ -60,7 +72,7 @@ fn stage(vm: &MidletRuntime<'_>) -> Value {
 }
 
 fn finish(vm: &mut MidletRuntime<'_>) {
-    assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.run(256).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(stage(vm), Value::Int(2));
     vm.request_pause().unwrap();
@@ -71,17 +83,18 @@ fn finish(vm: &mut MidletRuntime<'_>) {
 
 #[test]
 fn short_array_restore_worker() {
-    let nested_path = std::env::var_os(NESTED_TRANSFER);
-    let nested = nested_path.is_some();
-    let Some(path) = nested_path
-        .or_else(|| std::env::var_os(TRANSFER))
-        .map(PathBuf::from)
-    else {
+    let Some((path, fixture)) = [
+        (TRANSFER, Fixture::Short),
+        (NESTED_TRANSFER, Fixture::Nested),
+        (NUMERIC_TRANSFER, Fixture::Numeric),
+    ]
+    .into_iter()
+    .find_map(|(key, fixture)| std::env::var_os(key).map(|path| (PathBuf::from(path), fixture))) else {
         return;
     };
     let checkpoint = fs::read(&path).unwrap();
     let expected = fs::read(path.with_extension("final")).unwrap();
-    let mut vm = runtime(nested);
+    let mut vm = runtime(fixture);
     vm.restore_checkpoint(&checkpoint).unwrap();
     assert_eq!(vm.checkpoint().unwrap(), checkpoint);
     assert_eq!(stage(&vm), Value::Int(1));
@@ -91,7 +104,7 @@ fn short_array_restore_worker() {
 
 #[test]
 fn packaged_short_array_copy_and_nested_call_recover_in_a_new_process() {
-    let mut vm = runtime(false);
+    let mut vm = runtime(Fixture::Short);
     assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
     for _ in 0..128 {
@@ -108,7 +121,7 @@ fn packaged_short_array_copy_and_nested_call_recover_in_a_new_process() {
 
 #[test]
 fn packaged_nested_arrays_recover_sparse_rows_and_shared_aliases() {
-    let mut vm = runtime(true);
+    let mut vm = runtime(Fixture::Nested);
     assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
     let mut collected = false;
@@ -126,6 +139,23 @@ fn packaged_nested_arrays_recover_sparse_rows_and_shared_aliases() {
     let checkpoint = vm.checkpoint().unwrap();
     finish(&mut vm);
     restore_in_new_process(NESTED_TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
+}
+
+#[test]
+fn packaged_numeric_arrays_recover_floating_values_and_category_two_operands() {
+    let mut vm = runtime(Fixture::Numeric);
+    assert_eq!(vm.run(128).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    for _ in 0..256 {
+        if stage(&vm) == Value::Int(1) {
+            break;
+        }
+        vm.step().unwrap();
+    }
+    assert_eq!(stage(&vm), Value::Int(1));
+    let checkpoint = vm.checkpoint().unwrap();
+    finish(&mut vm);
+    restore_in_new_process(NUMERIC_TRANSFER, &checkpoint, &vm.checkpoint().unwrap());
 }
 
 fn restore_in_new_process(transfer: &str, checkpoint: &[u8], final_image: &[u8]) {

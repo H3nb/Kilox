@@ -390,6 +390,9 @@ impl<'a> Marker<'a> {
                 | ObjectBody::BooleanArray(_)
                 | ObjectBody::CharArray(_)
                 | ObjectBody::ShortArray(_)
+                | ObjectBody::LongArray(_)
+                | ObjectBody::FloatArray(_)
+                | ObjectBody::DoubleArray(_)
                 | ObjectBody::RecordStore { .. }
                 | ObjectBody::Image(_) => {}
             }
@@ -755,6 +758,9 @@ mod tests {
                 | ObjectBody::BooleanArray(_)
                 | ObjectBody::CharArray(_)
                 | ObjectBody::ShortArray(_)
+                | ObjectBody::LongArray(_)
+                | ObjectBody::FloatArray(_)
+                | ObjectBody::DoubleArray(_)
                 | ObjectBody::RecordStore { .. }
                 | ObjectBody::Image(_) => {}
             }
