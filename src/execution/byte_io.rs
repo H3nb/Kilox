@@ -1232,7 +1232,7 @@ mod tests {
         let buffer = vm.install_byte_array(vec![7]).unwrap();
         vm.commit_stream(receiver, Some(buffer), 1);
         while vm.objects.len() < MAX_OBJECTS {
-            vm.allocate_array(ArrayKind::Byte, 0).unwrap();
+            vm.allocate_array(ClassId::ByteArray, 0).unwrap();
         }
         let before = vm.objects.clone();
         let next_id = vm.next_object_id;

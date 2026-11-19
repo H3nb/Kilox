@@ -492,7 +492,7 @@ impl IntMachine {
             }
             StringCall::ToCharArray => {
                 let length = source.length();
-                let id = self.allocate_array(ArrayKind::Char, length as usize)?;
+                let id = self.allocate_array(ClassId::CharArray, length as usize)?;
                 let Value::Object(source_id) = receiver else {
                     unreachable!()
                 };

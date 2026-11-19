@@ -715,7 +715,7 @@ with the exception hierarchy identified by the
 Resolution remains eager within the existing preparation subset. An absent
 class, unsupported array type, invalid constant-pool target or truncated
 operand fails preparation; this does not implement general Java linking
-errors, array covariance, reflection or the CLDC verifier. Final CLDC clauses
+errors, reflection or the CLDC verifier. Final CLDC clauses
 and specification-use/publication gates remain open. The
 [reference-check codec capability](wp04-host-feasibility-contract.md#reference-check-checkpoint-capability)
 owns recoverable type-check state and exception identities.
@@ -1065,19 +1065,21 @@ Guest definitions of `java/lang/System` are rejected in both preparers so
 application bytecode cannot shadow the intrinsic owner. Other System methods
 and general class-library/native binding remain unsupported.
 
-Within the available int[]/byte[]/char[] and exact Object[] types, null
-operands raise NullPointerException first. Non-array objects or mismatched
-array component kinds then raise ArrayStoreException, a RuntimeException
-subclass. Only after those checks do negative/out-of-range offsets or lengths raise
-IndexOutOfBoundsException. Invalid calls preserve destination contents. Empty
-copies still validate kinds and ranges; an offset at the array length is
-valid for zero elements. Self-copy retains original source elements when
-ranges overlap. One successful copy consumes one guest instruction, bounded
-by the existing array payload limit; it creates no second guest array. Exact
-Object[] to Object[] copies preserve element identities and use the same
-overlap-safe operation. Reference-array covariance and partial-copy failure
-rules remain outside the available type subset. ArrayStoreException
-constructors/messages are not bound.
+Null operands raise NullPointerException first. Non-array objects, distinct
+primitive array kinds, or a primitive/reference mismatch then raise
+ArrayStoreException. After those checks, invalid offsets or lengths raise
+IndexOutOfBoundsException. These failures leave the destination intact.
+Empty copies still validate kinds and ranges. An offset at the array length
+is valid for zero elements. Overlapping self-copy preserves the original
+source elements.
+
+Copies between reference arrays preserve the element identities. When the
+source component type is wider than or unrelated to the destination
+component type, the VM checks the source elements against the destination
+type. It copies the compatible prefix and raises ArrayStoreException at the
+first incompatible element. A copy consumes one guest instruction and
+allocates no second guest array. ArrayStoreException constructors and messages
+remain outside this slice.
 
 The behavior basis is the Oracle-hosted CLDC 1.1
 [System.arraycopy contract](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html)
@@ -1248,43 +1250,36 @@ with the existing bounded heap formats and explicit-ID profile. It introduces
 no host IO, close/flush policy, encodings, general IOException identities or
 class initialization. Specification-use/publication restrictions remain open.
 
-## Local Object[] execution
+## Local reference-array execution
 
-The typed reference and closed-bundle preparers admit the exact
-`[Ljava/lang/Object;` descriptor in fields, helper parameters and results.
-`anewarray` is supported only when its component class is exactly
-`java/lang/Object`; `aaload`, `aastore` and `arraylength` operate on that array
-kind. A new array is immediately complete and every element starts as null.
-Loads and stores preserve VM-owned object identity. A store accepts null or a
-completed reference assignable to Object. Other reference-array component
-types, multidimensional arrays and array covariance remain outside this slice.
-The existing exact type-check path also admits `checkcast` and `instanceof` for
-`Object[]` itself; it does not add covariance. The existing exact `System.arraycopy`
-intrinsic also copies `Object[]` to `Object[]`; mismatched primitive/reference
-array kinds retain its existing ArrayStoreException behavior. Component
-compatibility checks and partial-copy failures for covariant reference arrays
-remain outside the admitted type subset.
+The closed-bundle preparer resolves one-dimensional reference arrays whose
+component class or interface belongs to its class environment. Fields,
+parameters, results, array class constants and `anewarray` use the same
+component identity. The older typed single-class path admits `Object[]`.
+New arrays start with null elements. `aaload` yields the verified component
+type, and `checkcast`, `instanceof` and assignments apply component
+covariance. `aastore` accepts null or a value assignable to the actual
+array component type, raising ArrayStoreException on an incompatible store.
+The published [CLDC typechecker appendix §3.3.5](https://docs.oracle.com/javame/8.0/api/cldc/api/Appendix1-verifier.pdf)
+provides the covariance crosswalk. Multidimensional array types and allocation
+remain outside this slice.
 
 Null and bounds faults follow the existing array path: null access dispatches
 NullPointerException, and a negative or past-end index dispatches
 ArrayIndexOutOfBoundsException before any store. Negative lengths dispatch
 NegativeArraySizeException. Existing handlers can catch these supported
-faults. Each Object[] element is charged eight bytes to the existing 4 MiB
+faults. Each reference element is charged eight bytes to the existing 4 MiB
 aggregate array payload limit, and arrays share the existing per-array and
 64-live-object limits. This host accounting is not a Java ME heap-size promise.
 
 The collector follows each non-null ObjectId held by a live reference array,
 so elements remain reachable through array roots in frames, fields and other
 arrays. The checkpoint stores ordered element identities and validates each
-non-null element against the restored heap before commit. Object-array programs
-use checkpoint format 8/runtime profile 17; scheduler programs use runtime
-profile 28. These profiles include the already-supported String, primitive
-array, Canvas/UI, and session checkpoint state when those capabilities are
-combined. When memory-only byte output is also admitted, the combined program
-selects the newer byte-output runtime profiles (18 and 29). Feature detection
-uses prepared code and descriptors, so adding the
-bootstrap array class does not change profiles for programs that do not use
-arrays of Object.
+non-null element against the recorded component type before commit. Typed
+array programs use runtime profiles 22 (standalone) and 35 (scheduler).
+These bind array identities to the ordered component table reconstructed
+from the exact bundle. Existing `Object[]` tags and runtime profile selection
+for programs using the original array subset remain compatible.
 
 The independently authored in-Rust bytecode probes start from the
 provenance-recorded `ReferenceIdentity.class` constant pool and replace only
@@ -1294,6 +1289,9 @@ collection of unrelated objects while an array retains its element, and a
 fresh-process checkpoint/restore with the array and element live. The fixture
 lacks CLDC legacy `StackMap` data and this does not establish Vector execution,
 full CLDC verification, MIDlet compatibility, or Java certification.
+The original `TypedReferenceArrayProof` also exercises `String[]` and
+`TypedReferenceArrayProof[]` through a separate-process restore, covariant
+stores, casts and a partial `System.arraycopy` failure.
 
 The opcode behavior follows the JVMS Second Edition chapter 6 definitions for
 [`anewarray`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc.html#anewarray),

@@ -147,7 +147,7 @@ the CLDC class library. The distinctions below are source-level observations.
   to the VM's array-copy operation for the supported primitive arrays and exact
   `Object[]`. That single intrinsic does not implement the rest of `System`.
 - The represented arrays are `int[]`, `byte[]`, `char[]`, and the exact
-  `Object[]` subset described in the [execution contract](wp02-execution-contract.md#local-object-array-execution).
+  `Object[]` subset described in the [execution contract](wp02-execution-contract.md#local-reference-array-execution).
   This is not full CLDC array/class behavior. The bounded String/literal
   bindings below preserve code units and guest identities. StringBuffer
   remains unbound.

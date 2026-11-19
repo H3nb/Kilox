@@ -63,6 +63,7 @@ const SCHEDULER_UI_RUNTIME_VERSION: u16 = 23;
 const COMMAND_CHECKPOINT_RUNTIME_VERSION: u16 = 19;
 const THREAD_CHECKPOINT_RUNTIME_VERSION: u16 = 20;
 const FLOAT_CHECKPOINT_RUNTIME_VERSION: u16 = 21;
+const TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 22;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -75,6 +76,7 @@ const SCHEDULER_THREAD_RUNTIME_VERSION: u16 = 31;
 const SCHEDULER_RMS_RUNTIME_VERSION: u16 = 32;
 const SCHEDULER_GAME_CANVAS_RUNTIME_VERSION: u16 = 33;
 const SCHEDULER_FLOAT_RUNTIME_VERSION: u16 = 34;
+const SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION: u16 = 35;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -561,6 +563,7 @@ enum Op {
     IntToShort,
     NewArray(ArrayKind),
     NewReferenceArrayConstant(u16),
+    NewTypedArray(ClassId),
     ArrayLength,
     ArrayLoad(ArrayKind),
     ArrayStore(ArrayKind),
@@ -676,6 +679,7 @@ enum ClassId {
     RecordStoreFullException,
     InvalidRecordIdException,
     User(u16),
+    TypedArray(u16),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -708,8 +712,16 @@ impl ArrayKind {
 fn is_array_class(class: ClassId) -> bool {
     matches!(
         class,
-        ClassId::IntArray | ClassId::ByteArray | ClassId::CharArray | ClassId::ObjectArray
+        ClassId::IntArray
+            | ClassId::ByteArray
+            | ClassId::CharArray
+            | ClassId::ObjectArray
+            | ClassId::TypedArray(_)
     )
+}
+
+fn is_reference_array_class(class: ClassId) -> bool {
+    matches!(class, ClassId::ObjectArray | ClassId::TypedArray(_))
 }
 
 fn is_array_exception(class: ClassId) -> bool {
@@ -746,6 +758,7 @@ fn class_is_accessible_from(
     target: ClassId,
     caller: ClassId,
 ) -> bool {
+    let target = environment.reference_component(target).unwrap_or(target);
     environment.class(target).is_some_and(|class| {
         class.access_flags & 0x0001 != 0 || same_runtime_package(environment, target, caller)
     })
@@ -809,6 +822,7 @@ struct MethodDeclaration {
 struct ClassEnvironment {
     bootstrap: Vec<ClassInfo>,
     users: Vec<ClassInfo>,
+    typed_arrays: Vec<(ClassInfo, ClassId)>,
     by_name: BTreeMap<Vec<u8>, ClassId>,
 }
 
@@ -952,6 +966,7 @@ impl ClassEnvironment {
         let mut environment = Self {
             bootstrap,
             users: Vec::new(),
+            typed_arrays: Vec::new(),
             by_name,
         };
         java_thread::register_classes(&mut environment);
@@ -1038,6 +1053,10 @@ impl ClassEnvironment {
     fn class(&self, id: ClassId) -> Option<&ClassInfo> {
         match id {
             ClassId::User(index) => self.users.get(usize::from(index)),
+            ClassId::TypedArray(index) => self
+                .typed_arrays
+                .get(usize::from(index))
+                .map(|(info, _)| info),
             _ => self.bootstrap.iter().find(|class| class.id == id),
         }
     }
@@ -1045,6 +1064,10 @@ impl ClassEnvironment {
     fn class_mut(&mut self, id: ClassId) -> Option<&mut ClassInfo> {
         match id {
             ClassId::User(index) => self.users.get_mut(usize::from(index)),
+            ClassId::TypedArray(index) => self
+                .typed_arrays
+                .get_mut(usize::from(index))
+                .map(|(info, _)| info),
             _ => self.bootstrap.iter_mut().find(|class| class.id == id),
         }
     }
@@ -1053,12 +1076,70 @@ impl ClassEnvironment {
         self.by_name.get(name).copied()
     }
 
+    fn enable_typed_arrays(&mut self) {
+        for component in self.bootstrap.iter().chain(&self.users) {
+            if component.id == ClassId::Object || is_array_class(component.id) {
+                continue;
+            }
+            let index = u8::try_from(self.typed_arrays.len()).expect("bounded component classes");
+            let id = ClassId::TypedArray(u16::from(index));
+            let mut name = Vec::with_capacity(component.name.len() + 3);
+            name.extend_from_slice(b"[L");
+            name.extend_from_slice(&component.name);
+            name.push(b';');
+            self.by_name.insert(name.clone(), id);
+            self.typed_arrays.push((
+                ClassInfo {
+                    id,
+                    name,
+                    access_flags: 0x0010 | (component.access_flags & 0x0001),
+                    superclass: Some(ClassId::Object),
+                    interfaces: Vec::new(),
+                    is_interface: false,
+                    is_abstract: false,
+                    instance_field_count: 0,
+                    instance_layout: Vec::new(),
+                    declared_fields: Vec::new(),
+                    methods: Vec::new(),
+                },
+                component.id,
+            ));
+        }
+    }
+
+    fn reference_component(&self, array: ClassId) -> Option<ClassId> {
+        match array {
+            ClassId::ObjectArray => Some(ClassId::Object),
+            ClassId::TypedArray(index) => {
+                self.typed_arrays.get(usize::from(index)).map(|(_, id)| *id)
+            }
+            _ => None,
+        }
+    }
+
+    fn reference_array_of(&self, component: ClassId) -> Option<ClassId> {
+        if component == ClassId::Object {
+            Some(ClassId::ObjectArray)
+        } else {
+            self.typed_arrays
+                .iter()
+                .find_map(|(info, id)| (*id == component).then_some(info.id))
+        }
+    }
+
     fn is_assignable(&self, actual: ClassId, expected: ClassId) -> bool {
         if actual == expected
             || expected == ClassId::Object
                 && self.class(actual).is_some_and(|info| info.is_interface)
         {
             return true;
+        }
+        if let Some(expected_component) = self.reference_component(expected) {
+            return self
+                .reference_component(actual)
+                .is_some_and(|actual_component| {
+                    self.is_assignable(actual_component, expected_component)
+                });
         }
         let mut pending = vec![actual];
         let mut visited = Vec::new();
@@ -1086,6 +1167,15 @@ impl ClassEnvironment {
     }
 
     fn common_superclass(&self, left: ClassId, right: ClassId) -> ClassId {
+        if let (Some(left), Some(right)) = (
+            self.reference_component(left),
+            self.reference_component(right),
+        ) {
+            let component = self.common_superclass(left, right);
+            return self
+                .reference_array_of(component)
+                .unwrap_or(ClassId::ObjectArray);
+        }
         let mut current = Some(left);
         while let Some(class) = current {
             if self.is_class_assignable(right, class) {
@@ -2136,11 +2226,16 @@ impl MethodProgram {
                         });
                     vec![index + 1]
                 }
-                Op::NewArray(kind) => {
+                Op::NewArray(_) | Op::NewTypedArray(_) => {
                     if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.stack.push(VerificationValue::Reference(kind.class()));
+                    let array = match instruction.op {
+                        Op::NewArray(kind) => kind.class(),
+                        Op::NewTypedArray(array) => array,
+                        _ => unreachable!(),
+                    };
+                    out.stack.push(VerificationValue::Reference(array));
                     vec![index + 1]
                 }
                 Op::StringLiteral(_) => {
@@ -2395,16 +2490,9 @@ impl MethodProgram {
                 }
                 Op::ArrayLength => {
                     let reference = pop_type(&mut out.stack, instruction.pc)?;
-                    if !matches!(
-                        reference,
-                        VerificationValue::Null
-                            | VerificationValue::Reference(
-                                ClassId::IntArray
-                                    | ClassId::ByteArray
-                                    | ClassId::CharArray
-                                    | ClassId::ObjectArray
-                            )
-                    ) {
+                    if reference != VerificationValue::Null
+                        && !matches!(reference, VerificationValue::Reference(class) if is_array_class(class))
+                    {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(VerificationValue::Int);
@@ -2426,17 +2514,26 @@ impl MethodProgram {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     let reference = pop_type(&mut out.stack, instruction.pc)?;
-                    if reference != VerificationValue::Null
-                        && reference != VerificationValue::Reference(kind.class())
-                    {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    if matches!(instruction.op, Op::ArrayLoad(_)) {
-                        out.stack.push(if kind == ArrayKind::Reference {
-                            VerificationValue::Reference(ClassId::Object)
-                        } else {
+                    let loaded = match reference {
+                        VerificationValue::Null if kind == ArrayKind::Reference => {
+                            VerificationValue::Null
+                        }
+                        VerificationValue::Null => VerificationValue::Int,
+                        VerificationValue::Reference(array) if kind == ArrayKind::Reference => {
+                            environment
+                                .reference_component(array)
+                                .map(VerificationValue::Reference)
+                                .ok_or_else(|| {
+                                    error(instruction.pc, PrepareErrorKind::TypeMismatch)
+                                })?
+                        }
+                        VerificationValue::Reference(array) if array == kind.class() => {
                             VerificationValue::Int
-                        });
+                        }
+                        _ => return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch)),
+                    };
+                    if matches!(instruction.op, Op::ArrayLoad(_)) {
+                        out.stack.push(loaded);
                     }
                     vec![index + 1]
                 }
@@ -3240,6 +3337,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::ByteArray
         | ClassId::CharArray
         | ClassId::ObjectArray
+        | ClassId::TypedArray(_)
         | ClassId::String
         | ClassId::Image
         | ClassId::Graphics
@@ -3359,6 +3457,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::ByteArray
         | ClassId::CharArray
         | ClassId::ObjectArray
+        | ClassId::TypedArray(_)
         | ClassId::String
         | ClassId::IndexOutOfBoundsException
         | ClassId::ArrayIndexOutOfBoundsException
@@ -3498,7 +3597,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::InvalidRecordIdException => {
             Some("javax.microedition.rms.InvalidRecordIDException")
         }
-        ClassId::User(_) => None,
+        ClassId::User(_) | ClassId::TypedArray(_) => None,
     }
 }
 
@@ -5066,17 +5165,12 @@ fn parse_reference_descriptor_type_in(
         }
         b'[' => {
             let remaining = signature.get(*at..end)?;
-            let (class, length) = if remaining.starts_with(b"[Ljava/lang/Object;") {
-                (ClassId::ObjectArray, b"[Ljava/lang/Object;".len())
+            let length = if remaining.get(1) == Some(&b'L') {
+                remaining.iter().position(|byte| *byte == b';')? + 1
             } else {
-                let class = match remaining.get(1)? {
-                    b'I' => ClassId::IntArray,
-                    b'B' => ClassId::ByteArray,
-                    b'C' => ClassId::CharArray,
-                    _ => return None,
-                };
-                (class, 2)
+                2
             };
+            let class = environment.id_for_name(remaining.get(..length)?)?;
             *at += length;
             Some(ValueType::Reference(class))
         }
@@ -5104,10 +5198,9 @@ fn parse_field_descriptor(descriptor: &[u8], environment: &ClassEnvironment) -> 
         b"I" | b"Z" => Some(ValueType::Int),
         b"J" => Some(ValueType::Long),
         b"F" => Some(ValueType::Float),
-        b"[I" => Some(ValueType::Reference(ClassId::IntArray)),
-        b"[B" => Some(ValueType::Reference(ClassId::ByteArray)),
-        b"[C" => Some(ValueType::Reference(ClassId::CharArray)),
-        b"[Ljava/lang/Object;" => Some(ValueType::Reference(ClassId::ObjectArray)),
+        _ if descriptor.starts_with(b"[") => environment
+            .id_for_name(descriptor)
+            .map(ValueType::Reference),
         _ if !descriptor.contains(&b'[')
             && descriptor.first() == Some(&b'L')
             && descriptor.last() == Some(&b';') =>
@@ -5667,6 +5760,7 @@ fn build_class_environment(
     }
 
     validate_bundle_hierarchy(&environment)?;
+    environment.enable_typed_arrays();
 
     let mut fields = Vec::new();
     let mut static_slot = 0usize;
@@ -6447,16 +6541,28 @@ fn prepare_bundle_program(
                     instruction.op = Op::AllocateObject(allocated);
                 }
                 Op::NewReferenceArrayConstant(cp) => {
-                    let component = referenced_class_name(class, cp, instruction.pc)?;
-                    if component != b"java/lang/Object" {
-                        return Err(error(
+                    let name = referenced_class_name(class, cp, instruction.pc)?;
+                    let component = environment
+                        .id_for_name(name)
+                        .filter(|component| {
+                            class_is_accessible_from(&environment, *component, owner)
+                        })
+                        .ok_or_else(|| {
+                            error(instruction.pc, PrepareErrorKind::InvalidClassReference)
+                        })?;
+                    let array = environment.reference_array_of(component).ok_or_else(|| {
+                        error(
                             instruction.pc,
                             PrepareErrorKind::UnsupportedMethod(
-                                "anewarray supports only Object components",
+                                "nested reference arrays unsupported",
                             ),
-                        ));
-                    }
-                    instruction.op = Op::NewArray(ArrayKind::Reference);
+                        )
+                    })?;
+                    instruction.op = if array == ClassId::ObjectArray {
+                        Op::NewArray(ArrayKind::Reference)
+                    } else {
+                        Op::NewTypedArray(array)
+                    };
                 }
                 Op::GetField(cp, _)
                 | Op::PutField(cp, _)
@@ -8208,7 +8314,13 @@ impl IntMachine {
         let destination_index = object_index(&self.objects, destination).expect("live array");
         let source_object = &self.objects[source_index];
         let destination_object = &self.objects[destination_index];
-        if !is_array_class(source_object.class) || source_object.class != destination_object.class {
+        let environment = &self.program.class_environment;
+        let reference_components = environment
+            .reference_component(source_object.class)
+            .zip(environment.reference_component(destination_object.class));
+        if !is_array_class(source_object.class)
+            || (source_object.class != destination_object.class && reference_components.is_none())
+        {
             return Err(ClassId::ArrayStoreException);
         }
         let source_len = source_object.array_len().expect("validated array body");
@@ -8246,6 +8358,27 @@ impl IntMachine {
                 _ => unreachable!("validated arraycopy kind"),
             }
         } else {
+            let prefix = if let Some((_, destination_component)) = reference_components
+                .filter(|(source, destination)| !environment.is_assignable(*source, *destination))
+            {
+                let ObjectBody::ReferenceArray(from) = &source_object.body else {
+                    unreachable!("validated reference array");
+                };
+                from[source_offset..source_end]
+                    .iter()
+                    .position(|id| {
+                        id.0 != 0
+                            && !runtime_value_assignable(
+                                Value::Object(*id),
+                                ValueType::Reference(destination_component),
+                                environment,
+                                &self.objects,
+                            )
+                    })
+                    .unwrap_or(length)
+            } else {
+                length
+            };
             let (source, destination) =
                 distinct_objects_mut(&mut self.objects, source_index, destination_index);
             match (&source.body, &mut destination.body) {
@@ -8259,9 +8392,12 @@ impl IntMachine {
                     [destination_offset..destination_end]
                     .copy_from_slice(&from[source_offset..source_end]),
                 (ObjectBody::ReferenceArray(from), ObjectBody::ReferenceArray(to)) => to
-                    [destination_offset..destination_end]
-                    .copy_from_slice(&from[source_offset..source_end]),
+                    [destination_offset..destination_offset + prefix]
+                    .copy_from_slice(&from[source_offset..source_offset + prefix]),
                 _ => unreachable!("validated matching arraycopy kinds"),
+            }
+            if prefix != length {
+                return Err(ClassId::ArrayStoreException);
             }
         }
         Ok(())
@@ -8313,9 +8449,16 @@ impl IntMachine {
 
     fn allocate_array(
         &mut self,
-        kind: ArrayKind,
+        class: ClassId,
         length: usize,
     ) -> Result<ObjectId, ExecutionError> {
+        let kind = match class {
+            ClassId::IntArray => ArrayKind::Int,
+            ClassId::ByteArray => ArrayKind::Byte,
+            ClassId::CharArray => ArrayKind::Char,
+            ClassId::ObjectArray | ClassId::TypedArray(_) => ArrayKind::Reference,
+            _ => unreachable!("verified array allocation"),
+        };
         self.array_allocation_budget(kind, length)?;
         let body = match kind {
             ArrayKind::Int => {
@@ -8354,7 +8497,7 @@ impl IntMachine {
         let id = self.available_object_id()?;
         self.objects.push(ObjectRecord {
             id,
-            class: kind.class(),
+            class,
             construction_complete: true,
             throwable_trace: None,
             body,
@@ -9856,7 +9999,12 @@ impl IntMachine {
             self.frames[current].position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
-        if let Op::NewArray(kind) = instruction.op {
+        let array_to_allocate = match instruction.op {
+            Op::NewArray(kind) => Some(kind.class()),
+            Op::NewTypedArray(class) => Some(class),
+            _ => None,
+        };
+        if let Some(class) = array_to_allocate {
             let Some(Value::Int(length)) = self.frames[current].stack.last().copied() else {
                 unreachable!("verified array size")
             };
@@ -9867,7 +10015,7 @@ impl IntMachine {
                     owns_monitor,
                 );
             }
-            let id = match self.allocate_array(kind, length as usize) {
+            let id = match self.allocate_array(class, length as usize) {
                 Ok(id) => id,
                 Err(reason) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -9940,20 +10088,42 @@ impl IntMachine {
                     _ => unreachable!("verified reference array"),
                 },
                 Op::ArrayStore(kind) => {
-                    let body = &mut heap_object_mut(&mut self.objects, id)
-                        .expect("live object")
-                        .body;
                     if kind == ArrayKind::Reference {
-                        let value = match self.frames[current].stack[start + 2] {
+                        let reference = self.frames[current].stack[start + 2];
+                        let component = self
+                            .program
+                            .class_environment
+                            .reference_component(object.class)
+                            .expect("verified reference array");
+                        if !runtime_value_assignable(
+                            reference,
+                            ValueType::Reference(component),
+                            &self.program.class_environment,
+                            &self.objects,
+                        ) {
+                            return self.throw_implicit_exception(
+                                ClassId::ArrayStoreException,
+                                instruction.pc,
+                                owns_monitor,
+                            );
+                        }
+                        let value = match reference {
                             Value::Null => ObjectId(0),
                             Value::Object(id) => id,
                             _ => unreachable!("verified reference array store"),
                         };
-                        let ObjectBody::ReferenceArray(values) = body else {
+                        let ObjectBody::ReferenceArray(values) =
+                            &mut heap_object_mut(&mut self.objects, id)
+                                .expect("live object")
+                                .body
+                        else {
                             unreachable!("verified reference array")
                         };
                         values[index] = value;
                     } else {
+                        let body = &mut heap_object_mut(&mut self.objects, id)
+                            .expect("live object")
+                            .body;
                         let Value::Int(value) = self.frames[current].stack[start + 2] else {
                             unreachable!("verified primitive array store")
                         };
@@ -10337,6 +10507,7 @@ impl IntMachine {
             | Op::Throw
             | Op::AllocateObject(_)
             | Op::NewArray(_)
+            | Op::NewTypedArray(_)
             | Op::ArrayLength
             | Op::ArrayLoad(_)
             | Op::ArrayStore(_)
@@ -12433,6 +12604,7 @@ fn decode_value(
 fn class_tag(class: ClassId) -> u16 {
     match class {
         ClassId::User(index) => 0x0100 + index,
+        ClassId::TypedArray(index) => 0x0200 + index,
         ClassId::Object => 1,
         ClassId::Runnable => unreachable!("interface types have no heap objects"),
         ClassId::Throwable => 2,
@@ -12556,6 +12728,13 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 .map(|_| id)
                 .ok_or(CheckpointError::InvalidObjectGraph)
         }
+        0x0200..=0x02ff => {
+            let id = ClassId::TypedArray((tag - 0x0200) as u16);
+            environment
+                .class(id)
+                .map(|_| id)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
 }
@@ -12593,7 +12772,10 @@ fn encode_object_record(
                     && !(features.strings && object.class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && object.class == ClassId::CharArray)
         || (!features.object_arrays && object.class == ClassId::ObjectArray)
-        || (!features.arraycopy && object.class == ClassId::ArrayStoreException)
+        || (!features.typed_arrays && matches!(object.class, ClassId::TypedArray(_)))
+        || (!features.arraycopy
+            && !features.typed_arrays
+            && object.class == ClassId::ArrayStoreException)
         || (!features.lcdui
             && is_lcdui_class(object.class)
             && !((features.byte_io || features.rms)
@@ -12654,9 +12836,7 @@ fn encode_object_record(
                 writer.u16(usize::from(*value))?;
             }
         }
-        ObjectBody::ReferenceArray(values)
-            if features.object_arrays && object.class == ClassId::ObjectArray =>
-        {
+        ObjectBody::ReferenceArray(values) if is_reference_array_class(object.class) => {
             writer.u32(values.len())?;
             for value in values {
                 writer.object_id(*value)?;
@@ -12713,7 +12893,8 @@ fn decode_object_record(
                     && !(features.strings && class == ClassId::IndexOutOfBoundsException))))
         || (!features.char_arrays && class == ClassId::CharArray)
         || (!features.object_arrays && class == ClassId::ObjectArray)
-        || (!features.arraycopy && class == ClassId::ArrayStoreException)
+        || (!features.typed_arrays && matches!(class, ClassId::TypedArray(_)))
+        || (!features.arraycopy && !features.typed_arrays && class == ClassId::ArrayStoreException)
         || (!features.lcdui
             && is_lcdui_class(class)
             && !((features.byte_io || features.rms) && class == ClassId::IllegalArgumentException))
@@ -12775,7 +12956,7 @@ fn decode_object_record(
         let element_bytes = match class {
             ClassId::IntArray => 4,
             ClassId::CharArray => 2,
-            ClassId::ObjectArray => 8,
+            ClassId::ObjectArray | ClassId::TypedArray(_) => 8,
             _ => 1,
         };
         let bytes = length
@@ -12786,7 +12967,7 @@ fn decode_object_record(
             .checked_add(bytes)
             .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
             .ok_or(CheckpointError::InputTooLarge)?;
-        let raw = if class == ClassId::ObjectArray {
+        let raw = if is_reference_array_class(class) {
             &[][..]
         } else {
             reader.take(bytes)?
@@ -12809,7 +12990,7 @@ fn decode_object_record(
                 values.push(u16::from_be_bytes(*chunk));
             }
             ObjectBody::CharArray(values.into_boxed_slice())
-        } else if class == ClassId::ObjectArray {
+        } else if is_reference_array_class(class) {
             let mut values = Vec::new();
             values
                 .try_reserve_exact(length)
@@ -12905,6 +13086,7 @@ fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) 
                     .iter()
                     .any(|instruction| match instruction.op {
                         Op::AllocateObject(class)
+                        | Op::NewTypedArray(class)
                         | Op::CheckCast(class)
                         | Op::InstanceOf(class) => matches(class),
                         Op::RmsCall(call) => {
@@ -13038,6 +13220,7 @@ fn uses_object_arrays(program: &IntProgram) -> bool {
 #[derive(Clone, Copy)]
 struct HeapFeatures {
     floats: bool,
+    typed_arrays: bool,
     strings: bool,
     commands: bool,
     byte_io: bool,
@@ -13057,6 +13240,7 @@ impl HeapFeatures {
     fn of(program: &IntProgram) -> Self {
         Self {
             floats: uses_floats(program),
+            typed_arrays: uses_typed_arrays(program),
             strings: uses_strings(program),
             commands: command::uses(program),
             byte_io: byte_io::uses(program),
@@ -13084,7 +13268,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.floats {
+        if self.typed_arrays {
+            TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION
+        } else if self.floats {
             FLOAT_CHECKPOINT_RUNTIME_VERSION
         } else if self.threads {
             THREAD_CHECKPOINT_RUNTIME_VERSION
@@ -13165,8 +13351,14 @@ fn uses_floats(program: &IntProgram) -> bool {
         })
 }
 
+fn uses_typed_arrays(program: &IntProgram) -> bool {
+    program_references_class(program, |class| matches!(class, ClassId::TypedArray(_)))
+}
+
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if uses_floats(program) {
+    if uses_typed_arrays(program) {
+        SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
+    } else if uses_floats(program) {
         SCHEDULER_FLOAT_RUNTIME_VERSION
     } else if game_canvas_binding::uses(program) {
         SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
@@ -13499,6 +13691,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_RMS_RUNTIME_VERSION
             | SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
             | SCHEDULER_FLOAT_RUNTIME_VERSION
+            | SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -13542,6 +13735,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_RMS_RUNTIME_VERSION
             | SCHEDULER_GAME_CANVAS_RUNTIME_VERSION
             | SCHEDULER_FLOAT_RUNTIME_VERSION
+            | SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -14797,7 +14991,9 @@ fn validate_throwable_trace(
             let implicit_array_fault = (object_class == ClassId::ArrayIndexOutOfBoundsException
                 && matches!(instruction.op, Op::ArrayLoad(_) | Op::ArrayStore(_)))
                 || (object_class == ClassId::NegativeArraySizeException
-                    && matches!(instruction.op, Op::NewArray(_)));
+                    && matches!(instruction.op, Op::NewArray(_) | Op::NewTypedArray(_)))
+                || (object_class == ClassId::ArrayStoreException
+                    && instruction.op == Op::ArrayStore(ArrayKind::Reference));
             let implicit_cast_fault = object_class == ClassId::ClassCastException
                 && matches!(instruction.op, Op::CheckCast(_));
             let implicit_arithmetic_fault = object_class == ClassId::ArithmeticException
@@ -15010,13 +15206,17 @@ fn validate_object_graph(
             if !features.arrays
                 || (!features.char_arrays && object.class == ClassId::CharArray)
                 || (!features.object_arrays && object.class == ClassId::ObjectArray)
+                || (!features.typed_arrays && matches!(object.class, ClassId::TypedArray(_)))
                 || object.throwable_trace.is_some()
                 || !matches!(
                     (&object.body, object.class),
                     (ObjectBody::IntArray(_), ClassId::IntArray)
                         | (ObjectBody::ByteArray(_), ClassId::ByteArray)
                         | (ObjectBody::CharArray(_), ClassId::CharArray)
-                        | (ObjectBody::ReferenceArray(_), ClassId::ObjectArray)
+                        | (
+                            ObjectBody::ReferenceArray(_),
+                            ClassId::ObjectArray | ClassId::TypedArray(_)
+                        )
                 )
                 || object
                     .array_len()
@@ -15033,12 +15233,16 @@ fn validate_object_graph(
                 .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
                 .ok_or(CheckpointError::InputTooLarge)?;
             if let ObjectBody::ReferenceArray(values) = &object.body {
+                let component = program
+                    .class_environment
+                    .reference_component(object.class)
+                    .ok_or(CheckpointError::InvalidObjectGraph)?;
                 for id in values.iter().copied().filter(|id| id.0 != 0) {
                     let value =
                         heap_object(objects, id).ok_or(CheckpointError::InvalidObjectGraph)?;
                     if !program
                         .class_environment
-                        .is_assignable(value.class, ClassId::Object)
+                        .is_assignable(value.class, component)
                     {
                         return Err(CheckpointError::InvalidObjectGraph);
                     }
@@ -15772,6 +15976,53 @@ mod tests {
     }
 
     #[test]
+    fn typed_array_restore_rejects_an_incompatible_element_without_mutation() {
+        let class = include_bytes!("../tests/fixtures/compiled/TypedReferenceArrayProof.class");
+        let program = IntProgram::prepare_class_bundle_from_bytes(
+            &[class],
+            b"TypedReferenceArrayProof",
+            b"answer",
+            b"()I",
+        )
+        .unwrap();
+        let mut source = IntMachine::new(program.clone());
+        for _ in 0..1_000 {
+            if source.frame_pc(0) == Some(93) {
+                break;
+            }
+            assert!(matches!(source.step(), Step::Advanced { .. }));
+        }
+        assert_eq!(source.frame_pc(0), Some(93));
+        let Some(Value::Object(receiver)) = source.frames[0].locals[0] else {
+            panic!("fixture receiver is missing");
+        };
+        let Some(Value::Object(strings)) =
+            source.static_field(b"staticStrings", b"[Ljava/lang/String;")
+        else {
+            panic!("fixture String array is missing");
+        };
+        let ObjectBody::ReferenceArray(elements) =
+            &mut heap_object_mut(&mut source.objects, strings).unwrap().body
+        else {
+            panic!("fixture field does not hold a reference array");
+        };
+        elements[0] = receiver;
+        let forged = encode_checkpoint(
+            &source,
+            source.program.checkpoint_identity.as_ref().unwrap(),
+        )
+        .unwrap();
+
+        let mut target = IntMachine::new(program);
+        let before = target.checkpoint().unwrap();
+        assert_eq!(
+            target.restore_checkpoint(&forged),
+            Err(CheckpointError::InvalidObjectGraph)
+        );
+        assert_eq!(target.checkpoint().unwrap(), before);
+    }
+
+    #[test]
     fn package_private_class_cannot_be_a_host_entrypoint() {
         let mut classes = bundle_fixture_classes();
         let root = classes
@@ -16431,6 +16682,7 @@ mod tests {
             &env,
             HeapFeatures {
                 floats: false,
+                typed_arrays: false,
                 byte_io: false,
                 strings: false,
                 commands: false,
@@ -16504,6 +16756,7 @@ mod tests {
                     &env,
                     HeapFeatures {
                         floats: false,
+                        typed_arrays: false,
                         byte_io: false,
                         strings: false,
                         commands: false,
@@ -19103,6 +19356,7 @@ mod tests {
         let environment = ClassEnvironment::test_environment();
         let features = HeapFeatures {
             floats: false,
+            typed_arrays: false,
             byte_io: false,
             strings: false,
             commands: false,
