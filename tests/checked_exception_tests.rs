@@ -7,6 +7,7 @@ use kilox::execution::{
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/IoExceptionProof.class");
+const REFLECTION: &[u8] = include_bytes!("fixtures/compiled/ReflectionExceptionProof.class");
 const NAME: &[u8] = b"IoExceptionProof";
 const RETAINED: &[u8] = b"Ljava/io/IOException;";
 const ANSWER: (&[u8], &[u8], &[u8]) = (NAME, b"answer", b"()I");
@@ -63,15 +64,19 @@ fn io_exception_identity_and_message_survive_a_fresh_process() {
     }
     assert_exception(&vm);
 
+    resume_in_new_process(&vm, "io_exception_worker");
+    assert_eq!(vm.run(2_000), Some(42));
+}
+
+fn resume_in_new_process(vm: &IntMachine, worker: &str) {
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let path =
-        std::env::temp_dir().join(format!("kilox-io-exception-{}-{nanos}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("kilox-{worker}-{}-{nanos}", std::process::id()));
     fs::write(&path, vm.checkpoint().unwrap()).unwrap();
     let result = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "io_exception_worker", "--nocapture"])
+        .args(["--exact", worker, "--nocapture"])
         .env(TRANSFER, &path)
         .output();
     fs::remove_file(path).unwrap();
@@ -82,6 +87,80 @@ fn io_exception_identity_and_message_survive_a_fresh_process() {
         String::from_utf8_lossy(&child.stdout),
         String::from_utf8_lossy(&child.stderr)
     );
+}
+
+fn reflection_machine() -> IntMachine {
+    IntMachine::new(
+        IntProgram::prepare_class_bundle_from_bytes(
+            &[REFLECTION],
+            b"ReflectionExceptionProof",
+            b"answer",
+            b"()I",
+        )
+        .unwrap(),
+    )
+}
+
+fn assert_reflection_exceptions(vm: &IntMachine) {
+    for (field, descriptor, class_name, has_detail) in [
+        (
+            b"unavailable".as_slice(),
+            b"Ljava/lang/InstantiationException;".as_slice(),
+            "java.lang.InstantiationException",
+            false,
+        ),
+        (
+            b"denied".as_slice(),
+            b"Ljava/lang/IllegalAccessException;".as_slice(),
+            "java.lang.IllegalAccessException",
+            true,
+        ),
+    ] {
+        let Some(Value::Object(id)) = vm.static_field(field, descriptor) else {
+            panic!("missing caught {class_name}");
+        };
+        let message = if has_detail {
+            let message = vm.static_field(b"detail", b"Ljava/lang/String;");
+            assert!(matches!(message, Some(Value::Object(_))));
+            message
+        } else {
+            Some(Value::Null)
+        };
+        assert_eq!(vm.exception_class_name(id), Some(class_name));
+        assert_eq!(vm.throwable_message(id), message);
+        assert!(!vm.throwable_trace(id).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn reflection_exception_worker() {
+    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
+        return;
+    };
+    let image = fs::read(path).unwrap();
+    let mut vm = reflection_machine();
+    vm.restore_checkpoint(&image).unwrap();
+    assert_reflection_exceptions(&vm);
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    assert_eq!(vm.run(2_000), Some(42));
+}
+
+#[test]
+fn reflection_exceptions_preserve_checked_types_and_messages_across_processes() {
+    let mut vm = reflection_machine();
+    let verify = Some((b"verify".as_slice(), b"()I".as_slice()));
+    for _ in 0..2_000 {
+        if vm.frame_method_signature(1) == verify {
+            break;
+        }
+        assert!(matches!(
+            vm.step(),
+            Step::Advanced { .. } | Step::GarbageCollected { .. }
+        ));
+    }
+    assert_eq!(vm.frame_method_signature(1), verify);
+    assert_reflection_exceptions(&vm);
+    resume_in_new_process(&vm, "reflection_exception_worker");
     assert_eq!(vm.run(2_000), Some(42));
 }
 

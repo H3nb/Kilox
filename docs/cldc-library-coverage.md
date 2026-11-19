@@ -458,7 +458,7 @@ extend `IOException`. Catch selection follows the checked hierarchy through
 `IOException`, `Exception` and `Throwable`. `Throwable.getMessage()`
 returns the original guest String reference or null. The private message
 slot uses the existing instance layout, garbage collector and checkpoint
-validation. The [execution test](../tests/io_exception_tests.rs) resumes a
+validation. The [execution test](../tests/checked_exception_tests.rs) resumes a
 message read in a fresh process with the caught exception and its trace.
 [CLDC 1.1 IOException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/IOException.html),
 [CLDC 1.1 EOFException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/EOFException.html)
@@ -575,6 +575,14 @@ the represented type and rejects duplicate identities before installing state.
 `ClassNotFoundException` for absent names. Loading additional classes,
 `Class.newInstance` and class initialization remain outside this binding.
 
+Closed bundles support explicit construction of `InstantiationException` and
+`IllegalAccessException` with either no arguments or a String detail message.
+Both extend `Exception` and use the shared `Throwable.getMessage()` slot.
+The [execution test](../tests/checked_exception_tests.rs) restores both caught
+types, their traces and the detail String identity in a fresh process.
+[CLDC 1.1 InstantiationException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/InstantiationException.html),
+[CLDC 1.1 IllegalAccessException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/IllegalAccessException.html)
+
 In a package session, `Class.getResourceAsStream` resolves relative paths
 from the represented class's package and absolute paths from the suite JAR
 root. Dot segments are normalized within that namespace and class file
@@ -593,7 +601,7 @@ and [MIDP 2.1 Application Resource Files](https://docs.oracle.com/javame/config/
 | Scope / primary API | Required behavior and current integration boundary |
 | --- | --- |
 | [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | The local [Class binding](#class-reflection-and-suite-resources) provides type queries, closed-bundle lookup and packaged resources. Static synchronization and object identity contracts still need integration. Class.newInstance requires access checks, construction and initialization. |
-| [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
+| [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions, InstantiationException and IllegalAccessException have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Establish VM-controlled epoch-millisecond time, properties and out/err identities, VM termination policy, and VM memory-accounting values. Private collection does not bind gc. Exit terminates the guest application and never returns normally; it must not become an unowned host-process action. |
 | [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) / [Math](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Math.html) | Implement F/D execution and conversions, NaN/signed-zero rules, canonicalizing bit conversion, and version-correct parsing/formatting and numeric accuracy. Wrapper equality/hash are not ordinary Rust float equality/hash. Integer/long abs of the minimum value returns that same negative value; host checked absolute-value behavior is not its contract. |

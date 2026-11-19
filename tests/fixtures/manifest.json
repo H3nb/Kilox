@@ -2,6 +2,22 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/ReflectionExceptionProof.class",
+      "source": "java/ReflectionExceptionProof.java",
+      "source_sha256": "a6b14ae94cb08bdb84bbdc8dc242daae93a766666832cd4b276b03ce78ed2c05",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original checked-exception fixture using public CLDC signatures.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -d target/reflection-exception-classes tests/fixtures/java/ReflectionExceptionProof.java; copy ReflectionExceptionProof.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 784,
+      "sha256": "3e4143e216e87c772dde65e1ed75dfc9319766c321a8e5fe1605bcff082799f2",
+      "expected": "Catch a no-message InstantiationException and a message-bearing IllegalAccessException. Construct both classes using the other constructor and construct a guest subclass. Restore the caught objects and message reference in a fresh process and return 42.",
+      "specification": "CLDC 1.1 InstantiationException, IllegalAccessException and Throwable.getMessage."
+    },
+    {
       "path": "compiled/StringCaseProof.class",
       "source": "java/StringCaseProof.java",
       "source_sha256": "1bec3cc4b024774684f0b09a5487bf9ba0cd4094dbfa0e2e74a03e40023b2c9f",

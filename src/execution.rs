@@ -10,6 +10,7 @@ mod alert;
 mod alert_constants;
 mod byte_input;
 mod byte_io;
+mod checked_exception;
 mod choice;
 mod class_init;
 mod class_reflection;
@@ -24,7 +25,6 @@ mod form_render;
 mod game_canvas;
 mod game_canvas_binding;
 mod gc;
-mod io_exception;
 mod java_thread;
 mod lcdui;
 mod list;
@@ -821,6 +821,8 @@ enum ClassId {
     Runnable,
     Class,
     ClassNotFoundException,
+    InstantiationException,
+    IllegalAccessException,
     Timer,
     TimerTask,
     MediaManager,
@@ -1478,7 +1480,7 @@ impl ClassEnvironment {
                 .iter()
                 .chain(&self.users)
                 .filter(|component| {
-                    !io_exception::is_class(component.id)
+                    !checked_exception::is_class(component.id)
                         && !byte_input::is_class(component.id)
                         && !data_input::is_class(component.id)
                         && !data_output::is_class(component.id)
@@ -1515,6 +1517,11 @@ impl ClassEnvironment {
                 .chain(self.bootstrap.iter().filter(|class| {
                     matches!(class.id, ClassId::Error | ClassId::NoClassDefFoundError)
                 }))
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| checked_exception::is_reflection_class(class.id)),
+                )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
@@ -2645,7 +2652,7 @@ impl MethodProgram {
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException
                         )
-                        && !io_exception::is_class(method.owner)
+                        && !checked_exception::is_class(method.owner)
                         && !byte_io::is_class(method.owner)
                         && !byte_input::is_class(method.owner)
                         && method.owner != ClassId::DataInputStream
@@ -4220,7 +4227,10 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::NoClassDefFoundError => Some(ClassId::Error),
         ClassId::IoException | ClassId::MediaException => Some(ClassId::Exception),
         ClassId::EofException | ClassId::UtfDataFormatException => Some(ClassId::IoException),
-        ClassId::InterruptedException | ClassId::ClassNotFoundException => Some(ClassId::Exception),
+        ClassId::InterruptedException
+        | ClassId::ClassNotFoundException
+        | ClassId::InstantiationException
+        | ClassId::IllegalAccessException => Some(ClassId::Exception),
         ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
         ClassId::NullPointerException
         | ClassId::IllegalMonitorStateException
@@ -4385,6 +4395,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::DataOutputStream
         | ClassId::Class
         | ClassId::ClassNotFoundException
+        | ClassId::InstantiationException
+        | ClassId::IllegalAccessException
         | ClassId::Timer
         | ClassId::TimerTask
         | ClassId::MediaManager
@@ -4527,6 +4539,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Runnable => Some("java.lang.Runnable"),
         ClassId::Class => Some("java.lang.Class"),
         ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
+        ClassId::InstantiationException => Some("java.lang.InstantiationException"),
+        ClassId::IllegalAccessException => Some("java.lang.IllegalAccessException"),
         ClassId::Timer => Some("java.util.Timer"),
         ClassId::TimerTask => Some("java.util.TimerTask"),
         ClassId::MediaManager => Some("javax.microedition.media.Manager"),
@@ -6701,7 +6715,7 @@ fn build_class_environment(
     byte_input::register_classes(&mut environment);
     data_input::register(&mut environment);
     data_output::register(&mut environment);
-    io_exception::register(&mut environment);
+    checked_exception::register(&mut environment);
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
     class_reflection::register_classes(&mut environment);
@@ -8362,7 +8376,7 @@ fn prepare_bundle_program(
                                     && data_output::has_layout(&environment))
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::Timer && timer::has_layout(&environment, c.id))
-                                || (io_exception::is_getter(name, descriptor)
+                                || (checked_exception::is_getter(name, descriptor)
                                     && environment.is_throwable(c.id))
                         }))
                         .map(|info| info.id)
@@ -8711,8 +8725,8 @@ fn enqueue_bundle_method(
     if owner == ClassId::DataOutputStream {
         return data_output::enqueue(member_index, queue, pc);
     }
-    if io_exception::is_class(owner) || owner == ClassId::Throwable {
-        return io_exception::enqueue(owner, member_index, queue, pc);
+    if checked_exception::is_class(owner) || owner == ClassId::Throwable {
+        return checked_exception::enqueue(owner, member_index, queue, pc);
     }
     if let Some(id) = queue.method_ids.get(&(owner, member_index)) {
         return Ok(*id);
@@ -14697,6 +14711,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Controllable => 74,
         ClassId::MediaControl => 75,
         ClassId::VolumeControl => 76,
+        ClassId::InstantiationException => 85,
+        ClassId::IllegalAccessException => 86,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -14821,7 +14837,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::Command)
             .map(|_| ClassId::Command)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        30 | 59..=76 => {
+        30 | 59..=76 | 85..=86 => {
             let id = match tag {
                 30 => ClassId::CommandListener,
                 59 => ClassId::Class,
@@ -14841,7 +14857,9 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 73 => ClassId::MediaException,
                 74 => ClassId::Controllable,
                 75 => ClassId::MediaControl,
-                _ => ClassId::VolumeControl,
+                76 => ClassId::VolumeControl,
+                85 => ClassId::InstantiationException,
+                _ => ClassId::IllegalAccessException,
             };
             environment
                 .class(id)
@@ -16738,7 +16756,8 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
             .methods
             .iter()
             .filter(|method| {
-                io_exception::is_class(method.owner) || io_exception::is_generated_getter(method)
+                checked_exception::is_class(method.owner)
+                    || checked_exception::is_generated_getter(method)
             })
             .count()
 }
@@ -16818,7 +16837,7 @@ fn validate_checkpoint_state(
             || method.owner == ClassId::DataInputStream
             || method.owner == ClassId::DataOutputStream
             || string_buffer::generated(method)
-            || io_exception::is_generated_getter(method)
+            || checked_exception::is_generated_getter(method)
             || command::resumable_frame(method)
             || form_binding::resumable_frame(method)
             || game_canvas_binding::resumable_frame(method)
@@ -17230,7 +17249,7 @@ fn validate_scheduler_checkpoint_state(
                 || method.owner == ClassId::DataInputStream
                 || method.owner == ClassId::DataOutputStream
                 || string_buffer::generated(method)
-                || io_exception::is_generated_getter(method)
+                || checked_exception::is_generated_getter(method)
                 || command::resumable_frame(method)
                 || form_binding::resumable_frame(method)
                 || game_canvas_binding::resumable_frame(method)
@@ -18415,7 +18434,7 @@ fn validate_frame_invocation_receiver(
     if !string_buffer::valid_wrapper_receiver(frame, method, id) {
         return Err(CheckpointError::InvalidFrame);
     }
-    if io_exception::is_generated_getter(method) {
+    if checked_exception::is_generated_getter(method) {
         let receiver = Value::Object(id);
         if frame.locals.first() != Some(&Some(receiver))
             || (matches!(method.instructions[frame.position].op, Op::GetField(_, _))

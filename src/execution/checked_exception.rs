@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! CLDC checked I/O exceptions and the shared Throwable detail message.
+//! CLDC checked exceptions and the shared Throwable detail message.
 
 use super::*;
 
@@ -11,6 +11,13 @@ pub(super) fn is_class(class: ClassId) -> bool {
     matches!(
         class,
         ClassId::IoException | ClassId::EofException | ClassId::UtfDataFormatException
+    ) || is_reflection_class(class)
+}
+
+pub(super) fn is_reflection_class(class: ClassId) -> bool {
+    matches!(
+        class,
+        ClassId::InstantiationException | ClassId::IllegalAccessException
     )
 }
 
@@ -38,6 +45,16 @@ pub(super) fn register(environment: &mut ClassEnvironment) {
             ClassId::UtfDataFormatException,
             b"java/io/UTFDataFormatException".as_slice(),
             ClassId::IoException,
+        ),
+        (
+            ClassId::InstantiationException,
+            b"java/lang/InstantiationException".as_slice(),
+            ClassId::Exception,
+        ),
+        (
+            ClassId::IllegalAccessException,
+            b"java/lang/IllegalAccessException".as_slice(),
+            ClassId::Exception,
         ),
     ] {
         environment.by_name.insert(name.to_vec(), id);
@@ -150,7 +167,7 @@ pub(super) fn enqueue(
         getter(field)
     } else {
         let with_message = declaration.descriptor == MESSAGE_CONSTRUCTOR;
-        let parent = superclass(owner).expect("I/O exception superclass");
+        let parent = superclass(owner).expect("checked exception superclass");
         let superclass_constructor = if parent == ClassId::IoException {
             enqueue(parent, 0, queue, pc)?
         } else {
@@ -201,7 +218,7 @@ pub(super) fn enqueue(
     queue
         .environment
         .class_mut(owner)
-        .expect("I/O exception method owner")
+        .expect("checked exception method owner")
         .methods[member_index]
         .program_method = Some(id);
     Ok(id)
