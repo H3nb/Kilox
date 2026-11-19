@@ -11,6 +11,8 @@ const TEXT_FIELD_NAME: &[u8] = b"javax/microedition/lcdui/TextField";
 const ITEM_STATE_LISTENER_NAME: &[u8] = b"javax/microedition/lcdui/ItemStateListener";
 const CHOICE_GROUP_NAME: &[u8] = b"javax/microedition/lcdui/ChoiceGroup";
 const CHOICE_NAME: &[u8] = b"javax/microedition/lcdui/Choice";
+const ALERT_NAME: &[u8] = b"javax/microedition/lcdui/Alert";
+const ALERT_TYPE_NAME: &[u8] = b"javax/microedition/lcdui/AlertType";
 
 const FORM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;)V");
 const STRING_ITEM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;)V");
@@ -86,9 +88,20 @@ const CALLS: &[Call] = &[
     Call::ChoiceSetSelectedFlags,
     Call::ChoiceGetFitPolicy,
     Call::ChoiceSetFitPolicy,
+    Call::AlertInit,
+    Call::AlertInitContents,
+    Call::AlertGetDefaultTimeout,
+    Call::AlertGetTimeout,
+    Call::AlertSetTimeout,
+    Call::AlertGetString,
+    Call::AlertSetString,
+    Call::AlertGetImage,
+    Call::AlertSetImage,
+    Call::AlertGetType,
+    Call::AlertSetType,
 ];
 
-pub(super) const METHOD_ALLOWANCE: usize = CALLS.len() + 2;
+pub(super) const METHOD_ALLOWANCE: usize = CALLS.len() + 3;
 
 pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
     !method.constructor
@@ -141,6 +154,17 @@ pub(super) enum Call {
     ChoiceSetSelectedFlags,
     ChoiceGetFitPolicy,
     ChoiceSetFitPolicy,
+    AlertInit,
+    AlertInitContents,
+    AlertGetDefaultTimeout,
+    AlertGetTimeout,
+    AlertSetTimeout,
+    AlertGetString,
+    AlertSetString,
+    AlertGetImage,
+    AlertSetImage,
+    AlertGetType,
+    AlertSetType,
 }
 
 impl Call {
@@ -182,6 +206,17 @@ impl Call {
             | Self::ChoiceSetSelectedFlags
             | Self::ChoiceGetFitPolicy
             | Self::ChoiceSetFitPolicy => ClassId::ChoiceGroup,
+            Self::AlertInit
+            | Self::AlertInitContents
+            | Self::AlertGetDefaultTimeout
+            | Self::AlertGetTimeout
+            | Self::AlertSetTimeout
+            | Self::AlertGetString
+            | Self::AlertSetString
+            | Self::AlertGetImage
+            | Self::AlertSetImage
+            | Self::AlertGetType
+            | Self::AlertSetType => ClassId::Alert,
             Self::GetLabel | Self::SetLabel => ClassId::Item,
             Self::GetTitle => ClassId::Displayable,
         }
@@ -245,6 +280,20 @@ impl Call {
             Self::ChoiceSetSelectedFlags => (b"setSelectedFlags", b"([Z)V"),
             Self::ChoiceGetFitPolicy => (b"getFitPolicy", b"()I"),
             Self::ChoiceSetFitPolicy => (b"setFitPolicy", b"(I)V"),
+            Self::AlertInit => (b"<init>", b"(Ljava/lang/String;)V"),
+            Self::AlertInitContents => (
+                b"<init>",
+                b"(Ljava/lang/String;Ljava/lang/String;Ljavax/microedition/lcdui/Image;Ljavax/microedition/lcdui/AlertType;)V",
+            ),
+            Self::AlertGetDefaultTimeout => (b"getDefaultTimeout", b"()I"),
+            Self::AlertGetTimeout => (b"getTimeout", b"()I"),
+            Self::AlertSetTimeout => (b"setTimeout", b"(I)V"),
+            Self::AlertGetString => (b"getString", b"()Ljava/lang/String;"),
+            Self::AlertSetString => (b"setString", b"(Ljava/lang/String;)V"),
+            Self::AlertGetImage => (b"getImage", b"()Ljavax/microedition/lcdui/Image;"),
+            Self::AlertSetImage => (b"setImage", b"(Ljavax/microedition/lcdui/Image;)V"),
+            Self::AlertGetType => (b"getType", b"()Ljavax/microedition/lcdui/AlertType;"),
+            Self::AlertSetType => (b"setType", b"(Ljavax/microedition/lcdui/AlertType;)V"),
         }
     }
 
@@ -261,6 +310,9 @@ impl Call {
             | Self::ChoiceGetSelectedIndex
             | Self::ChoiceGetSelectedFlags
             | Self::ChoiceGetFitPolicy => Some(ValueType::Int),
+            Self::AlertGetDefaultTimeout | Self::AlertGetTimeout => Some(ValueType::Int),
+            Self::AlertGetImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::AlertGetType => Some(ValueType::Reference(ClassId::AlertType)),
             Self::ChoiceGetImage => Some(ValueType::Reference(ClassId::Image)),
             Self::ChoiceIsSelected => Some(ValueType::Int),
             Self::Get => Some(ValueType::Reference(ClassId::Item)),
@@ -269,6 +321,7 @@ impl Call {
             | Self::GetTitle
             | Self::GetString
             | Self::ChoiceGetString => Some(ValueType::Reference(ClassId::String)),
+            Self::AlertGetString => Some(ValueType::Reference(ClassId::String)),
             Self::GetMaxSize | Self::SetMaxSize | Self::TextSize | Self::GetConstraints => {
                 Some(ValueType::Int)
             }
@@ -292,7 +345,13 @@ impl Call {
             | Self::ChoiceDeleteAll
             | Self::ChoiceSetSelectedIndex
             | Self::ChoiceSetSelectedFlags
-            | Self::ChoiceSetFitPolicy => None,
+            | Self::ChoiceSetFitPolicy
+            | Self::AlertInit
+            | Self::AlertInitContents
+            | Self::AlertSetTimeout
+            | Self::AlertSetString
+            | Self::AlertSetImage
+            | Self::AlertSetType => None,
         }
     }
 
@@ -304,6 +363,8 @@ impl Call {
                 | Self::TextFieldInit
                 | Self::ChoiceGroupInit
                 | Self::ChoiceGroupInitElements
+                | Self::AlertInit
+                | Self::AlertInitContents
         )
     }
 
@@ -344,6 +405,7 @@ impl Call {
                 ClassId::IllegalArgumentException | ClassId::NullPointerException
             ),
             Self::ChoiceSetFitPolicy => class == ClassId::IllegalArgumentException,
+            Self::AlertSetTimeout => class == ClassId::IllegalArgumentException,
             Self::FormInit
             | Self::StringItemInit
             | Self::Size
@@ -361,7 +423,17 @@ impl Call {
             | Self::ChoiceDeleteAll
             | Self::ChoiceSize
             | Self::ChoiceGetSelectedIndex
-            | Self::ChoiceGetFitPolicy => false,
+            | Self::ChoiceGetFitPolicy
+            | Self::AlertInit
+            | Self::AlertInitContents
+            | Self::AlertGetDefaultTimeout
+            | Self::AlertGetTimeout
+            | Self::AlertGetString
+            | Self::AlertSetString
+            | Self::AlertGetImage
+            | Self::AlertSetImage
+            | Self::AlertGetType
+            | Self::AlertSetType => false,
         }
     }
 }
@@ -377,6 +449,8 @@ pub(super) fn is_class(class: ClassId) -> bool {
             | ClassId::ItemStateListener
             | ClassId::ChoiceGroup
             | ClassId::Choice
+            | ClassId::Alert
+            | ClassId::AlertType
     )
 }
 
@@ -384,6 +458,7 @@ pub(super) fn register_classes(
     environment: &mut ClassEnvironment,
     text_fields: bool,
     choices: bool,
+    alerts: bool,
 ) {
     for (id, name, superclass, access_flags) in [
         (ClassId::Screen, SCREEN_NAME, ClassId::Displayable, 0x0401),
@@ -452,6 +527,27 @@ pub(super) fn register_classes(
             methods: Vec::new(),
         });
     }
+    if alerts {
+        for (id, name, superclass) in [
+            (ClassId::AlertType, ALERT_TYPE_NAME, ClassId::Object),
+            (ClassId::Alert, ALERT_NAME, ClassId::Screen),
+        ] {
+            environment.by_name.insert(name.to_vec(), id);
+            environment.bootstrap.push(ClassInfo {
+                id,
+                name: name.to_vec(),
+                access_flags: 0x0001,
+                superclass: Some(superclass),
+                interfaces: Vec::new(),
+                is_interface: false,
+                is_abstract: false,
+                instance_field_count: 0,
+                instance_layout: Vec::new(),
+                declared_fields: Vec::new(),
+                methods: Vec::new(),
+            });
+        }
+    }
 }
 
 pub(super) fn register_methods(environment: &mut ClassEnvironment) {
@@ -484,6 +580,9 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
         for &(name, descriptor) in CHOICE_METHODS {
             declare(environment, ClassId::Choice, name, descriptor, 0x0401);
         }
+    }
+    if environment.class(ClassId::AlertType).is_some() {
+        declare(environment, ClassId::AlertType, b"<init>", b"()V", 0x0004);
     }
     for &call in CALLS {
         if environment.class(call.owner()).is_none()
@@ -550,6 +649,19 @@ pub(super) fn enqueue_builtin(
                 ui::enqueue_builtin(ClassId::Displayable, index, queue, pc)?
             }
             ClassId::Item => 1,
+            ClassId::Alert => {
+                let index = queue
+                    .environment
+                    .class(ClassId::Screen)
+                    .and_then(|class| {
+                        class.methods.iter().position(|method| {
+                            method.name == b"<init>" && method.descriptor == b"()V"
+                        })
+                    })
+                    .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+                enqueue_builtin(ClassId::Screen, index, queue, pc)?
+            }
+            ClassId::AlertType => 1,
             _ => return Err(error(pc, PrepareErrorKind::UnresolvedMethod)),
         };
         let mut method = bootstrap_super_constructor(owner, parent);
@@ -575,6 +687,7 @@ pub(super) fn enqueue_builtin(
                 | Call::TextFieldInit
                 | Call::ChoiceGroupInit
                 | Call::ChoiceGroupInitElements => ClassId::Item,
+                Call::AlertInit | Call::AlertInitContents => ClassId::Screen,
                 _ => unreachable!("non-constructor Form call"),
             };
             let parent = queue

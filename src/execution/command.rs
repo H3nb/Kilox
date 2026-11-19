@@ -421,20 +421,23 @@ fn constructor_method(constructor: CommandConstructor) -> MethodProgram {
 }
 
 pub(super) fn uses(program: &IntProgram) -> bool {
-    program_references_class(program, |class| {
-        matches!(class, ClassId::Command | ClassId::CommandListener)
-    }) || program.class_environment.users.iter().any(|class| {
-        program
-            .class_environment
-            .is_assignable(class.id, ClassId::Command)
-            || program
+    form::uses_alerts(program)
+        || program_references_class(program, |class| {
+            matches!(class, ClassId::Command | ClassId::CommandListener)
+        })
+        || program.class_environment.users.iter().any(|class| {
+            program
                 .class_environment
-                .is_assignable(class.id, ClassId::CommandListener)
-    }) || program
-        .methods
-        .iter()
-        .flat_map(|method| &method.instructions)
-        .any(|instruction| matches!(instruction.op, Op::CommandCall(_) | Op::CommandInit(_)))
+                .is_assignable(class.id, ClassId::Command)
+                || program
+                    .class_environment
+                    .is_assignable(class.id, ClassId::CommandListener)
+        })
+        || program
+            .methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| matches!(instruction.op, Op::CommandCall(_) | Op::CommandInit(_)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

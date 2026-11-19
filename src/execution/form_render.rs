@@ -22,7 +22,7 @@ const READ_ONLY_COLOR: u32 = 0xff60_6060;
 const TITLE_RULE_COLOR: u32 = 0xffa0_a0a0;
 const TITLE_VERTICAL_PADDING: u32 = 4;
 const SIDE_PADDING_LIMIT: u32 = 4;
-const LINE_GAP: u32 = 2;
+pub(super) const LINE_GAP: u32 = 2;
 const CHOICE_IMAGE_EDGE: u32 = 16;
 const CHOICE_WRAP_LINES: usize = 4;
 const ELLIPSIS: [u16; 3] = [b'.' as u16, b'.' as u16, b'.' as u16];
@@ -184,11 +184,11 @@ fn title_row_height(font: BitmapFont) -> u32 {
         .saturating_add(TITLE_VERTICAL_PADDING.saturating_mul(2))
 }
 
-fn side_padding(width: u32) -> u32 {
+pub(super) fn side_padding(width: u32) -> u32 {
     (width / 4).min(SIDE_PADDING_LIMIT)
 }
 
-fn visible_line_count(viewport_height: u32, line_height: u32, line_step: u32) -> u64 {
+pub(super) fn visible_line_count(viewport_height: u32, line_height: u32, line_step: u32) -> u64 {
     if viewport_height == 0 {
         return 0;
     }
@@ -376,7 +376,7 @@ fn measure_units(units: &[u16], font: BitmapFont) -> u32 {
     })
 }
 
-fn map_text_error(error: TextError) -> ExecutionError {
+pub(super) fn map_text_error(error: TextError) -> ExecutionError {
     match error {
         TextError::TextLimitExceeded => ExecutionError::StringLimitExceeded,
         TextError::InvalidAnchor | TextError::InvalidRange => ExecutionError::InvalidHeapState,
@@ -387,7 +387,7 @@ fn is_line_break(unit: u16) -> bool {
     matches!(unit, 0x000a | 0x000d)
 }
 
-struct WrappedLines<'a> {
+pub(super) struct WrappedLines<'a> {
     text: &'a [u16],
     width: u32,
     font: BitmapFont,
@@ -395,7 +395,7 @@ struct WrappedLines<'a> {
 }
 
 impl<'a> WrappedLines<'a> {
-    fn new(text: &'a [u16], width: u32, font: BitmapFont) -> Self {
+    pub(super) fn new(text: &'a [u16], width: u32, font: BitmapFont) -> Self {
         Self {
             text,
             width,

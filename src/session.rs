@@ -197,7 +197,9 @@ impl<'a> HeadlessSession<'a> {
         self.streams.close(handle)
     }
 
-    /// Queues a visible Canvas command for the run or step driver.
+    /// Activates a visible Canvas or Alert command for the run or step driver.
+    ///
+    /// The default Alert listener requests a return to the previous screen.
     ///
     /// Both handles belong to this session. A busy UI reports ContextStillActive.
     pub fn activate_command(

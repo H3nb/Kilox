@@ -6,6 +6,8 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod alert;
+mod alert_constants;
 mod byte_io;
 mod choice;
 mod command;
@@ -74,6 +76,7 @@ const FORM_CHECKPOINT_RUNTIME_VERSION: u16 = 23;
 const TEXT_FIELD_CHECKPOINT_RUNTIME_VERSION: u16 = 24;
 const BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 25;
 const CHOICE_CHECKPOINT_RUNTIME_VERSION: u16 = 26;
+const ALERT_CHECKPOINT_RUNTIME_VERSION: u16 = 27;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -91,6 +94,7 @@ const SCHEDULER_FORM_RUNTIME_VERSION: u16 = 36;
 const SCHEDULER_TEXT_FIELD_RUNTIME_VERSION: u16 = 37;
 const SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION: u16 = 38;
 const SCHEDULER_CHOICE_RUNTIME_VERSION: u16 = 39;
+const SCHEDULER_ALERT_RUNTIME_VERSION: u16 = 40;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -697,6 +701,8 @@ enum ClassId {
     TextField,
     ChoiceGroup,
     Choice,
+    Alert,
+    AlertType,
     ItemStateListener,
     Command,
     CommandListener,
@@ -3451,7 +3457,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Form => Some(ClassId::Screen),
         ClassId::Item => Some(ClassId::Object),
         ClassId::StringItem | ClassId::TextField | ClassId::ChoiceGroup => Some(ClassId::Item),
-        ClassId::Choice | ClassId::ItemStateListener => Some(ClassId::Object),
+        ClassId::Alert => Some(ClassId::Screen),
+        ClassId::AlertType | ClassId::Choice | ClassId::ItemStateListener => Some(ClassId::Object),
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
@@ -3587,6 +3594,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::TextField
         | ClassId::ChoiceGroup
         | ClassId::Choice
+        | ClassId::Alert
+        | ClassId::AlertType
         | ClassId::ItemStateListener
         | ClassId::Command
         | ClassId::CommandListener
@@ -3702,6 +3711,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::TextField => Some("javax.microedition.lcdui.TextField"),
         ClassId::ChoiceGroup => Some("javax.microedition.lcdui.ChoiceGroup"),
         ClassId::Choice => Some("javax.microedition.lcdui.Choice"),
+        ClassId::Alert => Some("javax.microedition.lcdui.Alert"),
+        ClassId::AlertType => Some("javax.microedition.lcdui.AlertType"),
         ClassId::ItemStateListener => Some("javax.microedition.lcdui.ItemStateListener"),
         ClassId::Command => Some("javax.microedition.lcdui.Command"),
         ClassId::CommandListener => Some("javax.microedition.lcdui.CommandListener"),
@@ -5754,10 +5765,10 @@ fn build_class_environment(
     rms_binding::register_classes(&mut environment);
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
-    let (form_referenced, text_fields, choices) = if midlet {
+    let (form_referenced, text_fields, choices, alerts) = if midlet {
         form::referenced_in_bundle(class_files)
     } else {
-        (false, false, false)
+        (false, false, false, false)
     };
     if midlet
         && (command_referenced
@@ -5781,7 +5792,7 @@ fn build_class_environment(
     {
         environment.enable_ui();
         if form_referenced {
-            form_binding::register_classes(&mut environment, text_fields, choices);
+            form_binding::register_classes(&mut environment, text_fields, choices, alerts);
         }
     }
     if midlet {
@@ -6171,8 +6182,11 @@ fn build_class_environment(
     if thread_referenced {
         java_thread::ensure_fields(&mut environment, &mut fields, 0)?;
     }
-    if command_object_referenced {
+    if command_object_referenced || alerts {
         command::ensure_fields(&mut environment, &mut fields, 0)?;
+    }
+    if alerts {
+        alert_constants::register(&mut environment, &mut fields)?;
     }
     let allocates_byte_array_output = class_files.iter().enumerate().any(|(index, class)| {
         let references_class = class.constant_pool.iter().any(|constant| {
@@ -7222,6 +7236,7 @@ fn prepare_bundle_program(
                                     | ClassId::StringItem
                                     | ClassId::TextField
                                     | ClassId::ChoiceGroup
+                                    | ClassId::Alert
                             ) || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayOutputStream
                                     && !c.declared_fields.is_empty())
@@ -7909,6 +7924,7 @@ enum ObjectBody {
     StringItem(form::ItemState),
     TextField(form::TextFieldState),
     ChoiceGroup(choice::ChoiceGroupState),
+    Alert(alert::AlertState),
     RecordStore {
         name: String,
         opens: u32,
@@ -7958,6 +7974,7 @@ impl ObjectRecord {
         match &self.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&form.fields),
+            ObjectBody::Alert(alert) => Some(&alert.fields),
             ObjectBody::StringItem(item)
             | ObjectBody::TextField(form::TextFieldState { item, .. })
             | ObjectBody::ChoiceGroup(choice::ChoiceGroupState { item, .. }) => Some(&item.fields),
@@ -7969,6 +7986,7 @@ impl ObjectRecord {
         match &mut self.body {
             ObjectBody::Instance(fields) => Some(fields),
             ObjectBody::Form(form) => Some(&mut form.fields),
+            ObjectBody::Alert(alert) => Some(&mut alert.fields),
             ObjectBody::StringItem(item)
             | ObjectBody::TextField(form::TextFieldState { item, .. })
             | ObjectBody::ChoiceGroup(choice::ChoiceGroupState { item, .. }) => {
@@ -7989,6 +8007,7 @@ impl ObjectRecord {
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
+            | ObjectBody::Alert(_)
             | ObjectBody::RecordStore { .. } => Some(0),
             ObjectBody::IntArray(values) => values.len().checked_mul(4),
             ObjectBody::ByteArray(values) => Some(values.len()),
@@ -8009,6 +8028,7 @@ impl ObjectRecord {
             | ObjectBody::StringItem(_)
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
+            | ObjectBody::Alert(_)
             | ObjectBody::RecordStore { .. } => None,
             ObjectBody::IntArray(values) => Some(values.len()),
             ObjectBody::ByteArray(values) => Some(values.len()),
@@ -8808,6 +8828,10 @@ impl IntMachine {
                         fields,
                         ..Default::default()
                     },
+                    ..Default::default()
+                }),
+                ClassId::Alert => ObjectBody::Alert(alert::AlertState {
+                    fields,
                     ..Default::default()
                 }),
                 _ => ObjectBody::Instance(fields),
@@ -10958,6 +10982,9 @@ impl SchedulerMachine {
             .transpose()
             .map_err(|_| error(0, PrepareErrorKind::InvalidClassReference))?
             .map(Value::UninitializedObject);
+        if form::uses_alerts(&engine.program) {
+            alert_constants::install(&mut engine)?;
+        }
         let mut contexts = Vec::new();
         contexts
             .try_reserve_exact(MAX_THREADS)
@@ -11586,6 +11613,7 @@ impl SchedulerMachine {
                 Some(SchedulerBlock::Timer { deadline, .. }) => Some(deadline),
                 _ => None,
             })
+            .chain(self.alert_deadline())
             .min()
     }
 
@@ -12101,6 +12129,7 @@ impl SchedulerMachine {
         )?;
 
         if let Some(now) = now_nanos {
+            ui::validate_alert_clock(candidate.ui.as_ref(), &candidate.objects, now)?;
             for context in &candidate.contexts {
                 if let Some(SchedulerBlock::Timer { deadline, .. }) = context.blocked {
                     if deadline.saturating_sub(now) > i32::MAX as u64
@@ -12914,6 +12943,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::StringItem => 42,
         ClassId::TextField => 43,
         ClassId::ChoiceGroup => 45,
+        ClassId::Alert => 46,
+        ClassId::AlertType => 47,
         ClassId::Screen | ClassId::Item | ClassId::ItemStateListener | ClassId::Choice => {
             unreachable!("abstract types have no heap objects")
         }
@@ -12990,12 +13021,14 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::GameCanvas)
             .map(|_| ClassId::GameCanvas)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        41..=43 | 45 => {
+        41..=43 | 45..=47 => {
             let class = match tag {
                 41 => ClassId::Form,
                 42 => ClassId::StringItem,
                 43 => ClassId::TextField,
-                _ => ClassId::ChoiceGroup,
+                45 => ClassId::ChoiceGroup,
+                46 => ClassId::Alert,
+                _ => ClassId::AlertType,
             };
             environment
                 .class(class)
@@ -13115,6 +13148,7 @@ fn encode_object_record(
         | ObjectBody::StringItem(_)
         | ObjectBody::TextField(_)
         | ObjectBody::ChoiceGroup(_)
+        | ObjectBody::Alert(_)
             if features.forms =>
         {
             form::encode(writer, &object.body, features)?;
@@ -13504,6 +13538,7 @@ fn uses_reference_checks(program: &IntProgram) -> bool {
 fn uses_lcdui(program: &IntProgram) -> bool {
     game_canvas_binding::uses(program)
         || form::uses_choice(program)
+        || form::uses_alerts(program)
         || program_references_class(program, is_lcdui_class)
         || program
             .methods
@@ -13515,6 +13550,7 @@ fn uses_lcdui(program: &IntProgram) -> bool {
 fn uses_strings(program: &IntProgram) -> bool {
     form::uses_text(program)
         || form::uses_choice(program)
+        || form::uses_alerts(program)
         || program_references_class(program, |class| class == ClassId::String)
         || program
             .methods
@@ -13578,6 +13614,7 @@ struct HeapFeatures {
     forms: bool,
     text_fields: bool,
     choices: bool,
+    alerts: bool,
     strings: bool,
     commands: bool,
     byte_io: bool,
@@ -13606,6 +13643,7 @@ impl HeapFeatures {
             forms: form::uses(program),
             text_fields: form::uses_text(program),
             choices: form::uses_choice(program),
+            alerts: form::uses_alerts(program),
             strings: uses_strings(program),
             commands: command::uses(program),
             byte_io: byte_io::uses(program),
@@ -13633,7 +13671,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.choices {
+        if self.alerts {
+            ALERT_CHECKPOINT_RUNTIME_VERSION
+        } else if self.choices {
             CHOICE_CHECKPOINT_RUNTIME_VERSION
         } else if self.boolean_arrays {
             BOOLEAN_ARRAY_CHECKPOINT_RUNTIME_VERSION
@@ -13729,7 +13769,9 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if form::uses_choice(program) {
+    if form::uses_alerts(program) {
+        SCHEDULER_ALERT_RUNTIME_VERSION
+    } else if form::uses_choice(program) {
         SCHEDULER_CHOICE_RUNTIME_VERSION
     } else if uses_boolean_arrays(program) {
         SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
@@ -13891,6 +13933,7 @@ fn encode_scheduler_checkpoint(
             features.commands,
             game_canvas_binding::uses(&machine.engine.program),
             features.item_events(),
+            features.alerts,
         )?;
     }
     let active_monitors = machine
@@ -14078,6 +14121,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_TEXT_FIELD_RUNTIME_VERSION
             | SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
             | SCHEDULER_CHOICE_RUNTIME_VERSION
+            | SCHEDULER_ALERT_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -14127,6 +14171,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_TEXT_FIELD_RUNTIME_VERSION
             | SCHEDULER_BOOLEAN_ARRAY_RUNTIME_VERSION
             | SCHEDULER_CHOICE_RUNTIME_VERSION
+            | SCHEDULER_ALERT_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -14241,6 +14286,7 @@ fn decode_scheduler_checkpoint(
             features.commands,
             game_canvas_binding::uses(program),
             features.item_events(),
+            features.alerts,
         )?)
     } else {
         None
@@ -15506,6 +15552,9 @@ fn validate_object_graph(
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
+    if form::uses_alerts(program) && !alert_constants::valid(program, static_fields, objects) {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
     let expected_static_count = program
         .fields
         .iter()
@@ -15609,6 +15658,7 @@ fn validate_object_graph(
                 | ObjectBody::StringItem(_)
                 | ObjectBody::TextField(_)
                 | ObjectBody::ChoiceGroup(_)
+                | ObjectBody::Alert(_)
         ) {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -17296,6 +17346,7 @@ mod tests {
                 forms: false,
                 text_fields: false,
                 choices: false,
+                alerts: false,
                 byte_io: false,
                 strings: false,
                 commands: false,
@@ -17374,6 +17425,7 @@ mod tests {
                         forms: false,
                         text_fields: false,
                         choices: false,
+                        alerts: false,
                         byte_io: false,
                         strings: false,
                         commands: false,
@@ -19982,6 +20034,7 @@ mod tests {
             forms: false,
             text_fields: false,
             choices: false,
+            alerts: false,
             byte_io: false,
             strings: false,
             commands: false,

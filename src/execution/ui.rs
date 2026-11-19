@@ -70,6 +70,7 @@ pub(super) enum UiCall {
     GetDisplay,
     GetCurrent,
     SetCurrent,
+    SetAlert,
     Width,
     Height,
     IsShown,
@@ -83,7 +84,9 @@ pub(super) enum UiCall {
 impl UiCall {
     pub(super) fn owner(self) -> ClassId {
         match self {
-            Self::GetDisplay | Self::GetCurrent | Self::SetCurrent => ClassId::Display,
+            Self::GetDisplay | Self::GetCurrent | Self::SetCurrent | Self::SetAlert => {
+                ClassId::Display
+            }
             Self::Width
             | Self::Height
             | Self::IsShown
@@ -99,6 +102,7 @@ impl UiCall {
         match self {
             Self::GetDisplay => &[Reference(ClassId::Midlet)],
             Self::SetCurrent => &[Reference(ClassId::Displayable)],
+            Self::SetAlert => &[Reference(ClassId::Alert), Reference(ClassId::Displayable)],
             Self::RepaintRegion => &[Int, Int, Int, Int],
             Self::AddCommand | Self::RemoveCommand => &[Reference(ClassId::Command)],
             Self::SetCommandListener => &[Reference(ClassId::CommandListener)],
@@ -123,6 +127,10 @@ impl UiCall {
             ),
             Self::GetCurrent => (b"getCurrent", b"()Ljavax/microedition/lcdui/Displayable;"),
             Self::SetCurrent => (b"setCurrent", b"(Ljavax/microedition/lcdui/Displayable;)V"),
+            Self::SetAlert => (
+                b"setCurrent",
+                b"(Ljavax/microedition/lcdui/Alert;Ljavax/microedition/lcdui/Displayable;)V",
+            ),
             Self::Width => (b"getWidth", b"()I"),
             Self::Height => (b"getHeight", b"()I"),
             Self::IsShown => (b"isShown", b"()Z"),
@@ -183,6 +191,7 @@ const CALLS: &[UiCall] = &[
     UiCall::GetDisplay,
     UiCall::GetCurrent,
     UiCall::SetCurrent,
+    UiCall::SetAlert,
     UiCall::Width,
     UiCall::Height,
     UiCall::IsShown,
@@ -198,6 +207,7 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
         return;
     }
     let has_commands = environment.class(ClassId::Command).is_some();
+    let has_alerts = environment.class(ClassId::Alert).is_some();
     let mut declare = |owner, name: &[u8], descriptor: &[u8], access_flags| {
         environment
             .class_mut(owner)
@@ -213,6 +223,9 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     declare(ClassId::Displayable, b"<init>", b"()V", 0);
     declare(ClassId::Canvas, b"<init>", b"()V", 4);
     for &call in CALLS {
+        if call == UiCall::SetAlert && !has_alerts {
+            continue;
+        }
         if !has_commands
             && matches!(
                 call,
@@ -449,6 +462,22 @@ pub(super) struct UiState {
     pub started: bool,
     pub canvases: Vec<CanvasState>,
     pub active: Option<UiActivation>,
+    pub pending_alert_return: Option<ObjectId>,
+    pub alert: Option<AlertPresentation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AlertPresentation {
+    pub return_to: Option<ObjectId>,
+    timer: AlertTimer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AlertTimer {
+    Idle,
+    Armed(u64),
+    Modal,
+    Fired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -478,7 +507,36 @@ impl UiState {
             started: false,
             canvases: Vec::new(),
             active: None,
+            pending_alert_return: None,
+            alert: None,
         }
+    }
+
+    pub(super) fn reset_alert_timer(&mut self, id: ObjectId) {
+        if self.current == Some(id) {
+            if let Some(alert) = &mut self.alert {
+                alert.timer = AlertTimer::Idle;
+            }
+        }
+    }
+
+    fn schedule_alert_return(&mut self) {
+        let presentation = self.alert.expect("current Alert");
+        self.pending_alert_return = None;
+        if let Some(next) = presentation.return_to {
+            self.pending = Some(Some(next));
+        } else {
+            self.current = None;
+            self.alert = None;
+            self.foreground = false;
+            self.screen.pixels_mut().fill(0xffff_ffff);
+        }
+    }
+
+    fn knows_displayable(&self, objects: &[ObjectRecord], id: ObjectId) -> bool {
+        self.canvas(id).is_some()
+            || form::get(objects, id).is_some()
+            || alert::get(objects, id).is_some()
     }
 
     fn can_show(&self, objects: &[ObjectRecord], target: ObjectId) -> bool {
@@ -568,33 +626,57 @@ impl IntMachine {
                 Ok(Some(Value::Object(id)))
             }
             UiCall::GetCurrent => Ok(Some(ui.current.map_or(Value::Null, Value::Object))),
-            UiCall::SetCurrent => {
-                let next = if arguments[1] == Value::Null {
+            UiCall::SetCurrent | UiCall::SetAlert => {
+                let next = if call == UiCall::SetAlert {
+                    Some(self.ui_object(arguments[1], ClassId::Alert)?)
+                } else if arguments[1] == Value::Null {
                     None
                 } else {
                     Some(self.ui_object(arguments[1], ClassId::Displayable)?)
                 };
-                if next.is_some_and(|id| {
-                    ui.canvas(id).is_none() && form::get(&self.objects, id).is_none()
-                }) {
+                if next.is_some_and(|id| !ui.knows_displayable(&self.objects, id)) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
-                self.ui.as_mut().expect("UI").pending = Some(next);
-                self.ui.as_mut().expect("UI").desired_foreground = next.is_some();
+                let return_to = if call == UiCall::SetAlert {
+                    Some(self.ui_object(arguments[2], ClassId::Displayable)?)
+                } else {
+                    next.filter(|&id| alert::get(&self.objects, id).is_some())
+                        .and(ui.current)
+                };
+                if let Some(id) = return_to {
+                    if alert::get(&self.objects, id).is_some() {
+                        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                    }
+                    if !ui.knows_displayable(&self.objects, id) {
+                        return Err(ExecutionError::UnsupportedClassOperation.into());
+                    }
+                }
+                let ui = self.ui.as_mut().expect("UI");
+                ui.pending = Some(next);
+                ui.pending_alert_return = return_to;
+                ui.desired_foreground = next.is_some();
                 Ok(None)
             }
             UiCall::Width | UiCall::Height => {
                 let form = form::get(&self.objects, receiver);
-                if ui.canvas(receiver).is_none() && form.is_none() {
+                let alert = alert::get(&self.objects, receiver);
+                if !ui.knows_displayable(&self.objects, receiver) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 let (width, height) = ui.screen.dimensions();
                 let size = if call == UiCall::Width {
                     width
                 } else {
-                    form.map_or(height, |form| {
+                    if let Some(form) = form {
                         form::content_height(&self.objects, form, &ui.screen)
-                    })
+                    } else if let Some(alert) = alert {
+                        form_render::content_height(
+                            &ui.screen,
+                            form::string(&self.objects, alert.title),
+                        )
+                    } else {
+                        height
+                    }
                 };
                 Ok(Some(Value::Int(size as i32)))
             }
@@ -602,7 +684,8 @@ impl IntMachine {
                 ui.canvas(receiver).is_some_and(|c| c.shown)
                     || ui.foreground
                         && ui.current == Some(receiver)
-                        && form::get(&self.objects, receiver).is_some(),
+                        && (form::get(&self.objects, receiver).is_some()
+                            || alert::get(&self.objects, receiver).is_some()),
             )))),
             UiCall::AddCommand | UiCall::RemoveCommand | UiCall::SetCommandListener => {
                 let argument = if arguments[1] == Value::Null && call != UiCall::AddCommand {
@@ -617,28 +700,20 @@ impl IntMachine {
                         },
                     )?)
                 };
-                let canvas = self
-                    .ui
-                    .as_mut()
-                    .expect("UI")
-                    .canvases
-                    .iter_mut()
-                    .find(|canvas| canvas.id == receiver)
-                    .ok_or(ExecutionError::UnsupportedClassOperation)?;
-                match call {
-                    UiCall::AddCommand => {
-                        let command = argument.expect("non-null command");
-                        if !canvas.commands.contains(&command) {
-                            canvas
-                                .commands
-                                .try_reserve(1)
-                                .map_err(|_| ExecutionError::AllocationFailed)?;
-                            canvas.commands.push(command);
-                        }
+                if let Some(alert) = alert::get_mut(&mut self.objects, receiver) {
+                    if argument != Some(alert_constants::DISMISS_COMMAND) {
+                        let previous_modal = alert.commands.len() > 1;
+                        register_command(call, argument, &mut alert.commands, &mut alert.listener)?;
+                        alert.dirty |= previous_modal != (alert.commands.len() > 1);
                     }
-                    UiCall::RemoveCommand => canvas.commands.retain(|id| Some(*id) != argument),
-                    UiCall::SetCommandListener => canvas.listener = argument,
-                    _ => unreachable!("command registration"),
+                } else {
+                    let canvas = self
+                        .ui
+                        .as_mut()
+                        .expect("UI")
+                        .canvas_mut(receiver)
+                        .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                    register_command(call, argument, &mut canvas.commands, &mut canvas.listener)?;
                 }
                 Ok(None)
             }
@@ -668,6 +743,29 @@ impl IntMachine {
             }
         }
     }
+}
+
+fn register_command(
+    call: UiCall,
+    argument: Option<ObjectId>,
+    commands: &mut Vec<ObjectId>,
+    listener: &mut Option<ObjectId>,
+) -> Result<(), LcduiFault> {
+    match call {
+        UiCall::AddCommand => {
+            let command = argument.expect("non-null command");
+            if !commands.contains(&command) {
+                commands
+                    .try_reserve(1)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                commands.push(command);
+            }
+        }
+        UiCall::RemoveCommand => commands.retain(|id| Some(*id) != argument),
+        UiCall::SetCommandListener => *listener = argument,
+        _ => unreachable!("command registration"),
+    }
+    Ok(())
 }
 
 impl IntMachine {
@@ -766,13 +864,23 @@ impl SchedulerMachine {
         ui.current
     }
 
-    fn visible_canvas_for_commands(&self) -> Option<&CanvasState> {
+    fn visible_command_target(&self) -> Option<(ObjectId, &[ObjectId], Option<ObjectId>)> {
         let id = self.visible_displayable_for_input()?;
-        self.engine
+        if let Some(alert) = alert::get(&self.engine.objects, id) {
+            let commands = if alert.commands.is_empty() {
+                std::slice::from_ref(&alert_constants::DISMISS_COMMAND)
+            } else {
+                &alert.commands
+            };
+            return Some((id, commands, alert.listener));
+        }
+        let canvas = self
+            .engine
             .ui
             .as_ref()?
             .canvas(id)
-            .filter(|canvas| canvas.shown)
+            .filter(|canvas| canvas.shown)?;
+        Some((id, &canvas.commands, canvas.listener))
     }
 
     /// Lists TextFields in the foreground Form in item order.
@@ -946,9 +1054,9 @@ impl SchedulerMachine {
 
     /// Lists commands in registration order. Presentation and placement are host policy.
     pub fn visible_commands(&self) -> impl Iterator<Item = DisplayCommand<'_>> {
-        self.visible_canvas_for_commands()
+        self.visible_command_target()
             .into_iter()
-            .flat_map(|canvas| canvas.commands.iter().copied())
+            .flat_map(|(_, commands, _)| commands.iter().copied())
             .filter_map(|id| {
                 let data = self.engine.command_data(id)?;
                 Some(DisplayCommand {
@@ -974,30 +1082,47 @@ impl SchedulerMachine {
             .engine
             .resolve_host_handle(command)
             .ok_or(SchedulerActivationError::InvalidArgument)?;
-        let canvas = self
-            .visible_canvas_for_commands()
-            .filter(|canvas| canvas.id == displayable)
+        let (_, commands, listener) = self
+            .visible_command_target()
+            .filter(|(id, _, _)| *id == displayable)
             .ok_or(SchedulerActivationError::InvalidContext)?;
-        if !canvas.commands.contains(&command) {
+        if !commands.contains(&command) {
             return Err(SchedulerActivationError::InvalidArgument);
         }
-        let receiver = canvas
-            .listener
-            .ok_or(SchedulerActivationError::InvalidContext)?;
-        if self
-            .engine
-            .ui
-            .as_ref()
-            .is_some_and(|ui| ui.active.is_some())
-        {
+        let ui = self.engine.ui.as_ref().expect("visible displayable");
+        if ui.active.is_some() {
             return Err(SchedulerActivationError::ContextStillActive);
         }
+        let activation = if let Some(receiver) = listener {
+            Some(self.prepare_command_delivery(receiver, command, displayable)?)
+        } else if ui.alert.is_some() {
+            None
+        } else {
+            return Err(SchedulerActivationError::InvalidContext);
+        };
+        let ui = self.engine.ui.as_mut().expect("visible displayable");
+        if let Some(alert) = &mut ui.alert {
+            alert.timer = AlertTimer::Fired;
+            if activation.is_none() {
+                ui.schedule_alert_return();
+            }
+        }
+        ui.active = activation;
+        Ok(())
+    }
+
+    fn prepare_command_delivery(
+        &mut self,
+        receiver: ObjectId,
+        command: ObjectId,
+        displayable: ObjectId,
+    ) -> Result<UiActivation, SchedulerActivationError> {
         let context = self.spawn_callback_owned(
             receiver,
             command::ACTION.0,
             OwnedCallbackArgument::Command(command, displayable),
         )?;
-        self.engine.ui.as_mut().expect("visible Canvas").active = Some(UiActivation {
+        Ok(UiActivation {
             context,
             displayable,
             kind: COMMAND_EVENT,
@@ -1006,8 +1131,22 @@ impl SchedulerMachine {
                 receiver,
                 argument: command,
             }),
-        });
-        Ok(())
+        })
+    }
+
+    pub(super) fn alert_deadline(&self) -> Option<u64> {
+        let ui = self.engine.ui.as_ref()?;
+        if !ui.foreground
+            || ui.pending.is_some()
+            || !ui.desired_foreground
+            || !self.ui_foreground_override.unwrap_or(ui.started)
+        {
+            return None;
+        }
+        match ui.alert?.timer {
+            AlertTimer::Armed(deadline) => Some(deadline),
+            _ => None,
+        }
     }
 
     pub(crate) fn configure_ui(&mut self, mut surface: Surface) -> Option<Surface> {
@@ -1108,6 +1247,11 @@ impl SchedulerMachine {
             return false;
         };
         let allowed = self.ui_foreground_override.unwrap_or(ui.started);
+        if let Some(alert) = alert::get(&self.engine.objects, id) {
+            let foreground =
+                ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, id);
+            return foreground != ui.foreground || foreground && alert.dirty;
+        }
         if let Some(form) = form::get(&self.engine.objects, id) {
             let foreground =
                 ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, id);
@@ -1151,6 +1295,59 @@ impl SchedulerMachine {
         result
     }
 
+    fn pump_alert_timer(&mut self, ui: &mut UiState, now: u64) -> Result<(), ExecutionError> {
+        let Some(presentation) = &mut ui.alert else {
+            return Ok(());
+        };
+        if presentation.timer == AlertTimer::Fired {
+            return Ok(());
+        }
+        if !ui.foreground
+            || !ui.desired_foreground
+            || !self.ui_foreground_override.unwrap_or(ui.started)
+        {
+            presentation.timer = AlertTimer::Idle;
+            return Ok(());
+        }
+        if ui.pending.is_some() {
+            return Ok(());
+        }
+        let id = ui.current.expect("presented Alert");
+        let state = alert::get(&self.engine.objects, id).expect("live Alert");
+        if presentation.timer == AlertTimer::Idle || state.dirty {
+            let timeout = alert::effective_timeout(&self.engine.objects, id, &ui.screen);
+            if timeout == alert::FOREVER {
+                presentation.timer = AlertTimer::Modal;
+                return Ok(());
+            }
+            if !matches!(presentation.timer, AlertTimer::Armed(_)) {
+                let nanos = (timeout as u64) * 1_000_000;
+                presentation.timer =
+                    AlertTimer::Armed(now.saturating_add(nanos).min(MAX_VIRTUAL_NANOS));
+            }
+        }
+        match presentation.timer {
+            AlertTimer::Armed(deadline) if deadline <= now => {
+                presentation.timer = AlertTimer::Fired;
+                if let Some(listener) = state.listener {
+                    let command = state
+                        .commands
+                        .first()
+                        .copied()
+                        .unwrap_or(alert_constants::DISMISS_COMMAND);
+                    ui.active = Some(
+                        self.prepare_command_delivery(listener, command, id)
+                            .map_err(|_| ExecutionError::UnsupportedClassOperation)?,
+                    );
+                } else {
+                    ui.schedule_alert_return();
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn pump_ui_inner(
         &mut self,
         ui: &mut UiState,
@@ -1190,6 +1387,10 @@ impl SchedulerMachine {
                 }
             }
         }
+        self.pump_alert_timer(ui, handler.now_nanos())?;
+        if ui.active.is_some() {
+            return Ok(());
+        }
         // AMS grants are host controls; application selection cannot undo a denial.
         // A pending setCurrent is a replacement request.
         let target = ui.pending.flatten().or(ui.current);
@@ -1214,8 +1415,13 @@ impl SchedulerMachine {
         }
         let previous_visible = ui.current.filter(|_| ui.foreground);
         if let Some(next) = ui.pending.take() {
-            if next.is_some() {
-                ui.current = next;
+            let return_to = ui.pending_alert_return.take();
+            if let Some(id) = next {
+                ui.current = Some(id);
+                ui.alert = alert::get(&self.engine.objects, id).map(|_| AlertPresentation {
+                    return_to,
+                    timer: AlertTimer::Idle,
+                });
             }
         }
         ui.foreground = foreground;
@@ -1225,6 +1431,31 @@ impl SchedulerMachine {
             }
             return Ok(());
         };
+        if let Some(state) = alert::get(&self.engine.objects, current) {
+            if state.dirty || previous_visible != Some(current) {
+                let scroll = state.scroll;
+                alert::paint(&mut self.engine.objects, current, &mut ui.screen, scroll)?;
+            }
+            while let Some((pressed, code)) = handler.ui_input() {
+                if pressed {
+                    let scroll = alert::get(&self.engine.objects, current)
+                        .expect("live Alert")
+                        .scroll;
+                    let requested = scroll_line(scroll, code);
+                    if requested != scroll {
+                        alert::paint(&mut self.engine.objects, current, &mut ui.screen, requested)?;
+                    }
+                }
+                handler.consume_ui_input();
+            }
+            if ui
+                .alert
+                .is_some_and(|alert| alert.timer == AlertTimer::Idle)
+            {
+                self.pump_alert_timer(ui, handler.now_nanos())?;
+            }
+            return Ok(());
+        }
         if let Some(form) = form::get(&self.engine.objects, current) {
             if form.dirty || previous_visible != Some(current) {
                 let scroll = form.scroll;
@@ -1235,11 +1466,7 @@ impl SchedulerMachine {
                     let current_scroll = form::get(&self.engine.objects, current)
                         .expect("live Form")
                         .scroll;
-                    let requested = match code {
-                        -1 | 50 => current_scroll.saturating_sub(1),
-                        -2 | 56 => current_scroll.saturating_add(1),
-                        _ => current_scroll,
-                    };
+                    let requested = scroll_line(current_scroll, code);
                     if requested != current_scroll {
                         form::paint(&mut self.engine.objects, current, &mut ui.screen, requested)?;
                     }
@@ -1364,12 +1591,21 @@ impl SchedulerMachine {
     }
 }
 
+fn scroll_line(current: u32, code: i32) -> u32 {
+    match code {
+        -1 | 50 => current.saturating_sub(1),
+        -2 | 56 => current.saturating_add(1),
+        _ => current,
+    }
+}
+
 pub(super) fn encode(
     writer: &mut CheckpointWriter,
     ui: &UiState,
     commands: bool,
     game_canvas: bool,
     item_events: bool,
+    alerts: bool,
 ) -> Result<(), CheckpointError> {
     let (width, height) = ui.screen.dimensions();
     writer.u32(width as usize)?;
@@ -1434,6 +1670,24 @@ pub(super) fn encode(
         }
     }
     writer.u8(u8::from(ui.started))?;
+    if alerts {
+        writer.object_id(ui.pending_alert_return.unwrap_or(ObjectId(0)))?;
+        writer.u8(u8::from(ui.alert.is_some()))?;
+        if let Some(alert) = ui.alert {
+            writer.object_id(alert.return_to.unwrap_or(ObjectId(0)))?;
+            match alert.timer {
+                AlertTimer::Idle => writer.u8(0)?,
+                AlertTimer::Armed(deadline) => {
+                    writer.u8(1)?;
+                    writer.u64(deadline)?;
+                }
+                AlertTimer::Fired => writer.u8(2)?,
+                AlertTimer::Modal => writer.u8(3)?,
+            }
+        }
+    } else if ui.alert.is_some() || ui.pending_alert_return.is_some() {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
     Ok(())
 }
 
@@ -1456,6 +1710,7 @@ pub(super) fn decode(
     commands: bool,
     game_canvas: bool,
     item_events: bool,
+    alerts: bool,
 ) -> Result<UiState, CheckpointError> {
     let width = reader.u32()?;
     let height = reader.u32()?;
@@ -1559,6 +1814,20 @@ pub(super) fn decode(
         None
     };
     let started = boolean(reader)?;
+    let pending_alert_return = if alerts { optional_id(reader)? } else { None };
+    let alert = if alerts && boolean(reader)? {
+        let return_to = optional_id(reader)?;
+        let timer = match reader.u8()? {
+            0 => AlertTimer::Idle,
+            1 => AlertTimer::Armed(reader.u64()?),
+            2 => AlertTimer::Fired,
+            3 => AlertTimer::Modal,
+            _ => return Err(CheckpointError::InvalidEncoding),
+        };
+        Some(AlertPresentation { return_to, timer })
+    } else {
+        None
+    };
     Ok(UiState {
         started,
         screen,
@@ -1569,6 +1838,8 @@ pub(super) fn decode(
         desired_foreground,
         canvases,
         active,
+        pending_alert_return,
+        alert,
     })
 }
 
@@ -1659,6 +1930,7 @@ pub(super) fn validate(
     let is_displayable = |id| {
         ui.canvas(id).is_some()
             || is_instance(id, ClassId::Form) && form::get(objects, id).is_some()
+            || is_instance(id, ClassId::Alert) && alert::get(objects, id).is_some()
     };
     if objects.iter().any(|o| {
         program
@@ -1669,6 +1941,31 @@ pub(super) fn validate(
         || ui.pending.flatten().is_some_and(|id| !is_displayable(id))
     {
         return Err(invalid);
+    }
+    let is_alert = |id| is_instance(id, ClassId::Alert);
+    let ordinary_target = |id| is_displayable(id) && !is_alert(id);
+    if ui.current.is_some_and(is_alert) != ui.alert.is_some()
+        || ui
+            .pending_alert_return
+            .is_some_and(|id| !ui.pending.flatten().is_some_and(is_alert) || !ordinary_target(id))
+        || ui.alert.is_some_and(|state| {
+            state.return_to.is_some_and(|id| !ordinary_target(id))
+                || matches!(state.timer, AlertTimer::Armed(deadline)
+                    if !ui.foreground || !(1..=MAX_VIRTUAL_NANOS).contains(&deadline))
+                || state.timer == AlertTimer::Modal && !ui.foreground
+        })
+    {
+        return Err(invalid);
+    }
+    if let Some(presentation) = ui.alert {
+        let id = ui.current.ok_or(invalid)?;
+        let state = alert::get(objects, id).ok_or(invalid)?;
+        if !state.dirty && matches!(presentation.timer, AlertTimer::Armed(_) | AlertTimer::Modal) {
+            let modal = alert::effective_timeout(objects, id, &ui.screen) == alert::FOREVER;
+            if modal != (presentation.timer == AlertTimer::Modal) {
+                return Err(invalid);
+            }
+        }
     }
     for (i, item) in objects.iter().enumerate() {
         if let ObjectBody::Graphics {
@@ -1721,7 +2018,7 @@ pub(super) fn validate(
             if !is_instance(active.displayable, ClassId::Form) {
                 return Err(invalid);
             }
-        } else {
+        } else if !(active.kind == COMMAND_EVENT && is_alert(active.displayable)) {
             let canvas = ui.canvas(active.displayable).ok_or(invalid)?;
             if match active.kind {
                 0 => canvas.sized || canvas.shown,
@@ -1786,6 +2083,31 @@ pub(super) fn validate(
         } else if active.graphics.is_some() {
             return Err(invalid);
         }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_alert_clock(
+    ui: Option<&UiState>,
+    objects: &[ObjectRecord],
+    now: u64,
+) -> Result<(), CheckpointError> {
+    let Some(ui) = ui else {
+        return Ok(());
+    };
+    let Some(AlertPresentation {
+        timer: AlertTimer::Armed(deadline),
+        ..
+    }) = ui.alert
+    else {
+        return Ok(());
+    };
+    let state = ui
+        .current
+        .and_then(|id| alert::get(objects, id))
+        .ok_or(CheckpointError::InvalidObjectGraph)?;
+    if state.timeout <= 0 || deadline.saturating_sub(now) > state.timeout as u64 * 1_000_000 {
+        return Err(CheckpointError::InvalidEncoding);
     }
     Ok(())
 }

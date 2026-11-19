@@ -13,4 +13,6 @@ public class Display {
     public native Displayable getCurrent();
 
     public native void setCurrent(Displayable displayable);
+
+    public native void setCurrent(Alert alert, Displayable nextDisplayable);
 }

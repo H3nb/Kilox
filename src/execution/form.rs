@@ -20,13 +20,20 @@ const CHOICE_NAMES: &[&[u8]] = &[
     b"javax/microedition/lcdui/ChoiceGroup",
 ];
 
-pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (bool, bool, bool) {
+const ALERT_NAMES: &[&[u8]] = &[
+    b"javax/microedition/lcdui/Alert",
+    b"javax/microedition/lcdui/AlertType",
+];
+
+pub(super) fn referenced_in_bundle(classes: &[ClassFile<'_>]) -> (bool, bool, bool, bool) {
     let text_fields = references(classes, TEXT_FIELD_NAMES);
     let choices = references(classes, CHOICE_NAMES);
+    let alerts = references(classes, ALERT_NAMES);
     (
-        text_fields || choices || references(classes, NAMES),
+        text_fields || choices || alerts || references(classes, NAMES),
         text_fields,
         choices,
+        alerts,
     )
 }
 
@@ -77,6 +84,10 @@ pub(super) fn uses_choice(program: &IntProgram) -> bool {
         .is_some()
 }
 
+pub(super) fn uses_alerts(program: &IntProgram) -> bool {
+    program.class_environment.class(ClassId::Alert).is_some()
+}
+
 pub(super) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> Option<ClassId> {
     environment.class(ClassId::Form)?;
     [
@@ -84,6 +95,7 @@ pub(super) fn storage_class(environment: &ClassEnvironment, class: ClassId) -> O
         ClassId::StringItem,
         ClassId::TextField,
         ClassId::ChoiceGroup,
+        ClassId::Alert,
     ]
     .into_iter()
     .find(|&base| environment.is_class_assignable(class, base))
@@ -252,6 +264,9 @@ pub(super) fn allocation_need(
     frame: &IntFrame,
     objects: &[ObjectRecord],
 ) -> gc::AllocationNeed {
+    if call.owner() == ClassId::Alert {
+        return alert::allocation_need(call, frame, objects);
+    }
     let requested = match (call, frame.stack.as_slice()) {
         (Call::SetMaxSize, [.., Value::Object(id), Value::Int(size)]) => field(objects, *id)
             .and_then(|field| string(objects, field.item.text))
@@ -317,6 +332,7 @@ impl IntMachine {
             Call::GetTitle => Ok(Some(
                 get(&self.objects, receiver)
                     .and_then(|form| form.title)
+                    .or_else(|| alert::get(&self.objects, receiver).and_then(|alert| alert.title))
                     .map_or(Value::Null, Value::Object),
             )),
             Call::FormInit => {
@@ -365,6 +381,25 @@ impl IntMachine {
                     get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
                 }
                 Ok(None)
+            }
+            Call::AlertInit
+            | Call::AlertInitContents
+            | Call::AlertGetDefaultTimeout
+            | Call::AlertGetTimeout
+            | Call::AlertSetTimeout
+            | Call::AlertGetString
+            | Call::AlertSetString
+            | Call::AlertGetImage
+            | Call::AlertSetImage
+            | Call::AlertGetType
+            | Call::AlertSetType => {
+                let value = self.call_alert(call, receiver, args)?;
+                if call == Call::AlertSetTimeout {
+                    if let Some(ui) = &mut self.ui {
+                        ui.reset_alert_timer(receiver);
+                    }
+                }
+                Ok(value)
             }
             Call::ChoiceGroupInit
             | Call::ChoiceGroupInitElements
@@ -623,6 +658,7 @@ pub(super) fn encode(
             }
             encode_instance_fields(writer, &item.fields)?;
         }
+        ObjectBody::Alert(state) if features.alerts => alert::encode(writer, state)?,
         ObjectBody::ChoiceGroup(group) if features.choices => choice::encode(writer, group)?,
         _ => return Err(CheckpointError::InvalidObjectGraph),
     }
@@ -693,6 +729,7 @@ pub(super) fn decode(
                 constraints,
             }))
         }
+        ClassId::Alert if features.alerts => alert::decode(reader),
         ClassId::ChoiceGroup if features.choices => choice::decode(reader),
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
@@ -755,6 +792,7 @@ pub(super) fn valid(
                         && text_field::valid_text(field.constraints, units)
                 })
         }
+        (ClassId::Alert, ObjectBody::Alert(state)) => alert::valid(state, objects, environment),
         (ClassId::ChoiceGroup, ObjectBody::ChoiceGroup(group)) => {
             valid_item(&group.item) && choice::valid(group, objects)
         }

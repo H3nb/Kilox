@@ -251,8 +251,12 @@ impl LcduiCall {
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
-        if matches!(self, Self::Ui(_)) {
-            return class == ClassId::NullPointerException;
+        if let Self::Ui(call) = self {
+            return class == ClassId::NullPointerException
+                || matches!(
+                    call,
+                    super::ui::UiCall::SetCurrent | super::ui::UiCall::SetAlert
+                ) && class == ClassId::IllegalArgumentException;
         }
         match class {
             ClassId::NullPointerException => {
@@ -572,6 +576,33 @@ impl IntMachine {
             return Err(ExecutionError::ImageLimitExceeded.into());
         }
         Ok(())
+    }
+
+    pub(super) fn snapshot_image_for_display(
+        &mut self,
+        source: Option<ObjectId>,
+    ) -> Result<Option<ObjectId>, LcduiFault> {
+        let Some(id) = source else {
+            return Ok(None);
+        };
+        let image = self.image(id).ok_or(ExecutionError::InvalidHeapState)?;
+        if !image.is_mutable() {
+            return Ok(None);
+        }
+        let (width, height) = image.surface().dimensions();
+        self.check_image_budget(width as i32, height as i32)?;
+        self.reserve_lcdui_object()?;
+        let snapshot = self
+            .image(id)
+            .expect("live image")
+            .immutable_copy()
+            .map_err(surface_error)?;
+        let Value::Object(id) =
+            self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(snapshot))
+        else {
+            unreachable!("image object");
+        };
+        Ok(Some(id))
     }
 
     pub(super) fn call_lcdui(
@@ -1211,6 +1242,7 @@ mod tests {
             forms: false,
             text_fields: false,
             choices: false,
+            alerts: false,
             byte_io: false,
             strings: false,
             commands: false,

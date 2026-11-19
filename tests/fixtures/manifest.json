@@ -3069,9 +3069,9 @@
         },
         {
           "path": "api-form/javax/microedition/lcdui/Display.java",
-          "bytes": 418,
-          "sha256": "7100f82a6f4bdf132b4e5703be04d4c75e036682c19a748ae53427a2ebb7b1f0",
-          "compiler_input_sha256": "7100f82a6f4bdf132b4e5703be04d4c75e036682c19a748ae53427a2ebb7b1f0"
+          "bytes": 496,
+          "sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93",
+          "compiler_input_sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93"
         },
         {
           "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
@@ -3165,9 +3165,9 @@
         },
         {
           "path": "api-form/javax/microedition/lcdui/Display.java",
-          "bytes": 418,
-          "sha256": "7100f82a6f4bdf132b4e5703be04d4c75e036682c19a748ae53427a2ebb7b1f0",
-          "compiler_input_sha256": "7100f82a6f4bdf132b4e5703be04d4c75e036682c19a748ae53427a2ebb7b1f0"
+          "bytes": 496,
+          "sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93",
+          "compiler_input_sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93"
         },
         {
           "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
@@ -3256,9 +3256,9 @@
         },
         {
           "path": "api-form/javax/microedition/lcdui/Display.java",
-          "bytes": 418,
-          "sha256": "7100f82a6f4bdf132b4e5703be04d4c75e036682c19a748ae53427a2ebb7b1f0",
-          "compiler_input_sha256": "7100f82a6f4bdf132b4e5703be04d4c75e036682c19a748ae53427a2ebb7b1f0"
+          "bytes": 496,
+          "sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93",
+          "compiler_input_sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93"
         },
         {
           "path": "api-lcdui/javax/microedition/lcdui/Image.java",
@@ -3311,6 +3311,137 @@
           "source_sha256": "2b3d7bcf715dd844dccca9b3a3fb07a246aa9971c092ebcff27be00816e6409b",
           "bytes": 235,
           "sha256": "cc7d8ff154f8715a7458259111c0b5e83f24a3cd11d1d20e8ad8eedd8152421b"
+        }
+      ]
+    },
+    {
+      "path": "lcdui-alert-48_0.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP Alert, AlertType and CommandListener MIDlet; compile-only public API declarations are excluded from the JAR",
+      "sources": [
+        {
+          "path": "java/AlertStateMidlet.java",
+          "bytes": 6989,
+          "sha256": "83a20365923ed57930e6148739bbd98eef3c769967ed32a07e57b9319f6f807c",
+          "compiler_input_sha256": "83a20365923ed57930e6148739bbd98eef3c769967ed32a07e57b9319f6f807c"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Displayable.java",
+          "bytes": 294,
+          "sha256": "df3c22701e8aa527c1e073a6a0aa09000e8f1d720fe30d8f0fd649df3c86bafa",
+          "compiler_input_sha256": "df3c22701e8aa527c1e073a6a0aa09000e8f1d720fe30d8f0fd649df3c86bafa"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Screen.java",
+          "bytes": 267,
+          "sha256": "447c057d8d1da0fa28a19dd39aa1e901004db1e87088ca8d63012b6b8336976e",
+          "compiler_input_sha256": "447c057d8d1da0fa28a19dd39aa1e901004db1e87088ca8d63012b6b8336976e"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Item.java",
+          "bytes": 312,
+          "sha256": "45726be591121f0f5e9f44ef99d60de048a780a740f89a8019e2aa38be6264ac",
+          "compiler_input_sha256": "45726be591121f0f5e9f44ef99d60de048a780a740f89a8019e2aa38be6264ac"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/StringItem.java",
+          "bytes": 357,
+          "sha256": "72397d95fd81bc2b3f10857076c319bbc0ea2b7fef9d3574624e071374c01379",
+          "compiler_input_sha256": "72397d95fd81bc2b3f10857076c319bbc0ea2b7fef9d3574624e071374c01379"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/ItemStateListener.java",
+          "bytes": 228,
+          "sha256": "039a1e9bba481908586d823c9fef880739234997077654c85e7ff9a2268aa0a8",
+          "compiler_input_sha256": "039a1e9bba481908586d823c9fef880739234997077654c85e7ff9a2268aa0a8"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Form.java",
+          "bytes": 675,
+          "sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3",
+          "compiler_input_sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Display.java",
+          "bytes": 496,
+          "sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93",
+          "compiler_input_sha256": "9f61bb30ffa22635644316f6a4f5bba776ccd5a080857b4e1ca50eff26c3cc93"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Alert.java",
+          "bytes": 990,
+          "sha256": "9208db8accb1b891e1c0cb9f4e957fefa566cf99e88c59f52623bdf16a2abf73",
+          "compiler_input_sha256": "9208db8accb1b891e1c0cb9f4e957fefa566cf99e88c59f52623bdf16a2abf73"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/AlertType.java",
+          "bytes": 310,
+          "sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94",
+          "compiler_input_sha256": "736b3cf0f97a005cadde9854d7608586c8e44f886cb61b3643f284cf0b2cae94"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/Command.java",
+          "bytes": 402,
+          "sha256": "c2222dc2615aa0d2618b915805366346ac2cae5bd6676e5e7abbe58f8109db6c",
+          "compiler_input_sha256": "c2222dc2615aa0d2618b915805366346ac2cae5bd6676e5e7abbe58f8109db6c"
+        },
+        {
+          "path": "api-form/javax/microedition/lcdui/CommandListener.java",
+          "bytes": 254,
+          "sha256": "a8cd9b5acf40a814c21f067eb86cfbbc0d489dee9c24c158cbd33da8c518d42b",
+          "compiler_input_sha256": "a8cd9b5acf40a814c21f067eb86cfbbc0d489dee9c24c158cbd33da8c518d42b"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "bytes": 618,
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb",
+          "compiler_input_sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "bytes": 431,
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170",
+          "compiler_input_sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "bytes": 430,
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011",
+          "compiler_input_sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "bytes": 266,
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813",
+          "compiler_input_sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match ECJ input bytes",
+      "compiler": "ECJ 3.26.0 (v20210609-0549, SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5); Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/alert-48-classes tests/fixtures/api-form/javax/microedition/lcdui/Displayable.java tests/fixtures/api-form/javax/microedition/lcdui/Screen.java tests/fixtures/api-form/javax/microedition/lcdui/Item.java tests/fixtures/api-form/javax/microedition/lcdui/StringItem.java tests/fixtures/api-form/javax/microedition/lcdui/ItemStateListener.java tests/fixtures/api-form/javax/microedition/lcdui/Form.java tests/fixtures/api-form/javax/microedition/lcdui/Display.java tests/fixtures/api-form/javax/microedition/lcdui/Alert.java tests/fixtures/api-form/javax/microedition/lcdui/AlertType.java tests/fixtures/api-form/javax/microedition/lcdui/Command.java tests/fixtures/api-form/javax/microedition/lcdui/CommandListener.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/AlertStateMidlet.java",
+      "packaging": "python tests/fixtures/generate_lcdui_alert.py target/alert-48-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-entry allowlist (manifest and MIDlet class); API declarations excluded",
+      "generator_sha256": "195bca449777a436dfc92a3294cf4aa5fee7bc343cc8a088fdca6033e937a9d1",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "specification": "MIDP 2.0 (JSR 118) public Alert constructors, title/string/image/type/timeout accessors, AlertType.INFO/WARNING, implicit DISMISS_COMMAND, CommandListener, and both Display.setCurrent overloads. Timed default dismissal, FOREVER behavior, automatic modality for multiple commands, and mutable-image snapshots follow the public API contract. Oracle API documentation: https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Alert.html, https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/AlertType.html, https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Display.html, https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Command.html, and https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/CommandListener.html",
+      "classes": [
+        {
+          "path": "AlertStateMidlet.class",
+          "bytes": 5116,
+          "sha256": "9c326ee92b2900b0e09a133da1765a044e3e1be4e13b54caabaa3a486a5d9a5d"
+        }
+      ],
+      "bytes": 5589,
+      "sha256": "a308f6f8f4d6326a39c77ff319bf7d5256701c34112906d4c73dc7137fd3ae71",
+      "expected": "On first startApp(), diagnostic, timedDiagnostic, and timedImageDiagnostic are 42. The one-argument Alert constructor creates title \"Timed Alert\"; the guest exercises initial null text/image/type values, setters and getters for text/image/type/timeout, rejection of timeout 0, and AlertType.INFO. Display.setCurrent(timed, returnForm) gives the default listener a Form to show after the 100 ms timeout. The public alertImage field starts as mutable 2x2 magenta, is assigned by setImage, then its source top-left becomes red; the Alert display snapshot remains magenta. After pause and another startApp(), the four-argument constructor creates a WARNING modal Alert from the red source image. A single named \"Continue\" command remains after a temporary second command demonstrates automatic FOREVER timeout and removal restores 100 ms; the fixture then explicitly sets FOREVER. The source image top-left changes to blue after modal construction, so the modal display snapshot remains red. On the host-selected modalCommand, commandAction reaches stage 1 before recording lastCommand/lastDisplayable, changes homeStatus to \"Modal command accepted\", routes to home with Display.setCurrent(home), then sets callbackDiagnostic=42 and stage=2. returnForm is the explicit timed-alert destination; modal callback routing uses the application listener.",
+      "packaged_resources": [
+        {
+          "path": "META-INF/MANIFEST.MF",
+          "source": "resources/lcdui-alert/MANIFEST.MF",
+          "source_bytes": 206,
+          "source_sha256": "718dad65ccf24089b4b30471f67b2e0dbd83e542e56f5d8dd9899eaead24dfa5",
+          "bytes": 215,
+          "sha256": "2b72d2af88d6bf5b8f4fb60f1ee1cf4eea18e45bb4fa3574ce2d76eec7f9d913"
         }
       ]
     }

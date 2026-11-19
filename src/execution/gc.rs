@@ -259,6 +259,22 @@ impl<'a> Marker<'a> {
                         self.object(id)?;
                     }
                 }
+                ObjectBody::Alert(alert) => {
+                    for id in [
+                        alert.title,
+                        alert.text,
+                        alert.image,
+                        alert.image_snapshot,
+                        alert.alert_type,
+                        alert.listener,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .chain(alert.commands.iter().copied())
+                    {
+                        self.object(id)?;
+                    }
+                }
                 ObjectBody::ChoiceGroup(group) => {
                     for id in [group.item.label, group.item.owner].into_iter().flatten() {
                         self.object(id)?;
@@ -344,9 +360,15 @@ impl IntMachine {
             }
         }
         if let Some(ui) = &self.ui {
-            for id in [ui.display, ui.current, ui.pending.flatten()]
-                .into_iter()
-                .flatten()
+            for id in [
+                ui.display,
+                ui.current,
+                ui.pending.flatten(),
+                ui.pending_alert_return,
+                ui.alert.and_then(|alert| alert.return_to),
+            ]
+            .into_iter()
+            .flatten()
             {
                 marker.object(id)?;
             }
@@ -567,6 +589,22 @@ mod tests {
                     GraphicsTarget::Image(image) => image.0 += 1,
                     GraphicsTarget::Screen { canvas, .. } => canvas.0 += 1,
                 },
+                ObjectBody::Alert(alert) => {
+                    for id in [
+                        &mut alert.title,
+                        &mut alert.text,
+                        &mut alert.image,
+                        &mut alert.image_snapshot,
+                        &mut alert.alert_type,
+                        &mut alert.listener,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .chain(alert.commands.iter_mut())
+                    {
+                        id.0 += 1;
+                    }
+                }
                 ObjectBody::ChoiceGroup(group) => {
                     for id in [&mut group.item.label, &mut group.item.owner]
                         .into_iter()

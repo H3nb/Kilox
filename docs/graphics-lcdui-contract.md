@@ -787,6 +787,37 @@ profile 39 preserves each option, selection, image and Form reference and
 validates the callback target and active state on restore.
 [ItemStateListener contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/ItemStateListener.html)
 
+## Alert presentation and dismissal
+
+A MIDlet can show an Alert with text, an image and an AlertType. The
+predefined AlertType objects and Alert.DISMISS_COMMAND keep stable guest
+identities. The Alert keeps the source Image for getImage. Assigning a
+mutable image captures an immutable copy for the display. Alert content
+uses the host's fixed viewport and can scroll with the ordinary line keys.
+The implementation default timeout is 2,000 milliseconds. Scrollable
+content or two or more commands makes the Alert modal and getTimeout
+reports FOREVER. The requested timeout is retained for later use.
+[Alert and content contracts](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Alert.html)
+
+Display.setCurrent(Alert, Displayable) supplies an explicit return screen.
+The one-argument Display overload instead uses the previously current
+screen. Neither overload can use another Alert as the automatic return
+target. Replacing an Alert cancels its timeout. The countdown starts when
+the Alert is shown and uses the session's virtual clock. Losing the host
+foreground grant clears any pending countdown. On a later show the
+runtime starts a fresh countdown for a timed Alert whose event has yet to
+fire.
+[Display transition contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Display.html)
+
+An empty command list exposes the implicit DISMISS_COMMAND. Commands added
+by the application take its place. A timeout or host command selection
+uses the same command-delivery route. The default listener advances to the
+return screen. A guest listener receives the selected Command and Alert
+through the serialized LCDUI lane and controls subsequent navigation.
+Scheduler checkpoint profile 40 includes the return target, deadline and
+any in-flight delivery. AlertType sound and Gauge activity indicators
+remain open.
+
 ## Canvas commands
 
 The MIDP 2.0 API contracts define command metadata, reference-based
