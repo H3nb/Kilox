@@ -2878,7 +2878,7 @@
         },
         {
           "path": "java/GameCanvasProof.java",
-          "sha256": "89ab67d899e9125a57436b50e9f2eaca72e9bcaaf811e0e491b48aa2dfd3a7c2"
+          "sha256": "f57e03be67b01d77e9b9b3cc3ca9ae7d8fc794c05d36619c9ebcce7d0b5d2d20"
         },
         {
           "path": "api-game-canvas/javax/microedition/lcdui/game/GameCanvas.java",
@@ -2925,13 +2925,13 @@
         },
         {
           "path": "GameCanvasProof.class",
-          "bytes": 1124,
-          "sha256": "06ea791167be6c5ebd35da719064d18c60bad985d3e58eb432bcc497f36c4473"
+          "bytes": 1147,
+          "sha256": "7a66aa5c78f82d753f5e42fb79a7c45d199b8d9156c95875789578269b3fbd21"
         }
       ],
-      "bytes": 1985,
-      "sha256": "e2af0c5c9c9fdf230708056d1a7a3357f613df90fc9ccd4ca76d1d9abc9dc6ab",
-      "expected": "A 4x1 display begins white, red, black, white after the MIDlet selects its GameCanvas. A suppressed FIRE press/release followed by ordinary key code 49 records the latched FIRE bit on the first getKeyStates call and clears it on the second; offscreen blue at x=0 is not shown by the flush of only x=3 (requested width 20), which shows green. Ordinary key code 35 requests repaint, after which the display is blue, red, black, green. Public fields expose both Graphics objects, both key masks, paint count, and ordinary key callback count."
+      "bytes": 2008,
+      "sha256": "4f78566ccc3668444ac356977c17f45edde7c0087028638df4833cba8ee2dccd",
+      "expected": "A 4x1 display begins white, red, black, white after the MIDlet selects its GameCanvas. A suppressed FIRE press/release followed by ordinary key code 49 records the latched FIRE bit on the first getKeyStates call and clears it on the second; offscreen blue at x=0 is not shown by the flush of only x=3 (requested width 20), which shows green. Ordinary key code 42 invokes flushGraphics() without repaint, so after the partial flush it shows the complete blue, red, black, green buffer without incrementing paint count. Ordinary key code 35 requests repaint separately. Public fields expose both Graphics objects, both key masks, paint count, and ordinary key callback count."
     }
   ]
 }

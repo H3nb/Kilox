@@ -40,5 +40,6 @@ public final class GameCanvasProof extends GameCanvas {
         keyPressedCalls++;
         if (code == 49) pollKeysAndFlush();
         else if (code == 35) repaint();
+        else if (code == 42) flushGraphics();
     }
 }

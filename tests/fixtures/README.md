@@ -2082,10 +2082,14 @@ cover the exact compiled and packaged bytes.
 | Kind | Path | SHA-256 |
 | --- | --- | --- |
 | Source | `java/GameCanvasMidlet.java` | `ba764b0af3d92c774f993ebd9e1cf8502c6772093b184ae3b40a174fe4d9c8e0` |
-| Source | `java/GameCanvasProof.java` | `89ab67d899e9125a57436b50e9f2eaca72e9bcaaf811e0e491b48aa2dfd3a7c2` |
+| Source | `java/GameCanvasProof.java` | `f57e03be67b01d77e9b9b3cc3ca9ae7d8fc794c05d36619c9ebcce7d0b5d2d20` |
 | Class | `GameCanvasMidlet.class` | `002110ce33322c7b880b34a4d665cd1ffdce8b51ae871f4711f107e1d5e6c823` |
-| Class | `GameCanvasProof.class` | `06ea791167be6c5ebd35da719064d18c60bad985d3e58eb432bcc497f36c4473` |
-| JAR | `lcdui-game-canvas-45_3.jar` (1,985 bytes) | `e2af0c5c9c9fdf230708056d1a7a3357f613df90fc9ccd4ca76d1d9abc9dc6ab` |
+| Class | `GameCanvasProof.class` | `7a66aa5c78f82d753f5e42fb79a7c45d199b8d9156c95875789578269b3fbd21` |
+| JAR | `lcdui-game-canvas-45_3.jar` (2,008 bytes) | `4f78566ccc3668444ac356977c17f45edde7c0087028638df4833cba8ee2dccd` |
+
+After the clipped flush, ordinary key code 42 (`*`) calls `flushGraphics()` to
+show the full buffer without requesting repaint. Ordinary key code 35 (`#`)
+requests repaint separately.
 
 ## MIDP RecordStore integration fixture
 
