@@ -14,6 +14,7 @@ pub(super) enum StringCall {
     Length,
     CharAt,
     Equals,
+    EqualsIgnoreCase,
     CompareTo,
     HashCode,
     GetChars,
@@ -38,6 +39,7 @@ impl StringCall {
             (b"length", b"()I") => Self::Length,
             (b"charAt", b"(I)C") => Self::CharAt,
             (b"equals", b"(Ljava/lang/Object;)Z") => Self::Equals,
+            (b"equalsIgnoreCase", b"(Ljava/lang/String;)Z") => Self::EqualsIgnoreCase,
             (b"compareTo", b"(Ljava/lang/String;)I") => Self::CompareTo,
             (b"hashCode", b"()I") => Self::HashCode,
             (b"getChars", b"(II[CI)V") => Self::GetChars,
@@ -60,9 +62,11 @@ impl StringCall {
             Self::CharAt | Self::Substring => &[Int],
             Self::SubstringRange => &[Int, Int],
             Self::Equals => &[Reference(ClassId::Object)],
-            Self::CompareTo | Self::Concat | Self::StartsWith | Self::EndsWith => {
-                &[Reference(ClassId::String)]
-            }
+            Self::EqualsIgnoreCase
+            | Self::CompareTo
+            | Self::Concat
+            | Self::StartsWith
+            | Self::EndsWith => &[Reference(ClassId::String)],
             Self::StartsWithOffset => &[Reference(ClassId::String), Int],
             Self::GetChars => &[Int, Int, Reference(ClassId::CharArray), Int],
             _ => &[],
@@ -421,6 +425,11 @@ impl IntMachine {
                 return Ok(Some(Value::Int(i32::from(
                     self.string_value(args[1]).is_ok_and(|v| v == source),
                 ))))
+            }
+            StringCall::EqualsIgnoreCase => {
+                let equal = args[1] != Value::Null
+                    && source.equals_ignore_case(self.string_value(args[1])?);
+                return Ok(Some(Value::Int(i32::from(equal))));
             }
             StringCall::CompareTo => {
                 return Ok(Some(Value::Int(

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Immutable UTF-16 storage and case-sensitive operations for the CLDC 1.1
+//! Immutable UTF-16 storage and value operations for the CLDC 1.1
 //! `java.lang.String` API. Authority: Oracle-hosted CLDC 1.1 String member
 //! contracts, and JVMS Second Edition §4.4.7 for modified UTF-8.
 //! See `docs/cldc-library-coverage.md` for source and rights limitations.
@@ -124,6 +124,16 @@ impl JavaString {
         self.units.iter().fold(0i32, |hash, &unit| {
             hash.wrapping_mul(31).wrapping_add(i32::from(unit))
         })
+    }
+
+    /// Uses the default CLDC 1.1 ISO Latin-1 character repertoire.
+    pub fn equals_ignore_case(&self, other: &Self) -> bool {
+        self.units.len() == other.units.len()
+            && self
+                .units
+                .iter()
+                .zip(&other.units)
+                .all(|(&left, &right)| latin1_lowercase(left) == latin1_lowercase(right))
     }
 
     /// Returns the exact first-unit or length difference required by compareTo.
@@ -287,6 +297,15 @@ impl JavaString {
             return Err(StringError::IndexOutOfBounds);
         }
         Ok(begin as usize..end as usize)
+    }
+}
+
+fn latin1_lowercase(unit: u16) -> u16 {
+    // Within Latin-1 the paired letters have the same offset in both
+    // directions, so lowercasing represents the CLDC case equivalence.
+    match unit {
+        0x0041..=0x005a | 0x00c0..=0x00d6 | 0x00d8..=0x00de => unit + 0x20,
+        _ => unit,
     }
 }
 

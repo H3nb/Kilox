@@ -772,3 +772,76 @@ fn core_and_session_string_graphs_restore_in_different_processes() {
     }
     std::fs::remove_dir(directory).unwrap();
 }
+
+const CASE_TRANSFER: &str = "KILOX_STRING_CASE_CHECKPOINT";
+
+fn case_machine() -> IntMachine {
+    let bytes = include_bytes!("fixtures/compiled/StringCaseProof.class");
+    IntMachine::new(
+        IntProgram::prepare_class_bundle_from_bytes(
+            &[bytes],
+            b"StringCaseProof",
+            b"answer",
+            b"()I",
+        )
+        .unwrap(),
+    )
+}
+
+fn in_case_verification(vm: &IntMachine) -> bool {
+    vm.frame_method_signature(1) == Some((b"verify".as_slice(), b"()I".as_slice()))
+}
+
+#[test]
+fn case_restore_worker() {
+    let Some(path) = std::env::var_os(CASE_TRANSFER) else {
+        return;
+    };
+    let image = std::fs::read(path).unwrap();
+    let mut vm = case_machine();
+    vm.restore_checkpoint(&image).unwrap();
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    assert!(in_case_verification(&vm));
+    let Some(Value::Object(fault)) = vm.static_field(b"fault", b"Ljava/lang/NullPointerException;")
+    else {
+        panic!("caught NullPointerException was not restored");
+    };
+    assert_eq!(
+        vm.exception_class_name(fault),
+        Some("java.lang.NullPointerException")
+    );
+    assert_eq!(vm.run(1_000), Some(42));
+}
+
+#[test]
+fn case_comparison_preserves_cldc_units_and_resumes_in_a_fresh_process() {
+    let mut vm = case_machine();
+    for _ in 0..1_000 {
+        if in_case_verification(&vm) {
+            break;
+        }
+        assert!(matches!(vm.step(), Step::Advanced { .. }));
+    }
+    assert!(in_case_verification(&vm));
+    let image = vm.checkpoint().unwrap();
+    assert_eq!(vm.run(1_000), Some(42));
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("kilox-case-{}-{nonce}", std::process::id()));
+    std::fs::write(&path, image).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "case_restore_worker", "--nocapture"])
+        .env(CASE_TRANSFER, &path)
+        .output();
+    std::fs::remove_file(path).unwrap();
+    let child = child.unwrap();
+    assert!(
+        child.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+}

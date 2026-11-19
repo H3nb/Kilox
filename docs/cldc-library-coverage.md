@@ -202,6 +202,7 @@ suite supplies the implementation. No third-party artifact is redistributed.
 | `from_units`, `from_units_range`, `as_units` | Copies/borrows exact u16 units, preserving NUL and unpaired surrogates | Four constructors bound below |
 | `from_modified_utf8` | Decodes 1–3-byte units and encoded NUL; rejects raw NUL, other overlong forms, bad/truncated continuations and 4-byte UTF-8 | `ldc`/`ldc_w` literal preparation and lazy interning |
 | `length`, `char_at`, equality, `compare_to`, `hash_code` | UTF-16 unit length/indexing, exact unsigned-unit/length difference, wrapping Java int polynomial hash | Exact String-owned calls, including equals type/null handling |
+| `equals_ignore_case` | Equal lengths and corresponding UTF-16 units matching under the default CLDC Latin-1 case map | `equalsIgnoreCase(String)` returns false for a null argument |
 | `get_chars`, `substring` | Complete range checks before copying/allocation; failed getChars leaves destination unchanged | Char-array transfer and IndexOutOfBoundsException mapping |
 | `starts_with`, `ends_with`, character search | Unit-based matching, signed from-index rules, no supplementary-codepoint substitution | startsWith/endsWith bound; character searches remain backend-only |
 | `index_of` | Linear-time substring search with bounded fallible prefix workspace; the start is clamped to [0,length] | Resolve the empty-needle wording conflict below before full guest binding |
@@ -225,7 +226,7 @@ backend implements neither aggregate heap budgets nor guest OutOfMemoryError.
 
 The local typed singleton and closed-bundle preparers recognize final bootstrap
 String and four public constructors: `()V`, `(Ljava/lang/String;)V`, `([C)V`
-and `([CII)V`. Exact String-owned virtual calls bind length, charAt, equals,
+and `([CII)V`. Exact String-owned virtual calls bind length, charAt, equals, equalsIgnoreCase,
 compareTo, hashCode, getChars, both substring forms, concat, trim, intern,
 toString, toCharArray, both startsWith forms and endsWith. The charAt `C` and
 boolean results use exact computational-int adapters; general B/S/C/Z guest
@@ -241,9 +242,15 @@ Constructor launch reserves receiver ID 1 first. `new String` always creates
 a distinct identity; char-array inputs are copied. substring creates a distinct
 String even for a full/empty slice, as the baseline API describes. Empty-argument
 concat, unchanged trim and toString retain their specified receiver identity.
-Null operands produce NullPointerException, except equals(null/non-String)
-returns false. Range failures use the API-declared IndexOutOfBoundsException;
-failed getChars does not modify its destination.
+A null receiver produces NullPointerException. Both equality methods return
+false for a null argument, and equals(Object) also returns false for objects of
+other types. Case-insensitive equality maps paired Latin-1 letters and compares
+other UTF-16 units directly. It performs no normalization or case expansion.
+[CLDC 1.1 String](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html)
+[CLDC 1.1 Character](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Character.html)
+
+Range failures use the API-declared IndexOutOfBoundsException. Failed getChars
+leaves its destination unchanged.
 
 Canonical membership is a flag on each String heap record. These records are
 strong GC roots with unique interned contents; there is no second host pool.
@@ -254,8 +261,9 @@ wrappers call Object's existing partial constructor before installing payloads;
 only needed wrappers are prepared. Caught String constructor failures trigger
 the shared full-root collector at safe boundaries so unreachable incomplete
 records do not permanently block snapshots. Live/in-progress construction
-remains unsupported for checkpointing. ConstantValue and `<clinit>` admission
-remain explicitly rejected; general class initialization is not implemented.
+remains unsupported for checkpointing. The current field subset excludes
+String `ConstantValue`. Class initializers follow the
+[execution contract](wp02-execution-contract.md#local-class-initialization).
 
 String bodies, canonical membership and monotonic IDs are restored through the
 [bounded codec](wp04-host-feasibility-contract.md#string-capability). Original
