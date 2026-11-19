@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `bc93c91` passed formatting,
-strict all-target Clippy and 591 tests in the locked offline Cargo suite on
+runtime. The application and test code at `8f3ca7c` passed formatting,
+strict all-target Clippy and 593 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -50,6 +50,11 @@ Windows MSVC.
   Scalar `byte`, `short`, and `char` fields support ordinary loads and
   width-normalized stores. Restore rejects field values outside the
   declared range.
+- [CLDC thread priorities](wp05-concurrency-contract.md#local-guest-thread-slice)
+  affect ready-queue selection, preserve FIFO order for equal values and
+  carry into newly created Thread objects. A packaged MIDlet restores
+  three sleeping workers in a fresh process and reproduces their dispatch
+  and the final checkpoint.
 - [Double conversion](cldc-library-coverage.md#scalar-double-conversion)
   binds the two static CLDC decimal methods. A fresh process restores a
   formatted guest String and a caught parse exception with its guest trace.
@@ -167,8 +172,9 @@ in order. This sample previously stopped at `StringBuffer` allocation.
 Across both MIDP versions, the other 22 pairs still stop in preparation.
 Twelve hit class-reference resolution and seven reach field-descriptor
 admission. Three MIDP 2.0 pairs now pass `short[][]`, `long[]`, LCDUI
-`Font`, class-initializer declarations, and package-private methods.
-Their first remaining blocker is CLDC `Thread.setPriority(int)`. These
+`Font`, class-initializer declarations, package-private methods, and CLDC
+`Thread.setPriority(int)`. Their first remaining blocker is MIDP
+`Canvas.getGameAction(int)` referenced through a guest subclass. These
 three archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
