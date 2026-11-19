@@ -2945,6 +2945,23 @@
       "bytes": 2008,
       "sha256": "4f78566ccc3668444ac356977c17f45edde7c0087028638df4833cba8ee2dccd",
       "expected": "A 4x1 display begins white, red, black, white after the MIDlet selects its GameCanvas. A suppressed FIRE press/release followed by ordinary key code 49 records the latched FIRE bit on the first getKeyStates call and clears it on the second; offscreen blue at x=0 is not shown by the flush of only x=3 (requested width 20), which shows green. Ordinary key code 42 invokes flushGraphics() without repaint, so after the partial flush it shows the complete blue, red, black, green buffer without incrementing paint count. Ordinary key code 35 requests repaint separately. Public fields expose both Graphics objects, both key masks, paint count, and ordinary key callback count."
+    },
+    {
+      "path": "compiled/FloatExecutionProof.class",
+      "source": "java/FloatExecutionProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored 32-bit floating-point execution fixture",
+      "source_sha256": "d3cd989813eb5c783b4611b2387e7dec3dee5671e75c1b1690339064cef0c132",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; portable digest of the committed Git blob",
+      "compiler_input_note": "Compiler input staged as UTF-8 with LF line endings.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d tests/fixtures/compiled target/float-fixture-input/FloatExecutionProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 787,
+      "sha256": "aee40cbe8981ebe458124ee616002c1d894f8202041ab45f374dd575e56f8b22",
+      "expected": "answer()I returns 42 after checking float static/instance fields, add(F)F argument/return, add/subtract/multiply/divide/remainder, comparisons, positive and negative f2i truncation, runtime 0/0 NaN comparisons, and signed-zero distinctions through reciprocal infinities. The checkpoint seam is answer()I PC 67, immediately before invokevirtual checkpoint(F)F: locals 1-7 are floats [4.0, 6.25, 9.75, 8.5, 17.0, 4.25, 2.0], staticValue is 3.5, the receiver's instanceValue is 2.25, and checkpointValue is 0.0. At checkpoint(F)F entry, local 1 is 4.25 and the receiver fields remain inspectable before the method stores checkpointValue. This is a bounded opcode fixture, not CLDC conformance evidence.",
+      "specification": "JVMS Second Edition Chapter 6 float constants, loads/stores, arithmetic, negation, comparisons and f2i conversion; project-authored source only, with no Float/Double library calls, arrays, or double values."
     }
   ]
 }
