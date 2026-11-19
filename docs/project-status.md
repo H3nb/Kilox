@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `8b88423` passed formatting,
-strict all-target Clippy and 567 tests in the locked offline Cargo suite on
+runtime. The application and test code at `97227ca` passed formatting,
+strict all-target Clippy and 570 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -86,6 +86,11 @@ Windows MSVC.
   and the array constructor. A MIDlet launched from its package manifest
   restores selection, a boolean array, mutable-image capture, and the
   original item callback in a fresh process.
+- [LCDUI List](graphics-lcdui-contract.md#lcdui-list) supports implicit,
+  exclusive and multiple selections. A packaged MIDlet restores a queued
+  select command and repeats keyboard and host selection to the same final
+  checkpoint. The closed-bundle verifier also admits protected guest field
+  declarations and enforces the declaring-package and subclass checks.
 - [Alert](graphics-lcdui-contract.md#alert-presentation-and-dismissal)
   supports content snapshots, ordinary and explicit return screens, virtual
   timeout, and application commands. A packaged MIDlet restores both a
@@ -132,11 +137,15 @@ checkpoint bytes. The uninterrupted run also completed `pauseApp`, a second
 in order. This sample previously stopped at `StringBuffer` allocation.
 
 Across both MIDP versions, the other 22 pairs still stop in preparation.
-Seventeen hit class-reference resolution and five hit field-descriptor
-admission. The three packages that previously required the `TimerTask`
-superclass now reach different dependencies. The two MIDP 2.0 pairs
-first need LCDUI `List` and an M3G `World` field, respectively. The
-MIDP 2.1 pair first needs AMMS `MediaProcessorListener`.
+Sixteen hit class-reference resolution and six hit field-descriptor
+admission. The MIDP 2.0 pair that first needed `TimerTask` now also passes
+LCDUI `List` resolution and admission of its two protected fields. Its
+next unresolved field uses `javax.microedition.media.Player`. Five other
+pairs stop at `PlayerListener` hierarchy resolution. All six reference
+`Manager.createPlayer` and the `Player` start, stop, prefetch and close
+methods. The other two pairs previously held at `TimerTask` still first
+need M3G `World` and AMMS `MediaProcessorListener`.
+[MIDP media API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/media/package-summary.html)
 
 The six packages previously blocked by size contain 236–1,096 classes and
 609,222–2,515,446 uncompressed class bytes. All six now reach hierarchy
