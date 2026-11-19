@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `128aaf0` passed formatting,
-strict all-target Clippy and 502 tests in the locked Cargo suite on Windows
+runtime. The application and test code at `fa78030` passed formatting,
+strict all-target Clippy and 504 tests in the locked Cargo suite on Windows
 MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -60,8 +60,11 @@ Among the seven remaining class-reference failures, one first encounters
 `ItemStateListener` from MIDP and six first encounter extension API types.
 
 An additional 12 CLDC 1.1/MIDP 2.0 pairs also stop in preparation. Five hit
-the size limit, five hit class-reference resolution, one hits field-descriptor
-admission, and one first needs `ConstantValue` for a static int field.
+the size limit, five hit class-reference resolution, and two hit
+field-descriptor admission. One of the latter pairs advanced from primitive
+static `ConstantValue` to the core MIDP `TextField` descriptor. An original
+two-class fixture used guest `getstatic` to read those values and continued
+after a separate-process restore.
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
 [specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
