@@ -3911,6 +3911,23 @@
       "sha256": "b6dff788d6535593a9e4259b7b94ac3aa0ff128bef210cf42284de244c8abfad",
       "expected": "The archive contains only StringBufferProof and its two original worker classes. answer()I returns 42 after append identity, null append, UTF-16 surrogate-pair handling, growth beyond initial capacity, and immutable old toString state pass. A separate session roots startContention()I and contentionObserver()I. At quiescence holderEntered=1 and appendStarted=1, appendCompleted=0, with the holder sleeping for 1 ms while owning sharedBuffer's monitor and exactly one appender context queued at that monitor. The blocked checkpoint round-trips byte-for-byte in a fresh process; advancing virtual time by 1,000,000 ns lets append finish, then dispatch_ready_input reactivates the original observer root and it returns 17.",
       "specification": "Oracle CLDC 1.1 public StringBuffer API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/StringBuffer.html; Oracle CLDC 1.1 String API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html; and Oracle CLDC 1.1 Thread API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html. Original source and class outputs only; no platform library class files are packaged; not a conformance claim."
+    },
+    {
+      "path": "compiled/IoExceptionProof.class",
+      "source": "java/IoExceptionProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC checked I/O exception fixture",
+      "source_sha256": "a3c1f831986899a3ddabb1bf0e96d6cbbdf7b8d61f226c248b535f5eebb670ba",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "ECJ resolves the public java.io and java.lang signatures from the installed OpenJDK boot API. The output contains only the original test class.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-serial -d tests/fixtures/compiled tests/fixtures/java/IoExceptionProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 704,
+      "sha256": "c03ae3a6b84565f9d721b8a389a5a9040fae9bbc7b8dd79ea17332c9ee3dcc9a",
+      "expected": "answer()I returns 42 with checked catch selection, original message identity, inherited access and null messages on default and implicit construction. The Rust fixture checkpoints the suspended getMessage() call while retaining the caught EOFException and resumes it in a fresh process. The independent scheduler observer returns 17.",
+      "specification": "CLDC 1.1 IOException and EOFException constructor details and inherited Throwable.getMessage; JVMS Second Edition exception table matching."
     }
   ]
 }

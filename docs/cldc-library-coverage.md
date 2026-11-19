@@ -409,9 +409,22 @@ owns definition contexts, protected access, checkpoint semantics and limits.
 and [guest tests](../tests/byte_array_output_guest.rs) cover alias/growth/copy,
 protected fields, virtual delegation, source mutation, partial failure and
 fresh-process continuation. Compile-only API declarations are excluded from
-the packaged fixture. Close/flush, charset conversion, input streams, checked
-IOException objects and real host IO remain absent. The existing
+the packaged fixture. Close/flush, charset conversion, input streams and
+external I/O remain unbound. The existing
 specification-use/publication gate remains open.
+
+## Checked I/O exceptions
+
+Closed bundles bind the zero-argument and String constructors of
+`IOException` and `EOFException`. Guest classes can extend `IOException`.
+Catch selection follows the checked hierarchy from `EOFException` through
+`IOException`, `Exception` and `Throwable`. `Throwable.getMessage()`
+returns the original guest String reference or null. The private message
+slot uses the existing instance layout, garbage collector and checkpoint
+validation. The [execution test](../tests/io_exception_tests.rs) resumes a
+message read in a fresh process with the caught exception and its trace.
+[CLDC 1.1 IOException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/IOException.html),
+[CLDC 1.1 EOFException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/EOFException.html)
 
 ## java.io stream binding dependencies
 
@@ -426,7 +439,7 @@ subset above is bound; the remaining dependencies below are unimplemented.
 | Primitive data IO | Preserve big-endian widths and signed/unsigned results: InputStream.read is 0..255 or -1, while readByte returns a signed byte. Generic B/S/C/Z method descriptors and normalization are absent from the current I/J/reference subset; existing byte[] operations or LCDUI-specific booleans do not supply them. DataOutput.writeByte/writeShort/writeChar take int parameters. Float/double methods additionally need F/D values and the specified Float/Double bit-conversion contracts. |
 | Data stream wrappers and interfaces | Add InputStream, the DataInput/DataOutput interfaces and protected in/out references, reusing the bounded OutputStream identity/dispatch where applicable. Delegate to virtual underlying stream methods, including interface dispatch for static DataInputStream.readUTF(DataInput); private package-stream probe calls are not substitutes. |
 | Character streams | Bind String and char-array operations, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object, not necessarily the stream receiver, governs guest synchronization. Named/default encodings need a version-correct encoding contract and VM policy; Rust UTF-8 decoding or a host default charset is not an established choice. |
-| IO exceptions | Add IOException under Exception, with EOFException, InterruptedIOException, UnsupportedEncodingException and UTFDataFormatException beneath it. Bind constructors/messages and catch matching; InterruptedIOException.bytesTransferred is mutable guest state. Do not turn host service rejection into a guessed Java exception. |
+| IO exceptions | IOException and EOFException use the checked hierarchy and message state described above. InterruptedIOException, UnsupportedEncodingException and UTFDataFormatException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
 | PrintStream | Preserve its error flag and protected setError. Its IOExceptions are recorded rather than propagated, and checkError flushes before returning status. Default encoding, String.valueOf/virtual toString and the line.separator property are dependencies; float/double overloads remain blocked by their numeric prerequisites. Its only constructor takes OutputStream and does not enable automatic flushing. |
 | External streams and restore | Any blocking read/write needs an explicit VM continuation and partial-transfer state. Persist guest references, cursors, marks, buffers, error/closed state and supported decoder state; never serialize host descriptors or native stacks. Output/flush/close may affect external resources and need explicit host replay/recovery policy before restore can claim to reproduce them. |
 

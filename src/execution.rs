@@ -18,6 +18,7 @@ mod form_render;
 mod game_canvas;
 mod game_canvas_binding;
 mod gc;
+mod io_exception;
 mod java_thread;
 mod lcdui;
 mod rms;
@@ -764,6 +765,8 @@ enum ClassId {
     ArithmeticException,
     ClassCastException,
     NumberFormatException,
+    IoException,
+    EofException,
     Display,
     Displayable,
     Canvas,
@@ -1268,18 +1271,25 @@ impl ClassEnvironment {
             .bootstrap
             .iter()
             .find(|component| component.id == ClassId::StringBuffer);
+        let io_exceptions = self
+            .bootstrap
+            .iter()
+            .filter(|class| io_exception::is_class(class.id));
+        // Append new platform components to preserve existing typed-array tags.
         for component in self
             .bootstrap
             .iter()
             .chain(&self.users)
             .filter(|component| {
-                !matches!(
-                    component.id,
-                    ClassId::NumberFormatException | ClassId::StringBuffer
-                )
+                !io_exception::is_class(component.id)
+                    && !matches!(
+                        component.id,
+                        ClassId::NumberFormatException | ClassId::StringBuffer
+                    )
             })
             .chain(number_format_exception)
             .chain(string_buffer)
+            .chain(io_exceptions)
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
@@ -2299,6 +2309,7 @@ impl MethodProgram {
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException
                         )
+                        && !io_exception::is_class(method.owner)
                         && !byte_io::is_class(method.owner)
                 }))
             }) {
@@ -3773,6 +3784,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::NumberFormatException => Some(ClassId::IllegalArgumentException),
         ClassId::IllegalThreadStateException => Some(ClassId::IllegalArgumentException),
         ClassId::Exception => Some(ClassId::Throwable),
+        ClassId::IoException => Some(ClassId::Exception),
+        ClassId::EofException => Some(ClassId::IoException),
         ClassId::InterruptedException => Some(ClassId::Exception),
         ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
         ClassId::NullPointerException
@@ -3887,6 +3900,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Graphics
         | ClassId::IllegalArgumentException
         | ClassId::NumberFormatException
+        | ClassId::IoException
+        | ClassId::EofException
         | ClassId::IllegalStateException
         | ClassId::ArithmeticException
         | ClassId::ClassCastException
@@ -4068,6 +4083,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::ArithmeticException => Some("java.lang.ArithmeticException"),
         ClassId::ClassCastException => Some("java.lang.ClassCastException"),
         ClassId::NumberFormatException => Some("java.lang.NumberFormatException"),
+        ClassId::IoException => Some("java.io.IOException"),
+        ClassId::EofException => Some("java.io.EOFException"),
         ClassId::Display => Some("javax.microedition.lcdui.Display"),
         ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
         ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
@@ -6172,6 +6189,7 @@ fn build_class_environment(
 
     let mut environment = ClassEnvironment::bootstrap();
     byte_io::register_classes(&mut environment);
+    io_exception::register(&mut environment);
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
     let command_referenced = command::referenced_in_bundle(class_files);
@@ -7699,6 +7717,8 @@ fn prepare_bundle_program(
                                 || (c.id == ClassId::ByteArrayOutputStream
                                     && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
+                                || (io_exception::is_getter(name, descriptor)
+                                    && environment.is_throwable(c.id))
                         }))
                         .map(|info| info.id)
                         .collect::<Vec<_>>();
@@ -8026,6 +8046,9 @@ fn enqueue_bundle_method(
     }
     if byte_io::is_class(owner) {
         return byte_io::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if io_exception::is_class(owner) || owner == ClassId::Throwable {
+        return io_exception::enqueue(owner, member_index, queue, pc);
     }
     if let Some(id) = queue.method_ids.get(&(owner, member_index)) {
         return Ok(*id);
@@ -9634,8 +9657,7 @@ impl IntMachine {
         object.throwable_trace.as_deref()
     }
 
-    /// Inspect the logical message state of the admitted zero-argument
-    /// Throwable constructor. No guest message accessor is implemented.
+    /// Inspect the completed throwable's detail message.
     pub fn throwable_message(&self, id: ObjectId) -> Option<Value> {
         let object = heap_object(&self.objects, id)?;
         if !self.program.class_environment.is_throwable(object.class)
@@ -9643,7 +9665,16 @@ impl IntMachine {
         {
             return None;
         }
-        Some(Value::Null)
+        let field = self
+            .program
+            .class_environment
+            .class(ClassId::Throwable)
+            .and_then(|class| class.instance_layout.first())
+            .map(|&id| &self.program.fields[id]);
+        match field {
+            Some(field) => object.instance_fields()?.get(field.slot).copied(),
+            None => Some(Value::Null),
+        }
     }
 
     /// Inspect a built-in exception's actual class name without exposing a guest `Class` API.
@@ -9770,21 +9801,16 @@ impl IntMachine {
             return Step::Failed(ExecutionError::ObjectLimitExceeded);
         }
         let trace = self.creation_trace(fault_pc).into_boxed_slice();
-        let id = match self.available_object_id() {
+        let id = match self.allocate_object(class) {
             Ok(id) => id,
             Err(reason) => {
                 self.outcome = MachineOutcome::Failed(reason);
                 return Step::Failed(reason);
             }
         };
-        self.objects.push(ObjectRecord {
-            id,
-            class,
-            construction_complete: true,
-            throwable_trace: Some(trace),
-            body: ObjectBody::Instance(Vec::new()),
-        });
-        self.consume_object_id(id);
+        let object = self.objects.last_mut().expect("just allocated exception");
+        object.construction_complete = true;
+        object.throwable_trace = Some(trace);
         self.dispatch_throw(id, fault_pc, owns_monitor)
     }
 
@@ -13590,6 +13616,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Alert => 46,
         ClassId::AlertType => 47,
         ClassId::StringBuffer => 49,
+        ClassId::IoException => 50,
+        ClassId::EofException => 51,
         ClassId::Screen | ClassId::Item | ClassId::ItemStateListener | ClassId::Choice => {
             unreachable!("abstract types have no heap objects")
         }
@@ -13666,6 +13694,17 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::StringBuffer)
             .map(|_| ClassId::StringBuffer)
             .ok_or(CheckpointError::InvalidObjectGraph),
+        50 | 51 => {
+            let class = if tag == 50 {
+                ClassId::IoException
+            } else {
+                ClassId::EofException
+            };
+            environment
+                .class(class)
+                .map(|_| class)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         23 => Ok(ClassId::ClassCastException),
         20 => Ok(ClassId::Display),
         21 => Ok(ClassId::Displayable),
@@ -15343,6 +15382,13 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         } else {
             0
         }
+        + program
+            .methods
+            .iter()
+            .filter(|method| {
+                io_exception::is_class(method.owner) || io_exception::is_generated_getter(method)
+            })
+            .count()
 }
 
 fn validate_checkpoint_state(
@@ -15417,6 +15463,7 @@ fn validate_checkpoint_state(
         if !(matches!(method.owner, ClassId::User(_))
             || byte_io::resumable_frame(method)
             || string_buffer::generated(method)
+            || io_exception::is_generated_getter(method)
             || command::resumable_frame(method)
             || form_binding::resumable_frame(method)
             || game_canvas_binding::resumable_frame(method)
@@ -15814,6 +15861,7 @@ fn validate_scheduler_checkpoint_state(
                 || is_prepared_callback(method)
                 || byte_io::resumable_frame(method)
                 || string_buffer::generated(method)
+                || io_exception::is_generated_getter(method)
                 || command::resumable_frame(method)
                 || form_binding::resumable_frame(method)
                 || game_canvas_binding::resumable_frame(method)
@@ -16879,6 +16927,15 @@ fn validate_frame_invocation_receiver(
         .ok_or(CheckpointError::InvalidFrame)?;
     if !string_buffer::valid_wrapper_receiver(frame, method, id) {
         return Err(CheckpointError::InvalidFrame);
+    }
+    if io_exception::is_generated_getter(method) {
+        let receiver = Value::Object(id);
+        if frame.locals.first() != Some(&Some(receiver))
+            || (matches!(method.instructions[frame.position].op, Op::GetField(_, _))
+                && frame.stack.last() != Some(&receiver))
+        {
+            return Err(CheckpointError::InvalidFrame);
+        }
     }
     let object = heap_object(objects, id).ok_or(CheckpointError::InvalidObjectGraph)?;
     if object.construction_complete

@@ -94,10 +94,10 @@ java.io.DataOutputStream	method	writeInt	(I)V	public final	java.io.IOException		
 java.io.DataOutputStream	method	writeLong	(J)V	public final	java.io.IOException		none	missing
 java.io.DataOutputStream	method	writeShort	(I)V	public final	java.io.IOException		none	missing
 java.io.DataOutputStream	method	writeUTF	(Ljava/lang/String;)V	public final	java.io.IOException		none	missing
-java.io.EOFException	constructor	<init>	()V	public			none	missing
-java.io.EOFException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
-java.io.IOException	constructor	<init>	()V	public			none	missing
-java.io.IOException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.io.EOFException	constructor	<init>	()V	public			throwable-constructor	partial
+java.io.EOFException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-constructor	partial
+java.io.IOException	constructor	<init>	()V	public			throwable-constructor	partial
+java.io.IOException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-constructor	partial
 java.io.InputStream	constructor	<init>	()V	public			none	missing
 java.io.InputStream	method	available	()I	public	java.io.IOException		none	missing
 java.io.InputStream	method	close	()V	public	java.io.IOException		none	missing
@@ -512,7 +512,7 @@ java.lang.Thread	method	toString	()Ljava/lang/String;	public			none	missing
 java.lang.Thread	method	yield	()V	public static			none	missing
 java.lang.Throwable	constructor	<init>	()V	public			bootstrap-constructor	partial
 java.lang.Throwable	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
-java.lang.Throwable	method	getMessage	()Ljava/lang/String;	public			none	missing
+java.lang.Throwable	method	getMessage	()Ljava/lang/String;	public			throwable-detail-message	partial
 java.lang.Throwable	method	printStackTrace	()V	public			none	missing
 java.lang.Throwable	method	toString	()Ljava/lang/String;	public			none	missing
 java.lang.VirtualMachineError	constructor	<init>	()V	public			none	missing
