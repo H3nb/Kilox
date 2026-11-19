@@ -3548,25 +3548,25 @@
       "sources": [
         {
           "path": "java/DoubleExecutionProof.java",
-          "bytes": 5837,
-          "sha256": "89f24629492a36da14df39901cda16e76637bb610ace1b17b817b2b817e144a6",
-          "compiler_input_sha256": "89f24629492a36da14df39901cda16e76637bb610ace1b17b817b2b817e144a6"
+          "bytes": 5680,
+          "sha256": "9685e12d88f71bacf34e979660c64ef720d08b48c77bc13234b8d17913fffde9",
+          "compiler_input_sha256": "9685e12d88f71bacf34e979660c64ef720d08b48c77bc13234b8d17913fffde9"
         },
         {
           "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
-          "bytes": 442,
-          "sha256": "3315af9cb5d3cc5b0b541f2e46445b5387406c21d048d9500ef3d1dfe9986c14",
-          "compiler_input_sha256": "3315af9cb5d3cc5b0b541f2e46445b5387406c21d048d9500ef3d1dfe9986c14"
+          "bytes": 430,
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011",
+          "compiler_input_sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
         },
         {
           "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
-          "bytes": 274,
-          "sha256": "8eba6c99fac307aa44064cec1b3cd2026c71212f097d534cb420c3f7501625bb",
-          "compiler_input_sha256": "8eba6c99fac307aa44064cec1b3cd2026c71212f097d534cb420c3f7501625bb"
+          "bytes": 266,
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813",
+          "compiler_input_sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
         }
       ],
-      "source_sha256_normalization": "UTF-8 source input bytes; source digest matches the ECJ input bytes",
-      "compiler_input_note": "Compile-only MIDlet API declarations are used from tests/fixtures/api-lifecycle and are not packaged.",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; source digests match the ECJ input bytes",
+      "compiler_input_note": "Normalize source line endings to LF before compiling. Compile-only MIDlet API declarations are excluded from the JAR.",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
       "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/double-classes tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/DoubleExecutionProof.java",
       "packaging": "python tests/fixtures/generate_lcdui_double.py target/double-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-entry allowlist (manifest and MIDlet class); compile-only API declarations excluded",

@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `13c6196` passed formatting,
-strict all-target Clippy and 526 tests in the locked offline Cargo suite on
+runtime. The application and test code at `7eaa729` passed formatting,
+strict all-target Clippy and 529 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -22,6 +22,9 @@ Windows MSVC.
   overlapping array copy and fresh-process recovery.
   Exact `boolean[]` supports CLDC allocation, low-bit stores, same-kind
   array copy, and validated recovery.
+  Scalar `double` uses two JVM slots for arguments, locals and operand
+  stacks. A packaged MIDlet restores double-valued fields and a suspended
+  nested call in a fresh process and reaches the same final state.
 - The [Canvas command path](graphics-lcdui-contract.md#canvas-commands)
   exposes registered command metadata and dispatches host selection through
   the serialized LCDUI callback lane. A fresh process restores a queued
@@ -83,10 +86,10 @@ media and AMMS extension APIs.
 
 An additional 12 CLDC 1.1/MIDP 2.0 pairs still stop in preparation. Five hit
 the size limit, five hit class-reference resolution, one hits field-descriptor
-admission, and one hits method-descriptor admission. The pair that exposed
-TextField, ChoiceGroup, and Alert now passes all field descriptors. Its
-first rejected method descriptor returns scalar `double` (`D`). The
-scanned metadata for this pair has no optional-package class references.
+admission, and one hits exception-handler admission. The pair that exposed
+TextField, ChoiceGroup, and Alert now passes the scalar `double` descriptor
+and stops at the `java.lang.NumberFormatException` catch class. Its scanned
+metadata has no optional-package class references.
 Another pair passed Form subclass admission and first encounters
 java.util.TimerTask. Its class metadata also references optional media
 types.
