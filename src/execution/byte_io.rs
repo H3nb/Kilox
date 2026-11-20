@@ -297,23 +297,32 @@ pub(super) fn virtual_site(
 ) -> Result<usize, PrepareError> {
     let (parameters, return_type) = parse_reference_descriptor_in(descriptor, queue.environment)
         .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    let object_method = stream == ClassId::Object && object_methods::supports(name, descriptor);
     let receivers: Vec<_> = queue
         .environment
         .users
         .iter()
         .chain(queue.environment.bootstrap.iter().filter(|class| {
-            matches!(
-                class.id,
-                ClassId::ByteArrayInputStream
-                    | ClassId::ByteArrayOutputStream
-                    | ClassId::DataInputStream
-                    | ClassId::DataOutputStream
-                    | ClassId::PrintStream
-            ) && !class.declared_fields.is_empty()
+            object_method
+                || matches!(
+                    class.id,
+                    ClassId::ByteArrayInputStream
+                        | ClassId::ByteArrayOutputStream
+                        | ClassId::DataInputStream
+                        | ClassId::DataOutputStream
+                        | ClassId::PrintStream
+                ) && !class.declared_fields.is_empty()
                 || class.id == ClassId::PackageInputStream
                 || class.id == ClassId::InputStreamReader
                     && super::input_stream_reader::has_layout(queue.environment)
         }))
+        .chain(
+            queue
+                .environment
+                .typed_arrays
+                .iter()
+                .filter_map(|(info, _)| object_method.then_some(info)),
+        )
         .map(|class| class.id)
         .collect();
     let mut targets = Vec::new();

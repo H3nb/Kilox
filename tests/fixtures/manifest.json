@@ -2,6 +2,32 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/VectorSearchProof.class",
+      "source": "java/VectorSearchProof.java",
+      "source_sha256": "e759d3f998ecc5a8a0197da9484688a5451877a3c8d4d42403fa10aebc63b9c2",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches ECJ input",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest fixture for equality-based CLDC Vector search and removal.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/vector-search-classes target/vector-search-input/VectorSearchProof.java; copy both generated classes to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1294,
+      "sha256": "ea885d53c53c3c5d9c7e0ccf8d3d3f452f1dae272b20e5766219be0fd12b2504",
+      "classes": [
+        {
+          "path": "compiled/VectorSearchProof.class",
+          "sha256": "ea885d53c53c3c5d9c7e0ccf8d3d3f452f1dae272b20e5766219be0fd12b2504"
+        },
+        {
+          "path": "compiled/SearchKey.class",
+          "sha256": "874fe749d0e314d339bcdd5f74263284088bcce17d31a7e8b3568eb62a427ab9"
+        }
+      ],
+      "expected": "answer() returns 42 and the second scheduler context sees size 2. The probe checks guest equality dispatch, search direction and bounds, null matches, reentry without deletion of a different element, lock release on exception, and fresh-process recovery with an equality callback active.",
+      "specification": "Oracle CLDC 1.1 Vector public API; the bounded probe uses an inclusive backward-search starting index."
+    },
+    {
       "path": "compiled/WeakReferenceProof.class",
       "source": "java/WeakReferenceProof.java",
       "source_sha256": "a193985b5435e82258d03b95ecec0bf4b9a493f130147ca66fc990b42c1de018",

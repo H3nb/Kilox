@@ -2934,6 +2934,7 @@ impl MethodProgram {
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException
                         )
+                        && !(vector::generated(self) && method.owner == ClassId::IndexOutOfBoundsException)
                         && !checked_exception::is_class(method.owner)
                         && !byte_io::is_class(method.owner)
                         && !byte_input::is_class(method.owner)

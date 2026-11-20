@@ -4,6 +4,8 @@
 use super::*;
 use byte_io::integer;
 
+mod search;
+
 const CLASS: ClassId = ClassId::Vector;
 const NAME: &[u8] = b"java/util/Vector";
 const DATA: usize = 0;
@@ -118,10 +120,17 @@ pub(super) fn register(environment: &mut ClassEnvironment) {
     let methods = CONSTRUCTORS
         .iter()
         .map(|&descriptor| (b"<init>".as_slice(), descriptor, 0x0001))
-        .chain(CALLS.iter().map(|call| {
-            let (name, descriptor) = call.signature();
-            (name, descriptor, 0x0021)
-        }));
+        .chain(
+            CALLS
+                .iter()
+                .map(|call| call.signature())
+                .chain(
+                    search::Search::ALL
+                        .into_iter()
+                        .map(search::Search::signature),
+                )
+                .map(|(name, descriptor)| (name, descriptor, 0x0021)),
+        );
     environment.bootstrap.push(ClassInfo {
         id: CLASS,
         name: NAME.to_vec(),
@@ -194,7 +203,11 @@ pub(super) fn generated(method: &MethodProgram) -> bool {
 }
 
 pub(super) fn wrapper_holds_monitor(method: &MethodProgram, position: usize) -> bool {
-    generated(method) && ((2..=4).contains(&position) || (6..=8).contains(&position))
+    generated(method)
+        && method.exception_handlers.first().is_some_and(|handler| {
+            (handler.start_pc..=handler.end_pc + 1).contains(&position)
+                || (handler.handler_index..=handler.handler_index + 2).contains(&position)
+        })
 }
 
 pub(super) fn valid_wrapper_receiver(
@@ -248,6 +261,9 @@ pub(super) fn enqueue(
         method.instructions[3].pc = 5;
         method.code_len = 6;
         method
+    } else if let Some(search) = search::Search::resolve(&declaration.name, &declaration.descriptor)
+    {
+        search.build(declaration, parameters, queue, pc)?
     } else {
         let call = CALLS
             .iter()
@@ -261,50 +277,14 @@ pub(super) fn enqueue(
             })
             .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
         let exception = parameters.len() + 1;
-        let ops = [
-            Op::LoadReference(0),
-            Op::MonitorEnter,
-            Op::Vector(call),
-            Op::LoadReference(0),
-            Op::MonitorExit,
-            match return_type {
-                ReturnType::Void => Op::ReturnVoid,
-                ReturnType::Int => Op::ReturnInt,
-                ReturnType::Reference(_) => Op::ReturnReference,
-                _ => unreachable!("Vector wrapper result"),
-            },
-            Op::StoreReference(exception),
-            Op::LoadReference(0),
-            Op::MonitorExit,
-            Op::LoadReference(exception),
-            Op::Throw,
-        ];
-        MethodProgram {
-            instructions: ops
-                .into_iter()
-                .enumerate()
-                .map(|(pc, op)| Instruction { pc, op })
-                .collect(),
-            code_len: ops.len(),
-            max_locals: exception + 1,
-            max_stack: 2,
+        synchronized_method(
+            declaration,
             parameters,
             return_type,
-            owner: CLASS,
-            access_flags: declaration.access_flags,
-            is_static: false,
-            constructor: false,
-            name: declaration.name,
-            descriptor: declaration.descriptor,
-            exception_handlers: vec![ExceptionHandlerProgram {
-                start_pc: 2,
-                end_pc: 3,
-                handler_index: 6,
-                catch_class: None,
-            }],
-            native_hook: None,
-            switches: Vec::new(),
-        }
+            vec![Op::LoadReference(0), Op::MonitorEnter, Op::Vector(call)],
+            exception,
+            2,
+        )
     };
     queue
         .methods
@@ -319,6 +299,61 @@ pub(super) fn enqueue(
         .methods[index]
         .program_method = Some(id);
     Ok(id)
+}
+
+fn synchronized_method(
+    declaration: MethodDeclaration,
+    parameters: Vec<ValueType>,
+    return_type: ReturnType,
+    mut ops: Vec<Op>,
+    exception: usize,
+    max_stack: usize,
+) -> MethodProgram {
+    let end_pc = ops.len();
+    ops.extend([
+        Op::LoadReference(0),
+        Op::MonitorExit,
+        match return_type {
+            ReturnType::Void => Op::ReturnVoid,
+            ReturnType::Int => Op::ReturnInt,
+            ReturnType::Reference(_) => Op::ReturnReference,
+            _ => unreachable!("Vector wrapper result"),
+        },
+    ]);
+    let handler_index = ops.len();
+    ops.extend([
+        Op::StoreReference(exception),
+        Op::LoadReference(0),
+        Op::MonitorExit,
+        Op::LoadReference(exception),
+        Op::Throw,
+    ]);
+    MethodProgram {
+        code_len: ops.len(),
+        instructions: ops
+            .into_iter()
+            .enumerate()
+            .map(|(pc, op)| Instruction { pc, op })
+            .collect(),
+        max_stack,
+        max_locals: exception + 1,
+        parameters,
+        return_type,
+        owner: CLASS,
+        access_flags: declaration.access_flags,
+        is_static: false,
+        constructor: false,
+        name: declaration.name,
+        descriptor: declaration.descriptor,
+        exception_handlers: vec![ExceptionHandlerProgram {
+            start_pc: 2,
+            end_pc,
+            handler_index,
+            catch_class: None,
+        }],
+        native_hook: None,
+        switches: Vec::new(),
+    }
 }
 
 #[derive(Clone, Copy)]
