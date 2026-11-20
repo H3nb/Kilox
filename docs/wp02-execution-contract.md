@@ -1114,6 +1114,26 @@ and [package contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2
 The original compile-only API stub is excluded from application fixtures.
 This remains unpublished local evidence under issue #30's rights review.
 
+## Widened local instructions
+
+Typed execution admits `wide` forms of int, long, float, double and
+reference loads and stores, and `iinc`. Preparation reads the local index
+as unsigned big-endian 16-bit and the widened increment as signed
+big-endian 16-bit. It lowers them to the same local operations used by the
+narrow encodings, including category-2 slot checks and 32-bit wrapping for
+`iinc`. The prefix marks the instruction boundary. Branches and exception
+handlers cannot enter the operands. Subroutine
+bytecodes, including wide `ret`, remain outside the admitted subset.
+[JVMS Second Edition, wide](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc15.html)
+
+The typed per-frame limit is 512 locals. Argument slots and the early
+int-only preparation path retain their 64-slot limits. Standalone and
+scheduler checkpoints already encode local counts and PCs as 16-bit
+values and validate each frame against the prepared method. An original
+fixture restores local 300 before the second widened increment in a
+fresh process through both checkpoint paths.
+[Wide local tests](../tests/wide_local_tests.rs)
+
 ## Local primitive-array execution subset
 
 The unpublished typed reference and closed-bundle paths admit all eight

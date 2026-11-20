@@ -153,6 +153,9 @@ Windows MSVC.
 - [LCDUI fillArc](graphics-lcdui-contract.md#filled-lcdui-arcs) fills signed
   elliptical sectors. An original fixture restores between two fills and
   verifies the existing image, clip, translation and color.
+- [JVM wide locals](wp02-execution-contract.md#widened-local-instructions)
+  support typed loads, stores and signed 16-bit increments. Standalone and
+  scheduler checkpoints restore a live value in local 300 in a fresh process.
 - [LCDUI Font and text](graphics-lcdui-contract.md#guest-font-and-graphics-text)
   use the bundled bitmap for metrics and Canvas or image drawing. An
   original MIDlet retains an image font across collection and resumes a

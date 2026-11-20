@@ -2,6 +2,21 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/WideLocalProof.class",
+      "source": "generate_wide_locals.py",
+      "source_sha256": "ef6f4b7c8e92c64c6344b0441df9319ada9e5adaea22476c9b7fef894205a4d9",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original class file generated with Python 3.14.4 and struct.pack.",
+      "command": "python tests/fixtures/generate_wide_locals.py",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 175,
+      "sha256": "088e4660d21fff165b036ef100382b5bc6d8ff940342f2fffca52fed47f54d1b",
+      "expected": "answer()I returns 42 after loading and storing local 300 and applying the signed increment endpoints. A fresh process restores the PC and local after the positive increment in either a standalone frame or a scheduled context. The second scheduler entry other()I returns zero.",
+      "specification": "JVMS Second Edition wide formats 1 and 2 and iinc semantics."
+    },
+    {
       "path": "compiled/FillArcProof.class",
       "sources": [
         {

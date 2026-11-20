@@ -70,7 +70,9 @@ use crate::classfile::{
 
 const MAX_CODE: usize = 4096;
 const MAX_STACK: usize = 64;
-const MAX_LOCALS: usize = 64;
+const MAX_LEGACY_LOCALS: usize = 64;
+const MAX_TYPED_LOCALS: usize = 512;
+const MAX_ARGUMENT_SLOTS: usize = 64;
 // Host policy: one run call cannot monopolize the caller indefinitely.
 pub(crate) const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 64;
@@ -2171,7 +2173,12 @@ impl MethodProgram {
         let bytes = code.instructions;
         let max_stack = code.max_stack as usize;
         let max_locals = code.max_locals as usize;
-        if bytes.len() > MAX_CODE || max_stack > MAX_STACK || max_locals > MAX_LOCALS {
+        let local_limit = if allow_reference_ops {
+            MAX_TYPED_LOCALS
+        } else {
+            MAX_LEGACY_LOCALS
+        };
+        if bytes.len() > MAX_CODE || max_stack > MAX_STACK || max_locals > local_limit {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("resource budget exceeded"),
@@ -2236,61 +2243,66 @@ impl MethodProgram {
                     pc += 2;
                     Op::Push(i16::from_be_bytes([hi, lo]) as i32)
                 }
-                0x15 | 0x36 => {
-                    let index = operand(bytes, at, pc)? as usize;
-                    pc += 1;
-                    if opcode == 0x15 {
-                        Op::LoadInt(index)
+                0x15..=0x19 | 0x36..=0x3a | 0x84 | 0xc4
+                    if allow_reference_ops || matches!(opcode, 0x15 | 0x36 | 0x84) =>
+                {
+                    let wide = opcode == 0xc4;
+                    let local_opcode = if wide {
+                        let modified = operand(bytes, at, pc)?;
+                        pc += 1;
+                        // JVMS Second Edition, wide. CLDC subroutines require
+                        // inlining, so the ret form remains outside admission.
+                        if !matches!(modified, 0x15..=0x19 | 0x36..=0x3a | 0x84) {
+                            return Err(error(at, PrepareErrorKind::UnsupportedOpcode(opcode)));
+                        }
+                        modified
                     } else {
-                        Op::StoreInt(index)
-                    }
-                }
-                0x16 | 0x37 if allow_reference_ops => {
-                    let index = operand(bytes, at, pc)? as usize;
+                        opcode
+                    };
+                    let first = operand(bytes, at, pc)?;
                     pc += 1;
-                    if opcode == 0x16 {
-                        Op::LoadLong(index)
+                    let index = if wide {
+                        let second = operand(bytes, at, pc)?;
+                        pc += 1;
+                        usize::from(u16::from_be_bytes([first, second]))
                     } else {
-                        Op::StoreLong(index)
-                    }
-                }
-                0x17 | 0x38 if allow_reference_ops => {
-                    let index = operand(bytes, at, pc)? as usize;
-                    pc += 1;
-                    if opcode == 0x17 {
-                        Op::LoadFloat(index)
-                    } else {
-                        Op::StoreFloat(index)
-                    }
-                }
-                0x18 | 0x39 if allow_reference_ops => {
-                    let index = operand(bytes, at, pc)? as usize;
-                    pc += 1;
-                    if opcode == 0x18 {
-                        Op::LoadDouble(index)
-                    } else {
-                        Op::StoreDouble(index)
+                        usize::from(first)
+                    };
+                    match local_opcode {
+                        0x15 => Op::LoadInt(index),
+                        0x16 => Op::LoadLong(index),
+                        0x17 => Op::LoadFloat(index),
+                        0x18 => Op::LoadDouble(index),
+                        0x19 => Op::LoadReference(index),
+                        0x36 => Op::StoreInt(index),
+                        0x37 => Op::StoreLong(index),
+                        0x38 => Op::StoreFloat(index),
+                        0x39 => Op::StoreDouble(index),
+                        0x3a => Op::StoreReference(index),
+                        0x84 => {
+                            let first = operand(bytes, at, pc)?;
+                            pc += 1;
+                            let change = if wide {
+                                let second = operand(bytes, at, pc)?;
+                                pc += 1;
+                                i32::from(i16::from_be_bytes([first, second]))
+                            } else {
+                                i32::from(first as i8)
+                            };
+                            Op::Increment(index, change)
+                        }
+                        _ => unreachable!("admitted local opcode"),
                     }
                 }
                 0x1a..=0x1d => Op::LoadInt((opcode - 0x1a) as usize),
                 0x1e..=0x21 if allow_reference_ops => Op::LoadLong((opcode - 0x1e) as usize),
                 0x22..=0x25 if allow_reference_ops => Op::LoadFloat((opcode - 0x22) as usize),
                 0x26..=0x29 if allow_reference_ops => Op::LoadDouble((opcode - 0x26) as usize),
-                0x19 if allow_reference_ops => {
-                    let index = operand(bytes, at, pc)? as usize;
-                    pc += 1;
-                    Op::LoadReference(index)
-                }
                 0x2a..=0x2d if allow_reference_ops => Op::LoadReference((opcode - 0x2a) as usize),
                 0x3b..=0x3e => Op::StoreInt((opcode - 0x3b) as usize),
                 0x3f..=0x42 if allow_reference_ops => Op::StoreLong((opcode - 0x3f) as usize),
                 0x43..=0x46 if allow_reference_ops => Op::StoreFloat((opcode - 0x43) as usize),
                 0x47..=0x4a if allow_reference_ops => Op::StoreDouble((opcode - 0x47) as usize),
-                0x3a if allow_reference_ops => {
-                    let index = operand(bytes, at, pc)? as usize;
-                    pc += 1;
-                    Op::StoreReference(index)
-                }
                 0x4b..=0x4e if allow_reference_ops => Op::StoreReference((opcode - 0x4b) as usize),
                 0x2e if allow_reference_ops => Op::ArrayLoad(ArrayKind::Int),
                 0x2f if allow_reference_ops => Op::ArrayLoad(ArrayKind::Long),
@@ -2387,12 +2399,6 @@ impl MethodProgram {
                 0x96 if allow_reference_ops => Op::CompareFloat { nan_result: 1 },
                 0x97 if allow_reference_ops => Op::CompareDouble { nan_result: -1 },
                 0x98 if allow_reference_ops => Op::CompareDouble { nan_result: 1 },
-                0x84 => {
-                    let index = operand(bytes, at, pc)? as usize;
-                    let change = operand(bytes, at, pc + 1)? as i8 as i32;
-                    pc += 2;
-                    Op::Increment(index, change)
-                }
                 0x99..=0x9e if allow_reference_ops => {
                     let condition = match opcode {
                         0x99 => Comparison::Equal,
@@ -6227,7 +6233,7 @@ fn parse_reference_descriptor(
         parameters.push(parse_reference_descriptor_type(
             signature, &mut at, close, guest_name,
         )?);
-        if parameter_local_slots(&parameters, false) > MAX_LOCALS {
+        if parameter_local_slots(&parameters, false) > MAX_ARGUMENT_SLOTS {
             return None;
         }
     }
@@ -6277,7 +6283,7 @@ fn parse_reference_descriptor_in(
                 environment,
             )?);
         }
-        if parameter_local_slots(&parameters, false) > MAX_LOCALS {
+        if parameter_local_slots(&parameters, false) > MAX_ARGUMENT_SLOTS {
             return None;
         }
     }
@@ -9875,7 +9881,7 @@ impl IntMachine {
     ) -> Step {
         let count = call.parameters().len() + usize::from(!call.is_static());
         let start = self.frames[current].stack.len() - count;
-        let mut arguments = [Value::Null; MAX_LOCALS];
+        let mut arguments = [Value::Null; MAX_ARGUMENT_SLOTS];
         arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
         let result = match self.call_lcdui(call, &arguments[..count], context_id) {
             Ok(result) => result,
@@ -14817,7 +14823,7 @@ fn decode_checkpoint(
             1 => Some(reader.object_id()?),
             _ => return Err(CheckpointError::InvalidEncoding),
         };
-        let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
+        let local_count = bounded_count(reader.u16()?, MAX_TYPED_LOCALS)?;
         if local_count != method.max_locals {
             return Err(CheckpointError::InvalidFrame);
         }
@@ -16945,7 +16951,7 @@ fn decode_scheduler_checkpoint(
                 1 => Some(reader.object_id()?),
                 _ => return Err(CheckpointError::InvalidEncoding),
             };
-            let local_count = bounded_count(reader.u16()?, MAX_LOCALS)?;
+            let local_count = bounded_count(reader.u16()?, MAX_TYPED_LOCALS)?;
             if local_count != method.max_locals {
                 return Err(CheckpointError::InvalidFrame);
             }
@@ -20275,11 +20281,11 @@ mod tests {
         for (component, accepted, rejected) in [("I", 64, 65), ("J", 32, 33)] {
             let signature = format!("({})I", component.repeat(accepted));
             let parsed = parse_reference_descriptor_in(signature.as_bytes(), &environment).unwrap();
-            assert_eq!(parameter_local_slots(&parsed.0, false), MAX_LOCALS);
+            assert_eq!(parameter_local_slots(&parsed.0, false), MAX_ARGUMENT_SLOTS);
             assert!(parse_reference_descriptor(signature.as_bytes(), b"TestGuest").is_some());
             let code = Code {
                 max_stack: 1,
-                max_locals: MAX_LOCALS as u16,
+                max_locals: MAX_ARGUMENT_SLOTS as u16,
                 instructions: &[0x03, 0xac],
                 exceptions: Vec::new(),
                 attributes: Vec::new(),
@@ -22763,6 +22769,51 @@ mod tests {
             true,
         )?;
         method.validate(&[], &[])
+    }
+
+    #[test]
+    fn wide_load_and_store_keep_each_typed_local_layout() {
+        for (initial, store, load, discard, slots) in [
+            (0x03, 0x36, 0x15, 0x57, 1), // int
+            (0x09, 0x37, 0x16, 0x58, 2), // long
+            (0x0b, 0x38, 0x17, 0x57, 1), // float
+            (0x0e, 0x39, 0x18, 0x58, 2), // double
+            (0x01, 0x3a, 0x19, 0x57, 1), // reference
+        ] {
+            let bytes = [
+                initial, 0xc4, store, 0x01, 0x00, 0xc4, load, 0x01, 0x00, discard, 0x03, 0xac,
+            ];
+            verify_typed_test_code(&bytes, slots, 256 + slots, Vec::new(), ReturnType::Int)
+                .unwrap();
+            assert_eq!(
+                verify_typed_test_code(&bytes, slots, 255 + slots, Vec::new(), ReturnType::Int),
+                Err(error(1, PrepareErrorKind::InvalidLocal))
+            );
+        }
+    }
+
+    #[test]
+    fn wide_operands_are_checked_and_never_branch_targets() {
+        for bytes in [&[0xc4][..], &[0xc4, 0x15, 0x01], &[0xc4, 0x84, 0, 0, 0xff]] {
+            assert_eq!(
+                verify_typed_test_code(bytes, 1, 1, Vec::new(), ReturnType::Int),
+                Err(error(0, PrepareErrorKind::TruncatedOperand))
+            );
+        }
+        for embedded in [0x10, 0xa9, 0xc4] {
+            let bytes = [0xc4, embedded, 0, 0, 0x03, 0xac];
+            assert_eq!(
+                verify_typed_test_code(&bytes, 1, 1, Vec::new(), ReturnType::Int),
+                Err(error(0, PrepareErrorKind::UnsupportedOpcode(0xc4)))
+            );
+        }
+        for target in 4..=8 {
+            let bytes = [0xa7, 0, target, 0xc4, 0x84, 0, 0, 0, 1, 0x03, 0xac];
+            assert_eq!(
+                verify_typed_test_code(&bytes, 1, 1, Vec::new(), ReturnType::Int),
+                Err(error(0, PrepareErrorKind::InvalidBranchTarget))
+            );
+        }
     }
 
     #[test]
