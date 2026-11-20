@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `e05fbf5` passed formatting,
-strict all-target Clippy and 607 tests in the locked offline Cargo suite on
+runtime. The application and test code at `19c307f` passed formatting,
+strict all-target Clippy and 610 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -72,6 +72,9 @@ Windows MSVC.
   Closed bundles also admit `new NumberFormatException()`. The constructor
   fixture throws, catches and restores the same exception with its trace
   in a program without floating-point operations.
+- [CLDC Math](cldc-library-coverage.md#scalar-math) binds the numeric methods
+  and both constants. A fresh process restores signed zero, the integer
+  minima and Math's runtime type before continuing the guest calculations.
 - [StringBuffer](cldc-library-coverage.md#mutable-stringbuffer) supports
   empty construction, append of guest Strings and conversion to immutable
   Strings. A fresh process resumes an append blocked at the buffer's monitor.
@@ -200,8 +203,9 @@ through a guest subclass and pass JVM stack permutations and CLDC
 `String.equalsIgnoreCase(String)`. Preparation accepts the checked catch
 types `InstantiationException` and `IllegalAccessException` and resolves
 `Class.newInstance()`. They also resolve `Canvas.setFullScreenMode(boolean)`
-through a guest subclass. The next missing method is CLDC
-`Math.max(int, int)`.
+through a guest subclass and CLDC `Math.max(int, int)`. Preparation next
+rejects a declared virtual call whose symbolic owner has no concrete
+receiver class in the closed bundle.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
