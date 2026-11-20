@@ -402,6 +402,10 @@ pub(crate) trait SessionServiceHandler {
     fn notify_midlet(&mut self, _notification: MidletNotification) -> Result<(), ExecutionError> {
         Err(ExecutionError::SessionServiceUnavailable)
     }
+
+    fn app_property(&self, _key: &[u16]) -> Option<&str> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -423,6 +427,10 @@ impl MidletNotification {
             _ => None,
         }
     }
+}
+
+fn is_midlet_app_property(name: &[u8], descriptor: &[u8]) -> bool {
+    name == b"getAppProperty" && descriptor == b"(Ljava/lang/String;)Ljava/lang/String;"
 }
 
 pub(crate) enum SessionCallOutcome {
@@ -922,6 +930,7 @@ enum Op {
     Call(usize),
     SessionCall(SessionService),
     MidletNotify(MidletNotification, ClassId),
+    MidletAppProperty(ClassId),
     CallInstance(usize),
     InitializeClass(ClassId),
     InitializeConstants(ClassId),
@@ -1565,6 +1574,11 @@ impl ClassEnvironment {
                 (b"startApp".as_slice(), b"()V".as_slice(), 0x0404),
                 (b"pauseApp", b"()V", 0x0404),
                 (b"destroyApp", b"(Z)V", 0x0404),
+                (
+                    b"getAppProperty",
+                    b"(Ljava/lang/String;)Ljava/lang/String;",
+                    0x0011,
+                ),
                 (b"notifyPaused", b"()V", 0x0011),
                 (b"notifyDestroyed", b"()V", 0x0011),
                 (b"resumeRequest", b"()V", 0x0011),
@@ -4003,6 +4017,23 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::MidletAppProperty(owner) => {
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(ClassId::String),
+                        environment,
+                    ) || !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(owner),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(verification_value_type(ValueType::Reference(
+                        ClassId::String,
+                    )));
+                    vec![index + 1]
+                }
                 Op::SessionCall(service) => {
                     for _ in 0..service.argument_count() {
                         if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
@@ -5045,6 +5076,10 @@ fn is_return(op: Op) -> bool {
 }
 
 impl IntProgram {
+    pub(crate) fn uses_midlet_app_property(&self) -> bool {
+        uses_midlet_app_property(self)
+    }
+
     /// Prepare one static `()I` root from a closed set of exact class files.
     /// Class inputs are canonically ordered by internal name for image identity.
     pub fn prepare_class_bundle_from_bytes(
@@ -8611,6 +8646,12 @@ fn prepare_bundle_program(
                         let (resolved_owner, resolved_index) =
                             resolve_symbolic_method(&environment, symbolic_owner, name, descriptor)
                                 .ok_or_else(unresolved)?;
+                        if resolved_owner == ClassId::Midlet
+                            && is_midlet_app_property(name, descriptor)
+                        {
+                            instruction.op = Op::MidletAppProperty(symbolic_owner);
+                            continue;
+                        }
                         if let Some(call @ ClassCall::GetClass(_)) =
                             ClassCall::resolve_virtual(resolved_owner, owner, name, descriptor)
                         {
@@ -8901,6 +8942,10 @@ fn prepare_bundle_program(
                         }
                     }
                     if !is_interface_instruction && resolved.0 == ClassId::Midlet {
+                        if is_midlet_app_property(name, descriptor) {
+                            instruction.op = Op::MidletAppProperty(symbolic_owner);
+                            continue;
+                        }
                         if let Some(notification) = MidletNotification::resolve(name, descriptor) {
                             instruction.op = Op::MidletNotify(notification, symbolic_owner);
                             continue;
@@ -11796,6 +11841,100 @@ impl IntMachine {
             self.frames[current].position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
+        if let Op::MidletAppProperty(owner) = instruction.op {
+            let start = self.frames[current]
+                .stack
+                .len()
+                .checked_sub(2)
+                .expect("verified MIDlet.getAppProperty operands");
+            let receiver = self.frames[current].stack[start];
+            let key = self.frames[current].stack[start + 1];
+            if receiver == Value::Null {
+                return self.throw_implicit_exception(
+                    ClassId::NullPointerException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            let receiver_is_midlet = match receiver {
+                Value::Object(id) => heap_object(&self.objects, id).is_some_and(|object| {
+                    self.program
+                        .class_environment
+                        .is_assignable(object.class, owner)
+                        && self
+                            .program
+                            .class_environment
+                            .is_class_assignable(object.class, ClassId::Midlet)
+                }),
+                _ => false,
+            };
+            if !receiver_is_midlet {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
+                return Step::Failed(ExecutionError::InvalidHeapState);
+            }
+            if key == Value::Null {
+                return self.throw_implicit_exception(
+                    ClassId::NullPointerException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            let property = match self.string_value(key) {
+                Ok(key) => scheduler
+                    .as_deref()
+                    .and_then(|context| context.session_services.as_deref())
+                    .ok_or(ExecutionError::SessionServiceUnavailable)
+                    .and_then(|services| {
+                        let Some(value) = services.app_property(key.as_units()) else {
+                            return Ok(None);
+                        };
+                        let unit_count = value.encode_utf16().count();
+                        let mut units = Vec::new();
+                        units
+                            .try_reserve_exact(unit_count)
+                            .map_err(|_| ExecutionError::AllocationFailed)?;
+                        units.extend(value.encode_utf16());
+                        JavaString::from_owned_units(units)
+                            .map(Some)
+                            .map_err(|error| match error {
+                                crate::class_library::string::StringError::AllocationFailed => {
+                                    ExecutionError::AllocationFailed
+                                }
+                                crate::class_library::string::StringError::LimitExceeded => {
+                                    ExecutionError::StringLimitExceeded
+                                }
+                                _ => ExecutionError::InvalidHeapState,
+                            })
+                    }),
+                Err(StringFault::Guest(class)) => {
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                }
+                Err(StringFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let result = match property {
+                Ok(Some(value)) => self.allocate_string(value, false).map(Value::Object),
+                Ok(None) => Ok(Value::Null),
+                Err(reason) => Err(StringFault::Host(reason)),
+            };
+            let value = match result {
+                Ok(value) => value,
+                Err(StringFault::Guest(class)) => {
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                }
+                Err(StringFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let frame = &mut self.frames[current];
+            frame.stack.truncate(start);
+            frame.stack.push(value);
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if instruction.op == Op::GameCanvasInit {
             return match self.initialize_game_canvas(current) {
                 Ok(()) => {
@@ -13200,6 +13339,7 @@ impl IntMachine {
             | Op::SystemGc
             | Op::SystemCall(_)
             | Op::MidletNotify(..)
+            | Op::MidletAppProperty(..)
             | Op::CallInstance(_)
             | Op::InitializeClass(_)
             | Op::InitializeConstants(_)
@@ -13985,6 +14125,10 @@ impl SchedulerMachine {
 
     pub(crate) fn uses_midlet_notifications(&self) -> bool {
         uses_midlet_notifications(&self.engine.program)
+    }
+
+    pub(crate) fn uses_midlet_app_property(&self) -> bool {
+        uses_midlet_app_property(&self.engine.program)
     }
 
     pub(crate) fn supports_midlet_notification(&self, requested: MidletNotification) -> bool {
@@ -16406,6 +16550,14 @@ fn uses_midlet_notifications(program: &IntProgram) -> bool {
         .any(|instruction| matches!(instruction.op, Op::MidletNotify(..)))
 }
 
+fn uses_midlet_app_property(program: &IntProgram) -> bool {
+    program
+        .methods
+        .iter()
+        .flat_map(|method| &method.instructions)
+        .any(|instruction| matches!(instruction.op, Op::MidletAppProperty(..)))
+}
+
 fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) -> bool {
     let matches_type = |value_type| match value_type {
         ValueType::Reference(class) => matches(class),
@@ -16570,6 +16722,7 @@ fn uses_strings(program: &IntProgram) -> bool {
                 matches!(
                     i.op,
                     Op::StringLiteral(_)
+                        | Op::MidletAppProperty(..)
                         | Op::StringCall(_)
                         | Op::DoubleText(_)
                         | Op::FloatText(_)
@@ -18937,6 +19090,7 @@ fn validate_throwable_trace(
                         | Op::PutField(..)
                         | Op::CallInstance(_)
                         | Op::MidletNotify(..)
+                        | Op::MidletAppProperty(..)
                         | Op::MonitorEnter
                         | Op::MonitorExit
                         | Op::ArrayLength

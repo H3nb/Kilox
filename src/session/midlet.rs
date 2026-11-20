@@ -205,7 +205,7 @@ impl<'a> MidletRuntime<'a> {
     /// Accepts CLDC-1.1 and MIDP-2.0 or MIDP-2.1 declarations for the bounded pilot.
     /// JAD attributes take precedence under the untrusted packaging rules.
     /// The first missing ordinal ends the list. The JAR URL is metadata.
-    /// Package properties are used only for host-side admission and selection.
+    /// Untrusted descriptor attributes override manifest values for guest lookup.
     pub fn new_from_package(
         jar: &'a [u8],
         jad: Option<&[u8]>,
@@ -297,6 +297,8 @@ impl<'a> MidletRuntime<'a> {
             class.as_bytes(),
             surface,
             heap_profile,
+            &manifest,
+            descriptor.as_ref(),
         )
         .map_err(MidletError::Session)?;
         Self::from_session(jar, class.as_bytes(), session, heap_profile)
@@ -748,11 +750,12 @@ impl<'a> MidletRuntime<'a> {
         let (lifecycle, inner, version) = decode_image(image)?;
         let surface = Surface::new(1, 1, 0)
             .map_err(|error| MidletError::Session(SessionError::Surface(error)))?;
-        let mut candidate = HeadlessSession::new_for_midlet_with_heap_profile(
+        let mut candidate = HeadlessSession::new_for_midlet_with_properties(
             self.jar,
             &self.class,
             surface,
             self.heap_profile,
+            self.session.app_properties.clone(),
         )
         .map_err(MidletError::Session)?;
         candidate

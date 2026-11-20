@@ -74,6 +74,20 @@ pub(super) fn allocation_need(
         Op::DataOutputEncode(data_output::Encode::ModifiedUtf) => {
             Some(data_output::allocation_need(machine, frame))
         }
+        Op::MidletAppProperty(_) => {
+            let start = frame.stack.len().checked_sub(2)?;
+            let receiver = frame.stack[start];
+            let key = frame.stack[start + 1];
+            if receiver == Value::Null || key == Value::Null {
+                return Some(AllocationNeed::Object);
+            }
+            let Ok(key) = machine.string_value(key) else {
+                return Some(AllocationNeed::Object);
+            };
+            services
+                .and_then(|services| services.app_property(key.as_units()))
+                .map(|value| AllocationNeed::String(value.encode_utf16().count() * 2))
+        }
         Op::PrintEncode(kind) => Some(print_stream::allocation_need(
             machine,
             kind,

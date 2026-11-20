@@ -7,6 +7,68 @@ use crate::archive::{ArchiveError, ManifestError, ManifestMain, PackageArchive};
 
 pub(crate) const SUITE_IDENTITY: [&str; 3] = ["MIDlet-Name", "MIDlet-Version", "MIDlet-Vendor"];
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct AppProperties {
+    manifest: BTreeMap<String, String>,
+    descriptor: BTreeMap<Vec<u16>, String>,
+}
+
+impl AppProperties {
+    pub(crate) fn new(
+        manifest: &ManifestMain,
+        descriptor: Option<&ApplicationDescriptor<'_>>,
+    ) -> Self {
+        let manifest = manifest
+            .entries()
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
+            .collect();
+        let descriptor = descriptor
+            .into_iter()
+            .flat_map(ApplicationDescriptor::entries)
+            .map(|(name, value)| (name.encode_utf16().collect(), value.to_owned()))
+            .collect();
+        Self {
+            manifest,
+            descriptor,
+        }
+    }
+
+    pub(crate) fn get_units(&self, key: &[u16]) -> Option<&str> {
+        self.descriptor.get(key).map(String::as_str).or_else(|| {
+            self.manifest
+                .iter()
+                .find(|(name, _)| manifest_key_matches(name, key))
+                .map(|(_, value)| value.as_str())
+        })
+    }
+
+    pub(crate) fn has_descriptor_properties(&self) -> bool {
+        !self.descriptor.is_empty()
+    }
+
+    pub(crate) fn update_descriptor_fingerprint(&self, digest: &mut sha2::Sha256) {
+        use sha2::Digest;
+
+        digest.update(b"kilox-midp-app-properties-v1\0");
+        digest.update((self.descriptor.len() as u32).to_be_bytes());
+        for (name, value) in &self.descriptor {
+            digest.update((name.len() as u32).to_be_bytes());
+            for unit in name {
+                digest.update(unit.to_be_bytes());
+            }
+            digest.update((value.len() as u32).to_be_bytes());
+            digest.update(value.as_bytes());
+        }
+    }
+}
+
+fn manifest_key_matches(name: &str, key: &[u16]) -> bool {
+    name.len() == key.len()
+        && name.bytes().zip(key).all(|(name, unit)| {
+            *unit <= u16::from(u8::MAX) && name == (*unit as u8).to_ascii_lowercase()
+        })
+}
+
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_ATTRIBUTES: usize = 4096;
 
@@ -128,6 +190,10 @@ impl<'a> ApplicationDescriptor<'a> {
 
     pub fn get(&self, name: &str) -> Option<&'a str> {
         self.attributes.get(name).copied()
+    }
+
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&'a str, &'a str)> + '_ {
+        self.attributes.iter().map(|(&name, &value)| (name, value))
     }
 
     /// Opens caller-supplied JAR bytes after checking descriptor presence,

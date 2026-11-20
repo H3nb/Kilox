@@ -16,6 +16,30 @@ records that raw-byte digest separately; it may use different line endings.
 
 The class is built entirely from our Java source, not copied from an SDK or emulator. Do not regenerate this binary on CI; review binary, checksum and source changes together.
 
+`AppPropertyMidlet.class` is an original MIDlet fixture for descriptor and
+manifest property lookup. Its small compile-only MIDP declarations are kept
+under `java-app-properties/` and are not included in the test package.
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/app-property-fixture-classes tests/fixtures/java/AppPropertyMidlet.java tests/fixtures/java-app-properties/javax/microedition/midlet/MIDlet.java tests/fixtures/java-app-properties/javax/microedition/midlet/MIDletStateChangeException.java
+copy target/app-property-fixture-classes/apppropertyprobe/AppPropertyMidlet.class tests/fixtures/compiled/AppPropertyMidlet.class
+```
+
+ECJ 3.26.0 JAR SHA-256 is
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`.
+The original class is 926 bytes, class-file version 48.0, without
+preverification. Its SHA-256 is
+`681100bf58deca450f73f224f903ccf714eead11cb155aab2e79e7e60a5d21db`.
+The MIDlet source hash (UTF-8, LF) is
+`5a5761f5ae584941d8f6a1ec0af4740e1285fd5497d4026f5cbbd53e75e00804`.
+The compile-only MIDlet declaration hash is
+`b0ebf60d6e9e420484c6b7aedbf12eb8f67d76bb0ae9cab919733fa9de22ddb5`;
+the exception declaration hash is
+`9dc72c11da80a341c24b457b7aff6cc5d06cfadf57d00c7eacfa3c8b2093d88e`.
+The Rust test builds the JAR and JAD in memory and checks MIDP 2.0
+`getAppProperty` precedence through both virtual and `super` calls, exact
+descriptor case, manifest fallback and cross-process restore identity.
+
 ## Original package-container fixture
 
 `package-archive.zip` combines the original `MinimalClass.class` with two

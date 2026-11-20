@@ -2,6 +2,34 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/AppPropertyMidlet.class",
+      "sources": [
+        {
+          "path": "java/AppPropertyMidlet.java",
+          "sha256": "5a5761f5ae584941d8f6a1ec0af4740e1285fd5497d4026f5cbbd53e75e00804"
+        },
+        {
+          "path": "java-app-properties/javax/microedition/midlet/MIDlet.java",
+          "sha256": "b0ebf60d6e9e420484c6b7aedbf12eb8f67d76bb0ae9cab919733fa9de22ddb5"
+        },
+        {
+          "path": "java-app-properties/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9dc72c11da80a341c24b457b7aff6cc5d06cfadf57d00c7eacfa3c8b2093d88e"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet property lookup and lifecycle fixture. Compile-only MIDP declarations are independently authored API signatures and are excluded from the package.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/app-property-fixture-classes tests/fixtures/java/AppPropertyMidlet.java tests/fixtures/java-app-properties/javax/microedition/midlet/MIDlet.java tests/fixtures/java-app-properties/javax/microedition/midlet/MIDletStateChangeException.java; copy AppPropertyMidlet.class to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 926,
+      "sha256": "681100bf58deca450f73f224f903ccf714eead11cb155aab2e79e7e60a5d21db",
+      "expected": "startApp confirms descriptor override through virtual and invokespecial calls, manifest fallback, exact-case descriptor lookup, case-insensitive manifest lookup, missing-property null, and null-key NullPointerException. A fresh process restores the same property-bearing session; changing the JAD property makes restore fail without mutating the target.",
+      "specification": "MIDP 2.0 JSR 118 MIDlet.getAppProperty and application-descriptor attribute rules."
+    },
+    {
       "path": "compiled/EnumerationProof.class",
       "source": "java/EnumerationProof.java",
       "source_sha256": "02cadf54ac44a9e31f1b3e43a0318a4d0a6706fec457a1725dd98ff53cca0875",

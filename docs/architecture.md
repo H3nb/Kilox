@@ -84,11 +84,21 @@ Profile declarations select package admission rules. Supported guest
 behavior remains defined by the execution and library contracts.
 
 The host supplies the bytes directly. The URL stays metadata, and icon
-resolution, installation, signature validation, guest application properties
-and concurrent MIDlets in a shared suite remain open. The JAD is borrowed for
-selection only. Recovery binds the exact JAR and selected class through the
-existing session and program identity. There is no JAD-dependent guest state
-in this slice.
+resolution, installation, signature validation and concurrent MIDlets in a
+shared suite remain open. The bounded `MIDlet.getAppProperty(String)` binding
+uses exact-case descriptor names first, then ASCII case-insensitive manifest
+names. This follows the MIDP 2.0 API and untrusted-suite precedence contract;
+the [MIDlet API contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html)
+defines null and override behavior, and the
+[JSR 118 packaging rules](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/package-summary.html)
+define exact descriptor-name matching. The JSR 118 MR2 change log does not
+revise this API. The merged property set is immutable for the session. When
+prepared guest code calls this method, the existing session checkpoint
+identity also includes a deterministic fingerprint of descriptor attributes,
+so restoring with a different JAD is rejected without changing the checkpoint
+layout. Otherwise the existing JAR identity is retained. Recovery callers
+must construct a fresh-process target with the same JAD; in-process restore
+reuses the runtime's retained property map.
 
 ## 3. Early target and exclusions
 

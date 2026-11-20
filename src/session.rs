@@ -24,7 +24,8 @@ use std::borrow::Cow;
 
 use sha2::{Digest, Sha256};
 
-use crate::archive::{ArchiveError, PackageArchive};
+use crate::archive::{ArchiveError, ManifestError, ManifestMain, PackageArchive};
+use crate::descriptor::{AppProperties, ApplicationDescriptor};
 use crate::execution::{
     CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
     HostObjectHandle, HostTerminalOutcome, HostToken, IntProgram, MidletNotification,
@@ -61,6 +62,7 @@ const MAX_IMAGE_BYTES: usize = HEADER_BYTES
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionError {
     Archive(ArchiveError),
+    Manifest(ManifestError),
     Program(PackageProgramError),
     Scheduler(PrepareError),
     CoreCheckpoint(CheckpointError),
@@ -84,6 +86,8 @@ pub enum SessionError {
 pub struct HeadlessSession<'a> {
     archive: PackageArchive<'a>,
     package_digest: [u8; 32],
+    checkpoint_identity: [u8; 32],
+    app_properties: AppProperties,
     scheduler: SchedulerMachine,
     surface: Option<Surface>,
     records: SessionRecords,
@@ -167,7 +171,19 @@ impl<'a> HeadlessSession<'a> {
         heap_profile: MidletHeapProfile,
     ) -> Result<Self, SessionError> {
         let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
-        Self::from_midlet_archive(jar, archive, receiver_class, surface, heap_profile)
+        let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, receiver_class)
+            .map_err(SessionError::Program)?;
+        let app_properties = if program.uses_midlet_app_property() {
+            archive
+                .manifest_main()
+                .map_err(SessionError::Manifest)?
+                .as_ref()
+                .map(|manifest| AppProperties::new(manifest, None))
+                .unwrap_or_default()
+        } else {
+            AppProperties::default()
+        };
+        Self::from_midlet_program(jar, archive, program, surface, heap_profile, app_properties)
     }
 
     fn from_midlet_archive(
@@ -176,15 +192,47 @@ impl<'a> HeadlessSession<'a> {
         receiver_class: &[u8],
         surface: Surface,
         heap_profile: MidletHeapProfile,
+        manifest: &ManifestMain,
+        descriptor: Option<&ApplicationDescriptor<'_>>,
     ) -> Result<Self, SessionError> {
         let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, receiver_class)
             .map_err(SessionError::Program)?;
+        let app_properties = if program.uses_midlet_app_property() {
+            AppProperties::new(manifest, descriptor)
+        } else {
+            AppProperties::default()
+        };
+        Self::from_midlet_program(jar, archive, program, surface, heap_profile, app_properties)
+    }
+
+    fn new_for_midlet_with_properties(
+        jar: &'a [u8],
+        receiver_class: &[u8],
+        surface: Surface,
+        heap_profile: MidletHeapProfile,
+        app_properties: AppProperties,
+    ) -> Result<Self, SessionError> {
+        let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
+        let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, receiver_class)
+            .map_err(SessionError::Program)?;
+        Self::from_midlet_program(jar, archive, program, surface, heap_profile, app_properties)
+    }
+
+    fn from_midlet_program(
+        jar: &[u8],
+        archive: PackageArchive<'a>,
+        program: IntProgram,
+        surface: Surface,
+        heap_profile: MidletHeapProfile,
+        app_properties: AppProperties,
+    ) -> Result<Self, SessionError> {
         Self::from_archive_with_object_record_limit(
             jar,
             archive,
             program,
             surface,
             heap_profile.max_object_records(),
+            app_properties,
         )
     }
 
@@ -200,6 +248,7 @@ impl<'a> HeadlessSession<'a> {
             program,
             surface,
             DEFAULT_HEAP_OBJECT_RECORDS,
+            AppProperties::default(),
         )
     }
 
@@ -209,6 +258,7 @@ impl<'a> HeadlessSession<'a> {
         program: IntProgram,
         surface: Surface,
         object_record_limit: usize,
+        app_properties: AppProperties,
     ) -> Result<Self, SessionError> {
         let mut scheduler =
             SchedulerMachine::new_with_object_record_limit(program, object_record_limit)
@@ -219,9 +269,22 @@ impl<'a> HeadlessSession<'a> {
             .then(WallClock::sample)
             .transpose()
             .map_err(SessionError::Timeline)?;
+        let package_digest: [u8; 32] = Sha256::digest(jar).into();
+        let checkpoint_identity =
+            if scheduler.uses_midlet_app_property() && app_properties.has_descriptor_properties() {
+                let mut identity = Sha256::new();
+                identity.update(b"kilox-midlet-checkpoint-identity-v1\0");
+                identity.update(package_digest);
+                app_properties.update_descriptor_fingerprint(&mut identity);
+                identity.finalize().into()
+            } else {
+                package_digest
+            };
         Ok(Self {
             archive,
-            package_digest: Sha256::digest(jar).into(),
+            package_digest,
+            checkpoint_identity,
+            app_properties,
             scheduler,
             surface,
             records: SessionRecords::default(),
@@ -691,6 +754,7 @@ impl<'a> HeadlessSession<'a> {
             records: &mut self.records,
             record_slot: &mut self.record_slot,
             package_digest: &self.package_digest,
+            app_properties: &self.app_properties,
             archive: &self.archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
@@ -717,6 +781,7 @@ impl<'a> HeadlessSession<'a> {
             records: &mut self.records,
             record_slot: &mut self.record_slot,
             package_digest: &self.package_digest,
+            app_properties: &self.app_properties,
             archive: &self.archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
@@ -783,7 +848,7 @@ impl<'a> HeadlessSession<'a> {
             .map_err(|_| SessionError::AllocationFailed)?;
         image.extend_from_slice(MAGIC);
         image.extend_from_slice(&version.to_be_bytes());
-        image.extend_from_slice(&self.package_digest);
+        image.extend_from_slice(&self.checkpoint_identity);
         image.extend_from_slice(&scheduler_len.to_be_bytes());
         image.extend_from_slice(&width.to_be_bytes());
         image.extend_from_slice(&height.to_be_bytes());
@@ -827,7 +892,7 @@ impl<'a> HeadlessSession<'a> {
         image: &[u8],
         provider: Option<&mut dyn HostIdentityProvider>,
     ) -> Result<(), SessionError> {
-        let candidate = decode_image(image, &self.package_digest, &self.archive)?;
+        let candidate = decode_image(image, &self.checkpoint_identity, &self.archive)?;
         if candidate.surface.is_some() != self.surface.is_some()
             || candidate.wall_clock.is_none() && self.scheduler.uses_current_time_millis()
         {
@@ -858,6 +923,7 @@ struct ServiceState<'a, 'jar> {
     records: &'a mut SessionRecords,
     record_slot: &'a mut Option<RecordSlot>,
     package_digest: &'a [u8; 32],
+    app_properties: &'a AppProperties,
     archive: &'a PackageArchive<'jar>,
     streams: &'a mut ResourceStreams<'jar>,
     timeline: &'a mut SessionTimeline,
@@ -881,6 +947,10 @@ fn apply_rms_mutation(
 }
 
 impl SessionServiceHandler for ServiceState<'_, '_> {
+    fn app_property(&self, key: &[u16]) -> Option<&str> {
+        self.app_properties.get_units(key)
+    }
+
     fn resource_size(&self, path: &str) -> Option<usize> {
         self.archive.entry_size(path)
     }
@@ -1022,7 +1092,7 @@ struct Candidate<'image, 'jar> {
 
 fn decode_image<'image, 'jar>(
     image: &'image [u8],
-    package_digest: &[u8; 32],
+    package_identity: &[u8; 32],
     archive: &PackageArchive<'jar>,
 ) -> Result<Candidate<'image, 'jar>, SessionError> {
     if image.len() > MAX_IMAGE_BYTES {
@@ -1053,7 +1123,7 @@ fn decode_image<'image, 'jar>(
     if rawzip::crc32(body) != u32::from_be_bytes(*checksum) {
         return Err(SessionError::ChecksumMismatch);
     }
-    if &header[10..42] != package_digest {
+    if &header[10..42] != package_identity {
         return Err(SessionError::PackageMismatch);
     }
     let scheduler_len =

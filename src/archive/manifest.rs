@@ -46,6 +46,12 @@ impl ManifestMain {
             .map(String::as_str)
     }
 
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.attributes
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
     pub(super) fn parse(mut bytes: &[u8]) -> Result<Self, ManifestError> {
         let mut headers = BTreeMap::new();
         let mut current: Option<&mut Vec<u8>> = None;
