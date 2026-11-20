@@ -2243,33 +2243,38 @@ conformance evidence.
 
 ## MIDP large Class resource fixture
 
-`large-class-resource.jar` packages the original `ResourceMidlet` class with a
-deterministic 1,738,360-byte resource stored using DEFLATE. The resource's
+`large-class-resource.jar` packages two original MIDlets with one deterministic
+1,738,360-byte resource stored using DEFLATE. The first MIDlet keeps the stream
+coverage; the second allocates a same-sized guest byte array and fills it from
+`Class.getResourceAsStream` under the selected heap profile. Both use the same
+resource entry, so the archive contains no second large payload. The resource's
 byte at index `i` is `(i * 73 + (i >> 8) * 11 + (i >> 16) * 37) & 255`;
-the guest computes expected bytes independently while checking reads. The
-manifest records normalized source, API-stub, generator, resource and JAR
-hashes.
+the guest and Rust integration test compute expected bytes independently while
+checking the stream and restored array. The manifest records normalized source,
+API-stub, generator, class, resource and JAR hashes.
 
 Use ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) with
 Microsoft OpenJDK 17.0.20. The source staging step normalizes the original Java
-inputs to LF; compile only the original application and local compile-only
-MIDlet API declarations, then package the class and generated resource:
+inputs to LF; compile the original applications and local compile-only MIDlet
+API declarations, then package both classes and the single generated resource:
 
 ```text
 python tests/fixtures/prepare_large_class_resource_input.py
-java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/large-class-resource-classes target/large-class-resource-input/tests/fixtures/java/ResourceMidlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java
-python tests/fixtures/generate_large_class_resource.py target/large-class-resource-classes
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/expanded-array-fixture-classes target/large-class-resource-input/tests/fixtures/java/ResourceMidlet.java target/large-class-resource-input/tests/fixtures/java/LargeResourceArrayMidlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java
+python tests/fixtures/generate_large_class_resource.py target/expanded-array-fixture-classes
 ```
 
-Python 3.14.4 and zlib 1.3.1.zlib-ng produced the committed 25,325-byte JAR;
+Python 3.14.4 and zlib 1.3.1.zlib-ng produced the committed 26,628-byte JAR;
 its SHA-256 and the exact source, class and uncompressed-resource hashes are in
-`manifest.json`. The guest keeps both results typed as `InputStream`; it checks
+`manifest.json`. MIDlet-1 keeps both results typed as `InputStream`; it checks
 independent cursors, a ranged read with untouched sentinels, available, negative
 and `Long.MAX_VALUE` skip, mark/reset after reading past the mark limit, the
-existing byte-array-stream close behavior, and EOF. The Rust test checkpoints
-with nonzero cursor and mark, restores in a fresh process, and checks the next
-bytes and final checkpoint. Contract references are the public
+existing byte-array-stream close behavior, and EOF. MIDlet-2 allocates a
+1,738,360-byte array and fills it through ranged `InputStream.read`; the test
+checks all array bytes, checkpoints while the nonempty array is retained,
+restores it in a fresh process, and confirms that the same allocation fails
+under the Legacy heap profile. Contract references are the public
 [CLDC 1.1 InputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStream.html)
 methods and [MIDP Application Resource Files](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/lang/package-summary.html#package_description).
 This is a focused VM behavior fixture, not a conformance claim.

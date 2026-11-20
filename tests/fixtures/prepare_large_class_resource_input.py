@@ -9,6 +9,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 OUTPUT = ROOT / "target" / "large-class-resource-input" / "tests" / "fixtures"
 SOURCES = (
     Path("java/ResourceMidlet.java"),
+    Path("java/LargeResourceArrayMidlet.java"),
     Path("api-lifecycle/javax/microedition/midlet/MIDlet.java"),
     Path("api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java"),
 )

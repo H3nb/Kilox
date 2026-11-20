@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{CheckpointError, SchedulerRunStop, Value},
-    session::{HeadlessSession, MidletRuntime, MidletState, SessionError},
+    execution::{CheckpointError, ExecutionError, SchedulerRunStop, Value},
+    session::{
+        HeadlessSession, MidletError, MidletFault, MidletHeapProfile, MidletRuntime, MidletState,
+        SessionError,
+    },
     surface::Surface,
 };
 use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
 
 const TRANSFER: &str = "KILOX_CLASS_RESOURCES_TRANSFER";
 const LARGE_TRANSFER: &str = "KILOX_LARGE_CLASS_RESOURCE_TRANSFER";
+const HEAP_TRANSFER: &str = "KILOX_EXPANDED_HEAP_RESOURCE_TRANSFER";
+const LARGE_RESOURCE_LENGTH: usize = 1_738_360;
 
 fn suite() -> &'static [u8] {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
@@ -55,6 +60,17 @@ fn large_runtime() -> MidletRuntime<'static> {
     runtime_for(large_suite())
 }
 
+fn heap_profile_runtime(profile: MidletHeapProfile) -> MidletRuntime<'static> {
+    MidletRuntime::new_from_package_with_heap_profile(
+        large_suite(),
+        None,
+        2,
+        Surface::new(1, 1, 0).unwrap(),
+        profile,
+    )
+    .unwrap()
+}
+
 fn int_field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = vm.session().scheduler().static_field(name, b"I") else {
         panic!("missing integer field");
@@ -76,6 +92,32 @@ fn finish_large(vm: &mut MidletRuntime<'_>) {
     assert_eq!(int_field(vm, b"phase"), 2);
     assert_eq!(int_field(vm, b"largeResult"), 42);
     assert_eq!(int_field(vm, b"largePhase"), 2);
+}
+
+fn expected_resource_byte(index: usize) -> u8 {
+    ((index * 73 + (index >> 8) * 11 + (index >> 16) * 37) & 255) as u8
+}
+
+fn assert_resource_array(vm: &MidletRuntime<'_>) {
+    let scheduler = vm.session().scheduler();
+    let handle = scheduler
+        .static_object_field(b"resourceBytes", b"[B")
+        .expect("guest resource array is retained");
+    let bytes = scheduler
+        .byte_array(handle)
+        .expect("guest field is a byte array");
+    assert_eq!(bytes.len(), LARGE_RESOURCE_LENGTH);
+    for (index, byte) in bytes.iter().copied().enumerate() {
+        assert_eq!(byte as u8, expected_resource_byte(index), "byte {index}");
+    }
+}
+
+fn finish_expanded_array(vm: &mut MidletRuntime<'_>) {
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(int_field(vm, b"phase"), 2);
+    assert_eq!(int_field(vm, b"result"), 42);
+    assert_resource_array(vm);
 }
 
 #[test]
@@ -106,6 +148,24 @@ fn large_class_resource_restore_worker() {
     assert_eq!(int_field(&vm, b"largePhase"), 1);
     assert_eq!(vm.checkpoint().unwrap(), image);
     finish_large(&mut vm);
+    assert_eq!(
+        vm.checkpoint().unwrap(),
+        fs::read(path.with_extension("expected")).unwrap()
+    );
+}
+
+#[test]
+fn expanded_heap_resource_restore_worker() {
+    let Some(path) = std::env::var_os(HEAP_TRANSFER).map(PathBuf::from) else {
+        return;
+    };
+    let image = fs::read(&path).unwrap();
+    let mut vm = heap_profile_runtime(MidletHeapProfile::Expanded);
+    vm.restore_checkpoint(&image).unwrap();
+    assert_eq!(int_field(&vm, b"phase"), 1);
+    assert_resource_array(&vm);
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    finish_expanded_array(&mut vm);
     assert_eq!(
         vm.checkpoint().unwrap(),
         fs::read(path.with_extension("expected")).unwrap()
@@ -208,6 +268,76 @@ fn midp_suite_large_deflated_class_resource_restores_independent_cursors_in_a_ne
         String::from_utf8_lossy(&child.stdout),
         String::from_utf8_lossy(&child.stderr)
     );
+}
+
+#[test]
+fn expanded_midlet_heap_reads_large_resource_into_checkpointed_guest_array() {
+    let mut vm = heap_profile_runtime(MidletHeapProfile::Expanded);
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    for _ in 0..4_096 {
+        if int_field(&vm, b"phase") == 1 {
+            break;
+        }
+        vm.step().unwrap();
+    }
+    assert_eq!(int_field(&vm, b"phase"), 1);
+    assert_resource_array(&vm);
+    let image = vm.checkpoint().unwrap();
+    assert!(image.len() > LARGE_RESOURCE_LENGTH);
+    finish_expanded_array(&mut vm);
+
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "kilox-expanded-heap-resource-{}-{nonce}",
+        std::process::id()
+    ));
+    let expected = path.with_extension("expected");
+    fs::write(&path, image).unwrap();
+    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "expanded_heap_resource_restore_worker",
+            "--nocapture",
+        ])
+        .env(HEAP_TRANSFER, &path)
+        .output();
+    fs::remove_file(path).unwrap();
+    fs::remove_file(expected).unwrap();
+    let child = child.unwrap();
+    assert!(
+        child.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+#[test]
+fn legacy_midlet_heap_rejects_the_same_large_guest_array() {
+    let mut vm = heap_profile_runtime(MidletHeapProfile::Legacy);
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    let mut failure = None;
+    for _ in 0..4_096 {
+        match vm.step() {
+            Ok(_) => {}
+            Err(error) => {
+                failure = Some(error);
+                break;
+            }
+        }
+    }
+    assert!(matches!(
+        failure,
+        Some(MidletError::Fault(MidletFault::Execution(failure)))
+            if failure.reason == ExecutionError::ArrayLimitExceeded
+    ));
+    assert_eq!(int_field(&vm, b"phase"), 0);
 }
 
 #[test]

@@ -5317,13 +5317,30 @@
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "compiler_input_note": "ECJ uses public OpenJDK API signatures and the original compile-only MIDlet declarations. The LF-normalized inputs are staged under target/large-class-resource-input; the original large DEFLATE resource is generated separately and packaged only in the test JAR.",
       "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "python tests/fixtures/prepare_large_class_resource_input.py; java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/large-class-resource-classes target/large-class-resource-input/tests/fixtures/java/ResourceMidlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy target/large-class-resource-classes/assets/ResourceMidlet.class to tests/fixtures/compiled/ResourceMidlet.class",
+      "command": "python tests/fixtures/prepare_large_class_resource_input.py; java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/expanded-array-fixture-classes target/large-class-resource-input/tests/fixtures/java/ResourceMidlet.java target/large-class-resource-input/tests/fixtures/java/LargeResourceArrayMidlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy target/expanded-array-fixture-classes/assets/ResourceMidlet.class to tests/fixtures/compiled/ResourceMidlet.class",
       "class_file_version": "48.0",
       "preverified": false,
       "bytes": 3152,
       "sha256": "b9204af323de68fc4466d19ef58d0ee2673d0f131442d26bc6ee122897641206",
       "expected": "The original MIDP suite reaches Active with result 17 after Class identity, canonical lookup, class file exclusion, independent cursors and mark/reset. The large-resource variant additionally validates a 1,738,360-byte DEFLATE resource through the InputStream API and restores nonzero per-stream cursors and a mark in a fresh process.",
       "specification": "CLDC 1.1 Class and java.io.InputStream public contracts; MIDP 2.1 java.lang Application Resource Files."
+    },
+    {
+      "path": "compiled/LargeResourceArrayMidlet.class",
+      "source": "java/LargeResourceArrayMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDP guest allocation and packaged InputStream read fixture for the expanded heap profile.",
+      "source_sha256": "fcef294fed8026a8a642b49e8c7f70abea090557bded95dc3c95d7da1b7585d8",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler_input_note": "ECJ uses public OpenJDK API signatures and original compile-only MIDlet declarations. Both application sources and API stubs are staged with LF line endings.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "python tests/fixtures/prepare_large_class_resource_input.py; java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/expanded-array-fixture-classes target/large-class-resource-input/tests/fixtures/java/ResourceMidlet.java target/large-class-resource-input/tests/fixtures/java/LargeResourceArrayMidlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy target/expanded-array-fixture-classes/assets/LargeResourceArrayMidlet.class to tests/fixtures/compiled/LargeResourceArrayMidlet.class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1087,
+      "sha256": "5c0965cb943bd57909207d6962ab3669619de9c60ca8587afe7a601c6b7a9945",
+      "expected": "The second MIDlet entry allocates a 1,738,360-byte guest byte array, fills it through Class.getResourceAsStream, and reaches result 42 under the expanded profile. The integration test verifies every byte and restores the nonempty array in a fresh process.",
+      "specification": "CLDC 1.1 java.io.InputStream public methods; MIDP 2.1 Class.getResourceAsStream and Application Resource Files. This is a focused VM behavior fixture, not a conformance claim."
     },
     {
       "path": "compiled/TimerMidlet.class",
@@ -5609,27 +5626,29 @@
       "path": "large-class-resource.jar",
       "source": "java/ResourceMidlet.java",
       "license": "GPL-3.0-only",
-      "authoring": "Original MIDP guest Class.getResourceAsStream and CLDC InputStream large-resource fixture with deterministic package data.",
+      "authoring": "Original two-entry MIDP guest Class.getResourceAsStream fixture; both MIDlets share one deterministic large package resource.",
       "sources": [
         { "path": "java/ResourceMidlet.java", "sha256": "31fd0798b6fa2c08bd7ff9877da768445cb03f8e9544d07be205cea4e7e51b0c" },
+        { "path": "java/LargeResourceArrayMidlet.java", "sha256": "fcef294fed8026a8a642b49e8c7f70abea090557bded95dc3c95d7da1b7585d8" },
         { "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java", "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011" },
         { "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java", "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813" },
-        { "path": "prepare_large_class_resource_input.py", "sha256": "ff154deec80713b7133702a6a17f45fc50dd38befbce594bb1dca288b0713406" },
-        { "path": "generate_large_class_resource.py", "sha256": "c03392598183b368706b9b1d3bf9ba023faf03c13c008a98c8f6549b30e87641" }
+        { "path": "prepare_large_class_resource_input.py", "sha256": "2ec3ffa3be95b8288805ba77919efde5afd5ad3274213debbc6bc9200f81c701" },
+        { "path": "generate_large_class_resource.py", "sha256": "997169bf40558ef369334d70441620246d90af04185d7f182146626852fdb2f9" }
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF; Java source and compile-only MIDlet declarations match ECJ input.",
       "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "python tests/fixtures/prepare_large_class_resource_input.py; java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/large-class-resource-classes target/large-class-resource-input/tests/fixtures/java/ResourceMidlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; python tests/fixtures/generate_large_class_resource.py target/large-class-resource-classes",
-      "packaging": "Python 3.14.4 CPython zipfile with zlib 1.3.1.zlib-ng; deterministic order and 1980-01-01 timestamps, create_system=0; manifest, class and original 4-byte control resources stored, large resource DEFLATE level 6.",
+      "command": "python tests/fixtures/prepare_large_class_resource_input.py; java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/expanded-array-fixture-classes target/large-class-resource-input/tests/fixtures/java/ResourceMidlet.java target/large-class-resource-input/tests/fixtures/java/LargeResourceArrayMidlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; python tests/fixtures/generate_large_class_resource.py target/expanded-array-fixture-classes",
+      "packaging": "Python 3.14.4 CPython zipfile with zlib 1.3.1.zlib-ng; deterministic order and 1980-01-01 timestamps, create_system=0; manifest, both class files and original 4-byte control resources stored, the single large resource DEFLATE level 6.",
       "class_file_version": "48.0",
       "preverified": false,
       "classes": [
-        { "path": "assets/ResourceMidlet.class", "sha256": "b9204af323de68fc4466d19ef58d0ee2673d0f131442d26bc6ee122897641206" }
+        { "path": "assets/ResourceMidlet.class", "sha256": "b9204af323de68fc4466d19ef58d0ee2673d0f131442d26bc6ee122897641206" },
+        { "path": "assets/LargeResourceArrayMidlet.class", "sha256": "5c0965cb943bd57909207d6962ab3669619de9c60ca8587afe7a601c6b7a9945" }
       ],
       "resource": { "path": "assets/large.bin", "bytes": 1738360, "sha256": "2b7094bffab3e4f72f5064cd379f214cb398c09b9421d9367444ca2e2a696de8" },
-      "bytes": 25325,
-      "sha256": "135e25fae82df6ee6f50f683c1eb1053cc84a291ff36f865dfe8e688b47706a9",
-      "expected": "A separate guest InputStream cursor reads the original 1,738,360-byte DEFLATE entry with ranged reads, offset sentinels, available, negative and Long.MAX_VALUE skip, mark/reset beyond the mark limit, close, and EOF checks. A fresh process resumes while cursor and mark are both nonzero and the streams remain independent.",
+      "bytes": 26628,
+      "sha256": "f9082c6e9d1a9971555dbb6ade41faad702d95bb2c8ce0e3ddce463cc9d34fef",
+      "expected": "MIDlet-1 keeps the existing resource-stream checks and checkpoint coverage. MIDlet-2 reads the same 1,738,360-byte DEFLATE resource into an equal-sized guest byte array, exposes that nonempty array at a checkpoint, and checks every array byte after fresh-process restore. The array test selects Expanded and Legacy profiles through the host constructor; Legacy rejects the allocation.",
       "specification": "CLDC 1.1 java.io.InputStream public methods; MIDP 2.1 Class.getResourceAsStream and Application Resource Files. The fixture is not a Java ME conformance claim."
     }
   ]

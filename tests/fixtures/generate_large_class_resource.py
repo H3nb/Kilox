@@ -16,7 +16,8 @@ MANIFEST = (
     b"MIDlet-Vendor: Kilox Tests\n"
     b"MicroEdition-Configuration: CLDC-1.1\n"
     b"MicroEdition-Profile: MIDP-2.1\n"
-    b"MIDlet-1: Resources, , assets.ResourceMidlet\n\n"
+    b"MIDlet-1: Resources, , assets.ResourceMidlet\n"
+    b"MIDlet-2: Large Resource Array, , assets.LargeResourceArrayMidlet\n\n"
 )
 
 
@@ -41,28 +42,38 @@ def main() -> None:
             "usage: python tests/fixtures/generate_large_class_resource.py "
             "<compiled-class-dir>"
         )
-    class_file = Path(argv[1]) / "assets" / "ResourceMidlet.class"
-    class_bytes = class_file.read_bytes()
-    if len(class_bytes) < 8 or class_bytes[:4] != b"\xca\xfe\xba\xbe":
-        raise SystemExit("invalid ResourceMidlet class file")
-    version = (
-        int.from_bytes(class_bytes[4:6], "big"),
-        int.from_bytes(class_bytes[6:8], "big"),
-    )
-    if version != (0, 48):
-        raise SystemExit(f"expected class version 48.0, got {version[1]}.{version[0]}")
+    classes = {}
+    for name in ("ResourceMidlet.class", "LargeResourceArrayMidlet.class"):
+        class_file = Path(argv[1]) / "assets" / name
+        class_bytes = class_file.read_bytes()
+        if len(class_bytes) < 8 or class_bytes[:4] != b"\xca\xfe\xba\xbe":
+            raise SystemExit(f"invalid {name} class file")
+        version = (
+            int.from_bytes(class_bytes[4:6], "big"),
+            int.from_bytes(class_bytes[6:8], "big"),
+        )
+        if version != (0, 48):
+            raise SystemExit(f"expected class version 48.0, got {version[1]}.{version[0]}: {name}")
+        classes[name] = class_bytes
 
     resource = large_resource()
     output = ROOT / "large-class-resource.jar"
     with ZipFile(output, "w", allowZip64=False) as archive:
         add_entry(archive, "META-INF/MANIFEST.MF", MANIFEST, ZIP_STORED)
-        add_entry(archive, "assets/ResourceMidlet.class", class_bytes, ZIP_STORED)
+        add_entry(archive, "assets/ResourceMidlet.class", classes["ResourceMidlet.class"], ZIP_STORED)
+        add_entry(
+            archive,
+            "assets/LargeResourceArrayMidlet.class",
+            classes["LargeResourceArrayMidlet.class"],
+            ZIP_STORED,
+        )
         add_entry(archive, "assets/data.bin", bytes((2, 5, 7)), ZIP_STORED)
         add_entry(archive, "root.bin", bytes((41,)), ZIP_STORED)
         add_entry(archive, "assets/large.bin", resource, ZIP_DEFLATED)
 
     print(f"Resource: {len(resource)} bytes, sha256={sha256(resource).hexdigest()}")
-    print(f"Class: {len(class_bytes)} bytes, sha256={sha256(class_bytes).hexdigest()}")
+    for name, class_bytes in classes.items():
+        print(f"{name}: {len(class_bytes)} bytes, sha256={sha256(class_bytes).hexdigest()}")
     data = output.read_bytes()
     print(f"JAR: {len(data)} bytes, sha256={sha256(data).hexdigest()}")
 
