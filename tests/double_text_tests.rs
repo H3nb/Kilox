@@ -19,6 +19,14 @@ const STRING: &[u8] = b"Ljava/lang/String;";
 const TRANSFER: &str = "KILOX_DOUBLE_TEXT_TRANSFER";
 
 #[test]
+fn guest_float_and_double_bit_conversions_preserve_contract_bits() {
+    let program = IntProgram::prepare_reference_program_from_bytes(CLASS, b"bitAnswer", b"()I")
+        .expect("prepare original CLDC 1.1 floating bit conversion fixture");
+    let mut machine = IntMachine::new(program);
+    assert_eq!(machine.run(2_000), Some(42));
+}
+
+#[test]
 fn singleton_double_text_binds_and_restores_guest_faults() {
     let program = IntProgram::prepare_reference_program_from_bytes(CLASS, b"answer", b"()I")
         .expect("prepare original Double conversion fixture");

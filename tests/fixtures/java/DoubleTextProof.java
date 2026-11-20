@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Original fixture for the CLDC 1.1 Double string conversion contract.
+// Original fixture for CLDC 1.1 scalar floating conversion contracts.
 public final class DoubleTextProof {
     private static String formatted;
     private static Object parseFault;
@@ -15,7 +15,42 @@ public final class DoubleTextProof {
         return expected.equals(actual);
     }
 
+    private static boolean bitConversions() {
+        if (Float.floatToIntBits(Float.intBitsToFloat(0x00000001)) != 0x00000001
+                || Float.floatToIntBits(Float.intBitsToFloat(0x3f800000)) != 0x3f800000
+                || Float.floatToIntBits(Float.intBitsToFloat(0x7f800000)) != 0x7f800000
+                || Float.floatToIntBits(Float.intBitsToFloat(0xff800000)) != 0xff800000
+                || Float.floatToIntBits(Float.intBitsToFloat(0)) != 0
+                || Float.floatToIntBits(Float.intBitsToFloat(0x80000000)) != 0x80000000
+                || Float.floatToIntBits(Float.intBitsToFloat(0x7fc00001)) != 0x7fc00000
+                || Float.floatToIntBits(Float.intBitsToFloat(0xff800001)) != 0x7fc00000) {
+            return false;
+        }
+        return Double.doubleToLongBits(Double.longBitsToDouble(0x0000000000000001L))
+                    == 0x0000000000000001L
+                && Double.doubleToLongBits(Double.longBitsToDouble(0x3ff0000000000000L))
+                    == 0x3ff0000000000000L
+                && Double.doubleToLongBits(Double.longBitsToDouble(0x7ff0000000000000L))
+                    == 0x7ff0000000000000L
+                && Double.doubleToLongBits(Double.longBitsToDouble(0xfff0000000000000L))
+                    == 0xfff0000000000000L
+                && Double.doubleToLongBits(Double.longBitsToDouble(0L)) == 0L
+                && Double.doubleToLongBits(Double.longBitsToDouble(0x8000000000000000L))
+                    == 0x8000000000000000L
+                && Double.doubleToLongBits(Double.longBitsToDouble(0x7ff8000000000001L))
+                    == 0x7ff8000000000000L
+                && Double.doubleToLongBits(Double.longBitsToDouble(0xfff0000000000001L))
+                    == 0x7ff8000000000000L;
+    }
+
+    public static int bitAnswer() {
+        return bitConversions() ? 42 : 0;
+    }
+
     public static int answer() {
+        if (bitAnswer() != 42) {
+            return 0;
+        }
         double signed = Double.parseDouble("-12.5");
         double dottedExponent = Double.parseDouble("  +.5e+2D  ");
         double suffix = Double.parseDouble("6.25f");

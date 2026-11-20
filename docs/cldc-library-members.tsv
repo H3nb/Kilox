@@ -244,7 +244,7 @@ java.lang.Double	field	NEGATIVE_INFINITY	D	public static final		-1d/0d	none	miss
 java.lang.Double	field	NaN	D	public static final		0d/0d	none	missing
 java.lang.Double	field	POSITIVE_INFINITY	D	public static final		1d/0d	none	missing
 java.lang.Double	method	byteValue	()B	public			none	missing
-java.lang.Double	method	doubleToLongBits	(D)J	public static			none	missing
+java.lang.Double	method	doubleToLongBits	(D)J	public static			scalar-bits	partial
 java.lang.Double	method	doubleValue	()D	public			none	missing
 java.lang.Double	method	equals	(Ljava/lang/Object;)Z	public			none	missing
 java.lang.Double	method	floatValue	()F	public			none	missing
@@ -254,7 +254,7 @@ java.lang.Double	method	isInfinite	()Z	public			none	missing
 java.lang.Double	method	isInfinite	(D)Z	public static			none	missing
 java.lang.Double	method	isNaN	()Z	public			none	missing
 java.lang.Double	method	isNaN	(D)Z	public static			none	missing
-java.lang.Double	method	longBitsToDouble	(J)D	public static			none	missing
+java.lang.Double	method	longBitsToDouble	(J)D	public static			scalar-bits	partial
 java.lang.Double	method	longValue	()J	public			none	missing
 java.lang.Double	method	parseDouble	(Ljava/lang/String;)D	public static	java.lang.NumberFormatException		decimal-parse	partial
 java.lang.Double	method	shortValue	()S	public			none	missing
@@ -275,10 +275,10 @@ java.lang.Float	field	POSITIVE_INFINITY	F	public static final		1f/0f	none	missin
 java.lang.Float	method	byteValue	()B	public			none	missing
 java.lang.Float	method	doubleValue	()D	public			none	missing
 java.lang.Float	method	equals	(Ljava/lang/Object;)Z	public			none	missing
-java.lang.Float	method	floatToIntBits	(F)I	public static			none	missing
+java.lang.Float	method	floatToIntBits	(F)I	public static			scalar-bits	partial
 java.lang.Float	method	floatValue	()F	public			none	missing
 java.lang.Float	method	hashCode	()I	public			none	missing
-java.lang.Float	method	intBitsToFloat	(I)F	public static			none	missing
+java.lang.Float	method	intBitsToFloat	(I)F	public static			scalar-bits	partial
 java.lang.Float	method	intValue	()I	public			none	missing
 java.lang.Float	method	isInfinite	()Z	public			none	missing
 java.lang.Float	method	isInfinite	(F)Z	public static			none	missing

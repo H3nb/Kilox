@@ -165,6 +165,7 @@ const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
 const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
 const DOUBLE_CLASS_NAME: &[u8] = b"java/lang/Double";
+const FLOAT_CLASS_NAME: &[u8] = b"java/lang/Float";
 pub(crate) const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 const CHECKPOINT_FORMAT_VERSION: u16 = 7;
 const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
@@ -677,6 +678,52 @@ impl DoubleTextCall {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScalarBitsCall {
+    FloatToIntBits,
+    IntBitsToFloat,
+    DoubleToLongBits,
+    LongBitsToDouble,
+}
+
+impl ScalarBitsCall {
+    fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        match (owner, name, descriptor) {
+            (FLOAT_CLASS_NAME, b"floatToIntBits", b"(F)I") => Some(Self::FloatToIntBits),
+            (FLOAT_CLASS_NAME, b"intBitsToFloat", b"(I)F") => Some(Self::IntBitsToFloat),
+            (DOUBLE_CLASS_NAME, b"doubleToLongBits", b"(D)J") => Some(Self::DoubleToLongBits),
+            (DOUBLE_CLASS_NAME, b"longBitsToDouble", b"(J)D") => Some(Self::LongBitsToDouble),
+            _ => None,
+        }
+    }
+
+    fn parameter(self) -> ValueType {
+        match self {
+            Self::FloatToIntBits => ValueType::Float,
+            Self::IntBitsToFloat => ValueType::Int,
+            Self::DoubleToLongBits => ValueType::Double,
+            Self::LongBitsToDouble => ValueType::Long,
+        }
+    }
+
+    fn result(self) -> ValueType {
+        match self {
+            Self::FloatToIntBits => ValueType::Int,
+            Self::IntBitsToFloat => ValueType::Float,
+            Self::DoubleToLongBits => ValueType::Long,
+            Self::LongBitsToDouble => ValueType::Double,
+        }
+    }
+
+    fn uses_float(self) -> bool {
+        matches!(self, Self::FloatToIntBits | Self::IntBitsToFloat)
+    }
+
+    fn uses_double(self) -> bool {
+        matches!(self, Self::DoubleToLongBits | Self::LongBitsToDouble)
+    }
+}
+
 impl Comparison {
     fn test(self, lhs: i32, rhs: i32) -> bool {
         match self {
@@ -704,6 +751,7 @@ enum Op {
     Random(random::Primitive),
     RandomBoundCheck,
     DoubleText(DoubleTextCall),
+    ScalarBits(ScalarBitsCall),
     BoxedIntegral(boxed_integral::Call),
     Math(MathCall),
     CurrentTimeMillis,
@@ -3374,6 +3422,15 @@ impl MethodProgram {
                     out.stack.push(verification_value_type(call.result()));
                     vec![index + 1]
                 }
+                Op::ScalarBits(call) => {
+                    if pop_type(&mut out.stack, instruction.pc)?
+                        != verification_value_type(call.parameter())
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(verification_value_type(call.result()));
+                    vec![index + 1]
+                }
                 Op::BoxedIntegral(call) => {
                     for argument in call.arguments().iter().rev() {
                         if !assignable_to(
@@ -5431,6 +5488,7 @@ impl IntProgram {
             || class.minor_version != 0
             || class_id_for_name(guest_name, b"").is_some()
             || guest_name == DOUBLE_CLASS_NAME
+            || guest_name == FLOAT_CLASS_NAME
             || guest_name == SYSTEM_CLASS_NAME
             || !class.interfaces.is_empty()
             || referenced_class_name(class, class.super_class, 0)? != OBJECT_NAME
@@ -5904,6 +5962,11 @@ impl IntProgram {
                         if let Some(call) = DoubleTextCall::resolve(owner, target_name, descriptor)
                         {
                             instruction.op = Op::DoubleText(call);
+                            continue;
+                        }
+                        if let Some(call) = ScalarBitsCall::resolve(owner, target_name, descriptor)
+                        {
+                            instruction.op = Op::ScalarBits(call);
                             continue;
                         }
                         if is_system_arraycopy(owner, target_name, descriptor) {
@@ -7086,6 +7149,7 @@ fn build_class_environment(
         }
         if environment.by_name.contains_key(name)
             || name == DOUBLE_CLASS_NAME
+            || name == FLOAT_CLASS_NAME
             || name == SYSTEM_CLASS_NAME
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
@@ -8137,6 +8201,10 @@ fn prepare_bundle_program(
                     }
                     if let Some(call) = DoubleTextCall::resolve(target_owner, name, descriptor) {
                         instruction.op = Op::DoubleText(call);
+                        continue;
+                    }
+                    if let Some(call) = ScalarBitsCall::resolve(target_owner, name, descriptor) {
+                        instruction.op = Op::ScalarBits(call);
                         continue;
                     }
                     if let Some(call) =
@@ -10998,6 +11066,36 @@ impl IntMachine {
         }
     }
 
+    fn call_scalar_bits(
+        &self,
+        call: ScalarBitsCall,
+        argument: Value,
+    ) -> Result<Value, ExecutionError> {
+        match (call, argument) {
+            (ScalarBitsCall::FloatToIntBits, Value::Float(bits)) => {
+                let bits = if bits & 0x7f80_0000 == 0x7f80_0000 && bits & 0x007f_ffff != 0 {
+                    0x7fc0_0000
+                } else {
+                    bits
+                };
+                Ok(Value::Int(bits as i32))
+            }
+            (ScalarBitsCall::IntBitsToFloat, Value::Int(bits)) => Ok(Value::Float(bits as u32)),
+            (ScalarBitsCall::DoubleToLongBits, Value::Double(bits)) => {
+                let bits = if bits & 0x7ff0_0000_0000_0000 == 0x7ff0_0000_0000_0000
+                    && bits & 0x000f_ffff_ffff_ffff != 0
+                {
+                    0x7ff8_0000_0000_0000
+                } else {
+                    bits
+                };
+                Ok(Value::Long(bits as i64))
+            }
+            (ScalarBitsCall::LongBitsToDouble, Value::Long(bits)) => Ok(Value::Double(bits as u64)),
+            _ => Err(ExecutionError::InvalidHeapState),
+        }
+    }
+
     fn exception_route(
         &self,
         mut thrown_class: ClassId,
@@ -12064,7 +12162,10 @@ impl IntMachine {
         if instruction.op == Op::RandomBoundCheck {
             return self.step_random_bound_check(current, instruction.pc, owns_monitor);
         }
-        if matches!(instruction.op, Op::DoubleText(_) | Op::BoxedIntegral(_)) {
+        if matches!(
+            instruction.op,
+            Op::DoubleText(_) | Op::ScalarBits(_) | Op::BoxedIntegral(_)
+        ) {
             let stack = &self.frames[current].stack;
             let count = match instruction.op {
                 Op::BoxedIntegral(call) => call.arguments().len(),
@@ -12075,6 +12176,9 @@ impl IntMachine {
             arguments[..count].copy_from_slice(&stack[start..]);
             let result = match instruction.op {
                 Op::DoubleText(call) => self.call_double_text(call, arguments[0]),
+                Op::ScalarBits(call) => self
+                    .call_scalar_bits(call, arguments[0])
+                    .map_err(StringFault::Host),
                 Op::BoxedIntegral(call) => self.call_boxed_integral(call, &arguments[..count]),
                 _ => unreachable!(),
             };
@@ -12963,6 +13067,7 @@ impl IntMachine {
             | Op::Random(_)
             | Op::RandomBoundCheck
             | Op::DoubleText(_)
+            | Op::ScalarBits(_)
             | Op::BoxedIntegral(_)
             | Op::StringInit(_)
             | Op::StringBufferInit(_)
@@ -16557,6 +16662,7 @@ fn uses_floats(program: &IntProgram) -> bool {
                 || method.instructions.iter().any(|instruction| {
                     matches!(instruction.op, Op::Math(call) if call.value_type() == ValueType::Float)
                         || matches!(instruction.op, Op::BoxedIntegral(call) if call.result() == ValueType::Float)
+                        || matches!(instruction.op, Op::ScalarBits(call) if call.uses_float())
                         || matches!(
                         instruction.op,
                         Op::PushFloat(_)
@@ -16594,6 +16700,7 @@ fn uses_doubles(program: &IntProgram) -> bool {
                 || method.instructions.iter().any(|instruction| {
                     matches!(instruction.op, Op::Math(call) if call.value_type() == ValueType::Double)
                         || matches!(instruction.op, Op::BoxedIntegral(call) if call.result() == ValueType::Double)
+                        || matches!(instruction.op, Op::ScalarBits(call) if call.uses_double())
                         || matches!(
                         instruction.op,
                         Op::PushDouble(_)
