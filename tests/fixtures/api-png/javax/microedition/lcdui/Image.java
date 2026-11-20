@@ -4,6 +4,7 @@ package javax.microedition.lcdui;
 public class Image {
     private Image() {}
     public static native Image createImage(byte[] data, int offset, int length);
+    public static native Image createImage(java.io.InputStream stream) throws java.io.IOException;
     public static native Image createImage(int width, int height);
     public native int getWidth();
     public native int getHeight();

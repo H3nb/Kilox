@@ -2,6 +2,126 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/ImageStreamMidlet.class",
+      "sources": [
+        {
+          "path": "java/ImageStreamMidlet.java",
+          "sha256": "085898a248724e01449ce8ab390498ca52d1d136cbeed1d995e3db5900555e03"
+        },
+        {
+          "path": "java/BareImageStream.java",
+          "sha256": "ab1becc5744fcb86eab16d580f42c8d57115cd93240024f4f1bd6886ef6d1ebb"
+        },
+        {
+          "path": "api-png/javax/microedition/lcdui/Image.java",
+          "sha256": "3b9c8f896278946a09ff7aaca821b48abe22ef5ade46959e065332a98a02f733"
+        },
+        {
+          "path": "api-png/javax/microedition/lcdui/Graphics.java",
+          "sha256": "742710dd8f44f19df8890c54ca4fd17d1319ad2be58ba3e4cae5fdf2ee12f3b1"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDP PNG stream fixture and compile-only API declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/image-stream-classes tests/fixtures/java/ImageStreamMidlet.java tests/fixtures/java/BareImageStream.java tests/fixtures/api-png/javax/microedition/lcdui/Image.java tests/fixtures/api-png/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy imageprobe/ImageStreamMidlet.class to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1444,
+      "sha256": "1db53b1364ffdd2e6220ceef1160f2b5ab6964c681f3864c9e60f352c52e8842",
+      "expected": "MIDlet reads the original packaged PNG through a guest stream, checks that the stream stays open and the following sentinel is readable, checks exact pixels, and catches null, I/O, truncated PNG and CRC faults. Fresh-process resume produces the same final checkpoint.",
+      "specification": "MIDP 2.0 Image.createImage(InputStream), CLDC 1.1 InputStream, and PNG 1.0 framing (RFC 2083 §3 and §4.1.4)."
+    },
+    {
+      "path": "compiled/ImageInput.class",
+      "sources": [
+        {
+          "path": "java/ImageStreamMidlet.java",
+          "sha256": "085898a248724e01449ce8ab390498ca52d1d136cbeed1d995e3db5900555e03"
+        },
+        {
+          "path": "java/BareImageStream.java",
+          "sha256": "ab1becc5744fcb86eab16d580f42c8d57115cd93240024f4f1bd6886ef6d1ebb"
+        },
+        {
+          "path": "api-png/javax/microedition/lcdui/Image.java",
+          "sha256": "3b9c8f896278946a09ff7aaca821b48abe22ef5ade46959e065332a98a02f733"
+        },
+        {
+          "path": "api-png/javax/microedition/lcdui/Graphics.java",
+          "sha256": "742710dd8f44f19df8890c54ca4fd17d1319ad2be58ba3e4cae5fdf2ee12f3b1"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDP PNG stream fixture and compile-only API declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/image-stream-classes tests/fixtures/java/ImageStreamMidlet.java tests/fixtures/java/BareImageStream.java tests/fixtures/api-png/javax/microedition/lcdui/Image.java tests/fixtures/api-png/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy imageprobe/ImageInput.class to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 900,
+      "sha256": "38d0345cc9588c84968b9f290dcbcac13d0201ceda4f16a69142536f0025696c",
+      "expected": "Returns one zero bulk result, then short reads, and sleeps while the IEND header crosses the first VM buffer boundary. A second instance throws the caller-supplied IOException object.",
+      "specification": "MIDP 2.0 Image.createImage(InputStream), CLDC 1.1 InputStream, and PNG 1.0 framing (RFC 2083 §3 and §4.1.4)."
+    },
+    {
+      "path": "compiled/BareImageStream.class",
+      "sources": [
+        {
+          "path": "java/ImageStreamMidlet.java",
+          "sha256": "085898a248724e01449ce8ab390498ca52d1d136cbeed1d995e3db5900555e03"
+        },
+        {
+          "path": "java/BareImageStream.java",
+          "sha256": "ab1becc5744fcb86eab16d580f42c8d57115cd93240024f4f1bd6886ef6d1ebb"
+        },
+        {
+          "path": "api-png/javax/microedition/lcdui/Image.java",
+          "sha256": "3b9c8f896278946a09ff7aaca821b48abe22ef5ade46959e065332a98a02f733"
+        },
+        {
+          "path": "api-png/javax/microedition/lcdui/Graphics.java",
+          "sha256": "742710dd8f44f19df8890c54ca4fd17d1319ad2be58ba3e4cae5fdf2ee12f3b1"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDP PNG stream fixture and compile-only API declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/image-stream-classes tests/fixtures/java/ImageStreamMidlet.java tests/fixtures/java/BareImageStream.java tests/fixtures/api-png/javax/microedition/lcdui/Image.java tests/fixtures/api-png/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy imageprobe/BareImageStream.class to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 396,
+      "sha256": "b098673b5ccf2500392db6217460b80646eb5535643e298a9d9be850de9fb6bc",
+      "expected": "rejectNull returns 42 after catching NullPointerException in a bundle containing no concrete stream class.",
+      "specification": "MIDP 2.0 Image.createImage(InputStream), CLDC 1.1 InputStream, and PNG 1.0 framing (RFC 2083 §3 and §4.1.4)."
+    },
+    {
       "path": "compiled/ListenerMidlet.class",
       "sources": [
         {
@@ -3387,7 +3507,7 @@
         },
         {
           "path": "api-png/javax/microedition/lcdui/Image.java",
-          "sha256": "8452171246e97e9a9fa1094117ba07e96ada9b50afbef92ddb24da07b6ec94fa"
+          "sha256": "3b9c8f896278946a09ff7aaca821b48abe22ef5ade46959e065332a98a02f733"
         },
         {
           "path": "api-png/javax/microedition/lcdui/Graphics.java",
@@ -3476,9 +3596,9 @@
         },
         {
           "path": "api-png/javax/microedition/lcdui/Image.java",
-          "bytes": 605,
-          "sha256": "8452171246e97e9a9fa1094117ba07e96ada9b50afbef92ddb24da07b6ec94fa",
-          "compiler_input_sha256": "8452171246e97e9a9fa1094117ba07e96ada9b50afbef92ddb24da07b6ec94fa"
+          "bytes": 704,
+          "sha256": "3b9c8f896278946a09ff7aaca821b48abe22ef5ade46959e065332a98a02f733",
+          "compiler_input_sha256": "3b9c8f896278946a09ff7aaca821b48abe22ef5ade46959e065332a98a02f733"
         }
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF; exact compiler inputs staged with these bytes",

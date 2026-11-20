@@ -432,14 +432,14 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-DOTTED strokes, arcs, resource/stream image factories, high-level screens,
+DOTTED strokes, arcs, resource-name image factories, high-level screens,
 serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
 ## Bounded guest Image/Graphics binding
 
 The closed-bundle paths admit exact standard calls to Image.createImage(II),
-createImage([BII),
+createImage([BII), createImage(InputStream),
 createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
 isMutable. Graphics admits fillRect(IIII), drawLine(IIII), drawRect(IIII),
 fillTriangle(IIIIII), setColor(I), setColor(III),
@@ -493,8 +493,36 @@ Image pixels/mutability and ordinary array records suffice for checkpointing;
 no object body, wire version, or guest descriptor family is added. Original
 fixtures exercise pre/post-factory and native-fault restoration in separate
 processes, plus pressure collection with a live byte source, unchanged failed
-instructions, immutable readback and drawing. This does not admit resource-name
-or InputStream overloads, broader scalar signatures, or full LCDUI support.
+instructions, immutable readback and drawing.
+
+### InputStream factory
+
+`Image.createImage(InputStream)` dispatches the stream's virtual bulk
+`read(byte[], int, int)` from prepared VM frames. A zero bulk result triggers
+one single-byte read. Short reads advance by the reported byte count. The
+reader consumes a PNG through the CRC of its `IEND` chunk and leaves the
+stream open. A null stream throws `NullPointerException`. InputStream I/O
+exceptions propagate with their identity. Truncation, invalid byte counts
+and malformed PNG data throw `IOException`. The decoder produces an
+immutable Image under the same pixel and decoder resource budgets as the
+byte-array factory.
+[MIDP Image API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html)
+[PNG 1.0 chunk framing](https://www.rfc-editor.org/rfc/rfc2083.html#section-3)
+
+The read frames retain the stream, byte count and lazily allocated 16 KiB
+heap buffers. The ordinary array budget bounds aggregate guest payload and
+the PNG backend caps encoded data at 4 MiB. The checkpoint validator checks
+the active frame's buffer references before restore. The decoder uses a
+transient Rust buffer after reading completes. An original MIDP fixture
+restores while a guest read is sleeping across a PNG chunk header boundary,
+then checks pixels, the following stream byte and the resulting checkpoint
+in a fresh process. [Stream image tests](../tests/image_stream_tests.rs)
+
+Encoded factories currently support PNG. Baseline JPEG is an additional
+MIDP 2.1 requirement. The resource-name factory remains open.
+[JSR 118 MIDP 2.1 maintenance change 38](https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf)
+
+### Graphics state and drawing
 
 The host can pass a timeline-scoped Graphics handle to an exact prepared guest
 callback, including an inherited protected implementation. The

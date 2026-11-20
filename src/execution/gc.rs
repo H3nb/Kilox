@@ -128,6 +128,11 @@ pub(super) fn allocation_need(
             ))
         }
         Op::Lcdui(call) => {
+            if let LcduiCall::StreamImage(stream_call) = call {
+                let count = call.parameters().len();
+                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
+                return image_stream::allocation_need(stream_call, args, objects);
+            }
             if call == LcduiCall::CreateEncodedImage {
                 let count = call.parameters().len();
                 let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;

@@ -312,6 +312,7 @@ pub(super) fn virtual_site(
         .map(|class| class.id)
         .collect();
     let mut targets = Vec::new();
+    let mut concrete_receiver = false;
     for receiver in receivers {
         let info = queue.environment.class(receiver).unwrap();
         if info.is_abstract
@@ -320,6 +321,7 @@ pub(super) fn virtual_site(
         {
             continue;
         }
+        concrete_receiver = true;
         let Some((owner, index)) =
             select_class_implementation(queue.environment, receiver, name, descriptor)
         else {
@@ -336,7 +338,11 @@ pub(super) fn virtual_site(
         let target = enqueue_bundle_method(owner, index, queue, pc)?;
         targets.push((receiver, target));
     }
-    if targets.is_empty() {
+    // A declared call still links when the bundle has no concrete receiver.
+    if targets.is_empty()
+        && (concrete_receiver
+            || resolve_symbolic_method(queue.environment, stream, name, descriptor).is_none())
+    {
         return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
     }
     let id = queue.call_sites.len();

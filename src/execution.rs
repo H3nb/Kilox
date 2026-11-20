@@ -26,6 +26,7 @@ mod form_render;
 mod game_canvas;
 mod game_canvas_binding;
 mod gc;
+mod image_stream;
 mod java_thread;
 mod lcdui;
 mod list;
@@ -7972,6 +7973,21 @@ fn prepare_bundle_program(
                     }
                     if let Some(call) = RmsCall::resolve(target_owner, name, descriptor, true) {
                         instruction.op = Op::RmsCall(call);
+                        continue;
+                    }
+                    if image_stream::resolves(target_owner, name, descriptor) {
+                        let mut queue = BundleMethodQueue {
+                            class_files,
+                            environment: &mut environment,
+                            methods: &mut methods,
+                            queued: &mut pending,
+                            method_ids: &mut method_ids,
+                            user_method_count: &mut user_method_count,
+                            fields: &mut fields,
+                            call_sites: &mut call_sites,
+                        };
+                        instruction.op =
+                            Op::Call(image_stream::enqueue(&mut queue, instruction.pc)?);
                         continue;
                     }
                     if let Some(call) = LcduiCall::resolve(target_owner, name, descriptor, true) {
@@ -17054,6 +17070,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                 method.owner == ClassId::DataOutputStream
                     || timer::is_class(method.owner)
                     || media::generated(method)
+                    || image_stream::generated(method)
                     || boxed_integral::Kind::of_class(method.owner).is_some()
             })
             .count()
@@ -17302,8 +17319,9 @@ fn validate_checkpoint_state(
         for ((position, request), shape) in requests.iter().zip(shapes.iter()) {
             match *request {
                 RequestedFact::Frame(frame_index) => {
+                    let frame = &frames[frame_index];
                     validate_frame_against_shape(
-                        &frames[frame_index],
+                        frame,
                         shape,
                         program,
                         objects,
@@ -17312,6 +17330,7 @@ fn validate_checkpoint_state(
                                 class_init::driver(&program.methods[child.method])
                             }),
                     )?;
+                    image_stream::validate_frame(frame, method, objects)?;
                 }
                 RequestedFact::Caller(child_index) => {
                     let parent_index = child_index - 1;
@@ -17585,7 +17604,8 @@ fn validate_scheduler_checkpoint_state(
                 || game_canvas_binding::resumable_frame(method)
                 || java_thread::resumable_frame(method)
                 || timer::resumable_frame(method)
-                || media::generated(method))
+                || media::generated(method)
+                || image_stream::generated(method))
                 || method.constructor
                 || method.native_hook.is_some()
                 || frame.constructor_super_initialized
@@ -17916,6 +17936,7 @@ fn validate_scheduler_checkpoint_state(
                         objects,
                         check_stack,
                     )?;
+                    image_stream::validate_frame(frame, method, objects)?;
                     if pending_result {
                         let Some((VerificationValue::Int, prefix)) = shape.stack.split_last()
                         else {
@@ -18012,6 +18033,7 @@ fn validate_throwable_trace(
             && !java_thread::generated(method)
             && !timer::resumable_frame(method)
             && !media::generated(method)
+            && !image_stream::generated(method)
             && !class_reflection::is_factory(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);

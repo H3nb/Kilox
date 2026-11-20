@@ -29,6 +29,7 @@ pub(super) fn is_lcdui_class(class: ClassId) -> bool {
 pub(super) enum LcduiCall {
     Ui(super::ui::UiCall),
     Text(super::font::TextCall),
+    StreamImage(super::image_stream::Call),
     CreateImage,
     CreateEncodedImage,
     CreateRgbImage,
@@ -191,7 +192,8 @@ impl LcduiCall {
         }
         matches!(
             self,
-            Self::CreateImage
+            Self::StreamImage(_)
+                | Self::CreateImage
                 | Self::CreateEncodedImage
                 | Self::CreateRgbImage
                 | Self::Ui(super::ui::UiCall::GetDisplay)
@@ -202,7 +204,8 @@ impl LcduiCall {
         match self {
             Self::Ui(call) => call.owner(),
             Self::Text(call) => call.owner(),
-            Self::CreateImage
+            Self::StreamImage(_)
+            | Self::CreateImage
             | Self::CreateEncodedImage
             | Self::CreateRgbImage
             | Self::GetGraphics
@@ -219,6 +222,7 @@ impl LcduiCall {
         match self {
             Self::Ui(call) => call.parameters(),
             Self::Text(call) => call.parameters(),
+            Self::StreamImage(call) => call.parameters(),
             Self::CreateImage | Self::Translate => &[Int, Int],
             Self::CreateEncodedImage => &[Reference(ClassId::ByteArray), Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
@@ -257,6 +261,9 @@ impl LcduiCall {
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
+        if let Self::StreamImage(call) = self {
+            return call.can_throw(class);
+        }
         if let Self::Text(call) = self {
             return call.can_throw(class);
         }
@@ -301,6 +308,7 @@ impl LcduiCall {
         match self {
             Self::Ui(call) => call.result(),
             Self::Text(call) => call.result(),
+            Self::StreamImage(call) => call.result(),
             Self::CreateImage | Self::CreateEncodedImage | Self::CreateRgbImage => {
                 Some(ValueType::Reference(ClassId::Image))
             }
@@ -397,7 +405,7 @@ pub(super) fn encoded_image_allocation(
     }
 }
 
-fn png_error(error: PngDecodeError) -> LcduiFault {
+pub(super) fn png_error(error: PngDecodeError) -> LcduiFault {
     match error {
         PngDecodeError::InvalidData => LcduiFault::Guest(ClassId::IllegalArgumentException),
         PngDecodeError::LimitsExceeded => ExecutionError::ImageLimitExceeded.into(),
@@ -566,7 +574,7 @@ impl IntMachine {
         Value::Object(id)
     }
 
-    fn check_image_budget(&self, width: i32, height: i32) -> Result<(), LcduiFault> {
+    pub(super) fn check_image_budget(&self, width: i32, height: i32) -> Result<(), LcduiFault> {
         let pixels = (width as u64)
             .checked_mul(height as u64)
             .filter(|count| *count <= MAX_PIXELS as u64)
@@ -624,6 +632,9 @@ impl IntMachine {
         arguments: &[Value],
         context_id: Option<u64>,
     ) -> Result<Option<Value>, LcduiFault> {
+        if let LcduiCall::StreamImage(call) = call {
+            return self.call_image_stream(call, arguments);
+        }
         if let LcduiCall::Ui(call) = call {
             return self.call_ui(call, arguments);
         }

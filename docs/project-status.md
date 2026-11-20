@@ -146,6 +146,10 @@ Windows MSVC.
   can render PCM with the restored offset, gain and loop count. A separate
   MIDlet resumes a sleeping PlayerListener, then receives queued loop,
   stop, volume and close notifications in order.
+- [LCDUI Image from InputStream](graphics-lcdui-contract.md#inputstream-factory)
+  decodes PNG through guest virtual reads, including suspended and short
+  reads. A fresh process restores while a chunk header is split between
+  buffers and returns the same pixels and checkpoint.
 - [LCDUI Font and text](graphics-lcdui-contract.md#guest-font-and-graphics-text)
   use the bundled bitmap for metrics and Canvas or image drawing. An
   original MIDlet retains an image font across collection and resumes a
@@ -533,9 +537,9 @@ survive validated restore and detached forks. Original fresh-process
 continuations cover drawing, caught native faults and generic/MIDlet callbacks.
 The byte-array Image factory now decodes bounded PNG data into immutable
 pixels, with range/fault checks and GC preflight. Separate processes restore
-before/after the factory and after caught native faults. The bounded
-Canvas/display controller is described below; fonts and resource/stream image
-factories remain open. The
+before/after the factory and after caught native faults. PNG loading from
+`InputStream` also preserves a suspended guest read across restore. The
+resource-name factory and baseline JPEG remain open. The
 [graphics contract](graphics-lcdui-contract.md#bounded-guest-imagegraphics-binding)
 defines this partial binding.
 
