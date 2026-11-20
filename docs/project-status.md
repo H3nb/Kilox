@@ -83,8 +83,9 @@ Windows MSVC.
   and both constants. A fresh process restores signed zero, the integer
   minima and Math's runtime type before continuing the guest calculations.
 - [StringBuffer](cldc-library-coverage.md#mutable-stringbuffer) supports
-  empty construction, append of guest Strings and conversion to immutable
-  Strings. A fresh process resumes an append blocked at the buffer's monitor.
+  empty construction, append of String, char, boolean, int and long values,
+  and conversion to immutable Strings. A fresh process resumes an append
+  of the minimum long blocked at the buffer's monitor.
 - `String.equalsIgnoreCase(String)` compares UTF-16 code units using the
   default CLDC Latin-1 case pairs. A fresh process restores the compared
   Strings and the exception thrown by a call on a null receiver.

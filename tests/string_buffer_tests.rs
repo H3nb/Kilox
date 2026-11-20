@@ -117,6 +117,12 @@ fn reach_blocked_append(vm: &mut HeadlessSession<'_>) {
         vm.scheduler().thread_state(blocked[0]),
         Some(SchedulerThreadState::BlockedOnMonitor(_))
     ));
+    let append_frame = vm.scheduler().thread_frames(blocked[0]).unwrap().len() - 1;
+    assert_eq!(
+        vm.scheduler()
+            .thread_frame_method_signature(blocked[0], append_frame),
+        Some((&b"append"[..], &b"(J)Ljava/lang/StringBuffer;"[..]))
+    );
     assert_eq!(
         vm.scheduler().thread_state(owner),
         Some(SchedulerThreadState::WaitingForTimer {
@@ -223,14 +229,20 @@ fn stringbuffer_contention_checkpoint_worker() {
     let mut vm = contention_session();
     if mode == "produce" {
         reach_blocked_append(&mut vm);
-        fs::write(path, vm.checkpoint().unwrap()).unwrap();
+        fs::write(&path, vm.checkpoint().unwrap()).unwrap();
+        finish_contention(&mut vm);
+        fs::write(path.with_extension("final"), vm.checkpoint().unwrap()).unwrap();
     } else {
         assert_eq!(mode, "restore");
-        let image = fs::read(path).unwrap();
+        let image = fs::read(&path).unwrap();
         vm.restore_checkpoint(&image).unwrap();
         assert_eq!(vm.checkpoint().unwrap(), image);
         reach_blocked_append(&mut vm);
         finish_contention(&mut vm);
+        assert_eq!(
+            vm.checkpoint().unwrap(),
+            fs::read(path.with_extension("final")).unwrap()
+        );
     }
 }
 
@@ -251,5 +263,6 @@ fn contended_append_checkpoint_restores_and_resumes_in_a_fresh_process() {
         "restore",
         &path,
     );
+    fs::remove_file(path.with_extension("final")).unwrap();
     fs::remove_file(path).unwrap();
 }

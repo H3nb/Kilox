@@ -32,13 +32,22 @@ pub fn integer_to_binary_string(value: i32) -> Result<JavaString, StringError> {
     format_magnitude(u64::from(value as u32), 2, false)
 }
 
-fn format_magnitude(
+fn format_magnitude(magnitude: u64, radix: u32, negative: bool) -> Result<JavaString, StringError> {
+    let mut units = [0u16; 65];
+    JavaString::from_units(magnitude_units(&mut units, magnitude, radix, negative))
+}
+
+pub(crate) fn decimal_units(units: &mut [u16; 65], value: i64) -> &[u16] {
+    magnitude_units(units, value.unsigned_abs(), 10, value < 0)
+}
+
+fn magnitude_units(
+    units: &mut [u16; 65],
     mut magnitude: u64,
     radix: u32,
     negative: bool,
-) -> Result<JavaString, StringError> {
+) -> &[u16] {
     // 64 binary digits and one sign cover every admitted signed/unsigned value.
-    let mut units = [0u16; 65];
     let mut begin = units.len();
     loop {
         let digit = (magnitude % u64::from(radix)) as u16;
@@ -57,5 +66,5 @@ fn format_magnitude(
         begin -= 1;
         units[begin] = u16::from(b'-');
     }
-    JavaString::from_units(&units[begin..])
+    &units[begin..]
 }

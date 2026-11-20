@@ -10,7 +10,7 @@ public final class StringBufferContentionAppender extends Thread {
             Thread.yield();
         }
         StringBufferProof.appendStarted = 1;
-        StringBufferProof.sharedBuffer.append("!");
+        StringBufferProof.sharedBuffer.append(-9223372036854775808L);
         StringBufferProof.appendCompleted = 1;
     }
 }

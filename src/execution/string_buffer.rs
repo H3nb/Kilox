@@ -2,31 +2,52 @@
 //! Bounded CLDC StringBuffer storage and the supported guest bindings.
 
 use super::*;
+use crate::class_library::integral;
 
 pub(super) const MAX_BUFFER_BYTES: usize = 1024 * 1024;
 pub(super) const DEFAULT_CAPACITY: usize = 16;
-pub(super) const METHOD_ALLOWANCE: usize = 3;
+pub(super) const METHOD_ALLOWANCE: usize = 1 + CALLS.len();
 
 const MAX_CAPACITY: usize = MAX_BUFFER_BYTES / 2;
 const NULL_UNITS: [u16; 4] = [b'n' as u16, b'u' as u16, b'l' as u16, b'l' as u16];
+const TRUE_UNITS: &[u16] = &[b't' as u16, b'r' as u16, b'u' as u16, b'e' as u16];
+const FALSE_UNITS: &[u16] = &[
+    b'f' as u16,
+    b'a' as u16,
+    b'l' as u16,
+    b's' as u16,
+    b'e' as u16,
+];
 const PUBLIC_SYNCHRONIZED: u16 = 0x0021;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
     AppendString,
     ToString,
+    AppendChar,
+    AppendBoolean,
+    AppendInt,
+    AppendLong,
 }
+
+const CALLS: &[Call] = &[
+    Call::AppendString,
+    Call::ToString,
+    Call::AppendChar,
+    Call::AppendBoolean,
+    Call::AppendInt,
+    Call::AppendLong,
+];
 
 impl Call {
     pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         if owner != b"java/lang/StringBuffer" {
             return None;
         }
-        Some(match (name, descriptor) {
-            (b"append", b"(Ljava/lang/String;)Ljava/lang/StringBuffer;") => Self::AppendString,
-            (b"toString", b"()Ljava/lang/String;") => Self::ToString,
-            _ => return None,
-        })
+        CALLS
+            .iter()
+            .copied()
+            .find(|call| call.signature() == (name, descriptor))
     }
 
     pub(super) fn owner(self) -> ClassId {
@@ -37,6 +58,10 @@ impl Call {
         match self {
             Self::AppendString => (b"append", b"(Ljava/lang/String;)Ljava/lang/StringBuffer;"),
             Self::ToString => (b"toString", b"()Ljava/lang/String;"),
+            Self::AppendChar => (b"append", b"(C)Ljava/lang/StringBuffer;"),
+            Self::AppendBoolean => (b"append", b"(Z)Ljava/lang/StringBuffer;"),
+            Self::AppendInt => (b"append", b"(I)Ljava/lang/StringBuffer;"),
+            Self::AppendLong => (b"append", b"(J)Ljava/lang/StringBuffer;"),
         }
     }
 
@@ -44,6 +69,8 @@ impl Call {
     pub(super) fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::AppendString => &[ValueType::Reference(ClassId::String)],
+            Self::AppendChar | Self::AppendBoolean | Self::AppendInt => &[ValueType::Int],
+            Self::AppendLong => &[ValueType::Long],
             Self::ToString => &[],
         }
     }
@@ -54,8 +81,8 @@ impl Call {
 
     fn return_class(self) -> ClassId {
         match self {
-            Self::AppendString => ClassId::StringBuffer,
             Self::ToString => ClassId::String,
+            _ => ClassId::StringBuffer,
         }
     }
 
@@ -68,26 +95,21 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     let class = environment
         .class_mut(ClassId::StringBuffer)
         .expect("StringBuffer bootstrap class");
-    class.methods.extend([
+    class.methods.push(MethodDeclaration {
+        name: b"<init>".to_vec(),
+        descriptor: b"()V".to_vec(),
+        access_flags: 0x0001,
+        program_method: None,
+    });
+    class.methods.extend(CALLS.iter().map(|call| {
+        let (name, descriptor) = call.signature();
         MethodDeclaration {
-            name: b"<init>".to_vec(),
-            descriptor: b"()V".to_vec(),
-            access_flags: 0x0001,
-            program_method: None,
-        },
-        MethodDeclaration {
-            name: b"append".to_vec(),
-            descriptor: b"(Ljava/lang/String;)Ljava/lang/StringBuffer;".to_vec(),
+            name: name.to_vec(),
+            descriptor: descriptor.to_vec(),
             access_flags: PUBLIC_SYNCHRONIZED,
             program_method: None,
-        },
-        MethodDeclaration {
-            name: b"toString".to_vec(),
-            descriptor: b"()Ljava/lang/String;".to_vec(),
-            access_flags: PUBLIC_SYNCHRONIZED,
-            program_method: None,
-        },
-    ]);
+        }
+    }));
 }
 
 fn method_kind(method: &MethodProgram) -> Option<Call> {
@@ -127,10 +149,12 @@ pub(super) fn valid_wrapper_receiver(
     };
     // Each wrapper is straight-line and never changes its receiver or argument.
     match instruction.op {
-        Op::MonitorEnter | Op::LoadReference(1) | Op::StringBuffer(Call::ToString) => {
-            frame.stack.first() == Some(&receiver)
-        }
-        Op::StringBuffer(Call::AppendString) => {
+        Op::MonitorEnter
+        | Op::LoadReference(1)
+        | Op::LoadInt(1)
+        | Op::LoadLong(1)
+        | Op::StringBuffer(Call::ToString) => frame.stack.first() == Some(&receiver),
+        Op::StringBuffer(_) => {
             frame.stack.first() == Some(&receiver)
                 && frame.stack.get(1).copied() == frame.locals.get(1).copied().flatten()
         }
@@ -229,8 +253,11 @@ fn call_target(
 fn build_method(call: Call) -> MethodProgram {
     let (name, descriptor) = call.signature();
     let mut ops = vec![Op::LoadReference(0), Op::MonitorEnter, Op::LoadReference(0)];
-    if call == Call::AppendString {
-        ops.push(Op::LoadReference(1));
+    match call {
+        Call::AppendString => ops.push(Op::LoadReference(1)),
+        Call::AppendChar | Call::AppendBoolean | Call::AppendInt => ops.push(Op::LoadInt(1)),
+        Call::AppendLong => ops.push(Op::LoadLong(1)),
+        Call::ToString => {}
     }
     ops.extend([
         Op::StringBuffer(call),
@@ -239,6 +266,10 @@ fn build_method(call: Call) -> MethodProgram {
         Op::ReturnReference,
     ]);
     let parameters = call.parameters().to_vec();
+    let parameter_slots = parameters
+        .iter()
+        .map(|value| value.local_slots())
+        .sum::<usize>();
     let code_len = ops.len();
     MethodProgram {
         instructions: ops
@@ -247,8 +278,8 @@ fn build_method(call: Call) -> MethodProgram {
             .map(|(pc, op)| Instruction { pc, op })
             .collect(),
         code_len,
-        max_stack: 2,
-        max_locals: 1 + parameters.len(),
+        max_stack: (1 + parameter_slots).max(2),
+        max_locals: 1 + parameter_slots,
         parameters,
         return_type: ReturnType::Reference(call.return_class()),
         owner: ClassId::StringBuffer,
@@ -309,6 +340,25 @@ pub(super) fn uses(program: &IntProgram) -> bool {
         .any(|instruction| matches!(instruction.op, Op::StringBuffer(_) | Op::StringBufferInit))
 }
 
+fn primitive_units(call: Call, value: Value, scratch: &mut [u16; 65]) -> &[u16] {
+    match (call, value) {
+        (Call::AppendChar, Value::Int(value)) => {
+            scratch[0] = value as u16;
+            &scratch[..1]
+        }
+        (Call::AppendBoolean, Value::Int(value)) => {
+            if value & 1 != 0 {
+                TRUE_UNITS
+            } else {
+                FALSE_UNITS
+            }
+        }
+        (Call::AppendInt, Value::Int(value)) => integral::decimal_units(scratch, i64::from(value)),
+        (Call::AppendLong, Value::Long(value)) => integral::decimal_units(scratch, value),
+        _ => unreachable!("verified primitive append argument"),
+    }
+}
+
 pub(super) fn allocation_need(
     program: &IntProgram,
     frame: &IntFrame,
@@ -328,10 +378,10 @@ pub(super) fn allocation_need(
             let ObjectBody::StringBuffer(state) = &object.body else {
                 return gc::AllocationNeed::Object;
             };
-            match call {
+            let append_length = match call {
                 Call::AppendString => {
                     let argument = frame.stack.last().copied().unwrap_or(Value::Null);
-                    let append_length = match argument {
+                    match argument {
                         Value::Null => NULL_UNITS.len(),
                         Value::Object(id) => heap_object(objects, id)
                             .and_then(|object| match &object.body {
@@ -340,19 +390,23 @@ pub(super) fn allocation_need(
                             })
                             .unwrap_or(0),
                         _ => 0,
-                    };
-                    state
-                        .capacity_after_append(append_length)
-                        .ok()
-                        .map(|capacity| {
-                            gc::AllocationNeed::StringBuffer(
-                                capacity.saturating_sub(state.capacity) * 2,
-                            )
-                        })
-                        .unwrap_or(gc::AllocationNeed::StringBuffer(MAX_BUFFER_BYTES))
+                    }
                 }
-                Call::ToString => gc::AllocationNeed::String(state.units.len().saturating_mul(2)),
-            }
+                Call::ToString => {
+                    return gc::AllocationNeed::String(state.units.len().saturating_mul(2));
+                }
+                primitive @ (Call::AppendChar
+                | Call::AppendBoolean
+                | Call::AppendInt
+                | Call::AppendLong) => {
+                    primitive_units(primitive, frame.stack[receiver_position + 1], &mut [0; 65])
+                        .len()
+                }
+            };
+            state
+                .capacity_after_append(append_length)
+                .map(|capacity| gc::AllocationNeed::StringBuffer((capacity - state.capacity) * 2))
+                .unwrap_or(gc::AllocationNeed::StringBuffer(MAX_BUFFER_BYTES))
         }
         _ => gc::AllocationNeed::Object,
     }
@@ -548,6 +602,22 @@ impl IntMachine {
                 let value = JavaString::from_units(units).map_err(StringFault::from)?;
                 let string = self.allocate_string(value, false)?;
                 Ok(Value::Object(string))
+            }
+            primitive @ (Call::AppendChar
+            | Call::AppendBoolean
+            | Call::AppendInt
+            | Call::AppendLong) => {
+                let mut scratch = [0; 65];
+                let units = primitive_units(primitive, args[1], &mut scratch);
+                let capacity = state.capacity_after_append(units.len())?;
+                self.string_buffer_budget(receiver, capacity)?;
+                let object = heap_object_mut(&mut self.objects, receiver)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let ObjectBody::StringBuffer(state) = &mut object.body else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                state.append_with_capacity(units, capacity)?;
+                Ok(Value::Object(receiver))
             }
         }
     }

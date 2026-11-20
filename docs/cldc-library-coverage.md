@@ -289,22 +289,26 @@ existing rights gate, not CLDC conformance.
 
 ## Mutable StringBuffer
 
-Guest execution binds `StringBuffer()`, `append(String)` and `toString()`.
-The empty buffer starts with capacity for 16 UTF-16 code units. Append
-grows the buffer as needed, returns the receiver and adds the four code
-units of `"null"` for a null argument. Each `toString()` produces a separate
-immutable String. Both methods synchronize on the receiver. The CLDC 1.0
-API documents the overlapping append and conversion behavior whose method
-detail is missing from the available CLDC 1.1 page.
+Guest execution binds `StringBuffer()`, `toString()` and the String,
+char, boolean, int and long overloads of `append`. The empty buffer starts
+with capacity for 16 UTF-16 code units. Append grows the buffer as needed
+and returns the receiver. A null String appends `"null"`. A char contributes
+one UTF-16 unit, including NUL or an isolated surrogate. Boolean values use
+`"true"` or `"false"`, and int and long use signed decimal text.
+Each `toString()` produces a separate immutable String. Append and
+conversion synchronize on the receiver. The CLDC 1.0 API documents the
+overlapping method behavior whose detail is missing from the available
+CLDC 1.1 page.
 [CLDC 1.1 StringBuffer](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/StringBuffer.html),
 [CLDC 1.0 API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.0/cldcapi.pdf)
 
 Kilox caps aggregate live buffer capacity at 1 MiB of UTF-16 storage.
 Core checkpoint version 30 and scheduler version 43 carry the logical
-capacity and contents. The scheduler restores an append blocked at the
-receiver's monitor. Original fixtures also restore a mutable buffer and a
-previously produced String in a fresh process. Other constructors and
-append overloads, indexing, length and capacity queries remain unbound.
+capacity and contents. The scheduler restores an `append(long)` blocked
+at the receiver's monitor and preserves the wide argument. Original fixtures
+also restore a mutable buffer and a previously produced String in a fresh
+process. Other constructors and append overloads, indexing, length and
+capacity queries remain unbound.
 [StringBuffer tests](../tests/string_buffer_tests.rs)
 
 ## Local integral formatting backend

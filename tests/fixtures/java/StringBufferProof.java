@@ -56,6 +56,13 @@ public final class StringBufferProof {
                 || observer() != 17) {
             return 0;
         }
+        StringBuffer primitives = new StringBuffer();
+        if (primitives.append('\uD800').append('\0').append(true).append(false)
+                .append(-2147483648).append(0).append(9223372036854775807L) != primitives
+                || !same(primitives.toString(),
+                        "\uD800\0truefalse-214748364809223372036854775807")) {
+            return 0;
+        }
         return 42;
     }
 
@@ -90,7 +97,7 @@ public final class StringBufferProof {
         if (sharedBuffer != null && holderCompleted == 1
                 && appendStarted == 1 && appendCompleted == 1
                 && holderInterrupted == 0
-                && same(sharedBuffer.toString(), "hold!")) {
+                && same(sharedBuffer.toString(), "hold-9223372036854775808")) {
             return 17;
         }
         return 0;

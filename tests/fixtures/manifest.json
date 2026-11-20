@@ -4654,9 +4654,9 @@
       "sources": [
         {
           "path": "java/StringBufferProof.java",
-          "bytes": 3026,
-          "sha256": "8ad287210d62ccae1fc253115166e95ae6a8d97d349a97f28be58f5c55ec0f8a",
-          "compiler_input_sha256": "8ad287210d62ccae1fc253115166e95ae6a8d97d349a97f28be58f5c55ec0f8a"
+          "bytes": 3428,
+          "sha256": "095270fc952f7d17331666e499f094f88a36ba7ca6623cd0192742be1e8b3a2b",
+          "compiler_input_sha256": "095270fc952f7d17331666e499f094f88a36ba7ca6623cd0192742be1e8b3a2b"
         },
         {
           "path": "java/StringBufferContentionHolder.java",
@@ -4666,23 +4666,23 @@
         },
         {
           "path": "java/StringBufferContentionAppender.java",
-          "bytes": 517,
-          "sha256": "117f71d179d6b988e2675f10bcfc96f8df6f8f809b1f76cf453cbc75bf82e3be",
-          "compiler_input_sha256": "117f71d179d6b988e2675f10bcfc96f8df6f8f809b1f76cf453cbc75bf82e3be"
+          "bytes": 535,
+          "sha256": "d348a99177d1e178132a383a4f3eac8cbe9798ab4b5d3ef199520a7b0b86c138",
+          "compiler_input_sha256": "d348a99177d1e178132a383a4f3eac8cbe9798ab4b5d3ef199520a7b0b86c138"
         }
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF; source hashes match ECJ input bytes",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/string-buffer-classes tests/fixtures/java/StringBufferProof.java tests/fixtures/java/StringBufferContentionHolder.java tests/fixtures/java/StringBufferContentionAppender.java",
-      "packaging": "python tests/fixtures/generate_string_buffer.py; Python standard-library ZIP_STORED, three entries in fixed order, 1980-01-01 timestamp, create_system=0 and external_attr=0",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/string-buffer-classes target/string-buffer-input/StringBufferProof.java target/string-buffer-input/StringBufferContentionHolder.java target/string-buffer-input/StringBufferContentionAppender.java",
+      "packaging": "Copy the three compiler outputs to tests/fixtures/compiled/string-buffer/ and run python tests/fixtures/generate_string_buffer.py; Python standard-library ZIP_STORED, three entries in fixed order, 1980-01-01 timestamp, create_system=0 and external_attr=0",
       "generator_sha256": "e5ad4b9adf38cb1371f044b91b946b86615b17111ab38d70b07ae05057f25ca5",
       "class_file_version": "48.0",
       "preverified": false,
       "classes": [
         {
           "path": "StringBufferProof.class",
-          "bytes": 1598,
-          "sha256": "ced76c538a82a712a0615d977bb5e3a64b9c526012ea982801674d7c6be175da"
+          "bytes": 1910,
+          "sha256": "028b81aed4ba0a44baa7fe12d4b25278ce33599045d7e5e24886aa2388f36b4a"
         },
         {
           "path": "StringBufferContentionHolder.class",
@@ -4691,13 +4691,13 @@
         },
         {
           "path": "StringBufferContentionAppender.class",
-          "bytes": 485,
-          "sha256": "d819590b2abef04f1cdf0e2867598fdd92ea436b6bc588a3e0b4d73d76e218a6"
+          "bytes": 471,
+          "sha256": "df92e4a73e7fe7a04d3fccbdcd027d212613e6abb0b78038594206de6cc486e5"
         }
       ],
-      "bytes": 3103,
-      "sha256": "b6dff788d6535593a9e4259b7b94ac3aa0ff128bef210cf42284de244c8abfad",
-      "expected": "The archive contains only StringBufferProof and its two original worker classes. answer()I returns 42 after append identity, null append, UTF-16 surrogate-pair handling, growth beyond initial capacity, and immutable old toString state pass. A separate session roots startContention()I and contentionObserver()I. At quiescence holderEntered=1 and appendStarted=1, appendCompleted=0, with the holder sleeping for 1 ms while owning sharedBuffer's monitor and exactly one appender context queued at that monitor. The blocked checkpoint round-trips byte-for-byte in a fresh process; advancing virtual time by 1,000,000 ns lets append finish, then dispatch_ready_input reactivates the original observer root and it returns 17.",
+      "bytes": 3401,
+      "sha256": "495ccef9fc8d7b81e25981b556ee6fa06228c63c5c7ed584447c80ea530fb40f",
+      "expected": "answer returns 42 after verifying append identity, null String handling, immutable snapshots, character code units, boolean text and signed decimal int/long boundaries. startContention returns 42 while its holder sleeps with the buffer monitor and its companion blocks in append(long). contentionObserver returns 17 after resumption and verifies the minimum long was appended exactly once. Restored and uninterrupted execution produce identical final checkpoint bytes.",
       "specification": "Oracle CLDC 1.1 public StringBuffer API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/StringBuffer.html; Oracle CLDC 1.1 String API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html; and Oracle CLDC 1.1 Thread API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html. Original source and class outputs only; no platform library class files are packaged; not a conformance claim."
     },
     {
