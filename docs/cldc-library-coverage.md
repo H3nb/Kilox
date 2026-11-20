@@ -231,11 +231,9 @@ String with public constructors `()V`, `(Ljava/lang/String;)V`, `([C)V`,
 length, charAt, equals, equalsIgnoreCase, compareTo, hashCode, getChars,
 getBytes(), both character overloads of indexOf and lastIndexOf,
 both substring forms, concat, trim, intern, toString, toCharArray, both
-startsWith forms and endsWith. The charAt `C` and
-boolean results use exact computational-int adapters; general B/S/C/Z guest
-field/method descriptors remain unsupported. Calls symbolically owned by
-Object remain outside this binding; no default Object.toString/hash/equality
-implementation is implied.
+startsWith forms and endsWith. Character and boolean results use the JVM
+computational int type. This binding resolves calls symbolically owned by
+String.
 
 `ldc` and `ldc_w` preserve original modified-UTF8 code units, including NUL and
 unpaired surrogates. Preparation retains immutable literal data without heap

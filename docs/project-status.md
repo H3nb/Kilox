@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `b45fb9b` passed formatting,
-strict all-target Clippy and 616 tests in the locked offline Cargo suite on
+runtime. The application and test code at `f3374e3` passed formatting,
+strict all-target Clippy and 618 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -88,6 +88,11 @@ Windows MSVC.
 - `String.equalsIgnoreCase(String)` compares UTF-16 code units using the
   default CLDC Latin-1 case pairs. A fresh process restores the compared
   Strings and the exception thrown by a call on a null receiver.
+- [CLDC String byte conversion](cldc-library-coverage.md#local-utf-16-string-binding-and-backend)
+  supports construction from a whole byte array or span and returns fresh
+  byte arrays from `getBytes()`, using the Kilox ISO-8859-1 default.
+  Character searches apply CLDC's signed index rules to UTF-16 units.
+  A fresh process restores a returned byte array held through an Object field.
 - [Checked I/O exceptions](cldc-library-coverage.md#checked-io-exceptions)
   support zero-argument and String construction, guest subclasses, and
   checked catch matching. A fresh process resumes `Throwable.getMessage()`
@@ -212,8 +217,9 @@ types `InstantiationException` and `IllegalAccessException` and resolves
 `Class.newInstance()`. They also resolve `Canvas.setFullScreenMode(boolean)`
 through a guest subclass and CLDC `Math.max(int, int)`. Preparation accepts
 a resolved virtual call with no concrete receiver class in the bundle.
-All three pass `Canvas.hasPointerMotionEvents()` through a guest subclass
-and now stop at CLDC `String(byte[])` during preparation.
+All three pass `Canvas.hasPointerMotionEvents()` through a guest subclass,
+then resolve CLDC `String(byte[])` and `String.lastIndexOf(int)`. Preparation
+now stops at `StringBuffer.append(char)`.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
