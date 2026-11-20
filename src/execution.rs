@@ -22433,7 +22433,7 @@ mod tests {
     }
 
     #[test]
-    fn helper_exception_does_not_complete_or_promote_guest_invocation_receiver() {
+    fn uncaught_helper_exception_unwinds_the_constructor_and_its_caller() {
         let methods = vec![
             MethodProgram {
                 instructions: vec![
@@ -22610,10 +22610,23 @@ mod tests {
             checkpoint_identity: None,
         });
 
-        assert_eq!(vm.run(64), None);
-        assert_eq!(vm.object_count(), 2);
+        for _ in 0..64 {
+            if vm.frames.last().is_some_and(|frame| frame.method == 3) && vm.pc() == 3 {
+                break;
+            }
+            assert!(matches!(vm.step(), Step::Advanced { .. }));
+        }
+        assert_eq!(vm.frames.last().unwrap().method, 3);
+        assert_eq!(vm.pc(), 3);
+        assert_eq!(
+            vm.frames[0].stack,
+            [Value::UninitializedObject(ObjectId(1))]
+        );
         assert!(!vm.objects[0].construction_complete);
         assert!(vm.objects[1].construction_complete);
+        assert_eq!(vm.step(), Step::Uncaught(ObjectId(2)));
+        assert!(vm.frames.is_empty());
+        assert_eq!(vm.object_count(), 2);
         let thrown = vm.uncaught_exception().expect("helper's Throwable escapes");
         assert!(
             heap_object(&vm.objects, thrown)

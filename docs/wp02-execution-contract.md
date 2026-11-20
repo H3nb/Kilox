@@ -904,11 +904,11 @@ rejects uninitialized local aliases in a protected range. On failure the
 catching frame discards its operand stack, including any uninitialized
 duplicates from a `new` expression. A guest object can remain observable if
 one of its constructors already returned from its super call and published
-`this`. When its last constructor unwinds, the object retains its written
-fields and original identity. The VM does not promote caller aliases.
-The collector can reclaim unreachable allocations that failed before
-initialization became observable. Checkpoints still require a boundary
-without active constructor frames.
+`this`. When its last constructor unwinds, the VM leaves the object eligible
+for use through an already-initialized reference, preserving its fields and
+identity. The failed call never promotes an uninitialized caller alias.
+Unreachable records remain eligible for collection. Checkpoints still require
+a boundary without active constructor frames.
 
 This path continues to infer the whole method independently of the supplied
 frames. It admits the float and double type tags. Remaining nested `Code`
@@ -956,8 +956,9 @@ and [`invokespecial`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instruc
 
 Constructor launch still requires a public no-argument entry. The existing
 frame/local/heap limits apply. Snapshots of active constructor frames remain
-unsupported. Calls in a protected exception range are limited to the bounded
-String constructors and NumberFormatException's no-argument constructor.
+unsupported. Protected calls to guest constructors follow the exceptional
+unwinding rules above. Bootstrap constructor calls in protected ranges remain
+limited to the explicitly admitted library paths.
 
 Virtual dispatch uses the completed receiver's actual class; interface calls
 also check that actual class at runtime. A reference join uses its common

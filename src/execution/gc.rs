@@ -18,15 +18,20 @@ pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
     // A failed construction can leave an unreachable allocation. The complete
     // root plan distinguishes it from objects still being constructed in any
     // context. Preserve pressure-only collection for older bootstrap paths.
-    engine.objects.iter().any(|object| {
-        !object.construction_complete
-            && (matches!(object.class, ClassId::User(_))
-                || uses_strings(&engine.program)
-                || string_buffer::uses(&engine.program)
-                || random::has_state_field(&engine.program.fields)
-                || byte_io::uses(&engine.program)
-                || byte_input::uses(&engine.program))
-    })
+    let mut incomplete = engine
+        .objects
+        .iter()
+        .filter(|object| !object.construction_complete);
+    let Some(first) = incomplete.next() else {
+        return false;
+    };
+    matches!(first.class, ClassId::User(_))
+        || incomplete.any(|object| matches!(object.class, ClassId::User(_)))
+        || uses_strings(&engine.program)
+        || string_buffer::uses(&engine.program)
+        || random::has_state_field(&engine.program.fields)
+        || byte_io::uses(&engine.program)
+        || byte_input::uses(&engine.program)
 }
 
 pub(super) fn allocation_need(
