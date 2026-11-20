@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `19c307f` passed formatting,
-strict all-target Clippy and 610 tests in the locked offline Cargo suite on
+runtime. The application and test code at `2e63235` passed formatting,
+strict all-target Clippy and 613 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -50,6 +50,9 @@ Windows MSVC.
   nested call in a fresh process and reaches the same final state.
   Protected method calls enforce runtime-package and subclass receiver
   access. A fresh process resumes a suspended protected superclass call.
+  Resolved virtual and interface calls accept a closed bundle without a
+  concrete receiver class. A fresh process restores the null-receiver
+  exceptions at both invocation sites.
   Scalar `byte`, `short`, and `char` fields support ordinary loads and
   width-normalized stores. Restore rejects field values outside the
   declared range.
@@ -203,9 +206,10 @@ through a guest subclass and pass JVM stack permutations and CLDC
 `String.equalsIgnoreCase(String)`. Preparation accepts the checked catch
 types `InstantiationException` and `IllegalAccessException` and resolves
 `Class.newInstance()`. They also resolve `Canvas.setFullScreenMode(boolean)`
-through a guest subclass and CLDC `Math.max(int, int)`. Preparation next
-rejects a declared virtual call whose symbolic owner has no concrete
-receiver class in the closed bundle.
+through a guest subclass and CLDC `Math.max(int, int)`. Preparation accepts
+a resolved virtual call with no concrete receiver class in the bundle.
+It now stops at `Canvas.hasPointerMotionEvents()`, referenced through a
+guest subclass.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
