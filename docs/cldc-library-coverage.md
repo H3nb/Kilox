@@ -313,7 +313,7 @@ process. Other constructors and append overloads, indexing, length and
 capacity queries remain unbound.
 [StringBuffer tests](../tests/string_buffer_tests.rs)
 
-## Integral formatting and guest Long
+## Guest Integer and Long
 
 [`class_library::integral`](../src/class_library/integral.rs) implements the
 String-producing calculations for the CLDC 1.1
@@ -332,22 +332,24 @@ The formatter uses at most 65 stack UTF-16 units before allocating the String.
 The [backend tests](../tests/integral_backend_tests.rs) check boundary magnitudes,
 radices, invalid-radix fallback and signed/unsigned distinctions.
 
-Closed bundles bind `Long(long)`, the numeric conversions, equality,
-hashCode, the three toString forms, both parseLong forms, and the minimum
-and maximum constants. Each Long is a final object with one immutable
-long slot. The VM stores it in the ordinary heap and uses the existing
-checkpoint encoding for instance fields.
+Closed bundles bind constructors, numeric conversions, equality, hashing,
+signed formatting, parsing and the bounds constants for `Integer` and
+`Long`. Integer also binds binary, octal and hexadecimal formatting and
+both `valueOf(String, ...)` overloads. Each successful `valueOf` returns
+a newly allocated Integer. Both final wrapper classes use an immutable
+primitive field in the ordinary heap and the existing instance checkpoint
+encoding.
 
-Parsing uses the default CLDC Latin-1 digit repertoire. It accepts an
-optional leading minus and checks overflow in the signed long range.
+Parsing uses the default CLDC Latin-1 digit repertoire, allows an optional
+leading minus and checks the signed range of the destination type.
 Null, invalid syntax, invalid radix and overflow raise
-NumberFormatException. An [original fixture](../tests/boxed_long_tests.rs)
-restores boxed values through Object and Long array references and preserves
+`NumberFormatException`. The [guest fixtures](../tests/boxed_integral_tests.rs)
+restore boxed values through Object and wrapper-array references and preserve
 a caught parse fault with its trace across processes.
 
-These calls use the exact `java.lang.Long` owner. Object-owned virtual
-dispatch, guest Integer and the integral String.valueOf overloads remain
-outside this binding. The same source-use and publication limitations apply.
+Calls use the exact wrapper owner. Object-owned virtual dispatch and the
+integral `String.valueOf` overloads remain open. The same source-use and
+publication limitations apply.
 
 ## Scalar Double conversion
 

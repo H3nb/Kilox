@@ -100,9 +100,10 @@ Windows MSVC.
 - `System.gc()` collects discarded objects below allocation pressure.
   A fresh process performs the requested collection and resumes a sleeping
   thread with its local array intact.
-- [CLDC Long](cldc-library-coverage.md#integral-formatting-and-guest-long)
-  supports boxing, numeric conversion, equality, hashing, formatting and
-  parsing. A fresh process restores boxed values and a caught parse fault.
+- [CLDC Integer and Long](cldc-library-coverage.md#guest-integer-and-long)
+  support boxing, numeric conversion, equality, hashing, formatting and
+  parsing. Integer adds unsigned formatting and allocating `valueOf`.
+  A fresh process restores boxed values and a caught parse fault.
   PCM listener events use Long for playback positions in microseconds.
 - [Checked I/O exceptions](cldc-library-coverage.md#checked-io-exceptions)
   support zero-argument and String construction, guest subclasses, and

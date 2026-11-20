@@ -114,6 +114,22 @@
       "specification": "MIDP Player and PlayerListener callback, order, registration and payload contracts."
     },
     {
+      "path": "compiled/BoxedIntegerProof.class",
+      "source": "java/BoxedIntegerProof.java",
+      "source_sha256": "864d045a09a260aa007a21bd09ba92c81292371ebb74b936e59423e59a683338",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC guest Integer conversion, parsing, boxing and recovery fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -encoding UTF-8 -d target/boxed-integer-classes tests/fixtures/java/BoxedIntegerProof.java; copy BoxedIntegerProof.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 2069,
+      "sha256": "66292b0fee28af01d15c33e8debb91eb72628bd44cb9a511884f2f84b8f9c5db",
+      "expected": "answer returns 42 after checking Integer formatting, conversions, fresh valueOf identities and parse failures. A fresh process resumes with the same aliases and caught exception trace and produces the same final image.",
+      "specification": "CLDC 1.1 Integer members and the default Character digit repertoire."
+    },
+    {
       "path": "compiled/BoxedLongProof.class",
       "source": "java/BoxedLongProof.java",
       "source_sha256": "43de77ce972d1f58961821900a1c076ab3df4b3758187e24f7d7ed83e75e079c",

@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! String-producing numeric backends for the CLDC 1.1 Integer/Long APIs.
-//! These helpers do not bind guest wrappers or implement parsing/floating point.
-//! Source: Oracle-hosted CLDC 1.1 Integer.toString/toHexString/toOctalString/
-//! toBinaryString and Long.toString member contracts.
+//! Integer formatting and signed parsing for the CLDC 1.1 Integer/Long APIs.
 
 use super::string::{JavaString, StringError};
 

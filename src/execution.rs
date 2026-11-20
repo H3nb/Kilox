@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod alert;
 mod alert_constants;
-mod boxed_long;
+mod boxed_integral;
 mod byte_input;
 mod byte_io;
 mod checked_exception;
@@ -687,7 +687,7 @@ enum Op {
     StringCall(StringCall),
     StringBuffer(string_buffer::Call),
     DoubleText(DoubleTextCall),
-    BoxedLong(boxed_long::Call),
+    BoxedIntegral(boxed_integral::Call),
     Math(MathCall),
     CurrentTimeMillis,
     SystemGc,
@@ -922,6 +922,7 @@ enum ClassId {
     User(u16),
     TypedArray(u16),
     StringBuffer,
+    BoxedInteger,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1521,6 +1522,7 @@ impl ClassEnvironment {
                                 | ClassId::StringBuffer
                                 | ClassId::Math
                                 | ClassId::BoxedLong
+                                | ClassId::BoxedInteger
                         )
                 })
                 .chain(number_format_exception)
@@ -1555,7 +1557,7 @@ impl ClassEnvironment {
                 .chain(
                     self.bootstrap
                         .iter()
-                        .filter(|class| class.id == ClassId::BoxedLong),
+                        .filter(|class| boxed_integral::Kind::of_class(class.id).is_some()),
                 )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
@@ -2684,6 +2686,7 @@ impl MethodProgram {
                             ClassId::String
                                 | ClassId::StringBuffer
                                 | ClassId::BoxedLong
+                                | ClassId::BoxedInteger
                                 | ClassId::TextField
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException
@@ -3225,7 +3228,7 @@ impl MethodProgram {
                     out.stack.push(verification_value_type(call.result()));
                     vec![index + 1]
                 }
-                Op::BoxedLong(call) => {
+                Op::BoxedIntegral(call) => {
                     for argument in call.arguments().iter().rev() {
                         if !assignable_to(
                             pop_type(&mut out.stack, instruction.pc)?,
@@ -4247,6 +4250,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::String
         | ClassId::StringBuffer
         | ClassId::BoxedLong
+        | ClassId::BoxedInteger
         | ClassId::Class
         | ClassId::Math
         | ClassId::Timer
@@ -4415,6 +4419,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::String
         | ClassId::StringBuffer
         | ClassId::BoxedLong
+        | ClassId::BoxedInteger
         | ClassId::IndexOutOfBoundsException
         | ClassId::ArrayIndexOutOfBoundsException
         | ClassId::StringIndexOutOfBoundsException
@@ -4621,6 +4626,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::String => Some("java.lang.String"),
         ClassId::StringBuffer => Some("java.lang.StringBuffer"),
         ClassId::BoxedLong => Some("java.lang.Long"),
+        ClassId::BoxedInteger => Some("java.lang.Integer"),
         ClassId::Throwable => Some("java.lang.Throwable"),
         ClassId::Exception => Some("java.lang.Exception"),
         ClassId::RuntimeException => Some("java.lang.RuntimeException"),
@@ -6805,9 +6811,8 @@ fn build_class_environment(
     timer::register(&mut environment);
     let media = allow_session_services && media::referenced(class_files);
     let media_listeners = media && media::listeners_referenced(class_files);
-    if media_listeners || boxed_long::referenced(class_files) {
-        boxed_long::register(&mut environment);
-    }
+    boxed_integral::Kind::Long.register_if_used(&mut environment, class_files, media_listeners);
+    boxed_integral::Kind::Int.register_if_used(&mut environment, class_files, false);
     if media {
         media::register(&mut environment, media_listeners);
     }
@@ -7231,7 +7236,7 @@ fn build_class_environment(
         }
     }
 
-    boxed_long::install_fields(&mut environment, &mut fields, static_slot)?;
+    boxed_integral::install_fields(&mut environment, &mut fields, static_slot)?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -7951,9 +7956,9 @@ fn prepare_bundle_program(
                         continue;
                     }
                     if let Some(call) =
-                        boxed_long::Call::resolve(target_owner, name, descriptor, true)
+                        boxed_integral::Call::resolve(target_owner, name, descriptor, true)
                     {
-                        instruction.op = Op::BoxedLong(call);
+                        instruction.op = Op::BoxedIntegral(call);
                         continue;
                     }
                     if let Some(call) = ClassCall::resolve_static(target_owner, name, descriptor) {
@@ -8379,10 +8384,13 @@ fn prepare_bundle_program(
                         ));
                     }
                     if !is_interface_instruction {
-                        if let Some(call) =
-                            boxed_long::Call::resolve(target_owner_name, name, descriptor, false)
-                        {
-                            instruction.op = Op::BoxedLong(call);
+                        if let Some(call) = boxed_integral::Call::resolve(
+                            target_owner_name,
+                            name,
+                            descriptor,
+                            false,
+                        ) {
+                            instruction.op = Op::BoxedIntegral(call);
                             continue;
                         }
                         if let Some(call) =
@@ -8870,8 +8878,8 @@ fn enqueue_bundle_method(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
-    if owner == ClassId::BoxedLong && member_index == 0 {
-        return boxed_long::enqueue(queue, pc);
+    if let Some(kind) = boxed_integral::Kind::of_class(owner).filter(|_| member_index == 0) {
+        return boxed_integral::enqueue(kind, queue, pc);
     }
     if string_buffer::is_class(owner) {
         return string_buffer::enqueue_builtin(owner, member_index, queue, pc);
@@ -11727,10 +11735,10 @@ impl IntMachine {
                 scheduler.as_deref_mut(),
             );
         }
-        if matches!(instruction.op, Op::DoubleText(_) | Op::BoxedLong(_)) {
+        if matches!(instruction.op, Op::DoubleText(_) | Op::BoxedIntegral(_)) {
             let stack = &self.frames[current].stack;
             let count = match instruction.op {
-                Op::BoxedLong(call) => call.arguments().len(),
+                Op::BoxedIntegral(call) => call.arguments().len(),
                 _ => 1,
             };
             let start = stack.len() - count;
@@ -11738,7 +11746,7 @@ impl IntMachine {
             arguments[..count].copy_from_slice(&stack[start..]);
             let result = match instruction.op {
                 Op::DoubleText(call) => self.call_double_text(call, arguments[0]),
-                Op::BoxedLong(call) => self.call_boxed_long(call, &arguments[..count]),
+                Op::BoxedIntegral(call) => self.call_boxed_integral(call, &arguments[..count]),
                 _ => unreachable!(),
             };
             let value = match result {
@@ -12623,7 +12631,7 @@ impl IntMachine {
             | Op::StringCall(_)
             | Op::StringBuffer(_)
             | Op::DoubleText(_)
-            | Op::BoxedLong(_)
+            | Op::BoxedIntegral(_)
             | Op::StringInit(_)
             | Op::StringBufferInit
             | Op::CommandCall(_)
@@ -14981,6 +14989,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::IllegalAccessException => 86,
         ClassId::Math => 87,
         ClassId::BoxedLong => 88,
+        ClassId::BoxedInteger => 89,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -15062,10 +15071,17 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::StringBuffer)
             .map(|_| ClassId::StringBuffer)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        88 => environment
-            .class(ClassId::BoxedLong)
-            .map(|_| ClassId::BoxedLong)
-            .ok_or(CheckpointError::InvalidObjectGraph),
+        88 | 89 => {
+            let class = if tag == 88 {
+                ClassId::BoxedLong
+            } else {
+                ClassId::BoxedInteger
+            };
+            environment
+                .class(class)
+                .map(|_| class)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         50..=58 => {
             let class = match tag {
                 50 => ClassId::IoException,
@@ -15833,7 +15849,7 @@ fn uses_strings(program: &IntProgram) -> bool {
                         | Op::DoubleText(_)
                         | Op::StringInit(_)
                 )
-                    || matches!(i.op, Op::BoxedLong(call) if call.result() == ValueType::Reference(ClassId::String))
+                    || matches!(i.op, Op::BoxedIntegral(call) if call.result() == ValueType::Reference(ClassId::String))
             })
 }
 
@@ -16092,7 +16108,9 @@ fn uses_floats(program: &IntProgram) -> bool {
             method.return_type == ReturnType::Float
                 || method.parameters.contains(&ValueType::Float)
                 || method.instructions.iter().any(|instruction| {
-                    matches!(instruction.op, Op::Math(call) if call.value_type() == ValueType::Float) || matches!(
+                    matches!(instruction.op, Op::Math(call) if call.value_type() == ValueType::Float)
+                        || matches!(instruction.op, Op::BoxedIntegral(call) if call.result() == ValueType::Float)
+                        || matches!(
                         instruction.op,
                         Op::PushFloat(_)
                             | Op::ArrayLoad(ArrayKind::Float)
@@ -16107,7 +16125,6 @@ fn uses_floats(program: &IntProgram) -> bool {
                             | Op::NegateFloat
                             | Op::IntToFloat
                             | Op::LongToFloat
-                            | Op::BoxedLong(boxed_long::Call::FloatValue)
                             | Op::FloatToInt
                             | Op::FloatToLong
                             | Op::FloatToDouble
@@ -16128,7 +16145,9 @@ fn uses_doubles(program: &IntProgram) -> bool {
             method.return_type == ReturnType::Double
                 || method.parameters.contains(&ValueType::Double)
                 || method.instructions.iter().any(|instruction| {
-                    matches!(instruction.op, Op::Math(call) if call.value_type() == ValueType::Double) || matches!(
+                    matches!(instruction.op, Op::Math(call) if call.value_type() == ValueType::Double)
+                        || matches!(instruction.op, Op::BoxedIntegral(call) if call.result() == ValueType::Double)
+                        || matches!(
                         instruction.op,
                         Op::PushDouble(_)
                             | Op::ArrayLoad(ArrayKind::Double)
@@ -16150,7 +16169,6 @@ fn uses_doubles(program: &IntProgram) -> bool {
                             | Op::CompareDouble { .. }
                             | Op::ReturnDouble
                             | Op::DoubleText(_)
-                            | Op::BoxedLong(boxed_long::Call::DoubleValue)
                     )
                 })
         })
@@ -16166,7 +16184,8 @@ fn uses_explicit_number_format_exception_constructor(program: &IntProgram) -> bo
 }
 
 fn uses_number_format_exceptions(program: &IntProgram) -> bool {
-    uses_explicit_number_format_exception_constructor(program) || boxed_long::uses_parse(program)
+    uses_explicit_number_format_exception_constructor(program)
+        || boxed_integral::uses_parse(program)
 }
 
 fn uses_typed_arrays(program: &IntProgram) -> bool {
@@ -17035,7 +17054,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                 method.owner == ClassId::DataOutputStream
                     || timer::is_class(method.owner)
                     || media::generated(method)
-                    || method.owner == ClassId::BoxedLong
+                    || boxed_integral::Kind::of_class(method.owner).is_some()
             })
             .count()
         + if java_thread::uses(program) {
@@ -18058,7 +18077,7 @@ fn validate_throwable_trace(
                 && is_division_or_remainder(instruction.op);
             let implicit_numeric_text_fault = match instruction.op {
                 Op::DoubleText(call) => call.can_throw(object_class),
-                Op::BoxedLong(call) => call.can_throw(object_class),
+                Op::BoxedIntegral(call) => call.can_throw(object_class),
                 _ => false,
             };
             let implicit_lcdui_fault = match instruction.op {
@@ -18221,10 +18240,12 @@ fn validate_object_graph(
             .get(field.slot)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
         validate_field_value(value, field, program, objects)?;
-        if matches!(field.owner, ClassId::Thread | ClassId::BoxedLong)
-            && field
-                .constant_value
-                .is_some_and(|constant| constant != value)
+        if matches!(
+            field.owner,
+            ClassId::Thread | ClassId::BoxedLong | ClassId::BoxedInteger
+        ) && field
+            .constant_value
+            .is_some_and(|constant| constant != value)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
