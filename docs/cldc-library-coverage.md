@@ -745,6 +745,30 @@ no decoder state.
 [CLDC 1.1 InputStreamReader](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStreamReader.html) ·
 [CLDC 1.1 InputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStream.html)
 
+## Guest Writer
+
+Guest subclasses can invoke either protected `Writer` constructor. The
+protected `lock` field is an ordinary traced guest reference to the writer or
+the supplied object. The base `write(int)`, `write(char[])`, `write(String)`
+and `write(String,int,int)` methods delegate to virtual overloads, ending at
+the subclass's `write(char[],int,int)`. Integer writes retain the low 16 bits;
+String offsets and lengths count UTF-16 code units, and the String range is
+copied to a temporary guest `char[]` before virtual dispatch. Null and invalid
+String ranges raise guest exceptions; the fixture also checks exception
+identity from subclass `write`, `flush` and `close` implementations.
+
+The abstract ranged write, `flush` and `close` remain subclass-owned. A
+subclass uses `lock` for its critical section; the base convenience methods
+do not add their own monitor wrapper. The original fixture synchronizes the
+guest override on the configured lock and checks fresh-process checkpoint
+restore while both generated `Writer.write(String,int,int)` and that locked
+override are active. Guest heap fields and generated frames carry this state;
+there is no native writer resource. No `OutputStreamWriter`, named-encoding,
+buffering or external-output behavior is included.
+
+[CLDC 1.1 Writer](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Writer.html) ·
+[original guest fixture](../tests/writer_guest.rs)
+
 ## java.io stream binding dependencies
 
 The linked CLDC 1.1 API pages above own these library observations. Current core
@@ -755,7 +779,7 @@ subset above is bound; the remaining dependencies below are unimplemented.
 | Library scope | Required integration before guest support |
 | --- | --- |
 | Byte-array streams | Memory input and output are bound as described above. BAOS character conversion needs the platform's default charset. |
-| Character streams | Reader includes inherited skip; InputStreamReader binds its one-argument constructor with Kilox's ISO-8859-1 default policy. Writer, named encodings, and incremental conversion remain open. |
+| Character streams | Reader includes inherited skip; InputStreamReader binds its one-argument constructor with Kilox's ISO-8859-1 default policy; Writer binds lock constructors and convenience writes through subclass ranged-write dispatch. OutputStreamWriter, named encodings, and incremental conversion remain open. |
 | IO exceptions | InterruptedIOException and UnsupportedEncodingException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
 | PrintStream object overloads | Object string conversion requires virtual `toString` dispatch. |
 | External streams and restore | Any blocking read/write needs an explicit VM continuation and partial-transfer state. Persist guest references, cursors, marks, buffers, error/closed state and supported decoder state; never serialize host descriptors or native stacks. Output/flush/close may affect external resources and need explicit host replay/recovery policy before restore can claim to reproduce them. |

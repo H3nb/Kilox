@@ -50,6 +50,7 @@ mod thread_scheduler;
 mod timer;
 mod ui;
 mod vector;
+mod writer;
 use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use byte_io::{IoCall, IoFault, IoMethod};
@@ -1025,6 +1026,7 @@ enum ClassId {
     PackageInputStream,
     Reader,
     InputStreamReader,
+    Writer,
     DataInput,
     DataInputStream,
     DataOutput,
@@ -1723,6 +1725,7 @@ impl ClassEnvironment {
                                 | ClassId::Reader
                                 | ClassId::InputStreamReader
                                 | ClassId::Vector
+                                | ClassId::Writer
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
                                 | ClassId::PrintStream
@@ -1773,6 +1776,11 @@ impl ClassEnvironment {
                     self.bootstrap
                         .iter()
                         .filter(|class| class.id == ClassId::Vector),
+                )
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| class.id == ClassId::Writer),
                 )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
@@ -2910,6 +2918,7 @@ impl MethodProgram {
                                 | ClassId::BoxedInteger
                                 | ClassId::InputStreamReader
                                 | ClassId::Vector
+                                | ClassId::Writer
                                 | ClassId::TextField
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException
@@ -4609,7 +4618,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
-        ClassId::InputStream | ClassId::Reader => Some(ClassId::Object),
+        ClassId::InputStream | ClassId::Reader | ClassId::Writer => Some(ClassId::Object),
         ClassId::InputStreamReader => Some(ClassId::Reader),
         ClassId::Vector => Some(ClassId::Object),
         ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
@@ -4672,6 +4681,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/String" => Some(ClassId::String),
         b"java/lang/StringBuffer" => Some(ClassId::StringBuffer),
         b"java/io/InputStreamReader" => Some(ClassId::InputStreamReader),
+        b"java/io/Writer" => Some(ClassId::Writer),
         b"java/util/Random" => Some(ClassId::Random),
         b"java/lang/Throwable" => Some(ClassId::Throwable),
         b"java/lang/Exception" => Some(ClassId::Exception),
@@ -4806,6 +4816,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::PackageInputStream
         | ClassId::Reader
         | ClassId::InputStreamReader
+        | ClassId::Writer
         | ClassId::DataInput
         | ClassId::DataInputStream
         | ClassId::DataOutput
@@ -4892,6 +4903,67 @@ fn bootstrap_super_constructor(owner: ClassId, super_constructor: usize) -> Meth
         native_hook: None,
         switches: Vec::new(),
     }
+}
+
+fn ensure_runtime_exception_constructor(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    owner: ClassId,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    if superclass(owner) != Some(ClassId::RuntimeException) {
+        return Err(error(pc, PrepareErrorKind::InvalidClassReference));
+    }
+    let existing = queue.environment.class(owner).and_then(|class| {
+        class
+            .methods
+            .iter()
+            .position(|method| method.name == b"<init>" && method.descriptor == b"()V")
+    });
+    if let Some(id) = existing.and_then(|index| {
+        queue
+            .environment
+            .class(owner)
+            .and_then(|class| class.methods[index].program_method)
+    }) {
+        return Ok(id);
+    }
+    let parent = queue
+        .environment
+        .declared_method(ClassId::RuntimeException, b"<init>", b"()V")
+        .and_then(|method| method.program_method)
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+    queue
+        .methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    if existing.is_none() {
+        queue
+            .environment
+            .class_mut(owner)
+            .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
+            .methods
+            .try_reserve(1)
+            .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    }
+    let id = queue.methods.len();
+    queue
+        .methods
+        .push(Some(bootstrap_super_constructor(owner, parent)));
+    let class = queue
+        .environment
+        .class_mut(owner)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
+    if let Some(index) = existing {
+        class.methods[index].program_method = Some(id);
+    } else {
+        class.methods.push(MethodDeclaration {
+            name: b"<init>".to_vec(),
+            descriptor: b"()V".to_vec(),
+            access_flags: 0x0001,
+            program_method: Some(id),
+        });
+    }
+    Ok(id)
 }
 
 fn number_format_exception_constructor_target(
@@ -5043,6 +5115,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::InputStream => Some("java.io.InputStream"),
         ClassId::Reader => Some("java.io.Reader"),
         ClassId::InputStreamReader => Some("java.io.InputStreamReader"),
+        ClassId::Writer => Some("java.io.Writer"),
         ClassId::ByteArrayInputStream => Some("java.io.ByteArrayInputStream"),
         ClassId::PackageInputStream => Some("org.kilox.internal.PackageInputStream"),
         ClassId::DataInput => Some("java.io.DataInput"),
@@ -7195,6 +7268,9 @@ fn build_class_environment(
     );
     reader::register(&mut environment);
     input_stream_reader::register(&mut environment);
+    if writer::referenced(class_files) {
+        writer::register(&mut environment);
+    }
     data_input::register(&mut environment);
     data_output::register(&mut environment);
     print_stream::register(&mut environment, class_files);
@@ -7647,6 +7723,7 @@ fn build_class_environment(
         &mut fields,
         input_stream_reader_referenced,
     )?;
+    writer::install_lock(&mut environment, &mut fields)?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -9388,6 +9465,9 @@ fn enqueue_bundle_method(
     }
     if owner == ClassId::Reader {
         return reader::enqueue(member_index, queue, pc);
+    }
+    if owner == ClassId::Writer {
+        return writer::enqueue(member_index, queue, pc);
     }
     if owner == ClassId::DataInputStream {
         return data_input::enqueue(member_index, queue, pc);
@@ -15842,6 +15922,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Reader => 95,
         ClassId::InputStreamReader => 97,
         ClassId::Vector => 109,
+        ClassId::Writer => 98,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -15960,6 +16041,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         109 => environment
             .class(ClassId::Vector)
             .map(|_| ClassId::Vector)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        98 => environment
+            .class(ClassId::Writer)
+            .map(|_| ClassId::Writer)
             .ok_or(CheckpointError::InvalidObjectGraph),
         96 => environment
             .class(ClassId::PackageInputStream)
@@ -18075,6 +18160,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                     || method.owner == ClassId::Reader
                     || input_stream_reader::generated(method)
                     || method.owner == ClassId::Vector
+                    || writer::generated(method)
             })
             .count()
         + if input_stream_reader::uses(program) {
@@ -18082,6 +18168,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         } else {
             0
         }
+        + if writer::uses(program) { 1 } else { 0 }
         + program
             .methods
             .iter()
@@ -18203,6 +18290,7 @@ fn validate_checkpoint_state(
             || byte_input::resumable_frame(method)
             || method.owner == ClassId::Reader
             || input_stream_reader::resumable_frame(method)
+            || writer::resumable_frame(method)
             || method.owner == ClassId::DataInputStream
             || method.owner == ClassId::DataOutputStream
             || method.owner == ClassId::PrintStream
@@ -18627,6 +18715,7 @@ fn validate_scheduler_checkpoint_state(
                 || byte_input::resumable_frame(method)
                 || method.owner == ClassId::Reader
                 || input_stream_reader::resumable_frame(method)
+                || writer::resumable_frame(method)
                 || method.owner == ClassId::DataInputStream
                 || method.owner == ClassId::DataOutputStream
                 || method.owner == ClassId::PrintStream
@@ -19103,6 +19192,7 @@ fn validate_throwable_trace(
             && !byte_input::is_class(method.owner)
             && method.owner != ClassId::Reader
             && !input_stream_reader::generated(method)
+            && !writer::generated(method)
             && method.owner != ClassId::DataInputStream
             && method.owner != ClassId::DataOutputStream
             && method.owner != ClassId::PrintStream

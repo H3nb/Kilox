@@ -2172,6 +2172,32 @@ python tests/fixtures/generate_reader.py target/reader-classes
 `6bb731d9521261d0cd495544a4dc4428271fba17694cda2a0f608969b15d7a89`. See [the manifest](manifest.json)
 for source and class digests.
 
+## CLDC Writer fixture
+
+The [Writer proof](java/WriterProof.java) verifies both lock constructors,
+`write(int)` truncation to the low 16 bits, char-array and String convenience
+delegation, UTF-16 units (including NUL, an unpaired surrogate, and `0xffff`),
+guest null/range failures, and identity-preserving `IOException` propagation
+from subclass `write`, `flush`, and `close`. Its ranged-write override uses
+`synchronized(lock)`. The Rust integration test restores in a new process with
+the generated String-range method and locked guest override on the stack.
+
+Compile against the original compile-only Writer and IOException declarations;
+the API declarations are not packaged. Use ECJ 3.26.0 with Microsoft OpenJDK
+17.0.20; the compiler is not redistributed.
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/writer-classes tests/fixtures/java/WriterProof.java tests/fixtures/api-writer/java/io/Writer.java tests/fixtures/api-baos/java/io/IOException.java
+python tests/fixtures/generate_writer.py target/writer-classes
+```
+
+`writer-45_3.jar` contains only `WriterProof` and `FixtureWriter` at version
+45.3 without preverification. Its SHA-256 is
+`c314137734c29a93eca974ef976474d64dafc5e8aa7c2e2d33de0cfcf0d881ff`. The
+[manifest](manifest.json) records source/class/archive hashes and the Oracle
+CLDC 1.1 Writer API contract. This original behavior probe is not a
+conformance test.
+
 ## CLDC InputStreamReader fixture
 
 The [InputStreamReader proof](java/InputStreamReaderProof.java) checks the

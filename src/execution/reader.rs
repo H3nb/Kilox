@@ -243,7 +243,8 @@ fn build(
                 .class(CLASS)
                 .and_then(|class| class.declared_fields.first())
                 .ok_or_else(|| error(pc, PrepareErrorKind::InvalidFieldReference))?;
-            let invalid_argument = ensure_illegal_argument_constructor(queue, pc)?;
+            let invalid_argument =
+                ensure_runtime_exception_constructor(queue, ClassId::IllegalArgumentException, pc)?;
             let io_exception = checked_exception::enqueue(ClassId::IoException, 0, queue, pc)?;
             max_locals = 12;
 
@@ -425,48 +426,6 @@ fn build(
         native_hook: None,
         switches: Vec::new(),
     })
-}
-
-fn ensure_illegal_argument_constructor(
-    queue: &mut BundleMethodQueue<'_, '_>,
-    pc: usize,
-) -> Result<usize, PrepareError> {
-    if let Some(id) = queue
-        .environment
-        .declared_method(ClassId::IllegalArgumentException, b"<init>", b"()V")
-        .and_then(|method| method.program_method)
-    {
-        return Ok(id);
-    }
-    let parent = queue
-        .environment
-        .declared_method(ClassId::RuntimeException, b"<init>", b"()V")
-        .and_then(|method| method.program_method)
-        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-    let id = queue.methods.len();
-    queue
-        .methods
-        .try_reserve(1)
-        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    let class = queue
-        .environment
-        .class_mut(ClassId::IllegalArgumentException)
-        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
-    class
-        .methods
-        .try_reserve(1)
-        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    queue.methods.push(Some(bootstrap_super_constructor(
-        ClassId::IllegalArgumentException,
-        parent,
-    )));
-    class.methods.push(MethodDeclaration {
-        name: b"<init>".to_vec(),
-        descriptor: b"()V".to_vec(),
-        access_flags: PUBLIC,
-        program_method: Some(id),
-    });
-    Ok(id)
 }
 
 #[cfg(test)]

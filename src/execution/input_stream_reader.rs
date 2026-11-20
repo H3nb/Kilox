@@ -429,7 +429,8 @@ fn build_range_read(
 ) -> Result<(Vec<Op>, Vec<ExceptionHandlerProgram>, usize, usize), PrepareError> {
     let read = byte_io::virtual_site(queue, INPUT, b"read", b"()I", pc)?;
     let io_exception = checked_exception::enqueue(ClassId::IoException, 0, queue, pc)?;
-    let bounds_exception = ensure_bounds_exception_constructor(queue, pc)?;
+    let bounds_exception =
+        ensure_runtime_exception_constructor(queue, ClassId::IndexOutOfBoundsException, pc)?;
     let mut ops = vec![
         Op::LoadReference(1),
         Op::ArrayLength,
@@ -678,46 +679,4 @@ fn build_ready(
         2,
         4,
     ))
-}
-
-fn ensure_bounds_exception_constructor(
-    queue: &mut BundleMethodQueue<'_, '_>,
-    pc: usize,
-) -> Result<usize, PrepareError> {
-    if let Some(id) = queue
-        .environment
-        .declared_method(ClassId::IndexOutOfBoundsException, b"<init>", b"()V")
-        .and_then(|method| method.program_method)
-    {
-        return Ok(id);
-    }
-    let parent = queue
-        .environment
-        .declared_method(ClassId::RuntimeException, b"<init>", b"()V")
-        .and_then(|method| method.program_method)
-        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-    let id = queue.methods.len();
-    queue
-        .methods
-        .try_reserve(1)
-        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    let class = queue
-        .environment
-        .class_mut(ClassId::IndexOutOfBoundsException)
-        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
-    class
-        .methods
-        .try_reserve(1)
-        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
-    queue.methods.push(Some(bootstrap_super_constructor(
-        ClassId::IndexOutOfBoundsException,
-        parent,
-    )));
-    class.methods.push(MethodDeclaration {
-        name: b"<init>".to_vec(),
-        descriptor: b"()V".to_vec(),
-        access_flags: PUBLIC,
-        program_method: Some(id),
-    });
-    Ok(id)
 }

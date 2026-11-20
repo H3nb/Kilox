@@ -5624,6 +5624,46 @@
     }
 ,
     {
+      "path": "writer-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC Writer behavior fixture. Compile-only API declarations are excluded from the JAR.",
+      "sources": [
+        {
+          "path": "java/WriterProof.java",
+          "sha256": "e0ae4604f36f2e543f63717dae9f498f666455b4d9cc3388797f6d0435301c6d"
+        },
+        {
+          "path": "api-writer/java/io/Writer.java",
+          "sha256": "3cdec0e5df61761a4dc3dc5257e9d02d232b7b7019e6408fd9f3dd641b200076"
+        },
+        {
+          "path": "api-baos/java/io/IOException.java",
+          "sha256": "167a36cf8c29607b03ee789aa78dbbd88f01a94696540731d59dac2546379fe2"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; identical to compiler inputs",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/writer-classes tests/fixtures/java/WriterProof.java tests/fixtures/api-writer/java/io/Writer.java tests/fixtures/api-baos/java/io/IOException.java; python tests/fixtures/generate_writer.py target/writer-classes",
+      "packaging": "Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; explicit original-class allowlist",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "Oracle CLDC 1.1 public Writer contract: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Writer.html. This original behavior fixture is not a conformance test.",
+      "classes": [
+        {
+          "path": "WriterProof.class",
+          "sha256": "42fe10f20533759a41d2da18e289824c38d88654da145f242751afa2fbe3c042"
+        },
+        {
+          "path": "FixtureWriter.class",
+          "sha256": "fbdae08d39ad1ca2c0824676e5c10d46672c1a774a17d10d0958149d614b67b4"
+        }
+      ],
+      "bytes": 3111,
+      "sha256": "c314137734c29a93eca974ef976474d64dafc5e8aa7c2e2d33de0cfcf0d881ff",
+      "expected": "run returns 42 after checking default and supplied lock identity, low-16-bit write(int), char-array and String convenience delegation, UTF-16 units including NUL and unpaired surrogates, null and range exceptions, virtual flush/close, and IOException identity propagation. A fresh process restores while Writer.write(String,int,int) and the subclass's synchronized ranged write are active."
+    }
+,
+    {
       "path": "input-stream-reader-45_3.jar",
       "license": "GPL-3.0-only",
       "authoring": "Original project-authored CLDC InputStreamReader fixture. Compile-only API declarations are excluded from the JAR.",

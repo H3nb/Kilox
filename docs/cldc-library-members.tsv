@@ -176,16 +176,16 @@ java.io.UTFDataFormatException	constructor	<init>	()V	public			throwable-constru
 java.io.UTFDataFormatException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-constructor	partial
 java.io.UnsupportedEncodingException	constructor	<init>	()V	public			none	missing
 java.io.UnsupportedEncodingException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
-java.io.Writer	constructor	<init>	()V	protected			none	missing
-java.io.Writer	constructor	<init>	(Ljava/lang/Object;)V	protected			none	missing
-java.io.Writer	field	lock	Ljava/lang/Object;	protected			none	missing
-java.io.Writer	method	close	()V	public abstract	java.io.IOException		none	missing
-java.io.Writer	method	flush	()V	public abstract	java.io.IOException		none	missing
-java.io.Writer	method	write	(I)V	public	java.io.IOException		none	missing
-java.io.Writer	method	write	(Ljava/lang/String;)V	public	java.io.IOException		none	missing
-java.io.Writer	method	write	(Ljava/lang/String;II)V	public	java.io.IOException		none	missing
-java.io.Writer	method	write	([C)V	public	java.io.IOException		none	missing
-java.io.Writer	method	write	([CII)V	public abstract	java.io.IOException		none	missing
+java.io.Writer	constructor	<init>	()V	protected			guest-writer	partial
+java.io.Writer	constructor	<init>	(Ljava/lang/Object;)V	protected			guest-writer	partial
+java.io.Writer	field	lock	Ljava/lang/Object;	protected			guest-writer	partial
+java.io.Writer	method	close	()V	public abstract	java.io.IOException		guest-writer	partial
+java.io.Writer	method	flush	()V	public abstract	java.io.IOException		guest-writer	partial
+java.io.Writer	method	write	(I)V	public	java.io.IOException		guest-writer	partial
+java.io.Writer	method	write	(Ljava/lang/String;)V	public	java.io.IOException		guest-writer	partial
+java.io.Writer	method	write	(Ljava/lang/String;II)V	public	java.io.IOException		guest-writer	partial
+java.io.Writer	method	write	([C)V	public	java.io.IOException		guest-writer	partial
+java.io.Writer	method	write	([CII)V	public abstract	java.io.IOException		guest-writer	partial
 java.lang.ArithmeticException	constructor	<init>	()V	public			none	missing
 java.lang.ArithmeticException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.ArrayIndexOutOfBoundsException	constructor	<init>	()V	public			none	missing
