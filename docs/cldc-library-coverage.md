@@ -625,6 +625,12 @@ state and can override these defaults. A [guest fixture](../tests/reader_guest.r
 checks both constructors, UTF-16 reads, EOF, and I/O exceptions. A separate
 process restores a suspended call with both the inherited method and the
 guest override on the stack.
+`Reader.skip(long)` rejects negative counts with `IllegalArgumentException`,
+returns zero without reading for a zero count, and otherwise calls virtual
+`read(char[], int, int)` in bounded chunks until the request is met, EOF, or a
+zero-length transfer. It holds the protected `lock` monitor across reads and
+releases it on both return and guest exception. The fixture checkpoints and
+restores while the virtual read is pending under that monitor.
 [CLDC 1.1 Reader](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Reader.html)
 
 ## java.io stream binding dependencies
@@ -637,7 +643,7 @@ subset above is bound; the remaining dependencies below are unimplemented.
 | Library scope | Required integration before guest support |
 | --- | --- |
 | Byte-array streams | Memory input and output are bound as described above. BAOS character conversion needs the platform's default charset. |
-| Character streams | Reader needs the inherited skip. Writer, byte-to-character bridges, named encodings and incremental conversion remain open. Default conversion should follow the String ISO-8859-1 policy. |
+| Character streams | Reader includes inherited skip. Writer, byte-to-character bridges, named encodings and incremental conversion remain open. Default conversion should follow the String ISO-8859-1 policy. |
 | IO exceptions | InterruptedIOException and UnsupportedEncodingException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
 | PrintStream object overloads | Object string conversion requires virtual `toString` dispatch. |
 | External streams and restore | Any blocking read/write needs an explicit VM continuation and partial-transfer state. Persist guest references, cursors, marks, buffers, error/closed state and supported decoder state; never serialize host descriptors or native stacks. Output/flush/close may affect external resources and need explicit host replay/recovery policy before restore can claim to reproduce them. |

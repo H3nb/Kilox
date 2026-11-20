@@ -11,6 +11,7 @@ public abstract class Reader {
     public abstract int read(char[] dest, int offset, int length) throws IOException;
     public int read() throws IOException { return 0; }
     public int read(char[] dest) throws IOException { return 0; }
+    public long skip(long amount) throws IOException { return 0; }
     public boolean ready() throws IOException { return false; }
     public boolean markSupported() { return false; }
     public void mark(int limit) throws IOException {}

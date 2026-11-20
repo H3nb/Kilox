@@ -2127,10 +2127,12 @@ specification implementation-use rights.
 ## CLDC Reader fixture
 
 The [Reader proof](java/ReaderProof.java) exercises inherited character reads
-through a guest subclass. It checks lock identity, UTF-16 values including
-`0xffff` and an unpaired surrogate, EOF and I/O faults. The Rust integration
-test restores a checkpoint in a fresh process while the subclass read is on
-the stack.
+and `skip(long)` through a guest subclass. It checks lock identity, UTF-16
+values including `0xffff` and an unpaired surrogate, zero and negative skip,
+long counts, EOF, I/O faults, over-read and null-lock cases, and
+constructor-time skip. The Rust integration test restores checkpoints
+in fresh processes while either the inherited read or skip call is pending in
+the subclass override.
 
 Normalize the UTF-8 sources to LF at the paths below. Use ECJ 3.26.0 with
 Microsoft OpenJDK 17.0.20. Keep the original compiler-only Reader and
@@ -2143,7 +2145,7 @@ python tests/fixtures/generate_reader.py target/reader-classes
 
 `reader-45_3.jar` contains only `ReaderProof` and `FixtureReader` at version
 45.3 without preverification. Its SHA-256 is
-`74a5b72258a9c76227bc8e9a4eb364212ec632ca79523c68ab8849b8a61b91e2`. See [the manifest](manifest.json)
+`6bb731d9521261d0cd495544a4dc4428271fba17694cda2a0f608969b15d7a89`. See [the manifest](manifest.json)
 for source and class digests.
 
 ## MIDP LCDUI command callback fixture

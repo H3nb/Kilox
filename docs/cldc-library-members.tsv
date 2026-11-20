@@ -171,7 +171,7 @@ java.io.Reader	method	read	([C)I	public	java.io.IOException		guest-reader	partia
 java.io.Reader	method	read	([CII)I	public abstract	java.io.IOException		guest-reader	partial
 java.io.Reader	method	ready	()Z	public	java.io.IOException		guest-reader	partial
 java.io.Reader	method	reset	()V	public	java.io.IOException		guest-reader	partial
-java.io.Reader	method	skip	(J)J	public	java.io.IOException		none	missing
+java.io.Reader	method	skip	(J)J	public	java.io.IOException		guest-reader	partial
 java.io.UTFDataFormatException	constructor	<init>	()V	public			throwable-constructor	partial
 java.io.UTFDataFormatException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-constructor	partial
 java.io.UnsupportedEncodingException	constructor	<init>	()V	public			none	missing

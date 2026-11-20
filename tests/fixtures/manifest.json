@@ -5439,15 +5439,15 @@
       "sources": [
         {
           "path": "java/ReaderProof.java",
-          "sha256": "fe5aafe2e31634fc333f5748c922103c7097863c059ecbade88c3637e9c7f1c2"
+          "sha256": "e41fa520f37d76fbcc22cec6950ba6a52855d32f6fc1332d4cbb2cbaef97db49"
         },
         {
           "path": "api-reader/java/io/Reader.java",
-          "sha256": "3802b4475308a6e1da754ca92884af60cb365f92d915a7cb4694d4282e8ffbfc"
+          "sha256": "cb9339eba95fe7679906bf06f9e9ea2d26fdb8a558743680c28daa3b54139f64"
         },
         {
           "path": "api-baos/java/io/IOException.java",
-          "sha256": "167a36cf8c29607b03ee789aa78dbbd88f01a94696540731d59dac2546379fe2"
+          "sha256": "75f19a48e112a60e4455db44f962fff4626ff256a37d1693a052defb3523247e"
         }
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF",
@@ -5456,20 +5456,20 @@
       "packaging": "Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; original application classes only",
       "class_file_version": "45.3",
       "preverified": false,
-      "specification": "CLDC 1.1 Reader constructor, field and method details",
+      "specification": "Oracle CLDC 1.1 Reader constructor, lock field, read and skip(long) method details: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Reader.html",
       "classes": [
         {
           "path": "ReaderProof.class",
-          "sha256": "21f62ca78764d6435d34a8b0596f2dcc35edb575d36e2994684c52d02722b959"
+          "sha256": "92824dfdb9cd4de056b41e2a54ecb6fe28807867f5f9efb9a353ab0de9bbdab9"
         },
         {
           "path": "FixtureReader.class",
-          "sha256": "79b9cd41d16ec6f80d1a6e254058d736b6b3145f34876434b7ccdd53f3eae1a0"
+          "sha256": "88c4bd5bd5fa7e0fa5e2cf12a57e3cd7877c5d6530abcfdbb6ec0eccf5302b22"
         }
       ],
-      "bytes": 1596,
-      "sha256": "74a5b72258a9c76227bc8e9a4eb364212ec632ca79523c68ab8849b8a61b91e2",
-      "expected": "run returns 1 after verifying self and supplied lock identity, virtual ranged read, unsigned UTF-16 code units, EOF, unsupported mark/reset and IOException after close. A new process resumes a checkpoint inside the overridden ranged read."
+      "bytes": 2804,
+      "sha256": "6bb731d9521261d0cd495544a4dc4428271fba17694cda2a0f608969b15d7a89",
+      "expected": "run returns 1 after verifying self and supplied lock identity, virtual ranged read, unsigned UTF-16 code units, zero skip without a read, IllegalArgumentException for negative skip, long skip counts, EOF, IOException propagation, malformed over-read rejection, null-lock NullPointerException, and constructor-time skip. New processes resume checkpoints inside both inherited read and Reader.skip while a guest override is active."
     }
 ,
     {

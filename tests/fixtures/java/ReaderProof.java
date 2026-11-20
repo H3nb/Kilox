@@ -3,6 +3,10 @@ import java.io.IOException;
 import java.io.Reader;
 
 public final class ReaderProof {
+    public static int idle() {
+        return 1;
+    }
+
     public static int run() throws IOException {
         Object lock = new Object();
         FixtureReader source = new FixtureReader(lock);
@@ -18,6 +22,10 @@ public final class ReaderProof {
                 || chars[2] != 0 || chars[3] != 0 || reader.read() != -1) {
             return -4;
         }
+        if (!skipContract()) {
+            return -9;
+        }
+
         try {
             reader.mark(4);
             return -5;
@@ -34,11 +42,62 @@ public final class ReaderProof {
         FixtureReader self = new FixtureReader();
         return self.usesLock(self) ? 1 : -8;
     }
+
+    private static boolean skipContract() throws IOException {
+        FixtureReader empty = new FixtureReader();
+        if (empty.skip(0L) != 0L || empty.readCalls() != 0) {
+            return false;
+        }
+        try {
+            empty.skip(-1L);
+            return false;
+        } catch (IllegalArgumentException expected) {}
+        if (empty.read() != 0xffff) {
+            return false;
+        }
+
+        FixtureReader longSkip = new FixtureReader();
+        if (longSkip.skip(0x100000000L) != 3L || longSkip.read() != -1) {
+            return false;
+        }
+
+        FixtureReader failing = new FixtureReader(new Object(), true);
+        try {
+            failing.skip(1L);
+            return false;
+        } catch (IOException expected) {}
+        if (failing.readCalls() != 1) {
+            return false;
+        }
+
+        FixtureReader oversized = new FixtureReader(new Object(), false, true);
+        try {
+            oversized.skip(1L);
+            return false;
+        } catch (IOException expected) {}
+        if (oversized.readCalls() != 1) {
+            return false;
+        }
+
+        FixtureReader nullLock = new FixtureReader();
+        nullLock.clearLock();
+        try {
+            nullLock.skip(1L);
+            return false;
+        } catch (NullPointerException expected) {}
+
+        FixtureReader constructor = new FixtureReader(true);
+        return constructor.constructorSkipped() == 1L;
+    }
 }
 
 final class FixtureReader extends Reader {
     private int position;
+    private int reads;
+    private boolean failReads;
+    private boolean overRead;
     private boolean closed;
+    private long constructorSkipped;
     private char[] chars = { '\uffff', '\ud800', 'z' };
 
     FixtureReader() {
@@ -49,13 +108,50 @@ final class FixtureReader extends Reader {
         super(lock);
     }
 
+    FixtureReader(Object lock, boolean fail) {
+        super(lock);
+        failReads = fail;
+    }
+
+    FixtureReader(Object lock, boolean fail, boolean overRead) {
+        super(lock);
+        failReads = fail;
+        this.overRead = overRead;
+    }
+
+    FixtureReader(boolean skipInConstructor) throws IOException {
+        super();
+        if (skipInConstructor) {
+            constructorSkipped = skip(1L);
+        }
+    }
+
+    int readCalls() {
+        return reads;
+    }
+
+    long constructorSkipped() {
+        return constructorSkipped;
+    }
+
+    void clearLock() {
+        lock = null;
+    }
+
     boolean usesLock(Object expected) {
         return lock == expected;
     }
 
     public int read(char[] dest, int offset, int length) throws IOException {
+        reads++;
         if (closed) {
             throw new IOException();
+        }
+        if (failReads) {
+            throw new IOException();
+        }
+        if (overRead) {
+            return length + 1;
         }
         if (position == chars.length) {
             return -1;

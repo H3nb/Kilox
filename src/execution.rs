@@ -11087,6 +11087,47 @@ impl IntMachine {
         }
     }
 
+    fn reader_skip_lock_is_initialized_constructor_receiver(
+        &self,
+        frame_index: usize,
+        object_id: ObjectId,
+    ) -> bool {
+        let Some(frame) = self.frames.get(frame_index) else {
+            return false;
+        };
+        let Some(method) = self.program.methods.get(frame.method) else {
+            return false;
+        };
+        reader::generated_skip(method)
+            && frame.locals.get(reader::SKIP_LOCK_LOCAL).copied().flatten()
+                == Some(Value::Object(object_id))
+            && self.frames.iter().any(|frame| {
+                frame.invocation_receiver == Some(object_id)
+                    && frame.constructor_super_initialized
+                    && self
+                        .program
+                        .methods
+                        .get(frame.method)
+                        .is_some_and(|method| method.constructor)
+            })
+    }
+
+    fn monitor_operand_is_ready(&self, object: &ObjectRecord, frame_index: usize) -> bool {
+        let method = &self.program.methods[self.frames[frame_index].method];
+        object.construction_complete
+            || (self
+                .program
+                .class_environment
+                .is_assignable(object.class, ClassId::Random)
+                && random::permits_incomplete_receiver(
+                    method,
+                    object.id,
+                    &self.frames,
+                    frame_index,
+                ))
+            || self.reader_skip_lock_is_initialized_constructor_receiver(frame_index, object.id)
+    }
+
     fn step_monitor_instruction(
         &mut self,
         frame_index: usize,
@@ -11110,20 +11151,7 @@ impl IntMachine {
             self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
             return Step::Failed(ExecutionError::InvalidMonitorState);
         };
-        let object_ready = self
-            .objects
-            .get(object_index)
-            .is_some_and(|object| object.construction_complete);
-        let constructor_monitor = if object_ready {
-            false
-        } else {
-            let method = &self.program.methods[self.frames[frame_index].method];
-            self.program
-                .class_environment
-                .is_assignable(self.objects[object_index].class, ClassId::Random)
-                && random::permits_incomplete_receiver(method, object_id, &self.frames, frame_index)
-        };
-        if !object_ready && !constructor_monitor {
+        if !self.monitor_operand_is_ready(&self.objects[object_index], frame_index) {
             self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
             return Step::Failed(ExecutionError::InvalidMonitorState);
         }
@@ -11249,27 +11277,30 @@ impl IntMachine {
             self.program.methods[method_id].instructions[self.frames[current].position].clone();
         if matches!(instruction.op, Op::MonitorEnter | Op::MonitorExit) {
             let Some(context) = scheduler.as_deref_mut() else {
-                if string_buffer::generated(&self.program.methods[method_id])
-                    || random::generated(&self.program.methods[method_id])
+                let method = &self.program.methods[method_id];
+                let reader_skip_monitor = reader::generated_skip(method);
+                if reader_skip_monitor
+                    || string_buffer::generated(method)
+                    || random::generated(method)
                 {
-                    let Some(Value::Object(id)) = self.frames[current].stack.last().copied() else {
+                    let Some(value) = self.frames[current].stack.last().copied() else {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                         return Step::Failed(ExecutionError::InvalidMonitorState);
                     };
-                    let object = heap_object(&self.objects, id);
-                    let complete = object.is_some_and(|object| object.construction_complete);
-                    let constructor_monitor = object.is_some_and(|object| {
-                        self.program
-                            .class_environment
-                            .is_assignable(object.class, ClassId::Random)
-                            && random::permits_incomplete_receiver(
-                                &self.program.methods[method_id],
-                                id,
-                                &self.frames,
-                                current,
-                            )
-                    });
-                    if !complete && !constructor_monitor {
+                    if value == Value::Null && reader_skip_monitor {
+                        return self.throw_implicit_exception(
+                            ClassId::NullPointerException,
+                            instruction.pc,
+                            false,
+                        );
+                    }
+                    let Value::Object(id) = value else {
+                        self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                        return Step::Failed(ExecutionError::InvalidMonitorState);
+                    };
+                    if !heap_object(&self.objects, id)
+                        .is_some_and(|object| self.monitor_operand_is_ready(object, current))
+                    {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                         return Step::Failed(ExecutionError::InvalidMonitorState);
                     }
@@ -17956,6 +17987,19 @@ fn validate_scheduler_checkpoint_state(
                     .invocation_receiver
                     .ok_or(CheckpointError::InvalidFrame)?;
                 let monitor = object_index(objects, receiver)
+                    .and_then(|index| monitors.get(index))
+                    .and_then(Option::as_ref)
+                    .ok_or(CheckpointError::InvalidFrame)?;
+                if monitor.owner_thread != Some(context.id) || monitor.reentry_count == 0 {
+                    return Err(CheckpointError::InvalidFrame);
+                }
+            }
+            if let Some(lock_local) = reader::skip_monitor_lock_local(method, frame.position) {
+                let Some(Value::Object(lock)) = frame.locals.get(lock_local).copied().flatten()
+                else {
+                    return Err(CheckpointError::InvalidFrame);
+                };
+                let monitor = object_index(objects, lock)
                     .and_then(|index| monitors.get(index))
                     .and_then(Option::as_ref)
                     .ok_or(CheckpointError::InvalidFrame)?;
