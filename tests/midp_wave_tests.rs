@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{SchedulerRunStop, Value},
-    session::{MidletRuntime, MidletState},
+    execution::{CheckpointError, SchedulerRunStop, Value},
+    session::{MidletError, MidletRuntime, MidletState, SessionError},
     surface::Surface,
 };
 use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
 
 const TRANSFER: &str = "KILOX_WAVE_TRANSFER";
+const LISTENER_TRANSFER: &str = "KILOX_PLAYER_LISTENER_TRANSFER";
 
 fn wave() -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -31,39 +32,216 @@ fn wave() -> Vec<u8> {
     bytes
 }
 
-fn suite() -> &'static [u8] {
-    const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
+fn pack_suite(class: &str, classes: &[(&str, &[u8])]) -> Vec<u8> {
+    let manifest = format!(
+        "Manifest-Version: 1.0\n\
 MIDlet-Name: Wave Test\n\
 MIDlet-Version: 1.0\n\
 MIDlet-Vendor: Kilox Tests\n\
 MicroEdition-Configuration: CLDC-1.1\n\
 MicroEdition-Profile: MIDP-2.1\n\
-MIDlet-1: Wave, , audio.WaveMidlet\n\n";
+MIDlet-1: Wave, , {class}\n\n"
+    );
+    let wave_bytes = wave();
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    for (name, bytes) in [
+        ("META-INF/MANIFEST.MF", manifest.as_bytes()),
+        ("audio/wave.wav", &wave_bytes[..]),
+        ("audio/bad.wav", &b"RIFF\xff\xff\xff\x7fWAVE"[..]),
+    ]
+    .into_iter()
+    .chain(classes.iter().copied())
+    {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    archive.finish().unwrap()
+}
 
+fn suite() -> &'static [u8] {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
     SUITE.get_or_init(|| {
-        let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
-        for (name, bytes) in [
-            ("META-INF/MANIFEST.MF", MANIFEST),
-            (
-                "audio/WaveMidlet.class",
-                include_bytes!("fixtures/compiled/WaveMidlet.class"),
-            ),
-            (
-                "audio/ShortReads.class",
-                include_bytes!("fixtures/compiled/ShortReads.class"),
-            ),
-            ("audio/wave.wav", &wave()[..]),
-            ("audio/bad.wav", &b"RIFF\xff\xff\xff\x7fWAVE"[..]),
-        ] {
-            let (entry, config) = archive.new_file(name).start().unwrap();
-            let mut writer = config.wrap(entry);
-            writer.write_all(bytes).unwrap();
-            let (entry, descriptor) = writer.finish().unwrap();
-            entry.finish(descriptor).unwrap();
-        }
-        archive.finish().unwrap()
+        pack_suite(
+            "audio.WaveMidlet",
+            &[
+                (
+                    "audio/WaveMidlet.class",
+                    include_bytes!("fixtures/compiled/WaveMidlet.class"),
+                ),
+                (
+                    "audio/ShortReads.class",
+                    include_bytes!("fixtures/compiled/ShortReads.class"),
+                ),
+            ],
+        )
     })
+}
+
+fn listener_runtime() -> MidletRuntime<'static> {
+    static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
+    let suite = SUITE.get_or_init(|| {
+        pack_suite(
+            "audio.ListenerMidlet",
+            &[
+                (
+                    "audio/ListenerMidlet.class",
+                    include_bytes!("fixtures/compiled/ListenerMidlet.class"),
+                ),
+                (
+                    "audio/RemovedListener.class",
+                    include_bytes!("fixtures/compiled/RemovedListener.class"),
+                ),
+            ],
+        )
+    });
+    MidletRuntime::new_from_package(suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
+fn finish_listener_playback(vm: &mut MidletRuntime<'_>) {
+    assert_eq!(vm.session().timeline().now_nanos(), 10_000_000);
+    assert_eq!(field(vm, b"order"), 1);
+    assert_eq!(field(vm, b"resumed"), 0);
+    assert_eq!(
+        vm.session().scheduler().next_timer_deadline(),
+        Some(15_000_000)
+    );
+    assert_eq!(
+        vm.drive(5_000_000, 4_096).unwrap(),
+        SchedulerRunStop::Quiescent
+    );
+    assert_eq!(field(vm, b"order"), 121);
+    assert_eq!(field(vm, b"resumed"), 1);
+    assert_eq!(
+        vm.drive(5_000_000, 4_096).unwrap(),
+        SchedulerRunStop::Complete
+    );
+    assert_eq!(field(vm, b"order"), 1212);
+    vm.request_pause().unwrap();
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+    assert_eq!(field(vm, b"order"), 12121345);
+    assert_eq!(field(vm, b"errors"), 0);
+    assert_eq!(field(vm, b"removedCalls"), 0);
+    assert_eq!(field(vm, b"closedGuard"), 1);
+}
+
+#[test]
+fn player_listener_restore_worker() {
+    let Some(path) = std::env::var_os(LISTENER_TRANSFER).map(PathBuf::from) else {
+        return;
+    };
+    let image = fs::read(&path).unwrap();
+    let mut vm = listener_runtime();
+    vm.restore_checkpoint(&image).unwrap();
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    finish_listener_playback(&mut vm);
+    assert_eq!(
+        vm.checkpoint().unwrap(),
+        fs::read(path.with_extension("final")).unwrap()
+    );
+}
+
+fn reject_orphaned_listener_callback(vm: &mut MidletRuntime<'_>, image: &[u8]) {
+    let mut invalid = image.to_vec();
+    let session = image
+        .windows(8)
+        .position(|part| part == b"J2MSES\0\0")
+        .unwrap();
+    let core = session + 54;
+    let core_len =
+        u32::from_be_bytes(image[session + 42..session + 46].try_into().unwrap()) as usize;
+    let width = if image[core + 8..core + 10] == 11u16.to_be_bytes() {
+        8
+    } else {
+        2
+    };
+    let receiver = 1u64.to_be_bytes();
+    let id = &receiver[8 - width..];
+    // One registered listener. STARTED is still in flight, with END_OF_MEDIA
+    // and the loop's STARTED waiting behind it.
+    let mut queue = vec![0x84, 1];
+    queue.extend_from_slice(id);
+    queue.extend_from_slice(&3u16.to_be_bytes());
+    for (kind, position) in [(0, 0u64), (2, 10_000_000), (0, 0)] {
+        queue.push(kind);
+        queue.extend_from_slice(&position.to_be_bytes());
+        queue.extend_from_slice(id);
+    }
+    let offsets = image[core..core + core_len]
+        .windows(queue.len())
+        .enumerate()
+        .filter_map(|(offset, bytes)| (bytes == queue).then_some(offset))
+        .collect::<Vec<_>>();
+    assert_eq!(offsets.len(), 1);
+    let active = core + offsets[0] + queue.len();
+    assert_ne!(&image[active..active + 8], &[0; 8]);
+    invalid[active..active + 8].fill(0);
+
+    let crc = rawzip::crc32(
+        &[
+            &invalid[core..core + 16],
+            &invalid[core + 20..core + core_len],
+        ]
+        .concat(),
+    );
+    invalid[core + 16..core + 20].copy_from_slice(&crc.to_be_bytes());
+    let end = invalid.len() - 4;
+    let crc = rawzip::crc32(&invalid[session..end - 4]);
+    invalid[end - 4..end].copy_from_slice(&crc.to_be_bytes());
+    let crc = rawzip::crc32(&invalid[..end]);
+    invalid[end..].copy_from_slice(&crc.to_be_bytes());
+    assert_eq!(
+        vm.restore_checkpoint(&invalid),
+        Err(MidletError::Session(SessionError::CoreCheckpoint(
+            CheckpointError::InvalidObjectGraph
+        )))
+    );
+    assert_eq!(vm.checkpoint().unwrap(), image);
+}
+
+#[test]
+fn player_listener_order_and_active_callback_survive_in_a_fresh_process() {
+    let mut vm = listener_runtime();
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(
+        vm.session().scheduler().next_timer_deadline(),
+        Some(10_000_000)
+    );
+    assert_eq!(
+        vm.drive(10_000_000, 4_096).unwrap(),
+        SchedulerRunStop::Quiescent
+    );
+    let image = vm.checkpoint().unwrap();
+    reject_orphaned_listener_callback(&mut vm, &image);
+    finish_listener_playback(&mut vm);
+
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!("kilox-listener-{}-{nonce}", std::process::id()));
+    let expected = path.with_extension("final");
+    fs::write(&path, image).unwrap();
+    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "player_listener_restore_worker", "--nocapture"])
+        .env(LISTENER_TRANSFER, &path)
+        .output();
+    fs::remove_file(path).unwrap();
+    fs::remove_file(expected).unwrap();
+    let child = child.unwrap();
+    assert!(
+        child.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
 }
 
 fn runtime() -> MidletRuntime<'static> {

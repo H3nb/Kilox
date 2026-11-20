@@ -251,6 +251,17 @@ fn boxed_value(objects: &[ObjectRecord], value: Value) -> Option<i64> {
 }
 
 impl IntMachine {
+    pub(super) fn allocate_boxed_long(&mut self, value: i64) -> Result<ObjectId, ExecutionError> {
+        let id = self.allocate_object(CLASS)?;
+        let object = self.objects.last_mut().expect("new Long");
+        let ObjectBody::Instance(fields) = &mut object.body else {
+            unreachable!("Long instance");
+        };
+        fields[0] = Value::Long(value);
+        object.construction_complete = true;
+        Ok(id)
+    }
+
     pub(super) fn call_boxed_long(
         &mut self,
         call: Call,

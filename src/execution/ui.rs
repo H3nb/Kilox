@@ -1604,6 +1604,7 @@ impl SchedulerMachine {
             .filter(|context| {
                 context.guest_thread.is_none()
                     && !timer::is_worker(&self.engine.program.methods[context.root_method])
+                    && !media::owns_context(&self.engine.objects, context.id)
             })
             .map(|context| context.id)
             .eq(active.map(|active| active.context))

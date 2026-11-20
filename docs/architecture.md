@@ -274,8 +274,32 @@ the clock anchor, the remaining passes, volume and mute. Playback advances
 from explicit nanosecond clock input and reports media time in microseconds.
 A finite player advertises its completion deadline to the session driver.
 The stream input limit is 1 MiB and decoded clips share a 4 MiB sample
-budget. These are project limits. MIDI, encoded audio, tone generation
-and asynchronous PlayerListener delivery remain open.
+budget. These are project limits. MIDI, encoded audio and tone generation
+remain open.
+
+PCM Players accept listener registration by guest object identity. Null
+listeners and duplicate registrations have no effect. Removal affects
+future events. Each queued delivery keeps the listener registered when
+the event was posted. Registering or removing a listener on a closed
+Player raises IllegalStateException.
+
+The scheduler delivers `playerUpdate` asynchronously in per-Player FIFO
+order. STARTED, STOPPED and END_OF_MEDIA carry boxed Long positions in
+microseconds. Each loop boundary produces END_OF_MEDIA followed by
+STARTED when playback continues. VOLUME_CHANGED carries the Player's
+VolumeControl and CLOSED carries null. Event names have the same canonical
+String identities as the API constants. The Player retains at most eight
+listeners and 128 outstanding deliveries. A clock jump or registration
+that exceeds a bound fails explicitly.
+
+The existing Player checkpoint record has a tagged extension for listener
+registrations, pending deliveries and the active callback context. The
+collector retains queued receivers and the source Player. Restore checks
+listener types, queue bounds and active context ownership before
+installing state. A packaged test restores a sleeping listener with a
+loop boundary queued behind it, then compares the final checkpoint.
+Device availability and asynchronous device-error events remain open.
+[MIDP PlayerListener](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/media/PlayerListener.html)
 
 `HeadlessSession::playing_audio` exposes active PCM voices and their
 current frame offsets. The host can render a bounded chunk through

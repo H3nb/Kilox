@@ -6803,12 +6803,13 @@ fn build_class_environment(
     rms_binding::register_classes(&mut environment);
     class_reflection::register_classes(&mut environment);
     timer::register(&mut environment);
-    if boxed_long::referenced(class_files) {
+    let media = allow_session_services && media::referenced(class_files);
+    let media_listeners = media && media::listeners_referenced(class_files);
+    if media_listeners || boxed_long::referenced(class_files) {
         boxed_long::register(&mut environment);
     }
-    let media = allow_session_services && media::referenced(class_files);
     if media {
-        media::register(&mut environment);
+        media::register(&mut environment, media_listeners);
     }
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
@@ -7656,11 +7657,9 @@ fn prepare_bundle_program(
         form_binding::ITEM_STATE_CHANGED,
     )?;
     let mut pointer_canvases = allow_session_services.then_some(canvas_classes);
+    let mut media_listeners = media::uses_listeners(&environment);
     loop {
         let Some((owner, member_index)) = pending.pop_front() else {
-            let Some(canvases) = pointer_canvases.take() else {
-                break;
-            };
             // Append these callbacks after the existing method closure to
             // preserve method identities used by older checkpoints.
             let mut queue = BundleMethodQueue {
@@ -7673,7 +7672,13 @@ fn prepare_bundle_program(
                 fields: &mut fields,
                 call_sites: &mut call_sites,
             };
-            ui::prepare_pointer_callbacks(&mut queue, &canvases)?;
+            if let Some(canvases) = pointer_canvases.take() {
+                ui::prepare_pointer_callbacks(&mut queue, &canvases)?;
+            } else if std::mem::take(&mut media_listeners) {
+                ui::prepare_listeners(&mut queue, ClassId::PlayerListener, media::UPDATE)?;
+            } else {
+                break;
+            }
             continue;
         };
         let method_id = *method_ids
@@ -13151,16 +13156,25 @@ impl SchedulerMachine {
         name: &[u8],
         argument: OwnedCallbackArgument,
     ) -> Result<u64, SchedulerActivationError> {
+        let (descriptor, arguments, count) = argument.into_frame_arguments();
+        self.spawn_callback_from_args(receiver, name, descriptor, &arguments[..count])
+    }
+
+    fn spawn_callback_from_args(
+        &mut self,
+        receiver: ObjectId,
+        name: &[u8],
+        descriptor: &[u8],
+        arguments: &[Value],
+    ) -> Result<u64, SchedulerActivationError> {
         if self.failure.is_some() {
             return Err(SchedulerActivationError::ExecutionFailed);
         }
         if self.contexts.len() == MAX_THREADS {
             return Err(SchedulerActivationError::ContextLimit);
         }
-        let (descriptor, arguments, count) = argument.into_frame_arguments();
         let method = self.callback_method(receiver, name, descriptor)?;
-        let context =
-            self.prepare_activation(method, Some(Value::Object(receiver)), &arguments[..count])?;
+        let context = self.prepare_activation(method, Some(Value::Object(receiver)), arguments)?;
         let id = context.id;
         self.contexts.push(context);
         self.enqueue_activation(id);
@@ -13670,15 +13684,15 @@ impl SchedulerMachine {
                 }
             }
         }
-        if let Some(handler) = &services {
+        if let Some(handler) = services.as_deref_mut() {
             let now = handler.now_nanos();
             self.wake_due_timers(now);
-            if media::uses(&self.engine.program) {
-                media::finish_due(&mut self.engine.objects, now);
-            }
-        }
-        if let Some(handler) = services.as_deref_mut() {
-            if let Err(reason) = self.pump_ui(handler) {
+            let media = if media::uses(&self.engine.program) {
+                self.pump_media(now)
+            } else {
+                Ok(())
+            };
+            if let Err(reason) = media.and_then(|()| self.pump_ui(handler)) {
                 let failure = SchedulerFailure {
                     thread_id: self.selected.unwrap_or(1),
                     method_id: self.engine.program.entry,
@@ -15523,7 +15537,11 @@ fn decode_object_record(
         if !features.media || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        ObjectBody::Player(media::decode(reader, &mut budget.audio_bytes)?)
+        ObjectBody::Player(media::decode(
+            reader,
+            &mut budget.audio_bytes,
+            media::uses_listeners(environment),
+        )?)
     } else if class == ClassId::RecordStore {
         if !features.rms || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -15797,6 +15815,7 @@ fn uses_lcdui(program: &IntProgram) -> bool {
 
 fn uses_strings(program: &IntProgram) -> bool {
     list::uses(program)
+        || media::uses_listeners(&program.class_environment)
         || string_buffer::uses(program)
         || form::uses_text(program)
         || form::uses_choice(program)
@@ -17402,6 +17421,7 @@ fn validate_scheduler_checkpoint_state(
 
     validate_object_graph(program, static_fields, objects)?;
     ui::validate(ui, program, objects, contexts, next_thread_id)?;
+    media::validate_callbacks(objects, contexts, program)?;
     if let Some(constructor) = launch_constructor {
         if heap_object(objects, ObjectId(1)).is_none_or(|object| object.class != constructor.owner)
         {
@@ -18704,7 +18724,9 @@ fn is_prepared_callback(method: &MethodProgram) -> bool {
         && is_host_callback_access(method.access_flags)
         && !method.constructor
         && method.native_hook.is_none()
-        && (is_callback_descriptor(&method.descriptor) || ui::is_listener_callback(method))
+        && (is_callback_descriptor(&method.descriptor)
+            || ui::is_listener_callback(method)
+            || media::is_listener_callback(method))
 }
 
 fn prepared_callback(

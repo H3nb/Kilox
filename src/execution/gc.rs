@@ -397,7 +397,7 @@ impl<'a> Marker<'a> {
                     }
                 }
                 ObjectBody::Player(player) => {
-                    if let Some(id) = player.source {
+                    for id in media::player_references(player) {
                         self.object(id)?;
                     }
                 }

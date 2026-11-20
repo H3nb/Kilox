@@ -2,6 +2,118 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/ListenerMidlet.class",
+      "sources": [
+        {
+          "path": "java/ListenerMidlet.java",
+          "sha256": "eb1a151ff20f7a3544b1e61d3b481fe2f5576a0a77634b47ceb109dea0e04a0d"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "api-media/javax/microedition/media/Control.java",
+          "sha256": "164e331c08bfc5d8a0dd12050e0176434662f2f6d1fac41f1638725ab1455d05"
+        },
+        {
+          "path": "api-media/javax/microedition/media/control/VolumeControl.java",
+          "sha256": "182547707d6197f9923d86bc1fdb662bcb42136b7d94337cc76e51a91cf17cb6"
+        },
+        {
+          "path": "api-media/javax/microedition/media/Controllable.java",
+          "sha256": "603c04758c1f8927e331bf238b9ec7faf0503551721b3fa5687646e0be353036"
+        },
+        {
+          "path": "api-media/javax/microedition/media/Manager.java",
+          "sha256": "367dc58067359dffa936cea94fe21d7cedb5dfc1152ecddef45ffcba8ffb8e76"
+        },
+        {
+          "path": "api-media/javax/microedition/media/MediaException.java",
+          "sha256": "de5f0bb596321166ad75a17aa690bccc3470d1e7e5da781fd0f8c2949993d61b"
+        },
+        {
+          "path": "api-media/javax/microedition/media/Player.java",
+          "sha256": "10906d9e6645b6c4371801a6e13359bb2956fb237317a324083c7d24ba73a8ee"
+        },
+        {
+          "path": "api-media/javax/microedition/media/PlayerListener.java",
+          "sha256": "f3344e35dad2003a1fc862607605815f85d049a837b4641476356e150dde65c5"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDP PCM listener MIDlet and compile-only API declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/listener-classes tests/fixtures/java/ListenerMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/control/VolumeControl.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java tests/fixtures/api-media/javax/microedition/media/PlayerListener.java; copy audio/ListenerMidlet.class to tests/fixtures/compiled/ListenerMidlet.class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 2060,
+      "sha256": "64228c5bfaf75e02c0224d4670c9632ba082ea6eff9c9c236b4573fb6ef69002",
+      "expected": "Records ordered PCM start, loop, stop, volume and close events. Its first callback sleeps across a loop boundary. Fresh-process restore verifies pending deliveries, boxed timestamp values and final checkpoint equality.",
+      "specification": "MIDP Player and PlayerListener callback, order, registration and payload contracts."
+    },
+    {
+      "path": "compiled/RemovedListener.class",
+      "sources": [
+        {
+          "path": "java/ListenerMidlet.java",
+          "sha256": "eb1a151ff20f7a3544b1e61d3b481fe2f5576a0a77634b47ceb109dea0e04a0d"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "api-media/javax/microedition/media/Control.java",
+          "sha256": "164e331c08bfc5d8a0dd12050e0176434662f2f6d1fac41f1638725ab1455d05"
+        },
+        {
+          "path": "api-media/javax/microedition/media/control/VolumeControl.java",
+          "sha256": "182547707d6197f9923d86bc1fdb662bcb42136b7d94337cc76e51a91cf17cb6"
+        },
+        {
+          "path": "api-media/javax/microedition/media/Controllable.java",
+          "sha256": "603c04758c1f8927e331bf238b9ec7faf0503551721b3fa5687646e0be353036"
+        },
+        {
+          "path": "api-media/javax/microedition/media/Manager.java",
+          "sha256": "367dc58067359dffa936cea94fe21d7cedb5dfc1152ecddef45ffcba8ffb8e76"
+        },
+        {
+          "path": "api-media/javax/microedition/media/MediaException.java",
+          "sha256": "de5f0bb596321166ad75a17aa690bccc3470d1e7e5da781fd0f8c2949993d61b"
+        },
+        {
+          "path": "api-media/javax/microedition/media/Player.java",
+          "sha256": "10906d9e6645b6c4371801a6e13359bb2956fb237317a324083c7d24ba73a8ee"
+        },
+        {
+          "path": "api-media/javax/microedition/media/PlayerListener.java",
+          "sha256": "f3344e35dad2003a1fc862607605815f85d049a837b4641476356e150dde65c5"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDP PCM listener MIDlet and compile-only API declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/listener-classes tests/fixtures/java/ListenerMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/control/VolumeControl.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java tests/fixtures/api-media/javax/microedition/media/PlayerListener.java; copy audio/RemovedListener.class to tests/fixtures/compiled/RemovedListener.class",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 363,
+      "sha256": "e7be3b804b08b38b8e87b30e0e8d0d93acf8679ff2ca56df0b179365a5b40ea2",
+      "expected": "Increments a probe count if called. The original MIDlet removes it before starting playback and the expected count is zero.",
+      "specification": "MIDP Player and PlayerListener callback, order, registration and payload contracts."
+    },
+    {
       "path": "compiled/BoxedLongProof.class",
       "source": "java/BoxedLongProof.java",
       "source_sha256": "43de77ce972d1f58961821900a1c076ab3df4b3758187e24f7d7ed83e75e079c",
@@ -4928,7 +5040,7 @@
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "compiler_input_note": "The original compile-only media and MIDlet declarations are excluded from the fixture JAR. The Rust test authors the WAV bytes.",
       "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/wave-classes tests/fixtures/java/WaveMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java tests/fixtures/api-media/javax/microedition/media/control/VolumeControl.java; copy audio/WaveMidlet.class to tests/fixtures/compiled/WaveMidlet.class",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/wave-classes tests/fixtures/java/WaveMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java tests/fixtures/api-media/javax/microedition/media/control/VolumeControl.java tests/fixtures/api-media/javax/microedition/media/PlayerListener.java; copy audio/WaveMidlet.class to tests/fixtures/compiled/WaveMidlet.class",
       "class_file_version": "48.0",
       "preverified": false,
       "bytes": 2719,
@@ -4945,7 +5057,7 @@
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "compiler_input_note": "The original compile-only media and MIDlet declarations are excluded from the fixture JAR. The Rust test authors the WAV bytes.",
       "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/wave-classes tests/fixtures/java/WaveMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java tests/fixtures/api-media/javax/microedition/media/control/VolumeControl.java; copy audio/ShortReads.class to tests/fixtures/compiled/ShortReads.class",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/wave-classes tests/fixtures/java/WaveMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java tests/fixtures/api-media/javax/microedition/media/control/VolumeControl.java tests/fixtures/api-media/javax/microedition/media/PlayerListener.java; copy audio/ShortReads.class to tests/fixtures/compiled/ShortReads.class",
       "class_file_version": "48.0",
       "preverified": false,
       "bytes": 541,

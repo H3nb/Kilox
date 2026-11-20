@@ -19,4 +19,6 @@ public interface Player extends Controllable {
     long getDuration();
     String getContentType();
     void setLoopCount(int count);
+    void addPlayerListener(PlayerListener listener);
+    void removePlayerListener(PlayerListener listener);
 }

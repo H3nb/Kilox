@@ -103,7 +103,7 @@ Windows MSVC.
 - [CLDC Long](cldc-library-coverage.md#integral-formatting-and-guest-long)
   supports boxing, numeric conversion, equality, hashing, formatting and
   parsing. A fresh process restores boxed values and a caught parse fault.
-  Long provides the object type needed for future MMAPI playback timestamps.
+  PCM listener events use Long for playback positions in microseconds.
 - [Checked I/O exceptions](cldc-library-coverage.md#checked-io-exceptions)
   support zero-argument and String construction, guest subclasses, and
   checked catch matching. A fresh process resumes `Throwable.getMessage()`
@@ -142,7 +142,9 @@ Windows MSVC.
 - [MIDP PCM playback](architecture.md#package-pcm-playback) reads WAV from
   guest input streams or suite resources. An original MIDlet resumes a
   suspended read and an active loop in fresh processes. The headless host
-  can render PCM with the restored offset, gain and loop count.
+  can render PCM with the restored offset, gain and loop count. A separate
+  MIDlet resumes a sleeping PlayerListener, then receives queued loop,
+  stop, volume and close notifications in order.
 - [LCDUI Font and text](graphics-lcdui-contract.md#guest-font-and-graphics-text)
   use the bundled bitmap for metrics and Canvas or image drawing. An
   original MIDlet retains an image font across collection and resumes a
@@ -231,8 +233,9 @@ a resolved virtual call with no concrete receiver class in the bundle.
 All three pass `Canvas.hasPointerMotionEvents()` through a guest subclass,
 then resolve CLDC `String(byte[])`, `String.lastIndexOf(int)` and
 `StringBuffer.append(char)`. Preparation also resolves
-`System.currentTimeMillis()` and `System.gc()`, then stops at MMAPI
-`Player.removePlayerListener(PlayerListener)`.
+`System.currentTimeMillis()`, `System.gc()` and MMAPI
+`Player.removePlayerListener(PlayerListener)`, then stops at CLDC
+`Integer.toString(int)`.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.

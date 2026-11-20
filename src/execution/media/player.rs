@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP Player clock and recoverable PCM state.
 
-use super::{wave::Clip, *};
+use super::{events::Events, wave::Clip, *};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -36,6 +36,7 @@ pub(in crate::execution) struct Player {
     pub remaining: i32,
     pub volume: i32,
     pub muted: bool,
+    pub(super) events: Events,
 }
 
 impl Player {
@@ -50,6 +51,7 @@ impl Player {
             remaining: 1,
             volume: 100,
             muted: false,
+            events: Events::default(),
         }
     }
 
@@ -68,7 +70,13 @@ impl Player {
         if self.phase != Phase::Started {
             return None;
         }
-        let deadline = u128::from(self.anchor) + self.available_time(self.duration())?;
+        let duration = self.duration();
+        let left = if self.events.listeners.is_empty() {
+            self.available_time(duration)?
+        } else {
+            u128::from(duration - self.position)
+        };
+        let deadline = u128::from(self.anchor) + left;
         (deadline <= u128::from(MAX_VIRTUAL_NANOS)).then_some(deadline as u64)
     }
 
@@ -109,6 +117,29 @@ impl Player {
         }
     }
 
+    pub(super) fn sync_due(&mut self, now: u64) -> Result<(), ExecutionError> {
+        if !self.events.listeners.is_empty() {
+            let duration = self.duration();
+            let elapsed = u128::from(now - self.anchor) + u128::from(self.position);
+            let crossed = elapsed / u128::from(duration);
+            let ends = if self.remaining == -1 {
+                crossed
+            } else {
+                crossed.min(self.remaining as u128)
+            };
+            let ends_playback = self.remaining != -1 && ends == self.remaining as u128;
+            self.events.reserve(ends * 2 - u128::from(ends_playback))?;
+            for pass in 0..ends {
+                self.events.emit(Kind::End, duration);
+                if !ends_playback || pass + 1 < ends {
+                    self.events.emit(Kind::Started, 0);
+                }
+            }
+        }
+        self.sync(now);
+        Ok(())
+    }
+
     pub fn start(&mut self, now: u64) {
         if self.phase == Phase::Started {
             return;
@@ -138,9 +169,21 @@ impl Player {
     }
 
     pub fn valid(&self) -> bool {
+        let mut closing = false;
+        if self.events.pending.iter().any(|event| {
+            if event.kind == Kind::Closed {
+                closing = true;
+                self.phase != Phase::Closed
+            } else {
+                closing || self.phase != Phase::Closed && event.position > self.duration()
+            }
+        }) {
+            return false;
+        }
         if self.phase == Phase::Closed {
             return self.source.is_none()
                 && self.clip.is_none()
+                && self.events.listeners.is_empty()
                 && self.position == 0
                 && self.anchor == 0;
         }
@@ -169,7 +212,10 @@ pub(in crate::execution) fn encode(
     writer: &mut CheckpointWriter,
     player: &Player,
 ) -> Result<(), CheckpointError> {
-    writer.u8(player.phase as u8)?;
+    writer.u8(player.phase as u8 | (u8::from(player.events.has_state()) << 7))?;
+    if player.events.has_state() {
+        player.events.encode(writer)?;
+    }
     if player.phase == Phase::Closed {
         return Ok(());
     }
@@ -196,9 +242,19 @@ pub(in crate::execution) fn encode(
 pub(in crate::execution) fn decode(
     reader: &mut CheckpointReader<'_>,
     budget: &mut usize,
+    listeners: bool,
 ) -> Result<Player, CheckpointError> {
-    let phase = match reader.u8()? {
-        0 => return Ok(closed()),
+    let tag = reader.u8()?;
+    let events = if tag & 0x80 != 0 {
+        if !listeners {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        Events::decode(reader)?
+    } else {
+        Events::default()
+    };
+    let phase = match tag & 0x7f {
+        0 => return Ok(Player { events, ..closed() }),
         1 => Phase::Unrealized,
         2 => Phase::Realized,
         3 => Phase::Prefetched,
@@ -243,6 +299,7 @@ pub(in crate::execution) fn decode(
         remaining,
         volume,
         muted,
+        events,
         clip: Some(Clip {
             rate,
             channels,
@@ -267,6 +324,7 @@ pub(super) fn closed() -> Player {
         remaining: 1,
         volume: 100,
         muted: false,
+        events: Events::default(),
     }
 }
 

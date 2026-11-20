@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP audio Player bindings and guest-owned playback state.
 
+mod events;
 mod player;
 mod wave;
 
 use super::{byte_io::integer, *};
+use events::Kind;
 use player::Phase;
 pub(super) use player::{decode, encode, Player};
 
@@ -14,6 +16,11 @@ const PLAYER: ClassId = ClassId::Player;
 const PCM: ClassId = ClassId::PcmPlayer;
 const CONTROL: ClassId = ClassId::MediaControl;
 const LISTENER: ClassId = ClassId::PlayerListener;
+pub(super) const UPDATE: (&[u8], &[u8]) = (
+    b"playerUpdate",
+    b"(Ljavax/microedition/media/Player;Ljava/lang/String;Ljava/lang/Object;)V",
+);
+const LISTENER_PARAMETER: &[u8] = b"(Ljavax/microedition/media/PlayerListener;)V";
 const VOLUME: ClassId = ClassId::VolumeControl;
 const MEDIA_ERROR: ClassId = ClassId::MediaException;
 const WAV: &str = "audio/x-wav";
@@ -46,6 +53,8 @@ pub(super) enum Call {
     SetMute,
     IsMuted,
     SetLoops,
+    AddListener,
+    RemoveListener,
 }
 
 const FACTORIES: &[Call] = &[
@@ -111,6 +120,8 @@ impl Call {
             Self::SetMute => (b"setMute", b"(Z)V"),
             Self::IsMuted => (b"isMuted", b"()Z"),
             Self::SetLoops => (b"setLoopCount", b"(I)V"),
+            Self::AddListener => (b"addPlayerListener", LISTENER_PARAMETER),
+            Self::RemoveListener => (b"removePlayerListener", LISTENER_PARAMETER),
             Self::CheckStream | Self::Accumulate | Self::CheckEnd => {
                 unreachable!("internal media instruction")
             }
@@ -130,6 +141,7 @@ impl Call {
             Self::GetControl => &[Reference(PCM), Reference(ClassId::String)],
             Self::Seek => &[Reference(PCM), Long],
             Self::SetLevel | Self::SetMute | Self::SetLoops => &[Reference(PCM), Int],
+            Self::AddListener | Self::RemoveListener => &[Reference(PCM), Reference(LISTENER)],
             _ => &[Reference(PCM)],
         }
     }
@@ -156,7 +168,10 @@ impl Call {
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match class {
             ClassId::IllegalStateException => {
-                OPERATIONS.contains(&self) || CONTROLS.contains(&self) || VOLUME_OPS.contains(&self)
+                OPERATIONS.contains(&self)
+                    || CONTROLS.contains(&self)
+                    || VOLUME_OPS.contains(&self)
+                    || matches!(self, Self::AddListener | Self::RemoveListener)
             }
             ClassId::IllegalArgumentException => matches!(
                 self,
@@ -191,7 +206,24 @@ pub(super) fn uses(program: &IntProgram) -> bool {
     program.class_environment.class(PCM).is_some()
 }
 
-pub(super) fn register(env: &mut ClassEnvironment) {
+pub(super) fn listeners_referenced(classes: &[ClassFile<'_>]) -> bool {
+    classes.iter().any(|class| {
+        class.constant_pool.iter().any(|constant| match constant {
+            Constant::NameAndType {
+                name_index,
+                descriptor_index,
+            } => {
+                matches!(
+                    class.utf8_bytes(*name_index),
+                    Some(b"addPlayerListener" | b"removePlayerListener")
+                ) && class.utf8_bytes(*descriptor_index) == Some(LISTENER_PARAMETER)
+            }
+            _ => false,
+        })
+    })
+}
+
+pub(super) fn register(env: &mut ClassEnvironment, listeners: bool) {
     for (id, name, flags, superclass, interfaces, calls) in [
         (
             MANAGER,
@@ -289,12 +321,30 @@ pub(super) fn register(env: &mut ClassEnvironment) {
         .expect("PlayerListener")
         .methods
         .push(MethodDeclaration {
-            name: b"playerUpdate".to_vec(),
-            descriptor: b"(Ljavax/microedition/media/Player;Ljava/lang/String;Ljava/lang/Object;)V"
-                .to_vec(),
+            name: UPDATE.0.to_vec(),
+            descriptor: UPDATE.1.to_vec(),
             access_flags: 0x0401,
             program_method: None,
         });
+    if listeners {
+        for (class, flags) in [(PLAYER, 0x0401), (PCM, 1)] {
+            env.class_mut(class).expect("Player").methods.extend(
+                [Call::AddListener, Call::RemoveListener]
+                    .into_iter()
+                    .map(|call| declaration(call, flags)),
+            );
+        }
+    }
+}
+
+pub(super) fn uses_listeners(environment: &ClassEnvironment) -> bool {
+    environment
+        .declared_method(PLAYER, b"addPlayerListener", LISTENER_PARAMETER)
+        .is_some()
+}
+
+pub(super) fn is_listener_callback(method: &MethodProgram) -> bool {
+    (method.name.as_slice(), method.descriptor.as_slice()) == UPDATE
 }
 
 fn declaration(call: Call, access_flags: u16) -> MethodDeclaration {
@@ -333,6 +383,7 @@ pub(super) fn enqueue(
         .chain(OPERATIONS)
         .chain(CONTROLS)
         .chain(VOLUME_OPS)
+        .chain(&[Call::AddListener, Call::RemoveListener])
         .copied()
         .find(|call| call.signature() == (&name, &descriptor))
         .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
@@ -514,14 +565,15 @@ pub(super) fn player_deadlines(objects: &[ObjectRecord]) -> impl Iterator<Item =
     })
 }
 
-pub(super) fn finish_due(objects: &mut [ObjectRecord], now: u64) {
+fn finish_due(objects: &mut [ObjectRecord], now: u64) -> Result<(), ExecutionError> {
     for object in objects {
         if let ObjectBody::Player(player) = &mut object.body {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
-                player.sync(now);
+                player.sync_due(now)?;
             }
         }
     }
+    Ok(())
 }
 
 pub(super) fn has_playing(objects: &[ObjectRecord]) -> bool {
@@ -581,6 +633,99 @@ impl PlayingAudio<'_> {
 }
 
 impl SchedulerMachine {
+    pub(super) fn pump_media(&mut self, now: u64) -> Result<(), ExecutionError> {
+        if !uses_listeners(&self.engine.program.class_environment) {
+            return finish_due(&mut self.engine.objects, now);
+        }
+        while let Some((player, context)) = self.engine.objects.iter().find_map(|object| {
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let active = player.events.active?;
+            self.context(active)?.terminal.as_ref()?;
+            Some((object.id, active))
+        }) {
+            self.retire_callback(context)
+                .map_err(|_| ExecutionError::InvalidHeapState)?;
+            let state = player_mut(&mut self.engine.objects, player);
+            state.events.pending.pop_front();
+            state.events.active = None;
+        }
+        finish_due(&mut self.engine.objects, now)?;
+        if self.contexts.len() >= MAX_THREADS {
+            return Ok(());
+        }
+        let Some((player, delivery)) = self.engine.objects.iter().find_map(|object| {
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            if player.events.active.is_some() {
+                return None;
+            }
+            player
+                .events
+                .pending
+                .front()
+                .map(|&delivery| (object.id, delivery))
+        }) else {
+            return Ok(());
+        };
+        let event_name = delivery.kind.name();
+        let mut units = [0; b"volumeChanged".len()];
+        let units = &mut units[..event_name.len()];
+        for (unit, &byte) in units.iter_mut().zip(event_name) {
+            *unit = u16::from(byte);
+        }
+        let name = self.engine.canonical_string(units);
+        let timestamp = matches!(delivery.kind, Kind::Started | Kind::Stopped | Kind::End);
+        let needed = usize::from(name.is_none()) + usize::from(timestamp);
+        if self.engine.objects.len() + needed > MAX_OBJECTS
+            || name.is_none() && self.engine.string_budget(units.len() * 2).is_err()
+        {
+            let plan = self
+                .engine
+                .plan_collection(&self.contexts, &self.monitors)?;
+            self.engine.apply_collection(plan, &mut self.monitors);
+        }
+        if self.engine.objects.len() + needed > MAX_OBJECTS {
+            return Err(ExecutionError::ObjectLimitExceeded);
+        }
+        let name = match name {
+            Some(id) => id,
+            None => {
+                let text =
+                    JavaString::from_units(units).map_err(|_| ExecutionError::AllocationFailed)?;
+                self.engine
+                    .allocate_string(text, true)
+                    .map_err(|fault| match fault {
+                        StringFault::Host(reason) => reason,
+                        StringFault::Guest(_) => ExecutionError::InvalidHeapState,
+                    })?
+            }
+        };
+        let data = match delivery.kind {
+            Kind::Closed => Value::Null,
+            Kind::Volume => Value::Object(player),
+            _ => Value::Object(
+                self.engine
+                    .allocate_boxed_long((delivery.position / 1_000) as i64)?,
+            ),
+        };
+        let id = self
+            .spawn_callback_from_args(
+                delivery.listener,
+                UPDATE.0,
+                UPDATE.1,
+                &[Value::Object(player), Value::Object(name), data],
+            )
+            .map_err(|error| match error {
+                SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
+                _ => ExecutionError::InvalidHeapState,
+            })?;
+        player_mut(&mut self.engine.objects, player).events.active = Some(id);
+        Ok(())
+    }
+
     pub(crate) fn playing_audio(&self, now: u64) -> impl Iterator<Item = PlayingAudio<'_>> {
         self.engine.objects.iter().filter_map(move |object| {
             let ObjectBody::Player(player) = &object.body else {
@@ -607,6 +752,14 @@ impl SchedulerMachine {
             }
         }
     }
+}
+
+fn player_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut Player {
+    let ObjectBody::Player(player) = &mut heap_object_mut(objects, id).expect("Player record").body
+    else {
+        unreachable!("Player record")
+    };
+    player
 }
 
 pub(super) fn audio_bytes(objects: &[ObjectRecord]) -> usize {
@@ -816,24 +969,50 @@ impl IntMachine {
                 None
             }
             Call::Start => {
-                state.start(now);
+                if state.phase != Phase::Started {
+                    let empty = state.duration() == 0;
+                    state.events.reserve(1 + u128::from(empty))?;
+                    state.start(now);
+                    state.events.emit(Kind::Started, state.position);
+                    if empty {
+                        state.events.emit(Kind::End, 0);
+                    }
+                }
                 None
             }
-            Call::Stop => {
-                state.stop(now);
-                None
-            }
-            Call::Deallocate => {
-                state.stop(now);
-                if state.phase == Phase::Prefetched {
+            Call::Stop | Call::Deallocate => {
+                if state.phase == Phase::Started {
+                    state.events.reserve(1)?;
+                    state.stop(now);
+                    state.events.emit(Kind::Stopped, state.position);
+                }
+                if call == Call::Deallocate && state.phase == Phase::Prefetched {
                     state.phase = Phase::Realized;
                 }
                 None
             }
             Call::Close => {
+                state.events.reserve(1)?;
+                state.events.emit(Kind::Closed, 0);
+                state.events.listeners.clear();
                 let source = state.source.map_or(Value::Null, Value::Object);
-                *state = player::closed();
+                *state = Player {
+                    events: std::mem::take(&mut state.events),
+                    ..player::closed()
+                };
                 Some(source)
+            }
+            Call::AddListener => {
+                if let Value::Object(listener) = argument {
+                    state.events.add(listener)?;
+                }
+                None
+            }
+            Call::RemoveListener => {
+                if let Value::Object(listener) = argument {
+                    state.events.listeners.retain(|id| *id != listener);
+                }
+                None
             }
             Call::State => Some(Value::Int(state.phase.guest_code())),
             Call::Seek => {
@@ -857,12 +1036,22 @@ impl IntMachine {
                 None
             }
             Call::SetLevel => {
-                state.volume = integer(argument).clamp(0, 100);
+                let volume = integer(argument).clamp(0, 100);
+                if state.volume != volume {
+                    state.events.reserve(1)?;
+                    state.volume = volume;
+                    state.events.emit(Kind::Volume, 0);
+                }
                 Some(Value::Int(state.volume))
             }
             Call::GetLevel => Some(Value::Int(state.volume)),
             Call::SetMute => {
-                state.muted = integer(argument) & 1 != 0;
+                let muted = integer(argument) & 1 != 0;
+                if state.muted != muted {
+                    state.events.reserve(1)?;
+                    state.muted = muted;
+                    state.events.emit(Kind::Volume, 0);
+                }
                 None
             }
             Call::IsMuted => Some(Value::Int(i32::from(state.muted))),
@@ -980,7 +1169,28 @@ impl IntMachine {
 }
 
 pub(super) fn active_player(object: &ObjectRecord) -> bool {
-    matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started)
+    matches!(&object.body, ObjectBody::Player(player)
+        if player.phase == Phase::Started || !player.events.pending.is_empty())
+}
+
+pub(super) fn owns_context(objects: &[ObjectRecord], id: u64) -> bool {
+    objects.iter().any(|object| {
+        matches!(&object.body, ObjectBody::Player(player) if player.events.active == Some(id))
+    })
+}
+
+pub(super) fn player_references(player: &Player) -> impl Iterator<Item = ObjectId> + '_ {
+    player
+        .source
+        .into_iter()
+        .chain(player.events.listeners.iter().copied())
+        .chain(
+            player
+                .events
+                .pending
+                .iter()
+                .map(|delivery| delivery.listener),
+        )
 }
 
 pub(super) fn audio_under_pressure(objects: &[ObjectRecord], requested: usize) -> bool {
@@ -1001,10 +1211,80 @@ pub(super) fn valid_player(
     };
     object.throwable_trace.is_none()
         && player.valid()
+        && player
+            .events
+            .listeners
+            .iter()
+            .copied()
+            .chain(
+                player
+                    .events
+                    .pending
+                    .iter()
+                    .map(|delivery| delivery.listener),
+            )
+            .all(|id| {
+                heap_object(objects, id).is_some_and(|listener| {
+                    listener.construction_complete
+                        && program
+                            .class_environment
+                            .is_assignable(listener.class, LISTENER)
+                        && prepared_callback(program, listener.class, UPDATE.0, UPDATE.1).is_some()
+                })
+            })
         && player.source.is_none_or(|id| {
             heap_object(objects, id).is_some_and(|source| {
                 source.construction_complete
                     && program.class_environment.is_assignable(source.class, INPUT)
             })
         })
+}
+
+pub(super) fn validate_callbacks(
+    objects: &[ObjectRecord],
+    contexts: &[SchedulerContext],
+    program: &IntProgram,
+) -> Result<(), CheckpointError> {
+    let mut claimed = [0u64; MAX_THREADS];
+    let mut count = 0;
+    for object in objects {
+        let ObjectBody::Player(player) = &object.body else {
+            continue;
+        };
+        let Some(active) = player.events.active else {
+            continue;
+        };
+        let Some(delivery) = player.events.pending.front() else {
+            return Err(CheckpointError::InvalidObjectGraph);
+        };
+        let context = contexts
+            .iter()
+            .find(|context| context.id == active)
+            .ok_or(CheckpointError::InvalidObjectGraph)?;
+        let listener =
+            heap_object(objects, delivery.listener).ok_or(CheckpointError::InvalidObjectGraph)?;
+        let expected = prepared_callback(program, listener.class, UPDATE.0, UPDATE.1);
+        if claimed[..count].contains(&active)
+            || expected != Some(context.root_method)
+            || context.guest_thread.is_some()
+            || context
+                .frames
+                .first()
+                .is_some_and(|root| root.invocation_receiver != Some(delivery.listener))
+        {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        claimed[count] = active;
+        count += 1;
+    }
+    if contexts.iter().any(|context| {
+        program
+            .methods
+            .get(context.root_method)
+            .is_some_and(is_listener_callback)
+            && !claimed[..count].contains(&context.id)
+    }) {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
+    Ok(())
 }
