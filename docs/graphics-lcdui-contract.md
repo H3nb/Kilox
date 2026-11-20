@@ -364,7 +364,7 @@ intersection of the vertex bounding box and the clip, at most the target's
 known pixels, line inclusion, vertex order, clipped translation, signed-int
 coordinate extremes, degenerate shapes, ARGB compositing and state retention.
 
-## Filled LCDUI arcs
+## LCDUI arcs
 
 `Graphics.fillArc(x, y, width, height, startAngle, arcAngle)` fills the
 elliptical sector in the current color. Zero degrees points right. A
@@ -377,10 +377,21 @@ Nonpositive dimensions and zero sweeps draw nothing. Sweeps of magnitude
 
 Kilox tests pixel centers against the ellipse and its sector boundaries.
 Integer coverage and fixed direction coefficients are shared across hosts.
-Translation and clipping use the existing Graphics state, and the raster
-only visits the arc bounds intersected with the clip. An original guest
-fixture restores between two fills and checks the retained image pixels,
-color, translation and clip. [Arc tests](../tests/arc_drawing_tests.rs)
+Translation and clipping use the existing Graphics state, and the fill visits
+only the arc bounds intersected with the clip.
+
+`Graphics.drawArc(x, y, width, height, startAngle, arcAngle)` uses the same
+angle conventions. The solid outline uses inclusive bounds of
+`width + 1` by `height + 1` pixels. Negative dimensions and zero sweeps draw
+nothing. A zero dimension projects the selected sweep onto the remaining
+axis. The raster selects crossings by angle before rounding them to pixels.
+It rounds both endpoints and blends each selected pixel once. Sampling work scales
+with the clipped width and height, even at signed-int extremes.
+[MIDP 2.0 Graphics.drawArc](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html#drawArc(int,%20int,%20int,%20int,%20int,%20int))
+
+The original guest fixture restores the first fill, clip, translation and
+color in a fresh process, then fills and outlines clockwise sectors.
+[Arc tests](../tests/arc_drawing_tests.rs)
 
 ## Logical dimensions, render resolution, and presentation
 
@@ -450,7 +461,7 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-DOTTED strokes, outline arcs, resource-name image factories, high-level screens,
+DOTTED strokes, resource-name image factories, high-level screens,
 serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
@@ -460,7 +471,7 @@ The closed-bundle paths admit exact standard calls to Image.createImage(II),
 createImage([BII), createImage(InputStream),
 createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
 isMutable. Graphics admits fillRect(IIII), drawLine(IIII), drawRect(IIII),
-fillTriangle(IIIIII), fillArc(IIIIII), setColor(I), setColor(III),
+fillTriangle(IIIIII), fillArc(IIIIII), drawArc(IIIIII), setColor(I), setColor(III),
 setGrayScale(I), translate(II), setClip(IIII), clipRect(IIII), getColor,
 getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y and
 getClipX/Y/Width/Height, drawImage, drawRegion, copyArea and drawRGB.

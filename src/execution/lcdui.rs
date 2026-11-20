@@ -43,6 +43,7 @@ pub(super) enum LcduiCall {
     DrawRect,
     FillTriangle,
     FillArc,
+    DrawArc,
     DrawImage,
     DrawRegion,
     CopyArea,
@@ -119,6 +120,9 @@ impl LcduiCall {
             }
             (b"javax/microedition/lcdui/Graphics", b"fillArc", b"(IIIIII)V", false) => {
                 Some(Self::FillArc)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"drawArc", b"(IIIIII)V", false) => {
+                Some(Self::DrawArc)
             }
             (
                 b"javax/microedition/lcdui/Graphics",
@@ -234,7 +238,7 @@ impl LcduiCall {
             Self::FillRect | Self::DrawLine | Self::DrawRect | Self::SetClip | Self::ClipRect => {
                 &[Int, Int, Int, Int]
             }
-            Self::FillTriangle | Self::FillArc => &[Int, Int, Int, Int, Int, Int],
+            Self::FillTriangle | Self::FillArc | Self::DrawArc => &[Int, Int, Int, Int, Int, Int],
             Self::DrawImage => &[Reference(ClassId::Image), Int, Int, Int],
             Self::DrawRegion => &[
                 Reference(ClassId::Image),
@@ -439,6 +443,9 @@ fn draw(call: LcduiCall, graphics: &mut Graphics<'_>, arguments: &[Value]) {
         LcduiCall::FillTriangle => graphics.fill_triangle(point(0), point(2), point(4)),
         LcduiCall::FillArc => {
             graphics.fill_arc(region(arguments), int(arguments[4]), int(arguments[5]))
+        }
+        LcduiCall::DrawArc => {
+            graphics.draw_arc(region(arguments), int(arguments[4]), int(arguments[5]))
         }
         _ => unreachable!("verified drawing operation"),
     }
@@ -912,7 +919,8 @@ impl IntMachine {
             | LcduiCall::DrawLine
             | LcduiCall::DrawRect
             | LcduiCall::FillTriangle
-            | LcduiCall::FillArc => {
+            | LcduiCall::FillArc
+            | LcduiCall::DrawArc => {
                 let ObjectBody::Graphics { target, .. } = &self.objects[receiver].body else {
                     unreachable!("validated Graphics")
                 };

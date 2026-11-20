@@ -7,4 +7,5 @@ public class Graphics {
     public native void translate(int x, int y);
     public native void setClip(int x, int y, int width, int height);
     public native void fillArc(int x, int y, int width, int height, int startAngle, int arcAngle);
+    public native void drawArc(int x, int y, int width, int height, int startAngle, int arcAngle);
 }

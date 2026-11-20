@@ -121,11 +121,11 @@
       "sources": [
         {
           "path": "java/FillArcProof.java",
-          "sha256": "17c65e05baefc425cac94e53aebebb35a20513b030af73367fbff01a52874faf"
+          "sha256": "541dc637ff980681146a10c15f5f9cea58138bc40f633e2325740d35c6ddd88d"
         },
         {
           "path": "api-graphics-arc/javax/microedition/lcdui/Graphics.java",
-          "sha256": "c64099a37766db65ccd61ef4cec7711c0c31ca2ebd8af16d4ca9d0383cdbc596"
+          "sha256": "fe6fc38e3d3ca4e218e026efda27667981e64d8ea0347789f4c6f3bd21dd2065"
         },
         {
           "path": "api-png/javax/microedition/lcdui/Image.java",
@@ -139,10 +139,10 @@
       "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -d target/fill-arc-classes tests/fixtures/java/FillArcProof.java tests/fixtures/api-graphics-arc/javax/microedition/lcdui/Graphics.java tests/fixtures/api-png/javax/microedition/lcdui/Image.java; copy FillArcProof.class to tests/fixtures/compiled/",
       "class_file_version": "45.3",
       "preverified": false,
-      "bytes": 843,
-      "sha256": "2889129abfaa35a23831687a40017226dbfac69b963ccd39fe0f2564ab576620",
-      "expected": "answer returns 42 and reads both colors after clockwise drawing with the recovered Graphics translation and clip. The fresh process starts after the counterclockwise fill.",
-      "specification": "MIDP 2.0 Graphics.fillArc, translate and setClip, with local pixel-center coverage."
+      "bytes": 890,
+      "sha256": "e56b7f35ead98b24e255141924aa740749ee4c88f8106987dbf28a9d3a494145",
+      "expected": "answer returns 42 and reads the preserved fill, clockwise fill and solid outline after restoring the Graphics translation, clip and color in a fresh process.",
+      "specification": "MIDP 2.0 Graphics.fillArc, drawArc, translate and setClip, with local integer raster rules."
     },
     {
       "path": "compiled/ImageStreamMidlet.class",

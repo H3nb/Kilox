@@ -20,6 +20,8 @@ public final class FillArcProof {
 
     private static int clockwise() {
         pen.fillArc(-1, 0, 9, 5, 0, -45);
+        pen.setColor(0x00aa00);
+        pen.drawArc(-1, 0, 8, 4, 0, -90);
         pixels = new int[45];
         image.getRGB(pixels, 0, 9, 0, 0, 9, 5);
         return 42;

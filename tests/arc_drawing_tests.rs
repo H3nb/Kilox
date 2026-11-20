@@ -89,6 +89,100 @@ fn wide_translated_arc_is_clipped_and_composites_once() {
     }
 }
 
+#[test]
+fn outline_has_inclusive_bounds_and_draws_only_the_selected_sweep() {
+    let mut target = Surface::new(11, 7, BLACK).unwrap();
+    let mut state = GraphicsState::new(&target);
+    state.set_color(0xffffff);
+    let ellipse = region(1, 1, 8, 4);
+    Graphics::bind(&mut target, &mut state)
+        .unwrap()
+        .draw_arc(ellipse, 720, 90);
+    for (x, y) in [(9, 3), (8, 2), (5, 1)] {
+        assert_eq!(pixel(&target, x, y), WHITE, "({x}, {y})");
+    }
+    for (x, y) in [(10, 3), (9, 4), (5, 3), (5, 5), (1, 3), (1, 1)] {
+        assert_eq!(pixel(&target, x, y), BLACK, "({x}, {y})");
+    }
+    let counterclockwise = target;
+    let mut target = Surface::new(11, 7, BLACK).unwrap();
+    Graphics::bind(&mut target, &mut state)
+        .unwrap()
+        .draw_arc(ellipse, 0, -90);
+    for y in 0..7 {
+        for x in 0..11 {
+            assert_eq!(pixel(&target, x, y), pixel(&counterclockwise, x, 6 - y));
+        }
+    }
+
+    // A short sweep can quantize both endpoints to the same pixel.
+    let mut target = Surface::new(11, 7, BLACK).unwrap();
+    Graphics::bind(&mut target, &mut state)
+        .unwrap()
+        .draw_arc(ellipse, 90, 1);
+    assert_eq!(pixel(&target, 5, 1), WHITE);
+    assert_eq!(target.pixels().iter().filter(|&&p| p == WHITE).count(), 1);
+
+    let mut target = Surface::new(2, 11, BLACK).unwrap();
+    let mut state = GraphicsState::new(&target);
+    state.set_argb_color(0x80ff_ffff);
+    Graphics::bind(&mut target, &mut state)
+        .unwrap()
+        .draw_arc(region(0, 0, 1, 10), 40, 45);
+    for y in 0..11 {
+        assert_eq!(pixel(&target, 0, y), BLACK);
+        assert_eq!(
+            pixel(&target, 1, y),
+            if y <= 2 { 0xff80_8080 } else { BLACK }
+        );
+    }
+}
+
+#[test]
+fn outline_projects_zero_extents_and_bounds_extreme_work_to_the_clip() {
+    let blue = 0xff00_00ff;
+    let blended = 0xff80_007f;
+    let mut target = Surface::new(8, 4, blue).unwrap();
+    let mut state = GraphicsState::new(&target);
+    state.set_argb_color(0x80ff_0000);
+    let mut graphics = Graphics::bind(&mut target, &mut state).unwrap();
+    graphics.draw_arc(region(0, 0, 6, 0), 0, 90);
+    graphics.draw_arc(region(7, 2, 0, 0), 45, 1);
+    graphics.draw_arc(region(0, 2, -1, 2), 0, 360);
+    graphics.draw_arc(region(0, 2, 4, 0), 0, 0);
+    for y in 0..4 {
+        for x in 0..8 {
+            let expected = if (y == 0 && (3..=6).contains(&x)) || (x, y) == (7, 2) {
+                blended
+            } else {
+                blue
+            };
+            assert_eq!(pixel(&target, x, y), expected, "({x}, {y})");
+        }
+    }
+
+    let mut target = Surface::new(8, 4, blue).unwrap();
+    state.translate(Point { x: 1, y: 1 }).unwrap();
+    state.set_clip(region(0, 0, 3, 2));
+    let before = state.clone();
+    Graphics::bind(&mut target, &mut state).unwrap().draw_arc(
+        region(-i32::MAX, -i32::MAX / 2, i32::MAX, i32::MAX),
+        i32::MAX,
+        i32::MIN,
+    );
+    assert_eq!(state, before);
+    for y in 0..4 {
+        for x in 0..8 {
+            let expected = if x == 1 && (1..3).contains(&y) {
+                blended
+            } else {
+                blue
+            };
+            assert_eq!(pixel(&target, x, y), expected, "({x}, {y})");
+        }
+    }
+}
+
 fn machine() -> IntMachine {
     let classes = [include_bytes!("fixtures/compiled/FillArcProof.class").as_slice()];
     let program =
@@ -106,7 +200,9 @@ fn resume(vm: &mut IntMachine) {
     for (x, y, color) in [
         (7, 1, 0xffff_0000),
         (5, 1, WHITE),
-        (7, 3, 0xff00_00ff),
+        (6, 3, 0xff00_00ff),
+        (7, 3, 0xff00_aa00),
+        (6, 4, 0xff00_aa00),
         (5, 3, WHITE),
         (4, 2, 0xffff_0000),
         (8, 4, WHITE),

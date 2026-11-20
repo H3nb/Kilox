@@ -150,9 +150,9 @@ Windows MSVC.
   decodes PNG through guest virtual reads, including suspended and short
   reads. A fresh process restores while a chunk header is split between
   buffers and returns the same pixels and checkpoint.
-- [LCDUI fillArc](graphics-lcdui-contract.md#filled-lcdui-arcs) fills signed
-  elliptical sectors. An original fixture restores between two fills and
-  verifies the existing image, clip, translation and color.
+- [LCDUI arcs](graphics-lcdui-contract.md#lcdui-arcs) fill and outline signed
+  elliptical sectors. An original fixture restores the image, clip,
+  translation and color before a second fill and a solid outline.
 - [JVM wide locals](wp02-execution-contract.md#widened-local-instructions)
   support typed loads, stores and signed 16-bit increments. Standalone and
   scheduler checkpoints restore a live value in local 300 in a fresh process.

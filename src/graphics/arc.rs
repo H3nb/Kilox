@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{intersect, source_over, Graphics, Region};
+use super::{intersect, intersect_bounds, source_over, Graphics, Region};
+
+const RAY_SCALE: i128 = 1 << 52;
 
 impl Graphics<'_> {
     /// Fills a MIDP elliptical sector in the current color. Angles run
@@ -19,12 +21,7 @@ impl Graphics<'_> {
         let ellipse = (width * height).pow(2);
         let left = i128::from(bounds.x) + i128::from(translation.x);
         let top = i128::from(bounds.y) + i128::from(translation.y);
-        let sweep = i64::from(sweep_angle);
-        let start = i64::from(start_angle) + sweep.min(0);
-        let sector = (sweep.abs() < 360).then(|| {
-            let end = start + sweep.abs();
-            (ray(start), ray(end), sweep.abs() > 180)
-        });
+        let sector = ArcSector::partial(start_angle, sweep_angle);
 
         let stride = self.target.dimensions().0 as usize;
         let pixels = self.target.pixels_mut();
@@ -35,26 +32,177 @@ impl Graphics<'_> {
             let dy = (height - 1 - 2 * (y as i128 - top)) * width;
             for x in area.origin.x as usize..area.origin.x as usize + area.width as usize {
                 let dx = (2 * (x as i128 - left) + 1 - width) * height;
-                if dx * dx + dy * dy > ellipse {
+                if dx * dx + dy * dy > ellipse
+                    || sector.is_some_and(|sector| !sector.contains(dx, dy))
+                {
                     continue;
-                }
-                if let Some(((sx, sy), (ex, ey), major)) = sector {
-                    let after_start = sx * dy - sy * dx >= 0;
-                    let before_end = dx * ey - dy * ex >= 0;
-                    let inside = if major {
-                        after_start || before_end
-                    } else {
-                        after_start && before_end
-                    };
-                    if !inside {
-                        continue;
-                    }
                 }
                 let index = y * stride + x;
                 pixels[index] = source_over(color, pixels[index]);
             }
         }
     }
+
+    /// Draws a solid MIDP arc inside inclusive bounds. A zero extent projects
+    /// the selected arc onto the remaining axis.
+    pub fn draw_arc(&mut self, bounds: Region, start_angle: i32, sweep_angle: i32) {
+        if bounds.width < 0 || bounds.height < 0 || sweep_angle == 0 || self.state.alpha() == 0 {
+            return;
+        }
+        let width = i64::from(bounds.width);
+        let height = i64::from(bounds.height);
+        let sector = ArcSector::partial(start_angle, sweep_angle);
+        let x = i64::from(bounds.x);
+        let y = i64::from(bounds.y);
+        if height == 0 {
+            let (first, last) = sector.map_or((0, width), |s| s.project_span(width, (1, 0)));
+            self.draw_line_wide((x + first, y), (x + last, y));
+            return;
+        }
+        if width == 0 {
+            let (first, last) = sector.map_or((0, height), |s| s.project_span(height, (0, -1)));
+            self.draw_line_wide((x, y + first), (x, y + last));
+            return;
+        }
+
+        let left = x + i64::from(self.state.translation.x);
+        let top = y + i64::from(self.state.translation.y);
+        let area = intersect_bounds(
+            (left, top),
+            ((width + 1) as u32, (height + 1) as u32),
+            self.state.clip,
+        );
+        if area.width == 0 || area.height == 0 {
+            return;
+        }
+        let first_x = i64::from(area.origin.x) - left;
+        let first_y = i64::from(area.origin.y) - top;
+        let xs = first_x..first_x + i64::from(area.width);
+        let ys = first_y..first_y + i64::from(area.height);
+        let stride = self.target.dimensions().0 as usize;
+        let pixels = self.target.pixels_mut();
+        let color = self.state.color;
+        let mut plot = |x, y| {
+            if xs.contains(&x) && ys.contains(&y) {
+                let index = (top + y) as usize * stride + (left + x) as usize;
+                pixels[index] = source_over(color, pixels[index]);
+            }
+        };
+
+        let endpoints =
+            sector.map(|s| [s.start, s.end].map(|(x, y)| (project(width, x), project(height, -y))));
+        let mut outline = |x, y| {
+            if endpoints.is_none_or(|points| !points.contains(&(x, y))) {
+                plot(x, y);
+            }
+        };
+        let row = |y| {
+            crossings(width, height, y, |dx, dy| {
+                sector.is_none_or(|s| s.contains(dx, -dy))
+            })
+        };
+        let column = |x| {
+            crossings(height, width, x, |dy, dx| {
+                sector.is_none_or(|s| s.contains(dx, -dy))
+            })
+        };
+
+        // Sample in both directions to keep steep and shallow sections joined.
+        // Skip the row samples in the column pass so each pixel blends once.
+        for y in ys.clone() {
+            for x in row(y).into_iter().flatten() {
+                outline(x, y);
+            }
+        }
+        for x in xs.clone() {
+            for y in column(x).into_iter().flatten() {
+                if ys.contains(&y) && !row(y).contains(&Some(x)) {
+                    outline(x, y);
+                }
+            }
+        }
+        if let Some([(sx, sy), (ex, ey)]) = endpoints {
+            plot(sx, sy);
+            if (sx, sy) != (ex, ey) {
+                plot(ex, ey);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ArcSector {
+    start: (i128, i128),
+    end: (i128, i128),
+    major: bool,
+}
+
+impl ArcSector {
+    fn partial(start: i32, sweep: i32) -> Option<Self> {
+        let sweep = i64::from(sweep);
+        let start = i64::from(start) + sweep.min(0);
+        (sweep.abs() < 360).then(|| Self {
+            start: ray(start),
+            end: ray(start + sweep.abs()),
+            major: sweep.abs() > 180,
+        })
+    }
+
+    fn contains(self, dx: i128, dy: i128) -> bool {
+        let after_start = self.start.0 * dy - self.start.1 * dx >= 0;
+        let before_end = dx * self.end.1 - dy * self.end.0 >= 0;
+        if self.major {
+            after_start || before_end
+        } else {
+            after_start && before_end
+        }
+    }
+
+    fn project_span(self, extent: i64, axis: (i128, i128)) -> (i64, i64) {
+        let component = |(x, y)| x * axis.0 + y * axis.1;
+        let start = component(self.start);
+        let end = component(self.end);
+        let low = if self.contains(-axis.0, -axis.1) {
+            -RAY_SCALE
+        } else {
+            start.min(end)
+        };
+        let high = if self.contains(axis.0, axis.1) {
+            RAY_SCALE
+        } else {
+            start.max(end)
+        };
+        (project(extent, low), project(extent, high))
+    }
+}
+
+fn project(extent: i64, unit: i128) -> i64 {
+    ((i128::from(extent) * (RAY_SCALE + unit) + RAY_SCALE) / (2 * RAY_SCALE)) as i64
+}
+
+fn crossings(
+    across: i64,
+    along: i64,
+    offset: i64,
+    in_sector: impl Fn(i128, i128) -> bool,
+) -> [Option<i64>; 2] {
+    // The ellipse equation gives both crossings from the same doubled offset.
+    let a = across as u128;
+    let b_squared = (along as u128).pow(2);
+    let fixed = 2 * offset - along;
+    let distance = u128::from(fixed.unsigned_abs());
+    let remaining = b_squared - distance * distance;
+    let reach = ((a * a * remaining) / b_squared).isqrt() as i64;
+    // Work in doubled coordinates and round halfway samples away from center.
+    let far = (across + reach + 1) / 2;
+    let near = across - far;
+    // Use fixed-point directions at the ideal crossings. Quantized pixel centers
+    // can fall far outside the sweep on an ellipse only one or two pixels wide.
+    let direction = (remaining << 62).isqrt() as i128;
+    let fixed = i128::from(fixed) << 31;
+    let first = in_sector(-direction, fixed).then_some(near);
+    let last = (first != Some(far) && in_sector(direction, fixed)).then_some(far);
+    [first, last]
 }
 
 fn ray(degrees: i64) -> (i128, i128) {
