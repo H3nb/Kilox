@@ -609,6 +609,21 @@ from a checkpoint in another process with an identical final image.
 Sources are the [CLDC 1.1 Class contract](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html)
 and [MIDP 2.1 Application Resource Files](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/lang/package-summary.html#package_description).
 
+## Scalar Math
+
+`java.lang.Math` binds all CLDC 1.1 numeric signatures. Integral `abs` uses
+Java wrapping for the minimum `int` and `long`. Floating `min` and `max`
+propagate NaN and order negative zero below positive zero. Generated NaNs
+follow the VM's canonical representation. `ceil` and `floor` preserve
+input NaN bits. Direct `getstatic` reads resolve immutable binary64 `E`
+and `PI`.
+
+The double-precision functions use Rust's floating-point operations.
+Transcendental results may differ in their last bits across host platforms.
+The [guest fixture](../tests/guest_math_tests.rs) restores integer bounds,
+signed zero and the `Math` class mirror in a fresh process before exercising
+the floating operations. [CLDC 1.1 Math](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Math.html)
+
 ## java.lang and reference binding dependencies
 
 | Scope / primary API | Required behavior and current integration boundary |
@@ -617,7 +632,7 @@ and [MIDP 2.1 Application Resource Files](https://docs.oracle.com/javame/config/
 | [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions, InstantiationException and IllegalAccessException have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Establish VM-controlled epoch-millisecond time, properties and out/err identities, VM termination policy, and VM memory-accounting values. Private collection does not bind gc. Exit terminates the guest application and never returns normally; it must not become an unowned host-process action. |
-| [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) / [Math](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Math.html) | Implement F/D execution and conversions, NaN/signed-zero rules, canonicalizing bit conversion, and version-correct parsing/formatting and numeric accuracy. Wrapper equality/hash are not ordinary Rust float equality/hash. Integer/long abs of the minimum value returns that same negative value; host checked absolute-value behavior is not its contract. |
+| [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) | Scalar floating execution, [Math](#scalar-math), and the local Double text conversion are bound. Remaining wrapper work includes canonicalizing bit conversion, Float text handling and Java wrapper equality and hashing. |
 | [StringBuffer](#mutable-stringbuffer) | The bound constructor, append and conversion preserve mutable UTF-16 content, per-instance ordering and independent String results. The remaining surface includes observable length and capacity, char[] transfer, primitive and object conversion, and additional mutations. Later method-detail gaps are explicit above. |
 | [Reference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/Reference.html) / [WeakReference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/WeakReference.html) | Integrate weak reachability and atomic clearing with GC, instead of tracing referents as strong fields. get/clear and restored cleared/referent state need VM-owned identities. Reference may not be directly subclassed; no reference queue or enqueue API belongs to this baseline. |
 

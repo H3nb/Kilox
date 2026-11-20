@@ -28,7 +28,7 @@ pub(super) fn descriptor_len(descriptor: &[u8]) -> Option<usize> {
 }
 
 impl ClassEnvironment {
-    pub(super) fn enable_nested_arrays(
+    pub(super) fn enable_descriptor_arrays(
         &mut self,
         classes: &[ClassFile<'_>],
     ) -> Result<(), PrepareError> {
@@ -49,9 +49,10 @@ impl ClassEnvironment {
                 }
             }
             for index in names {
-                if let Some(name) = class.utf8_bytes(index).filter(|name| {
-                    name.starts_with(b"[[") && descriptor_len(name) == Some(name.len())
-                }) {
+                if let Some(name) = class
+                    .utf8_bytes(index)
+                    .filter(|name| descriptor_len(name) == Some(name.len()))
+                {
                     self.register_nested_descriptor(name, false)?;
                 }
             }
@@ -78,19 +79,20 @@ impl ClassEnvironment {
     ) -> Result<Option<ClassId>, PrepareError> {
         if is_array_class(component) && rank(name) < usize::from(u8::MAX) {
             self.register_nested_descriptor(name, true)?;
+        } else if !is_array_class(component) && self.reference_array_of(component).is_none() {
+            self.append_reference_array(component)?;
         }
         Ok(self.reference_array_of(component))
     }
 
     fn register_signature_arrays(&mut self, mut descriptor: &[u8]) -> Result<(), PrepareError> {
         if !descriptor.starts_with(b"(") {
-            if descriptor.starts_with(b"[[") && descriptor_len(descriptor) == Some(descriptor.len())
-            {
+            if descriptor_len(descriptor) == Some(descriptor.len()) {
                 self.register_nested_descriptor(descriptor, false)?;
             }
             return Ok(());
         }
-        while let Some(start) = descriptor.windows(2).position(|pair| pair == b"[[") {
+        while let Some(start) = descriptor.iter().position(|&byte| byte == b'[') {
             descriptor = &descriptor[start..];
             let Some(length) = descriptor_len(descriptor) else {
                 break;

@@ -142,7 +142,11 @@ fn check_factory_access(
     caller: ClassId,
 ) -> Result<(), StringFault> {
     let info = environment.class(class).expect("valid Class mirror");
-    if info.is_abstract || info.is_interface || is_array_class(class) || class == ClassId::Class {
+    if info.is_abstract
+        || info.is_interface
+        || is_array_class(class)
+        || matches!(class, ClassId::Class | ClassId::Math)
+    {
         return Err(StringFault::Guest(ClassId::InstantiationException));
     }
     if !class_is_accessible_from(environment, class, caller) {

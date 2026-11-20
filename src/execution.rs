@@ -28,6 +28,7 @@ mod gc;
 mod java_thread;
 mod lcdui;
 mod list;
+mod math;
 mod media;
 mod multi_array;
 mod rms;
@@ -49,6 +50,7 @@ use command::{CommandCall, CommandConstructor};
 use game_canvas_binding::GameCanvasCall;
 use java_thread::{ThreadCall, ThreadConstructor};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
+use math::MathCall;
 pub use media::PlayingAudio;
 pub(crate) use rms::{RmsMutation, RmsServiceError};
 use rms_binding::RmsCall;
@@ -677,6 +679,7 @@ enum Op {
     StringCall(StringCall),
     StringBuffer(string_buffer::Call),
     DoubleText(DoubleTextCall),
+    Math(MathCall),
     StringInit(StringConstructor),
     StringBufferInit,
     CommandCall(CommandCall),
@@ -822,6 +825,7 @@ enum ClassId {
     Runnable,
     Class,
     ClassNotFoundException,
+    Math,
     InstantiationException,
     IllegalAccessException,
     Timer,
@@ -1112,7 +1116,7 @@ fn protected_receiver_owner(
     }
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 27;
+const BOOTSTRAP_CLASS_COUNT: usize = 28;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -1157,6 +1161,7 @@ impl ClassEnvironment {
     fn bootstrap() -> Self {
         let names = [
             (ClassId::Object, b"java/lang/Object".as_slice(), None),
+            (ClassId::Math, math::CLASS_NAME, Some(ClassId::Object)),
             (ClassId::Runnable, b"java/lang/Runnable".as_slice(), None),
             (
                 ClassId::String,
@@ -1309,7 +1314,10 @@ impl ClassEnvironment {
                 access_flags: if id == ClassId::Runnable {
                     0x0601
                 } else if is_array_class(id)
-                    || matches!(id, ClassId::String | ClassId::StringBuffer | ClassId::Font)
+                    || matches!(
+                        id,
+                        ClassId::String | ClassId::StringBuffer | ClassId::Font | ClassId::Math
+                    )
                 {
                     0x0011
                 } else {
@@ -1478,6 +1486,7 @@ impl ClassEnvironment {
             .iter()
             .filter(|class| data_output::is_class(class.id));
         // Append new platform components to preserve existing typed-array tags.
+        // Math starts with descriptor-driven arrays to preserve nested tags too.
         for component in
             self.bootstrap
                 .iter()
@@ -1493,7 +1502,7 @@ impl ClassEnvironment {
                         && !matches!(component.id, ClassId::Error | ClassId::NoClassDefFoundError)
                         && !matches!(
                             component.id,
-                            ClassId::NumberFormatException | ClassId::StringBuffer
+                            ClassId::NumberFormatException | ClassId::StringBuffer | ClassId::Math
                         )
                 })
                 .chain(number_format_exception)
@@ -3192,6 +3201,16 @@ impl MethodProgram {
                     out.stack.push(verification_value_type(call.result()));
                     vec![index + 1]
                 }
+                Op::Math(call) => {
+                    let kind = verification_value_type(call.value_type());
+                    for _ in 0..call.arity() {
+                        if pop_type(&mut out.stack, instruction.pc)? != kind {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    out.stack.push(kind);
+                    vec![index + 1]
+                }
                 Op::CommandCall(call) => {
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
@@ -4189,6 +4208,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::String
         | ClassId::StringBuffer
         | ClassId::Class
+        | ClassId::Math
         | ClassId::Timer
         | ClassId::TimerTask
         | ClassId::MediaManager
@@ -4265,6 +4285,7 @@ fn is_throwable_class(class: ClassId) -> bool {
 fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
     match name {
         b"java/lang/Object" => Some(ClassId::Object),
+        math::CLASS_NAME => Some(ClassId::Math),
         b"java/lang/Runnable" => Some(ClassId::Runnable),
         b"java/lang/String" => Some(ClassId::String),
         b"java/lang/StringBuffer" => Some(ClassId::StringBuffer),
@@ -4400,6 +4421,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::ClassNotFoundException
         | ClassId::InstantiationException
         | ClassId::IllegalAccessException
+        | ClassId::Math
         | ClassId::Timer
         | ClassId::TimerTask
         | ClassId::MediaManager
@@ -4542,6 +4564,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Runnable => Some("java.lang.Runnable"),
         ClassId::Class => Some("java.lang.Class"),
         ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
+        ClassId::Math => Some("java.lang.Math"),
         ClassId::InstantiationException => Some("java.lang.InstantiationException"),
         ClassId::IllegalAccessException => Some("java.lang.IllegalAccessException"),
         ClassId::Timer => Some("java.util.Timer"),
@@ -5572,7 +5595,9 @@ impl IntProgram {
                                 ),
                             ));
                         }
-                        if is_array_class(allocated_class) || is_lcdui_object_class(allocated_class)
+                        if is_array_class(allocated_class)
+                            || is_lcdui_object_class(allocated_class)
+                            || allocated_class == ClassId::Math
                         {
                             return Err(error(
                                 instruction.pc,
@@ -5600,6 +5625,11 @@ impl IntProgram {
                         let at = instruction.pc;
                         let (owner, name, field_descriptor) =
                             field_reference(class, cp_index as u16, at)?;
+                        if owner == math::CLASS_NAME {
+                            instruction.op =
+                                math::read_constant(instruction.op, name, field_descriptor, at)?;
+                            continue;
+                        }
                         if owner != guest_name {
                             return Err(error(at, PrepareErrorKind::InvalidFieldReference));
                         }
@@ -5648,6 +5678,10 @@ impl IntProgram {
                     Op::Invoke(cp_index) => {
                         let (owner, target_name, descriptor) =
                             method_reference(class, cp_index, instruction.pc)?;
+                        if let Some(call) = MathCall::resolve(owner, target_name, descriptor) {
+                            instruction.op = Op::Math(call);
+                            continue;
+                        }
                         if let Some(call) = DoubleTextCall::resolve(owner, target_name, descriptor)
                         {
                             instruction.op = Op::DoubleText(call);
@@ -6911,7 +6945,7 @@ fn build_class_environment(
 
     bundle_hierarchy_order(&environment)?;
     environment.enable_typed_arrays();
-    environment.enable_nested_arrays(class_files)?;
+    environment.enable_descriptor_arrays(class_files)?;
 
     let mut fields = Vec::new();
     let mut static_slot = 0usize;
@@ -7697,7 +7731,10 @@ fn prepare_bundle_program(
                         || info.is_abstract
                         || matches!(
                             allocated,
-                            ClassId::Class | ClassId::PcmPlayer | ClassId::MediaManager
+                            ClassId::Class
+                                | ClassId::Math
+                                | ClassId::PcmPlayer
+                                | ClassId::MediaManager
                         )
                         || is_array_class(allocated)
                         || is_lcdui_object_class(allocated)
@@ -7763,6 +7800,11 @@ fn prepare_bundle_program(
                 | Op::PutStatic(cp) => {
                     let (field_owner_name, name, descriptor) =
                         field_reference(class, cp as u16, instruction.pc)?;
+                    if field_owner_name == math::CLASS_NAME {
+                        instruction.op =
+                            math::read_constant(instruction.op, name, descriptor, instruction.pc)?;
+                        continue;
+                    }
                     let field_owner =
                         environment.id_for_name(field_owner_name).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidFieldReference)
@@ -7825,6 +7867,10 @@ fn prepare_bundle_program(
                 Op::Invoke(cp) => {
                     let (target_owner, name, descriptor) =
                         method_reference(class, cp, instruction.pc)?;
+                    if let Some(call) = MathCall::resolve(target_owner, name, descriptor) {
+                        instruction.op = Op::Math(call);
+                        continue;
+                    }
                     if let Some(call) = DoubleTextCall::resolve(target_owner, name, descriptor) {
                         instruction.op = Op::DoubleText(call);
                         continue;
@@ -12025,6 +12071,12 @@ impl IntMachine {
         let frame = &mut self.frames[current];
         frame.position += 1;
         match instruction.op {
+            Op::Math(call) => {
+                let start = frame.stack.len() - call.arity();
+                let value = call.evaluate(&frame.stack[start..]);
+                frame.stack.truncate(start);
+                frame.stack.push(value);
+            }
             Op::IntToByte | Op::IntToChar | Op::IntToShort | Op::Negate => {
                 let Some(Value::Int(value)) = frame.stack.last_mut() else {
                     unreachable!("verified integer unary operand")
@@ -14738,6 +14790,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::VolumeControl => 76,
         ClassId::InstantiationException => 85,
         ClassId::IllegalAccessException => 86,
+        ClassId::Math => 87,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -14862,7 +14915,7 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::Command)
             .map(|_| ClassId::Command)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        30 | 59..=76 | 85..=86 => {
+        30 | 59..=76 | 85..=87 => {
             let id = match tag {
                 30 => ClassId::CommandListener,
                 59 => ClassId::Class,
@@ -14884,7 +14937,8 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 75 => ClassId::MediaControl,
                 76 => ClassId::VolumeControl,
                 85 => ClassId::InstantiationException,
-                _ => ClassId::IllegalAccessException,
+                86 => ClassId::IllegalAccessException,
+                _ => ClassId::Math,
             };
             environment
                 .class(id)
@@ -15839,7 +15893,7 @@ fn uses_floats(program: &IntProgram) -> bool {
             method.return_type == ReturnType::Float
                 || method.parameters.contains(&ValueType::Float)
                 || method.instructions.iter().any(|instruction| {
-                    matches!(
+                    matches!(instruction.op, Op::Math(call) if call.value_type() == ValueType::Float) || matches!(
                         instruction.op,
                         Op::PushFloat(_)
                             | Op::ArrayLoad(ArrayKind::Float)
@@ -15874,7 +15928,7 @@ fn uses_doubles(program: &IntProgram) -> bool {
             method.return_type == ReturnType::Double
                 || method.parameters.contains(&ValueType::Double)
                 || method.instructions.iter().any(|instruction| {
-                    matches!(
+                    matches!(instruction.op, Op::Math(call) if call.value_type() == ValueType::Double) || matches!(
                         instruction.op,
                         Op::PushDouble(_)
                             | Op::ArrayLoad(ArrayKind::Double)
@@ -17983,7 +18037,8 @@ fn validate_object_graph(
     let mut string_buffer_bytes = 0usize;
     let mut image_bytes = 0usize;
     for object in objects {
-        if (object.class == ClassId::ClassCastException && !features.reference_checks)
+        if object.class == ClassId::Math
+            || (object.class == ClassId::ClassCastException && !features.reference_checks)
             || (object.class == ClassId::ArithmeticException && !features.arithmetic_faults)
             || (object.class == ClassId::NumberFormatException
                 && !features.allows_number_format_exception_objects())
@@ -20357,6 +20412,57 @@ mod tests {
         code.instructions = bytes;
         code.max_stack = max_stack;
         code.max_locals = max_locals;
+    }
+
+    #[test]
+    fn direct_math_constant_reads_are_exact_and_writes_are_rejected() {
+        let bytes = include_bytes!("../tests/fixtures/compiled/MathProof.class");
+        let class = crate::classfile::parse_class(bytes).unwrap();
+        let owner = (1..class.constant_pool.len() as u16)
+            .find(|&index| referenced_class_name(&class, index, 0).ok() == Some(math::CLASS_NAME))
+            .unwrap();
+        let roots = [(
+            b"MathProof".as_slice(),
+            b"answer".as_slice(),
+            b"()I".as_slice(),
+        )];
+        for (name, bits) in [
+            (b"E".as_slice(), 0x4005_bf0a_8b14_5769),
+            (b"PI".as_slice(), 0x4009_21fb_5444_2d18),
+        ] {
+            let mut class = class.clone();
+            let name_index = class.constant_pool.len() as u16;
+            class.constant_pool.extend([
+                Constant::Utf8(name),
+                Constant::Utf8(b"D"),
+                Constant::NameAndType {
+                    name_index,
+                    descriptor_index: name_index + 1,
+                },
+                Constant::Fieldref {
+                    class_index: owner,
+                    name_and_type_index: name_index + 2,
+                },
+            ]);
+            let [high, low] = (name_index + 3).to_be_bytes();
+            let code = [0xb2, high, low, 0x8e, 0xac];
+            replace_method_code(&mut class, b"answer", &code, 2, 0);
+            let program =
+                prepare_bundle_program(&[class.clone()], &roots, &[], BundleMode::Singleton)
+                    .unwrap();
+            let mut vm = IntMachine::new(program);
+            assert_eq!(vm.step(), Step::Advanced { next_pc: 3 });
+            assert_eq!(vm.operand_stack(), &[Value::Double(bits)]);
+
+            let write = [0x0e, 0xb3, high, low, 0x03, 0xac];
+            replace_method_code(&mut class, b"answer", &write, 2, 0);
+            assert_eq!(
+                prepare_bundle_program(&[class], &roots, &[], BundleMode::Singleton)
+                    .unwrap_err()
+                    .kind,
+                PrepareErrorKind::InvalidFieldReference
+            );
+        }
     }
 
     #[test]
