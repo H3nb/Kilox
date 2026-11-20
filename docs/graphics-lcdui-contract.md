@@ -468,7 +468,7 @@ remain outside this increment.
 ## Bounded guest Image/Graphics binding
 
 The closed-bundle paths admit exact standard calls to Image.createImage(II),
-createImage([BII), createImage(InputStream),
+createImage(Image,IIIII), createImage([BII), createImage(InputStream),
 createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
 isMutable. Graphics admits fillRect(IIII), drawLine(IIII), drawRect(IIII),
 fillTriangle(IIIIII), fillArc(IIIIII), drawArc(IIIIII), setColor(I), setColor(III),
@@ -480,6 +480,33 @@ int, boolean or void. Other overloads, constructors and guest subclassing of
 these platform classes are explicitly unsupported. Application definitions
 cannot shadow the bootstrap identities. Image methods address owned offscreen
 images; Graphics methods also address the paint-scoped screen targets below.
+
+### Cropped and transformed image factory
+
+`Image.createImage(Image, x, y, width, height, transform)` returns an immutable
+image containing the selected source pixels after one of the eight MIDP 2.0
+Sprite transforms. Width and height must be positive, and the region must fit
+the source. A null source throws NullPointerException. Invalid bounds,
+dimensions or transform throw IllegalArgumentException. Quarter turns swap the
+output dimensions. The factory snapshots mutable sources and preserves ARGB
+words, including transparency, from immutable sources. Kilox creates a distinct
+image for every successful call, including when the crop and transform select
+an entire immutable image unchanged.
+
+At the existing allocation safepoint, the binding validates the live source,
+region and transform and estimates output pixel bytes. The source remains a
+guest root while unreachable images may be collected; the same call is then
+retried. The native call revalidates, checks the per-image and aggregate 4 MiB
+image-pixel budgets, reserves an object identity, copies transformed pixels
+into a new Surface and commits only the immutable Image record. Existing image
+records already retain exact pixels and mutability in checkpoints, so no
+checkpoint layout changes are needed. The focused fixture covers all
+transforms, alpha-preserving crops, mutable-source snapshots and exception cases.
+A fresh process resumes a pending factory call after collection and verifies
+the mirrored ARGB output.
+[MIDP 2.0 Image.createImage(Image, int, int, int, int, int)](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html#createImage(javax.microedition.lcdui.Image,%20int,%20int,%20int,%20int,%20int))
+and [Sprite transform constants](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html)
+are the public API basis.
 
 ### Encoded byte-array factory
 
@@ -764,6 +791,10 @@ image rejection. Producer/restorer child
 processes continue timer, clipped repaint and foreground-show images and
 compare exact final lifecycle/session bytes and pixels. This is a bounded
 headless proof, not device, commercial-game, full MIDP or Nokia UI qualification.
+
+`cargo test --offline --locked --test image_region_factory_tests` checks all
+transforms, mutable-source snapshots, invalid arguments, collection and
+fresh-process restore.
 
 ## Form and display-only items
 

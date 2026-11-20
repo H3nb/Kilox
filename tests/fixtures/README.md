@@ -1768,6 +1768,36 @@ order, nonpositive-region handling and canonical boolean admission are bounded
 project policies. Nonopaque mutable-image copying remains explicitly
 unsupported; no Nokia transparent-image or broader compatibility is implied.
 
+## MIDP cropped and transformed image factory
+
+`image-region-factory-45_3.jar` contains only the original
+`ImageRegionFactoryProof` class. Its compile-only Image and Graphics API
+declarations are separate source inputs and are not packaged. The fixture
+checks every transform against exact ARGB words in a non-square region,
+including transparency; it also checks quarter-turn dimensions, immutable
+snapshot behavior after recoloring a mutable source, and null/invalid factory
+arguments. Its allocation case fills the image-pixel budget with dead copies,
+then verifies that a fresh process can restore the live source and pending
+call and produce the expected mirrored ARGB pixels.
+
+Stage the three sources under `target/image-region-factory-input`, normalized
+to UTF-8/LF, then compile and package with the existing public fixture toolchain:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/image-region-factory-classes target/image-region-factory-input/java/ImageRegionFactoryProof.java target/image-region-factory-input/api/javax/microedition/lcdui/Image.java target/image-region-factory-input/api/javax/microedition/lcdui/Graphics.java
+python tests/fixtures/generate_image_region_factory.py target/image-region-factory-classes
+```
+
+ECJ 3.26.0 (`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+runs on Microsoft OpenJDK 17.0.20. The 1,993-byte unpreverified version-45.3
+archive has SHA-256
+`475504012eabcd3640d7ad6a385e606b476107bad7610f97991890007c71c095`.
+`manifest.json` records normalized source and class hashes plus the complete
+recipe. The behavior basis is the public MIDP 2.0 Image region factory and
+Sprite transform values; this fixture does not establish conformance or
+implementation-use rights.
+
 ## Original PNG images
 
 `generate_png.py` authors the pixels, sample packing, filters, Adam7 passes and

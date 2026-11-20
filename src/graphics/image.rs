@@ -2,7 +2,10 @@
 //! Owned image pixels with an enforced mutable/immutable drawing boundary.
 //! Guest object identity and session checkpoint encoding remain separate.
 
-use super::{read_rgb, read_rgb_with, Graphics, GraphicsError, GraphicsState, Region, RgbLayout};
+use super::{
+    read_rgb, read_rgb_with, validate_region, Graphics, GraphicsError, GraphicsState,
+    ImageTransform, Region, RgbLayout,
+};
 use crate::surface::{pixel_count, Surface, SurfaceError};
 
 mod png_decode;
@@ -12,6 +15,12 @@ pub use png_decode::{PngDecodeError, MAX_ENCODED_PNG_BYTES};
 pub struct RasterImage {
     surface: Surface,
     mutable: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum ImageRegionCopyError {
+    InvalidRegion,
+    Surface(SurfaceError),
 }
 
 impl RasterImage {
@@ -107,6 +116,47 @@ impl RasterImage {
         let (width, height) = self.surface.dimensions();
         let mut surface = Surface::new(width, height, 0)?;
         surface.pixels_mut().copy_from_slice(self.surface.pixels());
+        Ok(Self {
+            surface,
+            mutable: false,
+        })
+    }
+
+    pub(crate) fn region_dimensions(
+        &self,
+        region: Region,
+        transform: ImageTransform,
+    ) -> Result<(u32, u32), GraphicsError> {
+        if region.width <= 0 || region.height <= 0 {
+            return Err(GraphicsError::InvalidRegion);
+        }
+        validate_region(&self.surface, region)?;
+        Ok(transform.dimensions(region.width as u32, region.height as u32))
+    }
+
+    pub(crate) fn immutable_region_copy(
+        &self,
+        region: Region,
+        transform: ImageTransform,
+    ) -> Result<Self, ImageRegionCopyError> {
+        let (width, height) = self
+            .region_dimensions(region, transform)
+            .map_err(|_| ImageRegionCopyError::InvalidRegion)?;
+        let mut surface = Surface::new(width, height, 0).map_err(ImageRegionCopyError::Surface)?;
+        let source_stride = self.surface.dimensions().0 as usize;
+        let target_stride = width as usize;
+        let source = self.surface.pixels();
+        let target = surface.pixels_mut();
+        for y in 0..height {
+            for x in 0..width {
+                let (source_x, source_y) =
+                    transform.source_pixel(x, y, region.width as u32, region.height as u32);
+                let source_index = (region.y as usize + source_y as usize) * source_stride
+                    + region.x as usize
+                    + source_x as usize;
+                target[y as usize * target_stride + x as usize] = source[source_index];
+            }
+        }
         Ok(Self {
             surface,
             mutable: false,

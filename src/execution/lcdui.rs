@@ -6,7 +6,7 @@ use super::{
     ObjectId, ObjectRecord, Value, ValueType, MAX_OBJECTS,
 };
 use crate::graphics::{
-    image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
+    image::{ImageRegionCopyError, PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
     Graphics, GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region, RgbLayout,
 };
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
@@ -31,6 +31,7 @@ pub(super) enum LcduiCall {
     Text(super::font::TextCall),
     StreamImage(super::image_stream::Call),
     CreateImage,
+    CreateImageRegion,
     CreateEncodedImage,
     CreateRgbImage,
     GetGraphics,
@@ -86,6 +87,12 @@ impl LcduiCall {
                 b"([BII)Ljavax/microedition/lcdui/Image;",
                 true,
             ) => Some(Self::CreateEncodedImage),
+            (
+                b"javax/microedition/lcdui/Image",
+                b"createImage",
+                b"(Ljavax/microedition/lcdui/Image;IIIII)Ljavax/microedition/lcdui/Image;",
+                true,
+            ) => Some(Self::CreateImageRegion),
             (
                 b"javax/microedition/lcdui/Image",
                 b"createRGBImage",
@@ -202,6 +209,7 @@ impl LcduiCall {
             self,
             Self::StreamImage(_)
                 | Self::CreateImage
+                | Self::CreateImageRegion
                 | Self::CreateEncodedImage
                 | Self::CreateRgbImage
                 | Self::Ui(super::ui::UiCall::GetDisplay)
@@ -214,6 +222,7 @@ impl LcduiCall {
             Self::Text(call) => call.owner(),
             Self::StreamImage(_)
             | Self::CreateImage
+            | Self::CreateImageRegion
             | Self::CreateEncodedImage
             | Self::CreateRgbImage
             | Self::GetGraphics
@@ -232,6 +241,7 @@ impl LcduiCall {
             Self::Text(call) => call.parameters(),
             Self::StreamImage(call) => call.parameters(),
             Self::CreateImage | Self::Translate => &[Int, Int],
+            Self::CreateImageRegion => &[Reference(ClassId::Image), Int, Int, Int, Int, Int],
             Self::CreateEncodedImage => &[Reference(ClassId::ByteArray), Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
             Self::GetRgb => &[Reference(ClassId::IntArray), Int, Int, Int, Int, Int, Int],
@@ -287,11 +297,16 @@ impl LcduiCall {
         }
         match class {
             ClassId::NullPointerException => {
-                !self.is_static() || matches!(self, Self::CreateEncodedImage | Self::CreateRgbImage)
+                !self.is_static()
+                    || matches!(
+                        self,
+                        Self::CreateImageRegion | Self::CreateEncodedImage | Self::CreateRgbImage
+                    )
             }
             ClassId::IllegalArgumentException => matches!(
                 self,
                 Self::CreateImage
+                    | Self::CreateImageRegion
                     | Self::CreateEncodedImage
                     | Self::CreateRgbImage
                     | Self::GetRgb
@@ -317,9 +332,10 @@ impl LcduiCall {
             Self::Ui(call) => call.result(),
             Self::Text(call) => call.result(),
             Self::StreamImage(call) => call.result(),
-            Self::CreateImage | Self::CreateEncodedImage | Self::CreateRgbImage => {
-                Some(ValueType::Reference(ClassId::Image))
-            }
+            Self::CreateImage
+            | Self::CreateImageRegion
+            | Self::CreateEncodedImage
+            | Self::CreateRgbImage => Some(ValueType::Reference(ClassId::Image)),
             Self::GetGraphics => Some(ValueType::Reference(ClassId::Graphics)),
             Self::Width
             | Self::Height
@@ -396,6 +412,64 @@ fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), LcduiFault> {
         *byte = *value as u8;
     }
     RasterImage::png_dimensions(&header).map_err(png_error)
+}
+
+struct RegionImageRequest {
+    source_index: usize,
+    region: Region,
+    transform: ImageTransform,
+    width: u32,
+    height: u32,
+}
+
+fn region_image_request(
+    arguments: &[Value],
+    objects: &[ObjectRecord],
+) -> Result<RegionImageRequest, LcduiFault> {
+    if arguments[0] == Value::Null {
+        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+    }
+    let Value::Object(source_id) = arguments[0] else {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    };
+    let source_index =
+        object_index(objects, source_id).ok_or(ExecutionError::UnsupportedClassOperation)?;
+    let source_object = &objects[source_index];
+    if source_object.class != ClassId::Image || !source_object.construction_complete {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    }
+    let ObjectBody::Image(source) = &source_object.body else {
+        return Err(ExecutionError::UnsupportedClassOperation.into());
+    };
+    let region = Region {
+        x: int(arguments[1]),
+        y: int(arguments[2]),
+        width: int(arguments[3]),
+        height: int(arguments[4]),
+    };
+    let transform = ImageTransform::try_from(int(arguments[5])).map_err(graphics_error)?;
+    let (width, height) = source
+        .region_dimensions(region, transform)
+        .map_err(graphics_error)?;
+    Ok(RegionImageRequest {
+        source_index,
+        region,
+        transform,
+        width,
+        height,
+    })
+}
+
+pub(super) fn region_image_allocation(
+    arguments: &[Value],
+    objects: &[ObjectRecord],
+) -> super::gc::AllocationNeed {
+    match region_image_request(arguments, objects) {
+        Ok(request) => {
+            super::gc::AllocationNeed::Image(request.width as usize * request.height as usize * 4)
+        }
+        Err(_) => super::gc::AllocationNeed::Object,
+    }
 }
 
 // Called before operands leave the stack, so the byte array remains a GC root.
@@ -667,6 +741,25 @@ impl IntMachine {
                 .map_err(|_| ExecutionError::AllocationFailed)?;
             encoded.extend(source.iter().map(|byte| *byte as u8));
             let image = RasterImage::from_png(&encoded).map_err(png_error)?;
+            return Ok(Some(
+                self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
+            ));
+        }
+        if call == LcduiCall::CreateImageRegion {
+            let request = region_image_request(arguments, &self.objects)?;
+            self.check_image_budget(request.width as i32, request.height as i32)?;
+            self.reserve_lcdui_object()?;
+            let ObjectBody::Image(source) = &self.objects[request.source_index].body else {
+                unreachable!("validated image region source")
+            };
+            let image = source
+                .immutable_region_copy(request.region, request.transform)
+                .map_err(|error| match error {
+                    ImageRegionCopyError::InvalidRegion => {
+                        LcduiFault::Guest(ClassId::IllegalArgumentException)
+                    }
+                    ImageRegionCopyError::Surface(error) => surface_error(error),
+                })?;
             return Ok(Some(
                 self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
             ));
