@@ -403,7 +403,7 @@ with no floating-point operations. The message constructor remains outside
 the current binding.
 [CLDC 1.1 NumberFormatException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/NumberFormatException.html)
 
-## Local seeded Random integral backend
+## Local seeded Random backend and guest binding
 
 [`class_library::random`](../src/class_library/random.rs) supplies the
 calculations for exactly `Random(long)`, `setSeed(long)`, `nextInt()` and
@@ -422,15 +422,38 @@ use vectors derived independently from the prescribed mathematics, including
 reset, minimum state, high seed bits and mixed int/long calls; no other VM
 implementation or test suite was used as an oracle or design source.
 
-This is **backend-only**. The direct consumer is a future seeded Random guest
-binding after heap payload ownership and codec integration. Core bindings
-must supply the relevant guest monitor semantics: the prescribed setSeed/next
-primitives synchronize on the generator, while Rust exclusive borrowing is
-not Java monitor ownership. Subclass virtual next/setSeed dispatch remains
-unsupported. The zero-argument constructor still needs the VM-controlled time
-policy; no OS clock or entropy is consulted. Bounded nextInt, protected next
-admission, float/double output and guest exception behavior are absent. No
-speculative retry/continuation protocol is introduced for the rejection loop.
+The closed-bundle guest binding in [`execution::random`](../src/execution/random.rs)
+supplies both public constructors, protected synchronized `next(int)`,
+synchronized `setSeed(long)`, and the five public generation methods. Convenience
+methods call `next(int)` virtually, and both constructors invoke `setSeed(long)`
+virtually so subclasses can override those hooks. `Random()` obtains its seed
+from the VM's injected `System.currentTimeMillis()` value; no host clock or
+entropy source is consulted. `nextInt(int)` uses the prescribed rejection
+loop and maps nonpositive bounds to guest `IllegalArgumentException`.
+Random is registered only when a closed bundle references its type or the
+binary class name. It is excluded from the baseline typed-array component list;
+Random array types are added through descriptor or `anewarray` admission so
+bundles with no Random use keep their prior array identities.
+
+The generated synchronized primitives enter and exit the guest object's
+monitor; single-threaded execution uses the existing VM no-op monitor policy.
+During `Random(long)`, monitor entry is allowed for the same receiver only after
+the delegating constructor has called its superclass constructor. This narrow
+rule supports the virtual `setSeed` constructor call while still rejecting
+monitor access to arbitrary incomplete objects. Checkpointing active constructor
+frames remains unsupported. The PRNG's private raw 48-bit state is a guest long
+field, so normal heap tracing and checkpoint codecs retain it; restore validates
+that raw state is in range before applying the image. Constructor receiver
+aliases remain VM-owned object references.
+
+The generated fixture in `tests/fixtures/random-guest-48_0.jar` covers seeded
+integer/long sequences, reset, bounded values and invalid bounds, on-demand
+`Random[]` admission, virtual `next`/`setSeed` overrides, both synchronized
+calls blocking across guest threads, guest-clock seeding, and fresh-process
+checkpoint restore. These are original behavior probes, not conformance tests. CLDC 1.1
+specification-use and distribution questions remain subject to the existing
+project rights gate. The binding is limited to closed bundles and does not
+claim complete library certification.
 
 ## Memory-only byte-array output
 
@@ -758,8 +781,8 @@ implementation code or by a final-CLDC certification claim.
 
 ## java.util binding dependencies
 
-The member inventory covers ten CLDC 1.1 utility types. Random retains
-the seeded backend operations described above.
+The member inventory covers ten CLDC 1.1 utility types. The Random binding
+uses the seeded generator and recoverable guest state described above.
 
 Closed bundles admit the two `Enumeration` interface methods and dispatch
 them to guest implementations. `NoSuchElementException` extends

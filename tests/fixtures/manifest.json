@@ -5359,6 +5359,42 @@
       "sha256": "906930df5980c8d1d237d6dac79a515c35149fa23cbd91d470486ee9bdeeb12d",
       "expected": "Reads an authored PCM WAVE asset through a guest short-read InputStream. Verifies Player phases, seeking, looping, gain and mute, resource locators, capability queries, unsupported media, and one stream close. The test restores partial reads and active playback in a new process with identical PCM and final checkpoint.",
       "specification": "MIDP 2.1 Media, Manager and Player contracts; IBM/Microsoft RIFF WAVE PCM."
+    },
+    {
+      "path": "random-guest-48_0.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC Random guest behavior and checkpoint fixture; no library classes are packaged",
+      "sources": [
+        {
+          "path": "java/RandomGuestProof.java",
+          "sha256": "4ace26d8c793d592deb4cce66e9ce900fc1e324ca14fb2a2dba9697bf6b3f7cd",
+          "compiler_input_sha256": "4ace26d8c793d592deb4cce66e9ce900fc1e324ca14fb2a2dba9697bf6b3f7cd"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; source hash matches ECJ input bytes",
+      "compiler_input_note": "ECJ uses only public java.util.Random compile-time signatures from the installed host JRE. Only these two original project class outputs are packaged.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/random-guest-classes tests/fixtures/java/RandomGuestProof.java; python tests/fixtures/generate_random_guest.py target/random-guest-classes",
+      "packaging": "ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, exact two-class allowlist; no compile-only or platform classes included",
+      "generator_sha256": "2168792258e71a653fa6889ff5e0d82ff78986b31e05294c62e3a5c5aa06dee5",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "RandomGuestProof.class",
+          "bytes": 2044,
+          "sha256": "30b900ac381d11334a78d8a7ec599587bbcce113ba12fd2666bf78ecbc9bbf8f"
+        },
+        {
+          "path": "RandomGuestProof$ScriptedRandom.class",
+          "bytes": 392,
+          "sha256": "6fe628b131afe513fd7967fffc15895a74606deccf7febf7931ab64b2298bbf8"
+        }
+      ],
+      "bytes": 2728,
+      "sha256": "05ceb8b2c7051ebe279b06748a6d26ffaf0eb4ffc386b7ef5c6258db9d1749b3",
+      "expected": "seededMethods checks CLDC Random integer, long, reset, float, double and bound sequences; boundContract checks positive bounded output and IllegalArgumentException for zero; virtualDispatch proves subclass overrides of protected next and setSeed are called, including in super construction; randomMonitorHolder proves both next and setSeed block when another guest thread holds the same object monitor; noArgUsesGuestClock compares injected wall-clock seeding with an explicit seed; randomWorker retains a Random across a fresh-process checkpoint and returns the next sequence value after restore.",
+      "specification": "Oracle CLDC 1.1 Random public API and prescribed generator algorithm: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Random.html. Original behavior probe, not a conformance test."
     }
 ,
     {

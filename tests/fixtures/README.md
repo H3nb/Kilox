@@ -2209,3 +2209,31 @@ leaves count zero; after close and `deleteRecordStore`, opening with
 `createIfNecessary=false` raises `RecordStoreNotFoundException`. Failure paths
 return negative stage codes. These results are fixture expectations, not
 conformance evidence.
+
+## CLDC 1.1 Random guest proof
+
+`random-guest-48_0.jar` packages only the two original class outputs from
+`java/RandomGuestProof.java`; no Java library classes or API stubs are included.
+The source uses the public `java.util.Random` signatures available from the
+installed host JRE for compilation. It does not use host runtime output as the
+expected oracle. The CLDC 1.1 Random API is the contract source for member
+signatures and the prescribed generator sequence.
+
+Compile directly with ECJ 3.26.0 and Java 17, without rewriting class headers or
+Code attributes:
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/random-guest-classes tests/fixtures/java/RandomGuestProof.java
+python tests/fixtures/generate_random_guest.py target/random-guest-classes
+```
+
+The resulting classes are version 48.0 and are not preverified. The fixture
+checks seeded `nextInt`/`nextLong`, reseeding, float/double range, bounded
+integers and the nonpositive-bound exception, on-demand `Random[]` admission,
+virtual `next` and `setSeed`
+overrides (including constructor dispatch), `next` and `setSeed` calls blocked
+by another guest thread holding the same Random monitor, no-argument
+construction using an injected guest wall clock, and Random state restored
+between separate test processes. `tests/random_guest_tests.rs` drives these
+cases. The outputs are behavior expectations for this VM, not Java ME
+conformance evidence.

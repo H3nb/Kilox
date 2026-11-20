@@ -24,6 +24,7 @@ pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
         .any(|object| !object.construction_complete)
         && (uses_strings(&engine.program)
             || string_buffer::uses(&engine.program)
+            || random::has_state_field(&engine.program.fields)
             || byte_io::uses(&engine.program)
             || byte_input::uses(&engine.program))
 }

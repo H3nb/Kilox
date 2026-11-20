@@ -26,15 +26,24 @@ impl JavaRandom {
     }
 
     pub fn next_int(&mut self) -> i32 {
-        self.next_32()
+        self.next_bits(32)
     }
 
     pub fn next_long(&mut self) -> i64 {
-        let high = i64::from(self.next_32());
-        let low = i64::from(self.next_32());
+        let high = i64::from(self.next_bits(32));
+        let low = i64::from(self.next_bits(32));
         // Java sign-extends the low int before addition; concatenating unsigned
         // halves would produce a different sequence when the low int is negative.
         (high << 32).wrapping_add(low)
+    }
+
+    /// Advances the default generator and returns the requested high bits.
+    /// The shift follows Java's long-shift masking for every `bits` value;
+    /// CLDC 1.1 guarantees the statistical contract when `bits` is 1 through 32.
+    pub fn next_bits(&mut self, bits: i32) -> i32 {
+        self.state = self.state.wrapping_mul(MULTIPLIER).wrapping_add(11) & MASK;
+        let shift = 48i32.wrapping_sub(bits) as u32 & 0x3f;
+        (self.state >> shift) as i32
     }
 
     /// Raw recurrence state, not the user seed supplied to new/set_seed.
@@ -46,10 +55,5 @@ impl JavaRandom {
     /// This is a state boundary helper, not a guest method or a snapshot codec.
     pub fn from_state_bits(bits: u64) -> Option<Self> {
         (bits <= MASK).then_some(Self { state: bits })
-    }
-
-    fn next_32(&mut self) -> i32 {
-        self.state = self.state.wrapping_mul(MULTIPLIER).wrapping_add(11) & MASK;
-        (self.state >> 16) as i32
     }
 }

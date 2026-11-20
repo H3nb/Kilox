@@ -34,6 +34,7 @@ mod math;
 mod media;
 mod multi_array;
 mod print_stream;
+mod random;
 mod reader;
 mod rms;
 mod rms_binding;
@@ -111,6 +112,7 @@ const SHORT_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 31;
 const WIDE_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 32;
 const FONT_CHECKPOINT_RUNTIME_VERSION: u16 = 33;
 const CLASS_INITIALIZATION_CHECKPOINT_RUNTIME_VERSION: u16 = 34;
+const RANDOM_CHECKPOINT_RUNTIME_VERSION: u16 = 35;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -137,6 +139,7 @@ const SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION: u16 = 45;
 const SCHEDULER_FONT_RUNTIME_VERSION: u16 = 46;
 const SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION: u16 = 47;
 const SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION: u16 = 48;
+const SCHEDULER_RANDOM_RUNTIME_VERSION: u16 = 49;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -691,6 +694,8 @@ enum Op {
     StringLiteral(usize),
     StringCall(StringCall),
     StringBuffer(string_buffer::Call),
+    Random(random::Primitive),
+    RandomBoundCheck,
     DoubleText(DoubleTextCall),
     BoxedIntegral(boxed_integral::Call),
     Math(MathCall),
@@ -932,6 +937,7 @@ enum ClassId {
     BoxedInteger,
     PrintStream,
     System,
+    Random,
     Enumeration,
     NoSuchElementException,
 }
@@ -1143,7 +1149,7 @@ fn protected_receiver_owner(
     }
 }
 
-const BOOTSTRAP_CLASS_COUNT: usize = 28;
+const BOOTSTRAP_CLASS_COUNT: usize = 29;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ClassInfo {
@@ -1469,6 +1475,28 @@ impl ClassEnvironment {
         });
     }
 
+    fn enable_random(&mut self) {
+        if self.class(ClassId::Random).is_some() {
+            return;
+        }
+        let name = b"java/util/Random".to_vec();
+        self.by_name.insert(name.clone(), ClassId::Random);
+        self.bootstrap.push(ClassInfo {
+            id: ClassId::Random,
+            name,
+            access_flags: 0x0001,
+            superclass: Some(ClassId::Object),
+            interfaces: Vec::new(),
+            is_interface: false,
+            is_abstract: false,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
+        });
+        random::register_class(self);
+    }
+
     fn enable_midlet_state_change_exception(&mut self) {
         self.by_name.insert(
             MIDLET_STATE_CHANGE_EXCEPTION.to_vec(),
@@ -1563,6 +1591,7 @@ impl ClassEnvironment {
                             component.id,
                             ClassId::NumberFormatException
                                 | ClassId::StringBuffer
+                                | ClassId::Random
                                 | ClassId::Math
                                 | ClassId::Reader
                                 | ClassId::BoxedLong
@@ -3287,6 +3316,33 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::Random(primitive) => {
+                    let argument = match primitive {
+                        random::Primitive::Next => ValueType::Int,
+                        random::Primitive::SetSeed => ValueType::Long,
+                    };
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        argument,
+                        environment,
+                    ) || !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(ClassId::Random),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if primitive == random::Primitive::Next {
+                        out.stack.push(VerificationValue::Int);
+                    }
+                    vec![index + 1]
+                }
+                Op::RandomBoundCheck => {
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    vec![index + 1]
+                }
                 Op::DoubleText(call) => {
                     for parameter in call.parameters().iter().rev() {
                         if !assignable_to(
@@ -4322,6 +4378,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::TypedArray(_)
         | ClassId::String
         | ClassId::StringBuffer
+        | ClassId::Random
         | ClassId::BoxedLong
         | ClassId::BoxedInteger
         | ClassId::Class
@@ -4409,6 +4466,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/Runnable" => Some(ClassId::Runnable),
         b"java/lang/String" => Some(ClassId::String),
         b"java/lang/StringBuffer" => Some(ClassId::StringBuffer),
+        b"java/util/Random" => Some(ClassId::Random),
         b"java/lang/Throwable" => Some(ClassId::Throwable),
         b"java/lang/Exception" => Some(ClassId::Exception),
         b"java/lang/RuntimeException" => Some(ClassId::RuntimeException),
@@ -4495,6 +4553,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::TypedArray(_)
         | ClassId::String
         | ClassId::StringBuffer
+        | ClassId::Random
         | ClassId::BoxedLong
         | ClassId::BoxedInteger
         | ClassId::IndexOutOfBoundsException
@@ -4708,6 +4767,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::VolumeControl => Some("javax.microedition.media.control.VolumeControl"),
         ClassId::String => Some("java.lang.String"),
         ClassId::StringBuffer => Some("java.lang.StringBuffer"),
+        ClassId::Random => Some("java.util.Random"),
         ClassId::BoxedLong => Some("java.lang.Long"),
         ClassId::BoxedInteger => Some("java.lang.Integer"),
         ClassId::Throwable => Some("java.lang.Throwable"),
@@ -6886,6 +6946,9 @@ fn build_class_environment(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
+    if random::referenced(class_files) {
+        environment.enable_random();
+    }
     byte_io::register_classes(&mut environment);
     byte_input::register_classes(&mut environment);
     reader::register(&mut environment);
@@ -8654,6 +8717,7 @@ fn prepare_bundle_program(
                             matches!(
                                 c.id,
                                 ClassId::StringBuffer
+                                    | ClassId::Random
                                     | ClassId::PcmPlayer
                                     | ClassId::Display
                                     | ClassId::Form
@@ -9000,6 +9064,9 @@ fn enqueue_bundle_method(
     }
     if string_buffer::is_class(owner) {
         return string_buffer::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if owner == ClassId::Random {
+        return random::enqueue_builtin(owner, member_index, queue, pc);
     }
     if owner == ClassId::GameCanvas {
         return game_canvas_binding::enqueue_builtin(owner, member_index, queue, pc);
@@ -11010,11 +11077,20 @@ impl IntMachine {
             self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
             return Step::Failed(ExecutionError::InvalidMonitorState);
         };
-        if !self
+        let object_ready = self
             .objects
             .get(object_index)
-            .is_some_and(|object| object.construction_complete)
-        {
+            .is_some_and(|object| object.construction_complete);
+        let constructor_monitor = if object_ready {
+            false
+        } else {
+            let method = &self.program.methods[self.frames[frame_index].method];
+            self.program
+                .class_environment
+                .is_assignable(self.objects[object_index].class, ClassId::Random)
+                && random::permits_incomplete_receiver(method, object_id, &self.frames, frame_index)
+        };
+        if !object_ready && !constructor_monitor {
             self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
             return Step::Failed(ExecutionError::InvalidMonitorState);
         }
@@ -11140,14 +11216,27 @@ impl IntMachine {
             self.program.methods[method_id].instructions[self.frames[current].position].clone();
         if matches!(instruction.op, Op::MonitorEnter | Op::MonitorExit) {
             let Some(context) = scheduler.as_deref_mut() else {
-                if string_buffer::generated(&self.program.methods[method_id]) {
+                if string_buffer::generated(&self.program.methods[method_id])
+                    || random::generated(&self.program.methods[method_id])
+                {
                     let Some(Value::Object(id)) = self.frames[current].stack.last().copied() else {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                         return Step::Failed(ExecutionError::InvalidMonitorState);
                     };
-                    if !heap_object(&self.objects, id)
-                        .is_some_and(|object| object.construction_complete)
-                    {
+                    let object = heap_object(&self.objects, id);
+                    let complete = object.is_some_and(|object| object.construction_complete);
+                    let constructor_monitor = object.is_some_and(|object| {
+                        self.program
+                            .class_environment
+                            .is_assignable(object.class, ClassId::Random)
+                            && random::permits_incomplete_receiver(
+                                &self.program.methods[method_id],
+                                id,
+                                &self.frames,
+                                current,
+                            )
+                    });
+                    if !complete && !constructor_monitor {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                         return Step::Failed(ExecutionError::InvalidMonitorState);
                     }
@@ -11863,6 +11952,12 @@ impl IntMachine {
                 owns_monitor,
                 scheduler.as_deref_mut(),
             );
+        }
+        if let Op::Random(primitive) = instruction.op {
+            return self.step_random(current, primitive);
+        }
+        if instruction.op == Op::RandomBoundCheck {
+            return self.step_random_bound_check(current, instruction.pc, owns_monitor);
         }
         if matches!(instruction.op, Op::DoubleText(_) | Op::BoxedIntegral(_)) {
             let stack = &self.frames[current].stack;
@@ -12760,6 +12855,8 @@ impl IntMachine {
             | Op::StringLiteral(_)
             | Op::StringCall(_)
             | Op::StringBuffer(_)
+            | Op::Random(_)
+            | Op::RandomBoundCheck
             | Op::DoubleText(_)
             | Op::BoxedIntegral(_)
             | Op::StringInit(_)
@@ -15125,6 +15222,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::BoxedInteger => 89,
         ClassId::PrintStream => 90,
         ClassId::System => 91,
+        ClassId::Random => 92,
         ClassId::Enumeration => 93,
         ClassId::NoSuchElementException => 94,
         ClassId::Reader => 95,
@@ -15231,6 +15329,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 .map(|_| class)
                 .ok_or(CheckpointError::InvalidObjectGraph)
         }
+        92 => environment
+            .class(ClassId::Random)
+            .map(|_| ClassId::Random)
+            .ok_or(CheckpointError::InvalidObjectGraph),
         95 => environment
             .class(ClassId::Reader)
             .map(|_| ClassId::Reader)
@@ -15392,6 +15494,7 @@ fn encode_object_record(
             ))
         || (!features.strings && object.class == ClassId::String)
         || (!features.string_buffers && object.class == ClassId::StringBuffer)
+        || (!features.random && object.class == ClassId::Random)
         || (!features.reference_checks && object.class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && object.class == ClassId::ArithmeticException)
         || (!features.allows_number_format_exception_objects()
@@ -15608,6 +15711,7 @@ fn decode_object_record(
             ))
         || (!features.strings && class == ClassId::String)
         || (!features.string_buffers && class == ClassId::StringBuffer)
+        || (!features.random && class == ClassId::Random)
         || (!features.reference_checks && class == ClassId::ClassCastException)
         || (!features.arithmetic_faults && class == ClassId::ArithmeticException)
         || (!features.allows_number_format_exception_objects()
@@ -16111,6 +16215,7 @@ struct HeapFeatures {
     choices: bool,
     alerts: bool,
     string_buffers: bool,
+    random: bool,
     strings: bool,
     commands: bool,
     byte_io: bool,
@@ -16153,6 +16258,7 @@ impl HeapFeatures {
             choices: form::uses_choice(program),
             alerts: form::uses_alerts(program),
             string_buffers: string_buffer::uses(program),
+            random: random::uses(program) || random::has_state_field(&program.fields),
             strings: uses_strings(program),
             commands: command::uses(program),
             byte_io: byte_io::uses(program) || byte_input::uses(program),
@@ -16186,7 +16292,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.class_initializers {
+        if self.random {
+            RANDOM_CHECKPOINT_RUNTIME_VERSION
+        } else if self.class_initializers {
             CLASS_INITIALIZATION_CHECKPOINT_RUNTIME_VERSION
         } else if self.fonts {
             FONT_CHECKPOINT_RUNTIME_VERSION
@@ -16366,7 +16474,9 @@ fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -
 }
 
 fn legacy_scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if class_init::uses(program) {
+    if random::has_state_field(&program.fields) {
+        SCHEDULER_RANDOM_RUNTIME_VERSION
+    } else if class_init::uses(program) {
         SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
     } else if font::uses(program) {
         SCHEDULER_FONT_RUNTIME_VERSION
@@ -16495,6 +16605,7 @@ fn encode_scheduler_checkpoint(
     let runtime_version = if explicit_ids {
         expected_runtime.max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else if expected_runtime == SCHEDULER_THREAD_RUNTIME_VERSION
+        || features.random
         || features.string_buffers
         || features.floats
         || features.doubles
@@ -16760,6 +16871,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_FONT_RUNTIME_VERSION
             | SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
             | SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
+            | SCHEDULER_RANDOM_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -16791,6 +16903,7 @@ fn decode_scheduler_checkpoint(
                 0
             });
     let fixed_profile = explicit_ids
+        || features.random
         || features.floats
         || features.doubles
         || features.number_format_exceptions
@@ -16847,6 +16960,7 @@ fn decode_scheduler_checkpoint(
     }
     let dynamic = runtime_version == SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION;
     let flexible_contexts = explicit_ids
+        || features.random
         || features.floats
         || features.doubles
         || features.number_format_exceptions
@@ -17331,6 +17445,7 @@ fn validate_checkpoint_state(
             || method.owner == ClassId::DataOutputStream
             || method.owner == ClassId::PrintStream
             || string_buffer::generated(method)
+            || random::generated(method)
             || checked_exception::is_generated_getter(method)
             || class_reflection::is_factory(method)
             || command::resumable_frame(method)
@@ -17751,6 +17866,7 @@ fn validate_scheduler_checkpoint_state(
                 || method.owner == ClassId::DataOutputStream
                 || method.owner == ClassId::PrintStream
                 || string_buffer::generated(method)
+                || random::generated(method)
                 || checked_exception::is_generated_getter(method)
                 || class_reflection::is_factory(method)
                 || command::resumable_frame(method)
@@ -17789,7 +17905,9 @@ fn validate_scheduler_checkpoint_state(
                 return Err(CheckpointError::InvalidFrame);
             }
             validate_frame_invocation_receiver(frame, method, program, objects)?;
-            if string_buffer::wrapper_holds_monitor(method, frame.position) {
+            if string_buffer::wrapper_holds_monitor(method, frame.position)
+                || random::wrapper_holds_monitor(method, frame.position)
+            {
                 let receiver = frame
                     .invocation_receiver
                     .ok_or(CheckpointError::InvalidFrame)?;
@@ -18178,9 +18296,13 @@ fn validate_throwable_trace(
             );
         let form_fault = index + 1 == trace.len()
             && matches!(instruction.op, Op::Form(call) if call.can_throw(object_class));
+        let random_fault = index + 1 == trace.len()
+            && instruction.op == Op::RandomBoundCheck
+            && object_class == ClassId::IllegalArgumentException;
         if !matches!(method.owner, ClassId::User(_))
             && !string_constructor_fault
             && !form_fault
+            && !random_fault
             && !byte_io::generated(method)
             && !byte_input::is_class(method.owner)
             && method.owner != ClassId::Reader
@@ -18188,6 +18310,7 @@ fn validate_throwable_trace(
             && method.owner != ClassId::DataOutputStream
             && method.owner != ClassId::PrintStream
             && !string_buffer::generated(method)
+            && !random::generated(method)
             && !game_canvas_binding::generated(method)
             && !java_thread::generated(method)
             && !timer::resumable_frame(method)
@@ -18359,6 +18482,8 @@ fn validate_throwable_trace(
                 && !implicit_command_fault
                 && !implicit_thread_fault
                 && !implicit_library_fault
+                && !(instruction.op == Op::RandomBoundCheck
+                    && object_class == ClassId::IllegalArgumentException)
                 && !implicit_class_init_fault
             {
                 return Err(CheckpointError::InvalidObjectGraph);
@@ -18456,6 +18581,10 @@ fn validate_object_graph(
             || (object.class == ClassId::NumberFormatException
                 && !features.allows_number_format_exception_objects())
             || (object.class == ClassId::StringBuffer && !features.string_buffers)
+            || (program
+                .class_environment
+                .is_assignable(object.class, ClassId::Random)
+                && !features.random)
             || (!features.threads
                 && matches!(
                     object.class,
@@ -18659,6 +18788,9 @@ fn validate_object_graph(
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if !java_thread::valid_object_state(program, object) {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        if !random::valid_object(&program.class_environment, &program.fields, object) {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         for field_id in &class.instance_layout {
@@ -18964,7 +19096,9 @@ fn validate_frame_invocation_receiver(
     let id = frame
         .invocation_receiver
         .ok_or(CheckpointError::InvalidFrame)?;
-    if !string_buffer::valid_wrapper_receiver(frame, method, id) {
+    if !string_buffer::valid_wrapper_receiver(frame, method, id)
+        || !random::valid_wrapper_receiver(frame, method, id)
+    {
         return Err(CheckpointError::InvalidFrame);
     }
     if checked_exception::is_generated_getter(method) {
@@ -19065,6 +19199,125 @@ fn promote_frame_reference(frame: &mut IntFrame, id: ObjectId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_random_bootstrap_keeps_existing_typed_array_identity() {
+        let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
+        assert!(environment.class(ClassId::Random).is_none());
+        environment.enable_typed_arrays();
+        assert_eq!(environment.typed_arrays.len(), 27);
+        let array_class = environment.reference_array_of(ClassId::User(0)).unwrap();
+        assert_eq!(array_class, ClassId::TypedArray(20));
+        assert_eq!(class_tag(array_class), 0x0214);
+        assert_eq!(
+            environment.class_name(array_class),
+            Some(&b"[LTestGuest;"[..])
+        );
+
+        let program = IntProgram {
+            methods: Vec::new(),
+            entry: 0,
+            entries: Vec::new(),
+            fields: vec![FieldProgram {
+                owner: ClassId::User(0),
+                name: b"arrays".to_vec(),
+                descriptor: b"[LTestGuest;".to_vec(),
+                value_type: ValueType::Reference(array_class),
+                constant_value: None,
+                access_flags: 0x0001,
+                is_static: false,
+                slot: 0,
+            }],
+            call_sites: Vec::new(),
+            class_environment: environment,
+            string_literals: Vec::new(),
+            checkpoint_identity: None,
+        };
+        let features = HeapFeatures::of(&program);
+        assert!(features.typed_arrays);
+        assert!(!features.random);
+        assert_eq!(features.runtime(), TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION);
+        let identity = ProgramIdentity {
+            preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
+            entry_class: Vec::new(),
+            entry_name: Vec::new(),
+            entry_descriptor: Vec::new(),
+            launch_entries: Vec::new(),
+            callback_entries: Vec::new(),
+            class_files: Vec::new(),
+        };
+        assert_eq!(
+            legacy_scheduler_runtime_version(&program, &identity),
+            SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
+        );
+    }
+
+    #[test]
+    fn dormant_random_class_keeps_array_identity_and_profile() {
+        let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
+        environment.enable_random();
+        environment.enable_typed_arrays();
+        assert_eq!(environment.typed_arrays.len(), 27);
+        let array_class = environment.reference_array_of(ClassId::User(0)).unwrap();
+        assert_eq!(array_class, ClassId::TypedArray(20));
+
+        let program = IntProgram {
+            methods: Vec::new(),
+            entry: 0,
+            entries: Vec::new(),
+            fields: vec![FieldProgram {
+                owner: ClassId::User(0),
+                name: b"arrays".to_vec(),
+                descriptor: b"[LTestGuest;".to_vec(),
+                value_type: ValueType::Reference(array_class),
+                constant_value: None,
+                access_flags: 0x0001,
+                is_static: false,
+                slot: 0,
+            }],
+            call_sites: Vec::new(),
+            class_environment: environment.clone(),
+            string_literals: Vec::new(),
+            checkpoint_identity: None,
+        };
+        let features = HeapFeatures::of(&program);
+        assert!(features.typed_arrays);
+        assert!(!features.random);
+        assert_eq!(features.runtime(), TYPED_ARRAY_CHECKPOINT_RUNTIME_VERSION);
+        let identity = ProgramIdentity {
+            preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
+            entry_class: Vec::new(),
+            entry_name: Vec::new(),
+            entry_descriptor: Vec::new(),
+            launch_entries: Vec::new(),
+            callback_entries: Vec::new(),
+            class_files: Vec::new(),
+        };
+        assert_eq!(
+            legacy_scheduler_runtime_version(&program, &identity),
+            SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
+        );
+
+        let mut state_fields = Vec::new();
+        random::ensure_state_field(&mut environment, &mut state_fields, 0).unwrap();
+        let random_program = IntProgram {
+            methods: Vec::new(),
+            entry: 0,
+            entries: Vec::new(),
+            fields: state_fields,
+            call_sites: Vec::new(),
+            class_environment: environment,
+            string_literals: Vec::new(),
+            checkpoint_identity: None,
+        };
+        let random_features = HeapFeatures::of(&random_program);
+        assert!(random_features.random);
+        assert_eq!(random_features.runtime(), RANDOM_CHECKPOINT_RUNTIME_VERSION);
+        assert_eq!(
+            legacy_scheduler_runtime_version(&random_program, &identity),
+            SCHEDULER_RANDOM_RUNTIME_VERSION
+        );
+    }
 
     #[test]
     fn bundle_hierarchy_orders_parents_and_rejects_cycles() {
@@ -20611,6 +20864,7 @@ mod tests {
                 choices: false,
                 alerts: false,
                 string_buffers: false,
+                random: false,
                 byte_io: false,
                 strings: false,
                 commands: false,
@@ -20701,6 +20955,7 @@ mod tests {
                         choices: false,
                         alerts: false,
                         string_buffers: false,
+                        random: false,
                         byte_io: false,
                         strings: false,
                         commands: false,
@@ -23501,6 +23756,7 @@ mod tests {
             choices: false,
             alerts: false,
             string_buffers: false,
+            random: false,
             byte_io: false,
             strings: false,
             commands: false,

@@ -1436,6 +1436,7 @@ mod tests {
             choices: false,
             alerts: false,
             string_buffers: false,
+            random: false,
             byte_io: false,
             strings: false,
             commands: false,
