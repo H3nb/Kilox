@@ -35,6 +35,21 @@ pub enum StringChange {
     New(JavaString),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaseConversion {
+    Lowercase,
+    Uppercase,
+}
+
+impl CaseConversion {
+    pub(crate) fn map(self, unit: u16) -> u16 {
+        match self {
+            Self::Lowercase => latin1_lowercase(unit),
+            Self::Uppercase => latin1_uppercase(unit),
+        }
+    }
+}
+
 impl JavaString {
     pub(crate) fn from_owned_units(units: Vec<u16>) -> Result<Self, StringError> {
         if units.len() > MAX_STRING_UNITS {
@@ -144,6 +159,13 @@ impl JavaString {
                 .iter()
                 .zip(&other.units)
                 .all(|(&left, &right)| latin1_lowercase(left) == latin1_lowercase(right))
+    }
+
+    /// Applies the default CLDC 1.1 Latin-1 case map per UTF-16 unit.
+    pub(crate) fn convert_case(&self, conversion: CaseConversion) -> Result<Self, StringError> {
+        let mut units = unit_buffer(self.units.len())?;
+        units.extend(self.units.iter().copied().map(|unit| conversion.map(unit)));
+        Ok(Self { units })
     }
 
     /// Returns the exact first-unit or length difference required by compareTo.
@@ -324,6 +346,13 @@ fn latin1_lowercase(unit: u16) -> u16 {
     // directions, so lowercasing represents the CLDC case equivalence.
     match unit {
         0x0041..=0x005a | 0x00c0..=0x00d6 | 0x00d8..=0x00de => unit + 0x20,
+        _ => unit,
+    }
+}
+
+fn latin1_uppercase(unit: u16) -> u16 {
+    match unit {
+        0x0061..=0x007a | 0x00e0..=0x00f6 | 0x00f8..=0x00fe => unit - 0x20,
         _ => unit,
     }
 }

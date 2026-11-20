@@ -413,7 +413,7 @@ java.lang.String	method	compareTo	(Ljava/lang/String;)I	public			unit-compare	pa
 java.lang.String	method	concat	(Ljava/lang/String;)Ljava/lang/String;	public			concat-content	partial
 java.lang.String	method	endsWith	(Ljava/lang/String;)Z	public			unit-suffix	partial
 java.lang.String	method	equals	(Ljava/lang/Object;)Z	public			unit-equality-only	partial
-java.lang.String	method	equalsIgnoreCase	(Ljava/lang/String;)Z	public			none	missing
+java.lang.String	method	equalsIgnoreCase	(Ljava/lang/String;)Z	public			latin1-case-compare	partial
 java.lang.String	method	getBytes	()[B	public			none	missing
 java.lang.String	method	getBytes	(Ljava/lang/String;)[B	public	java.io.UnsupportedEncodingException		none	missing
 java.lang.String	method	getChars	(II[CI)V	public			copy-range	partial
@@ -433,9 +433,9 @@ java.lang.String	method	startsWith	(Ljava/lang/String;I)Z	public			unit-prefix	p
 java.lang.String	method	substring	(I)Ljava/lang/String;	public			copy-range	partial
 java.lang.String	method	substring	(II)Ljava/lang/String;	public			copy-range	partial
 java.lang.String	method	toCharArray	()[C	public			none	partial
-java.lang.String	method	toLowerCase	()Ljava/lang/String;	public			none	missing
+java.lang.String	method	toLowerCase	()Ljava/lang/String;	public			latin1-case-convert	partial
 java.lang.String	method	toString	()Ljava/lang/String;	public			none	partial
-java.lang.String	method	toUpperCase	()Ljava/lang/String;	public			none	missing
+java.lang.String	method	toUpperCase	()Ljava/lang/String;	public			latin1-case-convert	partial
 java.lang.String	method	trim	()Ljava/lang/String;	public			trim-ascii-controls	partial
 java.lang.String	method	valueOf	(C)Ljava/lang/String;	public static			copy-units	missing
 java.lang.String	method	valueOf	(D)Ljava/lang/String;	public static			none	missing

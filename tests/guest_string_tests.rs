@@ -814,7 +814,7 @@ fn case_restore_worker() {
 }
 
 #[test]
-fn case_comparison_preserves_cldc_units_and_resumes_in_a_fresh_process() {
+fn case_conversion_and_comparison_preserve_cldc_units_and_resume_in_a_fresh_process() {
     let mut vm = case_machine();
     for _ in 0..1_000 {
         if in_case_verification(&vm) {

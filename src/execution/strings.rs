@@ -2,7 +2,7 @@
 //! CLDC 1.1 String bindings. UTF-16 values and canonical identities are VM state.
 
 use super::*;
-use crate::class_library::string::{JavaString, StringChange, StringError};
+use crate::class_library::string::{CaseConversion, JavaString, StringChange, StringError};
 
 // Independent host payload budget, charged in UTF-16 bytes, including intern roots.
 pub(super) const MAX_STRING_BYTES: usize = 1024 * 1024;
@@ -15,6 +15,7 @@ pub(super) enum StringCall {
     CharAt,
     Equals,
     EqualsIgnoreCase,
+    Case(CaseConversion),
     CompareTo,
     HashCode,
     GetChars,
@@ -45,6 +46,8 @@ impl StringCall {
             (b"charAt", b"(I)C") => Self::CharAt,
             (b"equals", b"(Ljava/lang/Object;)Z") => Self::Equals,
             (b"equalsIgnoreCase", b"(Ljava/lang/String;)Z") => Self::EqualsIgnoreCase,
+            (b"toLowerCase", b"()Ljava/lang/String;") => Self::Case(CaseConversion::Lowercase),
+            (b"toUpperCase", b"()Ljava/lang/String;") => Self::Case(CaseConversion::Uppercase),
             (b"compareTo", b"(Ljava/lang/String;)I") => Self::CompareTo,
             (b"hashCode", b"()I") => Self::HashCode,
             (b"getChars", b"(II[CI)V") => Self::GetChars,
@@ -90,7 +93,8 @@ impl StringCall {
             | Self::Concat
             | Self::Trim
             | Self::Intern
-            | Self::ToString => ValueType::Reference(ClassId::String),
+            | Self::ToString
+            | Self::Case(_) => ValueType::Reference(ClassId::String),
             Self::ToCharArray => ValueType::Reference(ClassId::CharArray),
             Self::GetBytes => ValueType::Reference(ClassId::ByteArray),
             _ => ValueType::Int,
@@ -307,7 +311,7 @@ pub(super) fn allocation_need(
                     integer(args[2]).saturating_sub(integer(args[1])).max(0) as usize
                 }
                 StringCall::Concat => length.saturating_add(units(args[1]).unwrap_or(0)),
-                StringCall::Trim => length,
+                StringCall::Case(_) | StringCall::Trim => length,
                 _ => return gc::AllocationNeed::Object,
             }
         }
@@ -499,6 +503,17 @@ impl IntMachine {
                 let equal = args[1] != Value::Null
                     && source.equals_ignore_case(self.string_value(args[1])?);
                 return Ok(Some(Value::Int(i32::from(equal))));
+            }
+            StringCall::Case(conversion) => {
+                if source
+                    .as_units()
+                    .iter()
+                    .all(|&unit| conversion.map(unit) == unit)
+                {
+                    return Ok(Some(receiver));
+                }
+                self.string_budget(source.as_units().len() * 2)?;
+                StringChange::New(source.convert_case(conversion)?)
             }
             StringCall::CompareTo => {
                 return Ok(Some(Value::Int(

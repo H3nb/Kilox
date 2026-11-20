@@ -202,7 +202,7 @@ suite supplies the implementation. No third-party artifact is redistributed.
 | `from_units`, `from_units_range`, `as_units` | Copies/borrows exact u16 units, preserving NUL and unpaired surrogates | String, StringBuffer and char-array constructors |
 | `from_modified_utf8` | Decodes 1–3-byte units and encoded NUL; rejects raw NUL, other overlong forms, bad/truncated continuations and 4-byte UTF-8 | `ldc`/`ldc_w` literal preparation and lazy interning |
 | `length`, `char_at`, equality, `compare_to`, `hash_code` | UTF-16 unit length/indexing, exact unsigned-unit/length difference, wrapping Java int polynomial hash | Exact String-owned calls, including equals type/null handling |
-| `equals_ignore_case` | Equal lengths and corresponding UTF-16 units matching under the default CLDC Latin-1 case map | `equalsIgnoreCase(String)` returns false for a null argument |
+| `equals_ignore_case`, `convert_case` | Default CLDC 1.1 case map for ISO Latin-1 UTF-16 units. Units outside that range retain their original values. | `equalsIgnoreCase(String)`, `toLowerCase()` and `toUpperCase()` |
 | `get_chars`, `substring` | Complete range checks before copying/allocation; failed getChars leaves destination unchanged | Char-array transfer and IndexOutOfBoundsException mapping |
 | `starts_with`, `ends_with`, character search | Unit-based matching and signed from-index rules | startsWith/endsWith and both character overloads of indexOf/lastIndexOf |
 | `from_latin1`, `latin1_bytes` | ISO-8859-1 conversion between signed guest bytes and UTF-16 units | Default byte-array constructors and getBytes() |
@@ -229,7 +229,7 @@ The local typed singleton and closed-bundle preparers recognize final bootstrap
 String with public constructors `()V`, `(Ljava/lang/String;)V`,
 `(Ljava/lang/StringBuffer;)V`, `([C)V`, `([CII)V`, `([B)V` and `([BII)V`.
 Exact String-owned virtual calls bind length, charAt, equals,
-equalsIgnoreCase, compareTo, hashCode, getChars,
+equalsIgnoreCase, toLowerCase, toUpperCase, compareTo, hashCode, getChars,
 getBytes(), both character overloads of indexOf and lastIndexOf,
 both substring forms, concat, trim, intern, toString, toCharArray, both
 startsWith forms and endsWith. Character and boolean results use the JVM
@@ -250,7 +250,10 @@ receiver identity.
 A null receiver produces NullPointerException. Both equality methods return
 false for a null argument, and equals(Object) also returns false for objects of
 other types. Case-insensitive equality maps paired Latin-1 letters and compares
-other UTF-16 units directly. It performs no normalization or case expansion.
+other UTF-16 units directly. `toLowerCase()` and `toUpperCase()` apply the
+default CLDC 1.1 ISO Latin-1 mapping one UTF-16 unit at a time. Other units,
+including unmatched surrogates, retain their original values. Kilox reuses
+the receiver when conversion leaves the contents unchanged.
 [CLDC 1.1 String](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html)
 [CLDC 1.1 Character](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Character.html)
 
