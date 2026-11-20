@@ -307,6 +307,10 @@ package pairs with a 240 by 320 surface. The interactive Form passes input,
 command dispatch, fresh-process recovery and pause/resume/destroy with both
 profiles. Another MIDP 2.0 pair still
 encounters `VideoControl`.
+
+Each of the three Canvas variants can checkpoint with a settled lifecycle
+and 32 object records, before it draws a visible frame. A fresh process
+restores each Canvas and writes back an identical checkpoint.
 The two pairs previously held at
 `TimerTask` still first need M3G `World` and AMMS `MediaProcessorListener`.
 
