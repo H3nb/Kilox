@@ -302,42 +302,42 @@ java.lang.IndexOutOfBoundsException	constructor	<init>	()V	public			none	missing
 java.lang.IndexOutOfBoundsException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.InstantiationException	constructor	<init>	()V	public			none	missing
 java.lang.InstantiationException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
-java.lang.Integer	constructor	<init>	(I)V	public			none	missing
-java.lang.Integer	field	MAX_VALUE	I	public static final		2147483647	none	missing
-java.lang.Integer	field	MIN_VALUE	I	public static final		-2147483648	none	missing
-java.lang.Integer	method	byteValue	()B	public			none	missing
-java.lang.Integer	method	doubleValue	()D	public			none	missing
-java.lang.Integer	method	equals	(Ljava/lang/Object;)Z	public			none	missing
-java.lang.Integer	method	floatValue	()F	public			none	missing
-java.lang.Integer	method	hashCode	()I	public			none	missing
-java.lang.Integer	method	intValue	()I	public			none	missing
-java.lang.Integer	method	longValue	()J	public			none	missing
-java.lang.Integer	method	parseInt	(Ljava/lang/String;)I	public static	java.lang.NumberFormatException		none	missing
-java.lang.Integer	method	parseInt	(Ljava/lang/String;I)I	public static	java.lang.NumberFormatException		none	missing
-java.lang.Integer	method	shortValue	()S	public			none	missing
-java.lang.Integer	method	toBinaryString	(I)Ljava/lang/String;	public static			unsigned-int-binary	missing
-java.lang.Integer	method	toHexString	(I)Ljava/lang/String;	public static			unsigned-int-hex	missing
-java.lang.Integer	method	toOctalString	(I)Ljava/lang/String;	public static			unsigned-int-octal	missing
-java.lang.Integer	method	toString	()Ljava/lang/String;	public			signed-int-format-only	missing
-java.lang.Integer	method	toString	(I)Ljava/lang/String;	public static			signed-int-format	missing
-java.lang.Integer	method	toString	(II)Ljava/lang/String;	public static			signed-int-format	missing
-java.lang.Integer	method	valueOf	(Ljava/lang/String;)Ljava/lang/Integer;	public static	java.lang.NumberFormatException		none	missing
-java.lang.Integer	method	valueOf	(Ljava/lang/String;I)Ljava/lang/Integer;	public static	java.lang.NumberFormatException		none	missing
+java.lang.Integer	constructor	<init>	(I)V	public			none	partial
+java.lang.Integer	field	MAX_VALUE	I	public static final		2147483647	none	partial
+java.lang.Integer	field	MIN_VALUE	I	public static final		-2147483648	none	partial
+java.lang.Integer	method	byteValue	()B	public			none	partial
+java.lang.Integer	method	doubleValue	()D	public			none	partial
+java.lang.Integer	method	equals	(Ljava/lang/Object;)Z	public			none	partial
+java.lang.Integer	method	floatValue	()F	public			none	partial
+java.lang.Integer	method	hashCode	()I	public			none	partial
+java.lang.Integer	method	intValue	()I	public			none	partial
+java.lang.Integer	method	longValue	()J	public			none	partial
+java.lang.Integer	method	parseInt	(Ljava/lang/String;)I	public static	java.lang.NumberFormatException		signed-int-parse	partial
+java.lang.Integer	method	parseInt	(Ljava/lang/String;I)I	public static	java.lang.NumberFormatException		signed-int-parse	partial
+java.lang.Integer	method	shortValue	()S	public			none	partial
+java.lang.Integer	method	toBinaryString	(I)Ljava/lang/String;	public static			unsigned-int-binary	partial
+java.lang.Integer	method	toHexString	(I)Ljava/lang/String;	public static			unsigned-int-hex	partial
+java.lang.Integer	method	toOctalString	(I)Ljava/lang/String;	public static			unsigned-int-octal	partial
+java.lang.Integer	method	toString	()Ljava/lang/String;	public			signed-int-format-only	partial
+java.lang.Integer	method	toString	(I)Ljava/lang/String;	public static			signed-int-format	partial
+java.lang.Integer	method	toString	(II)Ljava/lang/String;	public static			signed-int-format	partial
+java.lang.Integer	method	valueOf	(Ljava/lang/String;)Ljava/lang/Integer;	public static	java.lang.NumberFormatException		signed-int-parse	partial
+java.lang.Integer	method	valueOf	(Ljava/lang/String;I)Ljava/lang/Integer;	public static	java.lang.NumberFormatException		signed-int-parse	partial
 java.lang.InterruptedException	constructor	<init>	()V	public			none	missing
 java.lang.InterruptedException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
-java.lang.Long	constructor	<init>	(J)V	public			none	missing
-java.lang.Long	field	MAX_VALUE	J	public static final		9223372036854775807	none	missing
-java.lang.Long	field	MIN_VALUE	J	public static final		-9223372036854775808	none	missing
-java.lang.Long	method	doubleValue	()D	public			none	missing
-java.lang.Long	method	equals	(Ljava/lang/Object;)Z	public			none	missing
-java.lang.Long	method	floatValue	()F	public			none	missing
-java.lang.Long	method	hashCode	()I	public			none	missing
-java.lang.Long	method	longValue	()J	public			none	missing
-java.lang.Long	method	parseLong	(Ljava/lang/String;)J	public static	java.lang.NumberFormatException		none	missing
-java.lang.Long	method	parseLong	(Ljava/lang/String;I)J	public static	java.lang.NumberFormatException		none	missing
-java.lang.Long	method	toString	()Ljava/lang/String;	public			signed-long-format-only	missing
-java.lang.Long	method	toString	(J)Ljava/lang/String;	public static			signed-long-format	missing
-java.lang.Long	method	toString	(JI)Ljava/lang/String;	public static			signed-long-format	missing
+java.lang.Long	constructor	<init>	(J)V	public			none	partial
+java.lang.Long	field	MAX_VALUE	J	public static final		9223372036854775807	none	partial
+java.lang.Long	field	MIN_VALUE	J	public static final		-9223372036854775808	none	partial
+java.lang.Long	method	doubleValue	()D	public			none	partial
+java.lang.Long	method	equals	(Ljava/lang/Object;)Z	public			none	partial
+java.lang.Long	method	floatValue	()F	public			none	partial
+java.lang.Long	method	hashCode	()I	public			none	partial
+java.lang.Long	method	longValue	()J	public			none	partial
+java.lang.Long	method	parseLong	(Ljava/lang/String;)J	public static	java.lang.NumberFormatException		signed-long-parse	partial
+java.lang.Long	method	parseLong	(Ljava/lang/String;I)J	public static	java.lang.NumberFormatException		signed-long-parse	partial
+java.lang.Long	method	toString	()Ljava/lang/String;	public			signed-long-format-only	partial
+java.lang.Long	method	toString	(J)Ljava/lang/String;	public static			signed-long-format	partial
+java.lang.Long	method	toString	(JI)Ljava/lang/String;	public static			signed-long-format	partial
 java.lang.Math	field	E	D	public static final		2.718281828459045	none	missing
 java.lang.Math	field	PI	D	public static final		3.141592653589793	none	missing
 java.lang.Math	method	abs	(D)D	public static			none	missing

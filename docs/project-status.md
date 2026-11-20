@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `8958cee` passed formatting,
-strict all-target Clippy and 630 tests in the locked offline Cargo suite on
+runtime. The application and test code at `202184c` passed formatting,
+strict all-target Clippy and 631 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -234,9 +234,10 @@ a resolved virtual call with no concrete receiver class in the bundle.
 All three pass `Canvas.hasPointerMotionEvents()` through a guest subclass,
 then resolve CLDC `String(byte[])`, `String.lastIndexOf(int)` and
 `StringBuffer.append(char)`. Preparation also resolves
-`System.currentTimeMillis()`, `System.gc()` and MMAPI
-`Player.removePlayerListener(PlayerListener)`, then stops at CLDC
-`Integer.toString(int)`.
+`System.currentTimeMillis()`, `System.gc()`, MMAPI
+`Player.removePlayerListener(PlayerListener)` and CLDC
+`Integer.toString(int)`. The next unresolved call in all three pairs is
+LCDUI `Image.createImage(InputStream)`.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.

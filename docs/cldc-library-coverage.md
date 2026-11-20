@@ -57,14 +57,12 @@ provide navigation. Examples and consequential contracts are linked in the
 feature sections below. All reviewed pages identify the CLDC 1.1 API; that
 label is not authentication of the full final VM specification.
 
-`guest=partial` covers the admitted no-argument bootstrap constructors, primitive
-System.arraycopy, bounded String members, scalar Double conversion and
-memory-only byte output described below. Other entries are missing guest
-bindings. `backend=none` means no dedicated helper. Other labels cover
-the stated calculation, content handling or bounded bootstrap behavior.
-Object allocation, dispatch, null checks and exception mapping may still be
-pending. Access modifiers are observed declarations, not a complete class-file
-flag model.
+`guest=partial` marks members bound within the runtime limits recorded
+below, including the exact-owner Integer and Long calls. `guest=missing`
+marks entries that lack a guest binding in this inventory. `backend=none`
+means there is no dedicated helper. Other backend labels identify the
+calculation or bounded runtime behavior provided. The access column
+records observed declarations.
 
 A blank `throws` field means no clause was present in the inspected declaration;
 `?` means it could not be verified. It is not a Java exception name. The
