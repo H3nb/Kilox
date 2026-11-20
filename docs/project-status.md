@@ -6,9 +6,17 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `740cc09` passed formatting,
-strict all-target Clippy and 657 tests in the locked offline Cargo suite on
+runtime. The application and test code at `55995a6` passed formatting,
+strict all-target Clippy and 670 tests in the locked offline Cargo suite on
 Windows MSVC.
+
+Both CLDC substring-search overloads link. Guest `Reader` subclasses can
+use the protected constructors and inherit virtual character reads. An
+original fixture resumes inside the guest override in a fresh process.
+`Reader.skip` and byte-to-character adapters remain open. The guest
+`Random` binding supplies the seeded generator, protected dispatch and
+monitor behavior. A fresh process continues the same sequence from the
+checkpoint.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
   selects a numbered MIDlet from local JAR/JAD metadata. The composition
@@ -220,9 +228,8 @@ Windows MSVC.
   and rejection of a checkpoint older than the committed records.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
-preparation. Eight fail class resolution at `java.io.Reader` or interfaces
-from SIP Connections (two pairs), RMI, Content Handler, Location, Payment,
-and AMMS.
+preparation. Eight fail on unresolved interface references. Seven first need
+SIP Connections (two pairs), RMI, Content Handler, Location, Payment, or AMMS.
 Three pairs have field descriptors outside the supported subset.
 Package-private access and scalar support move the GameCanvas sample past its
 `Display`, `Z` and `F` fields. Its first unsupported descriptor now
@@ -265,16 +272,17 @@ then resolve CLDC `String(byte[])`, `String.lastIndexOf(int)` and
 JVM `wide iinc`, CLDC `System.out` of type `PrintStream`,
 `StringBuffer(String)`, `StringBuffer.insert(int, String)`, and
 `String(StringBuffer)`. They also resolve LCDUI `Graphics.drawArc` and
-CLDC `String.toLowerCase()`. They now resolve the LCDUI cropped image
-factory and stop at `String.indexOf(String)`.
+CLDC `String.toLowerCase()`. They also resolve the LCDUI cropped image
+factory and `String.indexOf(String)`. All three now stop at a legacy
+`StackMap` type mismatch at instruction offset 2486.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
-The pair previously blocked by `byte[][]` and `float[][]` now stops at CLDC
-`java.util.Random`.
-The fifth MIDP 2.0 pair encounters `VideoControl`. The MIDP 2.1 pair
-now passes `java.util.Enumeration` in the hierarchy and stops at
-`java.io.Reader`.
+The full 23-pair rerun with the Reader and Random bindings preserves the
+reported startup and preparation outcomes from the substring-search run.
+The active Form sample again completes input, command dispatch, a fresh-process
+checkpoint and the pause/resume/destroy sequence. Another MIDP 2.0 pair still
+encounters `VideoControl`.
 The two pairs previously held at
 `TimerTask` still first need M3G `World` and AMMS `MediaProcessorListener`.
 
