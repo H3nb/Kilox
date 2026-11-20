@@ -7,8 +7,8 @@ records what GitHub contributors can reproduce from `main`.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `52643c0` passed formatting,
-strict all-target Clippy and 687 tests in the locked offline Cargo suite on
+runtime. The application and test code at `4baef63` passed formatting,
+strict all-target Clippy and 696 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
@@ -20,6 +20,10 @@ remain open. The guest
 `Random` binding supplies the seeded generator, protected dispatch and
 monitor behavior. A fresh process continues the same sequence from the
 checkpoint.
+
+The four [CLDC Float and Double bit conversions](cldc-library-coverage.md#scalar-float-and-double-bit-conversion)
+preserve signed zero and infinity and canonicalize NaNs when converting a
+floating value to bits.
 
 Package-backed `Class.getResourceAsStream` keeps independent cursors and marks
 over shared verified bytes. An original MIDP 2.1 fixture reads a 1,738,360-byte
@@ -33,10 +37,13 @@ profile still limits the heap to 64 records and each array to 1,048,576
 elements. Original fixtures verify collection and monitor use above 64
 records, a 1,738,360-byte guest array after fresh-process restore, atomic
 allocation failure at the bounds, and rejection of cross-profile restore.
-Canvas viewport state and resource streams compose under both profiles.
+The opt-in `Large` profile admits 4,096 object records and shares 262,144
+field slots across user instances. Direct and reflective allocation can
+trigger collection at the field cap. Restore validates the budget before
+allocating decoded fields and rejects images from other heap profiles.
+Canvas viewport state and resource streams compose under all three profiles.
 Construction cleanup skips previously scanned, initialized records. Its
 scan position is derived from monotonic object IDs and rebuilt on restore.
-The 46 package/profile outcomes match the earlier corpus results.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
   selects a numbered MIDlet from local JAR/JAD metadata. The composition
@@ -330,8 +337,18 @@ A separate run with the cleanup optimization captures one drawn Canvas at
 tick 42 with 1,306 records. A fresh process restores the visible frame and
 produces an identical checkpoint.
 
+The integrated `Large` profile at `4baef63` reproduces the first visible
+frames at ticks 42, 29, and 33. After restore in a fresh process, each MIDlet
+stays Active with a Canvas for another 360 ticks (six simulated seconds)
+under the same timed keypad input. Its frame-sequence checksum and final
+checkpoint match the uninterrupted run. The ending heaps hold 1,275–1,548
+records. The interactive Form passes input, command dispatch, fresh-process
+recovery and pause/resume/destroy with `Large`. Across 69 runs on the same
+23 pairs, all 46 legacy and expanded outcomes and diagnostics match the
+earlier run.
+
 The seven declared-field preparation failures report the same first types
-under both profiles. The four MIDP 2.0 packages require `SensorConnection`,
+under the legacy and expanded profiles. The four MIDP 2.0 packages require `SensorConnection`,
 `VideoControl`, `Graphics3D`, and `World`. The three MIDP 2.1 packages require
 `Formatter`, `EGL10`, and `APDUConnection`. These are separately defined JSR
 types at the field admission boundary.
