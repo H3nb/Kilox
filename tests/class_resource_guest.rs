@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{SchedulerRunStop, Value},
-    session::{MidletRuntime, MidletState},
+    execution::{CheckpointError, SchedulerRunStop, Value},
+    session::{HeadlessSession, MidletRuntime, MidletState, SessionError},
     surface::Surface,
 };
 use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
@@ -116,4 +116,88 @@ fn midp_suite_class_resources_resume_from_a_checkpoint_in_a_new_process() {
         String::from_utf8_lossy(&child.stdout),
         String::from_utf8_lossy(&child.stderr)
     );
+}
+
+#[test]
+fn invalid_package_stream_images_leave_the_target_session_unchanged() {
+    let mut source = runtime();
+    assert_eq!(source.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    source.request_start().unwrap();
+    for _ in 0..4_096 {
+        if int_field(&source, b"phase") == 1 {
+            break;
+        }
+        source.step().unwrap();
+    }
+    assert_eq!(int_field(&source, b"phase"), 1);
+    let image = source.session().checkpoint().unwrap();
+    let mut target = HeadlessSession::new_for_midlet(
+        suite(),
+        b"assets/ResourceMidlet",
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(target.run(4_096), SchedulerRunStop::Complete);
+    let before = target.checkpoint().unwrap();
+
+    const CORE: usize = 54;
+    let core_length = u32::from_be_bytes(image[42..46].try_into().unwrap()) as usize;
+    let core_end = CORE + core_length;
+    let resource = b"assets/data.bin";
+    let record_prefix = [
+        (resource.len() as u16).to_be_bytes().as_slice(),
+        resource,
+        &3u32.to_be_bytes(),
+    ]
+    .concat();
+    let path_start = CORE
+        + image[CORE..core_end]
+            .windows(record_prefix.len())
+            .position(|bytes| bytes == record_prefix)
+            .unwrap()
+        + 2;
+    let length_start = path_start + resource.len();
+    assert_eq!(&image[length_start..length_start + 4], &3u32.to_be_bytes());
+
+    let cases = [
+        (
+            path_start,
+            b"b".as_slice(),
+            CheckpointError::InvalidObjectGraph,
+        ),
+        (
+            length_start,
+            &4u32.to_be_bytes(),
+            CheckpointError::InvalidObjectGraph,
+        ),
+        (
+            length_start + 4,
+            &4u32.to_be_bytes(),
+            CheckpointError::InvalidObjectGraph,
+        ),
+        (
+            length_start + 8,
+            &4u32.to_be_bytes(),
+            CheckpointError::InvalidObjectGraph,
+        ),
+        (
+            CORE + 10,
+            &49u16.to_be_bytes(),
+            CheckpointError::ProgramMismatch,
+        ),
+    ];
+    for (offset, replacement, error) in cases {
+        let mut invalid = image.clone();
+        invalid[offset..offset + replacement.len()].copy_from_slice(replacement);
+        let checksum =
+            rawzip::crc32(&[&invalid[CORE..CORE + 16], &invalid[CORE + 20..core_end]].concat());
+        invalid[CORE + 16..CORE + 20].copy_from_slice(&checksum.to_be_bytes());
+        let (body, checksum) = invalid.split_last_chunk_mut::<4>().unwrap();
+        *checksum = rawzip::crc32(body).to_be_bytes();
+        assert_eq!(
+            target.restore_checkpoint(&invalid),
+            Err(SessionError::CoreCheckpoint(error))
+        );
+        assert_eq!(target.checkpoint().unwrap(), before);
+    }
 }

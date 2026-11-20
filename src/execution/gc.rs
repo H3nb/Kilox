@@ -796,6 +796,7 @@ mod tests {
                     }
                 }
                 ObjectBody::Instance(_)
+                | ObjectBody::PackageInput(_)
                 | ObjectBody::String { .. }
                 | ObjectBody::StringBuffer(_)
                 | ObjectBody::IntArray(_)
