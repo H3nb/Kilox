@@ -199,7 +199,7 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
         }
         _ => 1,
     };
-    if engine.objects.len().saturating_add(object_count) > MAX_OBJECTS {
+    if engine.objects.len().saturating_add(object_count) > engine.object_record_limit {
         return true;
     }
     match need {

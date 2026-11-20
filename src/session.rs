@@ -10,7 +10,8 @@ mod timeline;
 mod wall_clock;
 pub use crate::execution::{CallbackArgument, CallbackEntry};
 pub use midlet::{
-    MidletError, MidletFault, MidletOperation, MidletPackageError, MidletRuntime, MidletState,
+    MidletError, MidletFault, MidletHeapProfile, MidletOperation, MidletPackageError,
+    MidletRuntime, MidletState,
 };
 pub use pacing::SpeedError;
 pub use record_slot::{RecordSlot, RecordSlotError};
@@ -29,7 +30,7 @@ use crate::execution::{
     HostObjectHandle, HostTerminalOutcome, HostToken, IntProgram, MidletNotification,
     PackageProgramError, PrepareError, RmsMutation, RmsServiceError, SchedulerActivationError,
     SchedulerMachine, SchedulerRunStop, SchedulerStep, SessionCallOutcome, SessionService,
-    SessionServiceHandler, MAX_VIRTUAL_NANOS,
+    SessionServiceHandler, DEFAULT_HEAP_OBJECT_RECORDS, MAX_VIRTUAL_NANOS,
 };
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 use pacing::Pacing;
@@ -151,8 +152,22 @@ impl<'a> HeadlessSession<'a> {
         receiver_class: &[u8],
         surface: Surface,
     ) -> Result<Self, SessionError> {
+        Self::new_for_midlet_with_heap_profile(
+            jar,
+            receiver_class,
+            surface,
+            MidletHeapProfile::Legacy,
+        )
+    }
+
+    pub(crate) fn new_for_midlet_with_heap_profile(
+        jar: &'a [u8],
+        receiver_class: &[u8],
+        surface: Surface,
+        heap_profile: MidletHeapProfile,
+    ) -> Result<Self, SessionError> {
         let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
-        Self::from_midlet_archive(jar, archive, receiver_class, surface)
+        Self::from_midlet_archive(jar, archive, receiver_class, surface, heap_profile)
     }
 
     fn from_midlet_archive(
@@ -160,10 +175,17 @@ impl<'a> HeadlessSession<'a> {
         archive: PackageArchive<'a>,
         receiver_class: &[u8],
         surface: Surface,
+        heap_profile: MidletHeapProfile,
     ) -> Result<Self, SessionError> {
         let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, receiver_class)
             .map_err(SessionError::Program)?;
-        Self::from_archive(jar, archive, program, surface)
+        Self::from_archive_with_object_record_limit(
+            jar,
+            archive,
+            program,
+            surface,
+            heap_profile.max_object_records(),
+        )
     }
 
     fn from_archive(
@@ -172,7 +194,25 @@ impl<'a> HeadlessSession<'a> {
         program: IntProgram,
         surface: Surface,
     ) -> Result<Self, SessionError> {
-        let mut scheduler = SchedulerMachine::new(program).map_err(SessionError::Scheduler)?;
+        Self::from_archive_with_object_record_limit(
+            jar,
+            archive,
+            program,
+            surface,
+            DEFAULT_HEAP_OBJECT_RECORDS,
+        )
+    }
+
+    fn from_archive_with_object_record_limit(
+        jar: &[u8],
+        archive: PackageArchive<'a>,
+        program: IntProgram,
+        surface: Surface,
+        object_record_limit: usize,
+    ) -> Result<Self, SessionError> {
+        let mut scheduler =
+            SchedulerMachine::new_with_object_record_limit(program, object_record_limit)
+                .map_err(SessionError::Scheduler)?;
         let surface = scheduler.configure_ui(surface);
         let wall_clock = scheduler
             .uses_current_time_millis()

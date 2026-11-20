@@ -280,7 +280,7 @@ impl IntMachine {
         let Some((object_count, bytes)) = plan(environment, class, counts)? else {
             return Ok(None);
         };
-        if self.objects.len() + object_count > MAX_OBJECTS {
+        if self.objects.len() + object_count > self.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         if gc::under_pressure(

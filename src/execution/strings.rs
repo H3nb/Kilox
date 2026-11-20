@@ -373,7 +373,7 @@ impl IntMachine {
         interned: bool,
     ) -> Result<ObjectId, StringFault> {
         self.string_budget(value.as_units().len() * 2)?;
-        if self.objects.len() >= MAX_OBJECTS {
+        if self.objects.len() >= self.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         self.objects

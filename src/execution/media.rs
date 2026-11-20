@@ -679,7 +679,7 @@ impl SchedulerMachine {
         let name = self.engine.canonical_string(units);
         let timestamp = matches!(delivery.kind, Kind::Started | Kind::Stopped | Kind::End);
         let needed = usize::from(name.is_none()) + usize::from(timestamp);
-        if self.engine.objects.len() + needed > MAX_OBJECTS
+        if self.engine.objects.len() + needed > self.engine.object_record_limit
             || name.is_none() && self.engine.string_budget(units.len() * 2).is_err()
         {
             let plan = self
@@ -687,7 +687,7 @@ impl SchedulerMachine {
                 .plan_collection(&self.contexts, &self.monitors)?;
             self.engine.apply_collection(plan, &mut self.monitors);
         }
-        if self.engine.objects.len() + needed > MAX_OBJECTS {
+        if self.engine.objects.len() + needed > self.engine.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         let name = match name {
@@ -809,7 +809,7 @@ impl IntMachine {
         bytes: &[u8],
         source: Option<ObjectId>,
     ) -> Result<Value, StringFault> {
-        if self.objects.len() >= MAX_OBJECTS {
+        if self.objects.len() >= self.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         let clip = wave::decode(bytes).map_err(|reason| match reason {

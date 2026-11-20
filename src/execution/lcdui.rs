@@ -3,7 +3,7 @@
 
 use super::{
     heap_object, object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody,
-    ObjectId, ObjectRecord, Value, ValueType, MAX_OBJECTS,
+    ObjectId, ObjectRecord, Value, ValueType,
 };
 use crate::graphics::{
     image::{ImageRegionCopyError, PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
@@ -637,7 +637,7 @@ impl IntMachine {
     }
 
     pub(super) fn reserve_lcdui_object(&mut self) -> Result<(), LcduiFault> {
-        if self.objects.len() >= MAX_OBJECTS {
+        if self.objects.len() >= self.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         self.available_object_id()?;

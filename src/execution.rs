@@ -81,7 +81,10 @@ const MAX_ARGUMENT_SLOTS: usize = 64;
 pub(crate) const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 64;
 const MAX_METHODS: usize = 64;
+// Per-component and per-operation ceiling; live heap records use the profile below.
 const MAX_OBJECTS: usize = 64;
+pub(crate) const DEFAULT_HEAP_OBJECT_RECORDS: usize = 64;
+pub(crate) const EXPANDED_MIDLET_HEAP_OBJECT_RECORDS: usize = 256;
 const MAX_ARRAY_ELEMENTS: usize = 1_048_576;
 const MAX_ARRAY_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_ARRAY_CHECKPOINT_BYTES: usize = 8 * 1024 * 1024;
@@ -180,6 +183,7 @@ const SCHEDULER_CHECKPOINT_DYNAMIC_CALLBACK_RUNTIME_VERSION: u16 = 15;
 const SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION: u16 = 16;
 const SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION: u16 = 18;
+const SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION: u16 = 51;
 const MIDLET_STATE_CHANGE_EXCEPTION: &[u8] =
     b"javax/microedition/midlet/MIDletStateChangeException";
 pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
@@ -9752,6 +9756,7 @@ pub struct IntMachine {
     program: IntProgram,
     frames: Vec<IntFrame>,
     objects: Vec<ObjectRecord>,
+    object_record_limit: usize,
     next_object_id: u64,
     static_fields: Vec<Value>,
     class_initialization: class_init::States,
@@ -9768,6 +9773,7 @@ impl PartialEq for IntMachine {
         self.program == other.program
             && self.frames == other.frames
             && self.objects == other.objects
+            && self.object_record_limit == other.object_record_limit
             && self.next_object_id == other.next_object_id
             && self.static_fields == other.static_fields
             && self.class_initialization == other.class_initialization
@@ -9988,6 +9994,7 @@ impl IntMachine {
             program: self.program.clone(),
             frames: self.frames.clone(),
             objects: self.objects.clone(),
+            object_record_limit: self.object_record_limit,
             next_object_id: self.next_object_id,
             static_fields: self.static_fields.clone(),
             class_initialization: self.class_initialization.clone(),
@@ -10139,6 +10146,13 @@ impl IntMachine {
     }
 
     fn without_frames(program: IntProgram) -> Self {
+        Self::without_frames_with_object_record_limit(program, DEFAULT_HEAP_OBJECT_RECORDS)
+    }
+
+    fn without_frames_with_object_record_limit(
+        program: IntProgram,
+        object_record_limit: usize,
+    ) -> Self {
         let class_initialization = class_init::initial_states(&program);
         let static_fields = program
             .fields
@@ -10156,6 +10170,7 @@ impl IntMachine {
             program,
             frames: Vec::new(),
             objects: Vec::new(),
+            object_record_limit,
             next_object_id: 1,
             ui: None,
             static_fields,
@@ -10325,7 +10340,7 @@ impl IntMachine {
         {
             return Err(ExecutionError::ArrayLimitExceeded);
         }
-        if self.objects.len() >= MAX_OBJECTS {
+        if self.objects.len() >= self.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         self.objects
@@ -10393,7 +10408,7 @@ impl IntMachine {
     }
 
     fn allocate_object(&mut self, class: ClassId) -> Result<ObjectId, ExecutionError> {
-        if self.objects.len() >= MAX_OBJECTS {
+        if self.objects.len() >= self.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         let info = self
@@ -10927,7 +10942,7 @@ impl IntMachine {
             self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
             return Step::Failed(ExecutionError::UnsupportedMonitorTermination);
         }
-        if self.objects.len() >= MAX_OBJECTS {
+        if self.objects.len() >= self.object_record_limit {
             self.outcome = MachineOutcome::Failed(ExecutionError::ObjectLimitExceeded);
             return Step::Failed(ExecutionError::ObjectLimitExceeded);
         }
@@ -13127,6 +13142,22 @@ impl SchedulerMachine {
     /// Create every launch context and root frame before any guest instruction
     /// can execute. The input must come from the multi-root reference preparer.
     pub fn new(program: IntProgram) -> Result<Self, PrepareError> {
+        Self::new_with_object_record_limit(program, DEFAULT_HEAP_OBJECT_RECORDS)
+    }
+
+    pub(crate) fn new_with_object_record_limit(
+        program: IntProgram,
+        object_record_limit: usize,
+    ) -> Result<Self, PrepareError> {
+        if object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS
+            && (object_record_limit != EXPANDED_MIDLET_HEAP_OBJECT_RECORDS
+                || program.class_environment.class(ClassId::Midlet).is_none())
+        {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("invalid MIDlet heap profile"),
+            ));
+        }
         let constructor_class = program.launch_constructor().map(|method| method.owner);
         if constructor_class.is_none()
             && (!(2..=MAX_THREADS).contains(&program.entries.len())
@@ -13148,7 +13179,8 @@ impl SchedulerMachine {
             ));
         }
 
-        let mut engine = IntMachine::without_frames(program);
+        let mut engine =
+            IntMachine::without_frames_with_object_record_limit(program, object_record_limit);
         let receiver = constructor_class
             .map(|class| engine.allocate_object(class))
             .transpose()
@@ -13174,9 +13206,9 @@ impl SchedulerMachine {
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         let mut monitors = Vec::new();
         monitors
-            .try_reserve_exact(MAX_OBJECTS)
+            .try_reserve_exact(object_record_limit)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
-        monitors.resize_with(MAX_OBJECTS, || None);
+        monitors.resize_with(object_record_limit, || None);
         for (index, root_method) in engine.program.entries.iter().copied().enumerate() {
             let frames = vec![IntFrame::new(
                 root_method,
@@ -14333,6 +14365,7 @@ impl SchedulerMachine {
         validate_scheduler_checkpoint_state(
             &self.engine.program,
             identity,
+            self.engine.object_record_limit,
             SchedulerCheckpointState {
                 ui: self.engine.ui.as_ref(),
                 static_fields: &self.engine.static_fields,
@@ -14373,7 +14406,12 @@ impl SchedulerMachine {
             .checkpoint_identity
             .as_ref()
             .ok_or(CheckpointError::UnboundProgram)?;
-        let mut candidate = decode_scheduler_checkpoint(&self.engine.program, identity, image)?;
+        let mut candidate = decode_scheduler_checkpoint(
+            &self.engine.program,
+            identity,
+            image,
+            self.engine.object_record_limit,
+        )?;
         package_input::restore_backing(&mut candidate.objects, archive)?;
         class_init::validate(
             &self.engine.program,
@@ -14392,6 +14430,7 @@ impl SchedulerMachine {
         validate_scheduler_checkpoint_state(
             &self.engine.program,
             identity,
+            self.engine.object_record_limit,
             SchedulerCheckpointState {
                 ui: candidate.ui.as_ref(),
                 static_fields: &candidate.static_fields,
@@ -15070,7 +15109,7 @@ fn decode_checkpoint(
     let static_fields = decode_field_values(&mut reader, program.fields.len())?;
 
     let class_initialization = class_init::decode(&mut reader, program)?;
-    let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+    let object_count = bounded_count(reader.u16()?, DEFAULT_HEAP_OBJECT_RECORDS)?;
     let next_object_id = if explicit_ids {
         reader.u64()?
     } else {
@@ -16582,7 +16621,20 @@ fn scheduler_checkpoint_has_canvas_viewport(program: &IntProgram, version: u16) 
         version,
         SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
     ) && ui::uses_canvas_viewport(program)
+}
+
+fn scheduler_runtime_version_with_heap_limit(
+    program: &IntProgram,
+    identity: &ProgramIdentity,
+    object_record_limit: usize,
+) -> u16 {
+    if object_record_limit == EXPANDED_MIDLET_HEAP_OBJECT_RECORDS {
+        SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
+    } else {
+        scheduler_runtime_version(program, identity)
+    }
 }
 
 fn legacy_scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
@@ -16673,6 +16725,7 @@ fn is_midlet_runtime_version(version: u16) -> bool {
         SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
     )
 }
 
@@ -16713,7 +16766,11 @@ fn encode_scheduler_checkpoint(
     let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
     payload.explicit_ids = explicit_ids;
     encode_program_identity(&mut payload, identity)?;
-    let expected_runtime = scheduler_runtime_version(&machine.engine.program, identity);
+    let expected_runtime = scheduler_runtime_version_with_heap_limit(
+        &machine.engine.program,
+        identity,
+        machine.engine.object_record_limit,
+    );
     let runtime_version = if explicit_ids {
         expected_runtime.max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else if expected_runtime == SCHEDULER_THREAD_RUNTIME_VERSION
@@ -16925,6 +16982,7 @@ fn decode_scheduler_checkpoint(
     program: &IntProgram,
     identity: &ProgramIdentity,
     image: &[u8],
+    object_record_limit: usize,
 ) -> Result<SchedulerCheckpointCandidate, CheckpointError> {
     let features = HeapFeatures::of(program);
     if image.len() > features.limit(identity) {
@@ -16986,6 +17044,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_RANDOM_RUNTIME_VERSION
             | SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
             | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -17005,9 +17064,10 @@ fn decode_scheduler_checkpoint(
     reader.explicit_ids = explicit_ids;
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = if explicit_ids {
-        scheduler_runtime_version(program, identity).max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
+        scheduler_runtime_version_with_heap_limit(program, identity, object_record_limit)
+            .max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else {
-        scheduler_runtime_version(program, identity)
+        scheduler_runtime_version_with_heap_limit(program, identity, object_record_limit)
     };
     let legacy_canvas = match expected_runtime {
         SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION => {
@@ -17042,7 +17102,8 @@ fn decode_scheduler_checkpoint(
         || features.arrays
         || features.lcdui
         || features.reference_checks
-        || features.arithmetic_faults;
+        || features.arithmetic_faults
+        || object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS;
     let extended_runtime = matches!(
         runtime_version,
         SCHEDULER_STRING_RUNTIME_VERSION
@@ -17075,6 +17136,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_ARITHMETIC_RUNTIME_VERSION
             | SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
             | SCHEDULER_UI_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
     );
     if (fixed_profile && runtime_version != expected_runtime && !legacy_canvas)
         || (!fixed_profile && extended_runtime)
@@ -17102,7 +17164,8 @@ fn decode_scheduler_checkpoint(
         || features.arrays
         || features.lcdui
         || features.reference_checks
-        || features.arithmetic_faults;
+        || features.arithmetic_faults
+        || object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS;
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
@@ -17156,7 +17219,7 @@ fn decode_scheduler_checkpoint(
     let static_fields = decode_field_values(&mut reader, program.fields.len())?;
 
     let class_initialization = class_init::decode(&mut reader, program)?;
-    let object_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+    let object_count = bounded_count(reader.u16()?, object_record_limit)?;
     let next_object_id = if explicit_ids {
         reader.u64()?
     } else {
@@ -17189,12 +17252,12 @@ fn decode_scheduler_checkpoint(
     } else {
         None
     };
-    let monitor_count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+    let monitor_count = bounded_count(reader.u16()?, object_record_limit)?;
     let mut monitors = Vec::new();
     monitors
-        .try_reserve_exact(MAX_OBJECTS)
+        .try_reserve_exact(object_record_limit)
         .map_err(|_| CheckpointError::AllocationFailed)?;
-    monitors.resize_with(MAX_OBJECTS, || None);
+    monitors.resize_with(object_record_limit, || None);
     let mut queued_context_count = 0usize;
     for _ in 0..monitor_count {
         let object_id = reader.object_id()?;
@@ -17523,7 +17586,7 @@ fn validate_checkpoint_state(
         || identity.entry_descriptor != b"()I"
         || frames.is_empty()
         || frames.len() > MAX_FRAMES
-        || objects.len() > MAX_OBJECTS
+        || objects.len() > DEFAULT_HEAP_OBJECT_RECORDS
         || program.methods.len() > checkpoint_method_limit(program)
         || program.entry >= program.methods.len()
         || identity.entry_name != program.methods[program.entry].name
@@ -17794,6 +17857,7 @@ enum SchedulerRequestedFact {
 fn validate_scheduler_checkpoint_state(
     program: &IntProgram,
     identity: &ProgramIdentity,
+    object_record_limit: usize,
     state: SchedulerCheckpointState<'_>,
 ) -> Result<(), CheckpointError> {
     let SchedulerCheckpointState {
@@ -17817,8 +17881,8 @@ fn validate_scheduler_checkpoint_state(
         || program.entries.len() != identity.launch_entries.len()
         || contexts.len() < program.entries.len()
         || contexts.len() > MAX_THREADS
-        || objects.len() > MAX_OBJECTS
-        || monitors.len() != MAX_OBJECTS
+        || objects.len() > object_record_limit
+        || monitors.len() != object_record_limit
         || program.methods.len() > checkpoint_method_limit(program)
         || program.fields.len() > program.class_environment.bundle_limits().fields
         || program

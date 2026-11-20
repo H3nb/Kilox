@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use kilox::{
+    execution::{ExecutionError, SchedulerRunStop, SchedulerStep, Value},
+    session::{MidletError, MidletFault, MidletHeapProfile, MidletRuntime, MidletState},
+    surface::Surface,
+};
+use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+
+const MIDLET: &[u8] = include_bytes!("fixtures/compiled/HeapProfileMidlet.class");
+const OVERFLOW_MIDLET: &[u8] = include_bytes!("fixtures/compiled/HeapProfileOverflowMidlet.class");
+const NODE: &[u8] = include_bytes!("fixtures/compiled/HeapProfileNode.class");
+const TRANSFER: &str = "KILOX_MIDLET_HEAP_PROFILE_TRANSFER";
+const MIDLET_CLASS: &[u8] = b"HeapProfileMidlet";
+const OVERFLOW_CLASS: &[u8] = b"HeapProfileOverflowMidlet";
+
+fn package() -> &'static [u8] {
+    static PACKAGE: OnceLock<Vec<u8>> = OnceLock::new();
+    PACKAGE
+        .get_or_init(|| {
+            let manifest = "Manifest-Version: 1.0\n\
+MIDlet-Name: Heap Profile Proof\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.1\n\
+Runtime-Execution-Environment: MIDP.CLDC\n\
+MIDlet-1: Heap Profile, , HeapProfileMidlet\n\n";
+            let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+            let mut add = |name: &str, bytes: &[u8]| {
+                let (entry, config) = archive.new_file(name).start().unwrap();
+                let mut writer = config.wrap(entry);
+                writer.write_all(bytes).unwrap();
+                let (entry, descriptor) = writer.finish().unwrap();
+                entry.finish(descriptor).unwrap();
+            };
+            add("META-INF/MANIFEST.MF", manifest.as_bytes());
+            add("HeapProfileMidlet.class", MIDLET);
+            add("HeapProfileOverflowMidlet.class", OVERFLOW_MIDLET);
+            add("HeapProfileNode.class", NODE);
+            archive.finish().unwrap()
+        })
+        .as_slice()
+}
+
+fn launch(entry: &[u8], profile: MidletHeapProfile) -> MidletRuntime<'static> {
+    if entry == MIDLET_CLASS {
+        MidletRuntime::new_from_package_with_heap_profile(
+            package(),
+            None,
+            1,
+            Surface::new(1, 1, 0).unwrap(),
+            profile,
+        )
+        .unwrap()
+    } else {
+        MidletRuntime::new_with_heap_profile(
+            package(),
+            entry,
+            Surface::new(1, 1, 0).unwrap(),
+            profile,
+        )
+        .unwrap()
+    }
+}
+
+fn construct(vm: &mut MidletRuntime<'_>) {
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+}
+
+fn start_to_completion(vm: &mut MidletRuntime<'_>) -> usize {
+    vm.request_start().unwrap();
+    let mut collections = 0;
+    for _ in 0..50_000 {
+        let step = vm.step().unwrap();
+        if matches!(step, SchedulerStep::GarbageCollected { .. }) {
+            collections += 1;
+        }
+        if vm.pending_operation().is_none() {
+            assert_eq!(vm.state(), Some(MidletState::Active));
+            return collections;
+        }
+    }
+    panic!("MIDlet start did not finish within the instruction bound");
+}
+
+fn retained_nodes(vm: &MidletRuntime<'_>, class: &[u8]) -> usize {
+    let scheduler = vm.session().scheduler();
+    let mut current =
+        scheduler.static_object_field_for_class(class, b"retained", b"LHeapProfileNode;");
+    let mut count = 0;
+    while let Some(node) = current {
+        count += 1;
+        assert!(count <= 300, "retained graph contains a cycle");
+        current = scheduler.instance_object_field(node, b"next", b"LHeapProfileNode;");
+    }
+    count
+}
+
+fn restore_worker() {
+    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
+        return;
+    };
+    let image = fs::read(&path).unwrap();
+    let mut vm = launch(MIDLET_CLASS, MidletHeapProfile::Expanded);
+    vm.restore_checkpoint(&image).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(retained_nodes(&vm, MIDLET_CLASS), 96);
+    assert!(vm.session().scheduler().object_count() > 64);
+    assert!(
+        vm.session().scheduler().object_count() < MidletHeapProfile::Expanded.max_object_records()
+    );
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    fs::write(path, vm.checkpoint().unwrap()).unwrap();
+}
+
+#[test]
+fn expanded_heap_collects_and_restores_more_than_64_retained_records() {
+    let mut vm = launch(MIDLET_CLASS, MidletHeapProfile::Expanded);
+    construct(&mut vm);
+    let collections = start_to_completion(&mut vm);
+    assert!(collections > 0, "temporary allocations should exercise GC");
+    assert_eq!(retained_nodes(&vm, MIDLET_CLASS), 96);
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    let object_count = vm.session().scheduler().object_count();
+    assert!(
+        object_count > 64,
+        "expanded profile must exceed the legacy cap"
+    );
+    assert!(object_count < MidletHeapProfile::Expanded.max_object_records());
+
+    let image = vm.checkpoint().unwrap();
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "kilox-midlet-heap-profile-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::write(&path, &image).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "restore_worker_process_entry", "--nocapture"])
+        .env(TRANSFER, &path)
+        .output();
+    let restored = fs::read(&path);
+    fs::remove_file(path).unwrap();
+    let child = child.unwrap();
+    assert!(
+        child.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr),
+    );
+    assert_eq!(restored.unwrap(), image);
+
+    let mut legacy = launch(MIDLET_CLASS, MidletHeapProfile::Legacy);
+    construct(&mut legacy);
+    let before = legacy.checkpoint().unwrap();
+    assert!(legacy.restore_checkpoint(&image).is_err());
+    assert_eq!(legacy.state(), Some(MidletState::Paused));
+    assert_eq!(legacy.checkpoint().unwrap(), before);
+}
+
+fn run_to_object_limit(vm: &mut MidletRuntime<'_>, limit: usize) {
+    vm.request_start().unwrap();
+    for _ in 0..50_000 {
+        let scheduler = vm.session().scheduler();
+        let before_count = scheduler.object_count();
+        match vm.step() {
+            Err(MidletError::Fault(MidletFault::Execution(failure))) => {
+                assert_eq!(failure.reason, ExecutionError::ObjectLimitExceeded);
+                assert_eq!(before_count, limit);
+                let scheduler = vm.session().scheduler();
+                assert_eq!(scheduler.object_count(), before_count);
+                assert_eq!(
+                    scheduler.thread_frame_pc(failure.thread_id, 0),
+                    Some(failure.pc)
+                );
+                assert_eq!(scheduler.failure(), Some(failure));
+                return;
+            }
+            Err(error) => panic!("unexpected MIDlet failure: {error:?}"),
+            Ok(_) => {}
+        }
+    }
+    panic!("MIDlet did not reach the heap-record limit");
+}
+
+#[test]
+fn legacy_and_expanded_heap_limits_fail_atomically_at_their_own_bounds() {
+    let mut legacy = launch(MIDLET_CLASS, MidletHeapProfile::Legacy);
+    construct(&mut legacy);
+    run_to_object_limit(&mut legacy, MidletHeapProfile::Legacy.max_object_records());
+
+    let mut expanded = launch(OVERFLOW_CLASS, MidletHeapProfile::Expanded);
+    construct(&mut expanded);
+    run_to_object_limit(
+        &mut expanded,
+        MidletHeapProfile::Expanded.max_object_records(),
+    );
+    assert_eq!(
+        expanded.session().scheduler().static_field_for_class(
+            OVERFLOW_CLASS,
+            b"retained",
+            b"LHeapProfileNode;"
+        ),
+        Some(Value::Null),
+        "the failing construction must not publish a partial graph"
+    );
+}
+
+#[test]
+fn restore_worker_process_entry() {
+    restore_worker();
+}

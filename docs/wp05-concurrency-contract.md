@@ -61,19 +61,24 @@ versioned primary source before claiming support.
 ## State ownership and scheduling model
 
 One VM owns the shared guest heap, class/static state, virtual clock, monitor
-table, host-event boundary, and a bounded table of logical threads. Retain the
-current VM-wide 64-frame and 64-object limits for the first backend, add a
-64-record logical-thread limit, and retain the 1 MiB checkpoint cap. A blocked
+table, host-event boundary, and a bounded table of logical threads. The default
+heap limit is 64 simultaneous object records. A MIDlet may opt into the
+bounded 256-record profile; its monitor table grows to the same capacity. Keep
+the VM-wide 64-frame limit, add a 64-record logical-thread limit, and retain
+the 1 MiB checkpoint cap. A blocked
 context may have linked indexes in more than one queue (for example, an
 `Object.wait` wait-set entry and its timeout timer); each individual index is
 bounded by the 64-thread limit. Existing method, code, local and operand-stack
 limits remain in force. Frames remain subject to the aggregate VM-wide cap, so
 each started live thread consumes at least one of the 64 frame slots. These are
 project resource limits, not CLDC maxima; changing them requires compatibility
-and restore review. Exhaustion stops private launch setup before execution;
-mapping Java API allocation or start exhaustion to guest-visible errors remains
-a dependency. A thread owns its frame chain, locals, operand stacks, interrupt
-status, priority, blocking cause, and terminal outcome. Logical thread IDs are
+and restore review. The expanded MIDlet profile raises the live object-record
+ceiling and monitor-slot capacity; per-operation, array payload, class, frame,
+and thread limits remain in force. Exhaustion stops private launch setup before
+execution; mapping Java API allocation or start exhaustion to guest-visible
+errors remains a dependency. A thread owns its frame chain, locals, operand
+stacks, interrupt status, priority, blocking cause, and terminal outcome.
+Logical thread IDs are
 VM-owned and monotonic within one execution timeline; do not wrap or reuse an ID
 while its VM state is live. Restore replaces the timeline and its counter, so IDs from a
 discarded future are no longer valid. Exhaustion is checked before creation

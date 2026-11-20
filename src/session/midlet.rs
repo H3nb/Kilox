@@ -30,6 +30,26 @@ pub enum MidletState {
     Destroyed,
 }
 
+/// Bounded object-record budgets for a MIDlet session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MidletHeapProfile {
+    /// Existing 64-record behavior, including the current checkpoint identity.
+    #[default]
+    Legacy,
+    /// A bounded 256-record heap for larger retained MIDlet object graphs.
+    Expanded,
+}
+
+impl MidletHeapProfile {
+    /// Returns the maximum simultaneous guest and VM-owned object records.
+    pub const fn max_object_records(self) -> usize {
+        match self {
+            Self::Legacy => crate::execution::DEFAULT_HEAP_OBJECT_RECORDS,
+            Self::Expanded => crate::execution::EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MidletOperation {
     Construct,
@@ -146,15 +166,27 @@ pub struct MidletRuntime<'a> {
     session: HeadlessSession<'a>,
     jar: &'a [u8],
     class: Vec<u8>,
+    heap_profile: MidletHeapProfile,
     lifecycle: Lifecycle,
     fault: Option<MidletFault>,
 }
 
 impl<'a> MidletRuntime<'a> {
     pub fn new(jar: &'a [u8], class: &[u8], surface: Surface) -> Result<Self, MidletError> {
+        Self::new_with_heap_profile(jar, class, surface, MidletHeapProfile::Legacy)
+    }
+
+    /// Creates a MIDlet runtime with the selected bounded heap-record profile.
+    pub fn new_with_heap_profile(
+        jar: &'a [u8],
+        class: &[u8],
+        surface: Surface,
+        heap_profile: MidletHeapProfile,
+    ) -> Result<Self, MidletError> {
         let session =
-            HeadlessSession::new_for_midlet(jar, class, surface).map_err(MidletError::Session)?;
-        Self::from_session(jar, class, session)
+            HeadlessSession::new_for_midlet_with_heap_profile(jar, class, surface, heap_profile)
+                .map_err(MidletError::Session)?;
+        Self::from_session(jar, class, session, heap_profile)
     }
 
     /// Prepare one numbered MIDlet from a caller-supplied JAR and optional UTF-8 JAD.
@@ -168,6 +200,23 @@ impl<'a> MidletRuntime<'a> {
         jad: Option<&[u8]>,
         number: u16,
         surface: Surface,
+    ) -> Result<Self, MidletError> {
+        Self::new_from_package_with_heap_profile(
+            jar,
+            jad,
+            number,
+            surface,
+            MidletHeapProfile::Legacy,
+        )
+    }
+
+    /// Prepares a numbered package MIDlet with the selected bounded heap profile.
+    pub fn new_from_package_with_heap_profile(
+        jar: &'a [u8],
+        jad: Option<&[u8]>,
+        number: u16,
+        surface: Surface,
+        heap_profile: MidletHeapProfile,
     ) -> Result<Self, MidletError> {
         use MidletPackageError as PackageError;
 
@@ -231,15 +280,22 @@ impl<'a> MidletRuntime<'a> {
         let class = package_midlet_class(entry)
             .ok_or(MidletError::Package(PackageError::InvalidEntry(number)))?
             .replace('.', "/");
-        let session = HeadlessSession::from_midlet_archive(jar, archive, class.as_bytes(), surface)
-            .map_err(MidletError::Session)?;
-        Self::from_session(jar, class.as_bytes(), session)
+        let session = HeadlessSession::from_midlet_archive(
+            jar,
+            archive,
+            class.as_bytes(),
+            surface,
+            heap_profile,
+        )
+        .map_err(MidletError::Session)?;
+        Self::from_session(jar, class.as_bytes(), session, heap_profile)
     }
 
     fn from_session(
         jar: &'a [u8],
         class: &[u8],
         mut session: HeadlessSession<'a>,
+        heap_profile: MidletHeapProfile,
     ) -> Result<Self, MidletError> {
         session.scheduler.enable_lifecycle_ui_control();
         let mut owned_class = Vec::new();
@@ -251,6 +307,7 @@ impl<'a> MidletRuntime<'a> {
             session,
             jar,
             class: owned_class,
+            heap_profile,
             lifecycle: Lifecycle {
                 state: None,
                 pending: Some(MidletOperation::Construct),
@@ -680,8 +737,13 @@ impl<'a> MidletRuntime<'a> {
         let (lifecycle, inner, version) = decode_image(image)?;
         let surface = Surface::new(1, 1, 0)
             .map_err(|error| MidletError::Session(SessionError::Surface(error)))?;
-        let mut candidate = HeadlessSession::new_for_midlet(self.jar, &self.class, surface)
-            .map_err(MidletError::Session)?;
+        let mut candidate = HeadlessSession::new_for_midlet_with_heap_profile(
+            self.jar,
+            &self.class,
+            surface,
+            self.heap_profile,
+        )
+        .map_err(MidletError::Session)?;
         candidate
             .restore_checkpoint(inner)
             .map_err(MidletError::Session)?;

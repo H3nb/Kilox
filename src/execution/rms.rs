@@ -246,7 +246,7 @@ impl IntMachine {
                 .ok_or(RmsFault::Guest(ClassId::RecordStoreException))?;
             return Ok(id);
         }
-        if self.objects.len() == MAX_OBJECTS {
+        if self.objects.len() >= self.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         self.objects
