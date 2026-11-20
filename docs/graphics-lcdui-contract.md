@@ -686,9 +686,9 @@ live records and fails explicitly when they are all reachable. See the
 
 serviceRepaints is rejected during preparation; there is no successful stub.
 Its synchronous/reentrant exception to event serialization requires a real
-continuation mechanism before admission. High-level screens, input mappings
-to game actions, host display resizing, fonts/text and general device AMS
-behavior are covered separately or remain outside this slice.
+continuation mechanism before admission. Later sections describe the
+implemented screen types and input mappings. Host display resizing and
+general device AMS behavior remain outside this slice.
 
 The behavior basis is MIDP 2.0 [Display](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Display.html),
 [Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),
