@@ -256,6 +256,35 @@ version 45.3 classes without preverification.
 | `ProtectedConstructorPeer.class` | `040d77c2af44c3d81f71b7802678cc913cad31387f07e3fd49b4497610e93e05` |
 | `protected-constructors.jar` (1,121 bytes) | `fcb2f07714d49f5f40086718a86c67a36f48e2f3dffef26ef66b0354c3a0a2d9` |
 
+`constructor-unwind-45_3.jar` is an original exception-unwinding fixture for
+guest constructor calls protected by a caller's catch handler. It covers an
+unpublished receiver whose constructor throws after `super()`, a receiver
+published from its own constructor after `super()` returns, and a nested
+user-defined superclass that publishes the receiver and throws before its
+subclass constructor returns. A separate `super(failArgument())` path throws
+while evaluating the superclass argument, before that constructor is invoked.
+The Rust test checks catch results, escaped-reference identity and fields,
+checkpointing while the catch caller remains active, fresh-process recovery,
+and absence of a partial alias in the argument-failure case.
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -d target/constructor-unwind-classes tests/fixtures/java/ConstructorUnwindProof.java
+python tests/fixtures/generate_constructor_unwind.py target/constructor-unwind-classes
+```
+
+ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) ran on
+Microsoft OpenJDK 17.0.20. The source is UTF-8 with LF line endings. The JAR
+contains only the eight original classes, stored in explicit order with the
+fixed 1980-01-01 timestamp; all are version 45.3 and are not CLDC-preverified.
+Source, class, and archive hashes are recorded in `manifest.json`.
+
+The fixture follows the constructor and exception-handler model in the
+[JVMS Second Edition §§3.9 and 3.10](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html)
+and Chapter 6 `new`/`invokespecial` definitions. This compiler output and its
+tests are evidence for the stated guest observations, not CLDC verification or
+a claim of Java ME conformance.
+
 ## WP02-W2 source fixtures (Issue #6; not yet CLDC bytecode fixtures)
 
 Both new Java files are independently authored for this project and licensed
