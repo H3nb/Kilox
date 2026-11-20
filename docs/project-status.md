@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `d36ea1a` passed formatting,
-strict all-target Clippy and 634 tests in the locked offline Cargo suite on
+runtime. The application and test code at `7e18a50` passed formatting,
+strict all-target Clippy and 638 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -244,7 +244,8 @@ then resolve CLDC `String(byte[])`, `String.lastIndexOf(int)` and
 `System.currentTimeMillis()`, `System.gc()`, MMAPI
 `Player.removePlayerListener(PlayerListener)` and CLDC
 `Integer.toString(int)`. The three pairs resolve LCDUI
-`Image.createImage(InputStream)` and now stop at `Graphics.fillArc`.
+`Image.createImage(InputStream)` and `Graphics.fillArc`. They now stop at
+JVM `wide iinc` at bytecode PC 34.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
