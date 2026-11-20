@@ -2,6 +2,94 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/PointerMidlet.class",
+      "sources": [
+        {
+          "path": "api-canvas-pointer/javax/microedition/lcdui/Canvas.java",
+          "sha256": "c85a9ab5f60682a23de7bc446fa69f74e48a968ae18b3b6a983803aad17cd646"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-graphics-state/javax/microedition/lcdui/Graphics.java",
+          "sha256": "15c4867e976a8e9cbc6afb783b5c894664b7c529cca83acb86276b851cc03bd3"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/PointerMidlet.java",
+          "sha256": "64ef112a688245c6b2127fd8a5ad0cf432cdd91343abca3910ffc6e9e5455930"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original Canvas pointer input fixture using original signature-only compiler declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/canvas-pointer-classes tests/fixtures/api-canvas-pointer/javax/microedition/lcdui/Canvas.java tests/fixtures/api-canvas/javax/microedition/lcdui/Displayable.java tests/fixtures/api-canvas/javax/microedition/lcdui/Display.java tests/fixtures/api-graphics-state/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/PointerMidlet.java; copy PointerMidlet.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 506,
+      "sha256": "f43c30e132db1d4d038d401778709612312ef1f837d281b2c03fafb1d5410393",
+      "expected": "Starts the original Canvas and makes it current in a MIDP 2.1 package.",
+      "specification": "MIDP 2.0 Canvas pointer capability queries and serialized pointer event callback contracts, retained in MIDP 2.1."
+    },
+    {
+      "path": "compiled/PointerCanvas.class",
+      "sources": [
+        {
+          "path": "api-canvas-pointer/javax/microedition/lcdui/Canvas.java",
+          "sha256": "c85a9ab5f60682a23de7bc446fa69f74e48a968ae18b3b6a983803aad17cd646"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Displayable.java",
+          "sha256": "ff4edc65df58224ecd299d257c50aee1133b616d7023a41b6883ca747fa52e70"
+        },
+        {
+          "path": "api-canvas/javax/microedition/lcdui/Display.java",
+          "sha256": "2076db650c0e3df659f6a388c4d7d9b97be6bfaf5d04707925a74a1ec4feb9f2"
+        },
+        {
+          "path": "api-graphics-state/javax/microedition/lcdui/Graphics.java",
+          "sha256": "15c4867e976a8e9cbc6afb783b5c894664b7c529cca83acb86276b851cc03bd3"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "java/PointerMidlet.java",
+          "sha256": "64ef112a688245c6b2127fd8a5ad0cf432cdd91343abca3910ffc6e9e5455930"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original Canvas pointer input fixture using original signature-only compiler declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/canvas-pointer-classes tests/fixtures/api-canvas-pointer/javax/microedition/lcdui/Canvas.java tests/fixtures/api-canvas/javax/microedition/lcdui/Displayable.java tests/fixtures/api-canvas/javax/microedition/lcdui/Display.java tests/fixtures/api-graphics-state/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/java/PointerMidlet.java; copy PointerCanvas.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 969,
+      "sha256": "b686f1da181c21d9fb04a91b1d4f6dee65e265403e430cbfff8bcd90d43ad6ec",
+      "expected": "Reports both pointer capabilities, resumes a suspended press callback, and serializes key, drag and release with their signed coordinates.",
+      "specification": "MIDP 2.0 Canvas pointer capability queries and serialized pointer event callback contracts, retained in MIDP 2.1."
+    },
+    {
       "path": "compiled/EmptyDispatchProof.class",
       "source": "java/EmptyDispatchProof.java",
       "source_sha256": "1f3d0287094fc2d544ce47587bec005e167f707562226e080857d042df416c0d",

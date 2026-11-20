@@ -2,6 +2,7 @@
 //! VM-owned logical display state. Host presentation never owns these pixels.
 
 use super::*;
+use crate::session::{InputEvent, KeyInput, PointerInput};
 use crate::surface::{Point, Rect, Surface};
 
 pub(super) const CALLBACKS: &[(&[u8], &[u8])] = &[
@@ -12,10 +13,57 @@ pub(super) const CALLBACKS: &[(&[u8], &[u8])] = &[
     (b"keyReleased", b"(I)V"),
     (b"hideNotify", b"()V"),
 ];
+const POINTER_CALLBACKS: &[(&[u8], &[u8])] = &[
+    (b"pointerPressed", b"(II)V"),
+    (b"pointerDragged", b"(II)V"),
+    (b"pointerReleased", b"(II)V"),
+];
 
 pub(super) const COMMAND_METHOD_ALLOWANCE: usize = 3;
 const COMMAND_EVENT: u8 = 6;
 const ITEM_STATE_EVENT: u8 = 7;
+const POINTER_PRESSED: u8 = 8;
+const POINTER_DRAGGED: u8 = 9;
+const POINTER_RELEASED: u8 = 10;
+
+fn is_pointer(kind: u8) -> bool {
+    matches!(kind, POINTER_PRESSED..=POINTER_RELEASED)
+}
+
+fn callback_signature(kind: u8) -> Option<(&'static [u8], &'static [u8])> {
+    if is_pointer(kind) {
+        POINTER_CALLBACKS
+            .get(usize::from(kind - POINTER_PRESSED))
+            .copied()
+    } else {
+        CALLBACKS.get(usize::from(kind)).copied()
+    }
+}
+
+pub(super) fn is_canvas_callback(signature: (&[u8], &[u8])) -> bool {
+    CALLBACKS.contains(&signature) || is_pointer_callback(signature)
+}
+
+pub(super) fn is_pointer_callback(signature: (&[u8], &[u8])) -> bool {
+    POINTER_CALLBACKS.contains(&signature)
+}
+
+pub(super) fn prepare_pointer_callbacks(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    canvases: &[ClassId],
+) -> Result<(), PrepareError> {
+    for &canvas in canvases {
+        for &(name, descriptor) in POINTER_CALLBACKS {
+            let (owner, index) =
+                select_class_implementation(queue.environment, canvas, name, descriptor)
+                    .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
+            if owner != ClassId::Canvas {
+                enqueue_bundle_method(owner, index, queue, 0)?;
+            }
+        }
+    }
+    Ok(())
+}
 
 pub(super) fn is_listener_callback(method: &MethodProgram) -> bool {
     let signature = (method.name.as_slice(), method.descriptor.as_slice());
@@ -90,6 +138,8 @@ pub(super) enum UiCall {
     Repaint,
     RepaintRegion,
     SetFullScreenMode,
+    HasPointerEvents,
+    HasPointerMotionEvents,
     GetGameAction,
     GetKeyCode,
     AddCommand,
@@ -112,6 +162,8 @@ impl UiCall {
             Self::Repaint
             | Self::RepaintRegion
             | Self::SetFullScreenMode
+            | Self::HasPointerEvents
+            | Self::HasPointerMotionEvents
             | Self::GetGameAction
             | Self::GetKeyCode => ClassId::Canvas,
         }
@@ -135,9 +187,13 @@ impl UiCall {
         match self {
             Self::GetDisplay => Some(ValueType::Reference(ClassId::Display)),
             Self::GetCurrent => Some(ValueType::Reference(ClassId::Displayable)),
-            Self::Width | Self::Height | Self::IsShown | Self::GetGameAction | Self::GetKeyCode => {
-                Some(ValueType::Int)
-            }
+            Self::Width
+            | Self::Height
+            | Self::IsShown
+            | Self::GetGameAction
+            | Self::GetKeyCode
+            | Self::HasPointerEvents
+            | Self::HasPointerMotionEvents => Some(ValueType::Int),
             _ => None,
         }
     }
@@ -160,6 +216,8 @@ impl UiCall {
             Self::Repaint => (b"repaint", b"()V"),
             Self::RepaintRegion => (b"repaint", b"(IIII)V"),
             Self::SetFullScreenMode => (b"setFullScreenMode", b"(Z)V"),
+            Self::HasPointerEvents => (b"hasPointerEvents", b"()Z"),
+            Self::HasPointerMotionEvents => (b"hasPointerMotionEvents", b"()Z"),
             Self::GetGameAction => (b"getGameAction", b"(I)I"),
             Self::GetKeyCode => (b"getKeyCode", b"(I)I"),
             Self::AddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
@@ -224,6 +282,8 @@ const CALLS: &[UiCall] = &[
     UiCall::Repaint,
     UiCall::RepaintRegion,
     UiCall::SetFullScreenMode,
+    UiCall::HasPointerEvents,
+    UiCall::HasPointerMotionEvents,
     UiCall::GetGameAction,
     UiCall::GetKeyCode,
     UiCall::AddCommand,
@@ -233,7 +293,7 @@ const CALLS: &[UiCall] = &[
 
 // Account for both constructors, callback defaults, and non-command calls.
 pub(super) const BASE_METHOD_ALLOWANCE: usize =
-    2 + CALLBACKS.len() + CALLS.len() - COMMAND_METHOD_ALLOWANCE;
+    2 + CALLBACKS.len() + POINTER_CALLBACKS.len() + CALLS.len() - COMMAND_METHOD_ALLOWANCE;
 
 pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     if environment.class(ClassId::Canvas).is_none() {
@@ -281,7 +341,7 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
             },
         );
     }
-    for &(name, descriptor) in CALLBACKS {
+    for &(name, descriptor) in CALLBACKS.iter().chain(POINTER_CALLBACKS) {
         declare(
             ClassId::Canvas,
             name,
@@ -337,7 +397,7 @@ pub(super) fn enqueue_builtin(
     }) {
         native_method(call, declaration.access_flags)
     } else if owner == ClassId::Canvas
-        && CALLBACKS.contains(&(
+        && is_canvas_callback((
             declaration.name.as_slice(),
             declaration.descriptor.as_slice(),
         ))
@@ -840,6 +900,7 @@ impl IntMachine {
                 }
                 Ok(None)
             }
+            UiCall::HasPointerEvents | UiCall::HasPointerMotionEvents => Ok(Some(Value::Int(1))),
             UiCall::Repaint | UiCall::RepaintRegion => {
                 let canvas = ui
                     .canvas(receiver)
@@ -1413,6 +1474,14 @@ impl SchedulerMachine {
         self.engine.ui.as_ref().map(|ui| &ui.screen)
     }
 
+    pub(crate) fn has_active_pointer(&self) -> bool {
+        self.engine
+            .ui
+            .as_ref()
+            .and_then(|ui| ui.active)
+            .is_some_and(|active| is_pointer(active.kind))
+    }
+
     /// The single current Canvas, independently of the foreground grant.
     pub fn current_canvas(&self) -> Option<HostObjectHandle> {
         let ui = self.engine.ui.as_ref()?;
@@ -1617,7 +1686,8 @@ impl SchedulerMachine {
                 return Ok(());
             };
             // The completion record also supplies the bounded input/paint alternation.
-            completed_input = matches!(active.kind, 3 | 4 | COMMAND_EVENT | ITEM_STATE_EVENT);
+            completed_input = matches!(active.kind, 3 | 4 | COMMAND_EVENT | ITEM_STATE_EVENT)
+                || is_pointer(active.kind);
             // Terminal contexts cannot reuse a lease, even on unsupported exits.
             ui.active = None;
             if terminal != SchedulerTerminalOutcome::ReturnedVoid {
@@ -1685,8 +1755,8 @@ impl SchedulerMachine {
                 let scroll = state.scroll;
                 alert::paint(&mut self.engine.objects, current, &mut ui.screen, scroll)?;
             }
-            while let Some((pressed, code)) = handler.ui_input() {
-                if pressed {
+            while let Some(event) = handler.ui_input() {
+                if let InputEvent::Key(KeyInput::Pressed(code)) = event {
                     let scroll = alert::get(&self.engine.objects, current)
                         .expect("live Alert")
                         .scroll;
@@ -1709,8 +1779,8 @@ impl SchedulerMachine {
             if list.dirty || previous_visible != Some(current) {
                 list::paint(&mut self.engine.objects, current, &mut ui.screen)?;
             }
-            while let Some((pressed, code)) = handler.ui_input() {
-                if pressed {
+            while let Some(event) = handler.ui_input() {
+                if let InputEvent::Key(KeyInput::Pressed(code)) = event {
                     let state =
                         list::get_mut(&mut self.engine.objects, current).expect("live List");
                     match code {
@@ -1740,8 +1810,8 @@ impl SchedulerMachine {
                 let scroll = form.scroll;
                 form::paint(&mut self.engine.objects, current, &mut ui.screen, scroll)?;
             }
-            while let Some((pressed, code)) = handler.ui_input() {
-                if pressed {
+            while let Some(event) = handler.ui_input() {
+                if let InputEvent::Key(KeyInput::Pressed(code)) = event {
                     let current_scroll = form::get(&self.engine.objects, current)
                         .expect("live Form")
                         .scroll;
@@ -1774,10 +1844,40 @@ impl SchedulerMachine {
             return self.start_ui_callback(ui, current, 1, OwnedCallbackArgument::None);
         }
         let dirty = canvas.dirty;
-        while let Some((pressed, code)) = handler.ui_input() {
+        while let Some(event) = handler.ui_input() {
             if completed_input && dirty.is_some() {
                 break;
             }
+            let key = match event {
+                InputEvent::Key(key) => key,
+                InputEvent::Pointer(pointer) => {
+                    let (kind, point) = match pointer {
+                        PointerInput::Pressed(point) => (POINTER_PRESSED, point),
+                        PointerInput::Dragged(point) => (POINTER_DRAGGED, point),
+                        PointerInput::Released(point) => (POINTER_RELEASED, point),
+                    };
+                    let class = heap_object(&self.engine.objects, current)
+                        .expect("live Canvas")
+                        .class;
+                    let (name, descriptor) = callback_signature(kind).expect("pointer signature");
+                    if prepared_callback(&self.engine.program, class, name, descriptor).is_some() {
+                        self.start_ui_callback(
+                            ui,
+                            current,
+                            kind,
+                            OwnedCallbackArgument::IntPair(point.x, point.y),
+                        )?;
+                        handler.consume_ui_input();
+                        return Ok(());
+                    }
+                    handler.consume_ui_input();
+                    continue;
+                }
+            };
+            let (pressed, code) = match key {
+                KeyInput::Pressed(code) => (true, code),
+                KeyInput::Released(code) => (false, code),
+            };
             let suppress = ui
                 .canvas(current)
                 .and_then(|canvas| canvas.game.as_ref())
@@ -1865,7 +1965,7 @@ impl SchedulerMachine {
         kind: u8,
         argument: OwnedCallbackArgument,
     ) -> Result<(), ExecutionError> {
-        let (name, _) = CALLBACKS[usize::from(kind)];
+        let (name, _) = callback_signature(kind).expect("Canvas callback kind");
         let context =
             self.spawn_callback_owned(canvas, name, argument)
                 .map_err(|error| match error {
@@ -2339,14 +2439,14 @@ pub(super) fn validate(
         if program
             .class_environment
             .is_assignable(root.owner, ClassId::Canvas)
-            && CALLBACKS.contains(&(root.name.as_slice(), root.descriptor.as_slice()))
+            && is_canvas_callback((root.name.as_slice(), root.descriptor.as_slice()))
             && !ui.active.is_some_and(|active| active.context == context.id)
         {
             return Err(invalid);
         }
     }
     if let Some(active) = ui.active {
-        if active.kind > ITEM_STATE_EVENT
+        if active.kind > POINTER_RELEASED
             || matches!(active.kind, COMMAND_EVENT | ITEM_STATE_EVENT) != active.delivery.is_some()
             || ui.current != Some(active.displayable)
             || !ui.foreground
@@ -2368,7 +2468,7 @@ pub(super) fn validate(
             if match active.kind {
                 0 => canvas.reported_height.is_none(),
                 1 => canvas.reported_height.is_none() || canvas.shown,
-                2..=4 | COMMAND_EVENT => !canvas.shown,
+                2..=4 | COMMAND_EVENT | POINTER_PRESSED..=POINTER_RELEASED => !canvas.shown,
                 5 => canvas.shown,
                 _ => true,
             } {
@@ -2401,7 +2501,10 @@ pub(super) fn validate(
             };
             (delivery.receiver, signature)
         } else {
-            (active.displayable, CALLBACKS[usize::from(active.kind)])
+            (
+                active.displayable,
+                callback_signature(active.kind).ok_or(invalid)?,
+            )
         };
         if prepared_callback(
             program,

@@ -53,6 +53,10 @@ Windows MSVC.
   Resolved virtual and interface calls accept a closed bundle without a
   concrete receiver class. A fresh process restores the null-receiver
   exceptions at both invocation sites.
+- [Canvas pointer input](graphics-lcdui-contract.md#canvas-pointer-input)
+  delivers host press, drag and release alongside keys. A packaged MIDlet
+  resumes a suspended pointer callback in a fresh process before handling
+  the remaining queued input.
   Scalar `byte`, `short`, and `char` fields support ordinary loads and
   width-normalized stores. Restore rejects field values outside the
   declared range.
@@ -208,8 +212,8 @@ types `InstantiationException` and `IllegalAccessException` and resolves
 `Class.newInstance()`. They also resolve `Canvas.setFullScreenMode(boolean)`
 through a guest subclass and CLDC `Math.max(int, int)`. Preparation accepts
 a resolved virtual call with no concrete receiver class in the bundle.
-It now stops at `Canvas.hasPointerMotionEvents()`, referenced through a
-guest subclass.
+All three pass `Canvas.hasPointerMotionEvents()` through a guest subclass
+and now stop at CLDC `String(byte[])` during preparation.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.

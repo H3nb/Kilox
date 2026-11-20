@@ -15,7 +15,8 @@ pub use pacing::SpeedError;
 pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
 pub use resource_streams::ResourceStreamError;
-pub use timeline::{KeyInput, SessionTimeline, TimedInput, TimelineError};
+pub(crate) use timeline::InputEvent;
+pub use timeline::{KeyInput, PointerInput, SessionTimeline, TimedInput, TimelineError};
 
 use std::borrow::Cow;
 
@@ -39,6 +40,7 @@ const RECORDS_VERSION: u16 = 2;
 const TIMELINE_VERSION: u16 = 3;
 const STREAMS_VERSION: u16 = 4;
 const UI_VERSION: u16 = 5;
+const POINTER_UI_VERSION: u16 = 6;
 const HEADER_BYTES: usize = 54;
 const WORD_BYTES: usize = 4;
 const CHECKSUM_BYTES: usize = 4;
@@ -361,6 +363,19 @@ impl<'a> HeadlessSession<'a> {
         self.timeline.enqueue(input)
     }
 
+    /// Queues a pointer event for the visible Canvas at its due time. The host
+    /// supplies Canvas-relative logical coordinates and the gesture phase.
+    pub fn enqueue_pointer(
+        &mut self,
+        at_nanos: u64,
+        input: PointerInput,
+    ) -> Result<(), TimelineError> {
+        if self.surface.is_some() {
+            return Err(TimelineError::PointerUnavailable);
+        }
+        self.timeline.enqueue_pointer(at_nanos, input)
+    }
+
     /// Takes one due input, leaving it queued while paused.
     pub fn pop_ready_input(&mut self) -> Option<TimedInput> {
         if self.paused {
@@ -647,7 +662,11 @@ impl<'a> HeadlessSession<'a> {
             .map_or(((0, 0), &[][..]), |s| (s.dimensions(), s.pixels()));
         let (version, streams_len) = if self.surface.is_none() {
             (
-                UI_VERSION,
+                if self.timeline.has_pointer() || self.scheduler.has_active_pointer() {
+                    POINTER_UI_VERSION
+                } else {
+                    UI_VERSION
+                },
                 1 + if self.streams.was_used() {
                     self.streams.wire_len()
                 } else {
@@ -692,10 +711,10 @@ impl<'a> HeadlessSession<'a> {
             image.extend_from_slice(&pixel.to_be_bytes());
         }
         self.timeline.encode_into(&mut image);
-        if version == UI_VERSION {
+        if version >= UI_VERSION {
             image.push(u8::from(self.streams.was_used()));
         }
-        if version == STREAMS_VERSION || version == UI_VERSION && self.streams.was_used() {
+        if version == STREAMS_VERSION || version >= UI_VERSION && self.streams.was_used() {
             self.streams.encode_into(&mut image);
         }
         self.records.encode_into(&mut image);
@@ -825,14 +844,11 @@ impl SessionServiceHandler for ServiceState<'_, '_> {
     fn now_nanos(&self) -> u64 {
         self.timeline.now_nanos()
     }
-    fn ui_input(&self) -> Option<(bool, i32)> {
-        self.timeline.ready_input().map(|input| match input.key {
-            KeyInput::Pressed(code) => (true, code),
-            KeyInput::Released(code) => (false, code),
-        })
+    fn ui_input(&self) -> Option<InputEvent> {
+        self.timeline.ready_event()
     }
     fn consume_ui_input(&mut self) {
-        self.timeline.pop_ready();
+        self.timeline.consume_event();
     }
 
     fn call(
@@ -931,7 +947,12 @@ fn decode_image<'image, 'jar>(
     let version = u16::from_be_bytes([header[8], header[9]]);
     if !matches!(
         version,
-        LEGACY_VERSION | RECORDS_VERSION | TIMELINE_VERSION | STREAMS_VERSION | UI_VERSION
+        LEGACY_VERSION
+            | RECORDS_VERSION
+            | TIMELINE_VERSION
+            | STREAMS_VERSION
+            | UI_VERSION
+            | POINTER_UI_VERSION
     ) {
         return Err(SessionError::UnsupportedVersion);
     }
@@ -948,7 +969,7 @@ fn decode_image<'image, 'jar>(
     }
     let width = read_word(&header[46..50]);
     let height = read_word(&header[50..54]);
-    let count = if version == UI_VERSION {
+    let count = if version >= UI_VERSION {
         if width != 0 || height != 0 {
             return Err(SessionError::InvalidImage);
         }
@@ -963,11 +984,12 @@ fn decode_image<'image, 'jar>(
         .split_at_checked(count * WORD_BYTES)
         .ok_or(SessionError::InvalidImage)?;
     let (timeline, rest) = if version >= TIMELINE_VERSION {
-        SessionTimeline::decode(runtime_state).map_err(SessionError::Timeline)?
+        SessionTimeline::decode(runtime_state, version == POINTER_UI_VERSION)
+            .map_err(SessionError::Timeline)?
     } else {
         (SessionTimeline::default(), runtime_state)
     };
-    let (has_streams, rest) = if version == UI_VERSION {
+    let (has_streams, rest) = if version >= UI_VERSION {
         match rest.split_first() {
             Some((0, rest)) => (false, rest),
             Some((1, rest)) => (true, rest),
@@ -1001,7 +1023,7 @@ fn decode_image<'image, 'jar>(
             .copied()
             .map(u32::from_be_bytes),
     );
-    let surface = if version == UI_VERSION {
+    let surface = if version >= UI_VERSION {
         None
     } else {
         Some(

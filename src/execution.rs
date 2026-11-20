@@ -343,7 +343,7 @@ impl SessionService {
 
 pub(crate) trait SessionServiceHandler {
     fn now_nanos(&self) -> u64;
-    fn ui_input(&self) -> Option<(bool, i32)> {
+    fn ui_input(&self) -> Option<crate::session::InputEvent> {
         None
     }
     fn consume_ui_input(&mut self) {}
@@ -1077,11 +1077,14 @@ fn is_package_private_method(flags: u16) -> bool {
 fn check_guest_method_access(
     environment: &ClassEnvironment,
     declaring_owner: ClassId,
-    flags: u16,
+    declaration: &MethodDeclaration,
     caller: ClassId,
     pc: usize,
 ) -> Result<bool, PrepareError> {
-    if !matches!(declaring_owner, ClassId::User(_)) {
+    let flags = declaration.access_flags;
+    let pointer_callback = declaring_owner == ClassId::Canvas
+        && ui::is_pointer_callback((&declaration.name, &declaration.descriptor));
+    if !matches!(declaring_owner, ClassId::User(_)) && !pointer_callback {
         reject_protected_guest_call(flags, pc)?;
     }
     if !member_is_accessible_from(environment, declaring_owner, flags, caller) {
@@ -7588,7 +7591,7 @@ fn prepare_bundle_program(
         })
         .map(|c| c.id)
         .collect::<Vec<_>>();
-    for class in canvas_classes {
+    for &class in &canvas_classes {
         for &(name, descriptor) in ui::CALLBACKS {
             let (owner, index) =
                 select_class_implementation(queue.environment, class, name, descriptor)
@@ -7602,7 +7605,27 @@ fn prepare_bundle_program(
         ClassId::ItemStateListener,
         form_binding::ITEM_STATE_CHANGED,
     )?;
-    while let Some((owner, member_index)) = pending.pop_front() {
+    let mut pointer_canvases = allow_session_services.then_some(canvas_classes);
+    loop {
+        let Some((owner, member_index)) = pending.pop_front() else {
+            let Some(canvases) = pointer_canvases.take() else {
+                break;
+            };
+            // Append these callbacks after the existing method closure to
+            // preserve method identities used by older checkpoints.
+            let mut queue = BundleMethodQueue {
+                class_files,
+                environment: &mut environment,
+                methods: &mut methods,
+                queued: &mut pending,
+                method_ids: &mut method_ids,
+                user_method_count: &mut user_method_count,
+                fields: &mut fields,
+                call_sites: &mut call_sites,
+            };
+            ui::prepare_pointer_callbacks(&mut queue, &canvases)?;
+            continue;
+        };
         let method_id = *method_ids
             .get(&(owner, member_index))
             .ok_or_else(|| error(0, PrepareErrorKind::UnresolvedMethod))?;
@@ -7923,7 +7946,7 @@ fn prepare_bundle_program(
                     check_guest_method_access(
                         &environment,
                         declaring_owner,
-                        target.access_flags,
+                        target,
                         owner,
                         instruction.pc,
                     )?;
@@ -8141,7 +8164,7 @@ fn prepare_bundle_program(
                             && check_guest_method_access(
                                 &environment,
                                 resolved_owner,
-                                declaration.access_flags,
+                                declaration,
                                 owner,
                                 instruction.pc,
                             )?;
@@ -8356,7 +8379,7 @@ fn prepare_bundle_program(
                         && check_guest_method_access(
                             &environment,
                             resolved.0,
-                            declaration.access_flags,
+                            declaration,
                             owner,
                             instruction.pc,
                         )?;
@@ -12939,7 +12962,7 @@ impl SchedulerMachine {
     ) -> Result<u64, SchedulerActivationError> {
         let (descriptor, arguments, count) = argument.into_frame_arguments();
         if self.engine.ui.is_some()
-            && ui::CALLBACKS.contains(&(name, descriptor))
+            && ui::is_canvas_callback((name, descriptor))
             && heap_object(&self.engine.objects, receiver).is_some_and(|o| {
                 self.engine
                     .program
@@ -12971,7 +12994,7 @@ impl SchedulerMachine {
         let argument = argument.into_owned(self.engine.host_object_scope)?;
         let (descriptor, _, _) = argument.into_frame_arguments();
         if self.engine.ui.is_some()
-            && ui::CALLBACKS.contains(&(name, descriptor))
+            && ui::is_canvas_callback((name, descriptor))
             && heap_object(&self.engine.objects, receiver).is_some_and(|o| {
                 self.engine
                     .program
@@ -18524,7 +18547,7 @@ fn validate_heap_reference(value: Value, objects: &[ObjectRecord]) -> Result<(),
 fn is_prepared_callback(method: &MethodProgram) -> bool {
     (matches!(method.owner, ClassId::User(_))
         || method.owner == ClassId::Canvas
-            && ui::CALLBACKS.contains(&(method.name.as_slice(), method.descriptor.as_slice()))
+            && ui::is_canvas_callback((method.name.as_slice(), method.descriptor.as_slice()))
         || game_canvas_binding::is_default_paint(method))
         && !method.is_static
         && is_host_callback_access(method.access_flags)

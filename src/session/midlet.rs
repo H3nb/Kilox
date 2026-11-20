@@ -442,6 +442,15 @@ impl<'a> MidletRuntime<'a> {
         self.session.enqueue_input(input)
     }
 
+    /// Queues a host pointer event on the same virtual timeline as keys.
+    pub fn enqueue_pointer(
+        &mut self,
+        at_nanos: u64,
+        input: super::PointerInput,
+    ) -> Result<(), TimelineError> {
+        self.session.enqueue_pointer(at_nanos, input)
+    }
+
     pub fn set_speed_percent(&mut self, percent: u16) -> Result<(), SpeedError> {
         self.session.set_speed_percent(percent)
     }

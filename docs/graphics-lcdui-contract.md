@@ -687,8 +687,8 @@ live records and fails explicitly when they are all reachable. See the
 serviceRepaints is rejected during preparation; there is no successful stub.
 Its synchronous/reentrant exception to event serialization requires a real
 continuation mechanism before admission. High-level screens, input mappings
-to game actions, host display resizing, fonts/text, pointer
-events and general device AMS behavior remain outside this slice.
+to game actions, host display resizing, fonts/text and general device AMS
+behavior are covered separately or remain outside this slice.
 
 The behavior basis is MIDP 2.0 [Display](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Display.html),
 [Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),
@@ -928,6 +928,26 @@ full-screen size callback in a fresh process, checks screen pixels and returns
 to normal mode through the same command.
 [MIDP 2.0 Canvas](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html)
 [MIDP 2.1 maintenance change 12](https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf)
+
+## Canvas pointer input
+
+`MidletRuntime::enqueue_pointer` accepts press, drag and release events
+with a virtual timestamp and signed coordinates relative to the Canvas.
+The host maps device coordinates and classifies gesture phases. The logical
+Canvas reports support through both pointer capability queries.
+
+Pointer events share the bounded input queue with keys. They respect
+enqueue order at equal timestamps and use the same serialized callback
+lane. A due pointer event is delivered to the current visible Canvas.
+Events due while no Canvas is visible are discarded. The protected default
+callbacks have empty bodies.
+
+Session checkpoint version 6 carries queued pointer coordinates and covers
+active pointer callbacks. Older session queue formats continue to decode
+as key-only queues. The [original pointer fixture](../tests/canvas_pointer_tests.rs)
+restores a suspended press callback in a fresh process and compares the
+final checkpoint after mixed key, drag and release input.
+[MIDP 2.0 Canvas](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html)
 
 ## GameCanvas buffers and keys
 
