@@ -7,10 +7,12 @@ records what GitHub contributors can reproduce from `main`.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. On Windows MSVC, `4b14d46` passed formatting, strict all-target
-Clippy and all 704 tests in the locked offline Cargo suite.
-Subsequent closed-bundle metadata handling at `83b96aa` passed formatting,
-library Clippy and six focused stack-map and callback tests.
+runtime. On Windows MSVC, `0bac52a` passed formatting, strict all-target
+Clippy and all 708 tests in the locked offline Cargo suite. All 69 local
+package/profile outcomes and diagnostics match the previous candidate. Three
+Canvas packages reproduce the next 360 ticks of frame checksums and final
+checkpoint bytes after fresh-process restore, and the interactive Form
+passes lifecycle, input, command and restore checks.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
 use the protected constructors and inherit virtual character reads. An
@@ -19,10 +21,17 @@ a fresh process. The latter holds the captured reader lock across virtual
 reads and releases it on return or exception. The one-argument
 `InputStreamReader` decodes ISO-8859-1 through virtual guest stream calls.
 An original fixture resumes a pending read in a fresh process while retaining
-the reader's monitor. Named encodings remain open. The guest
-`Random` binding supplies the seeded generator, protected dispatch and
-monitor behavior. A fresh process continues the same sequence from the
-checkpoint.
+the reader's monitor. A guest `Writer` subclass can use either protected
+constructor and inherit UTF-16 convenience writes through virtual dispatch.
+Its original fixture resumes the ranged write while the subclass holds its
+configured lock. Named encodings and `OutputStreamWriter` remain open.
+
+The guest `Random` binding supplies the seeded generator, protected dispatch
+and monitor behavior. A fresh process continues the same sequence from the
+checkpoint. The guest [Vector binding](cldc-library-coverage.md#guest-vector)
+supports construction, protected storage, and positional operations. Its
+fixture restores a pending insertion while holding the receiver monitor.
+Virtual equality-based operations, enumeration and text conversion remain open.
 
 The four [CLDC Float and Double bit conversions](cldc-library-coverage.md#scalar-float-and-double-bit-conversion)
 preserve signed zero and infinity and canonicalize NaNs when converting a
@@ -379,6 +388,18 @@ archives first stopped by a field descriptor, the missing types are
 `ConstantValue`. After closed-bundle preparation at `83b96aa` began skipping
 opaque Code metadata, one archive advanced to an unresolved method at bytecode
 offset 179. The other 93 preparation outcomes matched the earlier run.
+
+After the `Vector` binding at `4b4d9db`, all 94 still stopped in preparation.
+A diagnostic that recorded the first rejected field type showed that all
+34 of the former `Vector` blockers reached the next field check, 29 at
+`Sprite` or `Sprite[]` and five at `Hashtable`. Across the 94 archives,
+the first rejected field type is now `Sprite` or `Sprite[]` in 58,
+`Hashtable` in 20, `Stack` in one, and `TextBox` in one. The release build at
+`0bac52a` produced the same 94 preparation diagnostics.
+
+A constant-pool import scan shows `Sprite.setFrame` in 78 archives,
+`Sprite.paint` in 76, `Hashtable.get` and `put` in 77 each, and
+`Vector.removeElement` in 39. Runtime reachability remains unverified.
 
 The seven declared-field preparation failures report the same first types
 under the legacy and expanded profiles. The four MIDP 2.0 packages require `SensorConnection`,
