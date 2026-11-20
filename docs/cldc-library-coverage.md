@@ -739,7 +739,8 @@ expanded-size limits. The stream supports bulk reads, skip, available and
 mark/reset. Close is a no-op, preserving the behavior of the previous
 memory-backed streams. Guest arrays retain their separate limits.
 Scheduler runtime version 50 stores each stream's canonical package path,
-length, cursor and mark. Restore reopens the entry from the package bound to
+length, cursor and mark. Version 52 also preserves the Canvas viewport when
+both features are prepared. Restore reopens the entry from the package bound to
 the session digest, verifies the length and integrity, then installs the
 validated candidate. Checkpoints from resource-using programs with the old
 byte-array stream binding require their original runtime. Other programs keep

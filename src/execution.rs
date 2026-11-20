@@ -142,6 +142,7 @@ const SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION: u16 = 47;
 const SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION: u16 = 48;
 const SCHEDULER_RANDOM_RUNTIME_VERSION: u16 = 49;
 const SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION: u16 = 50;
+const SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION: u16 = 52;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -16564,17 +16565,24 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if program
+    let package_input = program
         .class_environment
         .class(ClassId::PackageInputStream)
-        .is_some()
-    {
-        SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
-    } else if ui::uses_canvas_viewport(program) {
-        SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
-    } else {
-        legacy_scheduler_runtime_version(program, identity)
+        .is_some();
+    match (package_input, ui::uses_canvas_viewport(program)) {
+        (true, true) => SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION,
+        (true, false) => SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION,
+        (false, true) => SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION,
+        (false, false) => legacy_scheduler_runtime_version(program, identity),
     }
+}
+
+fn scheduler_checkpoint_has_canvas_viewport(program: &IntProgram, version: u16) -> bool {
+    matches!(
+        version,
+        SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
+            | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
+    ) && ui::uses_canvas_viewport(program)
 }
 
 fn legacy_scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
@@ -16774,7 +16782,7 @@ fn encode_scheduler_checkpoint(
             game_canvas_binding::uses(&machine.engine.program),
             features.item_events(),
             features.alerts,
-            runtime_version == SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION,
+            scheduler_checkpoint_has_canvas_viewport(&machine.engine.program, runtime_version),
         )?;
     }
     let active_monitors = machine
@@ -16977,6 +16985,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_RANDOM_RUNTIME_VERSION
             | SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
+            | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -17000,13 +17009,20 @@ fn decode_scheduler_checkpoint(
     } else {
         scheduler_runtime_version(program, identity)
     };
-    let legacy_canvas = expected_runtime == SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
-        && runtime_version
-            == legacy_scheduler_runtime_version(program, identity).max(if explicit_ids {
-                SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
-            } else {
-                0
-            });
+    let legacy_canvas = match expected_runtime {
+        SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION => {
+            runtime_version
+                == legacy_scheduler_runtime_version(program, identity).max(if explicit_ids {
+                    SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
+                } else {
+                    0
+                })
+        }
+        SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION => {
+            runtime_version == SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
+        }
+        _ => false,
+    };
     let fixed_profile = explicit_ids
         || expected_runtime == SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
         || features.random
@@ -17050,6 +17066,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
             | SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
+            | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -17167,7 +17184,7 @@ fn decode_scheduler_checkpoint(
             game_canvas_binding::uses(program),
             features.item_events(),
             features.alerts,
-            runtime_version == SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION,
+            scheduler_checkpoint_has_canvas_viewport(program, runtime_version),
         )?)
     } else {
         None

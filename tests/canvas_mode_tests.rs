@@ -14,6 +14,10 @@ const TRANSFER: &str = "KILOX_CANVAS_MODE_TRANSFER";
 const WAKE: u64 = 10_000_000;
 
 fn runtime() -> MidletRuntime<'static> {
+    runtime_with_resources(false)
+}
+
+fn runtime_with_resources(include_resources: bool) -> MidletRuntime<'static> {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
 MIDlet-Name: Canvas Mode Test\n\
 MIDlet-Version: 1.0\n\
@@ -22,7 +26,13 @@ MicroEdition-Configuration: CLDC-1.1\n\
 MicroEdition-Profile: MIDP-2.1\n\
 MIDlet-1: Canvas Mode, , CanvasModeMidlet\n\n";
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
-    let suite = SUITE.get_or_init(|| {
+    static RESOURCE_SUITE: OnceLock<Vec<u8>> = OnceLock::new();
+    let suite = if include_resources {
+        &RESOURCE_SUITE
+    } else {
+        &SUITE
+    }
+    .get_or_init(|| {
         let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
         let entries: &[(&str, &[u8])] = &[
             ("META-INF/MANIFEST.MF", MANIFEST),
@@ -35,7 +45,11 @@ MIDlet-1: Canvas Mode, , CanvasModeMidlet\n\n";
                 include_bytes!("fixtures/compiled/CanvasModeView.class"),
             ),
         ];
-        for &(name, bytes) in entries {
+        let resource_class = include_resources.then_some((
+            "assets/ResourceMidlet.class",
+            include_bytes!("fixtures/compiled/ResourceMidlet.class").as_slice(),
+        ));
+        for &(name, bytes) in entries.iter().chain(resource_class.iter()) {
             let (entry, config) = archive.new_file(name).start().unwrap();
             let mut writer = config.wrap(entry);
             writer.write_all(bytes).unwrap();
@@ -141,4 +155,20 @@ fn game_canvas_mode_resizes_and_clips_before_paint_across_processes() {
         String::from_utf8_lossy(&child.stderr)
     );
     resume_and_exit_full_screen(&mut vm);
+}
+
+#[test]
+fn package_resource_support_preserves_full_screen_state_at_restore() {
+    let mut source = runtime_with_resources(true);
+    source.run(2_000).unwrap();
+    source.request_start().unwrap();
+    source.run(2_000).unwrap();
+    change_mode(&mut source);
+    assert_eq!(source.run(2_000).unwrap(), SchedulerRunStop::Quiescent);
+
+    let image = source.checkpoint().unwrap();
+    let mut restored = runtime_with_resources(true);
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), image);
+    resume_and_exit_full_screen(&mut restored);
 }
