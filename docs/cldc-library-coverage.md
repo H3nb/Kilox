@@ -586,6 +586,24 @@ The [guest fixture](../tests/print_stream_tests.rs) resumes a custom wrapped
 stream after its first byte in a fresh process. It checks both standard
 streams, virtual writes, the latched error, and close after a failed flush.
 
+## Guest Reader
+
+Guest subclasses can invoke either protected `Reader` constructor. The
+protected `lock` field is an ordinary traced guest reference to the reader
+or the object supplied by the subclass. The JVM resolves the abstract
+`read(char[], int, int)` and `close()` calls to subclass methods. Inherited
+`read()` and `read(char[])` call the same virtual ranged read. The
+single-character form uses a one-unit guest array and returns that UTF-16
+code unit as an unsigned int.
+
+The inherited `ready()` and `markSupported()` return false. The inherited
+`mark(int)` and `reset()` raise `IOException`. The subclass owns its stream
+state and can override these defaults. A [guest fixture](../tests/reader_guest.rs)
+checks both constructors, UTF-16 reads, EOF, and I/O exceptions. A separate
+process restores a suspended call with both the inherited method and the
+guest override on the stack.
+[CLDC 1.1 Reader](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Reader.html)
+
 ## java.io stream binding dependencies
 
 The linked CLDC 1.1 API pages above own these library observations. Current core
@@ -596,7 +614,7 @@ subset above is bound; the remaining dependencies below are unimplemented.
 | Library scope | Required integration before guest support |
 | --- | --- |
 | Byte-array streams | Memory input and output are bound as described above. BAOS character conversion needs the platform's default charset. |
-| Character streams | Bind String and char-array operations, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object governs guest synchronization when supplied. Default conversion should follow the String ISO-8859-1 policy. Named encodings and incremental decoding still need a version-correct contract. |
+| Character streams | Reader needs the inherited skip. Writer, byte-to-character bridges, named encodings and incremental conversion remain open. Default conversion should follow the String ISO-8859-1 policy. |
 | IO exceptions | InterruptedIOException and UnsupportedEncodingException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
 | PrintStream object overloads | Object string conversion requires virtual `toString` dispatch. |
 | External streams and restore | Any blocking read/write needs an explicit VM continuation and partial-transfer state. Persist guest references, cursors, marks, buffers, error/closed state and supported decoder state; never serialize host descriptors or native stacks. Output/flush/close may affect external resources and need explicit host replay/recovery policy before restore can claim to reproduce them. |

@@ -34,6 +34,7 @@ mod math;
 mod media;
 mod multi_array;
 mod print_stream;
+mod reader;
 mod rms;
 mod rms_binding;
 mod stack_map;
@@ -914,6 +915,7 @@ enum ClassId {
     ByteArrayOutputStream,
     InputStream,
     ByteArrayInputStream,
+    Reader,
     DataInput,
     DataInputStream,
     DataOutput,
@@ -1562,6 +1564,7 @@ impl ClassEnvironment {
                             ClassId::NumberFormatException
                                 | ClassId::StringBuffer
                                 | ClassId::Math
+                                | ClassId::Reader
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
                                 | ClassId::PrintStream
@@ -4346,7 +4349,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Command | ClassId::CommandListener | ClassId::RecordStore => Some(ClassId::Object),
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
-        ClassId::InputStream => Some(ClassId::Object),
+        ClassId::InputStream | ClassId::Reader => Some(ClassId::Object),
         ClassId::ByteArrayInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
         ClassId::DataOutputStream => Some(ClassId::OutputStream),
@@ -4534,6 +4537,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::ByteArrayOutputStream
         | ClassId::InputStream
         | ClassId::ByteArrayInputStream
+        | ClassId::Reader
         | ClassId::DataInput
         | ClassId::DataInputStream
         | ClassId::DataOutput
@@ -4767,6 +4771,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::OutputStream => Some("java.io.OutputStream"),
         ClassId::ByteArrayOutputStream => Some("java.io.ByteArrayOutputStream"),
         ClassId::InputStream => Some("java.io.InputStream"),
+        ClassId::Reader => Some("java.io.Reader"),
         ClassId::ByteArrayInputStream => Some("java.io.ByteArrayInputStream"),
         ClassId::DataInput => Some("java.io.DataInput"),
         ClassId::DataInputStream => Some("java.io.DataInputStream"),
@@ -6883,6 +6888,7 @@ fn build_class_environment(
     let mut environment = ClassEnvironment::bootstrap();
     byte_io::register_classes(&mut environment);
     byte_input::register_classes(&mut environment);
+    reader::register(&mut environment);
     data_input::register(&mut environment);
     data_output::register(&mut environment);
     print_stream::register(&mut environment, class_files);
@@ -7322,6 +7328,7 @@ fn build_class_environment(
     }
 
     boxed_integral::install_fields(&mut environment, &mut fields, static_slot)?;
+    reader::install_lock(&mut environment, &mut fields)?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -9021,6 +9028,9 @@ fn enqueue_bundle_method(
     }
     if byte_input::is_class(owner) {
         return byte_input::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if owner == ClassId::Reader {
+        return reader::enqueue(member_index, queue, pc);
     }
     if owner == ClassId::DataInputStream {
         return data_input::enqueue(member_index, queue, pc);
@@ -15117,6 +15127,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::System => 91,
         ClassId::Enumeration => 93,
         ClassId::NoSuchElementException => 94,
+        ClassId::Reader => 95,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -15220,6 +15231,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 .map(|_| class)
                 .ok_or(CheckpointError::InvalidObjectGraph)
         }
+        95 => environment
+            .class(ClassId::Reader)
+            .map(|_| ClassId::Reader)
+            .ok_or(CheckpointError::InvalidObjectGraph),
         93 | 94 => {
             let class = if tag == 93 {
                 ClassId::Enumeration
@@ -17190,7 +17205,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         + program
             .methods
             .iter()
-            .filter(|method| byte_input::is_class(method.owner))
+            .filter(|method| byte_input::is_class(method.owner) || method.owner == ClassId::Reader)
             .count()
         + program
             .methods
@@ -17311,6 +17326,7 @@ fn validate_checkpoint_state(
         if !(matches!(method.owner, ClassId::User(_))
             || byte_io::resumable_frame(method)
             || byte_input::resumable_frame(method)
+            || method.owner == ClassId::Reader
             || method.owner == ClassId::DataInputStream
             || method.owner == ClassId::DataOutputStream
             || method.owner == ClassId::PrintStream
@@ -17730,6 +17746,7 @@ fn validate_scheduler_checkpoint_state(
                 || is_prepared_callback(method)
                 || byte_io::resumable_frame(method)
                 || byte_input::resumable_frame(method)
+                || method.owner == ClassId::Reader
                 || method.owner == ClassId::DataInputStream
                 || method.owner == ClassId::DataOutputStream
                 || method.owner == ClassId::PrintStream
@@ -18166,6 +18183,7 @@ fn validate_throwable_trace(
             && !form_fault
             && !byte_io::generated(method)
             && !byte_input::is_class(method.owner)
+            && method.owner != ClassId::Reader
             && method.owner != ClassId::DataInputStream
             && method.owner != ClassId::DataOutputStream
             && method.owner != ClassId::PrintStream

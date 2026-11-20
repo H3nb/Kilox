@@ -160,17 +160,17 @@ java.io.PrintStream	method	println	([C)V	public			guest-print-stream	partial
 java.io.PrintStream	method	setError	()V	protected			guest-print-stream	partial
 java.io.PrintStream	method	write	(I)V	public			guest-print-stream	partial
 java.io.PrintStream	method	write	([BII)V	public			guest-print-stream	partial
-java.io.Reader	constructor	<init>	()V	protected			none	missing
-java.io.Reader	constructor	<init>	(Ljava/lang/Object;)V	protected			none	missing
-java.io.Reader	field	lock	Ljava/lang/Object;	protected			none	missing
-java.io.Reader	method	close	()V	public abstract	java.io.IOException		none	missing
-java.io.Reader	method	mark	(I)V	public	java.io.IOException		none	missing
-java.io.Reader	method	markSupported	()Z	public			none	missing
-java.io.Reader	method	read	()I	public	java.io.IOException		none	missing
-java.io.Reader	method	read	([C)I	public	java.io.IOException		none	missing
-java.io.Reader	method	read	([CII)I	public abstract	java.io.IOException		none	missing
-java.io.Reader	method	ready	()Z	public	java.io.IOException		none	missing
-java.io.Reader	method	reset	()V	public	java.io.IOException		none	missing
+java.io.Reader	constructor	<init>	()V	protected			guest-reader	partial
+java.io.Reader	constructor	<init>	(Ljava/lang/Object;)V	protected			guest-reader	partial
+java.io.Reader	field	lock	Ljava/lang/Object;	protected			guest-reader	partial
+java.io.Reader	method	close	()V	public abstract	java.io.IOException		guest-reader	partial
+java.io.Reader	method	mark	(I)V	public	java.io.IOException		guest-reader	partial
+java.io.Reader	method	markSupported	()Z	public			guest-reader	partial
+java.io.Reader	method	read	()I	public	java.io.IOException		guest-reader	partial
+java.io.Reader	method	read	([C)I	public	java.io.IOException		guest-reader	partial
+java.io.Reader	method	read	([CII)I	public abstract	java.io.IOException		guest-reader	partial
+java.io.Reader	method	ready	()Z	public	java.io.IOException		guest-reader	partial
+java.io.Reader	method	reset	()V	public	java.io.IOException		guest-reader	partial
 java.io.Reader	method	skip	(J)J	public	java.io.IOException		none	missing
 java.io.UTFDataFormatException	constructor	<init>	()V	public			throwable-constructor	partial
 java.io.UTFDataFormatException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-constructor	partial

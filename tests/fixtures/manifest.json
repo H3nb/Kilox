@@ -5395,6 +5395,45 @@
       "bytes": 1993,
       "sha256": "475504012eabcd3640d7ad6a385e606b476107bad7610f97991890007c71c095",
       "expected": "transforms returns 42 and records dimensions plus exact ARGB words for all eight transforms of the 3x2 crop at (1,1) from the 5x4 source, including alpha. snapshotMutableSource returns 42 with a distinct immutable 2x2 snapshot retaining red pixels after the mutable source is recolored blue. invalidArguments returns 6 for null, nonpositive extents, negative and overflow-scale bounds, and an invalid transform, retaining the prior copy reference. allocationPressure fills the image budget with unreachable copies, and collects before the next factory call. A fresh process restores the pending call, checks the mirrored ARGB contents, and returns 512."
+    },
+    {
+      "path": "reader-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored character stream fixture. Compiler-only API declarations are excluded from the JAR.",
+      "sources": [
+        {
+          "path": "java/ReaderProof.java",
+          "sha256": "fe5aafe2e31634fc333f5748c922103c7097863c059ecbade88c3637e9c7f1c2"
+        },
+        {
+          "path": "api-reader/java/io/Reader.java",
+          "sha256": "3802b4475308a6e1da754ca92884af60cb365f92d915a7cb4694d4282e8ffbfc"
+        },
+        {
+          "path": "api-baos/java/io/IOException.java",
+          "sha256": "167a36cf8c29607b03ee789aa78dbbd88f01a94696540731d59dac2546379fe2"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/reader-classes target/reader-input/tests/fixtures/java/ReaderProof.java target/reader-input/tests/fixtures/api-reader/java/io/Reader.java target/reader-input/tests/fixtures/api-baos/java/io/IOException.java; python tests/fixtures/generate_reader.py target/reader-classes",
+      "packaging": "Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; original application classes only",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "CLDC 1.1 Reader constructor, field and method details",
+      "classes": [
+        {
+          "path": "ReaderProof.class",
+          "sha256": "21f62ca78764d6435d34a8b0596f2dcc35edb575d36e2994684c52d02722b959"
+        },
+        {
+          "path": "FixtureReader.class",
+          "sha256": "79b9cd41d16ec6f80d1a6e254058d736b6b3145f34876434b7ccdd53f3eae1a0"
+        }
+      ],
+      "bytes": 1596,
+      "sha256": "74a5b72258a9c76227bc8e9a4eb364212ec632ca79523c68ab8849b8a61b91e2",
+      "expected": "run returns 1 after verifying self and supplied lock identity, virtual ranged read, unsigned UTF-16 code units, EOF, unsupported mark/reset and IOException after close. A new process resumes a checkpoint inside the overridden ranged read."
     }
 ,
     {
