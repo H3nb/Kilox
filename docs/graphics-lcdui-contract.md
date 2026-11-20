@@ -512,8 +512,9 @@ byte-array factory.
 The read frames retain the stream, byte count and lazily allocated 16 KiB
 heap buffers. The ordinary array budget bounds aggregate guest payload and
 the PNG backend caps encoded data at 4 MiB. The checkpoint validator checks
-the active frame's buffer references before restore. The decoder uses a
-transient Rust buffer after reading completes. An original MIDP fixture
+the active frame's buffer references and requires buffers for all bytes its
+cursor has consumed. The decoder uses a transient Rust buffer after reading
+completes. An original MIDP fixture
 restores while a guest read is sleeping across a PNG chunk header boundary,
 then checks pixels, the following stream byte and the resulting checkpoint
 in a fresh process. [Stream image tests](../tests/image_stream_tests.rs)
