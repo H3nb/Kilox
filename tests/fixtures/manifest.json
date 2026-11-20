@@ -5439,15 +5439,15 @@
       "sources": [
         {
           "path": "java/ReaderProof.java",
-          "sha256": "e41fa520f37d76fbcc22cec6950ba6a52855d32f6fc1332d4cbb2cbaef97db49"
+          "sha256": "e757d918194498749a988636d9ab7a89627278d937b005b528963a1705a91a94"
         },
         {
           "path": "api-reader/java/io/Reader.java",
-          "sha256": "cb9339eba95fe7679906bf06f9e9ea2d26fdb8a558743680c28daa3b54139f64"
+          "sha256": "80e8efc1b2c811f4987d9bd08dea2d1e08483622cd75e1048829dd9c696d04ea"
         },
         {
           "path": "api-baos/java/io/IOException.java",
-          "sha256": "75f19a48e112a60e4455db44f962fff4626ff256a37d1693a052defb3523247e"
+          "sha256": "167a36cf8c29607b03ee789aa78dbbd88f01a94696540731d59dac2546379fe2"
         }
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF",

@@ -6,14 +6,16 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `fba6ea3` passed formatting,
-strict all-target Clippy and 670 tests in the locked offline Cargo suite on
+runtime. The application and test code at `480f074` passed formatting,
+strict all-target Clippy and 675 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
 use the protected constructors and inherit virtual character reads. An
-original fixture resumes inside the guest override in a fresh process.
-`Reader.skip` and byte-to-character adapters remain open. The guest
+original fixture resumes inside both inherited `read` and `Reader.skip` in
+a fresh process. The latter holds the captured reader lock across virtual
+reads and releases it on return or exception. Byte-to-character adapters
+remain open. The guest
 `Random` binding supplies the seeded generator, protected dispatch and
 monitor behavior. A fresh process continues the same sequence from the
 checkpoint.
@@ -251,9 +253,9 @@ checkpoint bytes. The uninterrupted run also completed `pauseApp`, a second
 `startApp` and `destroyApp`, reaching `Paused`, `Active` and `Destroyed`
 in order. This sample previously stopped at `StringBuffer` allocation.
 
-Across both MIDP versions, the other 22 pairs still stop in preparation.
-Twelve hit class-reference resolution and seven reach field-descriptor
-admission. Three MIDP 2.0 pairs now pass `short[][]`, `long[]`, LCDUI
+Across both MIDP versions, 19 pairs still stop in preparation. Twelve hit
+class-reference resolution and seven reach field-descriptor admission. Three
+other MIDP 2.0 pairs now pass `short[][]`, `long[]`, LCDUI
 `Font`, class-initializer declarations, package-private methods, and CLDC
 `Thread.setPriority(int)`. They now resolve MIDP `Canvas.getGameAction(int)`
 through a guest subclass and pass JVM stack permutations and CLDC
@@ -275,13 +277,17 @@ JVM `wide iinc`, CLDC `System.out` of type `PrintStream`,
 CLDC `String.toLowerCase()`. They also resolve the LCDUI cropped image
 factory and `String.indexOf(String)`. All three pass the legacy
 `StackMap` check at instruction offset 2486 after exception edges retain
-instruction-entry locals. Preparation now stops at a guest constructor call
-at offset 119 in a protected range beginning at 91.
+instruction-entry locals. They also pass the protected guest constructor
+call at offset 119 and reach Active. The original constructor fixture
+verifies that a guest reference published before an exception remains usable
+after a catch and a fresh-process restore.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
-The 23-pair rerun changes only the next preparation blocker of these
-three variants. The tested build includes the Reader and Random bindings.
+These three variants now fault during startup execution. Two reach the
+64-record object heap cap after collection. The other tries to open a
+1,738,360-byte JAR resource through `Class.getResourceAsStream`, which
+currently copies the resource into a guest array limited to 1,048,576 bytes.
 The active Form sample again completes input, command dispatch, a fresh-process
 checkpoint and the pause/resume/destroy sequence. Another MIDP 2.0 pair still
 encounters `VideoControl`.
