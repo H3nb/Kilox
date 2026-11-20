@@ -2148,6 +2148,31 @@ python tests/fixtures/generate_reader.py target/reader-classes
 `6bb731d9521261d0cd495544a4dc4428271fba17694cda2a0f608969b15d7a89`. See [the manifest](manifest.json)
 for source and class digests.
 
+## CLDC InputStreamReader fixture
+
+The [InputStreamReader proof](java/InputStreamReaderProof.java) checks the
+one-argument constructor with null and a virtual guest `InputStream`. It
+verifies ISO-8859-1 mapping for bytes `00`, `80`, and `ff`, ranged and single
+character reads, zero length, invalid and null ranges, `ready()`, EOF,
+idempotent close, reads after close, and partial `IOException` behavior. The
+Rust integration test also restores a checkpoint in a new process while the
+guest stream's `read()` is pending. The fixture observes Kilox's ISO-8859-1
+default policy; it is not a CLDC conformance test.
+
+Compile against the original compile-only API declarations and keep those API
+classes out of the archive. Use ECJ 3.26.0 with Microsoft OpenJDK 17.0.20; the
+compiler is not redistributed.
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/input-stream-reader-classes tests/fixtures/java/InputStreamReaderProof.java tests/fixtures/api-input-stream-reader/java/io/InputStream.java tests/fixtures/api-input-stream-reader/java/io/InputStreamReader.java tests/fixtures/api-reader/java/io/Reader.java tests/fixtures/api-baos/java/io/IOException.java
+python tests/fixtures/generate_input_stream_reader.py target/input-stream-reader-classes
+```
+
+The packager writes the two original application classes as version 45.3 with
+fixed ZIP timestamps and no preverification. The [fixture manifest](manifest.json)
+records the source, class, and archive hashes plus the Oracle CLDC 1.1 API
+references used to check the public signatures and behavior.
+
 ## MIDP LCDUI command callback fixture
 
 `lcdui-command-callback-45_3.jar` contains two original guest classes:

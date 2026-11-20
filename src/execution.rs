@@ -27,6 +27,7 @@ mod game_canvas;
 mod game_canvas_binding;
 mod gc;
 mod image_stream;
+mod input_stream_reader;
 mod java_thread;
 mod lcdui;
 mod list;
@@ -980,6 +981,7 @@ enum ClassId {
     ByteArrayInputStream,
     PackageInputStream,
     Reader,
+    InputStreamReader,
     DataInput,
     DataInputStream,
     DataOutput,
@@ -1637,6 +1639,10 @@ impl ClassEnvironment {
             .bootstrap
             .iter()
             .filter(|class| byte_input::is_class(class.id));
+        let input_stream_reader = self
+            .bootstrap
+            .iter()
+            .filter(|class| input_stream_reader::is_class(class.id));
         let data_input_types = self.bootstrap.iter().filter(|class| {
             data_input::is_class(class.id) || class.id == ClassId::UtfDataFormatException
         });
@@ -1666,6 +1672,7 @@ impl ClassEnvironment {
                                 | ClassId::Random
                                 | ClassId::Math
                                 | ClassId::Reader
+                                | ClassId::InputStreamReader
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
                                 | ClassId::PrintStream
@@ -1678,6 +1685,7 @@ impl ClassEnvironment {
                 .chain(input_streams)
                 .chain(data_input_types)
                 .chain(data_output_types)
+                .chain(input_stream_reader)
                 .chain(
                     self.bootstrap
                         .iter()
@@ -2845,6 +2853,7 @@ impl MethodProgram {
                                 | ClassId::StringBuffer
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
+                                | ClassId::InputStreamReader
                                 | ClassId::TextField
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException
@@ -4497,6 +4506,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
         ClassId::InputStream | ClassId::Reader => Some(ClassId::Object),
+        ClassId::InputStreamReader => Some(ClassId::Reader),
         ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
         ClassId::DataOutputStream => Some(ClassId::OutputStream),
@@ -4556,6 +4566,7 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/Runnable" => Some(ClassId::Runnable),
         b"java/lang/String" => Some(ClassId::String),
         b"java/lang/StringBuffer" => Some(ClassId::StringBuffer),
+        b"java/io/InputStreamReader" => Some(ClassId::InputStreamReader),
         b"java/util/Random" => Some(ClassId::Random),
         b"java/lang/Throwable" => Some(ClassId::Throwable),
         b"java/lang/Exception" => Some(ClassId::Exception),
@@ -4688,6 +4699,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::ByteArrayInputStream
         | ClassId::PackageInputStream
         | ClassId::Reader
+        | ClassId::InputStreamReader
         | ClassId::DataInput
         | ClassId::DataInputStream
         | ClassId::DataOutput
@@ -4923,6 +4935,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::ByteArrayOutputStream => Some("java.io.ByteArrayOutputStream"),
         ClassId::InputStream => Some("java.io.InputStream"),
         ClassId::Reader => Some("java.io.Reader"),
+        ClassId::InputStreamReader => Some("java.io.InputStreamReader"),
         ClassId::ByteArrayInputStream => Some("java.io.ByteArrayInputStream"),
         ClassId::PackageInputStream => Some("org.kilox.internal.PackageInputStream"),
         ClassId::DataInput => Some("java.io.DataInput"),
@@ -7059,6 +7072,7 @@ fn build_class_environment(
         allow_session_services && class_reflection::resource_referenced(class_files),
     );
     reader::register(&mut environment);
+    input_stream_reader::register(&mut environment);
     data_input::register(&mut environment);
     data_output::register(&mut environment);
     print_stream::register(&mut environment, class_files);
@@ -7499,7 +7513,17 @@ fn build_class_environment(
     }
 
     boxed_integral::install_fields(&mut environment, &mut fields, static_slot)?;
-    reader::install_lock(&mut environment, &mut fields)?;
+    let input_stream_reader_referenced = input_stream_reader::referenced(class_files);
+    reader::install_lock(
+        &mut environment,
+        &mut fields,
+        input_stream_reader_referenced,
+    )?;
+    input_stream_reader::install_fields(
+        &mut environment,
+        &mut fields,
+        input_stream_reader_referenced,
+    )?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -8849,6 +8873,8 @@ fn prepare_bundle_program(
                                     && byte_input::has_layout(&environment))
                                 || (c.id == ClassId::DataInputStream
                                     && data_input::has_layout(&environment))
+                                || (c.id == ClassId::InputStreamReader
+                                    && input_stream_reader::has_layout(&environment))
                                 || (c.id == ClassId::DataOutputStream
                                     && data_output::has_layout(&environment))
                                 || (c.id == ClassId::PrintStream
@@ -9211,6 +9237,9 @@ fn enqueue_bundle_method(
     }
     if byte_input::is_class(owner) {
         return byte_input::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if owner == ClassId::InputStreamReader {
+        return input_stream_reader::enqueue(member_index, queue, pc);
     }
     if owner == ClassId::Reader {
         return reader::enqueue(member_index, queue, pc);
@@ -15525,6 +15554,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Enumeration => 93,
         ClassId::NoSuchElementException => 94,
         ClassId::Reader => 95,
+        ClassId::InputStreamReader => 97,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -15635,6 +15665,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         95 => environment
             .class(ClassId::Reader)
             .map(|_| ClassId::Reader)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        97 => environment
+            .class(ClassId::InputStreamReader)
+            .map(|_| ClassId::InputStreamReader)
             .ok_or(CheckpointError::InvalidObjectGraph),
         96 => environment
             .class(ClassId::PackageInputStream)
@@ -17733,8 +17767,17 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         + program
             .methods
             .iter()
-            .filter(|method| byte_input::is_class(method.owner) || method.owner == ClassId::Reader)
+            .filter(|method| {
+                byte_input::is_class(method.owner)
+                    || method.owner == ClassId::Reader
+                    || input_stream_reader::generated(method)
+            })
             .count()
+        + if input_stream_reader::uses(program) {
+            1
+        } else {
+            0
+        }
         + program
             .methods
             .iter()
@@ -17855,6 +17898,7 @@ fn validate_checkpoint_state(
             || byte_io::resumable_frame(method)
             || byte_input::resumable_frame(method)
             || method.owner == ClassId::Reader
+            || input_stream_reader::resumable_frame(method)
             || method.owner == ClassId::DataInputStream
             || method.owner == ClassId::DataOutputStream
             || method.owner == ClassId::PrintStream
@@ -18277,6 +18321,7 @@ fn validate_scheduler_checkpoint_state(
                 || byte_io::resumable_frame(method)
                 || byte_input::resumable_frame(method)
                 || method.owner == ClassId::Reader
+                || input_stream_reader::resumable_frame(method)
                 || method.owner == ClassId::DataInputStream
                 || method.owner == ClassId::DataOutputStream
                 || method.owner == ClassId::PrintStream
@@ -18335,6 +18380,21 @@ fn validate_scheduler_checkpoint_state(
                 }
             }
             if let Some(lock_local) = reader::skip_monitor_lock_local(method, frame.position) {
+                let Some(Value::Object(lock)) = frame.locals.get(lock_local).copied().flatten()
+                else {
+                    return Err(CheckpointError::InvalidFrame);
+                };
+                let monitor = object_index(objects, lock)
+                    .and_then(|index| monitors.get(index))
+                    .and_then(Option::as_ref)
+                    .ok_or(CheckpointError::InvalidFrame)?;
+                if monitor.owner_thread != Some(context.id) || monitor.reentry_count == 0 {
+                    return Err(CheckpointError::InvalidFrame);
+                }
+            }
+            if let Some(lock_local) =
+                input_stream_reader::monitor_lock_local(method, frame.position)
+            {
                 let Some(Value::Object(lock)) = frame.locals.get(lock_local).copied().flatten()
                 else {
                     return Err(CheckpointError::InvalidFrame);
@@ -18734,6 +18794,7 @@ fn validate_throwable_trace(
             && !byte_io::generated(method)
             && !byte_input::is_class(method.owner)
             && method.owner != ClassId::Reader
+            && !input_stream_reader::generated(method)
             && method.owner != ClassId::DataInputStream
             && method.owner != ClassId::DataOutputStream
             && method.owner != ClassId::PrintStream

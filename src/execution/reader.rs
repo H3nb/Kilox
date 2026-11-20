@@ -89,11 +89,13 @@ pub(super) fn register(environment: &mut ClassEnvironment) {
 pub(super) fn install_lock(
     environment: &mut ClassEnvironment,
     fields: &mut Vec<FieldProgram>,
+    input_stream_reader_referenced: bool,
 ) -> Result<(), PrepareError> {
     if !environment
         .users
         .iter()
         .any(|class| environment.is_class_assignable(class.id, CLASS))
+        && !input_stream_reader_referenced
     {
         return Ok(());
     }

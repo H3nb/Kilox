@@ -311,6 +311,8 @@ pub(super) fn virtual_site(
                     | ClassId::PrintStream
             ) && !class.declared_fields.is_empty()
                 || class.id == ClassId::PackageInputStream
+                || class.id == ClassId::InputStreamReader
+                    && super::input_stream_reader::has_layout(queue.environment)
         }))
         .map(|class| class.id)
         .collect();

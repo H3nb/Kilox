@@ -108,16 +108,16 @@ java.io.InputStream	method	read	([B)I	public	java.io.IOException		guest-byte-inp
 java.io.InputStream	method	read	([BII)I	public	java.io.IOException		guest-byte-input	partial
 java.io.InputStream	method	reset	()V	public	java.io.IOException		guest-byte-input	partial
 java.io.InputStream	method	skip	(J)J	public	java.io.IOException		guest-byte-input	partial
-java.io.InputStreamReader	constructor	<init>	(Ljava/io/InputStream;)V	public			none	missing
+java.io.InputStreamReader	constructor	<init>	(Ljava/io/InputStream;)V	public			guest-input-stream-reader	partial
 java.io.InputStreamReader	constructor	<init>	(Ljava/io/InputStream;Ljava/lang/String;)V	public	java.io.UnsupportedEncodingException		none	missing
-java.io.InputStreamReader	method	close	()V	public	java.io.IOException		none	missing
-java.io.InputStreamReader	method	mark	(I)V	public	java.io.IOException		none	missing
-java.io.InputStreamReader	method	markSupported	()Z	public			none	missing
-java.io.InputStreamReader	method	read	()I	public	java.io.IOException		none	missing
-java.io.InputStreamReader	method	read	([CII)I	public	java.io.IOException		none	missing
-java.io.InputStreamReader	method	ready	()Z	public	java.io.IOException		none	missing
-java.io.InputStreamReader	method	reset	()V	public	java.io.IOException		none	missing
-java.io.InputStreamReader	method	skip	(J)J	public	java.io.IOException		none	missing
+java.io.InputStreamReader	method	close	()V	public	java.io.IOException		guest-input-stream-reader	partial
+java.io.InputStreamReader	method	mark	(I)V	public	java.io.IOException		guest-reader	partial
+java.io.InputStreamReader	method	markSupported	()Z	public			guest-reader	partial
+java.io.InputStreamReader	method	read	()I	public	java.io.IOException		guest-input-stream-reader	partial
+java.io.InputStreamReader	method	read	([CII)I	public	java.io.IOException		guest-input-stream-reader	partial
+java.io.InputStreamReader	method	ready	()Z	public	java.io.IOException		guest-input-stream-reader	partial
+java.io.InputStreamReader	method	reset	()V	public	java.io.IOException		guest-reader	partial
+java.io.InputStreamReader	method	skip	(J)J	public	java.io.IOException		guest-reader	partial
 java.io.InterruptedIOException	constructor	<init>	()V	public			none	missing
 java.io.InterruptedIOException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.io.InterruptedIOException	field	bytesTransferred	I	public			none	missing

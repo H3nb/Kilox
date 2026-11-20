@@ -669,6 +669,41 @@ releases it on both return and guest exception. The fixture checkpoints and
 restores while the virtual read is pending under that monitor.
 [CLDC 1.1 Reader](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/Reader.html)
 
+## Guest InputStreamReader
+
+`InputStreamReader(InputStream)` binds a byte stream to the existing `Reader`
+dispatch. Kilox currently chooses ISO-8859-1 as its default: every unsigned
+byte returned by the guest stream becomes the same UTF-16 code unit. This is
+the project default policy, not a claim that CLDC mandates ISO-8859-1. The
+adapter does not buffer or read ahead; a ranged read calls virtual
+`InputStream.read()` repeatedly until the request is full, EOF, or an I/O
+exception. A later `IOException` returns the partial character count, while an
+exception before any character is transferred propagates; this partial-count
+rule is the adapter's behavior. Calls hold the underlying stream as
+`Reader.lock`, and suspended guest calls restore through ordinary frames and
+fields.
+
+`ready()` uses virtual `InputStream.available() > 0` under that same lock. For
+this one-byte/one-character mapping, positive availability guarantees that a
+next read can obtain a character without blocking; zero availability returns
+false without predicting whether a read will block. `close()` delegates once,
+and later reads or `ready()` calls throw `IOException`. The one-argument
+constructor, single-character and ranged reads, `ready()`, and `close()` are
+bound. Named encodings are not bound, and the adapter has no decoder buffer or
+read-ahead. `markSupported()` remains false, while `mark` and `reset` retain
+the inherited `Reader` behavior of throwing `IOException`; this increment adds
+no mark state.
+
+The [original guest fixture](../tests/input_stream_reader_guest.rs) checks
+bytes `00`, `80`, and `ff`, virtual stream dispatch, zero-length and invalid
+ranges, EOF, `ready`, close behavior, partial I/O failure, and null input. It
+also restores while a guest `InputStream.read()` is pending in a fresh
+process. The CLDC 1.1 API permits a read invocation to consume one or more
+underlying bytes; the present adapter chooses repeated one-byte dispatch with
+no decoder state.
+[CLDC 1.1 InputStreamReader](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStreamReader.html) ·
+[CLDC 1.1 InputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStream.html)
+
 ## java.io stream binding dependencies
 
 The linked CLDC 1.1 API pages above own these library observations. Current core
@@ -679,7 +714,7 @@ subset above is bound; the remaining dependencies below are unimplemented.
 | Library scope | Required integration before guest support |
 | --- | --- |
 | Byte-array streams | Memory input and output are bound as described above. BAOS character conversion needs the platform's default charset. |
-| Character streams | Reader includes inherited skip. Writer, byte-to-character bridges, named encodings and incremental conversion remain open. Default conversion should follow the String ISO-8859-1 policy. |
+| Character streams | Reader includes inherited skip; InputStreamReader binds its one-argument constructor with Kilox's ISO-8859-1 default policy. Writer, named encodings, and incremental conversion remain open. |
 | IO exceptions | InterruptedIOException and UnsupportedEncodingException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
 | PrintStream object overloads | Object string conversion requires virtual `toString` dispatch. |
 | External streams and restore | Any blocking read/write needs an explicit VM continuation and partial-transfer state. Persist guest references, cursors, marks, buffers, error/closed state and supported decoder state; never serialize host descriptors or native stacks. Output/flush/close may affect external resources and need explicit host replay/recovery policy before restore can claim to reproduce them. |
