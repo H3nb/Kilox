@@ -44,6 +44,7 @@ mod stack_map;
 mod string_buffer;
 mod strings;
 mod switch;
+mod system;
 mod text_field_value;
 mod thread_scheduler;
 mod timer;
@@ -63,6 +64,7 @@ pub(crate) use rms::{RmsMutation, RmsServiceError};
 use rms_binding::RmsCall;
 use strings::{StringCall, StringConstructor, StringFault};
 use switch::SwitchProgram;
+use system::SystemCall;
 pub use ui::{
     DisplayChoiceElement, DisplayChoiceGroup, DisplayCommand, DisplayList, DisplayListKind,
     DisplayTextField,
@@ -788,6 +790,7 @@ enum Op {
     Math(MathCall),
     CurrentTimeMillis,
     SystemGc,
+    SystemCall(SystemCall),
     StringInit(StringConstructor),
     StringBufferInit(string_buffer::Constructor),
     CommandCall(CommandCall),
@@ -4014,6 +4017,17 @@ impl MethodProgram {
                     vec![index + 1]
                 }
                 Op::SystemGc => vec![index + 1],
+                Op::SystemCall(call) => {
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        call.argument(),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(verification_value_type(call.result()));
+                    vec![index + 1]
+                }
                 Op::Call(target) => {
                     let callee = &methods[target];
                     if !callee.is_static && !callee.constructor {
@@ -6049,6 +6063,10 @@ impl IntProgram {
                         }
                         if owner != guest_name && is_system_gc(owner, target_name, descriptor) {
                             instruction.op = Op::SystemGc;
+                            continue;
+                        }
+                        if let Some(call) = SystemCall::resolve(owner, target_name, descriptor) {
+                            instruction.op = Op::SystemCall(call);
                             continue;
                         }
                         if owner != guest_name {
@@ -8367,6 +8385,10 @@ fn prepare_bundle_program(
                             ));
                         }
                         instruction.op = Op::CurrentTimeMillis;
+                        continue;
+                    }
+                    if let Some(call) = SystemCall::resolve(target_owner, name, descriptor) {
+                        instruction.op = Op::SystemCall(call);
                         continue;
                     }
                     let symbolic_owner =
@@ -12299,7 +12321,11 @@ impl IntMachine {
         }
         if matches!(
             instruction.op,
-            Op::DoubleText(_) | Op::FloatText(_) | Op::ScalarBits(_) | Op::BoxedIntegral(_)
+            Op::DoubleText(_)
+                | Op::FloatText(_)
+                | Op::ScalarBits(_)
+                | Op::BoxedIntegral(_)
+                | Op::SystemCall(_)
         ) {
             let stack = &self.frames[current].stack;
             let count = match instruction.op {
@@ -12316,6 +12342,7 @@ impl IntMachine {
                     .call_scalar_bits(call, arguments[0])
                     .map_err(StringFault::Host),
                 Op::BoxedIntegral(call) => self.call_boxed_integral(call, &arguments[..count]),
+                Op::SystemCall(call) => self.call_system(call, arguments[0]),
                 _ => unreachable!(),
             };
             let value = match result {
@@ -13171,6 +13198,7 @@ impl IntMachine {
             | Op::SessionCall(_)
             | Op::CurrentTimeMillis
             | Op::SystemGc
+            | Op::SystemCall(_)
             | Op::MidletNotify(..)
             | Op::CallInstance(_)
             | Op::InitializeClass(_)
@@ -16545,6 +16573,7 @@ fn uses_strings(program: &IntProgram) -> bool {
                         | Op::StringCall(_)
                         | Op::DoubleText(_)
                         | Op::FloatText(_)
+                        | Op::SystemCall(SystemCall::GetProperty)
                         | Op::StringInit(_)
                 )
                     || matches!(i.op, Op::BoxedIntegral(call) if call.result() == ValueType::Reference(ClassId::String))
@@ -18933,6 +18962,7 @@ fn validate_throwable_trace(
             let implicit_numeric_text_fault = match instruction.op {
                 Op::DoubleText(call) => call.can_throw(object_class),
                 Op::BoxedIntegral(call) => call.can_throw(object_class),
+                Op::SystemCall(call) => call.can_throw(object_class),
                 _ => false,
             };
             let implicit_lcdui_fault = match instruction.op {

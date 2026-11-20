@@ -4856,6 +4856,41 @@
       "specification": "Oracle CLDC 1.1 Float API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html. Its toString(float) contract defines NaN, infinities, signed zero, the decimal/scientific notation thresholds, the shortest sufficient digits and even-significand selection at an exact halfway decimal. The Float page exponent sentence is internally inconsistent; this implementation interprets the exponent using the normalized bound from the coherent same-edition Double.toString contract. Oracle CLDC 1.1 String API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/java/lang/String.html, specifies valueOf(float) exactly as Float.toString(float). Oracle CLDC 1.1 Double API: https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/java/lang/Double.html. Existing Double parse/format and bit-conversion coverage remains. Original fixture; no library classes packaged; not a conformance claim."
     },
     {
+      "path": "compiled/SystemPropertyProof.class",
+      "source": "java/SystemPropertyProof.java",
+      "source_sha256": "97a479231b916d8a98950e4113b7b52ca73b3e95cf19040d7221afdc7c5c9b7f",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches ECJ input",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest proof for CLDC properties, exception behavior and identity hash across GC and process restore.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/system-properties-classes target/system-properties-input/java/SystemPropertyProof.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 850,
+      "sha256": "5ec3bfc2756361f6993c0c86ffd0b8cb72965d047b028970dc3aef103bee889b",
+      "expected": "answer() returns 42 in the typed singleton and bundle, and after fresh-process restore across a reclaiming System.gc() call. It checks default properties, unknown and case-mismatched keys, null and empty argument exceptions, and stable identity and null hashes.",
+      "specification": "CLDC 1.1 java.lang.System public API and CLDC 1.1 §6.2.10. Property contents beyond configuration and default encoding follow documented Kilox profile policy."
+    },
+    {
+      "path": "compiled/SystemProfileMidlet.class",
+      "sources": [
+        { "path": "java/SystemProfileMidlet.java", "sha256": "6921d45ba89c95b19e49c3096789492b302851fad00fb1f7661af5e0fc9bc4c0" },
+        { "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java", "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011" },
+        { "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java", "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813" }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digests match ECJ input",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet guest proof for the emulated profile property. The Rust test packages the original guest class and manifest without library classes.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/system-properties-classes target/system-properties-input/java/SystemProfileMidlet.java target/system-properties-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/system-properties-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 552,
+      "sha256": "5e2b9eddcbba666b65f6ee66b4320ab17bb7cbe1b2b0f6b7cdcff45c770f194c",
+      "expected": "startApp records 42 after reading the emulated MIDP-2.1 profile and unspecified locale while the package itself requests MIDP-2.0.",
+      "specification": "MIDP 2.0 java.lang package System Properties and CLDC 1.1 System.getProperty, with the emulator profile name chosen by Kilox."
+    },
+    {
       "path": "compiled/protected-invoke/org/j2mevm/protectedproof/ProtectedAccessProof.class",
       "license": "GPL-3.0-only",
       "authoring": "Original project-authored protected access and invocation fixture; five package-separated class files with no API stubs",

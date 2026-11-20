@@ -94,6 +94,9 @@ pub(super) fn allocation_need(
             Some(AllocationNeed::String(32 * 2))
         }
         Op::FloatText(_) => Some(AllocationNeed::String(32 * 2)),
+        Op::SystemCall(SystemCall::GetProperty) => {
+            system::property_allocation_need(machine, *frame.stack.last()?)
+        }
         Op::BoxedIntegral(call) => {
             if call.result() == ValueType::Reference(ClassId::String) {
                 Some(AllocationNeed::String(65 * 2))

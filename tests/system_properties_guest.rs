@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std::{
+    io::{self, Read, Write},
+    process::{Command, Stdio},
+};
+
+use kilox::{
+    execution::{IntMachine, IntProgram, SchedulerRunStop, Value},
+    session::{MidletRuntime, MidletState},
+    surface::Surface,
+};
+
+const CLASS: &[u8] = include_bytes!("fixtures/compiled/SystemPropertyProof.class");
+const MIDLET: &[u8] = include_bytes!("fixtures/compiled/SystemProfileMidlet.class");
+const TRANSFER: &str = "KILOX_SYSTEM_PROPERTY_RESTORE";
+
+fn bundle() -> IntMachine {
+    IntMachine::new(
+        IntProgram::prepare_class_bundle_from_bytes(
+            &[CLASS],
+            b"SystemPropertyProof",
+            b"answer",
+            b"()I",
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn system_properties_and_identity_hash_resume_across_processes() {
+    if std::env::var_os(TRANSFER).is_some() {
+        let mut image = Vec::new();
+        io::stdin().read_to_end(&mut image).unwrap();
+        let mut restored = bundle();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        assert_eq!(restored.run(2_000), Some(42));
+        return;
+    }
+
+    let mut singleton = IntMachine::new(
+        IntProgram::prepare_reference_program_from_bytes(CLASS, b"answer", b"()I").unwrap(),
+    );
+    assert_eq!(singleton.run(2_000), Some(42), "{:?}", singleton.failure());
+
+    let mut vm = bundle();
+    for _ in 0..2_000 {
+        vm.step();
+        if vm.static_field(b"phase", b"I") == Some(Value::Int(1)) {
+            let object_count = vm.object_count();
+            let image = vm.checkpoint().unwrap();
+            assert_eq!(vm.run(2_000), Some(42));
+            assert!(vm.object_count() < object_count);
+
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "system_properties_and_identity_hash_resume_across_processes",
+                ])
+                .env(TRANSFER, "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child.stdin.take().unwrap().write_all(&image).unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(
+                output.status.success(),
+                "{} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+            return;
+        }
+    }
+    panic!("system call probe never reached the pre-collection checkpoint");
+}
+
+#[test]
+fn a_packaged_midlet_reads_the_emulated_profile_and_unspecified_locale() {
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let manifest = b"Manifest-Version: 1.0\n\
+        MIDlet-Name: System Profile Proof\n\
+        MIDlet-Version: 1.0\n\
+        MIDlet-Vendor: Kilox Tests\n\
+        MicroEdition-Configuration: CLDC-1.1\n\
+        MicroEdition-Profile: MIDP-2.0\n\
+        MIDlet-1: System Profile, , SystemProfileMidlet\n\n";
+    for (name, payload) in [
+        ("META-INF/MANIFEST.MF", manifest.as_slice()),
+        ("SystemProfileMidlet.class", MIDLET),
+    ] {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(payload).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let jar = archive.finish().unwrap();
+    let mut vm =
+        MidletRuntime::new_from_package(&jar, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+    assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .static_field_for_class(b"SystemProfileMidlet", b"result", b"I"),
+        Some(Value::Int(42)),
+    );
+}

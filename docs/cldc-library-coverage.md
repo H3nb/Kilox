@@ -661,13 +661,30 @@ Primitive values, character arrays and Strings are printable. Characters use
 the existing ISO-8859-1 conversion and lines end with LF. Integral formatting
 and binary32/binary64 decimal formatting share the numeric conversion paths.
 `print(Object)` and `println(Object)` depend on guest Object string conversion.
-General `System.getProperty` is a separate binding.
 [CLDC 1.1 PrintStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/PrintStream.html) ·
 [CLDC 1.1 System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html)
 
 The [guest fixture](../tests/print_stream_tests.rs) resumes a custom wrapped
 stream after its first byte in a fresh process. It checks both standard
 streams, virtual writes, the latched error, and close after a failed flush.
+
+## System properties and identity
+
+`System.getProperty` exposes Kilox's emulated platform name, CLDC-1.1,
+and the ISO-8859-1 default encoding. In a MIDlet runtime, the emulated profile
+property is MIDP-2.1 even when the package requests MIDP-2.0. A bare CLDC
+machine has no profile property. Unknown keys and the unspecified locale
+return null. The lookup uses exact UTF-16 keys and does not consult the host
+OS or environment. Null and empty arguments throw NullPointerException and
+IllegalArgumentException respectively.
+
+`System.identityHashCode` derives its int result from the VM-owned object ID
+and returns zero for null. It uses the same ID after collection and restore
+in a new process. Collisions are allowed. These properties and identity
+policy use the state and profile already carried by the prepared program.
+[CLDC 1.1 System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) ·
+[CLDC 1.1 §6.2.10](https://vsis-www.informatik.uni-hamburg.de/oldServer/teaching/ws-06.07/dbms/materialien/j2me/CLDCSpecification1.1.pdf) ·
+[MIDP system properties](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/lang/package-summary.html)
 
 ## Guest Reader
 
@@ -867,7 +884,7 @@ the floating operations. [CLDC 1.1 Math](https://docs.oracle.com/javame/config/c
 | [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | The local [Class binding](#class-reflection-and-suite-resources) provides type queries, closed-bundle lookup, no-argument construction and packaged resources. Additional platform constructors, static synchronization and object identity contracts still need integration. |
 | [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions, InstantiationException and IllegalAccessException have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
-| [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Package sessions bind currentTimeMillis through the [session clock](architecture.md#11-time-replay-and-persistent-storage). System.gc runs the VM collector. Runtime object methods, system properties, out/err identities, VM termination and memory accounting remain pending. Exit terminates the guest application and never returns normally. |
+| [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Package sessions bind currentTimeMillis through the [session clock](architecture.md#11-time-replay-and-persistent-storage). System.gc runs the VM collector. See [System properties and identity](#system-properties-and-identity) and [standard output](#printstream-and-standard-output) for the bound services. Runtime object methods, memory accounting and profile-specific exit behavior remain pending. |
 | [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) | Scalar floating execution, [Math](#scalar-math), static Float and Double text conversion, and the four static CLDC bit conversions are bound. Float/Double wrapper object methods, including equality and hashing, remain outside the current binding. |
 | [StringBuffer](#mutable-stringbuffer) | Constructors, capacity operations, append, char[] transfer, String insertion and conversion preserve UTF-16 content, per-instance ordering and independent String results. Additional primitive and object conversions and other mutations remain. |
 | [Reference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/Reference.html) / [WeakReference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/WeakReference.html) | Integrate weak reachability and atomic clearing with GC, instead of tracing referents as strong fields. get/clear and restored cleared/referent state need VM-owned identities. Reference may not be directly subclassed; no reference queue or enqueue API belongs to this baseline. |

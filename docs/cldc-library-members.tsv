@@ -488,8 +488,8 @@ java.lang.System	method	arraycopy	(Ljava/lang/Object;ILjava/lang/Object;II)V	pub
 java.lang.System	method	currentTimeMillis	()J	public static			none	missing
 java.lang.System	method	exit	(I)V	public static			none	missing
 java.lang.System	method	gc	()V	public static			none	missing
-java.lang.System	method	getProperty	(Ljava/lang/String;)Ljava/lang/String;	public static			none	missing
-java.lang.System	method	identityHashCode	(Ljava/lang/Object;)I	public static			none	missing
+java.lang.System	method	getProperty	(Ljava/lang/String;)Ljava/lang/String;	public static			guest-profile-properties	partial
+java.lang.System	method	identityHashCode	(Ljava/lang/Object;)I	public static			guest-object-id	complete
 java.lang.Thread	constructor	<init>	()V	public			none	missing
 java.lang.Thread	constructor	<init>	(Ljava/lang/Runnable;)V	public			none	missing
 java.lang.Thread	constructor	<init>	(Ljava/lang/Runnable;Ljava/lang/String;)V	public			none	missing
