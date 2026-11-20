@@ -7,10 +7,8 @@ records what GitHub contributors can reproduce from `main`.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. On Windows MSVC, `2a19339` passed all 697 tests in the locked offline
-Cargo suite. The subsequent `InputStreamReader` integration at `b1865e4`
-passed 22 focused tests across character and byte reads, package resources,
-and heap profiles. Both commits passed formatting and strict all-target Clippy.
+runtime. On Windows MSVC, `4b14d46` passed formatting, strict all-target
+Clippy and all 704 tests in the locked offline Cargo suite.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
 use the protected constructors and inherit virtual character reads. An
@@ -28,11 +26,21 @@ The four [CLDC Float and Double bit conversions](cldc-library-coverage.md#scalar
 preserve signed zero and infinity and canonicalize NaNs when converting a
 floating value to bits.
 
-`String.replace`, `String.regionMatches` and seven `String.valueOf` overloads
+`String.replace`, `String.regionMatches` and eight `String.valueOf` overloads
 run in both the singleton and closed-bundle preparers. The
 [StringBuffer array bindings](cldc-library-coverage.md#mutable-stringbuffer)
 append, insert and copy UTF-16 units with validated ranges. An original fixture
 retains the resulting buffer and array through fresh-process restore.
+
+`Float.toString` and `String.valueOf(float)` use binary32 formatting.
+`System.getProperty` supplies deterministic emulated platform, configuration,
+profile, and default encoding values. `System.identityHashCode` preserves
+its result through GC and fresh-process restore.
+
+[MIDlet.getAppProperty](architecture.md#2-boundary-of-responsibility) uses
+exact JAD lookup before manifest fallback. The checkpoint identity includes the
+JAD property fingerprint when the getter is used. An original fixture resumes
+with the same JAD and rejects a changed descriptor before mutating the target.
 
 Package-backed `Class.getResourceAsStream` keeps independent cursors and marks
 over shared verified bytes. An original MIDP 2.1 fixture reads a 1,738,360-byte
@@ -356,9 +364,9 @@ recovery and pause/resume/destroy with `Large`. Across 69 runs on the same
 23 pairs, all 46 legacy and expanded outcomes and diagnostics match the
 earlier run.
 
-The subsequent CLDC String, StringBuffer and InputStreamReader bindings at
-`b1865e4` preserve all 69 outcomes and diagnostics. The three Canvas replay
-checks and the interactive Form lifecycle and input checks also pass.
+The subsequent text, stream, system and MIDlet-property bindings at `4b14d46`
+preserve all 69 outcomes and diagnostics. The three Canvas replay checks
+and the interactive Form lifecycle and input checks also pass.
 
 The seven declared-field preparation failures report the same first types
 under the legacy and expanded profiles. The four MIDP 2.0 packages require `SensorConnection`,
