@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `9bfc8f8` passed formatting,
-strict all-target Clippy and 651 tests in the locked offline Cargo suite on
+runtime. The application and test code at `740cc09` passed formatting,
+strict all-target Clippy and 657 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -150,6 +150,9 @@ Windows MSVC.
   decodes PNG through guest virtual reads, including suspended and short
   reads. A fresh process restores while a chunk header is split between
   buffers and returns the same pixels and checkpoint.
+- [LCDUI image regions](graphics-lcdui-contract.md#cropped-and-transformed-image-factory)
+  support immutable cropped and transformed copies with preserved alpha.
+  A fresh process resumes a pending factory call after collection.
 - [LCDUI arcs](graphics-lcdui-contract.md#lcdui-arcs) fill and outline signed
   elliptical sectors. An original fixture restores the image, clip,
   translation and color before a second fill and a solid outline.
@@ -262,8 +265,8 @@ then resolve CLDC `String(byte[])`, `String.lastIndexOf(int)` and
 JVM `wide iinc`, CLDC `System.out` of type `PrintStream`,
 `StringBuffer(String)`, `StringBuffer.insert(int, String)`, and
 `String(StringBuffer)`. They also resolve LCDUI `Graphics.drawArc` and
-CLDC `String.toLowerCase()`. The next unresolved call is
-`Image.createImage(Image, int, int, int, int, int)`.
+CLDC `String.toLowerCase()`. They now resolve the LCDUI cropped image
+factory and stop at `String.indexOf(String)`.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
