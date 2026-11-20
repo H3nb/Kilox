@@ -93,6 +93,7 @@ pub(super) fn allocation_need(
             // Covers a shortest binary64 spelling, including its sign and exponent.
             Some(AllocationNeed::String(32 * 2))
         }
+        Op::FloatText(_) => Some(AllocationNeed::String(32 * 2)),
         Op::BoxedIntegral(call) => {
             if call.result() == ValueType::Reference(ClassId::String) {
                 Some(AllocationNeed::String(65 * 2))

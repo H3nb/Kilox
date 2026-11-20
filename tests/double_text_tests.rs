@@ -73,6 +73,11 @@ fn assert_guest_objects(vm: &SchedulerMachine) {
         vm.object_class_name(formatted),
         Some(b"java/lang/String".as_slice())
     );
+    let formatted_float = vm.static_object_field(b"formattedFloat", STRING).unwrap();
+    assert_eq!(
+        vm.object_class_name(formatted_float),
+        Some(b"java/lang/String".as_slice())
+    );
     let fault = vm.static_object_field(b"parseFault", OBJECT).unwrap();
     assert_eq!(
         vm.exception_class_name(fault),

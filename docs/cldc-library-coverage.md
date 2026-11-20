@@ -415,6 +415,30 @@ choice can differ from a specific JDK. The scheduler can recover a
 formatted String and a caught parse failure with its guest trace. Boxed
 Double remains outside this slice.
 
+## Scalar Float formatting
+
+The typed and closed-bundle paths bind `Float.toString(float)` and
+`String.valueOf(float)`. CLDC 1.1 specifies the latter's representation as
+exactly the former's. The formatter receives binary32 bits and uses its f32
+path directly; it does not widen the value to binary64. It emits the CLDC
+special values and signed zero, uses decimal notation from 10^-3 through values
+below 10^7, and uses normalized scientific notation outside that range. Finite
+outputs use the shortest f32 formatting supported by the shared Rust formatter.
+
+The CLDC contract requires enough fractional digits to identify the nearest
+float and selects an even significand when an exact decimal is halfway between
+neighbors. The original fixture checks distinct neighbors around 1.0 and
+decimal literals exactly halfway between adjacent floats, plus thresholds,
+subnormal and extreme values. The Float page's exponent sentence is internally
+inconsistent: its bound `10^n <= m < 1` conflicts with its following `1 < a <
+10`. This implementation interprets the exponent as the unique normalized
+range `10^n <= m < 10^(n+1)`, matching the coherent CLDC 1.1 Double contract;
+that is an explicit inference from the same-edition contracts. The host
+formatter's shortest-candidate choice is not proven identical to every device
+JDK for every binary32 input.
+[CLDC 1.1 Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html)
+[CLDC 1.1 String](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html)
+
 ### Scalar Float and Double bit conversion
 
 The CLDC 1.1 static `Float.floatToIntBits(float)` and
@@ -425,8 +449,8 @@ canonical NaN encoding for every NaN. Conversion from bits maps the IEEE 754
 encoding to its corresponding value; every NaN encoding denotes Java's single
 NaN value, and positive and negative zero remain distinct. The original guest
 fixture checks finite/subnormal values, both infinities, both zero signs, and
-distinct positive and negative NaN encodings. Float text conversion and
-wrapper-object behavior remain outside this binding.
+distinct positive and negative NaN encodings. Float wrapper-object behavior
+remains outside this binding.
 
 [CLDC 1.1 Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html)
 [CLDC 1.1 Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html)
@@ -844,7 +868,7 @@ the floating operations. [CLDC 1.1 Math](https://docs.oracle.com/javame/config/c
 | [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions, InstantiationException and IllegalAccessException have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Package sessions bind currentTimeMillis through the [session clock](architecture.md#11-time-replay-and-persistent-storage). System.gc runs the VM collector. Runtime object methods, system properties, out/err identities, VM termination and memory accounting remain pending. Exit terminates the guest application and never returns normally. |
-| [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) | Scalar floating execution, [Math](#scalar-math), local Double text conversion, and the four static CLDC bit conversions are bound. Float text conversion and Java wrapper object methods, including equality and hashing, remain outside the current binding. |
+| [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) | Scalar floating execution, [Math](#scalar-math), static Float and Double text conversion, and the four static CLDC bit conversions are bound. Float/Double wrapper object methods, including equality and hashing, remain outside the current binding. |
 | [StringBuffer](#mutable-stringbuffer) | Constructors, capacity operations, append, char[] transfer, String insertion and conversion preserve UTF-16 content, per-instance ordering and independent String results. Additional primitive and object conversions and other mutations remain. |
 | [Reference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/Reference.html) / [WeakReference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/WeakReference.html) | Integrate weak reachability and atomic clearing with GC, instead of tracing referents as strong fields. get/clear and restored cleared/referent state need VM-owned identities. Reference may not be directly subclassed; no reference queue or enqueue API belongs to this baseline. |
 
@@ -857,14 +881,15 @@ float and double constructors and Double's double constructor; it does not
 import Java SE Number or primitive Class TYPE fields.
 
 Remaining source limitations need resolution before affected behavior is claimed:
-Float.toString's scientific-notation paragraph has inconsistent inequalities,
-while the same-version Double paragraph gives coherent ones. Do not silently
-repair it from a later JDK. Thread.sleep's page documents InterruptedException
-but does not settle every invalid-time failure; its signature and the private
-scheduler's timer checks do not establish all guest error behavior. The
-truncated StringBuffer detail remains a separate source-artifact gap beyond the
-array-transfer behavior cross-checked against the older public edition. None is
-filled by implementation code or by a final-CLDC certification claim.
+Float.toString's scientific-notation exponent sentence has inconsistent
+inequalities. Its implementation interpretation is recorded above and comes
+from the same-version Double contract, not a later JDK. Thread.sleep's page
+documents InterruptedException but does not settle every invalid-time failure;
+its signature and the private scheduler's timer checks do not establish all
+guest error behavior. The truncated StringBuffer detail remains a separate
+source-artifact gap beyond the array-transfer behavior cross-checked against
+the older public edition. None is filled by implementation code or by a
+final-CLDC certification claim.
 
 ## java.util binding dependencies
 

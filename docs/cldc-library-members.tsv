@@ -288,7 +288,7 @@ java.lang.Float	method	longValue	()J	public			none	missing
 java.lang.Float	method	parseFloat	(Ljava/lang/String;)F	public static	java.lang.NumberFormatException		none	missing
 java.lang.Float	method	shortValue	()S	public			none	missing
 java.lang.Float	method	toString	()Ljava/lang/String;	public			none	missing
-java.lang.Float	method	toString	(F)Ljava/lang/String;	public static			none	missing
+java.lang.Float	method	toString	(F)Ljava/lang/String;	public static			decimal-format	partial
 java.lang.Float	method	valueOf	(Ljava/lang/String;)Ljava/lang/Float;	public static	java.lang.NumberFormatException		none	missing
 java.lang.IllegalAccessException	constructor	<init>	()V	public			none	missing
 java.lang.IllegalAccessException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
@@ -439,7 +439,7 @@ java.lang.String	method	toUpperCase	()Ljava/lang/String;	public			latin1-case-co
 java.lang.String	method	trim	()Ljava/lang/String;	public			trim-ascii-controls	partial
 java.lang.String	method	valueOf	(C)Ljava/lang/String;	public static			copy-units	complete
 java.lang.String	method	valueOf	(D)Ljava/lang/String;	public static			decimal-format	partial
-java.lang.String	method	valueOf	(F)Ljava/lang/String;	public static			none	missing
+java.lang.String	method	valueOf	(F)Ljava/lang/String;	public static			decimal-format	partial
 java.lang.String	method	valueOf	(I)Ljava/lang/String;	public static			signed-int-format	complete
 java.lang.String	method	valueOf	(J)Ljava/lang/String;	public static			signed-long-format	complete
 java.lang.String	method	valueOf	(Ljava/lang/Object;)Ljava/lang/String;	public static			none	missing

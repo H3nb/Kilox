@@ -683,6 +683,33 @@ impl DoubleTextCall {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FloatTextCall {
+    ToString,
+}
+
+impl FloatTextCall {
+    fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        match (owner, name, descriptor) {
+            (FLOAT_CLASS_NAME, b"toString", b"(F)Ljava/lang/String;")
+            | (b"java/lang/String", b"valueOf", b"(F)Ljava/lang/String;") => Some(Self::ToString),
+            _ => None,
+        }
+    }
+
+    fn parameters(self) -> &'static [ValueType] {
+        match self {
+            Self::ToString => &[ValueType::Float],
+        }
+    }
+
+    fn result(self) -> ValueType {
+        match self {
+            Self::ToString => ValueType::Reference(ClassId::String),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScalarBitsCall {
     FloatToIntBits,
     IntBitsToFloat,
@@ -755,6 +782,7 @@ enum Op {
     Random(random::Primitive),
     RandomBoundCheck,
     DoubleText(DoubleTextCall),
+    FloatText(FloatTextCall),
     ScalarBits(ScalarBitsCall),
     BoxedIntegral(boxed_integral::Call),
     Math(MathCall),
@@ -3441,6 +3469,19 @@ impl MethodProgram {
                     out.stack.push(verification_value_type(call.result()));
                     vec![index + 1]
                 }
+                Op::FloatText(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    out.stack.push(verification_value_type(call.result()));
+                    vec![index + 1]
+                }
                 Op::ScalarBits(call) => {
                     if pop_type(&mut out.stack, instruction.pc)?
                         != verification_value_type(call.parameter())
@@ -5987,6 +6028,10 @@ impl IntProgram {
                             instruction.op = Op::DoubleText(call);
                             continue;
                         }
+                        if let Some(call) = FloatTextCall::resolve(owner, target_name, descriptor) {
+                            instruction.op = Op::FloatText(call);
+                            continue;
+                        }
                         if let Some(call) =
                             StringCall::resolve_static(owner, target_name, descriptor)
                         {
@@ -8241,6 +8286,10 @@ fn prepare_bundle_program(
                     }
                     if let Some(call) = DoubleTextCall::resolve(target_owner, name, descriptor) {
                         instruction.op = Op::DoubleText(call);
+                        continue;
+                    }
+                    if let Some(call) = FloatTextCall::resolve(target_owner, name, descriptor) {
+                        instruction.op = Op::FloatText(call);
                         continue;
                     }
                     if let Some(call) = StringCall::resolve_static(target_owner, name, descriptor) {
@@ -11143,6 +11192,15 @@ impl IntMachine {
         }
     }
 
+    fn call_float_text(&mut self, argument: Value) -> Result<Value, StringFault> {
+        let Value::Float(bits) = argument else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let units = double_text::format_float(bits)?;
+        let value = JavaString::from_owned_units(units)?;
+        self.allocate_string(value, false).map(Value::Object)
+    }
+
     fn call_scalar_bits(
         &self,
         call: ScalarBitsCall,
@@ -12241,7 +12299,7 @@ impl IntMachine {
         }
         if matches!(
             instruction.op,
-            Op::DoubleText(_) | Op::ScalarBits(_) | Op::BoxedIntegral(_)
+            Op::DoubleText(_) | Op::FloatText(_) | Op::ScalarBits(_) | Op::BoxedIntegral(_)
         ) {
             let stack = &self.frames[current].stack;
             let count = match instruction.op {
@@ -12253,6 +12311,7 @@ impl IntMachine {
             arguments[..count].copy_from_slice(&stack[start..]);
             let result = match instruction.op {
                 Op::DoubleText(call) => self.call_double_text(call, arguments[0]),
+                Op::FloatText(_) => self.call_float_text(arguments[0]),
                 Op::ScalarBits(call) => self
                     .call_scalar_bits(call, arguments[0])
                     .map_err(StringFault::Host),
@@ -13144,6 +13203,7 @@ impl IntMachine {
             | Op::Random(_)
             | Op::RandomBoundCheck
             | Op::DoubleText(_)
+            | Op::FloatText(_)
             | Op::ScalarBits(_)
             | Op::BoxedIntegral(_)
             | Op::StringInit(_)
@@ -16484,6 +16544,7 @@ fn uses_strings(program: &IntProgram) -> bool {
                     Op::StringLiteral(_)
                         | Op::StringCall(_)
                         | Op::DoubleText(_)
+                        | Op::FloatText(_)
                         | Op::StringInit(_)
                 )
                     || matches!(i.op, Op::BoxedIntegral(call) if call.result() == ValueType::Reference(ClassId::String))
@@ -16771,6 +16832,7 @@ fn uses_floats(program: &IntProgram) -> bool {
                     matches!(instruction.op, Op::Math(call) if call.value_type() == ValueType::Float)
                         || matches!(instruction.op, Op::BoxedIntegral(call) if call.result() == ValueType::Float)
                         || matches!(instruction.op, Op::ScalarBits(call) if call.uses_float())
+                        || matches!(instruction.op, Op::FloatText(_))
                         || matches!(
                         instruction.op,
                         Op::PushFloat(_)

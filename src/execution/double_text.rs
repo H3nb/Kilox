@@ -254,7 +254,7 @@ impl fmt::Write for FixedText {
 
 #[cfg(test)]
 mod tests {
-    use super::{format, parse};
+    use super::{format, format_float, parse};
 
     fn units(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
@@ -329,6 +329,35 @@ mod tests {
             let value = f64::from_bits(bits);
             let printed = format(bits).unwrap();
             assert_eq!(parse(&printed).unwrap(), Some(value.to_bits()));
+        }
+    }
+
+    #[test]
+    fn float_formatting_uses_binary32_shortest_values_and_cldc_notation() {
+        for (bits, expected) in [
+            (0x0000_0000, "0.0"),
+            (0x8000_0000, "-0.0"),
+            (0x3a83_126f, "0.001"),
+            (0x3a83_126e, "9.999999E-4"),
+            (0x38d1_b717, "1.0E-4"),
+            (9_999_999.0f32.to_bits(), "9999999.0"),
+            (10_000_000.0f32.to_bits(), "1.0E7"),
+            (0x4b18_9681, "1.0000001E7"),
+            (0x3f80_0001, "1.0000001"),
+            (0x3f7f_ffff, "0.99999994"),
+            (0x0000_0001, "1.4E-45"),
+            (f32::MIN_POSITIVE.to_bits(), "1.1754944E-38"),
+            (f32::MAX.to_bits(), "3.4028235E38"),
+            (0x7f80_0000, "Infinity"),
+            (0xff80_0000, "-Infinity"),
+            (0x7fc0_0000, "NaN"),
+            (0xff80_0001, "NaN"),
+        ] {
+            let actual = text(&format_float(bits).unwrap());
+            assert_eq!(actual, expected, "bits {bits:08x}");
+            if bits & 0x7f80_0000 != 0x7f80_0000 {
+                assert_eq!(actual.parse::<f32>().unwrap().to_bits(), bits);
+            }
         }
     }
 }

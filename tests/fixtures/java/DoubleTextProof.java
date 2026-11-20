@@ -2,17 +2,57 @@
 // Original fixture for CLDC 1.1 scalar floating conversion contracts.
 public final class DoubleTextProof {
     private static String formatted;
+    private static String formattedFloat;
     private static Object parseFault;
 
     public DoubleTextProof() {
     }
 
     public static int observer() {
-        return 17;
+        if (formattedFloat == null && !floatText()) {
+            return 0;
+        }
+        return formattedFloat != null && same(formattedFloat, "1.0000001") ? 17 : 0;
     }
 
     private static boolean same(String actual, String expected) {
         return expected.equals(actual);
+    }
+
+    private static boolean floatText() {
+        float positiveZero = Float.intBitsToFloat(0x00000000);
+        float negativeZero = Float.intBitsToFloat(0x80000000);
+        float positiveInfinity = 1.0f / positiveZero;
+        float negativeInfinity = 1.0f / negativeZero;
+        float notANumber = positiveZero / positiveZero;
+        float previousToOne = Float.intBitsToFloat(0x3f7fffff);
+        float nextToOne = Float.intBitsToFloat(0x3f800001);
+        float belowDecimalThreshold = Float.intBitsToFloat(0x3a83126e);
+        float aboveScientificThreshold = Float.intBitsToFloat(0x4b189681);
+        float minimumSubnormal = Float.intBitsToFloat(0x00000001);
+        float evenLowerTie = 1.000000059604644775390625f;
+        float evenUpperTie = 1.000000178813934326171875f;
+
+        formattedFloat = Float.toString(nextToOne);
+        return same(Float.toString(positiveZero), "0.0")
+                && same(String.valueOf(negativeZero), "-0.0")
+                && same(Float.toString(positiveInfinity), "Infinity")
+                && same(String.valueOf(negativeInfinity), "-Infinity")
+                && same(Float.toString(notANumber), "NaN")
+                && same(Float.toString(0.001f), "0.001")
+                && same(Float.toString(belowDecimalThreshold), "9.999999E-4")
+                && same(String.valueOf(0.0001f), "1.0E-4")
+                && same(Float.toString(9999999.0f), "9999999.0")
+                && same(String.valueOf(10000000.0f), "1.0E7")
+                && same(String.valueOf(aboveScientificThreshold), "1.0000001E7")
+                && same(Float.toString(previousToOne), "0.99999994")
+                && same(formattedFloat, "1.0000001")
+                && same(Float.toString(minimumSubnormal), "1.4E-45")
+                && same(Float.toString(Float.MAX_VALUE), "3.4028235E38")
+                && Float.floatToIntBits(evenLowerTie) == 0x3f800000
+                && Float.floatToIntBits(evenUpperTie) == 0x3f800002
+                && same(Float.toString(evenLowerTie), "1.0")
+                && same(String.valueOf(evenUpperTie), "1.0000002");
     }
 
     private static boolean bitConversions() {
@@ -48,7 +88,7 @@ public final class DoubleTextProof {
     }
 
     public static int answer() {
-        if (bitAnswer() != 42) {
+        if (bitAnswer() != 42 || !floatText()) {
             return 0;
         }
         double signed = Double.parseDouble("-12.5");
