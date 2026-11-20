@@ -530,6 +530,36 @@ pub(super) fn allocation_need(
                 .map_or(0, |info| (info.name.len() + 10) * 2);
             AllocationNeed::String(bytes)
         }
+        ClassCall::NewInstance
+            if machine.object_record_limit == LARGE_MIDLET_HEAP_OBJECT_RECORDS =>
+        {
+            let Some(caller) = machine
+                .program
+                .methods
+                .get(frame.method)
+                .map(|method| method.owner)
+            else {
+                return AllocationNeed::Object;
+            };
+            let Some(receiver) = frame.stack.last().copied() else {
+                return AllocationNeed::Object;
+            };
+            let Ok(class) = machine.mirror_type(receiver) else {
+                return AllocationNeed::Object;
+            };
+            if factory_target(environment, class, caller).is_err() {
+                return AllocationNeed::Object;
+            }
+            if matches!(class, ClassId::User(_)) {
+                let fields = environment
+                    .class(class)
+                    .map_or(0, |info| info.instance_layout.len());
+                AllocationNeed::ObjectFields(fields)
+            } else {
+                AllocationNeed::Object
+            }
+        }
+        ClassCall::NewInstance => AllocationNeed::Object,
         _ => AllocationNeed::Object,
     }
 }

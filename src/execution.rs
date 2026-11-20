@@ -85,6 +85,8 @@ const MAX_METHODS: usize = 64;
 const MAX_OBJECTS: usize = DEFAULT_HEAP_OBJECT_RECORDS;
 pub(crate) const DEFAULT_HEAP_OBJECT_RECORDS: usize = 64;
 pub(crate) const EXPANDED_MIDLET_HEAP_OBJECT_RECORDS: usize = 256;
+pub(crate) const LARGE_MIDLET_HEAP_OBJECT_RECORDS: usize = 4_096;
+pub(crate) const LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS: usize = 262_144;
 const MAX_ARRAY_ELEMENTS: usize = 1_048_576;
 const MAX_ARRAY_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_ARRAY_CHECKPOINT_BYTES: usize = 8 * 1024 * 1024;
@@ -185,6 +187,7 @@ const SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION: u16 = 16;
 const SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION: u16 = 18;
 const SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION: u16 = 51;
+const SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION: u16 = 53;
 const MIDLET_STATE_CHANGE_EXCEPTION: &[u8] =
     b"javax/microedition/midlet/MIDletStateChangeException";
 pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
@@ -1060,7 +1063,12 @@ impl ArrayKind {
     }
 
     fn element_limit(self, object_record_limit: usize) -> usize {
-        if self == Self::Byte && object_record_limit == EXPANDED_MIDLET_HEAP_OBJECT_RECORDS {
+        if self == Self::Byte
+            && matches!(
+                object_record_limit,
+                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS | LARGE_MIDLET_HEAP_OBJECT_RECORDS
+            )
+        {
             MAX_ARRAY_PAYLOAD_BYTES
         } else {
             MAX_ARRAY_ELEMENTS
@@ -9498,6 +9506,7 @@ fn runtime_value_assignable(
 pub enum ExecutionError {
     CallDepthExceeded,
     ObjectLimitExceeded,
+    UserInstanceFieldLimitExceeded,
     ObjectIdExhausted,
     InvalidHeapState,
     ArrayLimitExceeded,
@@ -9602,6 +9611,21 @@ enum ObjectBody {
         font: Option<ObjectId>,
     },
     Font(font::FontSpec),
+}
+
+fn user_instance_field_slot_limit(object_record_limit: usize) -> Option<usize> {
+    (object_record_limit == LARGE_MIDLET_HEAP_OBJECT_RECORDS)
+        .then_some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
+}
+
+fn user_instance_field_slots(objects: &[ObjectRecord]) -> Option<usize> {
+    objects.iter().try_fold(0usize, |total, object| {
+        if matches!(object.class, ClassId::User(_)) {
+            total.checked_add(object.instance_fields()?.len())
+        } else {
+            Some(total)
+        }
+    })
 }
 
 fn distinct_objects_mut(
@@ -10497,6 +10521,18 @@ impl IntMachine {
             .class_environment
             .class(class)
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        if let Some(limit) = user_instance_field_slot_limit(self.object_record_limit) {
+            if matches!(class, ClassId::User(_)) {
+                let used = user_instance_field_slots(&self.objects)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                if used
+                    .checked_add(info.instance_layout.len())
+                    .is_none_or(|total| total > limit)
+                {
+                    return Err(ExecutionError::UserInstanceFieldLimitExceeded);
+                }
+            }
+        }
         let mut fields = Vec::with_capacity(info.instance_layout.len());
         for field_id in &info.instance_layout {
             let field = self
@@ -13269,8 +13305,10 @@ impl SchedulerMachine {
         object_record_limit: usize,
     ) -> Result<Self, PrepareError> {
         if object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS
-            && (object_record_limit != EXPANDED_MIDLET_HEAP_OBJECT_RECORDS
-                || program.class_environment.class(ClassId::Midlet).is_none())
+            && (!matches!(
+                object_record_limit,
+                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS | LARGE_MIDLET_HEAP_OBJECT_RECORDS
+            ) || program.class_environment.class(ClassId::Midlet).is_none())
         {
             return Err(error(
                 0,
@@ -15999,6 +16037,20 @@ fn decode_object_record(
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
+    if matches!(class, ClassId::User(_)) {
+        if let Some(limit) = user_instance_field_slot_limit(budget.object_record_limit) {
+            let field_slots = environment
+                .class(class)
+                .ok_or(CheckpointError::InvalidObjectGraph)?
+                .instance_layout
+                .len();
+            budget.user_instance_field_slots = budget
+                .user_instance_field_slots
+                .checked_add(field_slots)
+                .filter(|total| *total <= limit)
+                .ok_or(CheckpointError::InputTooLarge)?;
+        }
+    }
     let body = if class == ClassId::PackageInputStream {
         ObjectBody::PackageInput(package_input::State::decode(reader)?)
     } else if class == ClassId::String {
@@ -16631,6 +16683,7 @@ impl HeapFeatures {
 
 struct HeapDecodeBudget {
     object_record_limit: usize,
+    user_instance_field_slots: usize,
     array_bytes: usize,
     image_bytes: usize,
     string_bytes: usize,
@@ -16642,6 +16695,7 @@ impl Default for HeapDecodeBudget {
     fn default() -> Self {
         Self {
             object_record_limit: DEFAULT_HEAP_OBJECT_RECORDS,
+            user_instance_field_slots: 0,
             array_bytes: 0,
             image_bytes: 0,
             string_bytes: 0,
@@ -16765,6 +16819,7 @@ fn scheduler_checkpoint_has_canvas_viewport(program: &IntProgram, version: u16) 
         SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION
     ) && ui::uses_canvas_viewport(program)
 }
 
@@ -16773,10 +16828,12 @@ fn scheduler_runtime_version_with_heap_limit(
     identity: &ProgramIdentity,
     object_record_limit: usize,
 ) -> u16 {
-    if object_record_limit == EXPANDED_MIDLET_HEAP_OBJECT_RECORDS {
-        SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
-    } else {
-        scheduler_runtime_version(program, identity)
+    match object_record_limit {
+        EXPANDED_MIDLET_HEAP_OBJECT_RECORDS => {
+            SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
+        }
+        LARGE_MIDLET_HEAP_OBJECT_RECORDS => SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION,
+        _ => scheduler_runtime_version(program, identity),
     }
 }
 
@@ -16869,6 +16926,7 @@ fn is_midlet_runtime_version(version: u16) -> bool {
             | SCHEDULER_CHECKPOINT_MIDLET_REFUSAL_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION
     )
 }
 
@@ -17188,6 +17246,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
             | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -17271,6 +17330,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
             | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
+            | SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -18877,6 +18937,11 @@ fn validate_object_graph(
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
+    if let Some(limit) = user_instance_field_slot_limit(object_record_limit) {
+        if user_instance_field_slots(objects).ok_or(CheckpointError::InvalidObjectGraph)? > limit {
+            return Err(CheckpointError::InputTooLarge);
+        }
+    }
     class_reflection::validate_mirrors(&program.class_environment, objects)?;
     if list::uses(program) && !list::valid_constant(program, static_fields, objects) {
         return Err(CheckpointError::InvalidObjectGraph);
@@ -19559,6 +19624,317 @@ fn promote_frame_reference(frame: &mut IntFrame, id: ObjectId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn large_field_program(field_count: usize, with_midlet: bool) -> IntProgram {
+        let mut environment = ClassEnvironment::one_user_class(b"LargeFieldGuest");
+        if with_midlet {
+            environment.enable_midlet();
+            environment.users[0].superclass = Some(ClassId::Midlet);
+        }
+        let fields: Vec<_> = (0..field_count)
+            .map(|slot| FieldProgram {
+                owner: ClassId::User(0),
+                name: b"field".to_vec(),
+                descriptor: b"I".to_vec(),
+                value_type: ValueType::Int,
+                constant_value: None,
+                access_flags: 0x0001,
+                is_static: false,
+                slot,
+            })
+            .collect();
+        environment.users[0].instance_field_count = fields.len();
+        environment.users[0].instance_layout = (0..fields.len()).collect();
+        environment.users[0].declared_fields = (0..fields.len()).collect();
+
+        let methods = if with_midlet {
+            vec![
+                MethodProgram {
+                    instructions: vec![
+                        Instruction {
+                            pc: 0,
+                            op: Op::AllocateObject(ClassId::User(0)),
+                        },
+                        Instruction { pc: 1, op: Op::Pop },
+                        Instruction {
+                            pc: 2,
+                            op: Op::Push(0),
+                        },
+                        Instruction {
+                            pc: 3,
+                            op: Op::ReturnInt,
+                        },
+                    ],
+                    code_len: 4,
+                    max_stack: 1,
+                    max_locals: 0,
+                    parameters: Vec::new(),
+                    return_type: ReturnType::Int,
+                    owner: ClassId::User(0),
+                    access_flags: 0x0009,
+                    is_static: true,
+                    constructor: false,
+                    name: b"allocate".to_vec(),
+                    descriptor: b"()I".to_vec(),
+                    exception_handlers: Vec::new(),
+                    native_hook: None,
+                    switches: Vec::new(),
+                },
+                MethodProgram {
+                    instructions: vec![
+                        Instruction {
+                            pc: 0,
+                            op: Op::Push(0),
+                        },
+                        Instruction {
+                            pc: 1,
+                            op: Op::ReturnInt,
+                        },
+                    ],
+                    code_len: 2,
+                    max_stack: 1,
+                    max_locals: 0,
+                    parameters: Vec::new(),
+                    return_type: ReturnType::Int,
+                    owner: ClassId::User(0),
+                    access_flags: 0x0009,
+                    is_static: true,
+                    constructor: false,
+                    name: b"idle".to_vec(),
+                    descriptor: b"()I".to_vec(),
+                    exception_handlers: Vec::new(),
+                    native_hook: None,
+                    switches: Vec::new(),
+                },
+            ]
+        } else {
+            Vec::new()
+        };
+        IntProgram {
+            methods,
+            entry: 0,
+            entries: if with_midlet { vec![0, 1] } else { Vec::new() },
+            fields,
+            call_sites: Vec::new(),
+            class_environment: environment,
+            string_literals: Vec::new(),
+            checkpoint_identity: None,
+        }
+    }
+
+    #[test]
+    fn large_user_instance_field_limit_rejects_without_heap_mutation() {
+        let program = large_field_program(8_192, false);
+        let mut machine = IntMachine::without_frames_with_object_record_limit(
+            program,
+            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+        );
+        let count_per_object = 8_192;
+        for _ in 0..(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS / count_per_object) {
+            machine.allocate_object(ClassId::User(0)).unwrap();
+        }
+        assert_eq!(
+            user_instance_field_slots(&machine.objects),
+            Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
+        );
+        let object_count = machine.objects.len();
+        let next_object_id = machine.next_object_id;
+        assert_eq!(
+            machine.allocate_object(ClassId::User(0)),
+            Err(ExecutionError::UserInstanceFieldLimitExceeded)
+        );
+        assert_eq!(machine.objects.len(), object_count);
+        assert_eq!(machine.next_object_id, next_object_id);
+    }
+
+    #[test]
+    fn large_profile_admits_4096_records_then_rejects_atomically() {
+        let program = large_field_program(0, false);
+        let mut machine = IntMachine::without_frames_with_object_record_limit(
+            program,
+            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+        );
+        for _ in 0..LARGE_MIDLET_HEAP_OBJECT_RECORDS {
+            machine.allocate_object(ClassId::User(0)).unwrap();
+        }
+        assert_eq!(machine.object_count(), LARGE_MIDLET_HEAP_OBJECT_RECORDS);
+        let next_object_id = machine.next_object_id;
+        assert_eq!(
+            machine.allocate_object(ClassId::User(0)),
+            Err(ExecutionError::ObjectLimitExceeded)
+        );
+        assert_eq!(machine.object_count(), LARGE_MIDLET_HEAP_OBJECT_RECORDS);
+        assert_eq!(machine.next_object_id, next_object_id);
+    }
+
+    #[test]
+    fn large_user_instance_field_pressure_collects_reclaimable_objects() {
+        let program = large_field_program(8_192, true);
+        let mut machine = SchedulerMachine::new_with_object_record_limit(
+            program,
+            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+        )
+        .unwrap();
+        let baseline_objects = machine.object_count();
+        for _ in 0..(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS / 8_192) {
+            machine.engine.allocate_object(ClassId::User(0)).unwrap();
+        }
+        assert_eq!(
+            user_instance_field_slots(&machine.engine.objects),
+            Some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
+        );
+        assert_eq!(
+            machine.step(),
+            SchedulerStep::GarbageCollected { objects: 32 }
+        );
+        assert_eq!(machine.object_count(), baseline_objects);
+        assert_eq!(user_instance_field_slots(&machine.engine.objects), Some(0));
+        assert!(matches!(machine.step(), SchedulerStep::Advanced { .. }));
+        assert_eq!(
+            user_instance_field_slots(&machine.engine.objects),
+            Some(8_192)
+        );
+    }
+
+    #[test]
+    fn large_reflective_allocation_pressure_collects_reclaimable_fields() {
+        let mut program = large_field_program(0, true);
+        let target_id = ClassId::User(1);
+        let field_count = 8_191;
+        let field_start = program.fields.len();
+        let mut target = program.class_environment.users[0].clone();
+        target.id = target_id;
+        target.name = b"LargeReflectiveTarget".to_vec();
+        target.superclass = Some(ClassId::Object);
+        target.instance_field_count = field_count;
+        target.instance_layout = (field_start..field_start + field_count).collect();
+        target.declared_fields = target.instance_layout.clone();
+        target.methods.push(MethodDeclaration {
+            name: b"<init>".to_vec(),
+            descriptor: b"()V".to_vec(),
+            access_flags: 0x0001,
+            program_method: Some(2),
+        });
+        program
+            .class_environment
+            .by_name
+            .insert(target.name.clone(), target_id);
+        program.class_environment.users.push(target);
+        program
+            .fields
+            .extend((0..field_count).map(|slot| FieldProgram {
+                owner: target_id,
+                name: b"field".to_vec(),
+                descriptor: b"I".to_vec(),
+                value_type: ValueType::Int,
+                constant_value: None,
+                access_flags: 0x0001,
+                is_static: false,
+                slot,
+            }));
+        class_reflection::register_classes(&mut program.class_environment);
+        class_reflection::ensure_field(&mut program.class_environment, &mut program.fields, 0)
+            .unwrap();
+        program
+            .class_environment
+            .reflection_factories
+            .insert(target_id, 0);
+        program.methods[0].instructions[0].op = Op::ClassCall(ClassCall::NewInstance);
+
+        let mut machine = SchedulerMachine::new_with_object_record_limit(
+            program,
+            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+        )
+        .unwrap();
+        let mirror = machine.engine.allocate_object(ClassId::Class).unwrap();
+        let mirror_record = machine.engine.objects.last_mut().unwrap();
+        mirror_record.instance_fields_mut().unwrap()[0] =
+            Value::Int(i32::from(class_tag(target_id)));
+        mirror_record.construction_complete = true;
+        let frame = machine.contexts[0].frames.last_mut().unwrap();
+        frame.stack.push(Value::Object(mirror));
+        for _ in 0..(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS / field_count) {
+            machine.engine.allocate_object(target_id).unwrap();
+        }
+
+        let frame = machine.contexts[0].frames.last().unwrap();
+        let need = gc::allocation_need(&machine.engine, frame, None).unwrap();
+        assert!(matches!(need, gc::AllocationNeed::ObjectFields(n) if n == field_count));
+        assert!(gc::under_pressure(&machine.engine, need));
+        assert_eq!(
+            machine.step(),
+            SchedulerStep::GarbageCollected { objects: 32 }
+        );
+        assert_eq!(user_instance_field_slots(&machine.engine.objects), Some(0));
+
+        let frame = machine.contexts[0].frames.last_mut().unwrap();
+        frame.stack.clear();
+        frame.stack.push(Value::Null);
+        let need = gc::allocation_need(&machine.engine, frame, None).unwrap();
+        assert!(matches!(need, gc::AllocationNeed::Object));
+        frame.stack[0] = Value::Object(mirror);
+        machine
+            .engine
+            .program
+            .class_environment
+            .reflection_factories
+            .remove(&target_id);
+        let need = gc::allocation_need(&machine.engine, frame, None).unwrap();
+        assert!(matches!(need, gc::AllocationNeed::Object));
+    }
+
+    #[test]
+    fn large_checkpoint_field_budget_rejects_before_decoding_excess_slots() {
+        let program = large_field_program(8_192, false);
+        let features = HeapFeatures::of(&program);
+        let mut machine = IntMachine::without_frames_with_object_record_limit(
+            program.clone(),
+            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+        );
+        for _ in 0..(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS / 8_192) {
+            machine.allocate_object(ClassId::User(0)).unwrap();
+        }
+        let mut budget = HeapDecodeBudget {
+            object_record_limit: LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+            ..Default::default()
+        };
+        for (index, object) in machine.objects.iter().enumerate() {
+            let mut writer = CheckpointWriter::new(1_000_000);
+            encode_object_record(&mut writer, index + 1, object, features).unwrap();
+            let mut reader = CheckpointReader::new(&writer.bytes);
+            let decoded = decode_object_record(
+                &mut reader,
+                index + 1,
+                &program.class_environment,
+                features,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(decoded, *object);
+        }
+
+        let excess = ObjectRecord {
+            id: ObjectId(machine.next_object_id),
+            class: ClassId::User(0),
+            construction_complete: false,
+            throwable_trace: None,
+            body: ObjectBody::Instance(vec![Value::Int(0); 8_192]),
+        };
+        let mut writer = CheckpointWriter::new(100_000);
+        encode_object_record(&mut writer, 33, &excess, features).unwrap();
+        let mut reader = CheckpointReader::new(&writer.bytes);
+        assert_eq!(
+            decode_object_record(
+                &mut reader,
+                33,
+                &program.class_environment,
+                features,
+                &mut budget,
+            ),
+            Err(CheckpointError::InputTooLarge)
+        );
+        assert_eq!(reader.offset, 5);
+    }
 
     #[test]
     fn optional_random_bootstrap_keeps_existing_typed_array_identity() {

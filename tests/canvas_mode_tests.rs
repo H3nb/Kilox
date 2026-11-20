@@ -163,7 +163,11 @@ fn game_canvas_mode_resizes_and_clips_before_paint_across_processes() {
 
 #[test]
 fn package_resource_support_preserves_full_screen_state_at_restore() {
-    for profile in [MidletHeapProfile::Legacy, MidletHeapProfile::Expanded] {
+    for profile in [
+        MidletHeapProfile::Legacy,
+        MidletHeapProfile::Expanded,
+        MidletHeapProfile::Large,
+    ] {
         let mut source = runtime_with_resources(true, profile);
         source.run(2_000).unwrap();
         source.request_start().unwrap();

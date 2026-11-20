@@ -63,10 +63,14 @@ versioned primary source before claiming support.
 One VM owns the shared guest heap, class/static state, virtual clock, monitor
 table, host-event boundary, and a bounded table of logical threads. The default
 heap limit is 64 simultaneous object records. A MIDlet may opt into the
-bounded 256-record profile; its monitor table grows to the same capacity. Keep
-the VM-wide 64-frame limit, add a 64-record logical-thread limit, and retain
-the 1 MiB checkpoint cap. A blocked
-context may have linked indexes in more than one queue (for example, an
+bounded 256-record profile or a 4096-record profile; each monitor table grows
+to the selected record capacity. The 4096-record profile additionally caps
+aggregate user-class instance fields at 262,144 slots. This counts field slots
+in guest user objects, not arrays or VM-owned UI/resource bodies. Keep the
+VM-wide 64-frame limit, add a 64-record logical-thread limit, and preserve the
+feature-dependent checkpoint byte limits described in the
+[WP03 contract](wp03-checkpoint-contract.md). A blocked context may have linked
+indexes in more than one queue (for example, an
 `Object.wait` wait-set entry and its timeout timer); each individual index is
 bounded by the 64-thread limit. Existing method, code, local and operand-stack
 limits remain in force. Frames remain subject to the aggregate VM-wide cap, so

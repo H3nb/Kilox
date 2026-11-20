@@ -324,6 +324,24 @@ fn expanded_midlet_heap_reads_large_resource_into_checkpointed_guest_array() {
 }
 
 #[test]
+fn large_midlet_heap_keeps_the_expanded_byte_array_budget() {
+    let mut vm = heap_profile_runtime(MidletHeapProfile::Large);
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    for _ in 0..4_096 {
+        if int_field(&vm, ARRAY_MIDLET, b"phase") == 1 {
+            break;
+        }
+        vm.step().unwrap();
+    }
+    assert_eq!(int_field(&vm, ARRAY_MIDLET, b"phase"), 1);
+    assert_resource_array(&vm);
+    let image = vm.checkpoint().unwrap();
+    assert!(image.len() > LARGE_RESOURCE_LENGTH);
+    finish_expanded_array(&mut vm);
+}
+
+#[test]
 fn legacy_midlet_heap_rejects_the_same_large_guest_array() {
     let mut vm = heap_profile_runtime(MidletHeapProfile::Legacy);
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);

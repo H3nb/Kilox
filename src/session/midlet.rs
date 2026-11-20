@@ -38,6 +38,8 @@ pub enum MidletHeapProfile {
     Legacy,
     /// A 256-record heap that permits a byte array to use the 4 MiB array budget.
     Expanded,
+    /// A 4096-record heap with a 262144-slot budget for user-class instances.
+    Large,
 }
 
 impl MidletHeapProfile {
@@ -46,6 +48,15 @@ impl MidletHeapProfile {
         match self {
             Self::Legacy => crate::execution::DEFAULT_HEAP_OBJECT_RECORDS,
             Self::Expanded => crate::execution::EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
+            Self::Large => crate::execution::LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+        }
+    }
+
+    /// Returns the profile-specific aggregate user-instance field-slot cap.
+    pub const fn max_user_instance_field_slots(self) -> Option<usize> {
+        match self {
+            Self::Large => Some(crate::execution::LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS),
+            Self::Legacy | Self::Expanded => None,
         }
     }
 }

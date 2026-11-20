@@ -215,30 +215,36 @@ pub(super) fn plan(
         return Ok(None);
     }
     let mut arrays_at_level = 1usize;
-    let mut objects = 0;
-    let mut bytes = 0;
+    let mut objects = 0usize;
+    let mut bytes = 0usize;
     for (dimension, &count) in counts.iter().enumerate() {
         let length = length(count) as usize;
         let kind = ArrayKind::of_class(class).expect("verified array class");
         if length > kind.element_limit(object_record_limit) {
             return Err(ExecutionError::ArrayLimitExceeded);
         }
-        objects += arrays_at_level;
-        if objects > object_record_limit {
-            return Err(ExecutionError::ObjectLimitExceeded);
-        }
-        let elements = arrays_at_level * length;
-        bytes += elements * kind.element_bytes();
-        if bytes > MAX_ARRAY_PAYLOAD_BYTES {
-            return Err(ExecutionError::ArrayLimitExceeded);
-        }
-        if elements == 0 || dimension + 1 == counts.len() {
+        objects = objects
+            .checked_add(arrays_at_level)
+            .filter(|count| *count <= object_record_limit)
+            .ok_or(ExecutionError::ObjectLimitExceeded)?;
+        let has_children = dimension + 1 < counts.len();
+        let elements = arrays_at_level
+            .checked_mul(length)
+            .ok_or(ExecutionError::ArrayLimitExceeded)?;
+        let dimension_bytes = elements
+            .checked_mul(kind.element_bytes())
+            .ok_or(ExecutionError::ArrayLimitExceeded)?;
+        bytes = bytes
+            .checked_add(dimension_bytes)
+            .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
+            .ok_or(ExecutionError::ArrayLimitExceeded)?;
+        if elements == 0 || !has_children {
             break;
         }
-        arrays_at_level = elements;
-        if arrays_at_level > object_record_limit {
+        if elements > object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
+        arrays_at_level = elements;
         class = environment
             .reference_component(class)
             .expect("verified array rank");
@@ -283,7 +289,12 @@ impl IntMachine {
         else {
             return Ok(None);
         };
-        if self.objects.len() + object_count > self.object_record_limit {
+        if self
+            .objects
+            .len()
+            .checked_add(object_count)
+            .is_none_or(|total| total > self.object_record_limit)
+        {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         if gc::under_pressure(

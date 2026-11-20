@@ -41,6 +41,14 @@ Restore derives the expected token from the target runtime, so images cannot
 cross between the default and expanded profiles. Existing default-profile
 images remain readable without migration.
 
+The opt-in large MIDlet heap profile uses scheduler runtime token 53 and allows
+at most 4,096 object records. It retains the expanded 4 MiB array budget and
+caps aggregate user-class instance fields at 262,144 slots. Restore applies
+that field-slot bound before allocating decoded fields, alongside the existing
+object, monitor, UI-reference, array-payload, and image-size bounds. Token 53
+keeps large-profile images distinct from both default and expanded images;
+resource-stream and Canvas-viewport checkpoint payloads remain composable.
+
 The container and checkpoint protocol below are project policy; the JVMS does
 not define this format. The fixture is a useful core-state case because its
 current execution has several suspended guest callers, aliased guest objects,

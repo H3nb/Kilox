@@ -11,6 +11,7 @@ const MIDLET: &[u8] = include_bytes!("fixtures/compiled/HeapProfileMidlet.class"
 const OVERFLOW_MIDLET: &[u8] = include_bytes!("fixtures/compiled/HeapProfileOverflowMidlet.class");
 const NODE: &[u8] = include_bytes!("fixtures/compiled/HeapProfileNode.class");
 const TRANSFER: &str = "KILOX_MIDLET_HEAP_PROFILE_TRANSFER";
+const LARGE_TRANSFER: &str = "KILOX_MIDLET_LARGE_HEAP_TRANSFER";
 const MIDLET_CLASS: &[u8] = b"HeapProfileMidlet";
 const OVERFLOW_CLASS: &[u8] = b"HeapProfileOverflowMidlet";
 
@@ -115,6 +116,23 @@ fn restore_worker() {
     fs::write(path, vm.checkpoint().unwrap()).unwrap();
 }
 
+fn large_restore_worker() {
+    let Some(path) = std::env::var_os(LARGE_TRANSFER).map(PathBuf::from) else {
+        return;
+    };
+    let image = fs::read(&path).unwrap();
+    let mut vm = launch(OVERFLOW_CLASS, MidletHeapProfile::Large);
+    vm.restore_checkpoint(&image).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(retained_nodes(&vm, OVERFLOW_CLASS), 300);
+    assert!(vm.session().scheduler().object_count() > 256);
+    assert!(
+        vm.session().scheduler().object_count() < MidletHeapProfile::Large.max_object_records()
+    );
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    fs::write(path, vm.checkpoint().unwrap()).unwrap();
+}
+
 #[test]
 fn expanded_heap_collects_and_restores_more_than_64_retained_records() {
     let mut vm = launch(MIDLET_CLASS, MidletHeapProfile::Expanded);
@@ -161,6 +179,71 @@ fn expanded_heap_collects_and_restores_more_than_64_retained_records() {
     assert!(legacy.restore_checkpoint(&image).is_err());
     assert_eq!(legacy.state(), Some(MidletState::Paused));
     assert_eq!(legacy.checkpoint().unwrap(), before);
+}
+
+#[test]
+fn large_profile_checkpoints_a_300_object_graph_and_rejects_other_profiles() {
+    assert_eq!(MidletHeapProfile::Large.max_object_records(), 4_096);
+    assert_eq!(
+        MidletHeapProfile::Large.max_user_instance_field_slots(),
+        Some(262_144)
+    );
+
+    let mut large = launch(OVERFLOW_CLASS, MidletHeapProfile::Large);
+    construct(&mut large);
+    start_to_completion(&mut large);
+    assert_eq!(retained_nodes(&large, OVERFLOW_CLASS), 300);
+    let large_count = large.session().scheduler().object_count();
+    assert!(large_count > MidletHeapProfile::Expanded.max_object_records());
+    assert!(large_count < MidletHeapProfile::Large.max_object_records());
+    let large_image = large.checkpoint().unwrap();
+
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "kilox-midlet-large-heap-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::write(&path, &large_image).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "large_restore_worker_process_entry",
+            "--nocapture",
+        ])
+        .env(LARGE_TRANSFER, &path)
+        .output();
+    let restored = fs::read(&path);
+    fs::remove_file(path).unwrap();
+    let child = child.unwrap();
+    assert!(
+        child.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr),
+    );
+    assert_eq!(restored.unwrap(), large_image);
+
+    for profile in [MidletHeapProfile::Legacy, MidletHeapProfile::Expanded] {
+        let mut other = launch(OVERFLOW_CLASS, profile);
+        construct(&mut other);
+        let before = other.checkpoint().unwrap();
+        assert!(other.restore_checkpoint(&large_image).is_err());
+        assert_eq!(other.state(), Some(MidletState::Paused));
+        assert_eq!(other.checkpoint().unwrap(), before);
+    }
+
+    let mut expanded = launch(OVERFLOW_CLASS, MidletHeapProfile::Expanded);
+    construct(&mut expanded);
+    let expanded_image = expanded.checkpoint().unwrap();
+    let mut large_target = launch(OVERFLOW_CLASS, MidletHeapProfile::Large);
+    construct(&mut large_target);
+    let before = large_target.checkpoint().unwrap();
+    assert!(large_target.restore_checkpoint(&expanded_image).is_err());
+    assert_eq!(large_target.state(), Some(MidletState::Paused));
+    assert_eq!(large_target.checkpoint().unwrap(), before);
 }
 
 fn run_to_object_limit(vm: &mut MidletRuntime<'_>, limit: usize) {
@@ -214,4 +297,9 @@ fn legacy_and_expanded_heap_limits_fail_atomically_at_their_own_bounds() {
 #[test]
 fn restore_worker_process_entry() {
     restore_worker();
+}
+
+#[test]
+fn large_restore_worker_process_entry() {
+    large_restore_worker();
 }

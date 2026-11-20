@@ -5,6 +5,7 @@ use super::*;
 
 pub(super) enum AllocationNeed {
     Object,
+    ObjectFields(usize),
     Array(usize),
     ArrayBatch { objects: usize, bytes: usize },
     String(usize),
@@ -180,8 +181,20 @@ pub(super) fn allocation_need(
             }
             Some(AllocationNeed::Object)
         }
-        Op::AllocateObject(_)
-        | Op::New(_)
+        Op::AllocateObject(class) => {
+            if matches!(class, ClassId::User(_)) {
+                Some(AllocationNeed::ObjectFields(
+                    program
+                        .class_environment
+                        .class(class)?
+                        .instance_layout
+                        .len(),
+                ))
+            } else {
+                Some(AllocationNeed::Object)
+            }
+        }
+        Op::New(_)
         | Op::Divide
         | Op::Remainder
         | Op::DivideLong
@@ -216,6 +229,13 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
     }
     match need {
         AllocationNeed::Object => false,
+        AllocationNeed::ObjectFields(requested) => {
+            user_instance_field_slot_limit(engine.object_record_limit).is_some_and(|limit| {
+                user_instance_field_slots(&engine.objects)
+                    .and_then(|used| used.checked_add(requested))
+                    .is_none_or(|total| total > limit)
+            })
+        }
         AllocationNeed::Audio(bytes) => media::audio_under_pressure(&engine.objects, bytes),
         AllocationNeed::String(requested) => engine
             .objects
