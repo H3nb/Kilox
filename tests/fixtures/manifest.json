@@ -2,6 +2,22 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/WallClockProof.class",
+      "source": "java/WallClockProof.java",
+      "source_sha256": "bce556f86c96747a013407d6c9fe3203f391c3008998b84e9903e40e235b5e86",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC System.currentTimeMillis and guest timer fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/wall-clock-classes tests/fixtures/java/WallClockProof.java; copy WallClockProof.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 446,
+      "sha256": "f420f6984bf1f3db2f715f61bbc75aea7b134a95f3654fcdfd09e89cf76cf179",
+      "expected": "waitAndRead returns 42 and records the Unix time before and after a one-millisecond Thread.sleep. A fresh process restores the paused thread and fractional wall clock, then reaches the same final checkpoint.",
+      "specification": "CLDC 1.1 System.currentTimeMillis and Thread.sleep API contracts. Clock sampling, host pacing and session checkpoint format are Kilox policy."
+    },
+    {
       "path": "compiled/StringBytesProof.class",
       "source": "java/StringBytesProof.java",
       "source_sha256": "d388cc4479756b14709488988ac47140b1745c3be3dbd60421bc6aa9209a1cf0",

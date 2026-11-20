@@ -343,6 +343,9 @@ impl SessionService {
 
 pub(crate) trait SessionServiceHandler {
     fn now_nanos(&self) -> u64;
+    fn current_time_millis(&self) -> Option<i64> {
+        None
+    }
     fn ui_input(&self) -> Option<crate::session::InputEvent> {
         None
     }
@@ -680,6 +683,7 @@ enum Op {
     StringBuffer(string_buffer::Call),
     DoubleText(DoubleTextCall),
     Math(MathCall),
+    CurrentTimeMillis,
     StringInit(StringConstructor),
     StringBufferInit,
     CommandCall(CommandCall),
@@ -3707,6 +3711,10 @@ impl MethodProgram {
                         }
                     }
                     out.stack.push(VerificationValue::Int);
+                    vec![index + 1]
+                }
+                Op::CurrentTimeMillis => {
+                    out.stack.push(VerificationValue::Long);
                     vec![index + 1]
                 }
                 Op::Call(target) => {
@@ -7916,6 +7924,21 @@ fn prepare_bundle_program(
                         instruction.op = Op::ArrayCopy;
                         continue;
                     }
+                    if (target_owner, name, descriptor)
+                        == (b"java/lang/System".as_slice(), b"currentTimeMillis", b"()J")
+                        && environment.id_for_name(target_owner).is_none()
+                    {
+                        if !allow_session_services {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "System.currentTimeMillis requires a package session",
+                                ),
+                            ));
+                        }
+                        instruction.op = Op::CurrentTimeMillis;
+                        continue;
+                    }
                     let symbolic_owner =
                         environment.id_for_name(target_owner).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
@@ -11179,6 +11202,20 @@ impl IntMachine {
                 .and_then(|context| context.session_services.take());
             return self.step_rms(current, call, instruction.pc, owns_monitor, services);
         }
+        if instruction.op == Op::CurrentTimeMillis {
+            let millis = scheduler
+                .as_ref()
+                .and_then(|context| context.session_services.as_deref())
+                .and_then(SessionServiceHandler::current_time_millis);
+            let Some(millis) = millis else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
+                return Step::Failed(ExecutionError::SessionServiceUnavailable);
+            };
+            let frame = &mut self.frames[current];
+            frame.stack.push(Value::Long(millis));
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if let Op::SessionCall(service) = instruction.op {
             let Some(context) = scheduler.as_mut() else {
                 self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
@@ -12460,6 +12497,7 @@ impl IntMachine {
             | Op::ReturnVoid
             | Op::Call(_)
             | Op::SessionCall(_)
+            | Op::CurrentTimeMillis
             | Op::MidletNotify(..)
             | Op::CallInstance(_)
             | Op::InitializeClass(_)
@@ -12669,6 +12707,15 @@ fn push_host_result(
 }
 
 impl SchedulerMachine {
+    pub(crate) fn uses_current_time_millis(&self) -> bool {
+        self.engine
+            .program
+            .methods
+            .iter()
+            .flat_map(|method| &method.instructions)
+            .any(|instruction| instruction.op == Op::CurrentTimeMillis)
+    }
+
     /// Create every launch context and root frame before any guest instruction
     /// can execute. The input must come from the multi-root reference preparer.
     pub fn new(program: IntProgram) -> Result<Self, PrepareError> {

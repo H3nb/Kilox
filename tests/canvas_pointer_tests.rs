@@ -134,3 +134,28 @@ fn pointer_callbacks_and_mixed_input_resume_in_a_fresh_process() {
         String::from_utf8_lossy(&child.stderr)
     );
 }
+
+#[test]
+fn midlet_checkpoint_keeps_wall_time_and_pointer_input() {
+    let mut vm = runtime();
+    vm.run(2_000).unwrap();
+    vm.request_start().unwrap();
+    vm.run(2_000).unwrap();
+    vm.set_wall_clock_millis(1_700_000_000_000);
+    vm.enqueue_pointer(WAKE, PointerInput::Pressed(Point { x: -8, y: 14 }))
+        .unwrap();
+
+    let image = vm.checkpoint().unwrap();
+    let mut restored = runtime();
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), image);
+    restored.drive(WAKE, 2_000).unwrap();
+    assert_eq!(
+        restored.session().wall_clock_millis(),
+        Some(1_700_000_000_010)
+    );
+    assert_eq!(
+        (field(&restored, b"pressX"), field(&restored, b"pressY")),
+        (-8, 14)
+    );
+}

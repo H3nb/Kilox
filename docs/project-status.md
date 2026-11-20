@@ -94,6 +94,9 @@ Windows MSVC.
   byte arrays from `getBytes()`, using the Kilox ISO-8859-1 default.
   Character searches apply CLDC's signed index rules to UTF-16 units.
   A fresh process restores a returned byte array held through an Object field.
+- `System.currentTimeMillis()` reads the session's signed Unix wall clock.
+  A fresh process restores its fractional millisecond and resumes a guest
+  `Thread.sleep` with independent timer pacing.
 - [Checked I/O exceptions](cldc-library-coverage.md#checked-io-exceptions)
   support zero-argument and String construction, guest subclasses, and
   checked catch matching. A fresh process resumes `Throwable.getMessage()`
@@ -220,8 +223,8 @@ through a guest subclass and CLDC `Math.max(int, int)`. Preparation accepts
 a resolved virtual call with no concrete receiver class in the bundle.
 All three pass `Canvas.hasPointerMotionEvents()` through a guest subclass,
 then resolve CLDC `String(byte[])`, `String.lastIndexOf(int)` and
-`StringBuffer.append(char)`. Preparation now stops at
-`System.currentTimeMillis()`.
+`StringBuffer.append(char)`. Preparation passes
+`System.currentTimeMillis()` and now stops at `System.gc()`.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.

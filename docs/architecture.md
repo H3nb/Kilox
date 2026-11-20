@@ -342,8 +342,8 @@ let interpreter/JIT speed silently define guest elapsed time. A budgeted
 scheduler still needs CLDC priority, monitor and memory-visibility semantics;
 deterministic scheduling alone is not proof of conformance.
 
-The headless session clock advances only by an explicit host-supplied
-nanosecond delta. Its horizon is `i64::MAX` nanoseconds. The host can enqueue
+The headless session timer and input clock advances by an explicit
+host-supplied nanosecond delta. Its horizon is `i64::MAX` nanoseconds. The host can enqueue
 up to 128 raw key transitions at the current time or later. Polling removes
 one due transition in timestamp order, preserving enqueue order for ties.
 Already-due input stays queued until the host consumes it. Manual steps and
@@ -363,8 +363,8 @@ overloads. A boolean argument becomes integer 0 or 1 in the guest frame.
 The existing no-argument and integer activation APIs retain their descriptor
 selection.
 
-`HeadlessSession::pause` stops execution, clock advances, input delivery,
-callback activation, and host response delivery. The embedding calls it
+`HeadlessSession::pause` stops execution, timer and input clock advances,
+input delivery, callback activation, and host response delivery. The embedding calls it
 between `step`, `run`, or `drive` invocations. Input can still be queued.
 This execution control is independent of the MIDlet `pauseApp()` lifecycle
 hook. Pausing must preserve the current instruction and pending guest work;
@@ -373,13 +373,26 @@ The host resumes explicitly and retries any blocked response. `drive`
 accepts elapsed nanoseconds and a baseline instruction
 budget supplied by the embedding. It scales both by the configured 1–1600%
 rate and retains each fractional remainder. It respects the 65,536-step
-execution cap. A paused drive discards its supplied elapsed time and budget.
-The host supplies a fresh elapsed-time baseline after resuming. Pause and
-speed are controls on the running host session. Restore keeps those controls
-and resets their fractional credit while restoring the saved guest clock.
-The checkpoint format is unchanged.
+execution cap. A paused drive leaves the timer and input clock unchanged
+and runs no instructions. Pause and speed are host controls. Restore keeps
+those controls and resets their fractional pacing credit.
 The host inspects the timeline through `timeline()` and uses session
 methods to advance time, queue input, or take one due event.
+
+CLDC `System.currentTimeMillis()` reads a separate signed Unix millisecond
+clock. Sessions that prepare this call take an initial host wall-clock sample.
+The embedding can replace it through `set_wall_clock_millis`. Each `drive`
+advances this clock by the supplied unscaled elapsed time, including while
+paused. `advance_time` advances both clocks when running. Manual `step` and
+`run` reuse the latest sample. Embeddings can explicitly supply wall-clock
+adjustments and elapsed time outside drive calls.
+
+Session checkpoint version 7 stores the wall clock and its fractional
+millisecond with the timer and input clock. Restore loads the saved sample
+without adding elapsed time between processes. Older formats remain readable
+for programs that do not require the wall clock. Clock-limit errors preserve
+both clocks and pacing credit.
+[CLDC 1.1 System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html#currentTimeMillis())
 
 Rewind first uses measured full checkpoints and, if selected, recorded events.
 Incremental snapshots/copy-on-write are deferred; admitting them requires a

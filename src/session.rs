@@ -7,6 +7,7 @@ mod record_slot;
 mod records;
 mod resource_streams;
 mod timeline;
+mod wall_clock;
 pub use crate::execution::{CallbackArgument, CallbackEntry};
 pub use midlet::{
     MidletError, MidletFault, MidletOperation, MidletPackageError, MidletRuntime, MidletState,
@@ -33,6 +34,7 @@ use crate::execution::{
 use crate::surface::{pixel_count, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
 use pacing::Pacing;
 use resource_streams::ResourceStreams;
+use wall_clock::WallClock;
 
 const MAGIC: &[u8; 8] = b"J2MSES\0\0";
 const LEGACY_VERSION: u16 = 1;
@@ -41,6 +43,7 @@ const TIMELINE_VERSION: u16 = 3;
 const STREAMS_VERSION: u16 = 4;
 const UI_VERSION: u16 = 5;
 const POINTER_UI_VERSION: u16 = 6;
+const WALL_CLOCK_VERSION: u16 = 7;
 const HEADER_BYTES: usize = 54;
 const WORD_BYTES: usize = 4;
 const CHECKSUM_BYTES: usize = 4;
@@ -50,6 +53,7 @@ const MAX_IMAGE_BYTES: usize = HEADER_BYTES
     + records::MAX_WIRE_BYTES
     + timeline::MAX_WIRE_BYTES
     + resource_streams::MAX_WIRE_BYTES
+    + wall_clock::WIRE_BYTES
     + CHECKSUM_BYTES
     + 1;
 
@@ -84,6 +88,7 @@ pub struct HeadlessSession<'a> {
     records: SessionRecords,
     record_slot: Option<RecordSlot>,
     timeline: SessionTimeline,
+    wall_clock: Option<WallClock>,
     streams: ResourceStreams<'a>,
     pacing: Pacing,
     paused: bool,
@@ -169,6 +174,11 @@ impl<'a> HeadlessSession<'a> {
     ) -> Result<Self, SessionError> {
         let mut scheduler = SchedulerMachine::new(program).map_err(SessionError::Scheduler)?;
         let surface = scheduler.configure_ui(surface);
+        let wall_clock = scheduler
+            .uses_current_time_millis()
+            .then(WallClock::sample)
+            .transpose()
+            .map_err(SessionError::Timeline)?;
         Ok(Self {
             archive,
             package_digest: Sha256::digest(jar).into(),
@@ -177,6 +187,7 @@ impl<'a> HeadlessSession<'a> {
             records: SessionRecords::default(),
             record_slot: None,
             timeline: SessionTimeline::default(),
+            wall_clock,
             streams: ResourceStreams::default(),
             pacing: Pacing::default(),
             paused: false,
@@ -351,12 +362,37 @@ impl<'a> HeadlessSession<'a> {
         &self.timeline
     }
 
-    /// Advances guest time by an explicit, unscaled delta.
+    /// Returns the guest Unix wall time when present.
+    pub fn wall_clock_millis(&self) -> Option<i64> {
+        self.wall_clock.map(WallClock::millis)
+    }
+
+    /// Sets the guest Unix wall time without moving the timer or input clock.
+    /// The new sample replaces any fractional millisecond carried by the prior one.
+    pub fn set_wall_clock_millis(&mut self, unix_millis: i64) {
+        self.wall_clock = Some(WallClock::at(unix_millis));
+    }
+
+    /// Advances both clocks by an explicit, unscaled delta.
     pub fn advance_time(&mut self, delta_nanos: u64) -> Result<(), TimelineError> {
         if self.paused {
             return Err(TimelineError::Paused);
         }
-        self.timeline.advance(delta_nanos)
+        self.advance_clocks(delta_nanos, delta_nanos)
+    }
+
+    fn advance_clocks(
+        &mut self,
+        timeline_delta: u64,
+        wall_delta: u64,
+    ) -> Result<(), TimelineError> {
+        let wall_clock = self
+            .wall_clock
+            .map(|clock| clock.advanced(wall_delta))
+            .transpose()?;
+        self.timeline.advance(timeline_delta)?;
+        self.wall_clock = wall_clock;
+        Ok(())
     }
 
     pub fn enqueue_input(&mut self, input: TimedInput) -> Result<(), TimelineError> {
@@ -384,7 +420,7 @@ impl<'a> HeadlessSession<'a> {
         self.timeline.pop_ready()
     }
 
-    /// Stops guest steps, clock advancement, and event delivery until resumed.
+    /// Stops guest steps, timer and input clock advancement, and event delivery.
     pub fn pause(&mut self) {
         self.paused = true;
     }
@@ -408,8 +444,8 @@ impl<'a> HeadlessSession<'a> {
     }
 
     /// Advances by a caller-supplied elapsed time and runs a scaled budget.
-    /// Time and instructions scale together, carrying fractional remainders.
-    /// Paused calls discard their supplied elapsed time and budget.
+    /// The timer and input clock scales with the instruction budget. Wall time
+    /// advances by the elapsed time at the original rate, including while paused.
     pub fn drive(
         &mut self,
         elapsed_nanos: u64,
@@ -425,11 +461,12 @@ impl<'a> HeadlessSession<'a> {
         midlet: Option<&mut midlet::Lifecycle>,
     ) -> Result<SchedulerRunStop, TimelineError> {
         if self.is_paused() {
+            self.advance_clocks(0, elapsed_nanos)?;
             return Ok(SchedulerRunStop::Paused);
         }
         let mut pacing = self.pacing;
         let (delta, budget) = pacing.scale(elapsed_nanos, budget)?;
-        self.timeline.advance(delta)?;
+        self.advance_clocks(delta, elapsed_nanos)?;
         self.pacing = pacing;
         Ok(self.run_inner(budget, midlet))
     }
@@ -617,6 +654,7 @@ impl<'a> HeadlessSession<'a> {
             archive: &self.archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
+            wall_clock: self.wall_clock,
             midlet,
         };
         self.scheduler.step_with_session(Some(&mut services))
@@ -642,6 +680,7 @@ impl<'a> HeadlessSession<'a> {
             archive: &self.archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
+            wall_clock: self.wall_clock,
             midlet,
         };
         self.scheduler.run_with_session(budget, &mut services)
@@ -660,24 +699,25 @@ impl<'a> HeadlessSession<'a> {
             .surface
             .as_ref()
             .map_or(((0, 0), &[][..]), |s| (s.dimensions(), s.pixels()));
-        let (version, streams_len) = if self.surface.is_none() {
-            (
-                if self.timeline.has_pointer() || self.scheduler.has_active_pointer() {
-                    POINTER_UI_VERSION
-                } else {
-                    UI_VERSION
-                },
-                1 + if self.streams.was_used() {
-                    self.streams.wire_len()
-                } else {
-                    0
-                },
-            )
+        let version = if self.wall_clock.is_some() {
+            WALL_CLOCK_VERSION
+        } else if self.surface.is_none() {
+            if self.timeline.has_pointer() || self.scheduler.has_active_pointer() {
+                POINTER_UI_VERSION
+            } else {
+                UI_VERSION
+            }
         } else if self.streams.was_used() {
-            (STREAMS_VERSION, self.streams.wire_len())
+            STREAMS_VERSION
         } else {
-            (TIMELINE_VERSION, 0)
+            TIMELINE_VERSION
         };
+        let streams_len = usize::from(version >= UI_VERSION)
+            + if self.streams.was_used() {
+                self.streams.wire_len()
+            } else {
+                0
+            };
         let scheduler_len =
             u32::try_from(scheduler.len()).map_err(|_| SessionError::InvalidImage)?;
         let pixel_bytes = pixels
@@ -689,6 +729,7 @@ impl<'a> HeadlessSession<'a> {
             pixel_bytes,
             self.records.wire_len(),
             self.timeline.wire_len(),
+            self.wall_clock.map_or(0, |_| wall_clock::WIRE_BYTES),
             streams_len,
             CHECKSUM_BYTES,
         ]
@@ -711,6 +752,9 @@ impl<'a> HeadlessSession<'a> {
             image.extend_from_slice(&pixel.to_be_bytes());
         }
         self.timeline.encode_into(&mut image);
+        if let Some(clock) = self.wall_clock {
+            clock.encode_into(&mut image);
+        }
         if version >= UI_VERSION {
             image.push(u8::from(self.streams.was_used()));
         }
@@ -744,7 +788,9 @@ impl<'a> HeadlessSession<'a> {
         provider: Option<&mut dyn HostIdentityProvider>,
     ) -> Result<(), SessionError> {
         let candidate = decode_image(image, &self.package_digest, &self.archive)?;
-        if candidate.surface.is_some() != self.surface.is_some() {
+        if candidate.surface.is_some() != self.surface.is_some()
+            || candidate.wall_clock.is_none() && self.scheduler.uses_current_time_millis()
+        {
             return Err(SessionError::InvalidImage);
         }
         self.ensure_candidate_records_durable(&candidate.records)?;
@@ -759,6 +805,7 @@ impl<'a> HeadlessSession<'a> {
         self.surface = candidate.surface;
         self.records = candidate.records;
         self.timeline = candidate.timeline;
+        self.wall_clock = candidate.wall_clock;
         self.streams = candidate.streams;
         self.pacing.reset_fraction();
         Ok(())
@@ -773,6 +820,7 @@ struct ServiceState<'a, 'jar> {
     archive: &'a PackageArchive<'jar>,
     streams: &'a mut ResourceStreams<'jar>,
     timeline: &'a mut SessionTimeline,
+    wall_clock: Option<WallClock>,
     midlet: Option<&'a mut midlet::Lifecycle>,
 }
 
@@ -843,6 +891,9 @@ impl SessionServiceHandler for ServiceState<'_, '_> {
     }
     fn now_nanos(&self) -> u64 {
         self.timeline.now_nanos()
+    }
+    fn current_time_millis(&self) -> Option<i64> {
+        self.wall_clock.map(WallClock::millis)
     }
     fn ui_input(&self) -> Option<InputEvent> {
         self.timeline.ready_event()
@@ -924,6 +975,7 @@ struct Candidate<'image, 'jar> {
     surface: Option<Surface>,
     records: SessionRecords,
     timeline: SessionTimeline,
+    wall_clock: Option<WallClock>,
     streams: ResourceStreams<'jar>,
 }
 
@@ -953,6 +1005,7 @@ fn decode_image<'image, 'jar>(
             | STREAMS_VERSION
             | UI_VERSION
             | POINTER_UI_VERSION
+            | WALL_CLOCK_VERSION
     ) {
         return Err(SessionError::UnsupportedVersion);
     }
@@ -969,7 +1022,9 @@ fn decode_image<'image, 'jar>(
     }
     let width = read_word(&header[46..50]);
     let height = read_word(&header[50..54]);
-    let count = if version >= UI_VERSION {
+    let ui = matches!(version, UI_VERSION | POINTER_UI_VERSION)
+        || version == WALL_CLOCK_VERSION && width == 0 && height == 0;
+    let count = if ui {
         if width != 0 || height != 0 {
             return Err(SessionError::InvalidImage);
         }
@@ -984,10 +1039,16 @@ fn decode_image<'image, 'jar>(
         .split_at_checked(count * WORD_BYTES)
         .ok_or(SessionError::InvalidImage)?;
     let (timeline, rest) = if version >= TIMELINE_VERSION {
-        SessionTimeline::decode(runtime_state, version == POINTER_UI_VERSION)
+        SessionTimeline::decode(runtime_state, ui && version >= POINTER_UI_VERSION)
             .map_err(SessionError::Timeline)?
     } else {
         (SessionTimeline::default(), runtime_state)
+    };
+    let (wall_clock, rest) = if version == WALL_CLOCK_VERSION {
+        let (clock, remainder) = WallClock::decode(rest).ok_or(SessionError::InvalidImage)?;
+        (Some(clock), remainder)
+    } else {
+        (None, rest)
     };
     let (has_streams, rest) = if version >= UI_VERSION {
         match rest.split_first() {
@@ -1023,7 +1084,7 @@ fn decode_image<'image, 'jar>(
             .copied()
             .map(u32::from_be_bytes),
     );
-    let surface = if version >= UI_VERSION {
+    let surface = if ui {
         None
     } else {
         Some(
@@ -1036,6 +1097,7 @@ fn decode_image<'image, 'jar>(
         surface,
         records,
         timeline,
+        wall_clock,
         streams,
     })
 }

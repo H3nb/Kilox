@@ -491,17 +491,22 @@ impl<'a> MidletRuntime<'a> {
         budget: usize,
     ) -> Result<SchedulerRunStop, MidletError> {
         self.check_fault()?;
-        if self.session.is_paused() {
-            return Ok(SchedulerRunStop::Paused);
-        }
-        if self.finished() {
+        if self.finished() && !self.session.is_paused() {
             return Ok(SchedulerRunStop::Complete);
         }
         let stop = self
             .session
             .drive_inner(elapsed_nanos, budget, Some(&mut self.lifecycle))
             .map_err(MidletError::Timeline)?;
+        if stop == SchedulerRunStop::Paused {
+            return Ok(stop);
+        }
         self.finish_run(stop)
+    }
+
+    /// Supplies a Unix wall-clock sample independently of guest timer pacing.
+    pub fn set_wall_clock_millis(&mut self, unix_millis: i64) {
+        self.session.set_wall_clock_millis(unix_millis);
     }
 
     fn finished(&self) -> bool {
