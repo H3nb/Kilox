@@ -14,6 +14,8 @@ const TRANSFER: &str = "KILOX_CLASS_RESOURCES_TRANSFER";
 const LARGE_TRANSFER: &str = "KILOX_LARGE_CLASS_RESOURCE_TRANSFER";
 const HEAP_TRANSFER: &str = "KILOX_EXPANDED_HEAP_RESOURCE_TRANSFER";
 const LARGE_RESOURCE_LENGTH: usize = 1_738_360;
+const STREAM_MIDLET: &[u8] = b"assets/ResourceMidlet";
+const ARRAY_MIDLET: &[u8] = b"assets/LargeResourceArrayMidlet";
 
 fn suite() -> &'static [u8] {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
@@ -71,8 +73,12 @@ fn heap_profile_runtime(profile: MidletHeapProfile) -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn int_field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
-    let Some(Value::Int(value)) = vm.session().scheduler().static_field(name, b"I") else {
+fn int_field(vm: &MidletRuntime<'_>, class: &[u8], name: &[u8]) -> i32 {
+    let Some(Value::Int(value)) = vm
+        .session()
+        .scheduler()
+        .static_field_for_class(class, name, b"I")
+    else {
         panic!("missing integer field");
     };
     value
@@ -81,17 +87,17 @@ fn int_field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
 fn finish(vm: &mut MidletRuntime<'_>) {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
-    assert_eq!(int_field(vm, b"result"), 17);
-    assert_eq!(int_field(vm, b"phase"), 2);
+    assert_eq!(int_field(vm, STREAM_MIDLET, b"result"), 17);
+    assert_eq!(int_field(vm, STREAM_MIDLET, b"phase"), 2);
 }
 
 fn finish_large(vm: &mut MidletRuntime<'_>) {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
-    assert_eq!(int_field(vm, b"result"), 17);
-    assert_eq!(int_field(vm, b"phase"), 2);
-    assert_eq!(int_field(vm, b"largeResult"), 42);
-    assert_eq!(int_field(vm, b"largePhase"), 2);
+    assert_eq!(int_field(vm, STREAM_MIDLET, b"result"), 17);
+    assert_eq!(int_field(vm, STREAM_MIDLET, b"phase"), 2);
+    assert_eq!(int_field(vm, STREAM_MIDLET, b"largeResult"), 42);
+    assert_eq!(int_field(vm, STREAM_MIDLET, b"largePhase"), 2);
 }
 
 fn expected_resource_byte(index: usize) -> u8 {
@@ -101,7 +107,7 @@ fn expected_resource_byte(index: usize) -> u8 {
 fn assert_resource_array(vm: &MidletRuntime<'_>) {
     let scheduler = vm.session().scheduler();
     let handle = scheduler
-        .static_object_field(b"resourceBytes", b"[B")
+        .static_object_field_for_class(ARRAY_MIDLET, b"resourceBytes", b"[B")
         .expect("guest resource array is retained");
     let bytes = scheduler
         .byte_array(handle)
@@ -115,8 +121,8 @@ fn assert_resource_array(vm: &MidletRuntime<'_>) {
 fn finish_expanded_array(vm: &mut MidletRuntime<'_>) {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
-    assert_eq!(int_field(vm, b"phase"), 2);
-    assert_eq!(int_field(vm, b"result"), 42);
+    assert_eq!(int_field(vm, ARRAY_MIDLET, b"phase"), 2);
+    assert_eq!(int_field(vm, ARRAY_MIDLET, b"result"), 42);
     assert_resource_array(vm);
 }
 
@@ -128,7 +134,7 @@ fn class_resource_restore_worker() {
     let image = fs::read(&path).unwrap();
     let mut vm = runtime();
     vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(int_field(&vm, b"phase"), 1);
+    assert_eq!(int_field(&vm, STREAM_MIDLET, b"phase"), 1);
     assert_eq!(vm.checkpoint().unwrap(), image);
     finish(&mut vm);
     assert_eq!(
@@ -145,7 +151,7 @@ fn large_class_resource_restore_worker() {
     let image = fs::read(&path).unwrap();
     let mut vm = large_runtime();
     vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(int_field(&vm, b"largePhase"), 1);
+    assert_eq!(int_field(&vm, STREAM_MIDLET, b"largePhase"), 1);
     assert_eq!(vm.checkpoint().unwrap(), image);
     finish_large(&mut vm);
     assert_eq!(
@@ -162,7 +168,7 @@ fn expanded_heap_resource_restore_worker() {
     let image = fs::read(&path).unwrap();
     let mut vm = heap_profile_runtime(MidletHeapProfile::Expanded);
     vm.restore_checkpoint(&image).unwrap();
-    assert_eq!(int_field(&vm, b"phase"), 1);
+    assert_eq!(int_field(&vm, ARRAY_MIDLET, b"phase"), 1);
     assert_resource_array(&vm);
     assert_eq!(vm.checkpoint().unwrap(), image);
     finish_expanded_array(&mut vm);
@@ -178,16 +184,16 @@ fn midp_suite_class_resources_resume_from_a_checkpoint_in_a_new_process() {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
     for _ in 0..4_096 {
-        if int_field(&vm, b"phase") == 1 {
+        if int_field(&vm, STREAM_MIDLET, b"phase") == 1 {
             break;
         }
         vm.step().unwrap();
     }
     assert_eq!(
-        int_field(&vm, b"phase"),
+        int_field(&vm, STREAM_MIDLET, b"phase"),
         1,
         "startApp result {}",
-        int_field(&vm, b"result")
+        int_field(&vm, STREAM_MIDLET, b"result")
     );
     let image = vm.checkpoint().unwrap();
     finish(&mut vm);
@@ -223,16 +229,16 @@ fn midp_suite_large_deflated_class_resource_restores_independent_cursors_in_a_ne
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
     for _ in 0..4_096 {
-        if int_field(&vm, b"largePhase") == 1 {
+        if int_field(&vm, STREAM_MIDLET, b"largePhase") == 1 {
             break;
         }
         vm.step().unwrap();
     }
     assert_eq!(
-        int_field(&vm, b"largePhase"),
+        int_field(&vm, STREAM_MIDLET, b"largePhase"),
         1,
         "startApp result {}",
-        int_field(&vm, b"largeResult")
+        int_field(&vm, STREAM_MIDLET, b"largeResult")
     );
     let image = vm.checkpoint().unwrap();
     assert!(
@@ -276,12 +282,12 @@ fn expanded_midlet_heap_reads_large_resource_into_checkpointed_guest_array() {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
     for _ in 0..4_096 {
-        if int_field(&vm, b"phase") == 1 {
+        if int_field(&vm, ARRAY_MIDLET, b"phase") == 1 {
             break;
         }
         vm.step().unwrap();
     }
-    assert_eq!(int_field(&vm, b"phase"), 1);
+    assert_eq!(int_field(&vm, ARRAY_MIDLET, b"phase"), 1);
     assert_resource_array(&vm);
     let image = vm.checkpoint().unwrap();
     assert!(image.len() > LARGE_RESOURCE_LENGTH);
@@ -337,7 +343,7 @@ fn legacy_midlet_heap_rejects_the_same_large_guest_array() {
         Some(MidletError::Fault(MidletFault::Execution(failure)))
             if failure.reason == ExecutionError::ArrayLimitExceeded
     ));
-    assert_eq!(int_field(&vm, b"phase"), 0);
+    assert_eq!(int_field(&vm, ARRAY_MIDLET, b"phase"), 0);
 }
 
 #[test]
@@ -346,12 +352,12 @@ fn invalid_package_stream_images_leave_the_target_session_unchanged() {
     assert_eq!(source.run(4_096).unwrap(), SchedulerRunStop::Complete);
     source.request_start().unwrap();
     for _ in 0..4_096 {
-        if int_field(&source, b"phase") == 1 {
+        if int_field(&source, STREAM_MIDLET, b"phase") == 1 {
             break;
         }
         source.step().unwrap();
     }
-    assert_eq!(int_field(&source, b"phase"), 1);
+    assert_eq!(int_field(&source, STREAM_MIDLET, b"phase"), 1);
     let image = source.session().checkpoint().unwrap();
     let mut target = HeadlessSession::new_for_midlet(
         suite(),
