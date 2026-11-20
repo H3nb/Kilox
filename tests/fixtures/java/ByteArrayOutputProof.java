@@ -9,6 +9,9 @@ public final class ByteArrayOutputProof {
     private static byte[] sharedBuffer;
     private static byte[] copied;
     private static CountingOutput retainedSink;
+    private static byte[] paddingOne;
+    private static byte[] paddingTwo;
+    private static byte[] paddingThree;
     private static ExposedByteArrayOutput pressureOutput;
     private static byte[] pressureOldBuffer;
     private static byte[] pressureCopy;
@@ -182,6 +185,27 @@ public final class ByteArrayOutputProof {
         byte[] replacement = output.backing();
         return replacement != second && output.size() == 8 && second[4] == 5
                 && replacement[4] == 2 && replacement[7] == 5 ? 42 : 0;
+    }
+
+    public static int bufferLimit() {
+        return growFullBuffer(1048576);
+    }
+
+    public static int aggregateLimit() {
+        paddingOne = new byte[1048576];
+        paddingTwo = new byte[1048576];
+        paddingThree = new byte[1048576];
+        return growFullBuffer(524288);
+    }
+
+    private static int growFullBuffer(int capacity) {
+        retained = new ExposedByteArrayOutput(capacity);
+        oldBuffer = retained.backing();
+        oldBuffer[0] = 7;
+        oldBuffer[capacity - 1] = 8;
+        retained.replaceFields(oldBuffer, capacity);
+        retained.write(9);
+        return -1;
     }
 
     public static int pressureAndRetainedAliases() {

@@ -3793,9 +3793,9 @@
       "sources": [
         {
           "path": "java/ByteArrayOutputProof.java",
-          "bytes": 8277,
-          "sha256": "57ecb744d6cda4e35c89e748b45d1951f883cb12d5accb5a167c6ac753a26d4c",
-          "compiler_input_sha256": "57ecb744d6cda4e35c89e748b45d1951f883cb12d5accb5a167c6ac753a26d4c"
+          "bytes": 9007,
+          "sha256": "8c3f4457b4d1edb96acf674f81107557e8728a522ef50d4b5b8b4e77c4af5561",
+          "compiler_input_sha256": "8c3f4457b4d1edb96acf674f81107557e8728a522ef50d4b5b8b4e77c4af5561"
         },
         {
           "path": "java/ExposedByteArrayOutput.java",
@@ -3845,7 +3845,7 @@
       "classes": [
         {
           "path": "ByteArrayOutputProof.class",
-          "sha256": "6900b96f94c740dbd13468f382696acc472108c28c1030daf4a3bcc865a03e28"
+          "sha256": "83bc59c020ff8588735ad67b0c46b8f80011a63678679bf349d684debe8eb7d7"
         },
         {
           "path": "ExposedByteArrayOutput.class",
@@ -3860,9 +3860,9 @@
           "sha256": "8bd186ae65246f2b13e912de0a3a99666e47dcd0f3d4305e8521b0a1a6e82a8b"
         }
       ],
-      "bytes": 5845,
-      "sha256": "93a2eaa6066aed26f02e3d89edb07e1934b3532b93399dcb22ba1474a9009caa",
-      "expected": "aliasesAndCopies()I, fieldsBetweenUpdates()I, rawCountAndReset()I, inheritedAndOverriddenWrites()I, defaultWriteReadsEachCurrentSourceByte()I, partialGuestFailure()I, argumentFaultsAreAtomic()I, selfBufferRanges()I, and pressureAndRetainedAliases()I return 42 when checks pass. Coverage includes ByteArrayOutputStream constructors ()V and (I)V, write(I)V and write([BII)V, reset()V, size()I, toByteArray()[B, inherited OutputStream.write([B)V virtual delegation, the default per-byte write([BII)V loop, partial RuntimeException side effects after two bytes, protected buf/count observation, copied/grown/self-overlapping buffers, and invalid argument state atomicity. fieldsBetweenUpdates()I provides a checkpoint boundary after buf changes and before count changes, with count 3 and a one-byte buffer. rawCountAndReset()I suspends with null buf and count -7, checks size()I returns -7, then reset()V yields count 0. pressureAndRetainedAliases()I keeps the output, old backing array, and toByteArray copy in static roots while allocating 80 short-lived arrays and calls checkpointGate()I after object-pressure collection. Public no-argument callbacks store static proof results in private callbackResult:I; the public launch constructor sets launchMarker:I to 42."
+      "bytes": 6175,
+      "sha256": "4789f01eea3a5ee5994f976b45a3994abbec2d4f2399e32f455e49ecf161908f",
+      "expected": "aliasesAndCopies()I, fieldsBetweenUpdates()I, rawCountAndReset()I, inheritedAndOverriddenWrites()I, defaultWriteReadsEachCurrentSourceByte()I, partialGuestFailure()I, argumentFaultsAreAtomic()I, selfBufferRanges()I, and pressureAndRetainedAliases()I return 42 when checks pass. Coverage includes ByteArrayOutputStream constructors ()V and (I)V, write(I)V and write([BII)V, reset()V, size()I, toByteArray()[B, inherited OutputStream.write([B)V virtual delegation, the default per-byte write([BII)V loop, partial RuntimeException side effects after two bytes, protected buf/count observation, copied/grown/self-overlapping buffers, and invalid argument state atomicity. fieldsBetweenUpdates()I provides a checkpoint boundary after buf changes and before count changes, with count 3 and a one-byte buffer. rawCountAndReset()I suspends with null buf and count -7, checks size()I returns -7, then reset()V yields count 0. pressureAndRetainedAliases()I keeps the output, old backing array, and toByteArray copy in static roots while allocating 80 short-lived arrays and calls checkpointGate()I after object-pressure collection. bufferLimit()I and aggregateLimit()I stop on ArrayLimitExceeded while preserving the backing buffer, count and bytes. Public no-argument callbacks store static proof results in private callbackResult:I; the public launch constructor sets launchMarker:I to 42."
     },
     {
       "path": "lcdui-command-callback-45_3.jar",

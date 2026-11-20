@@ -468,7 +468,10 @@ owns definition contexts, protected access, checkpoint semantics and limits.
 [original guest fixtures](../tests/fixtures/README.md#cldc-byte-array-output-stream-fixture)
 and [guest tests](../tests/byte_array_output_guest.rs) cover alias/growth/copy,
 protected fields, virtual delegation, source mutation, partial failure and
-fresh-process continuation. Compile-only API declarations are excluded from
+fresh-process continuation. The guest limit test fills a buffer and also
+keeps other arrays live to exercise aggregate-budget rejection. Both rejected
+writes preserve the backing identity, count and byte contents.
+Compile-only API declarations are excluded from
 the packaged fixture. The default `OutputStream.flush()` and
 `OutputStream.close()` are no-ops. `ByteArrayOutputStream.close()` preserves
 the bytes already written and rejects subsequent writes with `IOException`.

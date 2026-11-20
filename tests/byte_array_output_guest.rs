@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::{
     execution::{
-        CallbackEntry, IntMachine, IntProgram, ObjectId, SchedulerRunStop, SchedulerStep, Step,
-        Value,
+        CallbackEntry, ExecutionError, IntMachine, IntProgram, ObjectId, SchedulerRunStop,
+        SchedulerStep, Step, Value,
     },
     session::HeadlessSession,
     surface::Surface,
@@ -93,6 +93,28 @@ fn original_byte_array_output_entries_return_42() {
             vm.failure(),
             vm.uncaught_exception()
         );
+    }
+}
+
+#[test]
+fn buffer_and_aggregate_limits_preserve_stream_state_and_backing_alias() {
+    for (entry, capacity) in [
+        (b"bufferLimit".as_slice(), 1_048_576),
+        (b"aggregateLimit".as_slice(), 524_288),
+    ] {
+        let mut vm = machine(entry);
+        assert_eq!(vm.run(2_000), None);
+        assert_eq!(vm.failure(), Some(ExecutionError::ArrayLimitExceeded));
+        let stream = object_field(&vm, b"retained", OUTPUT);
+        let alias = object_field(&vm, b"oldBuffer", b"[B");
+        assert_eq!(baos_int(&vm, stream, b"count"), capacity);
+        assert_eq!(baos_buffer(&vm, stream), Value::Object(alias));
+
+        let buffer = vm.byte_array(alias).unwrap();
+        assert_eq!(buffer.len(), capacity as usize);
+        assert_eq!(buffer[0], 7);
+        assert!(buffer[1..buffer.len() - 1].iter().all(|&byte| byte == 0));
+        assert_eq!(buffer[buffer.len() - 1], 8);
     }
 }
 
