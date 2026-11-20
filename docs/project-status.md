@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `f8b4f5b` passed formatting,
-strict all-target Clippy and 605 tests in the locked offline Cargo suite on
+runtime. The application and test code at `e05fbf5` passed formatting,
+strict all-target Clippy and 607 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -62,6 +62,10 @@ Windows MSVC.
   maps the nine MIDP game actions and keypad aliases with the same table
   as GameCanvas polling. An original MIDlet restores caught argument errors,
   held aliases and the same final polling results.
+- [Canvas screen modes](graphics-lcdui-contract.md#canvas-screen-modes) change
+  the drawable height when a normal-mode command row is present. A packaged
+  GameCanvas restores a suspended size notification in a fresh process and
+  checks paint clipping, buffer flushes and command delivery in both modes.
 - [Double conversion](cldc-library-coverage.md#scalar-double-conversion)
   binds the two static CLDC decimal methods. A fresh process restores a
   formatted guest String and a caught parse exception with its guest trace.
@@ -195,8 +199,9 @@ admission. Three MIDP 2.0 pairs now pass `short[][]`, `long[]`, LCDUI
 through a guest subclass and pass JVM stack permutations and CLDC
 `String.equalsIgnoreCase(String)`. Preparation accepts the checked catch
 types `InstantiationException` and `IllegalAccessException` and resolves
-`Class.newInstance()`. The next missing method is MIDP
-`Canvas.setFullScreenMode(boolean)`, referenced through a guest subclass.
+`Class.newInstance()`. They also resolve `Canvas.setFullScreenMode(boolean)`
+through a guest subclass. The next missing method is CLDC
+`Math.max(int, int)`.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
