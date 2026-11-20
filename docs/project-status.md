@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `e450521` passed formatting,
-strict all-target Clippy and 678 tests in the locked offline Cargo suite on
+runtime. The application and test code at `2bc76b4` passed formatting,
+strict all-target Clippy and 686 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
@@ -25,6 +25,14 @@ over shared verified bytes. An original MIDP 2.1 fixture reads a 1,738,360-byte
 DEFLATE entry and resumes both streams in a fresh process. Checkpoint restore
 rejects missing entries, length mismatches and out-of-bounds cursor and mark
 values before mutating the target session.
+
+The optional expanded MIDlet heap allows 256 object records. A single byte
+array can use the existing 4 MiB aggregate array payload budget. The default
+profile still limits the heap to 64 records and each array to 1,048,576
+elements. Original fixtures verify collection and monitor use above 64
+records, a 1,738,360-byte guest array after fresh-process restore, atomic
+allocation failure at the bounds, and rejection of cross-profile restore.
+Canvas viewport state and resource streams compose under both profiles.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
   selects a numbered MIDlet from local JAR/JAD metadata. The composition
@@ -290,16 +298,14 @@ after a catch and a fresh-process restore.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
-These three variants now fault during startup execution. Two reach the
-64-record object heap cap after collection. The third now opens a
-1,738,360-byte DEFLATE resource through `Class.getResourceAsStream` and stops
-at the application's own byte-array allocation of the same size at offset 19.
-The accepted VM still caps an individual array at 1,048,576 elements. A
-separate diagnostic build allowing this byte array within the existing 4 MiB
-aggregate limit advanced that variant to the same object-heap failure at
-offset 138 as the other two.
-The active Form sample again completes input, command dispatch, a fresh-process
-checkpoint and the pause/resume/destroy sequence. Another MIDP 2.0 pair still
+The default heap reproduces the prior corpus outcomes. Two variants stop at
+64 object records, and the third stops on its 1,738,360-byte allocation at
+offset 19 after opening the DEFLATE resource. With the expanded profile, all
+three return from `startApp` and reach a Canvas. Execution then stops at the
+256-record heap limit at offset 138. Both profiles were run on the same 23
+package pairs with a 240 by 320 surface. The interactive Form passes input,
+command dispatch, fresh-process recovery and pause/resume/destroy with both
+profiles. Another MIDP 2.0 pair still
 encounters `VideoControl`.
 The two pairs previously held at
 `TimerTask` still first need M3G `World` and AMMS `MediaProcessorListener`.
