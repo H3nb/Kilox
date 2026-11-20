@@ -930,6 +930,8 @@ enum ClassId {
     BoxedInteger,
     PrintStream,
     System,
+    Enumeration,
+    NoSuchElementException,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1379,6 +1381,38 @@ impl ClassEnvironment {
         java_thread::register_classes(&mut environment);
         string_buffer::register_methods(&mut environment);
         environment
+    }
+
+    fn enable_enumeration(&mut self) {
+        let name = b"java/util/Enumeration".to_vec();
+        self.by_name.insert(name.clone(), ClassId::Enumeration);
+        self.bootstrap.push(ClassInfo {
+            id: ClassId::Enumeration,
+            name,
+            access_flags: 0x0601,
+            superclass: None,
+            interfaces: Vec::new(),
+            is_interface: true,
+            is_abstract: true,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: [
+                (b"hasMoreElements".as_slice(), b"()Z".as_slice()),
+                (
+                    b"nextElement".as_slice(),
+                    b"()Ljava/lang/Object;".as_slice(),
+                ),
+            ]
+            .into_iter()
+            .map(|(name, descriptor)| MethodDeclaration {
+                name: name.to_vec(),
+                descriptor: descriptor.to_vec(),
+                access_flags: 0x0401,
+                program_method: None,
+            })
+            .collect(),
+        });
     }
 
     fn one_user_class(name: &[u8]) -> Self {
@@ -4263,6 +4297,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
     match class {
         ClassId::Object
         | ClassId::Runnable
+        | ClassId::Enumeration
         | ClassId::DataInput
         | ClassId::DataOutput
         | ClassId::Player
@@ -4344,6 +4379,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::IllegalArgumentException
         | ClassId::IllegalStateException
         | ClassId::ArithmeticException
+        | ClassId::NoSuchElementException
         | ClassId::ClassCastException => Some(ClassId::RuntimeException),
     }
 }
@@ -4438,6 +4474,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         ClassId::IllegalMonitorStateException => root_count.checked_add(5),
         ClassId::Midlet
         | ClassId::Runnable
+        | ClassId::Enumeration
         | ClassId::MidletStateChangeException
         | ClassId::IllegalThreadStateException
         | ClassId::InterruptedException
@@ -4467,6 +4504,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Font
         | ClassId::IllegalArgumentException
         | ClassId::NumberFormatException
+        | ClassId::NoSuchElementException
         | ClassId::IoException
         | ClassId::EofException
         | ClassId::UtfDataFormatException
@@ -4647,6 +4685,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
     match class {
         ClassId::Object => Some("java.lang.Object"),
         ClassId::Runnable => Some("java.lang.Runnable"),
+        ClassId::Enumeration => Some("java.util.Enumeration"),
+        ClassId::NoSuchElementException => Some("java.util.NoSuchElementException"),
         ClassId::Class => Some("java.lang.Class"),
         ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
         ClassId::Math => Some("java.lang.Math"),
@@ -6846,7 +6886,10 @@ fn build_class_environment(
     data_input::register(&mut environment);
     data_output::register(&mut environment);
     print_stream::register(&mut environment, class_files);
-    checked_exception::register(&mut environment);
+    checked_exception::register(&mut environment, class_files);
+    if form::references(class_files, &[b"java/util/Enumeration"]) {
+        environment.enable_enumeration();
+    }
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
     class_reflection::register_classes(&mut environment);
@@ -15072,6 +15115,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::BoxedInteger => 89,
         ClassId::PrintStream => 90,
         ClassId::System => 91,
+        ClassId::Enumeration => 93,
+        ClassId::NoSuchElementException => 94,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -15169,6 +15214,17 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 ClassId::PrintStream
             } else {
                 ClassId::System
+            };
+            environment
+                .class(class)
+                .map(|_| class)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
+        93 | 94 => {
+            let class = if tag == 93 {
+                ClassId::Enumeration
+            } else {
+                ClassId::NoSuchElementException
             };
             environment
                 .class(class)

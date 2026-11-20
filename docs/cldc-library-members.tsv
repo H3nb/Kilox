@@ -581,8 +581,8 @@ java.util.Date	method	hashCode	()I	public			none	missing
 java.util.Date	method	setTime	(J)V	public			none	missing
 java.util.Date	method	toString	()Ljava/lang/String;	public			none	missing
 java.util.EmptyStackException	constructor	<init>	()V	public			none	missing
-java.util.Enumeration	method	hasMoreElements	()Z	public			none	missing
-java.util.Enumeration	method	nextElement	()Ljava/lang/Object;	public			none	missing
+java.util.Enumeration	method	hasMoreElements	()Z	public			interface-dispatch	partial
+java.util.Enumeration	method	nextElement	()Ljava/lang/Object;	public	NoSuchElementException		interface-dispatch	partial
 java.util.Hashtable	constructor	<init>	()V	public			none	missing
 java.util.Hashtable	constructor	<init>	(I)V	public			none	missing
 java.util.Hashtable	method	clear	()V	public			none	missing
@@ -597,8 +597,8 @@ java.util.Hashtable	method	rehash	()V	protected			none	missing
 java.util.Hashtable	method	remove	(Ljava/lang/Object;)Ljava/lang/Object;	public			none	missing
 java.util.Hashtable	method	size	()I	public			none	missing
 java.util.Hashtable	method	toString	()Ljava/lang/String;	public			none	missing
-java.util.NoSuchElementException	constructor	<init>	()V	public			none	missing
-java.util.NoSuchElementException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.util.NoSuchElementException	constructor	<init>	()V	public			throwable-constructor	partial
+java.util.NoSuchElementException	constructor	<init>	(Ljava/lang/String;)V	public			throwable-message	partial
 java.util.Random	constructor	<init>	()V	public			none	missing
 java.util.Random	constructor	<init>	(J)V	public			seeded-body-only	missing
 java.util.Random	method	next	(I)I	protected			none	missing

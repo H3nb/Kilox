@@ -733,9 +733,18 @@ implementation code or by a final-CLDC certification claim.
 
 ## java.util binding dependencies
 
-The nine util types other than Random contribute 120 declarations with no
-backend or guest binding. Random retains the four backend-only calculations
-described above; together these inventories cover the ten-type baseline.
+The member inventory covers ten CLDC 1.1 utility types. Random retains
+the seeded backend operations described above.
+
+Closed bundles admit the two `Enumeration` interface methods and dispatch
+them to guest implementations. `NoSuchElementException` extends
+`RuntimeException` and its constructors use the shared Throwable message
+field. An original fixture restores a guest cursor, a caught exhaustion
+exception and its message reference in a fresh process. Collection-backed
+enumerations depend on the corresponding collection bindings.
+[CLDC 1.1 Enumeration](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Enumeration.html) ·
+[CLDC 1.1 NoSuchElementException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/NoSuchElementException.html) ·
+[Enumeration tests](../tests/enumeration_tests.rs)
 
 | Scope / primary API | Required integration and limits |
 | --- | --- |

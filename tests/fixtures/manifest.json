@@ -2,6 +2,22 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/EnumerationProof.class",
+      "source": "java/EnumerationProof.java",
+      "source_sha256": "02cadf54ac44a9e31f1b3e43a0318a4d0a6706fec457a1725dd98ff53cca0875",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest Enumeration dispatch and recovery fixture using public API declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -d target/enumeration-classes tests/fixtures/java/EnumerationProof.java; copy EnumerationProof.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 950,
+      "sha256": "fdc496a4e63b5365ab2e57a35ddff1c4f79063ad5ff2f00fbba6fabb9c9dc0bd",
+      "expected": "Dispatch through an Enumeration field returns a retained Object and a null element. A new process restores the exhausted cursor and the caught exception, checks message reference identity and the no-argument constructor, and returns 42.",
+      "specification": "CLDC 1.1 Enumeration and NoSuchElementException API, with original guest implementation."
+    },
+    {
       "path": "compiled/StringBufferCapacityProof.class",
       "source": "java/StringBufferCapacityProof.java",
       "source_sha256": "8b972a5a055d8df58a924e50f331a826c7edd461ec801872174616015de0bd34",

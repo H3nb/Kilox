@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! CLDC checked exceptions and the shared Throwable detail message.
+//! CLDC exception constructors and the shared Throwable detail message.
 
 use super::*;
 
 const GET_MESSAGE: &[u8] = b"getMessage";
 const GET_MESSAGE_DESCRIPTOR: &[u8] = b"()Ljava/lang/String;";
 const MESSAGE_CONSTRUCTOR: &[u8] = b"(Ljava/lang/String;)V";
+const NO_SUCH_ELEMENT: &[u8] = b"java/util/NoSuchElementException";
 
 pub(super) fn is_class(class: ClassId) -> bool {
     matches!(
         class,
-        ClassId::IoException | ClassId::EofException | ClassId::UtfDataFormatException
+        ClassId::IoException
+            | ClassId::EofException
+            | ClassId::UtfDataFormatException
+            | ClassId::NoSuchElementException
     ) || is_reflection_class(class)
 }
 
@@ -29,7 +33,12 @@ pub(super) fn is_generated_getter(method: &MethodProgram) -> bool {
     method.owner == ClassId::Throwable && is_getter(&method.name, &method.descriptor)
 }
 
-pub(super) fn register(environment: &mut ClassEnvironment) {
+pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
+    let no_such_element = form::references(classes, &[NO_SUCH_ELEMENT]).then_some((
+        ClassId::NoSuchElementException,
+        NO_SUCH_ELEMENT,
+        ClassId::RuntimeException,
+    ));
     for (id, name, parent) in [
         (
             ClassId::IoException,
@@ -56,7 +65,10 @@ pub(super) fn register(environment: &mut ClassEnvironment) {
             b"java/lang/IllegalAccessException".as_slice(),
             ClassId::Exception,
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(no_such_element)
+    {
         environment.by_name.insert(name.to_vec(), id);
         environment.bootstrap.push(ClassInfo {
             id,
