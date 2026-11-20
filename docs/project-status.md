@@ -7,16 +7,19 @@ records what GitHub contributors can reproduce from `main`.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `4baef63` passed formatting,
-strict all-target Clippy and 696 tests in the locked offline Cargo suite on
-Windows MSVC.
+runtime. On Windows MSVC, `2a19339` passed all 697 tests in the locked offline
+Cargo suite. The subsequent `InputStreamReader` integration at `b1865e4`
+passed 22 focused tests across character and byte reads, package resources,
+and heap profiles. Both commits passed formatting and strict all-target Clippy.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
 use the protected constructors and inherit virtual character reads. An
 original fixture resumes inside both inherited `read` and `Reader.skip` in
 a fresh process. The latter holds the captured reader lock across virtual
-reads and releases it on return or exception. Byte-to-character adapters
-remain open. The guest
+reads and releases it on return or exception. The one-argument
+`InputStreamReader` decodes ISO-8859-1 through virtual guest stream calls.
+An original fixture resumes a pending read in a fresh process while retaining
+the reader's monitor. Named encodings remain open. The guest
 `Random` binding supplies the seeded generator, protected dispatch and
 monitor behavior. A fresh process continues the same sequence from the
 checkpoint.
@@ -24,6 +27,12 @@ checkpoint.
 The four [CLDC Float and Double bit conversions](cldc-library-coverage.md#scalar-float-and-double-bit-conversion)
 preserve signed zero and infinity and canonicalize NaNs when converting a
 floating value to bits.
+
+`String.replace`, `String.regionMatches` and seven `String.valueOf` overloads
+run in both the singleton and closed-bundle preparers. The
+[StringBuffer array bindings](cldc-library-coverage.md#mutable-stringbuffer)
+append, insert and copy UTF-16 units with validated ranges. An original fixture
+retains the resulting buffer and array through fresh-process restore.
 
 Package-backed `Class.getResourceAsStream` keeps independent cursors and marks
 over shared verified bytes. An original MIDP 2.1 fixture reads a 1,738,360-byte
@@ -346,6 +355,10 @@ records. The interactive Form passes input, command dispatch, fresh-process
 recovery and pause/resume/destroy with `Large`. Across 69 runs on the same
 23 pairs, all 46 legacy and expanded outcomes and diagnostics match the
 earlier run.
+
+The subsequent CLDC String, StringBuffer and InputStreamReader bindings at
+`b1865e4` preserve all 69 outcomes and diagnostics. The three Canvas replay
+checks and the interactive Form lifecycle and input checks also pass.
 
 The seven declared-field preparation failures report the same first types
 under the legacy and expanded profiles. The four MIDP 2.0 packages require `SensorConnection`,
