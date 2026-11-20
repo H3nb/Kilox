@@ -1,13 +1,14 @@
 # Kilox documentation map and authority
 
-Start with [the project README](../README.md) for an overview, [AGENTS.md](../AGENTS.md) before modifying code, and [project status](project-status.md) for the integrated private baseline. Read **only** relevant source/tests and documents; do not load the entire research archive for every change.
+Start with [the project README](../README.md) for an overview, [AGENTS.md](../AGENTS.md) before modifying code, and [project status](project-status.md) for the integrated local baseline. Read **only** relevant source/tests and documents; do not load the entire research archive for every change.
 
-**Scope:** this private handoff repository includes bounded runtime experiments integrated after the older public-upstream checkpoint. The status page distinguishes both histories; past contracts and evidence are preserved for provenance.
+**Scope:** this documentation follows the local runtime branch. The status
+page records its capabilities and links to the current public baseline.
 
 | Need | Owning source |
 | --- | --- |
 | Project mission, actual features and basic build | [Root README](../README.md) |
-| Private integrated capabilities, older public research and current blockers | [Project status](project-status.md); verify against live GitHub |
+| Local runtime capabilities, public baseline and current blockers | [Project status](project-status.md) |
 | Requirements, work packages, dependency order and scope changes | [Project plan](project-plan.md) |
 | Accepted VM/host boundaries and architecture hypotheses | [Architecture](architecture.md) and accepted [ADRs](adr/) |
 | Version-specific Java ME/JVMS source evidence and unresolved gaps | [Specification map](specification-map.md) |

@@ -6,14 +6,17 @@ Kilox is **research software**, not a complete CLDC/MIDP implementation or produ
 
 ## What works today
 
-The private repository's `main` integrates **bounded, tested experiments**:
+The local `codex/cldc-midp-runtime` branch integrates **bounded, tested experiments**:
 
 - **Inputs and execution:** CLDC-era class-file structure parsing (45.x–48.0), JAR/JAD input, selected bytecodes, VM-owned frames, guest objects/arrays and exceptions, UTF-16 Strings and a partial class library. Parsing is not CLDC verification.
 - **Scheduling and host interaction:** virtual execution contexts, monitors, timers, callbacks, explicit host requests, pause and execution-rate control.
-- **Sessions and graphics:** a limited MIDlet lifecycle and Canvas/display subset, CPU drawing, PNG images, session-owned records, resource streams and input timeline. Host bitmap text rendering exists; guest `javax.microedition.lcdui.Font` integration does not.
+- **Sessions and graphics:** a limited MIDlet lifecycle and Canvas/display subset, CPU drawing, PNG images, bounded LCDUI Font and text support, session-owned record stores, resource streams and input scheduling.
 - **Recovery:** bounded, versioned VM/session checkpoints and tests that continue in a **different OS process**. This is evidence for the exercised subsets, not general save-state support.
 
-Kilox does **not** yet provide a complete CLDC verifier, general class loading and initialization, full CLDC/MIDP libraries, complete MIDlet suite management, broad game compatibility, rewind, Android/JNI integration or JIT. No Java ME conformance or certification is claimed. The [project status](docs/project-status.md) separates integrated private work from earlier public-upstream research.
+Full CLDC verification, general class loading and initialization, complete
+CLDC/MIDP libraries and suite management, rewind, host application integration,
+and broad compatibility testing remain open. See the [project status](docs/project-status.md)
+for verified capabilities and limits.
 
 **VM state is not a complete game state.** Display/audio resources, external I/O and real-world effects require explicit host policies.
 
@@ -49,7 +52,9 @@ Read [`AGENTS.md`](AGENTS.md) before modifying code. The [documentation map](doc
 
 ## Identity and compatibility
 
-The crate is `kilox` (`0.1.0`, `publish = false`). This private handoff repository is separate from the earlier [public research repository](https://github.com/H3nb/J2ME-VM).
+The local runtime crate is `kilox` (`0.1.0`, `publish = false`). A fresh
+clone of [public `main`](https://github.com/H3nb/Kilox/tree/main) contains the
+public research baseline and documents results from the unpublished runtime branch.
 
 Legacy checkpoint/session magic (`J2MECP`, `J2MSES`) and original `org/j2mevm/probe` guest fixture names remain unchanged to preserve image compatibility and fixture provenance.
 
@@ -57,4 +62,10 @@ Legacy checkpoint/session magic (`J2MECP`, `J2MSES`) and original `org/j2mevm/pr
 
 Original Kilox code is [GPL-3.0-only](LICENSE). Use permitted version-specific specifications, independently developed reasoning and original fixtures—never copied implementation code or internal designs from other VMs/emulators. External dependencies and assets have their own license/notice obligations.
 
-Java specification implementation-use terms, SDK/TCK redistribution and certification/trademark rights are separate questions. The [specification-use issue](https://github.com/H3nb/J2ME-VM/issues/30) remains a publication boundary. See [licensing and provenance](docs/licensing-and-provenance.md) and the [specification map](docs/specification-map.md). This project is not affiliated with or endorsed by Oracle or Java platform owners.
+Java specification implementation-use terms, SDK/TCK redistribution and certification/trademark rights are separate questions. Follow the [implementation-use review](https://github.com/H3nb/Kilox/issues/43) for the public integration decision. See [licensing and provenance](docs/licensing-and-provenance.md) and the [specification map](docs/specification-map.md).
+
+## AI-assisted development
+
+AI coding agents help develop the runtime, original fixtures and documentation.
+Maintainers review contributions, verify evidence and decide what to publish.
+The same clean-room and provenance rules apply to work from humans and agents.

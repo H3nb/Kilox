@@ -1,7 +1,8 @@
 # Kilox project status
 
-Current local work is tracked here alongside dated private and public
-baselines. Consult live GitHub and local refs for current branch state.
+This page describes the local runtime branch and preserves dated reference
+baselines. The [public project status](https://github.com/H3nb/Kilox/blob/main/docs/project-status.md)
+records what GitHub contributors can reproduce from `main`.
 
 ## Local CLDC 1.1 and MIDP 2.1 integration
 

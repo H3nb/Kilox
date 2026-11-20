@@ -8,7 +8,7 @@ Build an independent, host-neutral Java ME VM in Rust, with correct execution an
 
 Code must prioritize **correctness, simplicity, readability, reliability, efficiency, testability, security, and consistency**. Correct Java semantics, safety and clean-room constraints are non-negotiable. Choose the simplest maintainable implementation that meets those requirements; a working increment or decision-changing experiment matters more than extra plans, tests or ceremony. Failure of a bounded experiment is an acceptable result.
 
-The private `main` integrates bounded parser, interpreter, scheduler, session/MIDlet, graphics, String and cross-process recovery experiments. These are **partial implementations**, not a general VM, full CLDC verifier, complete MIDP runtime, game compatibility or rewind. Use [current status](docs/project-status.md) and actual source/tests for precise scope; never promote a research gate or proposal to an accepted capability.
+The local `codex/cldc-midp-runtime` branch integrates bounded parser, interpreter, scheduler, session/MIDlet, graphics, String and cross-process recovery experiments. These are **partial implementations**, not a general VM, full CLDC verifier, complete MIDP runtime, game compatibility or rewind. Use [current status](docs/project-status.md) and actual source/tests for precise scope; never promote a research gate or proposal to an accepted capability.
 
 ## Authority and autonomous work
 
