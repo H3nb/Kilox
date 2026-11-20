@@ -6,7 +6,7 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `55995a6` passed formatting,
+runtime. The application and test code at `fba6ea3` passed formatting,
 strict all-target Clippy and 670 tests in the locked offline Cargo suite on
 Windows MSVC.
 
@@ -273,13 +273,15 @@ JVM `wide iinc`, CLDC `System.out` of type `PrintStream`,
 `StringBuffer(String)`, `StringBuffer.insert(int, String)`, and
 `String(StringBuffer)`. They also resolve LCDUI `Graphics.drawArc` and
 CLDC `String.toLowerCase()`. They also resolve the LCDUI cropped image
-factory and `String.indexOf(String)`. All three now stop at a legacy
-`StackMap` type mismatch at instruction offset 2486.
+factory and `String.indexOf(String)`. All three pass the legacy
+`StackMap` check at instruction offset 2486 after exception edges retain
+instruction-entry locals. Preparation now stops at a guest constructor call
+at offset 119 in a protected range beginning at 91.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
-The full 23-pair rerun with the Reader and Random bindings preserves the
-reported startup and preparation outcomes from the substring-search run.
+The 23-pair rerun changes only the next preparation blocker of these
+three variants. The tested build includes the Reader and Random bindings.
 The active Form sample again completes input, command dispatch, a fresh-process
 checkpoint and the pause/resume/destroy sequence. Another MIDP 2.0 pair still
 encounters `VideoControl`.
