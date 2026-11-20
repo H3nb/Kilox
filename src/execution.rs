@@ -9766,6 +9766,9 @@ pub struct IntMachine {
     objects: Vec<ObjectRecord>,
     object_record_limit: usize,
     next_object_id: u64,
+    // Lower bound on the ID of any incomplete construction. IDs only become
+    // incomplete when allocated, and compaction preserves their order.
+    incomplete_scan_from: u64,
     static_fields: Vec<Value>,
     class_initialization: class_init::States,
     outcome: MachineOutcome,
@@ -10004,6 +10007,7 @@ impl IntMachine {
             objects: self.objects.clone(),
             object_record_limit: self.object_record_limit,
             next_object_id: self.next_object_id,
+            incomplete_scan_from: self.incomplete_scan_from,
             static_fields: self.static_fields.clone(),
             class_initialization: self.class_initialization.clone(),
             outcome: self.outcome,
@@ -10180,6 +10184,7 @@ impl IntMachine {
             objects: Vec::new(),
             object_record_limit,
             next_object_id: 1,
+            incomplete_scan_from: 1,
             ui: None,
             static_fields,
             class_initialization,
@@ -10785,6 +10790,7 @@ impl IntMachine {
         self.class_initialization = candidate.class_initialization;
         self.objects = candidate.objects;
         self.next_object_id = candidate.next_object_id;
+        self.incomplete_scan_from = candidate.next_object_id;
         self.frames = candidate.frames;
         self.pending_host_call = candidate.pending_host_call;
         self.next_request_sequence = candidate.next_request_sequence;
@@ -14021,7 +14027,7 @@ impl SchedulerMachine {
             || services.is_some()
                 && self.ui_work_ready()
                 && gc::under_pressure(&self.engine, gc::AllocationNeed::Object);
-        if pressure || gc::incomplete_cleanup(&self.engine) {
+        if pressure || gc::incomplete_cleanup(&mut self.engine) {
             match self.engine.plan_collection(&self.contexts, &self.monitors) {
                 Ok(plan) if plan.reclaimed > 0 && (pressure || plan.reclaims_incomplete) => {
                     let objects = plan.reclaimed;
@@ -14491,6 +14497,7 @@ impl SchedulerMachine {
         self.engine.class_initialization = candidate.class_initialization;
         self.engine.objects = candidate.objects;
         self.engine.next_object_id = candidate.next_object_id;
+        self.engine.incomplete_scan_from = candidate.next_object_id;
         self.monitors = candidate.monitors;
         self.contexts = candidate.contexts;
         self.ready = candidate.ready;

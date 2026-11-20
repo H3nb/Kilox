@@ -14,17 +14,24 @@ pub(super) enum AllocationNeed {
     ImageBatch { objects: usize, bytes: usize },
 }
 
-pub(super) fn incomplete_cleanup(engine: &IntMachine) -> bool {
+pub(super) fn incomplete_cleanup(engine: &mut IntMachine) -> bool {
     // A failed construction can leave an unreachable allocation. The complete
     // root plan distinguishes it from objects still being constructed in any
     // context. Preserve pressure-only collection for older bootstrap paths.
-    let mut incomplete = engine
+    if engine.incomplete_scan_from == engine.next_object_id {
+        return false;
+    }
+    let start = engine
         .objects
+        .partition_point(|record| record.id.0 < engine.incomplete_scan_from);
+    let mut incomplete = engine.objects[start..]
         .iter()
         .filter(|object| !object.construction_complete);
     let Some(first) = incomplete.next() else {
+        engine.incomplete_scan_from = engine.next_object_id;
         return false;
     };
+    engine.incomplete_scan_from = first.id.0;
     matches!(first.class, ClassId::User(_))
         || incomplete.any(|object| matches!(object.class, ClassId::User(_)))
         || uses_strings(&engine.program)

@@ -894,6 +894,26 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_scan_finds_new_objects_after_collection() {
+        let mut vm = machine(true);
+        vm.allocate_string(JavaString::empty(), false).unwrap();
+        assert!(!gc::incomplete_cleanup(&mut vm));
+        assert_eq!(vm.incomplete_scan_from, vm.next_object_id);
+
+        let first = vm.allocate_object(ClassId::String).unwrap();
+        vm.allocate_string(JavaString::empty(), false).unwrap();
+        assert!(gc::incomplete_cleanup(&mut vm));
+        assert_eq!(vm.incomplete_scan_from, first.0);
+        let plan = vm.plan_collection(&[], &[]).unwrap();
+        vm.apply_collection(plan, &mut []);
+        assert!(!gc::incomplete_cleanup(&mut vm));
+
+        let second = vm.allocate_object(ClassId::String).unwrap();
+        assert!(gc::incomplete_cleanup(&mut vm));
+        assert_eq!(vm.incomplete_scan_from, second.0);
+    }
+
+    #[test]
     fn incomplete_cleanup_keeps_live_uninitialized_aliases_and_reclaims_only_orphans() {
         let mut vm = machine(true);
         let live = vm.allocate_object(ClassId::String).unwrap();
@@ -903,7 +923,7 @@ mod tests {
             .unwrap()
             .stack
             .push(Value::UninitializedObject(live));
-        assert!(gc::incomplete_cleanup(&vm));
+        assert!(gc::incomplete_cleanup(&mut vm));
         let pc = vm.pc();
         assert_eq!(vm.step(), Step::GarbageCollected { objects: 1 });
         assert_eq!(vm.pc(), pc);
