@@ -169,10 +169,9 @@ CLDC 1.1.1 / 2007 and corroborates associated terms. It is not the complete fina
 VM specification and does not replace primary-source authentication. No private
 storage location or inventory is needed for this evidence.
 
-This narrows the acquisition-route uncertainty only. The final verifier/linking
-clauses and applicable use basis remain open in
-[#12](https://github.com/H3nb/J2ME-VM/issues/12) and
-[#30](https://github.com/H3nb/J2ME-VM/issues/30). Do not accept a gated agreement,
+The final verifier and linking clauses still require authentication.
+The [implementation-use review](https://github.com/H3nb/Kilox/issues/43) tracks the use basis.
+Do not accept a gated agreement,
 infer final clause wording, or claim rights clearance from public availability.
 
 ### Clause-to-observable-behavior matrix

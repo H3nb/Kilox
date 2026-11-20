@@ -4,8 +4,7 @@
 `graphics` and `presentation` are callable Rust code; the execution heap also
 binds the Image/Graphics and Canvas/display subsets below.
 This does not establish MIDP, Nokia UI, M3G or Mascot Capsule compatibility.
-The runtime publication restriction in [issue #30](https://github.com/H3nb/J2ME-VM/issues/30)
-remains in force.
+Runtime publication depends on the [implementation-use review](https://github.com/H3nb/Kilox/issues/43).
 
 ## Executable scope
 

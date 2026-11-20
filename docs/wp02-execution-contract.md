@@ -1128,7 +1128,7 @@ The interface and namespace basis is the MIDP 2.0
 [MIDlet API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html)
 and [package contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/package-summary.html).
 The original compile-only API stub is excluded from application fixtures.
-This remains unpublished local evidence under issue #30's rights review.
+Publication remains subject to the [implementation-use review](https://github.com/H3nb/Kilox/issues/43).
 
 ## Widened local instructions
 
@@ -1495,5 +1495,5 @@ The public Oracle-hosted [CLDC 1.1 Vector API](https://docs.oracle.com/javame/co
 records its `Object[]` element-storage interface, which explains the ordinary
 collection usefulness of this exact type. No Vector methods are implemented
 by this increment. Applicable final CLDC verification and implementation-use
-terms remain unresolved under [Issue #30](https://github.com/H3nb/J2ME-VM/issues/30);
+terms remain unresolved under [implementation-use review](https://github.com/H3nb/Kilox/issues/43);
 this local experiment does not close that boundary.

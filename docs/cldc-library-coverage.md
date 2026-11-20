@@ -94,7 +94,7 @@ from distribution of a compliant implementation, with full-functionality,
 namespace and TCK conditions. It does not establish baseline 1.1 members,
 missing final clauses or rights clearance. The implementation-use and final
 version gaps remain open under [licensing and provenance](licensing-and-provenance.md)
-and [Issue #30](https://github.com/H3nb/J2ME-VM/issues/30).
+and [implementation-use review](https://github.com/H3nb/Kilox/issues/43).
 
 ## CLDC 1.1.1 change-record comparison
 

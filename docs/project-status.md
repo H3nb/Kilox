@@ -323,7 +323,7 @@ previously needed `ByteArrayInputStream` now reaches
 
 The [project plan](project-plan.md#1-purpose-and-success) defines runtime
 acceptance for CLDC 1.1 and MIDP 2.1. The
-[specification-use review](https://github.com/H3nb/J2ME-VM/issues/30) remains open.
+[specification-use review](https://github.com/H3nb/Kilox/issues/43) remains open.
 
 ## Integrated private baseline — 2026-11-12
 
@@ -338,7 +338,7 @@ The following are **bounded integrated experiments**, not completed Java ME prof
 
 **Still outside accepted scope:** full CLDC verification, general class loading/initialization, complete Java ME/CLDC libraries and MIDP UI/suite management, broad game compatibility, arbitrary save states or rewind, Android/JNI and JIT. A core snapshot does not capture every host resource or external effect. Green Rust tests are not a Java ME conformance claim.
 
-The unfinished `codex/guest-byte-array-output` branch is **not** integrated into private `main`. It has unresolved intrinsic field-layout and restore-validation questions. Inspect the actual branch and [dated handoff](../HANDOFF.md) rather than treating its draft tests as acceptance. The [public specification-use issue](https://github.com/H3nb/J2ME-VM/issues/30) also remains a publication/rights review boundary.
+The unfinished `codex/guest-byte-array-output` branch is **not** integrated into private `main`. It has unresolved intrinsic field-layout and restore-validation questions. Inspect the actual branch and [dated handoff](../HANDOFF.md) rather than treating its draft tests as acceptance. The [public specification-use issue](https://github.com/H3nb/Kilox/issues/43) also remains a publication/rights review boundary.
 
 Next work should follow current assignments and source, reproduce the relevant failure, preserve clean-room and recovery contracts, and verify changes before integration. The [project plan](project-plan.md) describes intended outcomes, not accepted gates.
 
@@ -362,7 +362,7 @@ On public main, no full CLDC `StackMap` verifier, general class loader/resolver,
 
 ### Public-upstream constraints recorded then
 
-- **Issue [#30](https://github.com/H3nb/J2ME-VM/issues/30):** historical specification implementation-use basis remains unresolved. Final/version-specific CLDC technical clauses and terms are also not fully authenticated; former [#12](https://github.com/H3nb/J2ME-VM/issues/12) being closed **does not** establish N01 clearance. [PR #32](https://github.com/H3nb/J2ME-VM/pull/32) records official acquisition routes, not permission or final technical verification.
+- **[Implementation-use review](https://github.com/H3nb/Kilox/issues/43):** historical specification implementation-use basis remains unresolved. Final/version-specific CLDC technical clauses and terms are also not fully authenticated; former [#12](https://github.com/H3nb/J2ME-VM/issues/12) being closed **does not** establish N01 clearance. [PR #32](https://github.com/H3nb/J2ME-VM/pull/32) records official acquisition routes, not permission or final technical verification.
 - **Issue [#33](https://github.com/H3nb/J2ME-VM/issues/33):** bounded local typed-reference/Object experiment. Do **not** publish or merge that experimental runtime work before the applicable contract/rights review. Check the Issue and its current owner before resuming.
 - **Next:** advance the specific standards/rights evidence needed for dependent public VM behavior; in parallel, pursue genuinely independent authorized work such as original fixture quality or bounded validation. Avoid unneeded coordination PRs and speculative implementation paths.
 
