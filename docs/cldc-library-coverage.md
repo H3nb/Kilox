@@ -69,9 +69,13 @@ A blank `throws` field means no clause was present in the inspected declaration;
 [StringBuffer page](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/StringBuffer.html)
 ends during the setLength description. Its complete summary identifies three
 constructors and 30 method descriptors, but 26 later method declarations lack
-retrievable detail. Their throws fields remain `?`; no Java SE or local 1.1.1
-page fills the gap. This also leaves detailed mutation, exception and reverse
-behavior unverified for those members.
+retrievable detail. The four array-transfer signatures are present in that
+summary. Their detailed copy and range behavior below follows the overlapping
+CLDC 1.0 public API text together with the CLDC 1.1 String array-conversion
+contract; the missing 1.1 detail remains an edition caveat, and does not settle
+historical device differences. Other throws fields remain `?`; no Java SE or
+local 1.1.1 page fills their gaps. This also leaves detailed mutation,
+exception and reverse behavior unverified for those members.
 
 The [CLDC 1.1 constant-values page](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/constant-values.html)
 provides the 62 recorded primitive constant values. Java expressions such as
@@ -324,6 +328,16 @@ insertion accepts a UTF-16 offset from zero through the current length and
 returns the receiver. Inserting a null String contributes `"null"`. An
 offset outside the range throws `StringIndexOutOfBoundsException` before
 changing the buffer.
+The `append(char[])` and `insert(int, char[])` overloads copy the array's code
+units into the buffer; null arrays throw `NullPointerException`. The ranged
+append validates a nonnegative offset and count and the complete source range
+before mutation, then returns the receiver. `getChars` copies the requested
+half-open buffer range into the destination array at the requested offset.
+Null destinations throw `NullPointerException`; invalid source or destination
+ranges throw `IndexOutOfBoundsException`, and validation completes before any
+destination unit changes. These range/copy details use the overlapping CLDC
+1.0 StringBuffer declarations and CLDC 1.1 String char-array contracts because
+the CLDC 1.1 StringBuffer detail page is truncated.
 Each `toString()` produces a separate immutable String. The bound instance
 methods synchronize on the receiver. The CLDC 1.0 API documents the
 overlapping method behavior whose detail is missing from the available
@@ -796,7 +810,7 @@ the floating operations. [CLDC 1.1 Math](https://docs.oracle.com/javame/config/c
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Package sessions bind currentTimeMillis through the [session clock](architecture.md#11-time-replay-and-persistent-storage). System.gc runs the VM collector. Runtime object methods, system properties, out/err identities, VM termination and memory accounting remain pending. Exit terminates the guest application and never returns normally. |
 | [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) | Scalar floating execution, [Math](#scalar-math), local Double text conversion, and the four static CLDC bit conversions are bound. Float text conversion and Java wrapper object methods, including equality and hashing, remain outside the current binding. |
-| [StringBuffer](#mutable-stringbuffer) | Constructors, capacity operations, append, String insertion and conversion preserve UTF-16 content, per-instance ordering and independent String results. The remaining surface includes char[] transfer, additional primitive and object conversions, and more mutations. |
+| [StringBuffer](#mutable-stringbuffer) | Constructors, capacity operations, append, char[] transfer, String insertion and conversion preserve UTF-16 content, per-instance ordering and independent String results. Additional primitive and object conversions and other mutations remain. |
 | [Reference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/Reference.html) / [WeakReference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/WeakReference.html) | Integrate weak reachability and atomic clearing with GC, instead of tracing referents as strong fields. get/clear and restored cleared/referent state need VM-owned identities. Reference may not be directly subclassed; no reference queue or enqueue API belongs to this baseline. |
 
 This baseline declares no Object.clone/finalize, System.in, Thread name setter,
@@ -812,9 +826,10 @@ Float.toString's scientific-notation paragraph has inconsistent inequalities,
 while the same-version Double paragraph gives coherent ones. Do not silently
 repair it from a later JDK. Thread.sleep's page documents InterruptedException
 but does not settle every invalid-time failure; its signature and the private
-scheduler's timer checks do not establish all guest error behavior. The missing
-StringBuffer detail is a separate source-artifact gap. None is filled by
-implementation code or by a final-CLDC certification claim.
+scheduler's timer checks do not establish all guest error behavior. The
+truncated StringBuffer detail remains a separate source-artifact gap beyond the
+array-transfer behavior cross-checked against the older public edition. None is
+filled by implementation code or by a final-CLDC certification claim.
 
 ## java.util binding dependencies
 

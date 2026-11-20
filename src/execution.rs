@@ -16473,7 +16473,7 @@ fn uses_char_arrays(program: &IntProgram) -> bool {
                     ) | Op::NewArray(ArrayKind::Char)
                         | Op::ArrayLoad(ArrayKind::Char)
                         | Op::ArrayStore(ArrayKind::Char)
-                )
+                ) || matches!(instruction.op, Op::StringBuffer(call) if call.uses_char_array())
             })
 }
 

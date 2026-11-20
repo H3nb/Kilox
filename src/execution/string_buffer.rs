@@ -89,6 +89,8 @@ impl Constructor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
     AppendString,
+    AppendCharArray,
+    AppendCharArrayRange,
     ToString,
     AppendChar,
     AppendBoolean,
@@ -98,10 +100,14 @@ pub(super) enum Call {
     Capacity,
     EnsureCapacity,
     InsertString,
+    InsertCharArray,
+    GetChars,
 }
 
 const CALLS: &[Call] = &[
     Call::AppendString,
+    Call::AppendCharArray,
+    Call::AppendCharArrayRange,
     Call::ToString,
     Call::AppendChar,
     Call::AppendBoolean,
@@ -111,6 +117,8 @@ const CALLS: &[Call] = &[
     Call::Capacity,
     Call::EnsureCapacity,
     Call::InsertString,
+    Call::InsertCharArray,
+    Call::GetChars,
 ];
 
 impl Call {
@@ -131,6 +139,8 @@ impl Call {
     pub(super) fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
             Self::AppendString => (b"append", b"(Ljava/lang/String;)Ljava/lang/StringBuffer;"),
+            Self::AppendCharArray => (b"append", b"([C)Ljava/lang/StringBuffer;"),
+            Self::AppendCharArrayRange => (b"append", b"([CII)Ljava/lang/StringBuffer;"),
             Self::ToString => (b"toString", b"()Ljava/lang/String;"),
             Self::AppendChar => (b"append", b"(C)Ljava/lang/StringBuffer;"),
             Self::AppendBoolean => (b"append", b"(Z)Ljava/lang/StringBuffer;"),
@@ -140,6 +150,8 @@ impl Call {
             Self::Capacity => (b"capacity", b"()I"),
             Self::EnsureCapacity => (b"ensureCapacity", b"(I)V"),
             Self::InsertString => (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;"),
+            Self::InsertCharArray => (b"insert", b"(I[C)Ljava/lang/StringBuffer;"),
+            Self::GetChars => (b"getChars", b"(II[CI)V"),
         }
     }
 
@@ -147,7 +159,20 @@ impl Call {
     pub(super) fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::AppendString => &[ValueType::Reference(ClassId::String)],
+            Self::AppendCharArray => &[ValueType::Reference(ClassId::CharArray)],
+            Self::AppendCharArrayRange => &[
+                ValueType::Reference(ClassId::CharArray),
+                ValueType::Int,
+                ValueType::Int,
+            ],
             Self::InsertString => &[ValueType::Int, ValueType::Reference(ClassId::String)],
+            Self::InsertCharArray => &[ValueType::Int, ValueType::Reference(ClassId::CharArray)],
+            Self::GetChars => &[
+                ValueType::Int,
+                ValueType::Int,
+                ValueType::Reference(ClassId::CharArray),
+                ValueType::Int,
+            ],
             Self::AppendChar | Self::AppendBoolean | Self::AppendInt | Self::EnsureCapacity => {
                 &[ValueType::Int]
             }
@@ -169,14 +194,27 @@ impl Call {
         match self {
             Self::ToString => ReturnType::Reference(ClassId::String),
             Self::Length | Self::Capacity => ReturnType::Int,
-            Self::EnsureCapacity => ReturnType::Void,
+            Self::EnsureCapacity | Self::GetChars => ReturnType::Void,
             _ => ReturnType::Reference(ClassId::StringBuffer),
         }
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         class == ClassId::NullPointerException
-            || (self == Self::InsertString && class == ClassId::StringIndexOutOfBoundsException)
+            || (matches!(self, Self::InsertString | Self::InsertCharArray)
+                && class == ClassId::StringIndexOutOfBoundsException)
+            || (matches!(self, Self::AppendCharArrayRange | Self::GetChars)
+                && class == ClassId::IndexOutOfBoundsException)
+    }
+
+    pub(super) fn uses_char_array(self) -> bool {
+        matches!(
+            self,
+            Self::AppendCharArray
+                | Self::AppendCharArrayRange
+                | Self::InsertCharArray
+                | Self::GetChars
+        )
     }
 }
 
@@ -486,6 +524,57 @@ fn string_units(objects: &[ObjectRecord], id: ObjectId) -> Option<&[u16]> {
     }
 }
 
+fn char_array_units(objects: &[ObjectRecord], id: ObjectId) -> Option<&[u16]> {
+    match heap_object(objects, id)? {
+        ObjectRecord {
+            class: ClassId::CharArray,
+            construction_complete: true,
+            body: ObjectBody::CharArray(units),
+            ..
+        } => Some(units),
+        _ => None,
+    }
+}
+
+fn char_array_range(
+    offset: i32,
+    length: i32,
+    array_length: usize,
+) -> Result<std::ops::Range<usize>, StringFault> {
+    let offset = usize::try_from(offset)
+        .map_err(|_| StringFault::Guest(ClassId::IndexOutOfBoundsException))?;
+    let length = usize::try_from(length)
+        .map_err(|_| StringFault::Guest(ClassId::IndexOutOfBoundsException))?;
+    let end = offset
+        .checked_add(length)
+        .filter(|&end| end <= array_length)
+        .ok_or(StringFault::Guest(ClassId::IndexOutOfBoundsException))?;
+    Ok(offset..end)
+}
+
+fn get_chars_ranges(
+    source_begin: i32,
+    source_end: i32,
+    destination_begin: i32,
+    source_length: usize,
+    destination_length: usize,
+) -> Result<(std::ops::Range<usize>, std::ops::Range<usize>), StringFault> {
+    let source_begin = usize::try_from(source_begin)
+        .map_err(|_| StringFault::Guest(ClassId::IndexOutOfBoundsException))?;
+    let source_end = usize::try_from(source_end)
+        .map_err(|_| StringFault::Guest(ClassId::IndexOutOfBoundsException))?;
+    let destination_begin = usize::try_from(destination_begin)
+        .map_err(|_| StringFault::Guest(ClassId::IndexOutOfBoundsException))?;
+    if source_begin > source_end || source_end > source_length {
+        return Err(StringFault::Guest(ClassId::IndexOutOfBoundsException));
+    }
+    let destination_end = destination_begin
+        .checked_add(source_end - source_begin)
+        .filter(|&end| end <= destination_length)
+        .ok_or(StringFault::Guest(ClassId::IndexOutOfBoundsException))?;
+    Ok((source_begin..source_end, destination_begin..destination_end))
+}
+
 pub(super) fn allocation_need(
     program: &IntProgram,
     frame: &IntFrame,
@@ -525,6 +614,77 @@ pub(super) fn allocation_need(
                         Value::Object(id) => string_units(objects, id).map_or(0, <[u16]>::len),
                         _ => 0,
                     }
+                }
+                Call::AppendCharArray => {
+                    let Value::Object(id) = frame.stack[receiver_position + 1] else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    let Some(units) = char_array_units(objects, id) else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    units.len()
+                }
+                Call::AppendCharArrayRange => {
+                    let Value::Object(id) = frame.stack[receiver_position + 1] else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    let Some(units) = char_array_units(objects, id) else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    let (Value::Int(offset), Value::Int(length)) = (
+                        frame.stack[receiver_position + 2],
+                        frame.stack[receiver_position + 3],
+                    ) else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    match char_array_range(offset, length, units.len()) {
+                        Ok(range) => range.len(),
+                        Err(_) => return Some(gc::AllocationNeed::Object),
+                    }
+                }
+                Call::InsertCharArray => {
+                    if state
+                        .insertion_offset(frame.stack[receiver_position + 1])
+                        .is_err()
+                    {
+                        return Some(gc::AllocationNeed::Object);
+                    }
+                    let Value::Object(id) = frame.stack[receiver_position + 2] else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    let Some(units) = char_array_units(objects, id) else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    units.len()
+                }
+                Call::GetChars => {
+                    let (Value::Int(source_begin), Value::Int(source_end)) = (
+                        frame.stack[receiver_position + 1],
+                        frame.stack[receiver_position + 2],
+                    ) else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    let Value::Object(destination_id) = frame.stack[receiver_position + 3] else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    let Value::Int(destination_begin) = frame.stack[receiver_position + 4] else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    let Some(destination) = char_array_units(objects, destination_id) else {
+                        return Some(gc::AllocationNeed::Object);
+                    };
+                    if get_chars_ranges(
+                        source_begin,
+                        source_end,
+                        destination_begin,
+                        state.units.len(),
+                        destination.len(),
+                    )
+                    .is_err()
+                    {
+                        return Some(gc::AllocationNeed::Object);
+                    }
+                    return None;
                 }
                 Call::ToString => {
                     return Some(gc::AllocationNeed::String(
@@ -747,6 +907,84 @@ impl IntMachine {
         };
         let state = self.string_buffer_state(receiver)?;
         match call {
+            Call::AppendCharArray | Call::AppendCharArrayRange | Call::InsertCharArray => {
+                let (offset, source_value) = match call {
+                    Call::AppendCharArray => (state.units.len(), args[1]),
+                    Call::AppendCharArrayRange => (state.units.len(), args[1]),
+                    Call::InsertCharArray => (state.insertion_offset(args[1])?, args[2]),
+                    _ => unreachable!("matched char-array transfer call"),
+                };
+                let Value::Object(source_id) = source_value else {
+                    return Err(StringFault::Guest(ClassId::NullPointerException));
+                };
+                let source_units = char_array_units(&self.objects, source_id)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let source_range = if call == Call::AppendCharArrayRange {
+                    let (Value::Int(source_offset), Value::Int(source_length)) = (args[2], args[3])
+                    else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    char_array_range(source_offset, source_length, source_units.len())?
+                } else {
+                    0..source_units.len()
+                };
+                let capacity = state.capacity_after_addition(source_range.len())?;
+                self.string_buffer_budget(receiver, capacity)?;
+                let receiver_index = object_index(&self.objects, receiver)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let source_index = object_index(&self.objects, source_id)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                if receiver_index == source_index {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                }
+                let (buffer, source) =
+                    distinct_objects_mut(&mut self.objects, receiver_index, source_index);
+                let ObjectBody::StringBuffer(state) = &mut buffer.body else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let ObjectBody::CharArray(units) = &source.body else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                state.insert_with_capacity(offset, &units[source_range], capacity)?;
+                Ok(Some(Value::Object(receiver)))
+            }
+            Call::GetChars => {
+                let (Value::Int(source_begin), Value::Int(source_end)) = (args[1], args[2]) else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let Value::Object(destination_id) = args[3] else {
+                    return Err(StringFault::Guest(ClassId::NullPointerException));
+                };
+                let Value::Int(destination_begin) = args[4] else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let destination_units = char_array_units(&self.objects, destination_id)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let (source_range, destination_range) = get_chars_ranges(
+                    source_begin,
+                    source_end,
+                    destination_begin,
+                    state.units.len(),
+                    destination_units.len(),
+                )?;
+                let receiver_index = object_index(&self.objects, receiver)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let destination_index = object_index(&self.objects, destination_id)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                if receiver_index == destination_index {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                }
+                let (buffer, destination) =
+                    distinct_objects_mut(&mut self.objects, receiver_index, destination_index);
+                let ObjectBody::StringBuffer(state) = &buffer.body else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let ObjectBody::CharArray(destination) = &mut destination.body else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                destination[destination_range].copy_from_slice(&state.units[source_range]);
+                Ok(None)
+            }
             Call::AppendString | Call::InsertString => {
                 let (offset, source) = if call == Call::InsertString {
                     (state.insertion_offset(args[1])?, args[2])
@@ -843,7 +1081,7 @@ impl IntMachine {
     ) -> Step {
         let count = call.parameters().len() + 1;
         let start = self.frames[current].stack.len() - count;
-        let mut args = [Value::Null; 3];
+        let mut args = [Value::Null; 5];
         args[..count].copy_from_slice(&self.frames[current].stack[start..]);
         let result = self.call_string_buffer(call, &args[..count]);
         let result = match result {

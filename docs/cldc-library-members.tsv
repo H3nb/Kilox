@@ -457,14 +457,14 @@ java.lang.StringBuffer	method	append	(J)Ljava/lang/StringBuffer;	public	?		none	
 java.lang.StringBuffer	method	append	(Ljava/lang/Object;)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	(Ljava/lang/String;)Ljava/lang/StringBuffer;	public	?		utf16-buffer	partial
 java.lang.StringBuffer	method	append	(Z)Ljava/lang/StringBuffer;	public	?		none	missing
-java.lang.StringBuffer	method	append	([C)Ljava/lang/StringBuffer;	public	?		none	missing
-java.lang.StringBuffer	method	append	([CII)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	([C)Ljava/lang/StringBuffer;	public	NullPointerException		utf16-buffer	partial
+java.lang.StringBuffer	method	append	([CII)Ljava/lang/StringBuffer;	public	NullPointerException,IndexOutOfBoundsException		utf16-buffer	partial
 java.lang.StringBuffer	method	capacity	()I	public			utf16-buffer	partial
 java.lang.StringBuffer	method	charAt	(I)C	public	?		none	missing
 java.lang.StringBuffer	method	delete	(II)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	deleteCharAt	(I)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	ensureCapacity	(I)V	public			utf16-buffer	partial
-java.lang.StringBuffer	method	getChars	(II[CI)V	public	?		none	missing
+java.lang.StringBuffer	method	getChars	(II[CI)V	public	NullPointerException,IndexOutOfBoundsException		utf16-buffer	partial
 java.lang.StringBuffer	method	insert	(IC)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	insert	(ID)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	insert	(IF)Ljava/lang/StringBuffer;	public	?		none	missing
@@ -473,7 +473,7 @@ java.lang.StringBuffer	method	insert	(IJ)Ljava/lang/StringBuffer;	public	?		none
 java.lang.StringBuffer	method	insert	(ILjava/lang/Object;)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	insert	(ILjava/lang/String;)Ljava/lang/StringBuffer;	public	?	StringIndexOutOfBoundsException	utf16-buffer	partial
 java.lang.StringBuffer	method	insert	(IZ)Ljava/lang/StringBuffer;	public	?		none	missing
-java.lang.StringBuffer	method	insert	(I[C)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	insert	(I[C)Ljava/lang/StringBuffer;	public	StringIndexOutOfBoundsException,NullPointerException		utf16-buffer	partial
 java.lang.StringBuffer	method	length	()I	public			utf16-buffer	partial
 java.lang.StringBuffer	method	reverse	()Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	setCharAt	(IC)V	public	?		none	missing
