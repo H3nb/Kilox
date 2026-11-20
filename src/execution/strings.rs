@@ -114,13 +114,16 @@ pub(super) enum StringConstructor {
     CharsRange,
     Bytes,
     BytesRange,
+    Buffer,
 }
 
 impl StringConstructor {
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match self {
             Self::Empty => false,
-            Self::Copy | Self::Chars | Self::Bytes => class == ClassId::NullPointerException,
+            Self::Copy | Self::Chars | Self::Bytes | Self::Buffer => {
+                class == ClassId::NullPointerException
+            }
             Self::CharsRange | Self::BytesRange => matches!(
                 class,
                 ClassId::NullPointerException | ClassId::IndexOutOfBoundsException
@@ -136,6 +139,7 @@ impl StringConstructor {
             b"([CII)V" => Some(Self::CharsRange),
             b"([B)V" => Some(Self::Bytes),
             b"([BII)V" => Some(Self::BytesRange),
+            b"(Ljava/lang/StringBuffer;)V" => Some(Self::Buffer),
             _ => None,
         }
     }
@@ -143,6 +147,7 @@ impl StringConstructor {
         match self {
             Self::Empty => vec![],
             Self::Copy => vec![ValueType::Reference(ClassId::String)],
+            Self::Buffer => vec![ValueType::Reference(ClassId::StringBuffer)],
             Self::Chars => vec![ValueType::Reference(ClassId::CharArray)],
             Self::Bytes => vec![ValueType::Reference(ClassId::ByteArray)],
             Self::CharsRange => vec![
@@ -270,6 +275,7 @@ pub(super) fn allocation_need(
             ObjectBody::String { value, .. } => Some(value.as_units().len()),
             ObjectBody::CharArray(value) => Some(value.len()),
             ObjectBody::ByteArray(value) => Some(value.len()),
+            ObjectBody::StringBuffer(state) => Some(state.units.len()),
             _ => None,
         }),
         _ => None,
@@ -277,9 +283,10 @@ pub(super) fn allocation_need(
     let requested = match program.methods[frame.method].instructions[frame.position].op {
         Op::StringInit(ctor) => match ctor {
             StringConstructor::Empty => 0,
-            StringConstructor::Copy | StringConstructor::Chars | StringConstructor::Bytes => {
-                frame.locals[1].and_then(units).unwrap_or(0)
-            }
+            StringConstructor::Copy
+            | StringConstructor::Chars
+            | StringConstructor::Bytes
+            | StringConstructor::Buffer => frame.locals[1].and_then(units).unwrap_or(0),
             StringConstructor::CharsRange | StringConstructor::BytesRange => {
                 match frame.locals[3] {
                     Some(Value::Int(n)) => usize::try_from(n).unwrap_or(0),
@@ -385,10 +392,19 @@ impl IntMachine {
             .ok_or(ExecutionError::InvalidConstructorState)?;
         let value = match constructor {
             StringConstructor::Empty => JavaString::empty(),
-            StringConstructor::Copy => {
-                let source = self.string_value(frame.locals[1].expect("String argument"))?;
-                self.string_budget(source.as_units().len() * 2)?;
-                JavaString::from_units(source.as_units())?
+            StringConstructor::Copy | StringConstructor::Buffer => {
+                let source = frame.locals[1].expect("String or StringBuffer argument");
+                let units = if constructor == StringConstructor::Buffer {
+                    let Value::Object(id) = source else {
+                        return Err(StringFault::Guest(ClassId::NullPointerException));
+                    };
+                    // The scheduler cannot interleave guest mutations during this copy.
+                    self.string_buffer_state(id)?.units.as_slice()
+                } else {
+                    self.string_value(source)?.as_units()
+                };
+                self.string_budget(units.len() * 2)?;
+                JavaString::from_units(units)?
             }
             StringConstructor::Chars | StringConstructor::CharsRange => {
                 let arg = frame.locals[1].expect("char[] argument");

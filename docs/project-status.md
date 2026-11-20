@@ -164,6 +164,9 @@ Windows MSVC.
   three constructors, capacity operations, and String insertion. A fresh process
   restores copied UTF-16 contents, a zero-capacity buffer, caught constructor
   and insertion faults, and a pending insertion holding the buffer monitor.
+  [String(StringBuffer)](cldc-library-coverage.md#local-utf-16-string-binding-and-backend)
+  copies the contents into a distinct immutable String that survives restore
+  independently of the source buffer.
 - [LCDUI Font and text](graphics-lcdui-contract.md#guest-font-and-graphics-text)
   use the bundled bitmap for metrics and Canvas or image drawing. An
   original MIDlet retains an image font across collection and resumes a

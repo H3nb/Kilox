@@ -448,7 +448,9 @@ pub(super) fn uses(program: &IntProgram) -> bool {
         .any(|instruction| {
             matches!(
                 instruction.op,
-                Op::StringBuffer(_) | Op::StringBufferInit(_)
+                Op::StringBuffer(_)
+                    | Op::StringBufferInit(_)
+                    | Op::StringInit(StringConstructor::Buffer)
             )
         })
 }
@@ -695,7 +697,7 @@ impl IntMachine {
         Ok(())
     }
 
-    fn string_buffer_state(&self, id: ObjectId) -> Result<&State, StringFault> {
+    pub(super) fn string_buffer_state(&self, id: ObjectId) -> Result<&State, StringFault> {
         match heap_object(&self.objects, id) {
             Some(ObjectRecord {
                 class: ClassId::StringBuffer,

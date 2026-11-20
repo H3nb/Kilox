@@ -199,7 +199,7 @@ suite supplies the implementation. No third-party artifact is redistributed.
 
 | Backend operation | Implemented observable contract | Guest binding boundary |
 | --- | --- | --- |
-| `from_units`, `from_units_range`, `as_units` | Copies/borrows exact u16 units, preserving NUL and unpaired surrogates | Copy and char-array constructors |
+| `from_units`, `from_units_range`, `as_units` | Copies/borrows exact u16 units, preserving NUL and unpaired surrogates | String, StringBuffer and char-array constructors |
 | `from_modified_utf8` | Decodes 1–3-byte units and encoded NUL; rejects raw NUL, other overlong forms, bad/truncated continuations and 4-byte UTF-8 | `ldc`/`ldc_w` literal preparation and lazy interning |
 | `length`, `char_at`, equality, `compare_to`, `hash_code` | UTF-16 unit length/indexing, exact unsigned-unit/length difference, wrapping Java int polynomial hash | Exact String-owned calls, including equals type/null handling |
 | `equals_ignore_case` | Equal lengths and corresponding UTF-16 units matching under the default CLDC Latin-1 case map | `equalsIgnoreCase(String)` returns false for a null argument |
@@ -226,9 +226,10 @@ account for aggregate heap payload before committing an instruction. The
 backend implements neither aggregate heap budgets nor guest OutOfMemoryError.
 
 The local typed singleton and closed-bundle preparers recognize final bootstrap
-String with public constructors `()V`, `(Ljava/lang/String;)V`, `([C)V`,
-`([CII)V`, `([B)V` and `([BII)V`. Exact String-owned virtual calls bind
-length, charAt, equals, equalsIgnoreCase, compareTo, hashCode, getChars,
+String with public constructors `()V`, `(Ljava/lang/String;)V`,
+`(Ljava/lang/StringBuffer;)V`, `([C)V`, `([CII)V`, `([B)V` and `([BII)V`.
+Exact String-owned virtual calls bind length, charAt, equals,
+equalsIgnoreCase, compareTo, hashCode, getChars,
 getBytes(), both character overloads of indexOf and lastIndexOf,
 both substring forms, concat, trim, intern, toString, toCharArray, both
 startsWith forms and endsWith. Character and boolean results use the JVM
@@ -240,9 +241,12 @@ unpaired surrogates. Preparation retains immutable literal data without heap
 allocation. The first executed load returns or creates the canonical guest
 identity, shared across class constant pools and explicit intern calls.
 Constructor launch reserves receiver ID 1 first. `new String` always creates
-a distinct identity; char-array inputs are copied. substring creates a distinct
-String even for a full/empty slice, as the baseline API describes. Empty-argument
-concat, unchanged trim and toString retain their specified receiver identity.
+a distinct identity. Char arrays and StringBuffers are copied. The buffer copy
+takes place in one VM instruction, so another guest thread cannot mutate the
+contents during the copy. A null buffer throws NullPointerException.
+`substring` creates a distinct String even for a full or empty slice.
+Empty-argument concat, unchanged trim and toString retain their specified
+receiver identity.
 A null receiver produces NullPointerException. Both equality methods return
 false for a null argument, and equals(Object) also returns false for objects of
 other types. Case-insensitive equality maps paired Latin-1 letters and compares

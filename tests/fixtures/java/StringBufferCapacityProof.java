@@ -3,11 +3,13 @@
 public final class StringBufferCapacityProof {
     private static String source;
     private static String saved;
+    private static String snapshot;
     private static StringBuffer copied;
     private static StringBuffer zero;
     private static StringBuffer small;
     private static StringBuffer inserted;
     private static NullPointerException nullArgument;
+    private static NullPointerException nullBuffer;
     private static NegativeArraySizeException negativeCapacity;
     private static IndexOutOfBoundsException invalidInsertion;
 
@@ -46,6 +48,16 @@ public final class StringBufferCapacityProof {
         } catch (StringIndexOutOfBoundsException expected) {
             // Even an empty source requires a valid offset.
         }
+        inserted.append('\u0000').append('\ud800');
+        snapshot = new String(inserted);
+        if (snapshot == "x\u00e9\ud83d\ude00ynull\u0000\ud800") return -12;
+        inserted.append('!');
+        try {
+            new String((StringBuffer) null);
+            return -13;
+        } catch (NullPointerException expected) {
+            nullBuffer = expected;
+        }
         return continueAfterCheckpoint();
     }
 
@@ -66,9 +78,22 @@ public final class StringBufferCapacityProof {
                 || copied.length() != 4 || copied.capacity() != 19
                 || !copied.toString().equals("\u00e9\ud83d\ude00!")
                 || !saved.equals("\u00e9\ud83d\ude00")) return -6;
-        if (inserted.capacity() != 14 || inserted.length() != 9
-                || !inserted.toString().equals("x\u00e9\ud83d\ude00ynull")) return -11;
+        if (inserted.capacity() != 14 || inserted.length() != 12
+                || !inserted.toString().equals("x\u00e9\ud83d\ude00ynull\u0000\ud800!")
+                || !snapshot.equals("x\u00e9\ud83d\ude00ynull\u0000\ud800")) return -11;
         return 42;
+    }
+
+    public static int copyAfterPressure() {
+        char[] units = new char[300000];
+        units[0] = '\u00e9';
+        units[units.length - 1] = '\ud800';
+        StringBuffer buffer = new StringBuffer(new String(units));
+        String copy = new String(buffer);
+        buffer.append('!');
+        return copy.length() == units.length
+                && copy.charAt(0) == '\u00e9'
+                && copy.charAt(units.length - 1) == '\ud800' ? 42 : -1;
     }
 
     public static int observer() {

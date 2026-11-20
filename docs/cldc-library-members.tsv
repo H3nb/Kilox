@@ -401,7 +401,7 @@ java.lang.Short	method	shortValue	()S	public			none	missing
 java.lang.Short	method	toString	()Ljava/lang/String;	public			none	missing
 java.lang.String	constructor	<init>	()V	public			empty-content	partial
 java.lang.String	constructor	<init>	(Ljava/lang/String;)V	public			copy-units	partial
-java.lang.String	constructor	<init>	(Ljava/lang/StringBuffer;)V	public			none	missing
+java.lang.String	constructor	<init>	(Ljava/lang/StringBuffer;)V	public		NullPointerException	copy-units	partial
 java.lang.String	constructor	<init>	([B)V	public			none	missing
 java.lang.String	constructor	<init>	([BII)V	public			none	missing
 java.lang.String	constructor	<init>	([BIILjava/lang/String;)V	public	java.io.UnsupportedEncodingException		none	missing

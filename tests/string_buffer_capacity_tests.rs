@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome},
+    classfile::parse_class,
+    execution::{
+        IntMachine, IntProgram, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, Step,
+    },
     session::HeadlessSession,
     surface::Surface,
 };
 use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
 
 const CLASS: &[u8] = b"StringBufferCapacityProof";
+const CLASS_BYTES: &[u8] = include_bytes!("fixtures/compiled/StringBufferCapacityProof.class");
 const ROOTS: &[(&[u8], &[u8], &[u8])] = &[(CLASS, b"answer", b"()I"), (CLASS, b"observer", b"()I")];
 const TRANSFER: &str = "KILOX_STRING_BUFFER_CAPACITY";
 const INSERT: (&[u8], &[u8]) = (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;");
@@ -21,16 +25,37 @@ fn session() -> HeadlessSession<'static> {
             .start()
             .unwrap();
         let mut entry = config.wrap(entry);
-        entry
-            .write_all(include_bytes!(
-                "fixtures/compiled/StringBufferCapacityProof.class"
-            ))
-            .unwrap();
+        entry.write_all(CLASS_BYTES).unwrap();
         let (entry, descriptor) = entry.finish().unwrap();
         entry.finish(descriptor).unwrap();
         archive.finish().unwrap()
     });
     HeadlessSession::new(archive, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
+#[test]
+fn buffer_copy_collects_unreachable_string_before_copying() {
+    let mut class = parse_class(CLASS_BYTES).unwrap();
+    // The singleton preparer accepts 48.0. The scheduler fixture keeps its original 45.3.
+    class.major_version = 48;
+    class.minor_version = 0;
+    let program =
+        IntProgram::prepare_reference_program(&class, b"copyAfterPressure", b"()I").unwrap();
+    let mut vm = IntMachine::new(program);
+    let mut collected = false;
+    for _ in 0..1000 {
+        match vm.step() {
+            Step::Advanced { .. } => {}
+            Step::GarbageCollected { .. } => collected = true,
+            Step::Returned(value) => {
+                assert_eq!(value, 42);
+                assert!(collected);
+                return;
+            }
+            step => panic!("buffer copy failed: {step:?}"),
+        }
+    }
+    panic!("buffer copy did not finish");
 }
 
 fn finish(vm: &mut HeadlessSession<'_>) {
@@ -42,6 +67,11 @@ fn finish(vm: &mut HeadlessSession<'_>) {
     for (field, descriptor, class) in [
         (
             b"nullArgument".as_slice(),
+            b"Ljava/lang/NullPointerException;".as_slice(),
+            "java.lang.NullPointerException",
+        ),
+        (
+            b"nullBuffer".as_slice(),
             b"Ljava/lang/NullPointerException;".as_slice(),
             "java.lang.NullPointerException",
         ),
