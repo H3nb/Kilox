@@ -34,6 +34,39 @@ pub(super) fn content_height(screen: &Surface, title: Option<&[u16]>) -> u32 {
     height.saturating_sub(reserved)
 }
 
+pub(super) fn canvas_command_row_height() -> u32 {
+    title_row_height(BitmapFont::unifont())
+}
+
+pub(super) fn paint_canvas_command_row(
+    screen: &mut Surface,
+    top: u32,
+    label: &[u16],
+) -> Result<(), ExecutionError> {
+    let (width, height) = screen.dimensions();
+    let row = Rect {
+        origin: Point {
+            x: 0,
+            y: top as i32,
+        },
+        width,
+        height: height - top,
+    };
+    screen.fill(row, WHITE);
+    let mut state = GraphicsState::from_parts((width, height), row.origin, row, TITLE_COLOR)
+        .map_err(|_| ExecutionError::InvalidHeapState)?;
+    let mut graphics =
+        Graphics::bind(screen, &mut state).map_err(|_| ExecutionError::InvalidHeapState)?;
+    draw_title(
+        &mut graphics,
+        label,
+        width,
+        row.height,
+        side_padding(width),
+        BitmapFont::unifont(),
+    )
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ItemRow<'a> {
     pub label: Option<&'a [u16]>,

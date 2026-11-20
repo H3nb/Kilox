@@ -2,6 +2,118 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/CanvasModeMidlet.class",
+      "license": "GPL-3.0-only",
+      "authoring": "Original fixture and compile-only declarations. The Rust test assembles a MIDP 2.1 JAR with only the two application class files.",
+      "sources": [
+        {
+          "path": "api-canvas-mode/javax/microedition/lcdui/Canvas.java",
+          "sha256": "de206e944aa604e16adb858f066bb7f3f755bb703e9b6d5cf74b78c07f82238c"
+        },
+        {
+          "path": "api-canvas-mode/javax/microedition/lcdui/Displayable.java",
+          "sha256": "63de1b3efcaf20a942ae29ffb4c37fa68c1e864873d40ef1a1828b79dbd32493"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/Command.java",
+          "sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/CommandListener.java",
+          "sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/Display.java",
+          "sha256": "37da250300baee52afd437b5e61df9b8761bad16719a500e954ecbd898289c42"
+        },
+        {
+          "path": "api-graphics-state/javax/microedition/lcdui/Graphics.java",
+          "sha256": "15c4867e976a8e9cbc6afb783b5c894664b7c529cca83acb86276b851cc03bd3"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "api-game-canvas/javax/microedition/lcdui/game/GameCanvas.java",
+          "sha256": "cccc279b4dc92e4fe9f82864501666e9c3d65b2fd4a9a47250f4174f926652df"
+        },
+        {
+          "path": "java/CanvasModeMidlet.java",
+          "sha256": "68da7290764a3b8703160c54240b44e99e156e4c2b8e598e7f2e46b5a3d587de"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/canvas-mode-classes tests/fixtures/api-canvas-mode/javax/microedition/lcdui/Canvas.java tests/fixtures/api-canvas-mode/javax/microedition/lcdui/Displayable.java tests/fixtures/api-command/javax/microedition/lcdui/Command.java tests/fixtures/api-command/javax/microedition/lcdui/CommandListener.java tests/fixtures/api-command/javax/microedition/lcdui/Display.java tests/fixtures/api-graphics-state/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-game-canvas/javax/microedition/lcdui/game/GameCanvas.java tests/fixtures/java/CanvasModeMidlet.java; copy CanvasModeMidlet.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 510,
+      "sha256": "af02a3dec03ed6fef753f786588107f27cd527cff6667a9fbd278a0a958ca194",
+      "expected": "Normal and full-screen GameCanvas drawing and flush bounds follow sizeChanged. A process restores the suspended full-screen callback, then returns to normal mode using the same registered command.",
+      "specification": "MIDP 2.0 Canvas.setFullScreenMode, Canvas.sizeChanged and GameCanvas.flushGraphics. MIDP 2.1 JSR 118 MR2 change 12."
+    },
+    {
+      "path": "compiled/CanvasModeView.class",
+      "license": "GPL-3.0-only",
+      "authoring": "Original fixture and compile-only declarations. The Rust test assembles a MIDP 2.1 JAR with only the two application class files.",
+      "sources": [
+        {
+          "path": "api-canvas-mode/javax/microedition/lcdui/Canvas.java",
+          "sha256": "de206e944aa604e16adb858f066bb7f3f755bb703e9b6d5cf74b78c07f82238c"
+        },
+        {
+          "path": "api-canvas-mode/javax/microedition/lcdui/Displayable.java",
+          "sha256": "63de1b3efcaf20a942ae29ffb4c37fa68c1e864873d40ef1a1828b79dbd32493"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/Command.java",
+          "sha256": "5f433c83ad02ffb32cb3f7527a3d034ef4ff143c00ad9201ae0dcc1d922f7976"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/CommandListener.java",
+          "sha256": "630a1f07011e496fc2724ec9b958c418fa6ead1793f10b08ff97e593852564cb"
+        },
+        {
+          "path": "api-command/javax/microedition/lcdui/Display.java",
+          "sha256": "37da250300baee52afd437b5e61df9b8761bad16719a500e954ecbd898289c42"
+        },
+        {
+          "path": "api-graphics-state/javax/microedition/lcdui/Graphics.java",
+          "sha256": "15c4867e976a8e9cbc6afb783b5c894664b7c529cca83acb86276b851cc03bd3"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "api-game-canvas/javax/microedition/lcdui/game/GameCanvas.java",
+          "sha256": "cccc279b4dc92e4fe9f82864501666e9c3d65b2fd4a9a47250f4174f926652df"
+        },
+        {
+          "path": "java/CanvasModeMidlet.java",
+          "sha256": "68da7290764a3b8703160c54240b44e99e156e4c2b8e598e7f2e46b5a3d587de"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/canvas-mode-classes tests/fixtures/api-canvas-mode/javax/microedition/lcdui/Canvas.java tests/fixtures/api-canvas-mode/javax/microedition/lcdui/Displayable.java tests/fixtures/api-command/javax/microedition/lcdui/Command.java tests/fixtures/api-command/javax/microedition/lcdui/CommandListener.java tests/fixtures/api-command/javax/microedition/lcdui/Display.java tests/fixtures/api-graphics-state/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-game-canvas/javax/microedition/lcdui/game/GameCanvas.java tests/fixtures/java/CanvasModeMidlet.java; copy CanvasModeView.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 1696,
+      "sha256": "fa5d8de6df6f35fb34ac17c6ae92be1a321430322eba89a191cea4f33ebd7f28",
+      "expected": "Normal and full-screen GameCanvas drawing and flush bounds follow sizeChanged. A process restores the suspended full-screen callback, then returns to normal mode using the same registered command.",
+      "specification": "MIDP 2.0 Canvas.setFullScreenMode, Canvas.sizeChanged and GameCanvas.flushGraphics. MIDP 2.1 JSR 118 MR2 change 12."
+    },
+    {
       "path": "compiled/ReflectiveNewProof.class",
       "source": "java/ReflectiveNewProof.java",
       "source_sha256": "b1799102c12330bd3928cd56c47dd560d82c42a97a0d6f3eac8f7705f9a39f9d",

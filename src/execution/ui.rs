@@ -65,6 +65,19 @@ pub(super) fn uses_ui(program: &IntProgram) -> bool {
         || program.methods.iter().any(|m| is_ui_class(m.owner))
 }
 
+pub(super) fn uses_canvas_viewport(program: &IntProgram) -> bool {
+    program.methods.iter().any(|method| {
+        builtin_call(method) == Some(UiCall::SetFullScreenMode)
+            || method.instructions.iter().any(|instruction| {
+                instruction.op == Op::Lcdui(LcduiCall::Ui(UiCall::SetFullScreenMode))
+            })
+    }) || program.class_environment.users.iter().any(|info| {
+        program
+            .class_environment
+            .is_class_assignable(info.id, ClassId::Canvas)
+    }) && command::uses(program)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum UiCall {
     GetDisplay,
@@ -76,6 +89,7 @@ pub(super) enum UiCall {
     IsShown,
     Repaint,
     RepaintRegion,
+    SetFullScreenMode,
     GetGameAction,
     GetKeyCode,
     AddCommand,
@@ -95,9 +109,11 @@ impl UiCall {
             | Self::AddCommand
             | Self::RemoveCommand
             | Self::SetCommandListener => ClassId::Displayable,
-            Self::Repaint | Self::RepaintRegion | Self::GetGameAction | Self::GetKeyCode => {
-                ClassId::Canvas
-            }
+            Self::Repaint
+            | Self::RepaintRegion
+            | Self::SetFullScreenMode
+            | Self::GetGameAction
+            | Self::GetKeyCode => ClassId::Canvas,
         }
     }
 
@@ -108,7 +124,7 @@ impl UiCall {
             Self::SetCurrent => &[Reference(ClassId::Displayable)],
             Self::SetAlert => &[Reference(ClassId::Alert), Reference(ClassId::Displayable)],
             Self::RepaintRegion => &[Int, Int, Int, Int],
-            Self::GetGameAction | Self::GetKeyCode => &[Int],
+            Self::SetFullScreenMode | Self::GetGameAction | Self::GetKeyCode => &[Int],
             Self::AddCommand | Self::RemoveCommand => &[Reference(ClassId::Command)],
             Self::SetCommandListener => &[Reference(ClassId::CommandListener)],
             _ => &[],
@@ -143,6 +159,7 @@ impl UiCall {
             Self::IsShown => (b"isShown", b"()Z"),
             Self::Repaint => (b"repaint", b"()V"),
             Self::RepaintRegion => (b"repaint", b"(IIII)V"),
+            Self::SetFullScreenMode => (b"setFullScreenMode", b"(Z)V"),
             Self::GetGameAction => (b"getGameAction", b"(I)I"),
             Self::GetKeyCode => (b"getKeyCode", b"(I)I"),
             Self::AddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
@@ -206,6 +223,7 @@ const CALLS: &[UiCall] = &[
     UiCall::IsShown,
     UiCall::Repaint,
     UiCall::RepaintRegion,
+    UiCall::SetFullScreenMode,
     UiCall::GetGameAction,
     UiCall::GetKeyCode,
     UiCall::AddCommand,
@@ -446,7 +464,8 @@ pub(super) fn builtin_call(method: &MethodProgram) -> Option<UiCall> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CanvasState {
     pub id: ObjectId,
-    pub sized: bool,
+    reported_height: Option<u32>,
+    full_screen: bool,
     pub shown: bool,
     pub dirty: Option<Rect>,
     pub commands: Vec<ObjectId>,
@@ -458,13 +477,42 @@ impl CanvasState {
     pub(super) fn new(id: ObjectId) -> Self {
         Self {
             id,
-            sized: false,
+            reported_height: None,
+            full_screen: false,
             shown: false,
             dirty: None,
             commands: Vec::new(),
             listener: None,
             game: None,
         }
+    }
+
+    pub(super) fn dimensions(&self, display: (u32, u32)) -> (u32, u32) {
+        let (width, height) = display;
+        let content_height = if self.full_screen || self.commands.is_empty() {
+            height
+        } else {
+            normal_height(height)
+        };
+        (width, content_height)
+    }
+
+    fn repaint_all(&mut self, display: (u32, u32)) {
+        let (width, height) = self.dimensions(display);
+        self.dirty = Some(Rect {
+            origin: Point { x: 0, y: 0 },
+            width,
+            height,
+        });
+    }
+}
+
+fn normal_height(display_height: u32) -> u32 {
+    let row = form_render::canvas_command_row_height();
+    if display_height > row {
+        display_height - row
+    } else {
+        display_height
     }
 }
 
@@ -698,7 +746,8 @@ impl IntMachine {
                             form::string(&self.objects, list.title),
                         )
                     } else {
-                        height
+                        ui.canvas(receiver)
+                            .map_or(height, |canvas| canvas.dimensions((width, height)).1)
                     }
                 };
                 Ok(Some(Value::Int(size as i32)))
@@ -743,13 +792,22 @@ impl IntMachine {
                         &mut form.command_listener,
                     )?;
                 } else {
+                    let display = ui.screen.dimensions();
                     let canvas = self
                         .ui
                         .as_mut()
                         .expect("UI")
                         .canvas_mut(receiver)
                         .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                    let count = canvas.commands.len();
+                    let had_row = canvas.dimensions(display) != display;
                     register_command(call, argument, &mut canvas.commands, &mut canvas.listener)?;
+                    if canvas.shown
+                        && canvas.commands.len() != count
+                        && (had_row || canvas.dimensions(display) != display)
+                    {
+                        canvas.repaint_all(display);
+                    }
                 }
                 Ok(None)
             }
@@ -766,8 +824,27 @@ impl IntMachine {
                     .map(|value| Some(Value::Int(value)))
                     .ok_or(LcduiFault::Guest(ClassId::IllegalArgumentException))
             }
+            UiCall::SetFullScreenMode => {
+                let Value::Int(enabled) = arguments[1] else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                let ui = self.ui.as_mut().expect("UI");
+                let display = ui.screen.dimensions();
+                let canvas = ui
+                    .canvas_mut(receiver)
+                    .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                let previous = canvas.dimensions(display);
+                canvas.full_screen = enabled != 0;
+                if canvas.shown && canvas.dimensions(display) != previous {
+                    canvas.repaint_all(display);
+                }
+                Ok(None)
+            }
             UiCall::Repaint | UiCall::RepaintRegion => {
-                let (width, height) = ui.screen.dimensions();
+                let canvas = ui
+                    .canvas(receiver)
+                    .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                let (width, height) = canvas.dimensions(ui.screen.dimensions());
                 let rect = if call == UiCall::Repaint {
                     Some(Rect {
                         origin: Point { x: 0, y: 0 },
@@ -781,10 +858,8 @@ impl IntMachine {
                     .ui
                     .as_mut()
                     .expect("UI")
-                    .canvases
-                    .iter_mut()
-                    .find(|c| c.id == receiver)
-                    .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                    .canvas_mut(receiver)
+                    .expect("Canvas checked above");
                 if canvas.shown {
                     canvas.dirty = union(canvas.dirty, rect);
                 }
@@ -1446,7 +1521,8 @@ impl SchedulerMachine {
             return false;
         };
         if current.shown {
-            return current.dirty.is_some();
+            return current.dirty.is_some()
+                || current.reported_height != Some(current.dimensions(ui.screen.dimensions()).1);
         }
         ui.desired_foreground && allowed && ui.can_show(&self.engine.objects, current.id)
     }
@@ -1549,23 +1625,15 @@ impl SchedulerMachine {
             }
             self.retire_callback(active.context)
                 .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
-            if matches!(active.kind, 0 | 1) {
+            if active.kind == 1 {
+                let display = ui.screen.dimensions();
                 let canvas = ui
                     .canvases
                     .iter_mut()
                     .find(|c| c.id == active.displayable)
                     .ok_or(ExecutionError::UnsupportedClassOperation)?;
-                if active.kind == 0 {
-                    canvas.sized = true;
-                } else {
-                    canvas.shown = true;
-                    let (width, height) = ui.screen.dimensions();
-                    canvas.dirty = Some(Rect {
-                        origin: Point { x: 0, y: 0 },
-                        width,
-                        height,
-                    });
-                }
+                canvas.shown = true;
+                canvas.repaint_all(display);
             }
         }
         self.pump_alert_timer(ui, handler.now_nanos())?;
@@ -1689,14 +1757,18 @@ impl SchedulerMachine {
         let canvas = ui
             .canvas(current)
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
-        if !canvas.sized {
-            let (width, height) = ui.screen.dimensions();
-            return self.start_ui_callback(
+        let dimensions = canvas.dimensions(ui.screen.dimensions());
+        if canvas.reported_height != Some(dimensions.1) {
+            self.start_ui_callback(
                 ui,
                 current,
                 0,
-                OwnedCallbackArgument::IntPair(width as i32, height as i32),
-            );
+                OwnedCallbackArgument::IntPair(dimensions.0 as i32, dimensions.1 as i32),
+            )?;
+            ui.canvas_mut(current)
+                .expect("current Canvas")
+                .reported_height = Some(dimensions.1);
+            return Ok(());
         }
         if !canvas.shown {
             return self.start_ui_callback(ui, current, 1, OwnedCallbackArgument::None);
@@ -1738,13 +1810,9 @@ impl SchedulerMachine {
                 .try_reserve(1)
                 .map_err(|_| ExecutionError::AllocationFailed)?;
             let graphics = self.engine.available_object_id()?;
-            let state = GraphicsState::from_parts(
-                ui.screen.dimensions(),
-                Point { x: 0, y: 0 },
-                dirty,
-                0xff00_0000,
-            )
-            .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+            let state =
+                GraphicsState::from_parts(dimensions, Point { x: 0, y: 0 }, dirty, 0xff00_0000)
+                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
             let lease = self.next_thread_id;
             self.engine.objects.push(ObjectRecord {
                 id: graphics,
@@ -1773,6 +1841,18 @@ impl SchedulerMachine {
                 .expect("Canvas")
                 .dirty = None;
             ui.active.as_mut().expect("paint activation").graphics = Some(graphics);
+            if dimensions.1 < ui.screen.dimensions().1 {
+                let label = ui
+                    .canvas(current)
+                    .expect("current Canvas")
+                    .commands
+                    .iter()
+                    .filter_map(|&id| self.engine.command_data(id))
+                    .min_by_key(|data| data.priority)
+                    .ok_or(ExecutionError::InvalidHeapState)?
+                    .short_label;
+                form_render::paint_canvas_command_row(&mut ui.screen, dimensions.1, label)?;
+            }
             return Ok(());
         }
         Ok(())
@@ -1818,6 +1898,7 @@ pub(super) fn encode(
     game_canvas: bool,
     item_events: bool,
     alerts: bool,
+    canvas_viewport: bool,
 ) -> Result<(), CheckpointError> {
     let (width, height) = ui.screen.dimensions();
     writer.u32(width as usize)?;
@@ -1841,7 +1922,15 @@ pub(super) fn encode(
     writer.u16(ui.canvases.len())?;
     for canvas in &ui.canvases {
         writer.object_id(canvas.id)?;
-        writer.u8(u8::from(canvas.sized))?;
+        if canvas_viewport {
+            writer.u8(u8::from(canvas.full_screen))?;
+            writer.u32(canvas.reported_height.unwrap_or(0) as usize)?;
+        } else {
+            let sizing = ui
+                .active
+                .is_some_and(|event| event.kind == 0 && event.displayable == canvas.id);
+            writer.u8(u8::from(canvas.reported_height.is_some() && !sizing))?;
+        }
         writer.u8(u8::from(canvas.shown))?;
         writer.u8(u8::from(canvas.dirty.is_some()))?;
         if let Some(rect) = canvas.dirty {
@@ -1923,6 +2012,7 @@ pub(super) fn decode(
     game_canvas: bool,
     item_events: bool,
     alerts: bool,
+    canvas_viewport: bool,
 ) -> Result<UiState, CheckpointError> {
     let width = reader.u32()?;
     let height = reader.u32()?;
@@ -1962,7 +2052,13 @@ pub(super) fn decode(
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for _ in 0..count {
         let id = reader.object_id()?;
-        let sized = boolean(reader)?;
+        let (full_screen, reported_height) = if canvas_viewport {
+            let full_screen = boolean(reader)?;
+            let reported = reader.u32()? as u32;
+            (full_screen, (reported != 0).then_some(reported))
+        } else {
+            (false, boolean(reader)?.then_some(height as u32))
+        };
         let shown = boolean(reader)?;
         let dirty = if boolean(reader)? {
             Some(Rect {
@@ -1977,7 +2073,8 @@ pub(super) fn decode(
             None
         };
         let mut canvas = CanvasState::new(id);
-        canvas.sized = sized;
+        canvas.reported_height = reported_height;
+        canvas.full_screen = full_screen;
         canvas.shown = shown;
         canvas.dirty = dirty;
         if commands {
@@ -2025,6 +2122,28 @@ pub(super) fn decode(
     } else {
         None
     };
+    if !canvas_viewport {
+        for canvas in &mut canvases {
+            let sizing =
+                active.is_some_and(|event| event.kind == 0 && event.displayable == canvas.id);
+            if sizing {
+                if canvas.shown || canvas.reported_height.is_some() {
+                    return Err(CheckpointError::InvalidObjectGraph);
+                }
+                canvas.reported_height = Some(height as u32);
+            }
+            let dims = screen.dimensions();
+            if canvas
+                .dirty
+                .is_some_and(|rect| !valid_dirty_rect(rect, dims) || !canvas.shown)
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            if canvas.shown && canvas.dimensions(dims) != dims {
+                canvas.repaint_all(dims);
+            }
+        }
+    }
     let started = boolean(reader)?;
     let pending_alert_return = if alerts { optional_id(reader)? } else { None };
     let alert = if alerts && boolean(reader)? {
@@ -2070,6 +2189,7 @@ pub(super) fn validate(
     };
     let invalid = CheckpointError::InvalidObjectGraph;
     let (width, height) = ui.screen.dimensions();
+    let min_height = normal_height(height);
     if ui.screen.pixels().iter().any(|pixel| pixel >> 24 != 255) {
         return Err(invalid);
     }
@@ -2096,7 +2216,13 @@ pub(super) fn validate(
     for (i, canvas) in ui.canvases.iter().enumerate() {
         if !is_canvas(canvas.id)
             || ui.canvases[..i].iter().any(|other| other.id == canvas.id)
-            || canvas.shown && (!canvas.sized || ui.current != Some(canvas.id) || !ui.foreground)
+            || canvas
+                .reported_height
+                .is_some_and(|reported| reported != height && reported != min_height)
+            || canvas.shown
+                && (canvas.reported_height.is_none()
+                    || ui.current != Some(canvas.id)
+                    || !ui.foreground)
             || !canvas.shown && canvas.dirty.is_some()
         {
             return Err(invalid);
@@ -2127,16 +2253,11 @@ pub(super) fn validate(
         {
             return Err(invalid);
         }
-        if let Some(rect) = canvas.dirty {
-            if rect.origin.x < 0
-                || rect.origin.y < 0
-                || rect.width == 0
-                || rect.height == 0
-                || i64::from(rect.origin.x) + i64::from(rect.width) > i64::from(width)
-                || i64::from(rect.origin.y) + i64::from(rect.height) > i64::from(height)
-            {
-                return Err(invalid);
-            }
+        if canvas
+            .dirty
+            .is_some_and(|rect| !valid_dirty_rect(rect, canvas.dimensions((width, height))))
+        {
+            return Err(invalid);
         }
     }
     let is_displayable = |id| {
@@ -2187,10 +2308,13 @@ pub(super) fn validate(
             ..
         } = &item.body
         {
+            let target = ui.canvas(*canvas).ok_or(invalid)?;
+            let (paint_width, paint_height) = state.target_dimensions();
             if !is_canvas(*canvas)
                 || *lease <= program.entries.len() as u64
                 || *lease >= next_thread_id
-                || state.target_dimensions() != (width, height)
+                || paint_width != width
+                || (paint_height != height && paint_height != min_height)
                 || state.alpha() != 255
             {
                 return Err(invalid);
@@ -2201,7 +2325,10 @@ pub(super) fn validate(
             }
             if ui.active.is_some_and(|a| {
                 a.context == *lease
-                    && (a.kind != 2 || a.displayable != *canvas || a.graphics != Some(item.id))
+                    && (a.kind != 2
+                        || a.displayable != *canvas
+                        || a.graphics != Some(item.id)
+                        || target.reported_height != Some(paint_height))
             }) {
                 return Err(invalid);
             }
@@ -2239,8 +2366,8 @@ pub(super) fn validate(
         {
             let canvas = ui.canvas(active.displayable).ok_or(invalid)?;
             if match active.kind {
-                0 => canvas.sized || canvas.shown,
-                1 => !canvas.sized || canvas.shown,
+                0 => canvas.reported_height.is_none(),
+                1 => canvas.reported_height.is_none() || canvas.shown,
                 2..=4 | COMMAND_EVENT => !canvas.shown,
                 5 => canvas.shown,
                 _ => true,
@@ -2328,6 +2455,15 @@ pub(super) fn validate_alert_clock(
         return Err(CheckpointError::InvalidEncoding);
     }
     Ok(())
+}
+
+fn valid_dirty_rect(rect: Rect, (width, height): (u32, u32)) -> bool {
+    rect.origin.x >= 0
+        && rect.origin.y >= 0
+        && rect.width != 0
+        && rect.height != 0
+        && i64::from(rect.origin.x) + i64::from(rect.width) <= i64::from(width)
+        && i64::from(rect.origin.y) + i64::from(rect.height) <= i64::from(height)
 }
 
 pub(super) fn clipped_region(arguments: &[Value], width: u32, height: u32) -> Option<Rect> {

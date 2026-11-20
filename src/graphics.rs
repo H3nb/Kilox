@@ -313,15 +313,26 @@ impl<'a> Graphics<'a> {
         state: &'a mut GraphicsState,
     ) -> Result<Self, GraphicsError> {
         let graphics = Self::bind_image(target, state)?;
-        if graphics
-            .target
-            .pixels()
-            .iter()
-            .any(|pixel| pixel >> 24 != 255)
-        {
+        graphics.require_opaque()
+    }
+
+    /// A Canvas viewport starts at the screen origin and may reserve bottom rows.
+    pub(crate) fn bind_screen(
+        target: &'a mut Surface,
+        state: &'a mut GraphicsState,
+    ) -> Result<Self, GraphicsError> {
+        let (width, height) = target.dimensions();
+        if state.dimensions.0 != width || state.dimensions.1 > height {
+            return Err(GraphicsError::TargetMismatch);
+        }
+        Self { target, state }.require_opaque()
+    }
+
+    fn require_opaque(self) -> Result<Self, GraphicsError> {
+        if self.target.pixels().iter().any(|pixel| pixel >> 24 != 255) {
             return Err(GraphicsError::NonOpaqueTarget);
         }
-        Ok(graphics)
+        Ok(self)
     }
 
     fn bind_image(

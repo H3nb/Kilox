@@ -502,7 +502,7 @@ impl IntMachine {
             let units = source.map(text_units).unwrap_or(&character);
             draw(graphics, &units[selection])?;
         } else {
-            let graphics = Graphics::bind(
+            let graphics = Graphics::bind_screen(
                 &mut self.ui.as_mut().expect("validated screen").screen,
                 &mut state,
             )

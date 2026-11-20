@@ -847,7 +847,7 @@ impl IntMachine {
                     let ObjectBody::Graphics { state, .. } = &mut graphics.body else {
                         unreachable!("validated Graphics");
                     };
-                    let mut graphics = Graphics::bind(
+                    let mut graphics = Graphics::bind_screen(
                         &mut self.ui.as_mut().expect("validated screen").screen,
                         state,
                     )
@@ -902,7 +902,7 @@ impl IntMachine {
                     else {
                         unreachable!("Graphics")
                     };
-                    let mut graphics = Graphics::bind(
+                    let mut graphics = Graphics::bind_screen(
                         &mut self.ui.as_mut().expect("validated screen").screen,
                         state,
                     )

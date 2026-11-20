@@ -687,7 +687,7 @@ live records and fails explicitly when they are all reachable. See the
 serviceRepaints is rejected during preparation; there is no successful stub.
 Its synchronous/reentrant exception to event serialization requires a real
 continuation mechanism before admission. High-level screens, input mappings
-to game actions, resizing, fonts/text, full-screen mode, pointer
+to game actions, host display resizing, fonts/text, pointer
 events and general device AMS behavior remain outside this slice.
 
 The behavior basis is MIDP 2.0 [Display](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Display.html),
@@ -888,8 +888,8 @@ The Canvas owns its command and listener edges. An active delivery holds
 its original receiver and command while the callback changes registration.
 Scheduler checkpoint profile 30 records these IDs and validates their types,
 the visible Canvas and the prepared callback context. The host reacquires
-scoped handles after restore. Earlier programs retain their checkpoint
-layout. The original command fixture tests callback identity, metadata,
+scoped handles after restore. The viewport profile preserves this command
+state. The original command fixture tests callback identity, metadata,
 serialization and fresh-process continuation.
 
 Form command registration uses the same rules and callback lane as Canvas.
@@ -902,14 +902,41 @@ or listener replacement. A packaged fixture verifies retention during
 collection and resumes both registration and active delivery in fresh
 processes.
 
+## Canvas screen modes
+
+`Canvas.setFullScreenMode(boolean)` changes the drawable area for Canvas and
+GameCanvas. The headless display reserves a bottom command-label row in normal
+mode when registered commands and sufficient height are available. The row
+shows the highest-priority command's short label. Full-screen mode uses the
+whole logical surface. Both modes expose the complete command list through
+the host's command API. Mapping physical soft keys and presenting the MIDP 2.1
+selection menu remain host integration work.
+
+`getHeight()` reflects the current mode as soon as the call returns. A visible
+Canvas receives a changed `sizeChanged` before its next paint, on the same
+serialized callback lane. An invisible Canvas receives its current dimensions
+before `showNotify`. Each paint lease keeps its original viewport until the
+callback returns. Repaint and Graphics clipping stay within the drawable area.
+
+Scheduler checkpoint profile 48 retains each Canvas mode and the last height
+delivered to `sizeChanged`. Restore validates dimensions, dirty rectangles
+and paint leases against the physical surface and the supported viewport
+heights. Legacy Canvas checkpoints use the reported full height from their
+original profile and schedule the normal viewport before repainting. The
+[screen mode fixture](../tests/canvas_mode_tests.rs) resumes a suspended
+full-screen size callback in a fresh process, checks screen pixels and returns
+to normal mode through the same command.
+[MIDP 2.0 Canvas](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html)
+[MIDP 2.1 maintenance change 12](https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf)
+
 ## GameCanvas buffers and keys
 
-Each GameCanvas creates a white mutable buffer at the host's fixed drawable
+Each GameCanvas creates a white mutable buffer at the host's maximum drawable
 dimensions. Its getGraphics calls return separate Graphics objects with
 independent drawing state and a shared destination. The default paint method
 draws this buffer through the supplied Graphics, including its clip and
-translation. Full and regional flushes copy pixels synchronously to the
-visible screen and leave the buffer intact. A flush on a hidden Canvas has
+translation. Full and regional flushes copy pixels synchronously within the
+current visible viewport and leave the buffer intact. A flush on a hidden Canvas has
 no effect. [MIDP 2.0 GameCanvas](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/GameCanvas.html)
 
 The host can send ASCII 2, 4, 6, 8 and 5 for up, left, right, down and fire.

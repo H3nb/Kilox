@@ -128,6 +128,7 @@ const SCHEDULER_SHORT_ARRAY_RUNTIME_VERSION: u16 = 44;
 const SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION: u16 = 45;
 const SCHEDULER_FONT_RUNTIME_VERSION: u16 = 46;
 const SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION: u16 = 47;
+const SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION: u16 = 48;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -15914,6 +15915,14 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
+    if ui::uses_canvas_viewport(program) {
+        SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
+    } else {
+        legacy_scheduler_runtime_version(program, identity)
+    }
+}
+
+fn legacy_scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
     if class_init::uses(program) {
         SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
     } else if font::uses(program) {
@@ -16107,6 +16116,7 @@ fn encode_scheduler_checkpoint(
             game_canvas_binding::uses(&machine.engine.program),
             features.item_events(),
             features.alerts,
+            runtime_version == SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION,
         )?;
     }
     let active_monitors = machine
@@ -16306,6 +16316,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION
             | SCHEDULER_FONT_RUNTIME_VERSION
             | SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
+            | SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -16329,6 +16340,13 @@ fn decode_scheduler_checkpoint(
     } else {
         scheduler_runtime_version(program, identity)
     };
+    let legacy_canvas = expected_runtime == SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
+        && runtime_version
+            == legacy_scheduler_runtime_version(program, identity).max(if explicit_ids {
+                SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION
+            } else {
+                0
+            });
     let fixed_profile = explicit_ids
         || features.floats
         || features.doubles
@@ -16368,6 +16386,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_WIDE_ARRAY_RUNTIME_VERSION
             | SCHEDULER_FONT_RUNTIME_VERSION
             | SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
+            | SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -16377,7 +16396,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
             | SCHEDULER_UI_RUNTIME_VERSION
     );
-    if (fixed_profile && runtime_version != expected_runtime)
+    if (fixed_profile && runtime_version != expected_runtime && !legacy_canvas)
         || (!fixed_profile && extended_runtime)
         || is_midlet_runtime_version(runtime_version) != is_midlet_runtime_version(expected_runtime)
     {
@@ -16407,6 +16426,7 @@ fn decode_scheduler_checkpoint(
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
         && !legacy_host
+        && !legacy_canvas
         && !dynamic
         && (runtime_version >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION
             || expected_runtime >= SCHEDULER_CHECKPOINT_EXPLICIT_CALLBACK_RUNTIME_VERSION)
@@ -16483,6 +16503,7 @@ fn decode_scheduler_checkpoint(
             game_canvas_binding::uses(program),
             features.item_events(),
             features.alerts,
+            runtime_version == SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION,
         )?)
     } else {
         None

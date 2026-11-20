@@ -195,6 +195,7 @@ impl IntMachine {
             .ui
             .as_mut()
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let display = ui.screen.dimensions();
         let canvas = ui
             .canvas_mut(id)
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
@@ -215,7 +216,7 @@ impl IntMachine {
                 if !canvas.shown {
                     return Ok(None);
                 }
-                let (width, height) = ui.screen.dimensions();
+                let (width, height) = canvas.dimensions(display);
                 let rect = if call == GameCanvasCall::Flush {
                     Some(Rect {
                         origin: Point { x: 0, y: 0 },
