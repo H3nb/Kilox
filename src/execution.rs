@@ -4125,6 +4125,14 @@ impl MethodProgram {
                     PrepareErrorKind::InvalidExceptionHandler,
                 ));
             }
+            // Freeze the handler's instruction-entry locals before successor
+            // merges can update this slot through a back edge or self-handler.
+            let mut exception_state = covered_handlers.first().map(|(_, catch_class)| {
+                let mut state = states[index].as_ref().expect("queued state").clone();
+                state.stack.clear();
+                state.stack.push(VerificationValue::Reference(*catch_class));
+                state
+            });
             for successor in successors {
                 if successor >= instructions.len() {
                     return Err(error(instruction.pc, PrepareErrorKind::MissingReturn));
@@ -4139,17 +4147,14 @@ impl MethodProgram {
                 )?;
             }
             for (successor, catch_class) in covered_handlers {
-                let mut handler_state = out.clone();
-                handler_state.stack.clear();
-                handler_state
-                    .stack
-                    .push(VerificationValue::Reference(catch_class));
+                let handler_state = exception_state.as_mut().expect("handler entry state");
+                handler_state.stack[0] = VerificationValue::Reference(catch_class);
                 merge_successor_state(
                     instructions,
                     &mut states,
                     &mut pending,
                     successor,
-                    &handler_state,
+                    handler_state,
                     environment,
                 )?;
             }
@@ -21354,70 +21359,75 @@ mod tests {
     }
 
     #[test]
-    fn exception_handler_edges_use_instruction_end_local_facts() {
+    fn exception_handler_transfer_uses_instruction_entry_locals() {
+        let mut environment = ClassEnvironment::one_user_class(b"example/Base");
+        environment.users.push(ClassInfo {
+            id: ClassId::User(1),
+            name: b"example/Child".to_vec(),
+            access_flags: 0x0001,
+            superclass: Some(ClassId::User(0)),
+            interfaces: Vec::new(),
+            is_interface: false,
+            is_abstract: false,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
+        });
+        environment
+            .by_name
+            .insert(b"example/Child".to_vec(), ClassId::User(1));
         let method = MethodProgram {
             instructions: vec![
                 Instruction {
                     pc: 0,
-                    op: Op::Push(1),
+                    op: Op::LoadReference(0),
                 },
                 Instruction {
                     pc: 1,
-                    op: Op::StoreInt(1),
-                },
-                Instruction {
-                    pc: 2,
-                    op: Op::LoadReference(0),
-                },
-                Instruction {
-                    pc: 3,
-                    op: Op::StoreReference(1),
-                },
-                Instruction {
-                    pc: 4,
-                    op: Op::LoadReference(1),
-                },
-                Instruction {
-                    pc: 5,
-                    op: Op::Throw,
-                },
-                Instruction {
-                    pc: 6,
                     op: Op::StoreReference(2),
                 },
                 Instruction {
-                    pc: 7,
+                    pc: 2,
                     op: Op::LoadReference(1),
                 },
                 Instruction {
-                    pc: 8,
-                    op: Op::LoadReference(0),
+                    pc: 3,
+                    op: Op::StoreReference(2),
                 },
                 Instruction {
-                    pc: 9,
-                    op: Op::ReferenceCompareBranch(Comparison::Equal, 12),
-                },
-                Instruction {
-                    pc: 10,
-                    op: Op::Push(1),
-                },
-                Instruction {
-                    pc: 11,
-                    op: Op::ReturnInt,
-                },
-                Instruction {
-                    pc: 12,
+                    pc: 4,
                     op: Op::Push(0),
                 },
                 Instruction {
-                    pc: 13,
+                    pc: 5,
+                    op: Op::ReturnInt,
+                },
+                Instruction {
+                    pc: 6,
+                    op: Op::StoreReference(3),
+                },
+                Instruction {
+                    pc: 7,
+                    op: Op::LoadReference(2),
+                },
+                Instruction { pc: 8, op: Op::Pop },
+                Instruction {
+                    pc: 9,
+                    op: Op::Push(1),
+                },
+                Instruction {
+                    pc: 10,
                     op: Op::ReturnInt,
                 },
             ],
-            code_len: 14,
-            max_stack: 2,
-            max_locals: 3,
-            parameters: vec![ValueType::Reference(ClassId::Throwable)],
+            code_len: 11,
+            max_stack: 1,
+            max_locals: 4,
+            parameters: vec![
+                ValueType::Reference(ClassId::User(1)),
+                ValueType::Reference(ClassId::User(0)),
+            ],
             return_type: ReturnType::Int,
             owner: ClassId::User(0),
             access_flags: 0x0009,
@@ -21427,18 +21437,26 @@ mod tests {
             descriptor: Vec::new(),
             exception_handlers: vec![ExceptionHandlerProgram {
                 start_pc: 3,
-                end_pc: 6,
+                end_pc: 4,
                 handler_index: 6,
                 catch_class: Some(ClassId::Throwable),
             }],
             native_hook: None,
             switches: Vec::new(),
         };
-
-        // The protected astore replaces local 1's int fact with Throwable.
-        // Its handler successor must receive that instruction-end fact, or
-        // the handler's later reference load would be rejected as uninitialized.
-        method.validate(&[], &[]).unwrap();
+        // The protected store widens local 2 only on normal completion. The
+        // handler sees the instruction-entry state, as in CLDC typechecker §3.2.5.
+        let inferred = method
+            .validate_at_positions_with_environment(&[], &[], &[6], &environment, &[])
+            .unwrap();
+        assert_eq!(
+            inferred[0].locals[2],
+            Some(VerificationValue::Reference(ClassId::User(1)))
+        );
+        assert_eq!(
+            inferred[0].stack,
+            [VerificationValue::Reference(ClassId::Throwable)]
+        );
     }
 
     #[test]

@@ -894,6 +894,10 @@ Locals and stack entries must match the inferred types exactly. The decoder
 checks frame counts, word limits, class references and allocation offsets.
 The layout follows the published CLDC typechecker appendix §2.1. The
 [specification map](specification-map.md) records the historical edition gap.
+Exception-handler edges preserve the locals at instruction entry and replace
+the operand stack with the caught exception, following the published typechecker
+appendix §3.2.5. Its exact identity with the final CLDC 1.1/1.1.1 text remains
+unverified; see the specification map's N01 record.
 
 This path continues to infer the whole method independently of the supplied
 frames. It admits the float and double type tags. Remaining nested `Code`
