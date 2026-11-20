@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `2bc76b4` passed formatting,
-strict all-target Clippy and 686 tests in the locked offline Cargo suite on
+runtime. The application and test code at `52643c0` passed formatting,
+strict all-target Clippy and 687 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
@@ -33,6 +33,9 @@ elements. Original fixtures verify collection and monitor use above 64
 records, a 1,738,360-byte guest array after fresh-process restore, atomic
 allocation failure at the bounds, and rejection of cross-profile restore.
 Canvas viewport state and resource streams compose under both profiles.
+Construction cleanup skips previously scanned, initialized records. Its
+scan position is derived from monotonic object IDs and rebuilt on restore.
+The 46 package/profile outcomes match the earlier corpus results.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
   selects a numbered MIDlet from local JAR/JAD metadata. The composition
@@ -311,6 +314,24 @@ encounters `VideoControl`.
 Each of the three Canvas variants can checkpoint with a settled lifecycle
 and 32 object records, before it draws a visible frame. A fresh process
 restores each Canvas and writes back an identical checkpoint.
+
+Pacing the accepted profile with a wall-clock sample, 60 Hz virtual-time
+updates, and queued keypad input reproduces the 256-record stop before any
+pixel changes. All three variants exhaust an isolated 1,024-record profile
+within a million steps. Application instances account for 572–652 records,
+with 189–316 ordinary Strings and 12 interned Strings.
+
+With an isolated 4,096-record diagnostic build, all three first change the
+surface between ticks 29 and 42. At four seconds of simulated host time the
+MIDlets remain Active with a Canvas selected and a Quiescent scheduler. The
+heaps contain 1,174–1,438 records. The diagnostic changes only the record cap.
+
+The seven declared-field preparation failures report the same first types
+under both profiles. The four MIDP 2.0 packages require `SensorConnection`,
+`VideoControl`, `Graphics3D`, and `World`. The three MIDP 2.1 packages require
+`Formatter`, `EGL10`, and `APDUConnection`. These are separately defined JSR
+types at the field admission boundary.
+
 The two pairs previously held at
 `TimerTask` still first need M3G `World` and AMMS `MediaProcessorListener`.
 
