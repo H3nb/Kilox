@@ -911,9 +911,12 @@ Unreachable records remain eligible for collection. Checkpoints still require
 a boundary without active constructor frames.
 
 This path continues to infer the whole method independently of the supplied
-frames. It admits the float and double type tags. Remaining nested `Code`
-attributes, full CLDC preverification and historical error mapping remain
-outside the experimental contract.
+frames. It admits the float and double type tags and rejects duplicate legacy
+maps. Other bounded nested `Code` attributes are opaque metadata. In
+particular, `StackMapTable` supplies no types to the legacy verifier. Full
+CLDC preverification and historical error mapping remain outside the
+experimental contract.
+[JVMS Second Edition §4.7](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
 
 This path admits public and package-private guest classes and abstract
 interfaces, superclass chains, supported inherited and hidden instance/static

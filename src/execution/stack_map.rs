@@ -19,10 +19,9 @@ pub(super) fn attribute<'a>(
     let mut map = None;
     for attribute in &code.attributes {
         if class.utf8_bytes(attribute.name_index) != Some(b"StackMap") {
-            return Err(error(
-                0,
-                PrepareErrorKind::UnsupportedMethod("nested Code attributes unsupported"),
-            ));
+            // JVMS 2nd ed. §4.7. A bounded attribute that we do not use is
+            // opaque, including later StackMapTable metadata.
+            continue;
         }
         if map.replace(attribute.info).is_some() {
             return Err(invalid(0));
@@ -187,4 +186,56 @@ impl Reader<'_, '_, '_> {
 
 fn invalid(pc: usize) -> PrepareError {
     error(pc, PrepareErrorKind::InvalidStackMap)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::classfile::{parse_class, Attribute, Constant};
+
+    use super::*;
+
+    #[test]
+    fn extracts_only_legacy_stack_map_and_rejects_duplicates() {
+        let mut class = parse_class(include_bytes!(
+            "../../tests/fixtures/compiled/FloatExecutionProof.class"
+        ))
+        .unwrap();
+        let name = |class: &mut ClassFile<'_>, name: &'static [u8]| {
+            let index = class.constant_pool.len().try_into().unwrap();
+            class.constant_pool.push(Constant::Utf8(name));
+            index
+        };
+        let lines = name(&mut class, b"LineNumberTable");
+        let modern = name(&mut class, b"StackMapTable");
+        let legacy = name(&mut class, b"StackMap");
+        let mut code = Code {
+            max_stack: 1,
+            max_locals: 0,
+            instructions: &[0x03, 0xac],
+            exceptions: Vec::new(),
+            attributes: vec![
+                Attribute {
+                    name_index: lines,
+                    info_offset: 0,
+                    info: &[0, 1, 0, 0, 0, 23],
+                },
+                Attribute {
+                    name_index: modern,
+                    info_offset: 0,
+                    info: &[0, 0],
+                },
+            ],
+        };
+        assert_eq!(attribute(&class, &code), Ok(None));
+
+        let map = Attribute {
+            name_index: legacy,
+            info_offset: 0,
+            info: &[0, 0],
+        };
+        code.attributes.push(map.clone());
+        assert_eq!(attribute(&class, &code), Ok(Some([0, 0].as_slice())));
+        code.attributes.push(map);
+        assert_eq!(attribute(&class, &code), Err(invalid(0)));
+    }
 }
