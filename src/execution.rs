@@ -13303,6 +13303,12 @@ impl SchedulerMachine {
 
     pub(crate) fn launch_receiver_id(&self) -> Option<ObjectId> {
         let owner = self.engine.program.launch_constructor()?.owner;
+        let launch = self.contexts.first()?;
+        // A throwing constructor can leave usable guest references, but the
+        // host launch receiver is available only after a successful launch.
+        if launch.id == 1 && launch.terminal != Some(SchedulerTerminalOutcome::ReturnedVoid) {
+            return None;
+        }
         // Constructor launch reserves the first heap object before executing guest code.
         let object = heap_object(&self.engine.objects, ObjectId(1))?;
         (object.class == owner && object.construction_complete).then_some(ObjectId(1))
@@ -13492,6 +13498,11 @@ impl SchedulerMachine {
             .ok_or(SchedulerActivationError::InvalidRoot)?;
         if context.terminal.is_none() {
             return Err(SchedulerActivationError::RootStillActive);
+        }
+        if self.engine.program.methods[context.root_method].constructor
+            && context.terminal != Some(SchedulerTerminalOutcome::ReturnedVoid)
+        {
+            return Err(SchedulerActivationError::InvalidContext);
         }
         let context = self.prepare_activation(root_method, receiver, arguments)?;
         let id = context.id;
