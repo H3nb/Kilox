@@ -517,11 +517,11 @@ java.lang.Throwable	method	printStackTrace	()V	public			none	missing
 java.lang.Throwable	method	toString	()Ljava/lang/String;	public			none	missing
 java.lang.VirtualMachineError	constructor	<init>	()V	public			none	missing
 java.lang.VirtualMachineError	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
-java.lang.ref.Reference	method	clear	()V	public			none	missing
-java.lang.ref.Reference	method	get	()Ljava/lang/Object;	public			none	missing
-java.lang.ref.WeakReference	constructor	<init>	(Ljava/lang/Object;)V	public			none	missing
-java.lang.ref.WeakReference	method	clear	()V	public			none	missing
-java.lang.ref.WeakReference	method	get	()Ljava/lang/Object;	public			none	missing
+java.lang.ref.Reference	method	clear	()V	public			weak-reference	partial
+java.lang.ref.Reference	method	get	()Ljava/lang/Object;	public			weak-reference	partial
+java.lang.ref.WeakReference	constructor	<init>	(Ljava/lang/Object;)V	public			weak-reference	partial
+java.lang.ref.WeakReference	method	clear	()V	public			weak-reference	partial
+java.lang.ref.WeakReference	method	get	()Ljava/lang/Object;	public			weak-reference	partial
 java.util.Calendar	constructor	<init>	()V	protected			none	missing
 java.util.Calendar	field	AM	I	public static final		0	none	missing
 java.util.Calendar	field	AM_PM	I	public static final		9	none	missing

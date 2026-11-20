@@ -39,6 +39,7 @@ mod package_input;
 mod print_stream;
 mod random;
 mod reader;
+mod reference;
 mod rms;
 mod rms_binding;
 mod stack_map;
@@ -1048,6 +1049,8 @@ enum ClassId {
     Enumeration,
     NoSuchElementException,
     Vector,
+    Reference,
+    WeakReference,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1727,6 +1730,8 @@ impl ClassEnvironment {
                                 | ClassId::InputStreamReader
                                 | ClassId::Vector
                                 | ClassId::Writer
+                                | ClassId::Reference
+                                | ClassId::WeakReference
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
                                 | ClassId::PrintStream
@@ -1782,6 +1787,11 @@ impl ClassEnvironment {
                     self.bootstrap
                         .iter()
                         .filter(|class| class.id == ClassId::Writer),
+                )
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| reference::is_class(class.id)),
                 )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
@@ -4621,7 +4631,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
         ClassId::InputStream | ClassId::Reader | ClassId::Writer => Some(ClassId::Object),
         ClassId::InputStreamReader => Some(ClassId::Reader),
-        ClassId::Vector => Some(ClassId::Object),
+        ClassId::Vector | ClassId::Reference => Some(ClassId::Object),
+        ClassId::WeakReference => Some(ClassId::Reference),
         ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
         ClassId::DataOutputStream => Some(ClassId::OutputStream),
@@ -4754,6 +4765,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Runnable
         | ClassId::Enumeration
         | ClassId::Vector
+        | ClassId::Reference
+        | ClassId::WeakReference
         | ClassId::MidletStateChangeException
         | ClassId::IllegalThreadStateException
         | ClassId::InterruptedException
@@ -5033,6 +5046,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Enumeration => Some("java.util.Enumeration"),
         ClassId::NoSuchElementException => Some("java.util.NoSuchElementException"),
         ClassId::Vector => Some("java.util.Vector"),
+        ClassId::Reference => Some("java.lang.ref.Reference"),
+        ClassId::WeakReference => Some("java.lang.ref.WeakReference"),
         ClassId::Class => Some("java.lang.Class"),
         ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
         ClassId::Math => Some("java.lang.Math"),
@@ -7262,6 +7277,7 @@ fn build_class_environment(
     if random::referenced(class_files) {
         environment.enable_random();
     }
+    reference::register(&mut environment, class_files);
     byte_io::register_classes(&mut environment);
     byte_input::register_classes(
         &mut environment,
@@ -7420,7 +7436,7 @@ fn build_class_environment(
             let parent = environment
                 .id_for_name(name)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
-            if !class_is_accessible_from(&environment, parent, id) {
+            if parent == ClassId::Reference || !class_is_accessible_from(&environment, parent, id) {
                 return Err(error(0, PrepareErrorKind::InvalidClassReference));
             }
             if is_lcdui_object_class(parent)
@@ -7726,6 +7742,7 @@ fn build_class_environment(
         input_stream_reader_referenced,
     )?;
     writer::install_lock(&mut environment, &mut fields)?;
+    reference::install_field(&mut environment, &mut fields)?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -9080,6 +9097,7 @@ fn prepare_bundle_program(
                                     ClassId::StringBuffer
                                         | ClassId::PackageInputStream
                                         | ClassId::Vector
+                                        | ClassId::WeakReference
                                         | ClassId::Random
                                         | ClassId::PcmPlayer
                                         | ClassId::Display
@@ -9482,6 +9500,9 @@ fn enqueue_bundle_method(
     }
     if owner == ClassId::Writer {
         return writer::enqueue(member_index, queue, pc);
+    }
+    if reference::is_class(owner) {
+        return reference::enqueue(owner, member_index, queue, pc);
     }
     if owner == ClassId::DataInputStream {
         return data_input::enqueue(member_index, queue, pc);
@@ -15935,6 +15956,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::NoSuchElementException => 94,
         ClassId::Reader => 95,
         ClassId::InputStreamReader => 97,
+        ClassId::Reference => 99,
+        ClassId::WeakReference => 100,
         ClassId::Vector => 109,
         ClassId::Writer => 98,
         ClassId::Command => 29,
@@ -16051,6 +16074,14 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         97 => environment
             .class(ClassId::InputStreamReader)
             .map(|_| ClassId::InputStreamReader)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        99 => environment
+            .class(ClassId::Reference)
+            .map(|_| ClassId::Reference)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        100 => environment
+            .class(ClassId::WeakReference)
+            .map(|_| ClassId::WeakReference)
             .ok_or(CheckpointError::InvalidObjectGraph),
         109 => environment
             .class(ClassId::Vector)
@@ -18176,6 +18207,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                     || method.owner == ClassId::Vector
                     || writer::generated(method)
                     || object_methods::generated(method)
+                    || reference::generated(method)
             })
             .count()
         + if input_stream_reader::uses(program) {
@@ -18307,6 +18339,7 @@ fn validate_checkpoint_state(
             || input_stream_reader::resumable_frame(method)
             || writer::resumable_frame(method)
             || object_methods::generated(method)
+            || reference::generated(method)
             || method.owner == ClassId::DataInputStream
             || method.owner == ClassId::DataOutputStream
             || method.owner == ClassId::PrintStream
@@ -18733,6 +18766,7 @@ fn validate_scheduler_checkpoint_state(
                 || input_stream_reader::resumable_frame(method)
                 || writer::resumable_frame(method)
                 || object_methods::generated(method)
+                || reference::generated(method)
                 || method.owner == ClassId::DataInputStream
                 || method.owner == ClassId::DataOutputStream
                 || method.owner == ClassId::PrintStream
@@ -20026,6 +20060,7 @@ fn validate_frame_invocation_receiver(
         || !random::valid_wrapper_receiver(frame, method, id)
         || !vector::valid_wrapper_receiver(frame, method, id)
         || !object_methods::valid_receiver(frame, method, id)
+        || !reference::valid_receiver(frame, method, id)
     {
         return Err(CheckpointError::InvalidFrame);
     }

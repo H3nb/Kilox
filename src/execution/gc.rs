@@ -308,18 +308,25 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
 
 pub(super) struct CollectionPlan {
     marked: Vec<bool>,
+    weak_references_to_clear: Vec<(usize, usize)>,
     pub reclaimed: usize,
     pub reclaims_incomplete: bool,
 }
 
 struct Marker<'a> {
     objects: &'a [ObjectRecord],
+    environment: &'a ClassEnvironment,
+    referent_slot: Option<usize>,
     marked: Vec<bool>,
     pending: Vec<usize>,
 }
 
 impl<'a> Marker<'a> {
-    fn new(objects: &'a [ObjectRecord]) -> Result<Self, ExecutionError> {
+    fn new(
+        objects: &'a [ObjectRecord],
+        environment: &'a ClassEnvironment,
+        referent_slot: Option<usize>,
+    ) -> Result<Self, ExecutionError> {
         let mut marked = Vec::new();
         marked
             .try_reserve_exact(objects.len())
@@ -331,6 +338,8 @@ impl<'a> Marker<'a> {
             .map_err(|_| ExecutionError::AllocationFailed)?;
         Ok(Self {
             objects,
+            environment,
+            referent_slot,
             marked,
             pending,
         })
@@ -379,7 +388,12 @@ impl<'a> Marker<'a> {
                 }
             }
             if let Some(fields) = objects[index].instance_fields() {
-                for value in fields {
+                for (slot, value) in fields.iter().enumerate() {
+                    if Some(slot) == self.referent_slot
+                        && reference::is_weak_reference(self.environment, objects[index].class)
+                    {
+                        continue;
+                    }
                     self.value(*value)?;
                 }
             }
@@ -488,6 +502,33 @@ impl<'a> Marker<'a> {
                 | ObjectBody::Image(_) => {}
             }
         }
+        let mut weak_references_to_clear = Vec::new();
+        if let Some(referent_slot) = self.referent_slot {
+            for (index, object) in objects.iter().enumerate() {
+                if !self.marked[index]
+                    || !reference::is_weak_reference(self.environment, object.class)
+                {
+                    continue;
+                }
+                let value = object
+                    .instance_fields()
+                    .and_then(|fields| fields.get(referent_slot))
+                    .copied()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                if let Value::Object(referent) = value {
+                    let referent_index =
+                        object_index(objects, referent).ok_or(ExecutionError::InvalidHeapState)?;
+                    if !self.marked[referent_index] {
+                        weak_references_to_clear
+                            .try_reserve(1)
+                            .map_err(|_| ExecutionError::AllocationFailed)?;
+                        weak_references_to_clear.push((index, referent_slot));
+                    }
+                } else if value != Value::Null {
+                    return Err(ExecutionError::InvalidHeapState);
+                }
+            }
+        }
         let reclaimed = self.marked.iter().filter(|marked| !**marked).count();
         let reclaims_incomplete = objects
             .iter()
@@ -495,6 +536,7 @@ impl<'a> Marker<'a> {
             .any(|(object, marked)| !marked && !object.construction_complete);
         Ok(CollectionPlan {
             marked: self.marked,
+            weak_references_to_clear,
             reclaimed,
             reclaims_incomplete,
         })
@@ -507,7 +549,11 @@ impl IntMachine {
         contexts: &[SchedulerContext],
         monitors: &[Option<MonitorRecord>],
     ) -> Result<CollectionPlan, ExecutionError> {
-        let mut marker = Marker::new(&self.objects)?;
+        let mut marker = Marker::new(
+            &self.objects,
+            &self.program.class_environment,
+            reference::referent_slot(&self.program),
+        )?;
         for object in &self.objects {
             if matches!(object.body, ObjectBody::String { interned: true, .. })
                 || matches!(object.body, ObjectBody::RecordStore { opens, .. } if opens != 0)
@@ -601,6 +647,17 @@ impl IntMachine {
             for monitor in &mut monitors[destination..] {
                 *monitor = None;
             }
+        }
+        for (object_index, referent_slot) in plan.weak_references_to_clear {
+            let Some(referent) = self
+                .objects
+                .get_mut(object_index)
+                .and_then(ObjectRecord::instance_fields_mut)
+                .and_then(|fields| fields.get_mut(referent_slot))
+            else {
+                unreachable!("weak referent was validated while planning collection")
+            };
+            *referent = Value::Null;
         }
         let mut index = 0;
         self.objects.retain(|_| {
@@ -1215,7 +1272,8 @@ mod tests {
                 body: ObjectBody::Instance(Vec::new()),
             },
         ];
-        let mut marker = Marker::new(&objects).unwrap();
+        let environment = ClassEnvironment::test_environment();
+        let mut marker = Marker::new(&objects, &environment, None).unwrap();
         marker.object(display).unwrap();
         marker.object(image_graphics).unwrap();
         marker.object(screen_graphics).unwrap();
@@ -1243,11 +1301,12 @@ mod tests {
         canvas.listener = Some(ObjectId(3));
         ui.canvases.push(canvas);
 
-        let mut marker = Marker::new(&objects).unwrap();
+        let environment = ClassEnvironment::test_environment();
+        let mut marker = Marker::new(&objects, &environment, None).unwrap();
         marker.object(ObjectId(1)).unwrap();
         assert_eq!(marker.finish(Some(&ui)).unwrap().reclaimed, 0);
         assert_eq!(
-            Marker::new(&objects)
+            Marker::new(&objects, &environment, None)
                 .unwrap()
                 .finish(Some(&ui))
                 .unwrap()
