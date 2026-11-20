@@ -622,35 +622,35 @@ java.util.TimeZone	method	getOffset	(IIIIII)I	public abstract			none	missing
 java.util.TimeZone	method	getRawOffset	()I	public abstract			none	missing
 java.util.TimeZone	method	getTimeZone	(Ljava/lang/String;)Ljava/util/TimeZone;	public static			none	missing
 java.util.TimeZone	method	useDaylightTime	()Z	public abstract			none	missing
-java.util.Vector	constructor	<init>	()V	public			none	missing
-java.util.Vector	constructor	<init>	(I)V	public			none	missing
-java.util.Vector	constructor	<init>	(II)V	public			none	missing
-java.util.Vector	field	capacityIncrement	I	protected			none	missing
-java.util.Vector	field	elementCount	I	protected			none	missing
-java.util.Vector	field	elementData	[Ljava/lang/Object;	protected			none	missing
-java.util.Vector	method	addElement	(Ljava/lang/Object;)V	public			none	missing
-java.util.Vector	method	capacity	()I	public			none	missing
+java.util.Vector	constructor	<init>	()V	public			guest-vector	partial
+java.util.Vector	constructor	<init>	(I)V	public			guest-vector	partial
+java.util.Vector	constructor	<init>	(II)V	public			guest-vector	partial
+java.util.Vector	field	capacityIncrement	I	protected			guest-vector	partial
+java.util.Vector	field	elementCount	I	protected			guest-vector	partial
+java.util.Vector	field	elementData	[Ljava/lang/Object;	protected			guest-vector	partial
+java.util.Vector	method	addElement	(Ljava/lang/Object;)V	public			guest-vector	partial
+java.util.Vector	method	capacity	()I	public			guest-vector	partial
 java.util.Vector	method	contains	(Ljava/lang/Object;)Z	public			none	missing
-java.util.Vector	method	copyInto	([Ljava/lang/Object;)V	public			none	missing
-java.util.Vector	method	elementAt	(I)Ljava/lang/Object;	public			none	missing
+java.util.Vector	method	copyInto	([Ljava/lang/Object;)V	public			guest-vector	partial
+java.util.Vector	method	elementAt	(I)Ljava/lang/Object;	public			guest-vector	partial
 java.util.Vector	method	elements	()Ljava/util/Enumeration;	public			none	missing
-java.util.Vector	method	ensureCapacity	(I)V	public			none	missing
-java.util.Vector	method	firstElement	()Ljava/lang/Object;	public			none	missing
+java.util.Vector	method	ensureCapacity	(I)V	public			guest-vector	partial
+java.util.Vector	method	firstElement	()Ljava/lang/Object;	public			guest-vector	partial
 java.util.Vector	method	indexOf	(Ljava/lang/Object;)I	public			none	missing
 java.util.Vector	method	indexOf	(Ljava/lang/Object;I)I	public			none	missing
-java.util.Vector	method	insertElementAt	(Ljava/lang/Object;I)V	public			none	missing
-java.util.Vector	method	isEmpty	()Z	public			none	missing
-java.util.Vector	method	lastElement	()Ljava/lang/Object;	public			none	missing
+java.util.Vector	method	insertElementAt	(Ljava/lang/Object;I)V	public			guest-vector	partial
+java.util.Vector	method	isEmpty	()Z	public			guest-vector	partial
+java.util.Vector	method	lastElement	()Ljava/lang/Object;	public			guest-vector	partial
 java.util.Vector	method	lastIndexOf	(Ljava/lang/Object;)I	public			none	missing
 java.util.Vector	method	lastIndexOf	(Ljava/lang/Object;I)I	public			none	missing
-java.util.Vector	method	removeAllElements	()V	public			none	missing
+java.util.Vector	method	removeAllElements	()V	public			guest-vector	partial
 java.util.Vector	method	removeElement	(Ljava/lang/Object;)Z	public			none	missing
-java.util.Vector	method	removeElementAt	(I)V	public			none	missing
-java.util.Vector	method	setElementAt	(Ljava/lang/Object;I)V	public			none	missing
-java.util.Vector	method	setSize	(I)V	public			none	missing
-java.util.Vector	method	size	()I	public			none	missing
+java.util.Vector	method	removeElementAt	(I)V	public			guest-vector	partial
+java.util.Vector	method	setElementAt	(Ljava/lang/Object;I)V	public			guest-vector	partial
+java.util.Vector	method	setSize	(I)V	public			guest-vector	partial
+java.util.Vector	method	size	()I	public			guest-vector	partial
 java.util.Vector	method	toString	()Ljava/lang/String;	public			none	missing
-java.util.Vector	method	trimToSize	()V	public			none	missing
+java.util.Vector	method	trimToSize	()V	public			guest-vector	partial
 javax.microedition.io.Connection	method	close	()V	public	java.io.IOException		none	missing
 javax.microedition.io.ConnectionNotFoundException	constructor	<init>	()V	public			none	missing
 javax.microedition.io.ConnectionNotFoundException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing

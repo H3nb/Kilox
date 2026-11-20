@@ -2,6 +2,26 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/VectorProof.class",
+      "source": "java/VectorProof.java",
+      "source_sha256": "4f36d840fdb727f9a0c997da0862f83a705e8245e23df829fe185d56b6d268dc",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches ECJ input",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC Vector fixture with a guest subclass. Only the two original guest classes enter the runtime test.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/vector-classes target/vector-input/VectorProof.java; copy both generated classes to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1377,
+      "sha256": "c2223691f2f99d4d526e566481fab58030a339d89e71eee49272a9928c935aab",
+      "classes": [
+        { "path": "compiled/VectorProof.class", "sha256": "c2223691f2f99d4d526e566481fab58030a339d89e71eee49272a9928c935aab" },
+        { "path": "compiled/InspectableVector.class", "sha256": "bb7290761d02924d2716969789199aeb7605d73770d6d7cef511cb6942e770ad" }
+      ],
+      "expected": "answer() returns 42 both from an uninterrupted run and after resuming an insertion while the Vector monitor is owned in a different process. The probe checks protected state, capacity and backing-array aliases, copied values, cleared references and guest exceptions.",
+      "specification": "Oracle CLDC 1.1 Vector public API. The fixture follows Kilox's documented bounded capacity and monitor policy and does not establish CLDC conformance."
+    },
+    {
       "path": "compiled/AppPropertyMidlet.class",
       "sources": [
         {

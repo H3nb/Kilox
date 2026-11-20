@@ -923,9 +923,28 @@ enumerations depend on the corresponding collection bindings.
 [CLDC 1.1 NoSuchElementException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/NoSuchElementException.html) ·
 [Enumeration tests](../tests/enumeration_tests.rs)
 
+### Guest Vector
+
+Closed bundles bind all three constructors and positional access, insertion,
+replacement, deletion, copying, size and capacity operations. The protected
+`elementData`, `elementCount`, and `capacityIncrement` are ordinary guest
+fields. The backing `Object[]` is traced by the VM and stays visible to
+subclasses. Growth uses the array and object budgets. Shrinking or removing
+elements clears the discarded references. The default constructor starts at
+ten slots, and a zero increment doubles capacity when growth is required.
+
+Generated methods acquire the receiver monitor and release it on ordinary
+return or guest exceptions. The original fixture resumes inside a pending
+insertion while the receiver monitor is held in a fresh process. It also
+checks protected-field access, growth and array aliases, inserted nulls,
+copied arrays and guest exceptions. Equality-based search and removal,
+enumeration, text formatting and the Stack subclass remain open.
+[CLDC 1.1 Vector](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Vector.html)
+· [Vector guest test](../tests/vector_guest.rs)
+
 | Scope / primary API | Required integration and limits |
 | --- | --- |
-| [Vector](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Vector.html) / [Stack](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Stack.html) | Add guest Object[] arrays and consistent protected elementData/elementCount/capacityIncrement fields, bounded growth, reference assignment checks and GC tracing. Contains/search/remove use guest equality, not Rust object-value comparison. Preserve observable capacity and copied-array behavior. Stack adds its declared constructor and five methods, including EmptyStackException for empty pop/peek; inherited Vector members are not repeated. |
+| [Vector](#guest-vector) / [Stack](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Stack.html) | Finish virtual guest equality for search and removal, enumeration, and text conversion. Stack adds its declared constructor and five methods, including EmptyStackException for empty pop and peek. |
 | [Hashtable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Hashtable.html) / [Enumeration](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Enumeration.html) | Keys/values and enumeration cursors need VM-owned roots/state. Hashing and equality can invoke guest overrides, throw or reenter; an unowned Rust iterator or native stack cannot represent a durable continuation. Honor null restrictions and NoSuchElementException on exhausted enumeration. Do not introduce modern fail-fast collection contracts from absent APIs. |
 | [Calendar](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Calendar.html) | Supply a concrete implementation of the abstract field conversions. Its protected fields[] and isSet[] require guest int[] and boolean[] identities, alongside time and time-zone state. The existing byte[] representation does not supply boolean[]. Index validation and conversion/normalization rules need executable proof. |
 | [Date](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Date.html) / [TimeZone](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/TimeZone.html) | Share VM-controlled epoch time with System and define default zone behavior. TimeZone's API requires GMT as minimum support and permits unknown IDs to fall back to GMT; do not assume a complete host zone database. getAvailableIDs returns String[], requiring reference arrays. Offset/daylight behavior and Date text formatting need version-correct contracts. |

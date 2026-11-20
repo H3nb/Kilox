@@ -49,6 +49,7 @@ mod text_field_value;
 mod thread_scheduler;
 mod timer;
 mod ui;
+mod vector;
 use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};
 use byte_io::{IoCall, IoFault, IoMethod};
@@ -801,6 +802,8 @@ enum Op {
     SystemCall(SystemCall),
     StringInit(StringConstructor),
     StringBufferInit(string_buffer::Constructor),
+    Vector(vector::Call),
+    VectorInit,
     CommandCall(CommandCall),
     CommandInit(CommandConstructor),
     ByteIo(IoCall),
@@ -1041,6 +1044,7 @@ enum ClassId {
     Random,
     Enumeration,
     NoSuchElementException,
+    Vector,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1718,6 +1722,7 @@ impl ClassEnvironment {
                                 | ClassId::Math
                                 | ClassId::Reader
                                 | ClassId::InputStreamReader
+                                | ClassId::Vector
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
                                 | ClassId::PrintStream
@@ -1763,6 +1768,11 @@ impl ClassEnvironment {
                     self.bootstrap
                         .iter()
                         .filter(|class| matches!(class.id, ClassId::PrintStream | ClassId::System)),
+                )
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| class.id == ClassId::Vector),
                 )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
@@ -2899,6 +2909,7 @@ impl MethodProgram {
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
                                 | ClassId::InputStreamReader
+                                | ClassId::Vector
                                 | ClassId::TextField
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException
@@ -3131,6 +3142,13 @@ impl MethodProgram {
                     vec![index + 1]
                 }
                 Op::InitializeClass(_) | Op::InitializeConstants(_) => vec![index + 1],
+                Op::VectorInit => vec![index + 1],
+                Op::Vector(call) => {
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
                 Op::StringLiteral(_) => {
                     out.stack
                         .push(VerificationValue::Reference(ClassId::String));
@@ -4593,6 +4611,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
         ClassId::InputStream | ClassId::Reader => Some(ClassId::Object),
         ClassId::InputStreamReader => Some(ClassId::Reader),
+        ClassId::Vector => Some(ClassId::Object),
         ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
         ClassId::DataOutputStream => Some(ClassId::OutputStream),
@@ -4723,6 +4742,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         ClassId::Midlet
         | ClassId::Runnable
         | ClassId::Enumeration
+        | ClassId::Vector
         | ClassId::MidletStateChangeException
         | ClassId::IllegalThreadStateException
         | ClassId::InterruptedException
@@ -4939,6 +4959,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Runnable => Some("java.lang.Runnable"),
         ClassId::Enumeration => Some("java.util.Enumeration"),
         ClassId::NoSuchElementException => Some("java.util.NoSuchElementException"),
+        ClassId::Vector => Some("java.util.Vector"),
         ClassId::Class => Some("java.lang.Class"),
         ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
         ClassId::Math => Some("java.lang.Math"),
@@ -7161,6 +7182,9 @@ fn build_class_environment(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
+    if form::references(class_files, &[b"java/util/Vector"]) {
+        vector::register(&mut environment);
+    }
     if random::referenced(class_files) {
         environment.enable_random();
     }
@@ -7611,6 +7635,7 @@ fn build_class_environment(
     }
 
     boxed_integral::install_fields(&mut environment, &mut fields, static_slot)?;
+    vector::install_fields(&mut environment, &mut fields)?;
     let input_stream_reader_referenced = input_stream_reader::referenced(class_files);
     reader::install_lock(
         &mut environment,
@@ -8973,6 +8998,7 @@ fn prepare_bundle_program(
                                 c.id,
                                 ClassId::StringBuffer
                                     | ClassId::PackageInputStream
+                                    | ClassId::Vector
                                     | ClassId::Random
                                     | ClassId::PcmPlayer
                                     | ClassId::Display
@@ -9356,6 +9382,9 @@ fn enqueue_bundle_method(
     }
     if owner == ClassId::InputStreamReader {
         return input_stream_reader::enqueue(member_index, queue, pc);
+    }
+    if owner == ClassId::Vector {
+        return vector::enqueue(member_index, queue, pc);
     }
     if owner == ClassId::Reader {
         return reader::enqueue(member_index, queue, pc);
@@ -11623,6 +11652,7 @@ impl IntMachine {
                 if reader_skip_monitor
                     || string_buffer::generated(method)
                     || random::generated(method)
+                    || vector::generated(method)
                 {
                     let Some(value) = self.frames[current].stack.last().copied() else {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
@@ -12427,6 +12457,28 @@ impl IntMachine {
             }
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
+        }
+        if matches!(instruction.op, Op::VectorInit | Op::Vector(_)) {
+            let result = match instruction.op {
+                Op::VectorInit => self.initialize_vector(current).map(|()| None),
+                Op::Vector(call) => self.call_vector(current, call),
+                _ => unreachable!(),
+            };
+            match result {
+                Ok(value) => {
+                    let frame = &mut self.frames[current];
+                    frame.stack.extend(value);
+                    frame.position += 1;
+                    return Step::Advanced { next_pc: self.pc() };
+                }
+                Err(StringFault::Guest(class)) => {
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
+                }
+                Err(StringFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
         }
         if let Op::StringBufferInit(constructor) = instruction.op {
             return match self.initialize_string_buffer(current, constructor) {
@@ -13376,6 +13428,8 @@ impl IntMachine {
             | Op::BoxedIntegral(_)
             | Op::StringInit(_)
             | Op::StringBufferInit(_)
+            | Op::VectorInit
+            | Op::Vector(_)
             | Op::CommandCall(_)
             | Op::CommandInit(_)
             | Op::RmsCall(_)
@@ -15787,6 +15841,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::NoSuchElementException => 94,
         ClassId::Reader => 95,
         ClassId::InputStreamReader => 97,
+        ClassId::Vector => 109,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -15901,6 +15956,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         97 => environment
             .class(ClassId::InputStreamReader)
             .map(|_| ClassId::InputStreamReader)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        109 => environment
+            .class(ClassId::Vector)
+            .map(|_| ClassId::Vector)
             .ok_or(CheckpointError::InvalidObjectGraph),
         96 => environment
             .class(ClassId::PackageInputStream)
@@ -18015,6 +18074,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                 byte_input::is_class(method.owner)
                     || method.owner == ClassId::Reader
                     || input_stream_reader::generated(method)
+                    || method.owner == ClassId::Vector
             })
             .count()
         + if input_stream_reader::uses(program) {
@@ -18147,6 +18207,7 @@ fn validate_checkpoint_state(
             || method.owner == ClassId::DataOutputStream
             || method.owner == ClassId::PrintStream
             || string_buffer::generated(method)
+            || vector::generated(method)
             || random::generated(method)
             || checked_exception::is_generated_getter(method)
             || class_reflection::is_factory(method)
@@ -18570,6 +18631,7 @@ fn validate_scheduler_checkpoint_state(
                 || method.owner == ClassId::DataOutputStream
                 || method.owner == ClassId::PrintStream
                 || string_buffer::generated(method)
+                || vector::generated(method)
                 || random::generated(method)
                 || checked_exception::is_generated_getter(method)
                 || class_reflection::is_factory(method)
@@ -18611,6 +18673,7 @@ fn validate_scheduler_checkpoint_state(
             validate_frame_invocation_receiver(frame, method, program, objects)?;
             if string_buffer::wrapper_holds_monitor(method, frame.position)
                 || random::wrapper_holds_monitor(method, frame.position)
+                || vector::wrapper_holds_monitor(method, frame.position)
             {
                 let receiver = frame
                     .invocation_receiver
@@ -19019,12 +19082,13 @@ fn validate_throwable_trace(
             .iter()
             .find(|instruction| instruction.pc == frame.pc)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
-        let string_constructor_fault = method.constructor
+        let builtin_constructor_fault = method.constructor
             && index + 1 == trace.len()
             && matches!(
                 (method.owner, instruction.op),
                 (ClassId::String, Op::StringInit(_))
                     | (ClassId::StringBuffer, Op::StringBufferInit(_))
+                    | (ClassId::Vector, Op::VectorInit)
             );
         let form_fault = index + 1 == trace.len()
             && matches!(instruction.op, Op::Form(call) if call.can_throw(object_class));
@@ -19032,7 +19096,7 @@ fn validate_throwable_trace(
             && instruction.op == Op::RandomBoundCheck
             && object_class == ClassId::IllegalArgumentException;
         if !matches!(method.owner, ClassId::User(_))
-            && !string_constructor_fault
+            && !builtin_constructor_fault
             && !form_fault
             && !random_fault
             && !byte_io::generated(method)
@@ -19043,6 +19107,7 @@ fn validate_throwable_trace(
             && method.owner != ClassId::DataOutputStream
             && method.owner != ClassId::PrintStream
             && !string_buffer::generated(method)
+            && !vector::generated(method)
             && !random::generated(method)
             && !game_canvas_binding::generated(method)
             && !java_thread::generated(method)
@@ -19142,6 +19207,8 @@ fn validate_throwable_trace(
             let implicit_string_buffer_fault = match instruction.op {
                 Op::StringBuffer(call) => call.can_throw(object_class),
                 Op::StringBufferInit(constructor) => constructor.can_throw(object_class),
+                Op::Vector(call) => call.can_throw(object_class),
+                Op::VectorInit => object_class == ClassId::IllegalArgumentException,
                 _ => false,
             };
             let implicit_command_fault = match instruction.op {
@@ -19850,6 +19917,7 @@ fn validate_frame_invocation_receiver(
         .ok_or(CheckpointError::InvalidFrame)?;
     if !string_buffer::valid_wrapper_receiver(frame, method, id)
         || !random::valid_wrapper_receiver(frame, method, id)
+        || !vector::valid_wrapper_receiver(frame, method, id)
     {
         return Err(CheckpointError::InvalidFrame);
     }

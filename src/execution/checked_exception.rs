@@ -34,7 +34,9 @@ pub(super) fn is_generated_getter(method: &MethodProgram) -> bool {
 }
 
 pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
-    let no_such_element = form::references(classes, &[NO_SUCH_ELEMENT]).then_some((
+    let no_such_element = (environment.class(ClassId::Vector).is_some()
+        || form::references(classes, &[NO_SUCH_ELEMENT]))
+    .then_some((
         ClassId::NoSuchElementException,
         NO_SUCH_ELEMENT,
         ClassId::RuntimeException,
