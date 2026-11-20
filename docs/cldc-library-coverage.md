@@ -290,9 +290,9 @@ existing rights gate, not CLDC conformance.
 ## Mutable StringBuffer
 
 Guest execution binds all three constructors, `length()`, `capacity()`,
-`ensureCapacity(int)`, `toString()` and the String, char, boolean, int and
-long overloads of `append`. The no-argument constructor starts with room for
-16 UTF-16 code units. An explicit capacity may start at zero. The String
+`ensureCapacity(int)`, `toString()`, `insert(int, String)`, and the String,
+char, boolean, int and long overloads of `append`. The no-argument constructor
+starts with room for 16 UTF-16 code units. An explicit capacity may start at zero. The String
 constructor copies the UTF-16 contents and starts with 16 extra units of
 capacity. A negative capacity throws `NegativeArraySizeException`, and a
 null constructor String throws `NullPointerException`.
@@ -302,7 +302,11 @@ it chooses the larger of the requested capacity and twice the old capacity
 plus two. A nonpositive request has no effect. Append grows the buffer as needed
 and returns the receiver. A null String appends `"null"`. A char contributes
 one UTF-16 unit, including NUL or an isolated surrogate. Boolean values use
-`"true"` or `"false"`, and int and long use signed decimal text.
+`"true"` or `"false"`, and int and long use signed decimal text. The String
+insertion accepts a UTF-16 offset from zero through the current length and
+returns the receiver. Inserting a null String contributes `"null"`. An
+offset outside the range throws `StringIndexOutOfBoundsException` before
+changing the buffer.
 Each `toString()` produces a separate immutable String. The bound instance
 methods synchronize on the receiver. The CLDC 1.0 API documents the
 overlapping method behavior whose detail is missing from the available
@@ -315,8 +319,10 @@ Core checkpoint version 30 and scheduler version 43 carry the logical
 capacity and contents. The scheduler restores an `append(long)` blocked
 at the receiver's monitor and preserves the wide argument. Original fixtures
 also restore a mutable buffer, a previously produced String, zero and explicit
-capacities, and caught constructor faults in a fresh process. Additional
-append overloads and indexing remain open.
+capacities, and caught constructor and insertion faults in a fresh process.
+The insertion test also restores a pending call while it holds the monitor
+and has both arguments on its operand stack. Additional overloads and
+mutations remain open.
 [StringBuffer tests](../tests/string_buffer_tests.rs) ·
 [Constructor and capacity tests](../tests/string_buffer_capacity_tests.rs)
 
@@ -698,7 +704,7 @@ the floating operations. [CLDC 1.1 Math](https://docs.oracle.com/javame/config/c
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Package sessions bind currentTimeMillis through the [session clock](architecture.md#11-time-replay-and-persistent-storage). System.gc runs the VM collector. Runtime object methods, system properties, out/err identities, VM termination and memory accounting remain pending. Exit terminates the guest application and never returns normally. |
 | [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) | Scalar floating execution, [Math](#scalar-math), and the local Double text conversion are bound. Remaining wrapper work includes canonicalizing bit conversion, Float text handling and Java wrapper equality and hashing. |
-| [StringBuffer](#mutable-stringbuffer) | Constructors, capacity operations, append and conversion preserve UTF-16 content, per-instance ordering and independent String results. The remaining surface includes char[] transfer, additional primitive and object conversions, and more mutations. Later method-detail gaps are explicit above. |
+| [StringBuffer](#mutable-stringbuffer) | Constructors, capacity operations, append, String insertion and conversion preserve UTF-16 content, per-instance ordering and independent String results. The remaining surface includes char[] transfer, additional primitive and object conversions, and more mutations. |
 | [Reference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/Reference.html) / [WeakReference](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/ref/WeakReference.html) | Integrate weak reachability and atomic clearing with GC, instead of tracing referents as strong fields. get/clear and restored cleared/referent state need VM-owned identities. Reference may not be directly subclassed; no reference queue or enqueue API belongs to this baseline. |
 
 This baseline declares no Object.clone/finalize, System.in, Thread name setter,

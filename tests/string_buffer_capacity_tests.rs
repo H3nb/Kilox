@@ -10,6 +10,7 @@ use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::
 const CLASS: &[u8] = b"StringBufferCapacityProof";
 const ROOTS: &[(&[u8], &[u8], &[u8])] = &[(CLASS, b"answer", b"()I"), (CLASS, b"observer", b"()I")];
 const TRANSFER: &str = "KILOX_STRING_BUFFER_CAPACITY";
+const INSERT: (&[u8], &[u8]) = (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;");
 
 fn session() -> HeadlessSession<'static> {
     static ARCHIVE: OnceLock<Vec<u8>> = OnceLock::new();
@@ -49,6 +50,11 @@ fn finish(vm: &mut HeadlessSession<'_>) {
             b"Ljava/lang/NegativeArraySizeException;".as_slice(),
             "java.lang.NegativeArraySizeException",
         ),
+        (
+            b"invalidInsertion".as_slice(),
+            b"Ljava/lang/IndexOutOfBoundsException;".as_slice(),
+            "java.lang.StringIndexOutOfBoundsException",
+        ),
     ] {
         let object = scheduler.static_object_field(field, descriptor).unwrap();
         assert_eq!(scheduler.exception_class_name(object), Some(class));
@@ -75,28 +81,46 @@ fn string_buffer_capacity_worker() {
     vm.restore_checkpoint(&image).unwrap();
     assert_eq!(vm.checkpoint().unwrap(), image);
     finish(&mut vm);
-    assert_eq!(
-        vm.checkpoint().unwrap(),
-        fs::read(path.with_extension("final")).unwrap()
-    );
+    let final_image = fs::read(path.with_extension("final")).unwrap();
+    assert_eq!(vm.checkpoint().unwrap(), final_image);
+
+    let during_insert = fs::read(path.with_extension("insert")).unwrap();
+    vm.restore_checkpoint(&during_insert).unwrap();
+    assert_eq!(vm.checkpoint().unwrap(), during_insert);
+    run_to_guest_checkpoint(&mut vm, false);
+    finish(&mut vm);
+    assert_eq!(vm.checkpoint().unwrap(), final_image);
 }
 
-#[test]
-fn constructed_capacities_contents_and_faults_resume_in_a_fresh_process() {
-    let mut vm = session();
+fn run_to_guest_checkpoint(vm: &mut HeadlessSession<'_>, capture_insert: bool) -> Option<Vec<u8>> {
+    let mut insert_image = None;
     for _ in 0..10_000 {
         if vm.scheduler().thread_frame_method_signature(1, 1)
             == Some((b"continueAfterCheckpoint".as_slice(), b"()I".as_slice()))
         {
-            break;
+            return insert_image;
+        }
+        if capture_insert
+            && insert_image.is_none()
+            && vm.scheduler().thread_frame_method_signature(1, 1) == Some(INSERT)
+            && vm.scheduler().thread_frame_pc(1, 1) == Some(5)
+        {
+            insert_image = Some(vm.checkpoint().unwrap());
         }
         match vm.step() {
             SchedulerStep::Advanced { .. }
             | SchedulerStep::GarbageCollected { .. }
             | SchedulerStep::Returned { thread_id: 2, .. } => {}
-            step => panic!("constructor fixture stopped before its checkpoint: {step:?}"),
+            step => panic!("StringBuffer fixture stopped before its checkpoint: {step:?}"),
         }
     }
+    panic!("StringBuffer fixture never reached its checkpoint");
+}
+
+#[test]
+fn capacities_insertions_and_faults_resume_in_a_fresh_process() {
+    let mut vm = session();
+    let during_insert = run_to_guest_checkpoint(&mut vm, true).unwrap();
     let image = vm.checkpoint().unwrap();
     finish(&mut vm);
     let final_image = vm.checkpoint().unwrap();
@@ -110,12 +134,14 @@ fn constructed_capacities_contents_and_faults_resume_in_a_fresh_process() {
         std::process::id()
     ));
     fs::write(&path, image).unwrap();
+    fs::write(path.with_extension("insert"), during_insert).unwrap();
     fs::write(path.with_extension("final"), final_image).unwrap();
     let child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "string_buffer_capacity_worker", "--nocapture"])
         .env(TRANSFER, &path)
         .output();
     fs::remove_file(path.with_extension("final")).unwrap();
+    fs::remove_file(path.with_extension("insert")).unwrap();
     fs::remove_file(path).unwrap();
     let child = child.unwrap();
     assert!(

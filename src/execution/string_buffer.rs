@@ -97,6 +97,7 @@ pub(super) enum Call {
     Length,
     Capacity,
     EnsureCapacity,
+    InsertString,
 }
 
 const CALLS: &[Call] = &[
@@ -109,6 +110,7 @@ const CALLS: &[Call] = &[
     Call::Length,
     Call::Capacity,
     Call::EnsureCapacity,
+    Call::InsertString,
 ];
 
 impl Call {
@@ -137,6 +139,7 @@ impl Call {
             Self::Length => (b"length", b"()I"),
             Self::Capacity => (b"capacity", b"()I"),
             Self::EnsureCapacity => (b"ensureCapacity", b"(I)V"),
+            Self::InsertString => (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;"),
         }
     }
 
@@ -144,6 +147,7 @@ impl Call {
     pub(super) fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::AppendString => &[ValueType::Reference(ClassId::String)],
+            Self::InsertString => &[ValueType::Int, ValueType::Reference(ClassId::String)],
             Self::AppendChar | Self::AppendBoolean | Self::AppendInt | Self::EnsureCapacity => {
                 &[ValueType::Int]
             }
@@ -172,6 +176,7 @@ impl Call {
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         class == ClassId::NullPointerException
+            || (self == Self::InsertString && class == ClassId::StringIndexOutOfBoundsException)
     }
 }
 
@@ -236,13 +241,20 @@ pub(super) fn valid_wrapper_receiver(
     // Each wrapper is straight-line and never changes its receiver or argument.
     let returns_receiver = call.return_type() == ReturnType::Reference(ClassId::StringBuffer);
     match instruction.op {
-        Op::MonitorEnter | Op::LoadReference(1) | Op::LoadInt(1) | Op::LoadLong(1) => {
+        Op::MonitorEnter => frame.stack.first() == Some(&receiver),
+        Op::LoadReference(1..) | Op::LoadInt(_) | Op::LoadLong(_) | Op::StringBuffer(_) => {
+            let mut local = 1;
             frame.stack.first() == Some(&receiver)
-        }
-        Op::StringBuffer(_) => {
-            frame.stack.first() == Some(&receiver)
-                && (call.parameters().is_empty()
-                    || frame.stack.get(1).copied() == frame.locals.get(1).copied().flatten())
+                && frame
+                    .stack
+                    .iter()
+                    .skip(1)
+                    .zip(call.parameters())
+                    .all(|(value, parameter)| {
+                        let matches_local = frame.locals.get(local) == Some(&Some(*value));
+                        local += parameter.local_slots();
+                        matches_local
+                    })
         }
         Op::MonitorExit => {
             frame.stack.last() == Some(&receiver)
@@ -339,13 +351,15 @@ fn call_target(
 fn build_method(call: Call) -> MethodProgram {
     let (name, descriptor) = call.signature();
     let mut ops = vec![Op::LoadReference(0), Op::MonitorEnter, Op::LoadReference(0)];
-    match call {
-        Call::AppendString => ops.push(Op::LoadReference(1)),
-        Call::AppendChar | Call::AppendBoolean | Call::AppendInt | Call::EnsureCapacity => {
-            ops.push(Op::LoadInt(1))
-        }
-        Call::AppendLong => ops.push(Op::LoadLong(1)),
-        Call::ToString | Call::Length | Call::Capacity => {}
+    let mut local_slots = 1;
+    for parameter in call.parameters() {
+        ops.push(match parameter {
+            ValueType::Reference(_) => Op::LoadReference(local_slots),
+            ValueType::Int => Op::LoadInt(local_slots),
+            ValueType::Long => Op::LoadLong(local_slots),
+            _ => unreachable!("StringBuffer wrapper parameter type"),
+        });
+        local_slots += parameter.local_slots();
     }
     ops.extend([
         Op::StringBuffer(call),
@@ -358,11 +372,6 @@ fn build_method(call: Call) -> MethodProgram {
             _ => unreachable!("StringBuffer wrapper return type"),
         },
     ]);
-    let parameters = call.parameters().to_vec();
-    let parameter_slots = parameters
-        .iter()
-        .map(|value| value.local_slots())
-        .sum::<usize>();
     let code_len = ops.len();
     MethodProgram {
         instructions: ops
@@ -371,9 +380,9 @@ fn build_method(call: Call) -> MethodProgram {
             .map(|(pc, op)| Instruction { pc, op })
             .collect(),
         code_len,
-        max_stack: (1 + parameter_slots).max(2),
-        max_locals: 1 + parameter_slots,
-        parameters,
+        max_stack: local_slots.max(2),
+        max_locals: local_slots,
+        parameters: call.parameters().to_vec(),
         return_type: call.return_type(),
         owner: ClassId::StringBuffer,
         access_flags: PUBLIC_SYNCHRONIZED,
@@ -499,8 +508,15 @@ pub(super) fn allocation_need(
             let ObjectBody::StringBuffer(state) = &object.body else {
                 return Some(gc::AllocationNeed::Object);
             };
-            let append_length = match call {
-                Call::AppendString => {
+            let added_length = match call {
+                Call::AppendString | Call::InsertString => {
+                    if call == Call::InsertString
+                        && state
+                            .insertion_offset(frame.stack[receiver_position + 1])
+                            .is_err()
+                    {
+                        return Some(gc::AllocationNeed::Object);
+                    }
                     let argument = frame.stack.last().copied().unwrap_or(Value::Null);
                     match argument {
                         Value::Null => NULL_UNITS.len(),
@@ -534,7 +550,7 @@ pub(super) fn allocation_need(
             };
             Some(buffer_growth(
                 state,
-                state.capacity_after_append(append_length),
+                state.capacity_after_addition(added_length),
             ))
         }
         _ => None,
@@ -584,14 +600,21 @@ impl State {
         Ok(Self { units, capacity })
     }
 
-    pub(super) fn capacity_after_append(
-        &self,
-        append_length: usize,
-    ) -> Result<usize, ExecutionError> {
+    fn insertion_offset(&self, value: Value) -> Result<usize, StringFault> {
+        let Value::Int(offset) = value else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        usize::try_from(offset)
+            .ok()
+            .filter(|&offset| offset <= self.units.len())
+            .ok_or(StringFault::Guest(ClassId::StringIndexOutOfBoundsException))
+    }
+
+    fn capacity_after_addition(&self, added_length: usize) -> Result<usize, ExecutionError> {
         let required = self
             .units
             .len()
-            .checked_add(append_length)
+            .checked_add(added_length)
             .ok_or(ExecutionError::StringLimitExceeded)?;
         self.capacity_for_length(required)
     }
@@ -612,16 +635,26 @@ impl State {
         Ok(capacity)
     }
 
-    pub(super) fn append_with_capacity(
+    fn insert_with_capacity(
         &mut self,
+        offset: usize,
         units: &[u16],
         capacity: usize,
     ) -> Result<(), ExecutionError> {
-        if capacity < self.units.len().saturating_add(units.len()) {
+        let old_length = self.units.len();
+        let new_length = old_length.saturating_add(units.len());
+        if offset > old_length || capacity < new_length {
             return Err(ExecutionError::InvalidHeapState);
         }
         self.reserve_capacity(capacity)?;
-        self.units.extend_from_slice(units);
+        if offset == old_length {
+            self.units.extend_from_slice(units);
+        } else if !units.is_empty() {
+            let end = offset + units.len();
+            self.units.resize(new_length, 0);
+            self.units.copy_within(offset..old_length, end);
+            self.units[offset..end].copy_from_slice(units);
+        }
         Ok(())
     }
 
@@ -712,14 +745,18 @@ impl IntMachine {
         };
         let state = self.string_buffer_state(receiver)?;
         match call {
-            Call::AppendString => {
-                let source = args[1];
-                let append_length = match source {
+            Call::AppendString | Call::InsertString => {
+                let (offset, source) = if call == Call::InsertString {
+                    (state.insertion_offset(args[1])?, args[2])
+                } else {
+                    (state.units.len(), args[1])
+                };
+                let added_length = match source {
                     Value::Null => NULL_UNITS.len(),
                     Value::Object(id) => self.string_value(Value::Object(id))?.as_units().len(),
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
-                let capacity = state.capacity_after_append(append_length)?;
+                let capacity = state.capacity_after_addition(added_length)?;
                 self.string_buffer_budget(receiver, capacity)?;
                 if let Value::Object(source_id) = source {
                     let receiver_index = object_index(&self.objects, receiver)
@@ -737,14 +774,14 @@ impl IntMachine {
                     let ObjectBody::String { value, .. } = &source.body else {
                         return Err(ExecutionError::InvalidHeapState.into());
                     };
-                    state.append_with_capacity(value.as_units(), capacity)?;
+                    state.insert_with_capacity(offset, value.as_units(), capacity)?;
                 } else {
                     let object = heap_object_mut(&mut self.objects, receiver)
                         .ok_or(ExecutionError::InvalidHeapState)?;
                     let ObjectBody::StringBuffer(state) = &mut object.body else {
                         return Err(ExecutionError::InvalidHeapState.into());
                     };
-                    state.append_with_capacity(&NULL_UNITS, capacity)?;
+                    state.insert_with_capacity(offset, &NULL_UNITS, capacity)?;
                 }
                 Ok(Some(Value::Object(receiver)))
             }
@@ -781,14 +818,14 @@ impl IntMachine {
             | Call::AppendLong) => {
                 let mut scratch = [0; 65];
                 let units = primitive_units(primitive, args[1], &mut scratch);
-                let capacity = state.capacity_after_append(units.len())?;
+                let capacity = state.capacity_after_addition(units.len())?;
                 self.string_buffer_budget(receiver, capacity)?;
                 let object = heap_object_mut(&mut self.objects, receiver)
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 let ObjectBody::StringBuffer(state) = &mut object.body else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
-                state.append_with_capacity(units, capacity)?;
+                state.insert_with_capacity(state.units.len(), units, capacity)?;
                 Ok(Some(Value::Object(receiver)))
             }
         }
@@ -804,7 +841,7 @@ impl IntMachine {
     ) -> Step {
         let count = call.parameters().len() + 1;
         let start = self.frames[current].stack.len() - count;
-        let mut args = [Value::Null; 2];
+        let mut args = [Value::Null; 3];
         args[..count].copy_from_slice(&self.frames[current].stack[start..]);
         let result = self.call_string_buffer(call, &args[..count]);
         let result = match result {
