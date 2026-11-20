@@ -71,9 +71,9 @@ pub(super) fn allocation_need(
         Op::StringCall(_) | Op::StringInit(_) => {
             Some(super::strings::allocation_need(program, frame, objects))
         }
-        Op::StringBuffer(_) | Op::StringBufferInit => Some(super::string_buffer::allocation_need(
-            program, frame, objects,
-        )),
+        Op::StringBuffer(_) | Op::StringBufferInit(_) => {
+            super::string_buffer::allocation_need(program, frame, objects)
+        }
         Op::DoubleText(DoubleTextCall::ParseDouble) => Some(AllocationNeed::Object),
         Op::DoubleText(DoubleTextCall::ToString) => {
             // Covers a shortest binary64 spelling, including its sign and exponent.

@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+use kilox::{
+    execution::{SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome},
+    session::HeadlessSession,
+    surface::Surface,
+};
+use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
+
+const CLASS: &[u8] = b"StringBufferCapacityProof";
+const ROOTS: &[(&[u8], &[u8], &[u8])] = &[(CLASS, b"answer", b"()I"), (CLASS, b"observer", b"()I")];
+const TRANSFER: &str = "KILOX_STRING_BUFFER_CAPACITY";
+
+fn session() -> HeadlessSession<'static> {
+    static ARCHIVE: OnceLock<Vec<u8>> = OnceLock::new();
+    let archive = ARCHIVE.get_or_init(|| {
+        let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+        let (entry, config) = archive
+            .new_file("StringBufferCapacityProof.class")
+            .start()
+            .unwrap();
+        let mut entry = config.wrap(entry);
+        entry
+            .write_all(include_bytes!(
+                "fixtures/compiled/StringBufferCapacityProof.class"
+            ))
+            .unwrap();
+        let (entry, descriptor) = entry.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+        archive.finish().unwrap()
+    });
+    HeadlessSession::new(archive, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
+fn finish(vm: &mut HeadlessSession<'_>) {
+    let scheduler = vm.scheduler();
+    assert_eq!(
+        scheduler.thread_frame_method_signature(1, 1),
+        Some((b"continueAfterCheckpoint".as_slice(), b"()I".as_slice()))
+    );
+    for (field, descriptor, class) in [
+        (
+            b"nullArgument".as_slice(),
+            b"Ljava/lang/NullPointerException;".as_slice(),
+            "java.lang.NullPointerException",
+        ),
+        (
+            b"negativeCapacity".as_slice(),
+            b"Ljava/lang/NegativeArraySizeException;".as_slice(),
+            "java.lang.NegativeArraySizeException",
+        ),
+    ] {
+        let object = scheduler.static_object_field(field, descriptor).unwrap();
+        assert_eq!(scheduler.exception_class_name(object), Some(class));
+        assert_eq!(scheduler.throwable_trace(object).unwrap().len(), 2);
+    }
+    assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
+    assert_eq!(
+        vm.scheduler().thread_terminal_outcome(1),
+        Some(SchedulerTerminalOutcome::Returned(42))
+    );
+    assert_eq!(
+        vm.scheduler().thread_terminal_outcome(2),
+        Some(SchedulerTerminalOutcome::Returned(0))
+    );
+}
+
+#[test]
+fn string_buffer_capacity_worker() {
+    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
+        return;
+    };
+    let image = fs::read(&path).unwrap();
+    let mut vm = session();
+    vm.restore_checkpoint(&image).unwrap();
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    finish(&mut vm);
+    assert_eq!(
+        vm.checkpoint().unwrap(),
+        fs::read(path.with_extension("final")).unwrap()
+    );
+}
+
+#[test]
+fn constructed_capacities_contents_and_faults_resume_in_a_fresh_process() {
+    let mut vm = session();
+    for _ in 0..10_000 {
+        if vm.scheduler().thread_frame_method_signature(1, 1)
+            == Some((b"continueAfterCheckpoint".as_slice(), b"()I".as_slice()))
+        {
+            break;
+        }
+        match vm.step() {
+            SchedulerStep::Advanced { .. }
+            | SchedulerStep::GarbageCollected { .. }
+            | SchedulerStep::Returned { thread_id: 2, .. } => {}
+            step => panic!("constructor fixture stopped before its checkpoint: {step:?}"),
+        }
+    }
+    let image = vm.checkpoint().unwrap();
+    finish(&mut vm);
+    let final_image = vm.checkpoint().unwrap();
+
+    let time = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "kilox-string-buffer-capacity-{}-{time}",
+        std::process::id()
+    ));
+    fs::write(&path, image).unwrap();
+    fs::write(path.with_extension("final"), final_image).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "string_buffer_capacity_worker", "--nocapture"])
+        .env(TRANSFER, &path)
+        .output();
+    fs::remove_file(path.with_extension("final")).unwrap();
+    fs::remove_file(path).unwrap();
+    let child = child.unwrap();
+    assert!(
+        child.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+}

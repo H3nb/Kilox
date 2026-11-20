@@ -447,8 +447,8 @@ java.lang.String	method	valueOf	(Z)Ljava/lang/String;	public static			none	missi
 java.lang.String	method	valueOf	([C)Ljava/lang/String;	public static			copy-units	missing
 java.lang.String	method	valueOf	([CII)Ljava/lang/String;	public static			copy-range	missing
 java.lang.StringBuffer	constructor	<init>	()V	public			utf16-buffer	partial
-java.lang.StringBuffer	constructor	<init>	(I)V	public			none	missing
-java.lang.StringBuffer	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
+java.lang.StringBuffer	constructor	<init>	(I)V	public	java.lang.NegativeArraySizeException		utf16-buffer	partial
+java.lang.StringBuffer	constructor	<init>	(Ljava/lang/String;)V	public			utf16-buffer	partial
 java.lang.StringBuffer	method	append	(C)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	(D)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	(F)Ljava/lang/StringBuffer;	public	?		none	missing
@@ -459,11 +459,11 @@ java.lang.StringBuffer	method	append	(Ljava/lang/String;)Ljava/lang/StringBuffer
 java.lang.StringBuffer	method	append	(Z)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	([C)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	([CII)Ljava/lang/StringBuffer;	public	?		none	missing
-java.lang.StringBuffer	method	capacity	()I	public			none	missing
+java.lang.StringBuffer	method	capacity	()I	public			utf16-buffer	partial
 java.lang.StringBuffer	method	charAt	(I)C	public	?		none	missing
 java.lang.StringBuffer	method	delete	(II)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	deleteCharAt	(I)Ljava/lang/StringBuffer;	public	?		none	missing
-java.lang.StringBuffer	method	ensureCapacity	(I)V	public			none	missing
+java.lang.StringBuffer	method	ensureCapacity	(I)V	public			utf16-buffer	partial
 java.lang.StringBuffer	method	getChars	(II[CI)V	public	?		none	missing
 java.lang.StringBuffer	method	insert	(IC)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	insert	(ID)Ljava/lang/StringBuffer;	public	?		none	missing
@@ -474,7 +474,7 @@ java.lang.StringBuffer	method	insert	(ILjava/lang/Object;)Ljava/lang/StringBuffe
 java.lang.StringBuffer	method	insert	(ILjava/lang/String;)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	insert	(IZ)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	insert	(I[C)Ljava/lang/StringBuffer;	public	?		none	missing
-java.lang.StringBuffer	method	length	()I	public			none	missing
+java.lang.StringBuffer	method	length	()I	public			utf16-buffer	partial
 java.lang.StringBuffer	method	reverse	()Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	setCharAt	(IC)V	public	?		none	missing
 java.lang.StringBuffer	method	setLength	(I)V	public			none	missing

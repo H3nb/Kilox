@@ -2,6 +2,22 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/StringBufferCapacityProof.class",
+      "source": "java/StringBufferCapacityProof.java",
+      "source_sha256": "8af74503a51f485b65ba32fe0c273a3d0f425e6347471ba6528e35bc90e6d0db",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC StringBuffer constructor, capacity, and recovery fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -d target/string-buffer-capacity-classes tests/fixtures/java/StringBufferCapacityProof.java; copy StringBufferCapacityProof.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 1373,
+      "sha256": "145f8f6932857f1ae26b98a8f0a07a2e4e65fcfa7e872d1b2b81563b1909de96",
+      "expected": "answer returns 42 after restoring zero and explicit capacities, copied UTF-16 content and constructor faults in a fresh process. Capacity changes follow the CLDC growth rule and preserve length and independent Strings.",
+      "specification": "CLDC 1.1 StringBuffer constructors, length, capacity and ensureCapacity."
+    },
+    {
       "path": "compiled/PrintStreamMidlet.class",
       "sources": [
         {

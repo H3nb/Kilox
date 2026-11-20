@@ -696,7 +696,7 @@ enum Op {
     CurrentTimeMillis,
     SystemGc,
     StringInit(StringConstructor),
-    StringBufferInit,
+    StringBufferInit(string_buffer::Constructor),
     CommandCall(CommandCall),
     CommandInit(CommandConstructor),
     ByteIo(IoCall),
@@ -2951,11 +2951,11 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::StringBufferInit => {
+                Op::StringBufferInit(constructor) => {
                     if !self.constructor
                         || self.owner != ClassId::StringBuffer
                         || self.name != b"<init>"
-                        || self.descriptor != b"()V"
+                        || self.descriptor != constructor.descriptor()
                         || !out.constructor_super_initialized
                         || !out.stack.is_empty()
                     {
@@ -3245,7 +3245,9 @@ impl MethodProgram {
                     ) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.stack.push(verification_value_type(call.result()));
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
                     vec![index + 1]
                 }
                 Op::DoubleText(call) => {
@@ -11785,13 +11787,16 @@ impl IntMachine {
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
-        if instruction.op == Op::StringBufferInit {
-            return match self.initialize_string_buffer(current) {
+        if let Op::StringBufferInit(constructor) = instruction.op {
+            return match self.initialize_string_buffer(current, constructor) {
                 Ok(()) => {
                     self.frames[current].position += 1;
                     Step::Advanced { next_pc: self.pc() }
                 }
-                Err(reason) => {
+                Err(StringFault::Guest(class)) => {
+                    self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                }
+                Err(StringFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
                     Step::Failed(reason)
                 }
@@ -12705,7 +12710,7 @@ impl IntMachine {
             | Op::DoubleText(_)
             | Op::BoxedIntegral(_)
             | Op::StringInit(_)
-            | Op::StringBufferInit
+            | Op::StringBufferInit(_)
             | Op::CommandCall(_)
             | Op::CommandInit(_)
             | Op::RmsCall(_)
@@ -15362,8 +15367,7 @@ fn encode_object_record(
         ObjectBody::StringBuffer(state)
             if features.string_buffers && object.class == ClassId::StringBuffer =>
         {
-            if state.capacity < string_buffer::DEFAULT_CAPACITY
-                || state.capacity < state.units.len()
+            if state.capacity < state.units.len()
                 || state.capacity > string_buffer::MAX_BUFFER_BYTES / 2
             {
                 return Err(CheckpointError::InvalidObjectGraph);
@@ -15864,6 +15868,7 @@ fn uses_arrays(program: &IntProgram) -> bool {
                     Op::StringCall(
                         StringCall::ToCharArray | StringCall::GetChars | StringCall::GetBytes
                     ) | Op::NewArray(_)
+                        | Op::StringBufferInit(string_buffer::Constructor::Capacity)
                         | Op::PrintEncode(_)
                         | Op::ArrayLength
                         | Op::ArrayLoad(_)
@@ -18091,10 +18096,13 @@ fn validate_throwable_trace(
             .iter()
             .find(|instruction| instruction.pc == frame.pc)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
-        let string_constructor_fault = method.owner == ClassId::String
-            && method.constructor
+        let string_constructor_fault = method.constructor
             && index + 1 == trace.len()
-            && matches!(instruction.op, Op::StringInit(_));
+            && matches!(
+                (method.owner, instruction.op),
+                (ClassId::String, Op::StringInit(_))
+                    | (ClassId::StringBuffer, Op::StringBufferInit(_))
+            );
         let form_fault = index + 1 == trace.len()
             && matches!(instruction.op, Op::Form(call) if call.can_throw(object_class));
         if !matches!(method.owner, ClassId::User(_))
@@ -18201,6 +18209,7 @@ fn validate_throwable_trace(
             };
             let implicit_string_buffer_fault = match instruction.op {
                 Op::StringBuffer(call) => call.can_throw(object_class),
+                Op::StringBufferInit(constructor) => constructor.can_throw(object_class),
                 _ => false,
             };
             let implicit_command_fault = match instruction.op {
@@ -18448,7 +18457,6 @@ fn validate_object_graph(
             };
             if !features.string_buffers
                 || object.throwable_trace.is_some()
-                || state.capacity < string_buffer::DEFAULT_CAPACITY
                 || state.capacity < state.units.len()
                 || state.capacity > string_buffer::MAX_BUFFER_BYTES / 2
             {

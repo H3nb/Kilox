@@ -160,6 +160,9 @@ Windows MSVC.
   exposes recoverable standard output and error bytes and wraps guest
   OutputStreams. A fresh process resumes a suspended write and preserves
   the stream's error and close behavior.
+- [CLDC StringBuffer](cldc-library-coverage.md#mutable-stringbuffer) binds all
+  three constructors and capacity operations. A fresh process restores copied
+  UTF-16 contents, a zero-capacity buffer, and caught constructor faults.
 - [LCDUI Font and text](graphics-lcdui-contract.md#guest-font-and-graphics-text)
   use the bundled bitmap for metrics and Canvas or image drawing. An
   original MIDlet retains an image font across collection and resumes a
