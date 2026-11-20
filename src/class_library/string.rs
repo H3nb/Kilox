@@ -54,6 +54,21 @@ impl JavaString {
         Ok(Self { units: owned })
     }
 
+    pub(crate) fn from_latin1(bytes: &[i8]) -> Result<Self, StringError> {
+        let mut units = unit_buffer(bytes.len())?;
+        units.extend(bytes.iter().map(|&byte| u16::from(byte as u8)));
+        Ok(Self { units })
+    }
+
+    pub(crate) fn latin1_bytes(&self) -> impl Iterator<Item = i8> + '_ {
+        char::decode_utf16(self.units.iter().copied()).map(|character| {
+            character
+                .ok()
+                .and_then(|character| u8::try_from(u32::from(character)).ok())
+                .unwrap_or(b'?') as i8
+        })
+    }
+
     /// Backend for char-array construction/valueOf. Null checks belong to the
     /// caller; invalid ranges are rejected before allocation.
     pub fn from_units_range(units: &[u16], offset: i32, count: i32) -> Result<Self, StringError> {

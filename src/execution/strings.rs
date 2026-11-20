@@ -7,7 +7,7 @@ use crate::class_library::string::{JavaString, StringChange, StringError};
 // Independent host payload budget, charged in UTF-16 bytes, including intern roots.
 pub(super) const MAX_STRING_BYTES: usize = 1024 * 1024;
 // Each supported constructor descriptor can add one deduplicated wrapper.
-pub(super) const MAX_CONSTRUCTOR_METHODS: usize = 4;
+pub(super) const MAX_CONSTRUCTOR_METHODS: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StringCall {
@@ -18,6 +18,11 @@ pub(super) enum StringCall {
     CompareTo,
     HashCode,
     GetChars,
+    GetBytes,
+    IndexOfChar,
+    IndexOfCharFrom,
+    LastIndexOfChar,
+    LastIndexOfCharFrom,
     Substring,
     SubstringRange,
     Concat,
@@ -43,6 +48,11 @@ impl StringCall {
             (b"compareTo", b"(Ljava/lang/String;)I") => Self::CompareTo,
             (b"hashCode", b"()I") => Self::HashCode,
             (b"getChars", b"(II[CI)V") => Self::GetChars,
+            (b"getBytes", b"()[B") => Self::GetBytes,
+            (b"indexOf", b"(I)I") => Self::IndexOfChar,
+            (b"indexOf", b"(II)I") => Self::IndexOfCharFrom,
+            (b"lastIndexOf", b"(I)I") => Self::LastIndexOfChar,
+            (b"lastIndexOf", b"(II)I") => Self::LastIndexOfCharFrom,
             (b"substring", b"(I)Ljava/lang/String;") => Self::Substring,
             (b"substring", b"(II)Ljava/lang/String;") => Self::SubstringRange,
             (b"concat", b"(Ljava/lang/String;)Ljava/lang/String;") => Self::Concat,
@@ -59,8 +69,8 @@ impl StringCall {
     pub(super) fn parameters(self) -> &'static [ValueType] {
         use ValueType::{Int, Reference};
         match self {
-            Self::CharAt | Self::Substring => &[Int],
-            Self::SubstringRange => &[Int, Int],
+            Self::CharAt | Self::Substring | Self::IndexOfChar | Self::LastIndexOfChar => &[Int],
+            Self::SubstringRange | Self::IndexOfCharFrom | Self::LastIndexOfCharFrom => &[Int, Int],
             Self::Equals => &[Reference(ClassId::Object)],
             Self::EqualsIgnoreCase
             | Self::CompareTo
@@ -82,6 +92,7 @@ impl StringCall {
             | Self::Intern
             | Self::ToString => ValueType::Reference(ClassId::String),
             Self::ToCharArray => ValueType::Reference(ClassId::CharArray),
+            Self::GetBytes => ValueType::Reference(ClassId::ByteArray),
             _ => ValueType::Int,
         })
     }
@@ -101,14 +112,16 @@ pub(super) enum StringConstructor {
     Copy,
     Chars,
     CharsRange,
+    Bytes,
+    BytesRange,
 }
 
 impl StringConstructor {
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match self {
             Self::Empty => false,
-            Self::Copy | Self::Chars => class == ClassId::NullPointerException,
-            Self::CharsRange => matches!(
+            Self::Copy | Self::Chars | Self::Bytes => class == ClassId::NullPointerException,
+            Self::CharsRange | Self::BytesRange => matches!(
                 class,
                 ClassId::NullPointerException | ClassId::IndexOutOfBoundsException
             ),
@@ -121,6 +134,8 @@ impl StringConstructor {
             b"(Ljava/lang/String;)V" => Some(Self::Copy),
             b"([C)V" => Some(Self::Chars),
             b"([CII)V" => Some(Self::CharsRange),
+            b"([B)V" => Some(Self::Bytes),
+            b"([BII)V" => Some(Self::BytesRange),
             _ => None,
         }
     }
@@ -129,8 +144,14 @@ impl StringConstructor {
             Self::Empty => vec![],
             Self::Copy => vec![ValueType::Reference(ClassId::String)],
             Self::Chars => vec![ValueType::Reference(ClassId::CharArray)],
+            Self::Bytes => vec![ValueType::Reference(ClassId::ByteArray)],
             Self::CharsRange => vec![
                 ValueType::Reference(ClassId::CharArray),
+                ValueType::Int,
+                ValueType::Int,
+            ],
+            Self::BytesRange => vec![
+                ValueType::Reference(ClassId::ByteArray),
                 ValueType::Int,
                 ValueType::Int,
             ],
@@ -248,6 +269,7 @@ pub(super) fn allocation_need(
         Value::Object(id) => heap_object(objects, id).and_then(|o| match &o.body {
             ObjectBody::String { value, .. } => Some(value.as_units().len()),
             ObjectBody::CharArray(value) => Some(value.len()),
+            ObjectBody::ByteArray(value) => Some(value.len()),
             _ => None,
         }),
         _ => None,
@@ -255,13 +277,15 @@ pub(super) fn allocation_need(
     let requested = match program.methods[frame.method].instructions[frame.position].op {
         Op::StringInit(ctor) => match ctor {
             StringConstructor::Empty => 0,
-            StringConstructor::Copy | StringConstructor::Chars => {
+            StringConstructor::Copy | StringConstructor::Chars | StringConstructor::Bytes => {
                 frame.locals[1].and_then(units).unwrap_or(0)
             }
-            StringConstructor::CharsRange => match frame.locals[3] {
-                Some(Value::Int(n)) => usize::try_from(n).unwrap_or(0),
-                _ => 0,
-            },
+            StringConstructor::CharsRange | StringConstructor::BytesRange => {
+                match frame.locals[3] {
+                    Some(Value::Int(n)) => usize::try_from(n).unwrap_or(0),
+                    _ => 0,
+                }
+            }
         },
         Op::StringCall(call) => {
             let start = frame.stack.len() - call.parameters().len() - 1;
@@ -269,6 +293,8 @@ pub(super) fn allocation_need(
             let length = units(args[0]).unwrap_or(0);
             match call {
                 StringCall::ToCharArray => return gc::AllocationNeed::Array(length * 2),
+                // UTF-16 pairs may reduce the actual byte count by one.
+                StringCall::GetBytes => return gc::AllocationNeed::Array(length),
                 StringCall::Substring => length.saturating_sub(integer(args[1]).max(0) as usize),
                 StringCall::SubstringRange => {
                     integer(args[2]).saturating_sub(integer(args[1])).max(0) as usize
@@ -393,6 +419,33 @@ impl IntMachine {
                 self.string_budget(count as usize * 2)?;
                 JavaString::from_units_range(units, offset, count)?
             }
+            StringConstructor::Bytes | StringConstructor::BytesRange => {
+                let arg = frame.locals[1].expect("byte[] argument");
+                if arg == Value::Null {
+                    return Err(StringFault::Guest(ClassId::NullPointerException));
+                }
+                let Value::Object(id) = arg else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let bytes = self
+                    .byte_array(id)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let bytes = if constructor == StringConstructor::BytesRange {
+                    let offset = usize::try_from(integer(frame.locals[2].unwrap()))
+                        .map_err(|_| StringError::IndexOutOfBounds)?;
+                    let count = usize::try_from(integer(frame.locals[3].unwrap()))
+                        .map_err(|_| StringError::IndexOutOfBounds)?;
+                    bytes
+                        .get(offset..)
+                        .and_then(|tail| tail.get(..count))
+                        .ok_or(StringError::IndexOutOfBounds)?
+                } else {
+                    bytes
+                };
+                // CLDC 1.1 String uses the platform default. Kilox uses ISO-8859-1.
+                self.string_budget(bytes.len() * 2)?;
+                JavaString::from_latin1(bytes)?
+            }
         };
         self.string_budget(value.as_units().len() * 2)?;
         let object =
@@ -515,6 +568,45 @@ impl IntMachine {
                 };
                 units.copy_from_slice(value.as_units());
                 return Ok(Some(Value::Object(id)));
+            }
+            StringCall::GetBytes => {
+                let length = source.latin1_bytes().count();
+                let id = self.allocate_array(ClassId::ByteArray, length)?;
+                let Value::Object(source_id) = receiver else {
+                    unreachable!()
+                };
+                let a = object_index(&self.objects, source_id).unwrap();
+                let b = object_index(&self.objects, id).unwrap();
+                let (source, destination) = distinct_objects_mut(&mut self.objects, a, b);
+                let (ObjectBody::String { value, .. }, ObjectBody::ByteArray(bytes)) =
+                    (&source.body, &mut destination.body)
+                else {
+                    unreachable!()
+                };
+                for (destination, byte) in bytes.iter_mut().zip(value.latin1_bytes()) {
+                    *destination = byte;
+                }
+                return Ok(Some(Value::Object(id)));
+            }
+            StringCall::IndexOfChar | StringCall::IndexOfCharFrom => {
+                let from = if call == StringCall::IndexOfCharFrom {
+                    integer(args[2])
+                } else {
+                    0
+                };
+                return Ok(Some(Value::Int(
+                    source.index_of_char(integer(args[1]), from),
+                )));
+            }
+            StringCall::LastIndexOfChar | StringCall::LastIndexOfCharFrom => {
+                let from = if call == StringCall::LastIndexOfCharFrom {
+                    integer(args[2])
+                } else {
+                    source.length() - 1
+                };
+                return Ok(Some(Value::Int(
+                    source.last_index_of_char(integer(args[1]), from),
+                )));
             }
             StringCall::GetChars => {
                 if args[3] == Value::Null {

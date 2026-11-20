@@ -199,12 +199,13 @@ suite supplies the implementation. No third-party artifact is redistributed.
 
 | Backend operation | Implemented observable contract | Guest binding boundary |
 | --- | --- | --- |
-| `from_units`, `from_units_range`, `as_units` | Copies/borrows exact u16 units, preserving NUL and unpaired surrogates | Four constructors bound below |
+| `from_units`, `from_units_range`, `as_units` | Copies/borrows exact u16 units, preserving NUL and unpaired surrogates | Copy and char-array constructors |
 | `from_modified_utf8` | Decodes 1–3-byte units and encoded NUL; rejects raw NUL, other overlong forms, bad/truncated continuations and 4-byte UTF-8 | `ldc`/`ldc_w` literal preparation and lazy interning |
 | `length`, `char_at`, equality, `compare_to`, `hash_code` | UTF-16 unit length/indexing, exact unsigned-unit/length difference, wrapping Java int polynomial hash | Exact String-owned calls, including equals type/null handling |
 | `equals_ignore_case` | Equal lengths and corresponding UTF-16 units matching under the default CLDC Latin-1 case map | `equalsIgnoreCase(String)` returns false for a null argument |
 | `get_chars`, `substring` | Complete range checks before copying/allocation; failed getChars leaves destination unchanged | Char-array transfer and IndexOutOfBoundsException mapping |
-| `starts_with`, `ends_with`, character search | Unit-based matching, signed from-index rules, no supplementary-codepoint substitution | startsWith/endsWith bound; character searches remain backend-only |
+| `starts_with`, `ends_with`, character search | Unit-based matching and signed from-index rules | startsWith/endsWith and both character overloads of indexOf/lastIndexOf |
+| `from_latin1`, `latin1_bytes` | ISO-8859-1 conversion between signed guest bytes and UTF-16 units | Default byte-array constructors and getBytes() |
 | `index_of` | Linear-time substring search with bounded fallible prefix workspace; the start is clamped to [0,length] | Resolve the empty-needle wording conflict below before full guest binding |
 | `concat`, `replace`, `trim` | Distinguishes return-receiver from new-payload outcomes; trim removes only units <= U+0020 | concat/trim bound; replace remains backend-only |
 
@@ -225,10 +226,12 @@ account for aggregate heap payload before committing an instruction. The
 backend implements neither aggregate heap budgets nor guest OutOfMemoryError.
 
 The local typed singleton and closed-bundle preparers recognize final bootstrap
-String and four public constructors: `()V`, `(Ljava/lang/String;)V`, `([C)V`
-and `([CII)V`. Exact String-owned virtual calls bind length, charAt, equals, equalsIgnoreCase,
-compareTo, hashCode, getChars, both substring forms, concat, trim, intern,
-toString, toCharArray, both startsWith forms and endsWith. The charAt `C` and
+String with public constructors `()V`, `(Ljava/lang/String;)V`, `([C)V`,
+`([CII)V`, `([B)V` and `([BII)V`. Exact String-owned virtual calls bind
+length, charAt, equals, equalsIgnoreCase, compareTo, hashCode, getChars,
+getBytes(), both character overloads of indexOf and lastIndexOf,
+both substring forms, concat, trim, intern, toString, toCharArray, both
+startsWith forms and endsWith. The charAt `C` and
 boolean results use exact computational-int adapters; general B/S/C/Z guest
 field/method descriptors remain unsupported. Calls symbolically owned by
 Object remain outside this binding; no default Object.toString/hash/equality
@@ -249,8 +252,17 @@ other UTF-16 units directly. It performs no normalization or case expansion.
 [CLDC 1.1 String](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html)
 [CLDC 1.1 Character](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Character.html)
 
-Range failures use the API-declared IndexOutOfBoundsException. Failed getChars
-leaves its destination unchanged.
+Invalid character ranges and invalid byte spans raise IndexOutOfBoundsException.
+Failed getChars leaves its destination unchanged.
+
+Kilox uses ISO-8859-1 as its default encoding for byte-array construction
+and getBytes(). Constructors copy bytes from the whole array or a validated
+span and widen each unsigned byte to its corresponding UTF-16 unit.
+getBytes() returns a fresh byte array, replacing each unmappable character
+and each unpaired surrogate with `?`. The encoding and replacement are
+platform choices. The encoding-name overloads and the corresponding system
+property remain pending. Character searches compare the int argument
+directly with individual unsigned UTF-16 units.
 
 Canonical membership is a flag on each String heap record. These records are
 strong GC roots with unique interned contents; there is no second host pool.
@@ -269,8 +281,10 @@ String bodies, canonical membership and monotonic IDs are restored through the
 [bounded codec](wp04-host-feasibility-contract.md#string-capability). Original
 [guest tests](../tests/guest_string_tests.rs) cover identities, original UTF-16,
 allocation-pressure and incomplete-record cleanup, hostile decode, constructor
-launch, and core/session continuations in different processes. Encoding/case
-conversion, searches, replace and valueOf remain unbound. The
+launch, and core/session continuations in different processes. The byte
+conversion fixture also restores a native byte-array result kept through an
+Object field in a fresh process. Substring searches, replace and valueOf
+remain unbound. The
 existing [backend tests](../tests/string_backend_tests.rs) cover additional
 content helpers only. This is unpublished local execution research under the
 existing rights gate, not CLDC conformance.
@@ -511,7 +525,7 @@ subset above is bound; the remaining dependencies below are unimplemented.
 | Library scope | Required integration before guest support |
 | --- | --- |
 | Byte-array streams | Memory input and output are bound as described above. BAOS character conversion needs the platform's default charset. |
-| Character streams | Bind String and char-array operations, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object, not necessarily the stream receiver, governs guest synchronization. Named/default encodings need a version-correct encoding contract and VM policy; Rust UTF-8 decoding or a host default charset is not an established choice. |
+| Character streams | Bind String and char-array operations, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object governs guest synchronization when supplied. Default conversion should follow the String ISO-8859-1 policy. Named encodings and incremental decoding still need a version-correct contract. |
 | IO exceptions | InterruptedIOException and UnsupportedEncodingException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
 | PrintStream | Preserve its error flag and protected setError. Its IOExceptions are recorded rather than propagated, and checkError flushes before returning status. Default encoding, String.valueOf/virtual toString and the line.separator property are dependencies; float/double overloads remain blocked by their numeric prerequisites. Its only constructor takes OutputStream and does not enable automatic flushing. |
 | External streams and restore | Any blocking read/write needs an explicit VM continuation and partial-transfer state. Persist guest references, cursors, marks, buffers, error/closed state and supported decoder state; never serialize host descriptors or native stacks. Output/flush/close may affect external resources and need explicit host replay/recovery policy before restore can claim to reproduce them. |

@@ -15596,8 +15596,9 @@ fn uses_arrays(program: &IntProgram) -> bool {
             .any(|instruction| {
                 matches!(
                     instruction.op,
-                    Op::StringCall(StringCall::ToCharArray | StringCall::GetChars)
-                        | Op::NewArray(_)
+                    Op::StringCall(
+                        StringCall::ToCharArray | StringCall::GetChars | StringCall::GetBytes
+                    ) | Op::NewArray(_)
                         | Op::ArrayLength
                         | Op::ArrayLoad(_)
                         | Op::ArrayStore(_)

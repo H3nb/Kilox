@@ -2,6 +2,22 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/StringBytesProof.class",
+      "source": "java/StringBytesProof.java",
+      "source_sha256": "d388cc4479756b14709488988ac47140b1745c3be3dbd60421bc6aa9209a1cf0",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC String byte conversion, character search and checkpoint fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/string-byte-classes tests/fixtures/java/StringBytesProof.java; copy StringBytesProof.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 1010,
+      "sha256": "859a4c8ffc02873f28b6a44475dce3a9058283dc838345ad04398e1a6a1b4a92",
+      "expected": "answer returns 42 after checking unsigned Latin-1 decoding, byte spans, array isolation, Java exceptions and signed UTF-16 searches. encodeOnly retains a newly returned byte array through Object and returns 42 after fresh-process restore.",
+      "specification": "CLDC 1.1 String(byte[]), String(byte[],int,int) and getBytes() API contracts plus both character forms of indexOf and lastIndexOf. ISO-8859-1 default and replacement for unrepresentable characters are Kilox platform policy."
+    },
+    {
       "path": "compiled/PointerMidlet.class",
       "sources": [
         {
@@ -3154,27 +3170,27 @@
       "sources": [
         {
           "path": "java/StringMethodLimitProof.java",
-          "bytes": 3781,
-          "sha256": "b8dde628c30807af8db0768b8d23ca2dd9449dc349c68412ec9f6be761213c1a",
-          "compiler_input_sha256": "b8dde628c30807af8db0768b8d23ca2dd9449dc349c68412ec9f6be761213c1a"
+          "bytes": 3933,
+          "sha256": "12e5039c91adec7cc171325b62ca805c691eeb60059cf192906b49308e447f6d",
+          "compiler_input_sha256": "12e5039c91adec7cc171325b62ca805c691eeb60059cf192906b49308e447f6d"
         }
       ],
-      "source_sha256_normalization": "UTF-8 source normalized to LF; the exact compiler input was staged with those bytes",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
       "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/string-method-limit-classes target/string-method-limit-input/java/StringMethodLimitProof.java",
-      "packaging": "python tests/fixtures/generate_string_method_limit.py target/string-method-limit-classes; deterministic ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, one-class allowlist",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/string-byte-classes tests/fixtures/java/StringMethodLimitProof.java",
+      "packaging": "python tests/fixtures/generate_string_method_limit.py target/string-byte-classes; deterministic ZIP_STORED, fixed 1980-01-01 timestamp, create_system=0, one-class allowlist",
       "class_file_version": "45.3",
       "preverified": false,
       "specification": "CLDC 1.1 String constructor API contracts; the guest/bootstrap/wrapper method caps and checkpoint allowance are project resource policy, not Java limits",
       "classes": [
         {
           "path": "StringMethodLimitProof.class",
-          "sha256": "d3ecda1309af50e4774a954e880569310c25d40133e84a1ff36baf430fa18dd0"
+          "sha256": "4da1173d3579d842173491cea7ae6c7aaf91d8306f95144f94fc6a2f8ebbd1a5"
         }
       ],
-      "bytes": 3609,
-      "sha256": "bf19e34fe14dff9b3d50956f804b7f461a564565c15319a4955fb1f2e51ae290",
-      "expected": "Exactly 64 declared and reachable guest methods: public constructor, root()I, and part0()I through part61()I. root reaches its own constructor plus all four supported String constructor wrappers, producing 74 prepared methods with six bootstrap methods. Core and two-root scheduler checkpoints restore and continue to 42; part61()I is the second scheduler root. Guest method admission remains 64."
+      "bytes": 3683,
+      "sha256": "51f3db533f63ae19cac53d4879e642caf63a85014caca0c3af66970f8758340c",
+      "expected": "Exactly 64 declared and reachable guest methods: public constructor, root()I, and part0()I through part61()I. root reaches its own constructor plus all six supported String constructor wrappers, producing 76 prepared methods with six bootstrap methods. Core and two-root scheduler checkpoints restore and continue to 42; part61()I is the second scheduler root. Guest method admission remains 64."
     },
     {
       "path": "png-guest-45_3.jar",

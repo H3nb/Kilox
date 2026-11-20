@@ -12,7 +12,10 @@ public final class StringMethodLimitProof {
         String copy = new String(empty);
         String chars = new String(new char[0]);
         retained = new String(new char[0], 0, 0);
-        if (empty.length() + copy.length() + chars.length() + retained.length() != 0) {
+        String bytes = new String(new byte[0]);
+        String slice = new String(new byte[0], 0, 0);
+        if (empty.length() + copy.length() + chars.length() + retained.length()
+                + bytes.length() + slice.length() != 0) {
             return 0;
         }
         return part0();

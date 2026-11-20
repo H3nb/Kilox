@@ -604,13 +604,13 @@ fn maximum_guest_method_table_restores_with_all_string_constructor_wrappers() {
     let owners: Vec<_> = (0..80)
         .map_while(|id| source.method_owner_name(id))
         .collect();
-    assert_eq!(owners.len(), 74); // 64 guest + six bootstrap + four String wrappers.
+    assert_eq!(owners.len(), 76); // 64 guest + six bootstrap + six String wrappers.
     assert_eq!(
         owners
             .iter()
             .filter(|owner| **owner == b"java/lang/String")
             .count(),
-        4
+        6
     );
     for _ in 0..1_000 {
         if source.frames().len() == 1
@@ -835,6 +835,84 @@ fn case_comparison_preserves_cldc_units_and_resumes_in_a_fresh_process() {
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "case_restore_worker", "--nocapture"])
         .env(CASE_TRANSFER, &path)
+        .output();
+    std::fs::remove_file(path).unwrap();
+    let child = child.unwrap();
+    assert!(
+        child.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+const BYTE_TRANSFER: &str = "KILOX_STRING_BYTES_CHECKPOINT";
+
+fn byte_string_machine(entry: &[u8]) -> IntMachine {
+    let bytes = include_bytes!("fixtures/compiled/StringBytesProof.class");
+    IntMachine::new(
+        IntProgram::prepare_class_bundle_from_bytes(&[bytes], b"StringBytesProof", entry, b"()I")
+            .unwrap(),
+    )
+}
+
+fn assert_encoded_bytes(vm: &IntMachine) {
+    let Some(Value::Object(output)) = vm.static_field(b"output", b"Ljava/lang/Object;") else {
+        panic!("String.getBytes() result is missing");
+    };
+    assert_eq!(
+        vm.byte_array(output),
+        Some([0, -128, -1, 63, 63, 63].as_slice())
+    );
+}
+
+#[test]
+fn byte_string_restore_worker() {
+    let Some(path) = std::env::var_os(BYTE_TRANSFER) else {
+        return;
+    };
+    let image = std::fs::read(path).unwrap();
+    let mut vm = byte_string_machine(b"encodeOnly");
+    vm.restore_checkpoint(&image).unwrap();
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    assert_encoded_bytes(&vm);
+    assert_eq!(vm.run(1_000), Some(42));
+}
+
+#[test]
+fn string_byte_conversion_and_unit_search_preserve_guest_values_across_restore() {
+    let mut round_trip = byte_string_machine(b"answer");
+    assert_eq!(
+        round_trip.run(1_000),
+        Some(42),
+        "{:?}",
+        round_trip.failure()
+    );
+
+    let mut encoder = byte_string_machine(b"encodeOnly");
+    for _ in 0..30 {
+        if matches!(
+            encoder.static_field(b"output", b"Ljava/lang/Object;"),
+            Some(Value::Object(_))
+        ) {
+            break;
+        }
+        assert!(matches!(encoder.step(), Step::Advanced { .. }));
+    }
+    assert_encoded_bytes(&encoder);
+    let image = encoder.checkpoint().unwrap();
+    assert_eq!(encoder.run(1_000), Some(42));
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path =
+        std::env::temp_dir().join(format!("kilox-string-bytes-{}-{nonce}", std::process::id()));
+    std::fs::write(&path, image).unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "byte_string_restore_worker", "--nocapture"])
+        .env(BYTE_TRANSFER, &path)
         .output();
     std::fs::remove_file(path).unwrap();
     let child = child.unwrap();
