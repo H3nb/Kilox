@@ -1913,6 +1913,35 @@ the Oracle-hosted CLDC 1.1 `java.lang.String` API and JVMS Second Edition
 class-file/constant-loading contracts. These unpreverified fixtures are not a
 CLDC verifier, conformance, certification, or implementation-use-rights claim.
 
+## CLDC String substring search
+
+`string-index-of-45_3.jar` contains only the original
+`StringIndexOfProof.class`; no Java API or library classes are packaged. It
+checks first and overlapping matches, no-match and empty-needle behavior,
+negative starts, `fromIndex == length`, `fromIndex > length` including the
+empty needle, null-argument exceptions before the out-of-range shortcut, and
+matches spanning UTF-16 surrogate units.
+
+Stage the UTF-8 source under `target/string-index-of-input` with LF endings,
+then compile and package it using the existing fixture toolchain:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/string-index-of-classes target/string-index-of-input/java/StringIndexOfProof.java
+python tests/fixtures/generate_string_index_of.py target/string-index-of-classes
+```
+
+ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+runs on Microsoft OpenJDK 17.0.20. The 1,280-byte unpreverified version-45.3
+JAR SHA-256 is
+`3c541d1eee6ab15a977c8e23bc03166e777ac688442c6fe05c86fa7a60001bd0`.
+The behavior basis is the Oracle CLDC 1.1 public
+[String API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html)
+`indexOf` and `startsWith` contracts. The guest choice for an empty needle above the string
+length follows the explicit minimum-start predicate instead of the page's
+clamping prose; it does not resolve historical device behavior or establish
+CLDC conformance or implementation-use rights.
+
 
 ## String method-table boundary
 

@@ -420,8 +420,8 @@ java.lang.String	method	getChars	(II[CI)V	public			copy-range	partial
 java.lang.String	method	hashCode	()I	public			java-hash	partial
 java.lang.String	method	indexOf	(I)I	public			unit-char-search	missing
 java.lang.String	method	indexOf	(II)I	public			unit-char-search	missing
-java.lang.String	method	indexOf	(Ljava/lang/String;)I	public			unit-substring-search	missing
-java.lang.String	method	indexOf	(Ljava/lang/String;I)I	public			unit-search-empty-case-unresolved	missing
+java.lang.String	method	indexOf	(Ljava/lang/String;)I	public			unit-substring-search	complete
+java.lang.String	method	indexOf	(Ljava/lang/String;I)I	public			unit-substring-search-guest-boundary	complete
 java.lang.String	method	intern	()Ljava/lang/String;	public			none	partial
 java.lang.String	method	lastIndexOf	(I)I	public			unit-char-search	missing
 java.lang.String	method	lastIndexOf	(II)I	public			unit-char-search	missing

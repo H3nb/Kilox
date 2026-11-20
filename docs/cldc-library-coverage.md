@@ -204,18 +204,23 @@ suite supplies the implementation. No third-party artifact is redistributed.
 | `length`, `char_at`, equality, `compare_to`, `hash_code` | UTF-16 unit length/indexing, exact unsigned-unit/length difference, wrapping Java int polynomial hash | Exact String-owned calls, including equals type/null handling |
 | `equals_ignore_case`, `convert_case` | Default CLDC 1.1 case map for ISO Latin-1 UTF-16 units. Units outside that range retain their original values. | `equalsIgnoreCase(String)`, `toLowerCase()` and `toUpperCase()` |
 | `get_chars`, `substring` | Complete range checks before copying/allocation; failed getChars leaves destination unchanged | Char-array transfer and IndexOutOfBoundsException mapping |
-| `starts_with`, `ends_with`, character search | Unit-based matching and signed from-index rules | startsWith/endsWith and both character overloads of indexOf/lastIndexOf |
+| `starts_with`, `ends_with`, character and substring search | Unit-based matching and signed from-index rules | startsWith/endsWith, both character overloads of indexOf/lastIndexOf, and both String overloads of indexOf |
 | `from_latin1`, `latin1_bytes` | ISO-8859-1 conversion between signed guest bytes and UTF-16 units | Default byte-array constructors and getBytes() |
-| `index_of` | Linear-time substring search with bounded fallible prefix workspace; the start is clamped to [0,length] | Resolve the empty-needle wording conflict below before full guest binding |
+| `index_of` | Linear-time substring search with bounded fallible prefix workspace; the standalone helper clamps the start to [0,length], including for an empty needle | `String.indexOf(String)` uses start 0; `String.indexOf(String,int)` preserves the helper through length and returns -1 above length |
 | `concat`, `replace`, `trim` | Distinguishes return-receiver from new-payload outcomes; trim removes only units <= U+0020 | concat/trim bound; replace remains backend-only |
 
-The String API's `indexOf(String,int)` prose both describes the earliest
-matching startsWith position and says an out-of-range start is clamped to the
-length, followed by a blanket -1 statement. For an empty needle those statements
-conflict. This backend explicitly returns the clamped index for an empty needle;
-that chosen helper behavior is tested, not asserted as a resolved CLDC guest
-requirement. The affected guest contract remains pending version-specific
-evidence. No current-JDK implementation or later API resolves it here.
+The CLDC 1.1 `indexOf(String,int)` page defines the result as the smallest `k`
+for which `this.startsWith(str, k) && k >= fromIndex`, then says a start above
+the string length has the same effect as the length. Those statements differ
+only for an empty needle: the `startsWith` contract accepts the empty needle at
+offset `length`, while the explicit lower-bound predicate has no candidate when
+`fromIndex > length`. The standalone `JavaString::index_of` helper keeps its
+tested clamp behavior. The guest adapter validates the needle first (including
+null), lets negative starts follow that backend's zero-clamp behavior, permits
+an empty needle at `fromIndex == length`, and returns `-1` for
+`fromIndex > length`, including with an empty needle. This is the local guest
+choice based on the API's explicit predicate and result; the historical device
+ambiguity is not claimed resolved.
 
 Each backend string is capped at 1,048,576 units as **local host policy**;
 constructors and transformation buffers reserve fallibly. Search workspace is
@@ -230,9 +235,9 @@ String with public constructors `()V`, `(Ljava/lang/String;)V`,
 `(Ljava/lang/StringBuffer;)V`, `([C)V`, `([CII)V`, `([B)V` and `([BII)V`.
 Exact String-owned virtual calls bind length, charAt, equals,
 equalsIgnoreCase, toLowerCase, toUpperCase, compareTo, hashCode, getChars,
-getBytes(), both character overloads of indexOf and lastIndexOf,
-both substring forms, concat, trim, intern, toString, toCharArray, both
-startsWith forms and endsWith. Character and boolean results use the JVM
+getBytes(), both character overloads of indexOf and lastIndexOf, both String
+overloads of indexOf, both substring forms, concat, trim, intern, toString,
+toCharArray, both startsWith forms and endsWith. Character and boolean results use the JVM
 computational int type. This binding resolves calls symbolically owned by
 String.
 
@@ -288,8 +293,7 @@ String bodies, canonical membership and monotonic IDs are restored through the
 allocation-pressure and incomplete-record cleanup, hostile decode, constructor
 launch, and core/session continuations in different processes. The byte
 conversion fixture also restores a native byte-array result kept through an
-Object field in a fresh process. Substring searches, replace and valueOf
-remain unbound. The
+Object field in a fresh process. Replace and valueOf remain unbound. The
 existing [backend tests](../tests/string_backend_tests.rs) cover additional
 content helpers only. This is unpublished local execution research under the
 existing rights gate, not CLDC conformance.

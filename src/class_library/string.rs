@@ -241,9 +241,8 @@ impl JavaString {
 
     /// Search uses a prefix table to avoid quadratic work for repetitive hostile
     /// strings. Workspace allocation failure is an explicit host-policy error.
-    /// This backend clamps `from` to [0, length], including for an empty needle.
-    /// The CLDC API page has conflicting prose for that last case; guest binding
-    /// must resolve it before claiming the complete indexOf(String,int) contract.
+    /// This backend helper clamps `from` to [0, length], including an empty
+    /// needle. The guest binding applies the CLDC start predicate separately.
     pub fn index_of(&self, needle: &Self, from: i32) -> Result<i32, StringError> {
         let start = (from.max(0) as usize).min(self.units.len());
         if needle.units.is_empty() {

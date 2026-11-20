@@ -22,6 +22,8 @@ pub(super) enum StringCall {
     GetBytes,
     IndexOfChar,
     IndexOfCharFrom,
+    IndexOfString,
+    IndexOfStringFrom,
     LastIndexOfChar,
     LastIndexOfCharFrom,
     Substring,
@@ -54,6 +56,8 @@ impl StringCall {
             (b"getBytes", b"()[B") => Self::GetBytes,
             (b"indexOf", b"(I)I") => Self::IndexOfChar,
             (b"indexOf", b"(II)I") => Self::IndexOfCharFrom,
+            (b"indexOf", b"(Ljava/lang/String;)I") => Self::IndexOfString,
+            (b"indexOf", b"(Ljava/lang/String;I)I") => Self::IndexOfStringFrom,
             (b"lastIndexOf", b"(I)I") => Self::LastIndexOfChar,
             (b"lastIndexOf", b"(II)I") => Self::LastIndexOfCharFrom,
             (b"substring", b"(I)Ljava/lang/String;") => Self::Substring,
@@ -79,8 +83,9 @@ impl StringCall {
             | Self::CompareTo
             | Self::Concat
             | Self::StartsWith
-            | Self::EndsWith => &[Reference(ClassId::String)],
-            Self::StartsWithOffset => &[Reference(ClassId::String), Int],
+            | Self::EndsWith
+            | Self::IndexOfString => &[Reference(ClassId::String)],
+            Self::StartsWithOffset | Self::IndexOfStringFrom => &[Reference(ClassId::String), Int],
             Self::GetChars => &[Int, Int, Reference(ClassId::CharArray), Int],
             _ => &[],
         }
@@ -628,6 +633,20 @@ impl IntMachine {
                 return Ok(Some(Value::Int(
                     source.index_of_char(integer(args[1]), from),
                 )));
+            }
+            StringCall::IndexOfString | StringCall::IndexOfStringFrom => {
+                let needle = self.string_value(args[1])?;
+                let from = if call == StringCall::IndexOfStringFrom {
+                    integer(args[2])
+                } else {
+                    0
+                };
+                // The backend keeps its clamped helper behavior; the guest
+                // predicate has no candidate position when from exceeds length.
+                if call == StringCall::IndexOfStringFrom && from > source.length() {
+                    return Ok(Some(Value::Int(-1)));
+                }
+                return Ok(Some(Value::Int(source.index_of(needle, from)?)));
             }
             StringCall::LastIndexOfChar | StringCall::LastIndexOfCharFrom => {
                 let from = if call == StringCall::LastIndexOfCharFrom {
