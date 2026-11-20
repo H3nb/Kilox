@@ -8,6 +8,7 @@ use kilox::{
 use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
 
 const TRANSFER: &str = "KILOX_CLASS_RESOURCES_TRANSFER";
+const LARGE_TRANSFER: &str = "KILOX_LARGE_CLASS_RESOURCE_TRANSFER";
 
 fn suite() -> &'static [u8] {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
@@ -38,8 +39,20 @@ MIDlet-1: Resources, , assets.ResourceMidlet\n\n";
     })
 }
 
+fn large_suite() -> &'static [u8] {
+    include_bytes!("fixtures/large-class-resource.jar")
+}
+
+fn runtime_for(package: &'static [u8]) -> MidletRuntime<'static> {
+    MidletRuntime::new_from_package(package, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
 fn runtime() -> MidletRuntime<'static> {
-    MidletRuntime::new_from_package(suite(), None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
+    runtime_for(suite())
+}
+
+fn large_runtime() -> MidletRuntime<'static> {
+    runtime_for(large_suite())
 }
 
 fn int_field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
@@ -56,6 +69,15 @@ fn finish(vm: &mut MidletRuntime<'_>) {
     assert_eq!(int_field(vm, b"phase"), 2);
 }
 
+fn finish_large(vm: &mut MidletRuntime<'_>) {
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_eq!(int_field(vm, b"result"), 17);
+    assert_eq!(int_field(vm, b"phase"), 2);
+    assert_eq!(int_field(vm, b"largeResult"), 42);
+    assert_eq!(int_field(vm, b"largePhase"), 2);
+}
+
 #[test]
 fn class_resource_restore_worker() {
     let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
@@ -67,6 +89,23 @@ fn class_resource_restore_worker() {
     assert_eq!(int_field(&vm, b"phase"), 1);
     assert_eq!(vm.checkpoint().unwrap(), image);
     finish(&mut vm);
+    assert_eq!(
+        vm.checkpoint().unwrap(),
+        fs::read(path.with_extension("expected")).unwrap()
+    );
+}
+
+#[test]
+fn large_class_resource_restore_worker() {
+    let Some(path) = std::env::var_os(LARGE_TRANSFER).map(PathBuf::from) else {
+        return;
+    };
+    let image = fs::read(&path).unwrap();
+    let mut vm = large_runtime();
+    vm.restore_checkpoint(&image).unwrap();
+    assert_eq!(int_field(&vm, b"largePhase"), 1);
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    finish_large(&mut vm);
     assert_eq!(
         vm.checkpoint().unwrap(),
         fs::read(path.with_extension("expected")).unwrap()
@@ -106,6 +145,59 @@ fn midp_suite_class_resources_resume_from_a_checkpoint_in_a_new_process() {
     let child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "class_resource_restore_worker", "--nocapture"])
         .env(TRANSFER, &path)
+        .output();
+    fs::remove_file(path).unwrap();
+    fs::remove_file(expected).unwrap();
+    let child = child.unwrap();
+    assert!(
+        child.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+#[test]
+fn midp_suite_large_deflated_class_resource_restores_independent_cursors_in_a_new_process() {
+    let mut vm = large_runtime();
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    for _ in 0..4_096 {
+        if int_field(&vm, b"largePhase") == 1 {
+            break;
+        }
+        vm.step().unwrap();
+    }
+    assert_eq!(
+        int_field(&vm, b"largePhase"),
+        1,
+        "startApp result {}",
+        int_field(&vm, b"largeResult")
+    );
+    let image = vm.checkpoint().unwrap();
+    assert!(
+        image.len() < 1_738_360,
+        "archive payload must stay outside the checkpoint"
+    );
+    finish_large(&mut vm);
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = std::env::temp_dir().join(format!(
+        "kilox-large-class-resource-{}-{nonce}",
+        std::process::id()
+    ));
+    let expected = path.with_extension("expected");
+    fs::write(&path, image).unwrap();
+    fs::write(&expected, vm.checkpoint().unwrap()).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "large_class_resource_restore_worker",
+            "--nocapture",
+        ])
+        .env(LARGE_TRANSFER, &path)
         .output();
     fs::remove_file(path).unwrap();
     fs::remove_file(expected).unwrap();

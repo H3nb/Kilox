@@ -5263,17 +5263,17 @@
       "source": "java/ResourceMidlet.java",
       "license": "GPL-3.0-only",
       "authoring": "Original MIDP suite resource fixture and test assets",
-      "source_sha256": "021d22a25f06d386a762460f8d5f3247a34ae946b915cb6f86215fa7f1df618c",
+      "source_sha256": "31fd0798b6fa2c08bd7ff9877da768445cb03f8e9544d07be205cea4e7e51b0c",
       "source_sha256_normalization": "UTF-8 source normalized to LF",
-      "compiler_input_note": "ECJ uses public OpenJDK API signatures and original compile-only MIDlet declarations. The Rust test generates the JAR and its original data entries.",
+      "compiler_input_note": "ECJ uses public OpenJDK API signatures and the original compile-only MIDlet declarations. The LF-normalized inputs are staged under target/large-class-resource-input; the original large DEFLATE resource is generated separately and packaged only in the test JAR.",
       "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
-      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -d target/resource-classes tests/fixtures/java/ResourceMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy assets/ResourceMidlet.class from the output to tests/fixtures/compiled/ResourceMidlet.class",
+      "command": "python tests/fixtures/prepare_large_class_resource_input.py; java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/large-class-resource-classes target/large-class-resource-input/tests/fixtures/java/ResourceMidlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy target/large-class-resource-classes/assets/ResourceMidlet.class to tests/fixtures/compiled/ResourceMidlet.class",
       "class_file_version": "48.0",
       "preverified": false,
-      "bytes": 2192,
-      "sha256": "e2c1da1280cf92766e1a424ebac0b3cd69688545a6eebdf64c1fe9ef9b72079e",
-      "expected": "A MIDP 2.1 suite reaches Active with result 17, after Class identity and type checks, canonical resource lookup, class file exclusion, independent cursor reads and mark/reset. The Rust integration test restores the partially consumed streams in a fresh process and compares the final checkpoint.",
-      "specification": "CLDC 1.1 Class and Object public contracts; MIDP 2.1 java.lang Application Resource Files."
+      "bytes": 3152,
+      "sha256": "b9204af323de68fc4466d19ef58d0ee2673d0f131442d26bc6ee122897641206",
+      "expected": "The original MIDP suite reaches Active with result 17 after Class identity, canonical lookup, class file exclusion, independent cursors and mark/reset. The large-resource variant additionally validates a 1,738,360-byte DEFLATE resource through the InputStream API and restores nonzero per-stream cursors and a mark in a fresh process.",
+      "specification": "CLDC 1.1 Class and java.io.InputStream public contracts; MIDP 2.1 java.lang Application Resource Files."
     },
     {
       "path": "compiled/TimerMidlet.class",
@@ -5554,6 +5554,33 @@
       "bytes": 3679,
       "sha256": "56b93ef898c6247ad9f01a691d54ecd9d78a2a50dc9bcd2c203a8f6caedb5bf6",
       "expected": "All four roots return 42. The caught constructor cases keep an ordinary reference published by the failed constructor, including a subclass receiver published and thrown from a guest superclass before subclass initialization returns. The super-argument failure has no visible partial receiver. Tests checkpoint while a catch caller is active, recover the published alias and read its field through a virtual call in a fresh process, and checkpoint both dropped-receiver paths."
+    },
+    {
+      "path": "large-class-resource.jar",
+      "source": "java/ResourceMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDP guest Class.getResourceAsStream and CLDC InputStream large-resource fixture with deterministic package data.",
+      "sources": [
+        { "path": "java/ResourceMidlet.java", "sha256": "31fd0798b6fa2c08bd7ff9877da768445cb03f8e9544d07be205cea4e7e51b0c" },
+        { "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java", "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011" },
+        { "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java", "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813" },
+        { "path": "prepare_large_class_resource_input.py", "sha256": "ff154deec80713b7133702a6a17f45fc50dd38befbce594bb1dca288b0713406" },
+        { "path": "generate_large_class_resource.py", "sha256": "c03392598183b368706b9b1d3bf9ba023faf03c13c008a98c8f6549b30e87641" }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF; Java source and compile-only MIDlet declarations match ECJ input.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "python tests/fixtures/prepare_large_class_resource_input.py; java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/large-class-resource-classes target/large-class-resource-input/tests/fixtures/java/ResourceMidlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java target/large-class-resource-input/tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; python tests/fixtures/generate_large_class_resource.py target/large-class-resource-classes",
+      "packaging": "Python 3.14.4 CPython zipfile with zlib 1.3.1.zlib-ng; deterministic order and 1980-01-01 timestamps, create_system=0; manifest, class and original 4-byte control resources stored, large resource DEFLATE level 6.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "classes": [
+        { "path": "assets/ResourceMidlet.class", "sha256": "b9204af323de68fc4466d19ef58d0ee2673d0f131442d26bc6ee122897641206" }
+      ],
+      "resource": { "path": "assets/large.bin", "bytes": 1738360, "sha256": "2b7094bffab3e4f72f5064cd379f214cb398c09b9421d9367444ca2e2a696de8" },
+      "bytes": 25325,
+      "sha256": "135e25fae82df6ee6f50f683c1eb1053cc84a291ff36f865dfe8e688b47706a9",
+      "expected": "A separate guest InputStream cursor reads the original 1,738,360-byte DEFLATE entry with ranged reads, offset sentinels, available, negative and Long.MAX_VALUE skip, mark/reset beyond the mark limit, close, and EOF checks. A fresh process resumes while cursor and mark are both nonzero and the streams remain independent.",
+      "specification": "CLDC 1.1 java.io.InputStream public methods; MIDP 2.1 Class.getResourceAsStream and Application Resource Files. The fixture is not a Java ME conformance claim."
     }
   ]
 }
