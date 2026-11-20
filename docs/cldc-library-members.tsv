@@ -426,8 +426,8 @@ java.lang.String	method	intern	()Ljava/lang/String;	public			none	partial
 java.lang.String	method	lastIndexOf	(I)I	public			unit-char-search	missing
 java.lang.String	method	lastIndexOf	(II)I	public			unit-char-search	missing
 java.lang.String	method	length	()I	public			unit-length	partial
-java.lang.String	method	regionMatches	(ZILjava/lang/String;II)Z	public			none	missing
-java.lang.String	method	replace	(CC)Ljava/lang/String;	public			replace-units	missing
+java.lang.String	method	regionMatches	(ZILjava/lang/String;II)Z	public			unit-region-match	complete
+java.lang.String	method	replace	(CC)Ljava/lang/String;	public			replace-units	complete
 java.lang.String	method	startsWith	(Ljava/lang/String;)Z	public			unit-prefix	partial
 java.lang.String	method	startsWith	(Ljava/lang/String;I)Z	public			unit-prefix	partial
 java.lang.String	method	substring	(I)Ljava/lang/String;	public			copy-range	partial
@@ -437,15 +437,15 @@ java.lang.String	method	toLowerCase	()Ljava/lang/String;	public			latin1-case-co
 java.lang.String	method	toString	()Ljava/lang/String;	public			none	partial
 java.lang.String	method	toUpperCase	()Ljava/lang/String;	public			latin1-case-convert	partial
 java.lang.String	method	trim	()Ljava/lang/String;	public			trim-ascii-controls	partial
-java.lang.String	method	valueOf	(C)Ljava/lang/String;	public static			copy-units	missing
-java.lang.String	method	valueOf	(D)Ljava/lang/String;	public static			none	missing
+java.lang.String	method	valueOf	(C)Ljava/lang/String;	public static			copy-units	complete
+java.lang.String	method	valueOf	(D)Ljava/lang/String;	public static			decimal-format	partial
 java.lang.String	method	valueOf	(F)Ljava/lang/String;	public static			none	missing
-java.lang.String	method	valueOf	(I)Ljava/lang/String;	public static			signed-int-format	missing
-java.lang.String	method	valueOf	(J)Ljava/lang/String;	public static			signed-long-format	missing
+java.lang.String	method	valueOf	(I)Ljava/lang/String;	public static			signed-int-format	complete
+java.lang.String	method	valueOf	(J)Ljava/lang/String;	public static			signed-long-format	complete
 java.lang.String	method	valueOf	(Ljava/lang/Object;)Ljava/lang/String;	public static			none	missing
-java.lang.String	method	valueOf	(Z)Ljava/lang/String;	public static			none	missing
-java.lang.String	method	valueOf	([C)Ljava/lang/String;	public static			copy-units	missing
-java.lang.String	method	valueOf	([CII)Ljava/lang/String;	public static			copy-range	missing
+java.lang.String	method	valueOf	(Z)Ljava/lang/String;	public static			boolean-text	complete
+java.lang.String	method	valueOf	([C)Ljava/lang/String;	public static			copy-units	complete
+java.lang.String	method	valueOf	([CII)Ljava/lang/String;	public static			copy-range	complete
 java.lang.StringBuffer	constructor	<init>	()V	public			utf16-buffer	partial
 java.lang.StringBuffer	constructor	<init>	(I)V	public	java.lang.NegativeArraySizeException		utf16-buffer	partial
 java.lang.StringBuffer	constructor	<init>	(Ljava/lang/String;)V	public			utf16-buffer	partial

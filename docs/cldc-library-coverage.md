@@ -236,8 +236,8 @@ String with public constructors `()V`, `(Ljava/lang/String;)V`,
 Exact String-owned virtual calls bind length, charAt, equals,
 equalsIgnoreCase, toLowerCase, toUpperCase, compareTo, hashCode, getChars,
 getBytes(), both character overloads of indexOf and lastIndexOf, both String
-overloads of indexOf, both substring forms, concat, trim, intern, toString,
-toCharArray, both startsWith forms and endsWith. Character and boolean results use the JVM
+overloads of indexOf, both substring forms, concat, replace, regionMatches, trim,
+intern, toString, toCharArray, both startsWith forms and endsWith. Character and boolean results use the JVM
 computational int type. This binding resolves calls symbolically owned by
 String.
 
@@ -251,7 +251,10 @@ takes place in one VM instruction, so another guest thread cannot mutate the
 contents during the copy. A null buffer throws NullPointerException.
 `substring` creates a distinct String even for a full or empty slice.
 Empty-argument concat, unchanged trim and toString retain their specified
-receiver identity.
+receiver identity. replace returns the receiver when the old unit is absent
+and otherwise creates a new String. regionMatches checks ranges without
+integer overflow and compares UTF-16 units using the same Latin-1 case map
+when case is ignored.
 A null receiver produces NullPointerException. Both equality methods return
 false for a null argument, and equals(Object) also returns false for objects of
 other types. Case-insensitive equality maps paired Latin-1 letters and compares
@@ -293,7 +296,10 @@ String bodies, canonical membership and monotonic IDs are restored through the
 allocation-pressure and incomplete-record cleanup, hostile decode, constructor
 launch, and core/session continuations in different processes. The byte
 conversion fixture also restores a native byte-array result kept through an
-Object field in a fresh process. Replace and valueOf remain unbound. The
+Object field in a fresh process. The static valueOf bindings cover boolean,
+char, char arrays and array ranges, int, long, and the existing bounded
+Double text format. Array conversions copy the selected units into a new
+String. The float and Object overloads remain open. The
 existing [backend tests](../tests/string_backend_tests.rs) cover additional
 content helpers only. This is unpublished local execution research under the
 existing rights gate, not CLDC conformance.

@@ -5542,11 +5542,11 @@
     {
       "path": "string-index-of-45_3.jar",
       "license": "GPL-3.0-only",
-      "authoring": "Original project-authored CLDC String substring-search proof; no Java API or library classes are packaged",
+      "authoring": "Original project-authored CLDC String search, replacement, region and value conversion proof; no Java API or library classes are packaged",
       "sources": [
         {
           "path": "java/StringIndexOfProof.java",
-          "sha256": "625fddd0ba7cd807959d88ce595eba881be7dad43ec1c32a35555add7d5b037a"
+          "sha256": "cacc47bacfcaba61fad213c5e210134a77a25346bc92091df67f4033b14384e4"
         }
       ],
       "source_sha256_normalization": "UTF-8 source normalized to LF; identical to staged compiler input",
@@ -5555,16 +5555,16 @@
       "packaging": "Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; explicit original-class allowlist",
       "class_file_version": "45.3",
       "preverified": false,
-      "specification": "Oracle CLDC 1.1 public String API at https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html, including indexOf(String), indexOf(String,int), and startsWith(String,int). For the empty needle with fromIndex above length, the guest adapter follows the explicit minimum-index predicate as local behavior rather than the page's clamping prose; historical device behavior is not resolved.",
+      "specification": "Oracle CLDC 1.1 public String API at https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/String.html, including indexOf, replace, regionMatches, and valueOf. For the empty needle with fromIndex above length, the guest adapter follows the explicit minimum-index predicate as local behavior rather than the page's clamping prose; historical device behavior is not resolved.",
       "classes": [
         {
           "path": "StringIndexOfProof.class",
-          "sha256": "27b6d79d8877cc6652a19b266bc67ea1ccaf386e874282623732521bd056a05c"
+          "sha256": "f752fe0b22183120a7232093008b150b097161eecf08455dece01483ef841bbf"
         }
       ],
-      "bytes": 1280,
-      "sha256": "3c541d1eee6ab15a977c8e23bc03166e777ac688442c6fe05c86fa7a60001bd0",
-      "expected": "substringMatches(), fromIndexRules(), nullArguments(), utf16Units(), and answer() return 42. Checks overlapping search, UTF-16 code units, negative fromIndex as zero, an empty needle at length, -1 above length even for the empty needle, and NullPointerException for null arguments before an above-length shortcut."
+      "bytes": 2478,
+      "sha256": "7c01932af749eb9d1cddf3db9016ac56ab538a09f9754e072799b733291fee32",
+      "expected": "Each probe returns 42. The search probes check overlapping matches, UTF-16 units, start indices and nulls. replacement checks receiver identity and all matching units. regions checks case, bounds, overflow, negative and zero lengths, and null. staticConversions checks copies of the whole array and a range, null and invalid ranges, char and boolean values, minimum signed integers and negative double zero."
     },
     {
       "path": "constructor-unwind-45_3.jar",

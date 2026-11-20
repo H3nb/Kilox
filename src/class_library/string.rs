@@ -161,6 +161,38 @@ impl JavaString {
                 .all(|(&left, &right)| latin1_lowercase(left) == latin1_lowercase(right))
     }
 
+    pub(crate) fn region_matches(
+        &self,
+        ignore_case: bool,
+        offset: i32,
+        other: &Self,
+        other_offset: i32,
+        length: i32,
+    ) -> bool {
+        if offset < 0
+            || other_offset < 0
+            || i64::from(offset) + i64::from(length) > i64::from(self.length())
+            || i64::from(other_offset) + i64::from(length) > i64::from(other.length())
+        {
+            return false;
+        }
+        if length <= 0 {
+            return true;
+        }
+        let length = length as usize;
+        let offset = offset as usize;
+        let other_offset = other_offset as usize;
+        self.units[offset..offset + length]
+            .iter()
+            .zip(&other.units[other_offset..other_offset + length])
+            .all(|(&left, &right)| {
+                left == right
+                    || (ignore_case
+                        && (latin1_uppercase(left) == latin1_uppercase(right)
+                            || latin1_lowercase(left) == latin1_lowercase(right)))
+            })
+    }
+
     /// Applies the default CLDC 1.1 Latin-1 case map per UTF-16 unit.
     pub(crate) fn convert_case(&self, conversion: CaseConversion) -> Result<Self, StringError> {
         let mut units = unit_buffer(self.units.len())?;

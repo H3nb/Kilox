@@ -646,12 +646,12 @@ enum DoubleTextCall {
 
 impl DoubleTextCall {
     fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
-        if owner != DOUBLE_CLASS_NAME {
-            return None;
-        }
-        match (name, descriptor) {
-            (b"parseDouble", b"(Ljava/lang/String;)D") => Some(Self::ParseDouble),
-            (b"toString", b"(D)Ljava/lang/String;") => Some(Self::ToString),
+        match (owner, name, descriptor) {
+            (DOUBLE_CLASS_NAME, b"parseDouble", b"(Ljava/lang/String;)D") => {
+                Some(Self::ParseDouble)
+            }
+            (DOUBLE_CLASS_NAME, b"toString", b"(D)Ljava/lang/String;")
+            | (b"java/lang/String", b"valueOf", b"(D)Ljava/lang/String;") => Some(Self::ToString),
             _ => None,
         }
     }
@@ -3356,11 +3356,13 @@ impl MethodProgram {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                         }
                     }
-                    if !assignable_to(
-                        pop_type(&mut out.stack, instruction.pc)?,
-                        ValueType::Reference(ClassId::String),
-                        environment,
-                    ) {
+                    if !call.is_static()
+                        && !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            ValueType::Reference(ClassId::String),
+                            environment,
+                        )
+                    {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     if let Some(result) = call.result() {
@@ -5972,6 +5974,12 @@ impl IntProgram {
                             instruction.op = Op::DoubleText(call);
                             continue;
                         }
+                        if let Some(call) =
+                            StringCall::resolve_static(owner, target_name, descriptor)
+                        {
+                            instruction.op = Op::StringCall(call);
+                            continue;
+                        }
                         if let Some(call) = ScalarBitsCall::resolve(owner, target_name, descriptor)
                         {
                             instruction.op = Op::ScalarBits(call);
@@ -8209,6 +8217,10 @@ fn prepare_bundle_program(
                     }
                     if let Some(call) = DoubleTextCall::resolve(target_owner, name, descriptor) {
                         instruction.op = Op::DoubleText(call);
+                        continue;
+                    }
+                    if let Some(call) = StringCall::resolve_static(target_owner, name, descriptor) {
+                        instruction.op = Op::StringCall(call);
                         continue;
                     }
                     if let Some(call) = ScalarBitsCall::resolve(target_owner, name, descriptor) {
@@ -12137,9 +12149,9 @@ impl IntMachine {
                     }
                 }
                 Op::StringCall(call) => {
-                    let count = call.parameters().len() + 1;
+                    let count = call.argument_count();
                     let stack = &self.frames[current].stack;
-                    let mut args = [Value::Null; 5];
+                    let mut args = [Value::Null; 6];
                     args[..count].copy_from_slice(&stack[stack.len() - count..]);
                     self.call_string(call, &args[..count])
                 }
@@ -12160,7 +12172,7 @@ impl IntMachine {
             if let Op::StringCall(call) = instruction.op {
                 frame
                     .stack
-                    .truncate(frame.stack.len() - call.parameters().len() - 1);
+                    .truncate(frame.stack.len() - call.argument_count());
             }
             if let Some(value) = result {
                 frame.stack.push(value);
@@ -16359,7 +16371,11 @@ fn uses_arrays(program: &IntProgram) -> bool {
                 matches!(
                     instruction.op,
                     Op::StringCall(
-                        StringCall::ToCharArray | StringCall::GetChars | StringCall::GetBytes
+                        StringCall::ToCharArray
+                            | StringCall::GetChars
+                            | StringCall::GetBytes
+                            | StringCall::CharsValue
+                            | StringCall::CharsRangeValue
                     ) | Op::NewArray(_)
                         | Op::StringBufferInit(string_buffer::Constructor::Capacity)
                         | Op::PrintEncode(_)
@@ -16449,8 +16465,12 @@ fn uses_char_arrays(program: &IntProgram) -> bool {
             .any(|instruction| {
                 matches!(
                     instruction.op,
-                    Op::StringCall(StringCall::ToCharArray | StringCall::GetChars)
-                        | Op::NewArray(ArrayKind::Char)
+                    Op::StringCall(
+                        StringCall::ToCharArray
+                            | StringCall::GetChars
+                            | StringCall::CharsValue
+                            | StringCall::CharsRangeValue
+                    ) | Op::NewArray(ArrayKind::Char)
                         | Op::ArrayLoad(ArrayKind::Char)
                         | Op::ArrayStore(ArrayKind::Char)
                 )

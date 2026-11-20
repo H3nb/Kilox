@@ -17,6 +17,7 @@ pub(super) enum StringCall {
     EqualsIgnoreCase,
     Case(CaseConversion),
     CompareTo,
+    RegionMatches,
     HashCode,
     GetChars,
     GetBytes,
@@ -29,6 +30,7 @@ pub(super) enum StringCall {
     Substring,
     SubstringRange,
     Concat,
+    Replace,
     Trim,
     Intern,
     ToString,
@@ -36,6 +38,12 @@ pub(super) enum StringCall {
     StartsWith,
     StartsWithOffset,
     EndsWith,
+    BooleanValue,
+    CharValue,
+    CharsValue,
+    CharsRangeValue,
+    IntValue,
+    LongValue,
 }
 
 impl StringCall {
@@ -51,6 +59,7 @@ impl StringCall {
             (b"toLowerCase", b"()Ljava/lang/String;") => Self::Case(CaseConversion::Lowercase),
             (b"toUpperCase", b"()Ljava/lang/String;") => Self::Case(CaseConversion::Uppercase),
             (b"compareTo", b"(Ljava/lang/String;)I") => Self::CompareTo,
+            (b"regionMatches", b"(ZILjava/lang/String;II)Z") => Self::RegionMatches,
             (b"hashCode", b"()I") => Self::HashCode,
             (b"getChars", b"(II[CI)V") => Self::GetChars,
             (b"getBytes", b"()[B") => Self::GetBytes,
@@ -63,6 +72,7 @@ impl StringCall {
             (b"substring", b"(I)Ljava/lang/String;") => Self::Substring,
             (b"substring", b"(II)Ljava/lang/String;") => Self::SubstringRange,
             (b"concat", b"(Ljava/lang/String;)Ljava/lang/String;") => Self::Concat,
+            (b"replace", b"(CC)Ljava/lang/String;") => Self::Replace,
             (b"trim", b"()Ljava/lang/String;") => Self::Trim,
             (b"intern", b"()Ljava/lang/String;") => Self::Intern,
             (b"toString", b"()Ljava/lang/String;") => Self::ToString,
@@ -73,11 +83,56 @@ impl StringCall {
             _ => return None,
         })
     }
+
+    pub(super) fn resolve_static(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        if owner != b"java/lang/String" || name != b"valueOf" {
+            return None;
+        }
+        Some(match descriptor {
+            b"(Z)Ljava/lang/String;" => Self::BooleanValue,
+            b"(C)Ljava/lang/String;" => Self::CharValue,
+            b"([C)Ljava/lang/String;" => Self::CharsValue,
+            b"([CII)Ljava/lang/String;" => Self::CharsRangeValue,
+            b"(I)Ljava/lang/String;" => Self::IntValue,
+            b"(J)Ljava/lang/String;" => Self::LongValue,
+            _ => return None,
+        })
+    }
+
+    pub(super) fn is_static(self) -> bool {
+        matches!(
+            self,
+            Self::BooleanValue
+                | Self::CharValue
+                | Self::CharsValue
+                | Self::CharsRangeValue
+                | Self::IntValue
+                | Self::LongValue
+        )
+    }
+
+    pub(super) fn argument_count(self) -> usize {
+        self.parameters().len() + usize::from(!self.is_static())
+    }
+
     pub(super) fn parameters(self) -> &'static [ValueType] {
         use ValueType::{Int, Reference};
         match self {
-            Self::CharAt | Self::Substring | Self::IndexOfChar | Self::LastIndexOfChar => &[Int],
-            Self::SubstringRange | Self::IndexOfCharFrom | Self::LastIndexOfCharFrom => &[Int, Int],
+            Self::CharAt
+            | Self::Substring
+            | Self::IndexOfChar
+            | Self::LastIndexOfChar
+            | Self::BooleanValue
+            | Self::CharValue
+            | Self::IntValue => &[Int],
+            Self::LongValue => &[ValueType::Long],
+            Self::SubstringRange
+            | Self::IndexOfCharFrom
+            | Self::LastIndexOfCharFrom
+            | Self::Replace => &[Int, Int],
+            Self::RegionMatches => &[Int, Int, Reference(ClassId::String), Int, Int],
+            Self::CharsValue => &[Reference(ClassId::CharArray)],
+            Self::CharsRangeValue => &[Reference(ClassId::CharArray), Int, Int],
             Self::Equals => &[Reference(ClassId::Object)],
             Self::EqualsIgnoreCase
             | Self::CompareTo
@@ -96,10 +151,17 @@ impl StringCall {
             Self::Substring
             | Self::SubstringRange
             | Self::Concat
+            | Self::Replace
             | Self::Trim
             | Self::Intern
             | Self::ToString
-            | Self::Case(_) => ValueType::Reference(ClassId::String),
+            | Self::Case(_)
+            | Self::BooleanValue
+            | Self::CharValue
+            | Self::CharsValue
+            | Self::CharsRangeValue
+            | Self::IntValue
+            | Self::LongValue => ValueType::Reference(ClassId::String),
             Self::ToCharArray => ValueType::Reference(ClassId::CharArray),
             Self::GetBytes => ValueType::Reference(ClassId::ByteArray),
             _ => ValueType::Int,
@@ -110,7 +172,11 @@ impl StringCall {
             || (class == ClassId::IndexOutOfBoundsException
                 && matches!(
                     self,
-                    Self::CharAt | Self::GetChars | Self::Substring | Self::SubstringRange
+                    Self::CharAt
+                        | Self::GetChars
+                        | Self::Substring
+                        | Self::SubstringRange
+                        | Self::CharsRangeValue
                 ))
     }
 }
@@ -304,7 +370,7 @@ pub(super) fn allocation_need(
             }
         },
         Op::StringCall(call) => {
-            let start = frame.stack.len() - call.parameters().len() - 1;
+            let start = frame.stack.len() - call.argument_count();
             let args = &frame.stack[start..];
             let length = units(args[0]).unwrap_or(0);
             match call {
@@ -316,7 +382,13 @@ pub(super) fn allocation_need(
                     integer(args[2]).saturating_sub(integer(args[1])).max(0) as usize
                 }
                 StringCall::Concat => length.saturating_add(units(args[1]).unwrap_or(0)),
-                StringCall::Case(_) | StringCall::Trim => length,
+                StringCall::Case(_) | StringCall::Trim | StringCall::Replace => length,
+                StringCall::BooleanValue => 5,
+                StringCall::CharValue => 1,
+                StringCall::CharsValue => length,
+                StringCall::CharsRangeValue => integer(args[2]).max(0) as usize,
+                StringCall::IntValue => 11,
+                StringCall::LongValue => 20,
                 _ => return gc::AllocationNeed::Object,
             }
         }
@@ -417,32 +489,13 @@ impl IntMachine {
             }
             StringConstructor::Chars | StringConstructor::CharsRange => {
                 let arg = frame.locals[1].expect("char[] argument");
-                if arg == Value::Null {
-                    return Err(StringFault::Guest(ClassId::NullPointerException));
-                }
-                let Value::Object(id) = arg else {
-                    return Err(ExecutionError::InvalidHeapState.into());
-                };
-                let units = self
-                    .char_array(id)
-                    .ok_or(ExecutionError::InvalidHeapState)?;
-                let (offset, count) = if constructor == StringConstructor::Chars {
-                    (0, units.len() as i32)
-                } else {
+                let range = (constructor == StringConstructor::CharsRange).then(|| {
                     (
                         integer(frame.locals[2].unwrap()),
                         integer(frame.locals[3].unwrap()),
                     )
-                };
-                if offset < 0
-                    || count < 0
-                    || offset as usize > units.len()
-                    || count as usize > units.len() - offset as usize
-                {
-                    return Err(StringError::IndexOutOfBounds.into());
-                }
-                self.string_budget(count as usize * 2)?;
-                JavaString::from_units_range(units, offset, count)?
+                });
+                self.copy_string_chars(arg, range)?
             }
             StringConstructor::Bytes | StringConstructor::BytesRange => {
                 let arg = frame.locals[1].expect("byte[] argument");
@@ -484,11 +537,72 @@ impl IntMachine {
         };
         Ok(())
     }
+
+    fn copy_string_chars(
+        &self,
+        array: Value,
+        range: Option<(i32, i32)>,
+    ) -> Result<JavaString, StringFault> {
+        if array == Value::Null {
+            return Err(StringFault::Guest(ClassId::NullPointerException));
+        }
+        let Value::Object(id) = array else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let units = self
+            .char_array(id)
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        let (offset, count) = range.unwrap_or((0, units.len() as i32));
+        if offset < 0
+            || count < 0
+            || offset as usize > units.len()
+            || count as usize > units.len() - offset as usize
+        {
+            return Err(StringError::IndexOutOfBounds.into());
+        }
+        self.string_budget(count as usize * 2)?;
+        Ok(JavaString::from_units_range(units, offset, count)?)
+    }
     pub(super) fn call_string(
         &mut self,
         call: StringCall,
         args: &[Value],
     ) -> Result<Option<Value>, StringFault> {
+        if call.is_static() {
+            let value = match call {
+                StringCall::BooleanValue => {
+                    let text: &[u8] = if integer(args[0]) & 1 != 0 {
+                        b"true"
+                    } else {
+                        b"false"
+                    };
+                    self.string_budget(text.len() * 2)?;
+                    JavaString::from_modified_utf8(text)?
+                }
+                StringCall::CharValue => {
+                    self.string_budget(2)?;
+                    JavaString::from_units(&[integer(args[0]) as u16])?
+                }
+                StringCall::CharsValue => self.copy_string_chars(args[0], None)?,
+                StringCall::CharsRangeValue => {
+                    self.copy_string_chars(args[0], Some((integer(args[1]), integer(args[2]))))?
+                }
+                StringCall::IntValue => {
+                    return self
+                        .format_integral(i64::from(integer(args[0])), 10)
+                        .map(Some)
+                }
+                StringCall::LongValue => {
+                    let Value::Long(value) = args[0] else {
+                        unreachable!("verified long argument");
+                    };
+                    return self.format_integral(value, 10).map(Some);
+                }
+                _ => unreachable!(),
+            };
+            let id = self.allocate_string(value, false)?;
+            return Ok(Some(Value::Object(id)));
+        }
         let receiver = args[0];
         let source = self.string_value(receiver)?;
         let new_value = match call {
@@ -524,6 +638,16 @@ impl IntMachine {
                 return Ok(Some(Value::Int(
                     source.compare_to(self.string_value(args[1])?),
                 )))
+            }
+            StringCall::RegionMatches => {
+                let other = self.string_value(args[3])?;
+                return Ok(Some(Value::Int(i32::from(source.region_matches(
+                    integer(args[1]) & 1 != 0,
+                    integer(args[2]),
+                    other,
+                    integer(args[4]),
+                    integer(args[5]),
+                )))));
             }
             StringCall::StartsWith | StringCall::StartsWithOffset => {
                 return Ok(Some(Value::Int(i32::from(source.starts_with(
@@ -575,6 +699,15 @@ impl IntMachine {
                     self.string_budget((source.as_units().len() + argument.as_units().len()) * 2)?;
                 }
                 source.concat(argument)?
+            }
+            StringCall::Replace => {
+                let old = integer(args[1]) as u16;
+                let new = integer(args[2]) as u16;
+                if !source.as_units().contains(&old) {
+                    return Ok(Some(receiver));
+                }
+                self.string_budget(source.as_units().len() * 2)?;
+                source.replace(old, new)?
             }
             StringCall::Trim => {
                 let units = source.as_units();
@@ -679,6 +812,7 @@ impl IntMachine {
                 value.get_chars(integer(args[1]), integer(args[2]), units, integer(args[4]))?;
                 return Ok(None);
             }
+            _ => unreachable!("static String call handled before reading the receiver"),
         };
         Ok(Some(match new_value {
             StringChange::Unchanged => receiver,

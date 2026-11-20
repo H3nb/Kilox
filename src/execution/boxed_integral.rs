@@ -479,7 +479,7 @@ impl IntMachine {
         result.ok_or(StringFault::Guest(ClassId::NumberFormatException))
     }
 
-    fn format_integral(&mut self, value: i64, radix: i32) -> Result<Value, StringFault> {
+    pub(super) fn format_integral(&mut self, value: i64, radix: i32) -> Result<Value, StringFault> {
         let text = integral::long_to_string(value, radix)?;
         self.allocate_string(text, false).map(Value::Object)
     }
