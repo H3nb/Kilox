@@ -6,6 +6,7 @@
 
 use crate::surface::{pixel_count, Point, Rect, Surface};
 
+mod arc;
 pub mod image;
 pub mod nokia;
 pub mod text;

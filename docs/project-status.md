@@ -150,6 +150,9 @@ Windows MSVC.
   decodes PNG through guest virtual reads, including suspended and short
   reads. A fresh process restores while a chunk header is split between
   buffers and returns the same pixels and checkpoint.
+- [LCDUI fillArc](graphics-lcdui-contract.md#filled-lcdui-arcs) fills signed
+  elliptical sectors. An original fixture restores between two fills and
+  verifies the existing image, clip, translation and color.
 - [LCDUI Font and text](graphics-lcdui-contract.md#guest-font-and-graphics-text)
   use the bundled bitmap for metrics and Canvas or image drawing. An
   original MIDlet retains an image font across collection and resumes a

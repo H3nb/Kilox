@@ -364,6 +364,24 @@ intersection of the vertex bounding box and the clip, at most the target's
 known pixels, line inclusion, vertex order, clipped translation, signed-int
 coordinate extremes, degenerate shapes, ARGB compositing and state retention.
 
+## Filled LCDUI arcs
+
+`Graphics.fillArc(x, y, width, height, startAngle, arcAngle)` fills the
+elliptical sector in the current color. Zero degrees points right. A
+positive sweep runs counter-clockwise and a negative sweep runs clockwise.
+Angles use ellipse coordinates, so the 45-degree ray points toward the
+upper-right corner of the bounding rectangle even when it is non-square.
+Nonpositive dimensions and zero sweeps draw nothing. Sweeps of magnitude
+360 degrees or more fill the ellipse.
+[MIDP 2.0 Graphics.fillArc](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
+
+Kilox tests pixel centers against the ellipse and its sector boundaries.
+Integer coverage and fixed direction coefficients are shared across hosts.
+Translation and clipping use the existing Graphics state, and the raster
+only visits the arc bounds intersected with the clip. An original guest
+fixture restores between two fills and checks the retained image pixels,
+color, translation and clip. [Arc tests](../tests/arc_drawing_tests.rs)
+
 ## Logical dimensions, render resolution, and presentation
 
 - **Logical size** defines guest Canvas/image coordinates, exact image readback,
@@ -432,7 +450,7 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-DOTTED strokes, arcs, resource-name image factories, high-level screens,
+DOTTED strokes, outline arcs, resource-name image factories, high-level screens,
 serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
@@ -442,7 +460,7 @@ The closed-bundle paths admit exact standard calls to Image.createImage(II),
 createImage([BII), createImage(InputStream),
 createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
 isMutable. Graphics admits fillRect(IIII), drawLine(IIII), drawRect(IIII),
-fillTriangle(IIIIII), setColor(I), setColor(III),
+fillTriangle(IIIIII), fillArc(IIIIII), setColor(I), setColor(III),
 setGrayScale(I), translate(II), setClip(IIII), clipRect(IIII), getColor,
 getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y and
 getClipX/Y/Width/Height, drawImage, drawRegion, copyArea and drawRGB.
