@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `65bf190` passed formatting,
-strict all-target Clippy and 622 tests in the locked offline Cargo suite on
+runtime. The application and test code at `42d36f1` passed formatting,
+strict all-target Clippy and 625 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
