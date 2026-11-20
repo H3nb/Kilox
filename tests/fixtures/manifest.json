@@ -2,6 +2,22 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/BoxedLongProof.class",
+      "source": "java/BoxedLongProof.java",
+      "source_sha256": "43de77ce972d1f58961821900a1c076ab3df4b3758187e24f7d7ed83e75e079c",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC guest Long identity, conversion, parsing and checkpoint fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -d target/boxed-long-classes tests/fixtures/java/BoxedLongProof.java; copy BoxedLongProof.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 1692,
+      "sha256": "0ae219b68db8ed28498f1558395b33eeb5a02d58264bd642b69cbb3f4ef5f1df",
+      "expected": "answer returns 42 after recovering boxed values and an integral parse fault through a checkpoint in a fresh process. Both executions produce the same completed-frame image. parseOnly restores NumberFormatException without floating point.",
+      "specification": "CLDC 1.1 Long methods and the default Character digit repertoire."
+    },
+    {
       "path": "compiled/GuestGcProof.class",
       "source": "java/GuestGcProof.java",
       "source_sha256": "5e66886c20940c8d51fed6bc2c9d5aee751572e3359da2cb8bddada3106714a9",

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod alert;
 mod alert_constants;
+mod boxed_long;
 mod byte_input;
 mod byte_io;
 mod checked_exception;
@@ -686,6 +687,7 @@ enum Op {
     StringCall(StringCall),
     StringBuffer(string_buffer::Call),
     DoubleText(DoubleTextCall),
+    BoxedLong(boxed_long::Call),
     Math(MathCall),
     CurrentTimeMillis,
     SystemGc,
@@ -830,6 +832,7 @@ enum Op {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ClassId {
+    BoxedLong,
     Object,
     Runnable,
     Class,
@@ -1514,7 +1517,10 @@ impl ClassEnvironment {
                         && !matches!(component.id, ClassId::Error | ClassId::NoClassDefFoundError)
                         && !matches!(
                             component.id,
-                            ClassId::NumberFormatException | ClassId::StringBuffer | ClassId::Math
+                            ClassId::NumberFormatException
+                                | ClassId::StringBuffer
+                                | ClassId::Math
+                                | ClassId::BoxedLong
                         )
                 })
                 .chain(number_format_exception)
@@ -1545,6 +1551,11 @@ impl ClassEnvironment {
                     self.bootstrap
                         .iter()
                         .filter(|class| checked_exception::is_reflection_class(class.id)),
+                )
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| class.id == ClassId::BoxedLong),
                 )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
@@ -2672,6 +2683,7 @@ impl MethodProgram {
                             method.owner,
                             ClassId::String
                                 | ClassId::StringBuffer
+                                | ClassId::BoxedLong
                                 | ClassId::TextField
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException
@@ -3205,6 +3217,19 @@ impl MethodProgram {
                         if !assignable_to(
                             pop_type(&mut out.stack, instruction.pc)?,
                             *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    out.stack.push(verification_value_type(call.result()));
+                    vec![index + 1]
+                }
+                Op::BoxedLong(call) => {
+                    for argument in call.arguments().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *argument,
                             environment,
                         ) {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
@@ -4221,6 +4246,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::TypedArray(_)
         | ClassId::String
         | ClassId::StringBuffer
+        | ClassId::BoxedLong
         | ClassId::Class
         | ClassId::Math
         | ClassId::Timer
@@ -4388,6 +4414,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::TypedArray(_)
         | ClassId::String
         | ClassId::StringBuffer
+        | ClassId::BoxedLong
         | ClassId::IndexOutOfBoundsException
         | ClassId::ArrayIndexOutOfBoundsException
         | ClassId::StringIndexOutOfBoundsException
@@ -4593,6 +4620,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::VolumeControl => Some("javax.microedition.media.control.VolumeControl"),
         ClassId::String => Some("java.lang.String"),
         ClassId::StringBuffer => Some("java.lang.StringBuffer"),
+        ClassId::BoxedLong => Some("java.lang.Long"),
         ClassId::Throwable => Some("java.lang.Throwable"),
         ClassId::Exception => Some("java.lang.Exception"),
         ClassId::RuntimeException => Some("java.lang.RuntimeException"),
@@ -6775,6 +6803,9 @@ fn build_class_environment(
     rms_binding::register_classes(&mut environment);
     class_reflection::register_classes(&mut environment);
     timer::register(&mut environment);
+    if boxed_long::referenced(class_files) {
+        boxed_long::register(&mut environment);
+    }
     let media = allow_session_services && media::referenced(class_files);
     if media {
         media::register(&mut environment);
@@ -7199,6 +7230,7 @@ fn build_class_environment(
         }
     }
 
+    boxed_long::install_fields(&mut environment, &mut fields, static_slot)?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -7913,6 +7945,12 @@ fn prepare_bundle_program(
                         instruction.op = Op::DoubleText(call);
                         continue;
                     }
+                    if let Some(call) =
+                        boxed_long::Call::resolve(target_owner, name, descriptor, true)
+                    {
+                        instruction.op = Op::BoxedLong(call);
+                        continue;
+                    }
                     if let Some(call) = ClassCall::resolve_static(target_owner, name, descriptor) {
                         class_reflection::ensure_field(
                             &mut environment,
@@ -8336,6 +8374,12 @@ fn prepare_bundle_program(
                         ));
                     }
                     if !is_interface_instruction {
+                        if let Some(call) =
+                            boxed_long::Call::resolve(target_owner_name, name, descriptor, false)
+                        {
+                            instruction.op = Op::BoxedLong(call);
+                            continue;
+                        }
                         if let Some(call) =
                             RmsCall::resolve(target_owner_name, name, descriptor, false)
                         {
@@ -8821,6 +8865,9 @@ fn enqueue_bundle_method(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
+    if owner == ClassId::BoxedLong && member_index == 0 {
+        return boxed_long::enqueue(queue, pc);
+    }
     if string_buffer::is_class(owner) {
         return string_buffer::enqueue_builtin(owner, member_index, queue, pc);
     }
@@ -11675,12 +11722,21 @@ impl IntMachine {
                 scheduler.as_deref_mut(),
             );
         }
-        if let Op::DoubleText(call) = instruction.op {
-            let Some(argument) = self.frames[current].stack.last().copied() else {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+        if matches!(instruction.op, Op::DoubleText(_) | Op::BoxedLong(_)) {
+            let stack = &self.frames[current].stack;
+            let count = match instruction.op {
+                Op::BoxedLong(call) => call.arguments().len(),
+                _ => 1,
             };
-            let value = match self.call_double_text(call, argument) {
+            let start = stack.len() - count;
+            let mut arguments = [Value::Null; 2];
+            arguments[..count].copy_from_slice(&stack[start..]);
+            let result = match instruction.op {
+                Op::DoubleText(call) => self.call_double_text(call, arguments[0]),
+                Op::BoxedLong(call) => self.call_boxed_long(call, &arguments[..count]),
+                _ => unreachable!(),
+            };
+            let value = match result {
                 Ok(value) => value,
                 Err(StringFault::Guest(class)) => {
                     return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
@@ -11691,7 +11747,7 @@ impl IntMachine {
                 }
             };
             let frame = &mut self.frames[current];
-            frame.stack.pop();
+            frame.stack.truncate(start);
             frame.stack.push(value);
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
@@ -12562,6 +12618,7 @@ impl IntMachine {
             | Op::StringCall(_)
             | Op::StringBuffer(_)
             | Op::DoubleText(_)
+            | Op::BoxedLong(_)
             | Op::StringInit(_)
             | Op::StringBufferInit
             | Op::CommandCall(_)
@@ -14909,6 +14966,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::InstantiationException => 85,
         ClassId::IllegalAccessException => 86,
         ClassId::Math => 87,
+        ClassId::BoxedLong => 88,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -14989,6 +15047,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         49 => environment
             .class(ClassId::StringBuffer)
             .map(|_| ClassId::StringBuffer)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        88 => environment
+            .class(ClassId::BoxedLong)
+            .map(|_| ClassId::BoxedLong)
             .ok_or(CheckpointError::InvalidObjectGraph),
         50..=58 => {
             let class = match tag {
@@ -15752,6 +15814,7 @@ fn uses_strings(program: &IntProgram) -> bool {
                         | Op::DoubleText(_)
                         | Op::StringInit(_)
                 )
+                    || matches!(i.op, Op::BoxedLong(call) if call.result() == ValueType::Reference(ClassId::String))
             })
 }
 
@@ -15840,7 +15903,7 @@ fn uses_object_arrays(program: &IntProgram) -> bool {
 struct HeapFeatures {
     floats: bool,
     doubles: bool,
-    number_format_exception_constructor: bool,
+    number_format_exceptions: bool,
     typed_arrays: bool,
     boolean_arrays: bool,
     forms: bool,
@@ -15875,16 +15938,14 @@ impl HeapFeatures {
     }
 
     fn allows_number_format_exception_objects(self) -> bool {
-        self.doubles || self.number_format_exception_constructor
+        self.doubles || self.number_format_exceptions
     }
 
     fn of(program: &IntProgram) -> Self {
         Self {
             floats: uses_floats(program),
             doubles: uses_doubles(program),
-            number_format_exception_constructor: uses_explicit_number_format_exception_constructor(
-                program,
-            ),
+            number_format_exceptions: uses_number_format_exceptions(program),
             typed_arrays: uses_typed_arrays(program),
             boolean_arrays: uses_boolean_arrays(program),
             forms: form::uses(program),
@@ -15935,7 +15996,7 @@ impl HeapFeatures {
             SHORT_ARRAY_CHECKPOINT_RUNTIME_VERSION
         } else if self.string_buffers {
             STRING_BUFFER_CHECKPOINT_RUNTIME_VERSION
-        } else if self.number_format_exception_constructor {
+        } else if self.number_format_exceptions {
             NUMBER_FORMAT_EXCEPTION_CHECKPOINT_RUNTIME_VERSION
         } else if self.doubles {
             DOUBLE_CHECKPOINT_RUNTIME_VERSION
@@ -16027,6 +16088,7 @@ fn uses_floats(program: &IntProgram) -> bool {
                             | Op::NegateFloat
                             | Op::IntToFloat
                             | Op::LongToFloat
+                            | Op::BoxedLong(boxed_long::Call::FloatValue)
                             | Op::FloatToInt
                             | Op::FloatToLong
                             | Op::FloatToDouble
@@ -16069,6 +16131,7 @@ fn uses_doubles(program: &IntProgram) -> bool {
                             | Op::CompareDouble { .. }
                             | Op::ReturnDouble
                             | Op::DoubleText(_)
+                            | Op::BoxedLong(boxed_long::Call::DoubleValue)
                     )
                 })
         })
@@ -16081,6 +16144,10 @@ fn uses_explicit_number_format_exception_constructor(program: &IntProgram) -> bo
             && method.name == b"<init>"
             && method.descriptor == b"()V"
     })
+}
+
+fn uses_number_format_exceptions(program: &IntProgram) -> bool {
+    uses_explicit_number_format_exception_constructor(program) || boxed_long::uses_parse(program)
 }
 
 fn uses_typed_arrays(program: &IntProgram) -> bool {
@@ -16106,7 +16173,7 @@ fn legacy_scheduler_runtime_version(program: &IntProgram, identity: &ProgramIden
         SCHEDULER_SHORT_ARRAY_RUNTIME_VERSION
     } else if string_buffer::uses(program) {
         SCHEDULER_STRING_BUFFER_RUNTIME_VERSION
-    } else if uses_explicit_number_format_exception_constructor(program) {
+    } else if uses_number_format_exceptions(program) {
         SCHEDULER_NUMBER_FORMAT_EXCEPTION_RUNTIME_VERSION
     } else if uses_doubles(program) {
         SCHEDULER_DOUBLE_RUNTIME_VERSION
@@ -16228,7 +16295,7 @@ fn encode_scheduler_checkpoint(
         || features.string_buffers
         || features.floats
         || features.doubles
-        || features.number_format_exception_constructor
+        || features.number_format_exceptions
         || features.rms
         || features.fonts
         || features.class_initializers
@@ -16523,7 +16590,7 @@ fn decode_scheduler_checkpoint(
     let fixed_profile = explicit_ids
         || features.floats
         || features.doubles
-        || features.number_format_exception_constructor
+        || features.number_format_exceptions
         || features.string_buffers
         || features.rms
         || features.fonts
@@ -16579,7 +16646,7 @@ fn decode_scheduler_checkpoint(
     let flexible_contexts = explicit_ids
         || features.floats
         || features.doubles
-        || features.number_format_exception_constructor
+        || features.number_format_exceptions
         || features.string_buffers
         || features.rms
         || features.fonts
@@ -16949,6 +17016,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                 method.owner == ClassId::DataOutputStream
                     || timer::is_class(method.owner)
                     || media::generated(method)
+                    || method.owner == ClassId::BoxedLong
             })
             .count()
         + if java_thread::uses(program) {
@@ -17968,8 +18036,9 @@ fn validate_throwable_trace(
                 && matches!(instruction.op, Op::CheckCast(_));
             let implicit_arithmetic_fault = object_class == ClassId::ArithmeticException
                 && is_division_or_remainder(instruction.op);
-            let implicit_double_text_fault = match instruction.op {
+            let implicit_numeric_text_fault = match instruction.op {
                 Op::DoubleText(call) => call.can_throw(object_class),
+                Op::BoxedLong(call) => call.can_throw(object_class),
                 _ => false,
             };
             let implicit_lcdui_fault = match instruction.op {
@@ -18063,7 +18132,7 @@ fn validate_throwable_trace(
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
                 && !implicit_arithmetic_fault
-                && !implicit_double_text_fault
+                && !implicit_numeric_text_fault
                 && !implicit_cast_fault
                 && !implicit_command_fault
                 && !implicit_thread_fault
@@ -18132,7 +18201,7 @@ fn validate_object_graph(
             .get(field.slot)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
         validate_field_value(value, field, program, objects)?;
-        if field.owner == ClassId::Thread
+        if matches!(field.owner, ClassId::Thread | ClassId::BoxedLong)
             && field
                 .constant_value
                 .is_some_and(|constant| constant != value)
@@ -20305,7 +20374,7 @@ mod tests {
             HeapFeatures {
                 floats: false,
                 doubles: false,
-                number_format_exception_constructor: false,
+                number_format_exceptions: false,
                 typed_arrays: false,
                 boolean_arrays: false,
                 forms: false,
@@ -20395,7 +20464,7 @@ mod tests {
                     HeapFeatures {
                         floats: false,
                         doubles: false,
-                        number_format_exception_constructor: false,
+                        number_format_exceptions: false,
                         typed_arrays: false,
                         boolean_arrays: false,
                         forms: false,
@@ -23150,7 +23219,7 @@ mod tests {
         let features = HeapFeatures {
             floats: false,
             doubles: false,
-            number_format_exception_constructor: false,
+            number_format_exceptions: false,
             typed_arrays: false,
             boolean_arrays: false,
             forms: false,

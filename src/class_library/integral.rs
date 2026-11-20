@@ -20,6 +20,31 @@ pub fn long_to_string(value: i64, radix: i32) -> Result<JavaString, StringError>
     format_magnitude(value.unsigned_abs(), radix, value < 0)
 }
 
+/// Parses signed CLDC text with the default Latin-1 character repertoire.
+pub(crate) fn parse_long(units: &[u16], radix: i32) -> Option<i64> {
+    if !(2..=36).contains(&radix) {
+        return None;
+    }
+    let (negative, units) = match units {
+        [0x2d, tail @ ..] => (true, tail),
+        _ => (false, units),
+    };
+    if units.is_empty() {
+        return None;
+    }
+    let radix = i64::from(radix);
+    // Keep the accumulator negative so the minimum long is representable.
+    let value = units.iter().try_fold(0i64, |value, &unit| {
+        let digit = char::from_u32(u32::from(unit))?.to_digit(radix as u32)?;
+        value.checked_mul(radix)?.checked_sub(i64::from(digit))
+    })?;
+    if negative {
+        Some(value)
+    } else {
+        value.checked_neg()
+    }
+}
+
 pub fn integer_to_hex_string(value: i32) -> Result<JavaString, StringError> {
     format_magnitude(u64::from(value as u32), 16, false)
 }

@@ -74,6 +74,17 @@ pub(super) fn allocation_need(
             // Covers a shortest binary64 spelling, including its sign and exponent.
             Some(AllocationNeed::String(32 * 2))
         }
+        Op::BoxedLong(call) => {
+            if call.result() == ValueType::Reference(ClassId::String) {
+                Some(AllocationNeed::String(65 * 2))
+            } else if call.can_throw(ClassId::NumberFormatException)
+                || call.can_throw(ClassId::NullPointerException)
+            {
+                Some(AllocationNeed::Object)
+            } else {
+                None
+            }
+        }
         Op::TimerCall(_) => Some(AllocationNeed::Object),
         Op::Media(call) => Some(media::allocation_need(call, frame, services, machine)),
         Op::ClassCall(call) => Some(class_reflection::allocation_need(
