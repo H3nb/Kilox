@@ -899,6 +899,17 @@ the operand stack with the caught exception, following the published typechecker
 appendix §3.2.5. Its exact identity with the final CLDC 1.1/1.1.1 text remains
 unverified; see the specification map's N01 record.
 
+A protected call may invoke an admitted guest constructor. The verifier still
+rejects uninitialized local aliases in a protected range. On failure the
+catching frame discards its operand stack, including any uninitialized
+duplicates from a `new` expression. A guest object can remain observable if
+one of its constructors already returned from its super call and published
+`this`. When its last constructor unwinds, the object retains its written
+fields and original identity. The VM does not promote caller aliases.
+The collector can reclaim unreachable allocations that failed before
+initialization became observable. Checkpoints still require a boundary
+without active constructor frames.
+
 This path continues to infer the whole method independently of the supplied
 frames. It admits the float and double type tags. Remaining nested `Code`
 attributes, full CLDC preverification and historical error mapping remain

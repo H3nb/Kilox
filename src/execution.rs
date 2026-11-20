@@ -2760,14 +2760,16 @@ impl MethodProgram {
             let end = self
                 .instructions
                 .partition_point(|instruction| instruction.pc < handler.end_pc);
-            // Trusted constructors with guest faults can throw to the caller.
-            // The verifier still rejects protected uninitialized local aliases.
+            // Guest constructors and the supported bootstrap constructors can
+            // unwind into these ranges. Uninitialized local aliases are still
+            // rejected by the data-flow pass.
             if self.instructions[start..end].iter().any(|instruction| {
                 matches!(instruction.op, Op::Call(id) if methods.get(id).is_some_and(|method| {
                     method.constructor
                         && !matches!(
                             method.owner,
-                            ClassId::String
+                            ClassId::User(_)
+                                | ClassId::String
                                 | ClassId::StringBuffer
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
@@ -9459,6 +9461,7 @@ impl ThrowableTraceFrame {
 struct ObjectRecord {
     id: ObjectId,
     class: ClassId,
+    // No constructor remains active, and initialized guest references are usable.
     construction_complete: bool,
     throwable_trace: Option<Box<[ThrowableTraceFrame]>>,
     body: ObjectBody,
@@ -11014,10 +11017,34 @@ impl IntMachine {
         }
     }
 
+    fn complete_unwound_guest_objects(&mut self, keep: usize) {
+        let (retained, unwound) = self.frames.split_at(keep);
+        for frame in unwound {
+            if !frame.constructor_super_initialized
+                || !self.program.methods[frame.method].constructor
+            {
+                continue;
+            }
+            let id = frame.invocation_receiver.expect("constructor receiver");
+            if retained.iter().any(|frame| {
+                frame.invocation_receiver == Some(id)
+                    && self.program.methods[frame.method].constructor
+            }) {
+                continue;
+            }
+            let object = heap_object_mut(&mut self.objects, id).expect("live constructor receiver");
+            if matches!(object.class, ClassId::User(_)) {
+                // A superclass can publish its initialized view of this even
+                // when a more derived constructor never returns. Preserve
+                // that view without promoting any uninitialized caller aliases.
+                object.construction_complete = true;
+            }
+        }
+    }
+
     fn dispatch_throw(&mut self, mut id: ObjectId, throwing_pc: usize, owns_monitor: bool) -> Step {
         let object = heap_object(&self.objects, id).expect("verified Throwable identity exists");
         debug_assert!(self.program.class_environment.is_throwable(object.class));
-        debug_assert!(object.construction_complete);
         let route = self.exception_route(object.class, throwing_pc);
         if route.handler.is_none() && owns_monitor {
             self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
@@ -11040,6 +11067,7 @@ impl IntMachine {
             wrapper.throwable_trace = Some(trace);
         }
         let keep = route.handler.map_or(0, |(frame, _)| frame + 1);
+        self.complete_unwound_guest_objects(keep);
         class_init::fail_frames(
             &self.program,
             &mut self.class_initialization,
