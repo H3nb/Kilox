@@ -845,12 +845,22 @@ mod tests {
     fn checkpoint_heap_rejects_random_raw_state_outside_48_bits() {
         let program = state_program();
         assert_eq!(
-            validate_object_graph(&program, &[], &[random_object(MASK as i64)]),
+            validate_object_graph(
+                &program,
+                &[],
+                &[random_object(MASK as i64)],
+                DEFAULT_HEAP_OBJECT_RECORDS
+            ),
             Ok(())
         );
         for invalid in [-1, (MASK + 1) as i64, i64::MAX] {
             assert_eq!(
-                validate_object_graph(&program, &[], &[random_object(invalid)]),
+                validate_object_graph(
+                    &program,
+                    &[],
+                    &[random_object(invalid)],
+                    DEFAULT_HEAP_OBJECT_RECORDS
+                ),
                 Err(CheckpointError::InvalidObjectGraph)
             );
         }

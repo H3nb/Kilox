@@ -2114,6 +2114,7 @@ pub(super) fn decode(
     item_events: bool,
     alerts: bool,
     canvas_viewport: bool,
+    object_record_limit: usize,
 ) -> Result<UiState, CheckpointError> {
     let width = reader.u32()?;
     let height = reader.u32()?;
@@ -2146,7 +2147,7 @@ pub(super) fn decode(
     };
     let foreground = boolean(reader)?;
     let desired_foreground = boolean(reader)?;
-    let count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+    let count = bounded_count(reader.u16()?, object_record_limit)?;
     let mut canvases = Vec::new();
     canvases
         .try_reserve_exact(count)
@@ -2179,7 +2180,7 @@ pub(super) fn decode(
         canvas.shown = shown;
         canvas.dirty = dirty;
         if commands {
-            let count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+            let count = bounded_count(reader.u16()?, object_record_limit)?;
             canvas
                 .commands
                 .try_reserve_exact(count)
@@ -2308,7 +2309,7 @@ pub(super) fn validate(
         .filter(|(_, o)| o.class == ClassId::Display)
         .map(|(_, object)| object.id)
         .collect::<Vec<_>>();
-    if displays.as_slice() != ui.display.as_slice() || ui.canvases.len() > MAX_OBJECTS {
+    if displays.as_slice() != ui.display.as_slice() || ui.canvases.len() > objects.len() {
         return Err(invalid);
     }
     if ui.display.is_none() && (ui.current.is_some() || ui.pending.is_some()) {
@@ -2344,7 +2345,7 @@ pub(super) fn validate(
             }
         }
         if (!commands && (!canvas.commands.is_empty() || canvas.listener.is_some()))
-            || canvas.commands.len() > MAX_OBJECTS
+            || canvas.commands.len() > objects.len()
             || canvas.commands.iter().enumerate().any(|(index, &id)| {
                 !is_instance(id, ClassId::Command) || canvas.commands[..index].contains(&id)
             })

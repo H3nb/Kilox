@@ -1195,8 +1195,10 @@ Implementation-specific boolean-storage notes on those instruction pages are
 excluded from the design. The final CLDC clauses and specification-use basis
 remain unresolved under the existing publication gate.
 
-Host policy bounds each array to 1,048,576 elements and the combined array
-payload to 4 MiB, within the existing 64-live-object heap. Char and short
+The default heap bounds each array to 1,048,576 elements and the combined
+array payload to 4 MiB, within the 64-record heap. The expanded MIDlet heap
+allows 256 records and lets a single byte array use the existing 4 MiB array
+budget. The element limit remains unchanged for other kinds. Char and short
 elements are charged two bytes, int and float four bytes, long and double
 eight bytes, and byte and boolean one byte. A 240 by 320 int
 pixel buffer fits. Exceeding either array bound reports ArrayLimitExceeded.
@@ -1298,8 +1300,9 @@ remain non-rooting.
 
 The local collector reclaims unreachable records at allocation pressure (and,
 for the String and byte-output capabilities below, at incomplete-record cleanup boundaries), retaining
-at most 64 live records and the existing independent 4 MiB array/image payload
-budgets. This is a bounded host policy, not a Java ME heap-size guarantee.
+at most 64 live records in the default profile or 256 in the expanded MIDlet
+profile. The independent 4 MiB array and image payload budgets also apply.
+These are host limits for this runtime.
 Automatic reclamation follows JVMS Second Edition
 [§3.5.3](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html);
 the marking algorithm and collection timing are independently chosen.

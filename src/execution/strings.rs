@@ -796,7 +796,13 @@ mod tests {
             .unwrap();
         vm.allocate_string(JavaString::from_units(&value).unwrap(), false)
             .unwrap();
-        validate_object_graph(&vm.program, &vm.static_fields, &vm.objects).unwrap();
+        validate_object_graph(
+            &vm.program,
+            &vm.static_fields,
+            &vm.objects,
+            vm.object_record_limit,
+        )
+        .unwrap();
         let features = HeapFeatures::of(&vm.program);
         let mut writer = CheckpointWriter::new(100);
         encode_object_record(&mut writer, 1, &vm.objects[0], features).unwrap();
@@ -814,7 +820,12 @@ mod tests {
         };
         *interned = true;
         assert_eq!(
-            validate_object_graph(&vm.program, &vm.static_fields, &vm.objects),
+            validate_object_graph(
+                &vm.program,
+                &vm.static_fields,
+                &vm.objects,
+                vm.object_record_limit
+            ),
             Err(CheckpointError::InvalidObjectGraph)
         );
         assert_eq!(vm.canonical_string(&value), Some(first));

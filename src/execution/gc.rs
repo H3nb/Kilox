@@ -113,8 +113,13 @@ pub(super) fn allocation_need(
         Op::Form(call) => Some(form::allocation_need(call, frame, objects)),
         Op::NewMultiArray { class, dimensions } => {
             let start = frame.stack.len().checked_sub(usize::from(dimensions))?;
-            match multi_array::plan(&program.class_environment, class, &frame.stack[start..])
-                .ok()?
+            match multi_array::plan(
+                &program.class_environment,
+                class,
+                &frame.stack[start..],
+                machine.object_record_limit,
+            )
+            .ok()?
             {
                 Some((objects, bytes)) => Some(AllocationNeed::ArrayBatch { objects, bytes }),
                 None => Some(AllocationNeed::Object),

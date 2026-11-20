@@ -2,7 +2,7 @@
 
 use kilox::{
     execution::{SchedulerRunStop, Value},
-    session::{MidletRuntime, MidletState},
+    session::{MidletHeapProfile, MidletRuntime, MidletState},
     surface::Surface,
 };
 use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
@@ -14,10 +14,13 @@ const TRANSFER: &str = "KILOX_CANVAS_MODE_TRANSFER";
 const WAKE: u64 = 10_000_000;
 
 fn runtime() -> MidletRuntime<'static> {
-    runtime_with_resources(false)
+    runtime_with_resources(false, MidletHeapProfile::Legacy)
 }
 
-fn runtime_with_resources(include_resources: bool) -> MidletRuntime<'static> {
+fn runtime_with_resources(
+    include_resources: bool,
+    heap_profile: MidletHeapProfile,
+) -> MidletRuntime<'static> {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
 MIDlet-Name: Canvas Mode Test\n\
 MIDlet-Version: 1.0\n\
@@ -58,11 +61,12 @@ MIDlet-1: Canvas Mode, , CanvasModeMidlet\n\n";
         }
         archive.finish().unwrap()
     });
-    MidletRuntime::new_from_package(
+    MidletRuntime::new_from_package_with_heap_profile(
         suite,
         None,
         1,
         Surface::new(WIDTH, HEIGHT, 0xff00_0000).unwrap(),
+        heap_profile,
     )
     .unwrap()
 }
@@ -159,16 +163,18 @@ fn game_canvas_mode_resizes_and_clips_before_paint_across_processes() {
 
 #[test]
 fn package_resource_support_preserves_full_screen_state_at_restore() {
-    let mut source = runtime_with_resources(true);
-    source.run(2_000).unwrap();
-    source.request_start().unwrap();
-    source.run(2_000).unwrap();
-    change_mode(&mut source);
-    assert_eq!(source.run(2_000).unwrap(), SchedulerRunStop::Quiescent);
+    for profile in [MidletHeapProfile::Legacy, MidletHeapProfile::Expanded] {
+        let mut source = runtime_with_resources(true, profile);
+        source.run(2_000).unwrap();
+        source.request_start().unwrap();
+        source.run(2_000).unwrap();
+        change_mode(&mut source);
+        assert_eq!(source.run(2_000).unwrap(), SchedulerRunStop::Quiescent);
 
-    let image = source.checkpoint().unwrap();
-    let mut restored = runtime_with_resources(true);
-    restored.restore_checkpoint(&image).unwrap();
-    assert_eq!(restored.checkpoint().unwrap(), image);
-    resume_and_exit_full_screen(&mut restored);
+        let image = source.checkpoint().unwrap();
+        let mut restored = runtime_with_resources(true, profile);
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        resume_and_exit_full_screen(&mut restored);
+    }
 }

@@ -82,7 +82,7 @@ pub(crate) const MAX_RUN_STEPS: usize = 65_536;
 const MAX_FRAMES: usize = 64;
 const MAX_METHODS: usize = 64;
 // Per-component and per-operation ceiling; live heap records use the profile below.
-const MAX_OBJECTS: usize = 64;
+const MAX_OBJECTS: usize = DEFAULT_HEAP_OBJECT_RECORDS;
 pub(crate) const DEFAULT_HEAP_OBJECT_RECORDS: usize = 64;
 pub(crate) const EXPANDED_MIDLET_HEAP_OBJECT_RECORDS: usize = 256;
 const MAX_ARRAY_ELEMENTS: usize = 1_048_576;
@@ -1008,6 +1008,14 @@ impl ArrayKind {
             Self::Byte | Self::Boolean => 1,
             Self::Char | Self::Short => 2,
             Self::Long | Self::Double | Self::Reference => 8,
+        }
+    }
+
+    fn element_limit(self, object_record_limit: usize) -> usize {
+        if self == Self::Byte && object_record_limit == EXPANDED_MIDLET_HEAP_OBJECT_RECORDS {
+            MAX_ARRAY_PAYLOAD_BYTES
+        } else {
+            MAX_ARRAY_ELEMENTS
         }
     }
 }
@@ -10333,7 +10341,7 @@ impl IntMachine {
             .iter()
             .try_fold(0usize, |sum, object| sum.checked_add(object.array_bytes()?))
             .ok_or(ExecutionError::ArrayLimitExceeded)?;
-        if length > MAX_ARRAY_ELEMENTS
+        if length > kind.element_limit(self.object_record_limit)
             || used
                 .checked_add(bytes)
                 .is_none_or(|total| total > MAX_ARRAY_PAYLOAD_BYTES)
@@ -15953,7 +15961,13 @@ fn decode_object_record(
             .expect("decoded class")
             .instance_layout
             .len();
-        form::decode(reader, base, features, field_limit)?
+        form::decode(
+            reader,
+            base,
+            features,
+            field_limit,
+            budget.object_record_limit,
+        )?
     } else if class == ClassId::PcmPlayer {
         if !features.media || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -15983,10 +15997,12 @@ fn decode_object_record(
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        let length = bounded_count(reader.u32()?, MAX_ARRAY_ELEMENTS)?;
-        let element_bytes = ArrayKind::of_class(class)
-            .expect("decoded array class")
-            .element_bytes();
+        let kind = ArrayKind::of_class(class).expect("decoded array class");
+        let length = bounded_count(
+            reader.u32()?,
+            kind.element_limit(budget.object_record_limit),
+        )?;
+        let element_bytes = kind.element_bytes();
         let bytes = length
             .checked_mul(element_bytes)
             .ok_or(CheckpointError::InputTooLarge)?;
@@ -16501,13 +16517,26 @@ impl HeapFeatures {
     }
 }
 
-#[derive(Default)]
 struct HeapDecodeBudget {
+    object_record_limit: usize,
     array_bytes: usize,
     image_bytes: usize,
     string_bytes: usize,
     string_buffer_bytes: usize,
     audio_bytes: usize,
+}
+
+impl Default for HeapDecodeBudget {
+    fn default() -> Self {
+        Self {
+            object_record_limit: DEFAULT_HEAP_OBJECT_RECORDS,
+            array_bytes: 0,
+            image_bytes: 0,
+            string_bytes: 0,
+            string_buffer_bytes: 0,
+            audio_bytes: 0,
+        }
+    }
 }
 
 fn uses_floats(program: &IntProgram) -> bool {
@@ -17229,7 +17258,10 @@ fn decode_scheduler_checkpoint(
     objects
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
-    let mut budget = HeapDecodeBudget::default();
+    let mut budget = HeapDecodeBudget {
+        object_record_limit,
+        ..Default::default()
+    };
     for index in 0..object_count {
         objects.push(decode_object_record(
             &mut reader,
@@ -17248,6 +17280,7 @@ fn decode_scheduler_checkpoint(
             features.item_events(),
             features.alerts,
             scheduler_checkpoint_has_canvas_viewport(program, runtime_version),
+            object_record_limit,
         )?)
     } else {
         None
@@ -17601,7 +17634,7 @@ fn validate_checkpoint_state(
         return Err(CheckpointError::UnsupportedState);
     }
 
-    validate_object_graph(program, static_fields, objects)?;
+    validate_object_graph(program, static_fields, objects, DEFAULT_HEAP_OBJECT_RECORDS)?;
     if java_thread::uses(program)
         && objects.iter().any(|object| {
             java_thread::state(program, objects, object.id)
@@ -17912,7 +17945,7 @@ fn validate_scheduler_checkpoint_state(
         }
     }
 
-    validate_object_graph(program, static_fields, objects)?;
+    validate_object_graph(program, static_fields, objects, object_record_limit)?;
     ui::validate(ui, program, objects, contexts, next_thread_id)?;
     media::validate_callbacks(objects, contexts, program)?;
     if let Some(constructor) = launch_constructor {
@@ -18723,6 +18756,7 @@ fn validate_object_graph(
     program: &IntProgram,
     static_fields: &[Value],
     objects: &[ObjectRecord],
+    object_record_limit: usize,
 ) -> Result<(), CheckpointError> {
     if objects.first().is_some_and(|object| object.id.0 == 0)
         || objects.windows(2).any(|pair| pair[0].id.0 >= pair[1].id.0)
@@ -18958,9 +18992,12 @@ fn validate_object_graph(
                             ClassId::ObjectArray | ClassId::TypedArray(_)
                         )
                 )
-                || object
-                    .array_len()
-                    .is_none_or(|length| length > MAX_ARRAY_ELEMENTS)
+                || object.array_len().is_none_or(|length| {
+                    length
+                        > ArrayKind::of_class(object.class)
+                            .expect("validated array class")
+                            .element_limit(object_record_limit)
+                })
             {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
@@ -20072,12 +20109,22 @@ mod tests {
                 Value::Int(expected)
             );
             assert_eq!(
-                validate_object_graph(&vm.program, &vm.static_fields, &vm.objects),
+                validate_object_graph(
+                    &vm.program,
+                    &vm.static_fields,
+                    &vm.objects,
+                    DEFAULT_HEAP_OBJECT_RECORDS
+                ),
                 Ok(())
             );
             vm.objects[0].instance_fields_mut().unwrap()[0] = Value::Int(RAW);
             assert_eq!(
-                validate_object_graph(&vm.program, &vm.static_fields, &vm.objects),
+                validate_object_graph(
+                    &vm.program,
+                    &vm.static_fields,
+                    &vm.objects,
+                    DEFAULT_HEAP_OBJECT_RECORDS
+                ),
                 Err(CheckpointError::InvalidObjectGraph)
             );
         }
@@ -21004,6 +21051,30 @@ mod tests {
     }
 
     #[test]
+    fn expanded_heap_byte_arrays_share_the_existing_payload_budget() {
+        let program = primitive_array_program(&[0x04, 0xbc, 8, 0xbe, 0xac], 1).unwrap();
+        let mut vm = IntMachine::without_frames_with_object_record_limit(
+            program,
+            EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
+        );
+        assert_eq!(
+            vm.allocate_array(ClassId::CharArray, MAX_ARRAY_ELEMENTS + 1),
+            Err(ExecutionError::ArrayLimitExceeded)
+        );
+        let length = 1_738_360;
+        let resource = vm.allocate_array(ClassId::ByteArray, length).unwrap();
+        assert_eq!(vm.byte_array(resource).unwrap().len(), length);
+        vm.allocate_array(ClassId::ByteArray, MAX_ARRAY_PAYLOAD_BYTES - length)
+            .unwrap();
+        assert_eq!(
+            vm.allocate_array(ClassId::ByteArray, 1),
+            Err(ExecutionError::ArrayLimitExceeded)
+        );
+        assert_eq!(vm.object_count(), 2);
+        assert_eq!(vm.next_object_id, 3);
+    }
+
+    #[test]
     fn char_record_budget_is_checked_before_reading_or_allocating_its_payload() {
         let program = primitive_array_program(&[0x04, 0xbc, 5, 0x03, 0x34, 0xac], 2).unwrap();
         let features = HeapFeatures::of(&program);
@@ -21024,11 +21095,8 @@ mod tests {
             bytes.extend_from_slice(&length.to_be_bytes());
             bytes.extend_from_slice(&[0xd8, 0, 0]);
             let mut budget = HeapDecodeBudget {
-                string_buffer_bytes: 0,
-                string_bytes: 0,
                 array_bytes: used,
-                image_bytes: 0,
-                audio_bytes: 0,
+                ..Default::default()
             };
             assert_eq!(
                 decode_object_record(
@@ -21142,11 +21210,8 @@ mod tests {
             ),
         ] {
             let mut budget = HeapDecodeBudget {
-                string_buffer_bytes: 0,
-                string_bytes: 0,
                 array_bytes: used,
-                image_bytes: 0,
-                audio_bytes: 0,
+                ..Default::default()
             };
             assert_eq!(
                 decode_object_record(
@@ -23633,12 +23698,15 @@ mod tests {
                 vm.exception_class_name(ObjectId(1)),
                 Some("java.lang.ArithmeticException")
             );
-            assert_eq!(validate_object_graph(&vm.program, &[], &vm.objects), Ok(()));
+            assert_eq!(
+                validate_object_graph(&vm.program, &[], &vm.objects, DEFAULT_HEAP_OBJECT_RECORDS),
+                Ok(())
+            );
             let trace = vm.objects[0].throwable_trace.as_mut().unwrap();
             assert_eq!(trace.last().unwrap().pc, 2);
             trace.last_mut().unwrap().pc = 0;
             assert_eq!(
-                validate_object_graph(&vm.program, &[], &vm.objects),
+                validate_object_graph(&vm.program, &[], &vm.objects, DEFAULT_HEAP_OBJECT_RECORDS),
                 Err(CheckpointError::InvalidObjectGraph),
                 "a pushed constant cannot be an arithmetic fault origin",
             );
@@ -23890,7 +23958,10 @@ mod tests {
             vm.exception_class_name(fault),
             Some("java.lang.ClassCastException")
         );
-        assert_eq!(validate_object_graph(&vm.program, &[], &vm.objects), Ok(()));
+        assert_eq!(
+            validate_object_graph(&vm.program, &[], &vm.objects, DEFAULT_HEAP_OBJECT_RECORDS),
+            Ok(())
+        );
         let mut exhausted_program = vm.program.clone();
         let entry_method = exhausted_program.entry;
         exhausted_program.methods[entry_method].max_locals = MAX_OBJECTS - 1;
@@ -23970,7 +24041,7 @@ mod tests {
         assert_eq!(trace.last().unwrap().pc, 3);
         trace.last_mut().unwrap().pc = 0;
         assert_eq!(
-            validate_object_graph(&vm.program, &[], &vm.objects),
+            validate_object_graph(&vm.program, &[], &vm.objects, DEFAULT_HEAP_OBJECT_RECORDS),
             Err(CheckpointError::InvalidObjectGraph)
         );
     }

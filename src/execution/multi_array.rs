@@ -209,6 +209,7 @@ pub(super) fn plan(
     environment: &ClassEnvironment,
     mut class: ClassId,
     counts: &[Value],
+    object_record_limit: usize,
 ) -> Result<Option<(usize, usize)>, ExecutionError> {
     if counts.iter().any(|&count| length(count) < 0) {
         return Ok(None);
@@ -218,14 +219,14 @@ pub(super) fn plan(
     let mut bytes = 0;
     for (dimension, &count) in counts.iter().enumerate() {
         let length = length(count) as usize;
-        if length > MAX_ARRAY_ELEMENTS {
+        let kind = ArrayKind::of_class(class).expect("verified array class");
+        if length > kind.element_limit(object_record_limit) {
             return Err(ExecutionError::ArrayLimitExceeded);
         }
         objects += arrays_at_level;
-        if objects > MAX_OBJECTS {
+        if objects > object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
-        let kind = ArrayKind::of_class(class).expect("verified array class");
         let elements = arrays_at_level * length;
         bytes += elements * kind.element_bytes();
         if bytes > MAX_ARRAY_PAYLOAD_BYTES {
@@ -235,7 +236,7 @@ pub(super) fn plan(
             break;
         }
         arrays_at_level = elements;
-        if arrays_at_level > MAX_OBJECTS {
+        if arrays_at_level > object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         class = environment
@@ -277,7 +278,9 @@ impl IntMachine {
         let stack = &self.frames[frame].stack;
         let counts = &stack[stack.len() - dimensions..];
         let environment = &self.program.class_environment;
-        let Some((object_count, bytes)) = plan(environment, class, counts)? else {
+        let Some((object_count, bytes)) =
+            plan(environment, class, counts, self.object_record_limit)?
+        else {
             return Ok(None);
         };
         if self.objects.len() + object_count > self.object_record_limit {

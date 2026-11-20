@@ -32,10 +32,11 @@ value and monitor fields retain their meaning. Versions 1–6 are rejected
 without migration. WP04 owns the current wire layout and pending-host behavior.
 
 The optional expanded MIDlet heap profile uses scheduler runtime token 51 and
-allows at most 256 simultaneous object records; default sessions retain the
-existing 64-record behavior and runtime tokens. The core envelope and payload
-layout are unchanged. Runtime token 51 identifies the selected record budget,
-and its decoder bounds both heap records and monitor slots to that profile.
+allows at most 256 simultaneous object records. A byte array can use the 4 MiB
+aggregate array budget. Default sessions retain the existing 64-record heap
+and 1,048,576-element array limit. Runtime token 51 identifies these expanded
+limits. Its decoder bounds heap records, monitor slots, UI references and
+array payloads to that profile, and preserves the Canvas viewport when used.
 Restore derives the expected token from the target runtime, so images cannot
 cross between the default and expanded profiles. Existing default-profile
 images remain readable without migration.

@@ -30,13 +30,13 @@ pub enum MidletState {
     Destroyed,
 }
 
-/// Bounded object-record budgets for a MIDlet session.
+/// Bounded guest heap budgets for a MIDlet session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MidletHeapProfile {
     /// Existing 64-record behavior, including the current checkpoint identity.
     #[default]
     Legacy,
-    /// A bounded 256-record heap for larger retained MIDlet object graphs.
+    /// A 256-record heap that permits a byte array to use the 4 MiB array budget.
     Expanded,
 }
 

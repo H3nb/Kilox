@@ -692,6 +692,7 @@ pub(super) fn decode(
     class: ClassId,
     features: HeapFeatures,
     field_limit: usize,
+    object_record_limit: usize,
 ) -> Result<ObjectBody, CheckpointError> {
     fn optional(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, CheckpointError> {
         let id = reader.object_id()?;
@@ -711,7 +712,7 @@ pub(super) fn decode(
             if flags & !3 != 0 || has_commands && !features.commands {
                 return Err(CheckpointError::InvalidEncoding);
             }
-            let count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+            let count = bounded_count(reader.u16()?, object_record_limit)?;
             let mut items = Vec::new();
             items
                 .try_reserve_exact(count)
@@ -723,7 +724,7 @@ pub(super) fn decode(
             let mut command_listener = None;
             if has_commands {
                 command_listener = optional(reader)?;
-                let count = bounded_count(reader.u16()?, MAX_OBJECTS)?;
+                let count = bounded_count(reader.u16()?, object_record_limit)?;
                 if count == 0 && command_listener.is_none() {
                     return Err(CheckpointError::InvalidEncoding);
                 }
@@ -769,9 +770,11 @@ pub(super) fn decode(
                 constraints,
             }))
         }
-        ClassId::Alert if features.alerts => alert::decode(reader, field_limit),
+        ClassId::Alert if features.alerts => {
+            alert::decode(reader, field_limit, object_record_limit)
+        }
         ClassId::ChoiceGroup if features.choices => choice::decode(reader, field_limit),
-        ClassId::List if features.choices => list::decode(reader, field_limit),
+        ClassId::List if features.choices => list::decode(reader, field_limit, object_record_limit),
         _ => Err(CheckpointError::InvalidObjectGraph),
     }
 }
@@ -804,7 +807,9 @@ pub(super) fn valid(
     };
     match (base, &record.body) {
         (ClassId::Form, ObjectBody::Form(form)) => {
-            let max_lines = (strings::MAX_STRING_BYTES / 2 + 1) * MAX_OBJECTS * 2;
+            let max_lines = (strings::MAX_STRING_BYTES / 2 + 1)
+                * objects.len().max(DEFAULT_HEAP_OBJECT_RECORDS)
+                * 2;
             form.title.is_none_or(live_string)
                 && form.listener.is_none_or(|id| {
                     heap_object(objects, id).is_some_and(|object| {
@@ -818,14 +823,14 @@ pub(super) fn valid(
                             && environment.is_assignable(object.class, ClassId::CommandListener)
                     })
                 })
-                && form.commands.len() < MAX_OBJECTS
+                && form.commands.len() < objects.len()
                 && form.commands.iter().enumerate().all(|(index, &id)| {
                     !form.commands[..index].contains(&id)
                         && heap_object(objects, id).is_some_and(|object| {
                             object.construction_complete && object.class == ClassId::Command
                         })
                 })
-                && form.items.len() < MAX_OBJECTS
+                && form.items.len() < objects.len()
                 && form.scroll as usize <= max_lines
                 && form.items.iter().enumerate().all(|(i, &id)| {
                     !form.items[..i].contains(&id)

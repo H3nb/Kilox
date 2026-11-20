@@ -289,13 +289,14 @@ pub(super) fn encode(writer: &mut CheckpointWriter, state: &State) -> Result<(),
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     field_limit: usize,
+    object_record_limit: usize,
 ) -> Result<ObjectBody, CheckpointError> {
     let optional = |id: ObjectId| (id.0 != 0).then_some(id);
     let title = optional(reader.object_id()?);
     let implicit = read_bool(reader)?;
     let select = optional(reader.object_id()?);
     let listener = optional(reader.object_id()?);
-    let count = bounded_count(reader.u16()?, MAX_OBJECTS - 1)?;
+    let count = bounded_count(reader.u16()?, object_record_limit - 1)?;
     let mut commands = Vec::new();
     commands
         .try_reserve_exact(count)
@@ -346,7 +347,7 @@ pub(super) fn valid(
         && state
             .listener
             .is_none_or(|id| is_instance(id, ClassId::CommandListener))
-        && state.commands.len() < MAX_OBJECTS
+        && state.commands.len() < objects.len()
         && state.commands.iter().enumerate().all(|(index, &id)| {
             !state.commands[..index].contains(&id) && is_instance(id, ClassId::Command)
         })
