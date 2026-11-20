@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `ceceaa2` passed formatting,
-strict all-target Clippy and 649 tests in the locked offline Cargo suite on
+runtime. The application and test code at `9bfc8f8` passed formatting,
+strict all-target Clippy and 651 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
@@ -217,9 +217,9 @@ Windows MSVC.
   and rejection of a checkpoint older than the committed records.
 
 All 11 local CLDC 1.1/MIDP 2.1 application pairs still stop in bundle
-preparation. Eight fail class resolution at interfaces from SIP Connections
-(two pairs), RMI, Content Handler, Location, Payment, AMMS or CLDC
-`java.util.Enumeration`.
+preparation. Eight fail class resolution at `java.io.Reader` or interfaces
+from SIP Connections (two pairs), RMI, Content Handler, Location, Payment,
+and AMMS.
 Three pairs have field descriptors outside the supported subset.
 Package-private access and scalar support move the GameCanvas sample past its
 `Display`, `Z` and `F` fields. Its first unsupported descriptor now
@@ -269,8 +269,9 @@ across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
 The pair previously blocked by `byte[][]` and `float[][]` now stops at CLDC
 `java.util.Random`.
-The fifth MIDP 2.0 pair encounters `VideoControl`, and the MIDP 2.1 pair
-encounters `java.util.Enumeration`.
+The fifth MIDP 2.0 pair encounters `VideoControl`. The MIDP 2.1 pair
+now passes `java.util.Enumeration` in the hierarchy and stops at
+`java.io.Reader`.
 The two pairs previously held at
 `TimerTask` still first need M3G `World` and AMMS `MediaProcessorListener`.
 
