@@ -9,6 +9,8 @@ records what GitHub contributors can reproduce from `main`.
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
 runtime. On Windows MSVC, `4b14d46` passed formatting, strict all-target
 Clippy and all 704 tests in the locked offline Cargo suite.
+Subsequent closed-bundle metadata handling at `83b96aa` passed formatting,
+library Clippy and six focused stack-map and callback tests.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
 use the protected constructors and inherit virtual character reads. An
@@ -367,6 +369,16 @@ earlier run.
 The subsequent text, stream, system and MIDlet-property bindings at `4b14d46`
 preserve all 69 outcomes and diagnostics. The three Canvas replay checks
 and the interactive Form lifecycle and input checks also pass.
+
+An additional 94 distinct JARs declare CLDC 1.1 and MIDP 2.1 in their main
+manifest and were tested directly without a JAD. The central directories
+contain 93 distinct class inventories. All stop in preparation. For the 80
+archives first stopped by a field descriptor, the missing types are
+`Vector` (34), `Sprite` or its array form (29), `Hashtable` (15),
+`Stack` (1) and `TextBox` (1). Two other archives first need String
+`ConstantValue`. After closed-bundle preparation at `83b96aa` began skipping
+opaque Code metadata, one archive advanced to an unresolved method at bytecode
+offset 179. The other 93 preparation outcomes matched the earlier run.
 
 The seven declared-field preparation failures report the same first types
 under the legacy and expanded profiles. The four MIDP 2.0 packages require `SensorConnection`,
