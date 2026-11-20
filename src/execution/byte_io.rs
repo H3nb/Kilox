@@ -96,7 +96,8 @@ pub(super) fn is_class(class: ClassId) -> bool {
 }
 
 pub(super) fn uses(program: &IntProgram) -> bool {
-    program_references_class(program, is_class)
+    print_stream::has_standard(&program.class_environment)
+        || program_references_class(program, is_class)
         || program.fields.iter().any(|field| is_class(field.owner))
         || program.class_environment.users.iter().any(|class| {
             program
@@ -307,6 +308,7 @@ pub(super) fn virtual_site(
                     | ClassId::ByteArrayOutputStream
                     | ClassId::DataInputStream
                     | ClassId::DataOutputStream
+                    | ClassId::PrintStream
             ) && !class.declared_fields.is_empty()
         }))
         .map(|class| class.id)
@@ -619,7 +621,7 @@ fn ensure_closed_field(
 }
 
 impl IntMachine {
-    fn stream_fields(&self, id: ObjectId) -> Result<(Value, i32), IoFault> {
+    pub(super) fn stream_fields(&self, id: ObjectId) -> Result<(Value, i32), IoFault> {
         let (buf, count) = stream_slots(&self.program)?;
         let object = heap_object(&self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
         if !self
@@ -638,7 +640,12 @@ impl IntMachine {
         Ok((fields[buf], count))
     }
 
-    fn commit_stream(&mut self, receiver: ObjectId, buffer: Option<ObjectId>, count: i32) {
+    pub(super) fn commit_stream(
+        &mut self,
+        receiver: ObjectId,
+        buffer: Option<ObjectId>,
+        count: i32,
+    ) {
         let (buf_slot, count_slot) = stream_slots(&self.program).expect("validated stream fields");
         let ObjectBody::Instance(fields) = &mut heap_object_mut(&mut self.objects, receiver)
             .expect("validated receiver")

@@ -61,12 +61,7 @@ impl JavaString {
     }
 
     pub(crate) fn latin1_bytes(&self) -> impl Iterator<Item = i8> + '_ {
-        char::decode_utf16(self.units.iter().copied()).map(|character| {
-            character
-                .ok()
-                .and_then(|character| u8::try_from(u32::from(character)).ok())
-                .unwrap_or(b'?') as i8
-        })
+        encode_latin1(&self.units)
     }
 
     /// Backend for char-array construction/valueOf. Null checks belong to the
@@ -313,6 +308,15 @@ impl JavaString {
         }
         Ok(begin as usize..end as usize)
     }
+}
+
+pub(crate) fn encode_latin1(units: &[u16]) -> impl Iterator<Item = i8> + Clone + '_ {
+    char::decode_utf16(units.iter().copied()).map(|character| {
+        character
+            .ok()
+            .and_then(|character| u8::try_from(u32::from(character)).ok())
+            .unwrap_or(b'?') as i8
+    })
 }
 
 fn latin1_lowercase(unit: u16) -> u16 {

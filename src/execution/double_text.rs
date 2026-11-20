@@ -132,6 +132,28 @@ pub(super) fn format(value: u64) -> Result<Vec<u16>, ExecutionError> {
 
     let magnitude = value.abs();
     let scientific = magnitude != 0.0 && !(1.0e-3..1.0e7).contains(&magnitude);
+    format_finite(magnitude, negative, scientific)
+}
+
+/// Render a binary32 value without widening its shortest decimal to binary64.
+pub(super) fn format_float(bits: u32) -> Result<Vec<u16>, ExecutionError> {
+    let value = f32::from_bits(bits);
+    if !value.is_finite() {
+        return format(f64::from(value).to_bits());
+    }
+    let magnitude = value.abs();
+    let scientific = magnitude != 0.0 && !(1.0e-3..1.0e7).contains(&f64::from(magnitude));
+    format_finite(magnitude, value.is_sign_negative(), scientific)
+}
+
+fn format_finite<T>(
+    magnitude: T,
+    negative: bool,
+    scientific: bool,
+) -> Result<Vec<u16>, ExecutionError>
+where
+    T: fmt::Display + fmt::UpperExp + std::str::FromStr + PartialEq,
+{
     let mut decimal = FixedText::new();
     if scientific {
         write!(&mut decimal, "{magnitude:E}").map_err(|_| ExecutionError::InvalidHeapState)?;
@@ -143,7 +165,7 @@ pub(super) fn format(value: u64) -> Result<Vec<u16>, ExecutionError> {
                 .map_err(|_| ExecutionError::InvalidHeapState)?;
             let parsed = std::str::from_utf8(rounded.as_bytes())
                 .ok()
-                .and_then(|text| text.parse::<f64>().ok());
+                .and_then(|text| text.parse::<T>().ok());
             if parsed == Some(magnitude) {
                 decimal = rounded;
             }

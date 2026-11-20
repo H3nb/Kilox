@@ -33,6 +33,7 @@ mod list;
 mod math;
 mod media;
 mod multi_array;
+mod print_stream;
 mod rms;
 mod rms_binding;
 mod stack_map;
@@ -703,6 +704,7 @@ enum Op {
     ByteInputInit(byte_input::Constructor),
     DataInputDecode(data_input::Decode),
     DataOutputEncode(data_output::Encode),
+    PrintEncode(print_stream::Encoding),
     JavaThread(ThreadCall),
     ThreadInit(ThreadConstructor),
     GameCanvas(GameCanvasCall),
@@ -926,6 +928,8 @@ enum ClassId {
     TypedArray(u16),
     StringBuffer,
     BoxedInteger,
+    PrintStream,
+    System,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1100,7 +1104,7 @@ fn check_guest_method_access(
     let flags = declaration.access_flags;
     let pointer_callback = declaring_owner == ClassId::Canvas
         && ui::is_pointer_callback((&declaration.name, &declaration.descriptor));
-    if !matches!(declaring_owner, ClassId::User(_)) && !pointer_callback {
+    if !matches!(declaring_owner, ClassId::User(_) | ClassId::PrintStream) && !pointer_callback {
         reject_protected_guest_call(flags, pc)?;
     }
     if !member_is_accessible_from(environment, declaring_owner, flags, caller) {
@@ -1526,6 +1530,8 @@ impl ClassEnvironment {
                                 | ClassId::Math
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
+                                | ClassId::PrintStream
+                                | ClassId::System
                         )
                 })
                 .chain(number_format_exception)
@@ -1561,6 +1567,11 @@ impl ClassEnvironment {
                     self.bootstrap
                         .iter()
                         .filter(|class| boxed_integral::Kind::of_class(class.id).is_some()),
+                )
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| matches!(class.id, ClassId::PrintStream | ClassId::System)),
                 )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
@@ -2703,6 +2714,7 @@ impl MethodProgram {
                         && !byte_input::is_class(method.owner)
                         && method.owner != ClassId::DataInputStream
                         && method.owner != ClassId::DataOutputStream
+                        && method.owner != ClassId::PrintStream
                 }))
             }) {
                 return Err(error(
@@ -3142,6 +3154,20 @@ impl MethodProgram {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
                     out.stack.push(verification_value_type(output));
+                    vec![index + 1]
+                }
+                Op::PrintEncode(kind) => {
+                    if self.owner != ClassId::PrintStream
+                        || !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            kind.input(),
+                            environment,
+                        )
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack
+                        .push(VerificationValue::Reference(ClassId::ByteArray));
                     vec![index + 1]
                 }
                 Op::JavaThread(call) => {
@@ -4260,6 +4286,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::BoxedInteger
         | ClassId::Class
         | ClassId::Math
+        | ClassId::System
         | ClassId::Timer
         | ClassId::TimerTask
         | ClassId::MediaManager
@@ -4286,6 +4313,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::ByteArrayInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
         ClassId::DataOutputStream => Some(ClassId::OutputStream),
+        ClassId::PrintStream => Some(ClassId::OutputStream),
         ClassId::RecordStoreException => Some(ClassId::Exception),
         ClassId::RecordStoreNotFoundException
         | ClassId::RecordStoreNotOpenException
@@ -4470,6 +4498,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::DataInputStream
         | ClassId::DataOutput
         | ClassId::DataOutputStream
+        | ClassId::PrintStream
+        | ClassId::System
         | ClassId::Class
         | ClassId::ClassNotFoundException
         | ClassId::InstantiationException
@@ -4700,6 +4730,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::DataInputStream => Some("java.io.DataInputStream"),
         ClassId::DataOutput => Some("java.io.DataOutput"),
         ClassId::DataOutputStream => Some("java.io.DataOutputStream"),
+        ClassId::PrintStream => Some("java.io.PrintStream"),
+        ClassId::System => Some("java.lang.System"),
         ClassId::RecordStore => Some("javax.microedition.rms.RecordStore"),
         ClassId::RecordStoreException => Some("javax.microedition.rms.RecordStoreException"),
         ClassId::RecordStoreNotFoundException => {
@@ -6811,6 +6843,7 @@ fn build_class_environment(
     byte_input::register_classes(&mut environment);
     data_input::register(&mut environment);
     data_output::register(&mut environment);
+    print_stream::register(&mut environment, class_files);
     checked_exception::register(&mut environment);
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
@@ -7303,7 +7336,8 @@ fn build_class_environment(
                 })
             })
     });
-    if allocates_byte_array_output
+    if print_stream::has_standard(&environment)
+        || allocates_byte_array_output
         || environment
             .users
             .iter()
@@ -7319,6 +7353,7 @@ fn build_class_environment(
     } else {
         rebuild_instance_layouts(&mut environment, &mut fields)?;
     }
+    print_stream::install_fields(&mut environment, &mut fields)?;
     if media
         || allow_session_services && class_reflection::resource_referenced(class_files)
         || class_files.iter().any(|class| {
@@ -8005,14 +8040,20 @@ fn prepare_bundle_program(
                         continue;
                     }
                     if is_system_gc(target_owner, name, descriptor)
-                        && environment.id_for_name(target_owner).is_none()
+                        && matches!(
+                            environment.id_for_name(target_owner),
+                            None | Some(ClassId::System)
+                        )
                     {
                         instruction.op = Op::SystemGc;
                         continue;
                     }
                     if (target_owner, name, descriptor)
                         == (b"java/lang/System".as_slice(), b"currentTimeMillis", b"()J")
-                        && environment.id_for_name(target_owner).is_none()
+                        && matches!(
+                            environment.id_for_name(target_owner),
+                            None | Some(ClassId::System)
+                        )
                     {
                         if !allow_session_services {
                             return Err(error(
@@ -8578,6 +8619,8 @@ fn prepare_bundle_program(
                                     && data_input::has_layout(&environment))
                                 || (c.id == ClassId::DataOutputStream
                                     && data_output::has_layout(&environment))
+                                || (c.id == ClassId::PrintStream
+                                    && print_stream::has_layout(&environment))
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::Timer && timer::has_layout(&environment, c.id))
                                 || (checked_exception::is_getter(name, descriptor)
@@ -8945,6 +8988,9 @@ fn enqueue_bundle_method(
     }
     if owner == ClassId::DataOutputStream {
         return data_output::enqueue(member_index, queue, pc);
+    }
+    if owner == ClassId::PrintStream {
+        return print_stream::enqueue(member_index, queue, pc);
     }
     if checked_exception::is_class(owner) || owner == ClassId::Throwable {
         return checked_exception::enqueue(owner, member_index, queue, pc);
@@ -9944,6 +9990,9 @@ impl IntMachine {
         );
         let mut machine = Self::without_frames(program);
         machine.frames.push(frame);
+        if let Err(reason) = print_stream::install_standard(&mut machine) {
+            machine.outcome = MachineOutcome::Failed(reason);
+        }
         machine
     }
 
@@ -11810,7 +11859,7 @@ impl IntMachine {
         }
         if matches!(
             instruction.op,
-            Op::DataInputDecode(_) | Op::DataOutputEncode(_)
+            Op::DataInputDecode(_) | Op::DataOutputEncode(_) | Op::PrintEncode(_)
         ) {
             let value = *self.frames[current]
                 .stack
@@ -11819,6 +11868,7 @@ impl IntMachine {
             let conversion = match instruction.op {
                 Op::DataInputDecode(kind) => self.decode_data_input(kind, value),
                 Op::DataOutputEncode(kind) => self.encode_data_output(kind, value),
+                Op::PrintEncode(kind) => self.encode_print(kind, value),
                 _ => unreachable!(),
             };
             match conversion {
@@ -12669,6 +12719,7 @@ impl IntMachine {
             | Op::ByteInputInit(_)
             | Op::DataInputDecode(_)
             | Op::DataOutputEncode(_)
+            | Op::PrintEncode(_)
             | Op::JavaThread(_)
             | Op::ThreadInit(_)
             | Op::GameCanvas(_)
@@ -12872,6 +12923,8 @@ impl SchedulerMachine {
             .transpose()
             .map_err(|_| error(0, PrepareErrorKind::InvalidClassReference))?
             .map(Value::UninitializedObject);
+        print_stream::install_standard(&mut engine)
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         if form::uses_alerts(&engine.program) {
             alert_constants::install(&mut engine)?;
         }
@@ -15012,6 +15065,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Math => 87,
         ClassId::BoxedLong => 88,
         ClassId::BoxedInteger => 89,
+        ClassId::PrintStream => 90,
+        ClassId::System => 91,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -15098,6 +15153,17 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 ClassId::BoxedLong
             } else {
                 ClassId::BoxedInteger
+            };
+            environment
+                .class(class)
+                .map(|_| class)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
+        90 | 91 => {
+            let class = if tag == 90 {
+                ClassId::PrintStream
+            } else {
+                ClassId::System
             };
             environment
                 .class(class)
@@ -15798,6 +15864,7 @@ fn uses_arrays(program: &IntProgram) -> bool {
                     Op::StringCall(
                         StringCall::ToCharArray | StringCall::GetChars | StringCall::GetBytes
                     ) | Op::NewArray(_)
+                        | Op::PrintEncode(_)
                         | Op::ArrayLength
                         | Op::ArrayLoad(_)
                         | Op::ArrayStore(_)
@@ -17074,6 +17141,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
             .iter()
             .filter(|method| {
                 method.owner == ClassId::DataOutputStream
+                    || method.owner == ClassId::PrintStream
                     || timer::is_class(method.owner)
                     || media::generated(method)
                     || image_stream::generated(method)
@@ -17184,6 +17252,7 @@ fn validate_checkpoint_state(
             || byte_input::resumable_frame(method)
             || method.owner == ClassId::DataInputStream
             || method.owner == ClassId::DataOutputStream
+            || method.owner == ClassId::PrintStream
             || string_buffer::generated(method)
             || checked_exception::is_generated_getter(method)
             || class_reflection::is_factory(method)
@@ -17602,6 +17671,7 @@ fn validate_scheduler_checkpoint_state(
                 || byte_input::resumable_frame(method)
                 || method.owner == ClassId::DataInputStream
                 || method.owner == ClassId::DataOutputStream
+                || method.owner == ClassId::PrintStream
                 || string_buffer::generated(method)
                 || checked_exception::is_generated_getter(method)
                 || class_reflection::is_factory(method)
@@ -18034,6 +18104,7 @@ fn validate_throwable_trace(
             && !byte_input::is_class(method.owner)
             && method.owner != ClassId::DataInputStream
             && method.owner != ClassId::DataOutputStream
+            && method.owner != ClassId::PrintStream
             && !string_buffer::generated(method)
             && !game_canvas_binding::generated(method)
             && !java_thread::generated(method)
@@ -18165,6 +18236,7 @@ fn validate_throwable_trace(
                 Op::ByteIo(call) => call.can_throw(object_class),
                 Op::ByteIoInit(constructor) => constructor.can_throw(object_class),
                 Op::ByteInputInit(constructor) => constructor.can_throw(object_class),
+                Op::PrintEncode(kind) => kind.can_throw(object_class),
                 Op::DataInputDecode(data_input::Decode::ModifiedUtf)
                 | Op::DataOutputEncode(data_output::Encode::ModifiedUtf) => matches!(
                     object_class,
@@ -18278,6 +18350,7 @@ fn validate_object_graph(
             return Err(CheckpointError::InvalidObjectGraph);
         }
     }
+    print_stream::validate_standard(program, static_fields, objects)?;
     let features = HeapFeatures::of(program);
     if !media::within_budget(objects) {
         return Err(CheckpointError::InputTooLarge);
@@ -18312,6 +18385,9 @@ fn validate_object_graph(
         }
         if !object.construction_complete {
             return Err(CheckpointError::UnsupportedState);
+        }
+        if !print_stream::valid_instance(&program.class_environment, object) {
+            return Err(CheckpointError::InvalidObjectGraph);
         }
         if program
             .class_environment

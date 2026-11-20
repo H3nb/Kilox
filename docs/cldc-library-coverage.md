@@ -531,6 +531,32 @@ values before writing. The [guest tests](../tests/data_output_guest.rs) resume
 [CLDC 1.1 DataOutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/DataOutputStream.html),
 [CLDC 1.1 ByteArrayOutputStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/ByteArrayOutputStream.html)
 
+## PrintStream and standard output
+
+`System.out` and `System.err` bind to distinct open PrintStream objects over
+VM-owned byte-array streams. A host can inspect their bytes via
+`standard_output()` and `standard_error()` on the machine or session
+scheduler. The bytes and the stream identities are checkpoint state.
+
+`PrintStream(OutputStream)` retains the destination. Writes, flush and close
+dispatch to that guest stream. The wrapper catches `IOException`, records its
+error state, and exposes it through `checkError` and protected `setError`.
+`checkError` flushes while the stream is open. Close flushes before closing the
+destination and subsequent close calls return without another delegation.
+The default constructor policy leaves writes unflushed.
+
+Primitive values, character arrays and Strings are printable. Characters use
+the existing ISO-8859-1 conversion and lines end with LF. Integral formatting
+and binary32/binary64 decimal formatting share the numeric conversion paths.
+`print(Object)` and `println(Object)` depend on guest Object string conversion.
+General `System.getProperty` is a separate binding.
+[CLDC 1.1 PrintStream](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/PrintStream.html) ·
+[CLDC 1.1 System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html)
+
+The [guest fixture](../tests/print_stream_tests.rs) resumes a custom wrapped
+stream after its first byte in a fresh process. It checks both standard
+streams, virtual writes, the latched error, and close after a failed flush.
+
 ## java.io stream binding dependencies
 
 The linked CLDC 1.1 API pages above own these library observations. Current core
@@ -543,7 +569,7 @@ subset above is bound; the remaining dependencies below are unimplemented.
 | Byte-array streams | Memory input and output are bound as described above. BAOS character conversion needs the platform's default charset. |
 | Character streams | Bind String and char-array operations, protected Reader/Writer constructors, and a GC-traced lock reference. The custom lock object governs guest synchronization when supplied. Default conversion should follow the String ISO-8859-1 policy. Named encodings and incremental decoding still need a version-correct contract. |
 | IO exceptions | InterruptedIOException and UnsupportedEncodingException remain unbound. InterruptedIOException.bytesTransferred needs mutable guest state. Host failures need explicit, operation-specific mapping. |
-| PrintStream | Preserve its error flag and protected setError. Its IOExceptions are recorded rather than propagated, and checkError flushes before returning status. Default encoding, String.valueOf/virtual toString and the line.separator property are dependencies; float/double overloads remain blocked by their numeric prerequisites. Its only constructor takes OutputStream and does not enable automatic flushing. |
+| PrintStream object overloads | Object string conversion requires virtual `toString` dispatch. |
 | External streams and restore | Any blocking read/write needs an explicit VM continuation and partial-transfer state. Persist guest references, cursors, marks, buffers, error/closed state and supported decoder state; never serialize host descriptors or native stacks. Output/flush/close may affect external resources and need explicit host replay/recovery policy before restore can claim to reproduce them. |
 
 Default InputStream bulk reads invoke read repeatedly: a first IOException

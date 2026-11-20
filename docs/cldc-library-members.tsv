@@ -134,32 +134,32 @@ java.io.OutputStreamWriter	method	flush	()V	public	java.io.IOException		none	mis
 java.io.OutputStreamWriter	method	write	(I)V	public	java.io.IOException		none	missing
 java.io.OutputStreamWriter	method	write	(Ljava/lang/String;II)V	public	java.io.IOException		none	missing
 java.io.OutputStreamWriter	method	write	([CII)V	public	java.io.IOException		none	missing
-java.io.PrintStream	constructor	<init>	(Ljava/io/OutputStream;)V	public			none	missing
-java.io.PrintStream	method	checkError	()Z	public			none	missing
-java.io.PrintStream	method	close	()V	public			none	missing
-java.io.PrintStream	method	flush	()V	public			none	missing
-java.io.PrintStream	method	print	(C)V	public			none	missing
-java.io.PrintStream	method	print	(D)V	public			none	missing
-java.io.PrintStream	method	print	(F)V	public			none	missing
-java.io.PrintStream	method	print	(I)V	public			none	missing
-java.io.PrintStream	method	print	(J)V	public			none	missing
+java.io.PrintStream	constructor	<init>	(Ljava/io/OutputStream;)V	public			guest-print-stream	partial
+java.io.PrintStream	method	checkError	()Z	public			guest-print-stream	partial
+java.io.PrintStream	method	close	()V	public			guest-print-stream	partial
+java.io.PrintStream	method	flush	()V	public			guest-print-stream	partial
+java.io.PrintStream	method	print	(C)V	public			guest-print-stream	partial
+java.io.PrintStream	method	print	(D)V	public			guest-print-stream	partial
+java.io.PrintStream	method	print	(F)V	public			guest-print-stream	partial
+java.io.PrintStream	method	print	(I)V	public			guest-print-stream	partial
+java.io.PrintStream	method	print	(J)V	public			guest-print-stream	partial
 java.io.PrintStream	method	print	(Ljava/lang/Object;)V	public			none	missing
-java.io.PrintStream	method	print	(Ljava/lang/String;)V	public			none	missing
-java.io.PrintStream	method	print	(Z)V	public			none	missing
-java.io.PrintStream	method	print	([C)V	public			none	missing
-java.io.PrintStream	method	println	()V	public			none	missing
-java.io.PrintStream	method	println	(C)V	public			none	missing
-java.io.PrintStream	method	println	(D)V	public			none	missing
-java.io.PrintStream	method	println	(F)V	public			none	missing
-java.io.PrintStream	method	println	(I)V	public			none	missing
-java.io.PrintStream	method	println	(J)V	public			none	missing
+java.io.PrintStream	method	print	(Ljava/lang/String;)V	public			guest-print-stream	partial
+java.io.PrintStream	method	print	(Z)V	public			guest-print-stream	partial
+java.io.PrintStream	method	print	([C)V	public			guest-print-stream	partial
+java.io.PrintStream	method	println	()V	public			guest-print-stream	partial
+java.io.PrintStream	method	println	(C)V	public			guest-print-stream	partial
+java.io.PrintStream	method	println	(D)V	public			guest-print-stream	partial
+java.io.PrintStream	method	println	(F)V	public			guest-print-stream	partial
+java.io.PrintStream	method	println	(I)V	public			guest-print-stream	partial
+java.io.PrintStream	method	println	(J)V	public			guest-print-stream	partial
 java.io.PrintStream	method	println	(Ljava/lang/Object;)V	public			none	missing
-java.io.PrintStream	method	println	(Ljava/lang/String;)V	public			none	missing
-java.io.PrintStream	method	println	(Z)V	public			none	missing
-java.io.PrintStream	method	println	([C)V	public			none	missing
-java.io.PrintStream	method	setError	()V	protected			none	missing
-java.io.PrintStream	method	write	(I)V	public			none	missing
-java.io.PrintStream	method	write	([BII)V	public			none	missing
+java.io.PrintStream	method	println	(Ljava/lang/String;)V	public			guest-print-stream	partial
+java.io.PrintStream	method	println	(Z)V	public			guest-print-stream	partial
+java.io.PrintStream	method	println	([C)V	public			guest-print-stream	partial
+java.io.PrintStream	method	setError	()V	protected			guest-print-stream	partial
+java.io.PrintStream	method	write	(I)V	public			guest-print-stream	partial
+java.io.PrintStream	method	write	([BII)V	public			guest-print-stream	partial
 java.io.Reader	constructor	<init>	()V	protected			none	missing
 java.io.Reader	constructor	<init>	(Ljava/lang/Object;)V	protected			none	missing
 java.io.Reader	field	lock	Ljava/lang/Object;	protected			none	missing
@@ -482,8 +482,8 @@ java.lang.StringBuffer	method	toString	()Ljava/lang/String;	public	?		utf16-buff
 java.lang.StringIndexOutOfBoundsException	constructor	<init>	()V	public			none	missing
 java.lang.StringIndexOutOfBoundsException	constructor	<init>	(I)V	public			none	missing
 java.lang.StringIndexOutOfBoundsException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
-java.lang.System	field	err	Ljava/io/PrintStream;	public static final			none	missing
-java.lang.System	field	out	Ljava/io/PrintStream;	public static final			none	missing
+java.lang.System	field	err	Ljava/io/PrintStream;	public static final			guest-print-stream	partial
+java.lang.System	field	out	Ljava/io/PrintStream;	public static final			guest-print-stream	partial
 java.lang.System	method	arraycopy	(Ljava/lang/Object;ILjava/lang/Object;II)V	public static			arraycopy-int-byte-char-only	partial
 java.lang.System	method	currentTimeMillis	()J	public static			none	missing
 java.lang.System	method	exit	(I)V	public static			none	missing

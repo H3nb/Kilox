@@ -156,6 +156,10 @@ Windows MSVC.
 - [JVM wide locals](wp02-execution-contract.md#widened-local-instructions)
   support typed loads, stores and signed 16-bit increments. Standalone and
   scheduler checkpoints restore a live value in local 300 in a fresh process.
+- [CLDC PrintStream](cldc-library-coverage.md#printstream-and-standard-output)
+  exposes recoverable standard output and error bytes and wraps guest
+  OutputStreams. A fresh process resumes a suspended write and preserves
+  the stream's error and close behavior.
 - [LCDUI Font and text](graphics-lcdui-contract.md#guest-font-and-graphics-text)
   use the bundled bitmap for metrics and Canvas or image drawing. An
   original MIDlet retains an image font across collection and resumes a

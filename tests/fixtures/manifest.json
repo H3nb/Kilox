@@ -2,6 +2,90 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/PrintStreamMidlet.class",
+      "sources": [
+        {
+          "path": "java/PrintStreamMidlet.java",
+          "sha256": "d85cdad93589f82b1b905994cd3977c2c1eef22d491a3cd9536fc37e00145345"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest output fixture. JDK declarations used only as compiler interfaces, and only the three original classes are packaged.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/print-stream-classes tests/fixtures/java/PrintStreamMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy printprobe/PrintStreamMidlet.class to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1618,
+      "sha256": "b069021ba754e9839eaadf4a74beca2146de0659e26deea2c0e9e99e8bd2ccef",
+      "expected": "The standard streams yield exact encoded and raw bytes. The wrapped stream is resumed in a fresh process, records I/O faults, and closes once after an unsuccessful flush.",
+      "specification": "CLDC 1.1 System.out and System.err, PrintStream and OutputStream. ISO-8859-1 and LF are the runtime encoding policy."
+    },
+    {
+      "path": "compiled/PrintProbeSink.class",
+      "sources": [
+        {
+          "path": "java/PrintStreamMidlet.java",
+          "sha256": "d85cdad93589f82b1b905994cd3977c2c1eef22d491a3cd9536fc37e00145345"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest output fixture. JDK declarations used only as compiler interfaces, and only the three original classes are packaged.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/print-stream-classes tests/fixtures/java/PrintStreamMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy printprobe/PrintProbeSink.class to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 711,
+      "sha256": "5d188873919e83463a0d6c15176ed79741269cce94a7b29ef4920afa37a007ca",
+      "expected": "Original OutputStream subclass. Its first byte write sleeps after committing the byte, and selected writes, flush and close can throw IOException.",
+      "specification": "CLDC 1.1 System.out and System.err, PrintStream and OutputStream. ISO-8859-1 and LF are the runtime encoding policy."
+    },
+    {
+      "path": "compiled/FlaggedPrintStream.class",
+      "sources": [
+        {
+          "path": "java/PrintStreamMidlet.java",
+          "sha256": "d85cdad93589f82b1b905994cd3977c2c1eef22d491a3cd9536fc37e00145345"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest output fixture. JDK declarations used only as compiler interfaces, and only the three original classes are packaged.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/print-stream-classes tests/fixtures/java/PrintStreamMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy printprobe/FlaggedPrintStream.class to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 235,
+      "sha256": "ee8d179a5feccfb04f5b746c544d0966a9799edb00f75f931f1e60e7278a6b2f",
+      "expected": "Original PrintStream subclass that sets the error state through the protected setError method.",
+      "specification": "CLDC 1.1 System.out and System.err, PrintStream and OutputStream. ISO-8859-1 and LF are the runtime encoding policy."
+    },
+    {
       "path": "compiled/WideLocalProof.class",
       "source": "generate_wide_locals.py",
       "source_sha256": "ef6f4b7c8e92c64c6344b0441df9319ada9e5adaea22476c9b7fef894205a4d9",

@@ -60,6 +60,11 @@ pub(super) fn allocation_need(
         Op::DataOutputEncode(data_output::Encode::ModifiedUtf) => {
             Some(data_output::allocation_need(machine, frame))
         }
+        Op::PrintEncode(kind) => Some(print_stream::allocation_need(
+            machine,
+            kind,
+            *frame.stack.last()?,
+        )),
         Op::StringLiteral(index) => Some(AllocationNeed::String(
             program.string_literals.get(index)?.as_units().len() * 2,
         )),
