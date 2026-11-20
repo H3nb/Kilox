@@ -238,11 +238,11 @@ pub(super) fn ensure_fields(
     rebuild_instance_layouts(environment, fields)
 }
 
-fn resolve_call(owner: ClassId, name: &[u8], descriptor: &[u8]) -> Option<Call> {
+fn resolve_call(owner: ClassId, name: &[u8], descriptor: &[u8]) -> Option<IoCall> {
     if !is_class(owner) {
         return None;
     }
-    match (owner, name, descriptor) {
+    let call = match (owner, name, descriptor) {
         (BUFFER | PACKAGE, b"read", b"()I") => Some(Call::Read),
         (BUFFER | PACKAGE, b"read", b"([BII)I") => Some(Call::ReadRange),
         (BUFFER | PACKAGE, b"skip", b"(J)J") => Some(Call::Skip),
@@ -250,10 +250,15 @@ fn resolve_call(owner: ClassId, name: &[u8], descriptor: &[u8]) -> Option<Call> 
             .iter()
             .find(|&&(member, desc, ..)| name == member && descriptor == desc)
             .map(|&(_, _, base, buffer)| if owner == BASE { base } else { buffer }),
-    }
+    }?;
+    Some(if owner == PACKAGE {
+        IoCall::PackageInput(call)
+    } else {
+        IoCall::Input(call)
+    })
 }
 
-pub(super) fn native_call(method: &MethodProgram) -> Option<Call> {
+pub(super) fn native_call(method: &MethodProgram) -> Option<IoCall> {
     resolve_call(method.owner, &method.name, &method.descriptor)
 }
 
@@ -337,11 +342,7 @@ fn build(
                 _ => unreachable!("input argument type"),
             });
         }
-        ops.push(Op::ByteIo(if owner == PACKAGE {
-            IoCall::PackageInput(call)
-        } else {
-            IoCall::Input(call)
-        }));
+        ops.push(Op::ByteIo(call));
         ops.push(match return_type {
             ReturnType::Int => Op::ReturnInt,
             ReturnType::Long => Op::ReturnLong,

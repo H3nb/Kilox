@@ -223,15 +223,9 @@ pub(super) fn generated(method: &MethodProgram) -> bool {
     method_kind(method).is_some_and(|kind| kind != IoMethod::AbstractWriteByte)
 }
 pub(super) fn native_call(method: &MethodProgram) -> Option<IoCall> {
-    method_kind(method).and_then(IoMethod::call).or_else(|| {
-        byte_input::native_call(method).map(|call| {
-            if method.owner == ClassId::PackageInputStream {
-                IoCall::PackageInput(call)
-            } else {
-                IoCall::Input(call)
-            }
-        })
-    })
+    method_kind(method)
+        .and_then(IoMethod::call)
+        .or_else(|| byte_input::native_call(method))
 }
 
 pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
