@@ -950,6 +950,13 @@ superclass; where that fact cannot establish interface compatibility, the
 runtime checks actual class compatibility before an interface-typed call,
 field store, or return. This bounded typed analysis is not a CLDC verifier.
 
+A resolved virtual or interface call can have an empty dispatch table when
+the closed bundle contains no legal concrete receiver class. Preparation
+still verifies the declared receiver, argument and result types. A null
+receiver throws `NullPointerException` at the invocation PC. An original
+[fixture](../tests/empty_dispatch_tests.rs) catches both forms and restores
+their creation traces in a fresh process. [JVMS Second Edition §5.4.3](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html)
+
 The scheduler bundle and headless JAR entry points share the W20 explicit
 monitor instructions and queue rules. A host request can suspend a monitor
 owner, so competing contexts stay blocked until ordinary guest execution

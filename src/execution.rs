@@ -3806,9 +3806,6 @@ impl MethodProgram {
                         error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
                     })?;
                     let needed = call_site.parameters.len() + 1;
-                    if call_site.targets.is_empty() {
-                        return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
-                    }
                     let base =
                         out.stack.len().checked_sub(needed).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::StackUnderflow)
@@ -8248,7 +8245,10 @@ fn prepare_bundle_program(
                         descriptor,
                         interface: interface_ref,
                     } = bundle_method_reference(class, cp, instruction.pc)?;
-                    if is_interface_instruction != interface_ref {
+                    if is_interface_instruction != interface_ref
+                        || method_reference_name_kind(name, instruction.pc)?
+                            != MethodNameKind::Ordinary
+                    {
                         return Err(error(
                             instruction.pc,
                             PrepareErrorKind::InvalidMethodReference,
@@ -8505,7 +8505,21 @@ fn prepare_bundle_program(
                         };
                         targets.push((receiver_class, target_id));
                     }
-                    if targets.is_empty() {
+                    // Resolution permits an abstract owner without a concrete
+                    // receiver in this bundle. A null receiver still faults at the call.
+                    if targets.is_empty()
+                        && (is_array_class(receiver_owner)
+                            || environment
+                                .bootstrap
+                                .iter()
+                                .chain(&environment.users)
+                                .any(|info| {
+                                    !info.is_interface
+                                        && !info.is_abstract
+                                        && environment.is_assignable(info.id, symbolic_owner)
+                                        && environment.is_assignable(info.id, receiver_owner)
+                                }))
+                    {
                         return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
                     }
                     let site_id = call_sites.len();
@@ -20412,6 +20426,88 @@ mod tests {
         code.instructions = bytes;
         code.max_stack = max_stack;
         code.max_locals = max_locals;
+    }
+
+    #[test]
+    fn empty_dispatch_still_checks_the_receiver_and_invocation_kind() {
+        let mut entry = crate::classfile::parse_class(include_bytes!(
+            "../tests/fixtures/compiled/EmptyDispatchProof.class"
+        ))
+        .unwrap();
+        let owner = crate::classfile::parse_class(include_bytes!(
+            "../tests/fixtures/compiled/EmptyVirtual.class"
+        ))
+        .unwrap();
+        let interface = crate::classfile::parse_class(include_bytes!(
+            "../tests/fixtures/compiled/EmptyInterface.class"
+        ))
+        .unwrap();
+        let body = entry
+            .methods
+            .iter()
+            .find(|method| entry.utf8_bytes(method.name_index) == Some(b"virtualCall"))
+            .unwrap()
+            .code
+            .as_ref()
+            .unwrap();
+        let mut code = body.instructions.to_vec();
+        assert_eq!(code[3], 0x2a);
+        code[3] = 0x03;
+        let (max_stack, max_locals) = (body.max_stack, body.max_locals);
+        replace_method_code(&mut entry, b"virtualCall", &code, max_stack, max_locals);
+        let roots = [(
+            b"EmptyDispatchProof".as_slice(),
+            b"answer".as_slice(),
+            b"()I".as_slice(),
+        )];
+        let error = prepare_bundle_program(
+            &[entry.clone(), owner.clone(), interface.clone()],
+            &roots,
+            &[],
+            BundleMode::Singleton,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            PrepareError {
+                pc: 7,
+                kind: PrepareErrorKind::TypeMismatch
+            }
+        );
+
+        let class_index = (1..entry.constant_pool.len() as u16)
+            .find(|&index| referenced_class_name(&entry, index, 0).ok() == Some(b"EmptyVirtual"))
+            .unwrap();
+        let name_and_type_index = entry
+            .constant_pool
+            .iter()
+            .position(|constant| {
+                matches!(constant, Constant::NameAndType { name_index, descriptor_index }
+                if entry.utf8_bytes(*name_index) == Some(b"<init>")
+                    && entry.utf8_bytes(*descriptor_index) == Some(b"()V"))
+            })
+            .unwrap() as u16;
+        let [high, low] = (entry.constant_pool.len() as u16).to_be_bytes();
+        entry.constant_pool.push(Constant::Methodref {
+            class_index,
+            name_and_type_index,
+        });
+        let constructor = [0x2a, 0xb6, high, low, 0x09, 0xad];
+        replace_method_code(&mut entry, b"virtualCall", &constructor, 2, 1);
+        let error = prepare_bundle_program(
+            &[entry, owner, interface],
+            &roots,
+            &[],
+            BundleMode::Singleton,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            PrepareError {
+                pc: 1,
+                kind: PrepareErrorKind::InvalidMethodReference
+            }
+        );
     }
 
     #[test]
