@@ -98,9 +98,7 @@ pub(super) fn allocation_need(
         }
         Op::TimerCall(_) => Some(AllocationNeed::Object),
         Op::Media(call) => Some(media::allocation_need(call, frame, services, machine)),
-        Op::ClassCall(call) => Some(class_reflection::allocation_need(
-            machine, frame, call, services,
-        )),
+        Op::ClassCall(call) => Some(class_reflection::allocation_need(machine, frame, call)),
         Op::RmsCall(rms_binding::RmsCall::GetRecord) => rms::record_read_allocation(
             frame,
             objects,
@@ -423,6 +421,7 @@ impl<'a> Marker<'a> {
                     }
                 }
                 ObjectBody::Instance(_)
+                | ObjectBody::PackageInput(_)
                 | ObjectBody::String { .. }
                 | ObjectBody::StringBuffer(_)
                 | ObjectBody::IntArray(_)

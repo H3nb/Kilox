@@ -33,6 +33,7 @@ mod list;
 mod math;
 mod media;
 mod multi_array;
+mod package_input;
 mod print_stream;
 mod random;
 mod reader;
@@ -140,6 +141,7 @@ const SCHEDULER_FONT_RUNTIME_VERSION: u16 = 46;
 const SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION: u16 = 47;
 const SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION: u16 = 48;
 const SCHEDULER_RANDOM_RUNTIME_VERSION: u16 = 49;
+const SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION: u16 = 50;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -920,6 +922,7 @@ enum ClassId {
     ByteArrayOutputStream,
     InputStream,
     ByteArrayInputStream,
+    PackageInputStream,
     Reader,
     DataInput,
     DataInputStream,
@@ -4414,7 +4417,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
         ClassId::InputStream | ClassId::Reader => Some(ClassId::Object),
-        ClassId::ByteArrayInputStream => Some(ClassId::InputStream),
+        ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
         ClassId::DataOutputStream => Some(ClassId::OutputStream),
         ClassId::PrintStream => Some(ClassId::OutputStream),
@@ -4603,6 +4606,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::ByteArrayOutputStream
         | ClassId::InputStream
         | ClassId::ByteArrayInputStream
+        | ClassId::PackageInputStream
         | ClassId::Reader
         | ClassId::DataInput
         | ClassId::DataInputStream
@@ -4840,6 +4844,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::InputStream => Some("java.io.InputStream"),
         ClassId::Reader => Some("java.io.Reader"),
         ClassId::ByteArrayInputStream => Some("java.io.ByteArrayInputStream"),
+        ClassId::PackageInputStream => Some("org.kilox.internal.PackageInputStream"),
         ClassId::DataInput => Some("java.io.DataInput"),
         ClassId::DataInputStream => Some("java.io.DataInputStream"),
         ClassId::DataOutput => Some("java.io.DataOutput"),
@@ -6957,7 +6962,10 @@ fn build_class_environment(
         environment.enable_random();
     }
     byte_io::register_classes(&mut environment);
-    byte_input::register_classes(&mut environment);
+    byte_input::register_classes(
+        &mut environment,
+        allow_session_services && class_reflection::resource_referenced(class_files),
+    );
     reader::register(&mut environment);
     data_input::register(&mut environment);
     data_output::register(&mut environment);
@@ -7477,7 +7485,6 @@ fn build_class_environment(
     }
     print_stream::install_fields(&mut environment, &mut fields)?;
     if media
-        || allow_session_services && class_reflection::resource_referenced(class_files)
         || class_files.iter().any(|class| {
             class.constant_pool.iter().any(|constant| {
                 matches!(
@@ -8724,6 +8731,7 @@ fn prepare_bundle_program(
                             matches!(
                                 c.id,
                                 ClassId::StringBuffer
+                                    | ClassId::PackageInputStream
                                     | ClassId::Random
                                     | ClassId::PcmPlayer
                                     | ClassId::Display
@@ -9476,6 +9484,7 @@ enum GraphicsTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ObjectBody {
     Instance(Vec<Value>),
+    PackageInput(package_input::State),
     IntArray(Box<[i32]>),
     ByteArray(Box<[i8]>),
     BooleanArray(Box<[bool]>),
@@ -9580,6 +9589,7 @@ impl ObjectRecord {
     fn array_bytes(&self) -> Option<usize> {
         match &self.body {
             ObjectBody::Instance(_)
+            | ObjectBody::PackageInput(_)
             | ObjectBody::String { .. }
             | ObjectBody::StringBuffer(_)
             | ObjectBody::Image(_)
@@ -9609,6 +9619,7 @@ impl ObjectRecord {
     fn array_len(&self) -> Option<usize> {
         match &self.body {
             ObjectBody::Instance(_)
+            | ObjectBody::PackageInput(_)
             | ObjectBody::String { .. }
             | ObjectBody::StringBuffer(_)
             | ObjectBody::Image(_)
@@ -14341,7 +14352,7 @@ impl SchedulerMachine {
     /// Decode and validate the whole candidate before replacing any scheduler
     /// state. An invalid image leaves the target timeline unchanged.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
-        self.restore_checkpoint_with_context(image, None, None, None)
+        self.restore_checkpoint_with_context(image, None, None, None, None)
     }
 
     pub(crate) fn restore_checkpoint_with_context(
@@ -14349,6 +14360,7 @@ impl SchedulerMachine {
         image: &[u8],
         now_nanos: Option<u64>,
         records: Option<&crate::session::SessionRecords>,
+        archive: Option<&PackageArchive<'_>>,
         provider: Option<&mut dyn HostIdentityProvider>,
     ) -> Result<(), CheckpointError> {
         if self.engine.host_binding == HostBindingState::Retired {
@@ -14360,7 +14372,8 @@ impl SchedulerMachine {
             .checkpoint_identity
             .as_ref()
             .ok_or(CheckpointError::UnboundProgram)?;
-        let candidate = decode_scheduler_checkpoint(&self.engine.program, identity, image)?;
+        let mut candidate = decode_scheduler_checkpoint(&self.engine.program, identity, image)?;
+        package_input::restore_backing(&mut candidate.objects, archive)?;
         class_init::validate(
             &self.engine.program,
             &candidate.class_initialization,
@@ -15268,6 +15281,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::EofException => 51,
         ClassId::InputStream => 52,
         ClassId::ByteArrayInputStream => 53,
+        ClassId::PackageInputStream => 96,
         ClassId::DataInputStream => 54,
         ClassId::DataInput => 55,
         ClassId::UtfDataFormatException => 56,
@@ -15411,6 +15425,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         95 => environment
             .class(ClassId::Reader)
             .map(|_| ClassId::Reader)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        96 => environment
+            .class(ClassId::PackageInputStream)
+            .map(|_| ClassId::PackageInputStream)
             .ok_or(CheckpointError::InvalidObjectGraph),
         93 | 94 => {
             let class = if tag == 93 {
@@ -15604,6 +15622,9 @@ fn encode_object_record(
         return Err(CheckpointError::UnsupportedState);
     }
     match &object.body {
+        ObjectBody::PackageInput(state) if object.class == ClassId::PackageInputStream => {
+            state.encode(writer)?;
+        }
         ObjectBody::String { value, interned }
             if features.strings && object.class == ClassId::String =>
         {
@@ -15818,7 +15839,9 @@ fn decode_object_record(
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
-    let body = if class == ClassId::String {
+    let body = if class == ClassId::PackageInputStream {
+        ObjectBody::PackageInput(package_input::State::decode(reader)?)
+    } else if class == ClassId::String {
         if !features.strings || !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -16541,7 +16564,13 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
-    if ui::uses_canvas_viewport(program) {
+    if program
+        .class_environment
+        .class(ClassId::PackageInputStream)
+        .is_some()
+    {
+        SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
+    } else if ui::uses_canvas_viewport(program) {
         SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
     } else {
         legacy_scheduler_runtime_version(program, identity)
@@ -16947,6 +16976,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
             | SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_RANDOM_RUNTIME_VERSION
+            | SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -16978,6 +17008,7 @@ fn decode_scheduler_checkpoint(
                 0
             });
     let fixed_profile = explicit_ids
+        || expected_runtime == SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
         || features.random
         || features.floats
         || features.doubles
@@ -17018,6 +17049,7 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_FONT_RUNTIME_VERSION
             | SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
             | SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION
+            | SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION
             | SCHEDULER_BYTE_IO_RUNTIME_VERSION
             | SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION
             | SCHEDULER_ARRAY_RUNTIME_VERSION
@@ -18700,6 +18732,14 @@ fn validate_object_graph(
             .class_environment
             .class(object.class)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
+        if object.class == ClassId::PackageInputStream {
+            if !matches!(&object.body, ObjectBody::PackageInput(state) if state.valid())
+                || object.throwable_trace.is_some()
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            continue;
+        }
         if program
             .class_environment
             .is_class_assignable(object.class, ClassId::ByteArrayOutputStream)

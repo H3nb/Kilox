@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 const MAX_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_EXPANDED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
 pub(crate) const MAX_NAME_BYTES: usize = 1024;

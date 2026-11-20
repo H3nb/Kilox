@@ -732,14 +732,22 @@ In a package session, `Class.getResourceAsStream` resolves relative paths
 from the represented class's package and absolute paths from the suite JAR
 root. Dot segments are normalized within that namespace and class file
 entries are excluded. A missing entry yields `null`. The existing archive
-reader bounds expansion and verifies integrity. Each successful open copies
-up to 1 MiB of resource bytes into a guest byte-array stream, with an
-independent cursor and mark. The existing guest heap budgets also apply.
-An original MIDP 2.1 suite verifies these rules and resumes both streams
-from a checkpoint in another process with an identical final image.
+reader bounds expansion and verifies integrity. Each open creates an
+`InputStream` with its own cursor and mark. Live streams for the same entry
+share immutable backing under the archive's 16 MiB per-entry and 64 MiB total
+expanded-size limits. The stream supports bulk reads, skip, available and
+mark/reset. Close is a no-op, preserving the behavior of the previous
+memory-backed streams. Guest arrays retain their separate limits.
+Scheduler runtime version 50 stores each stream's canonical package path,
+length, cursor and mark. Restore reopens the entry from the package bound to
+the session digest, verifies the length and integrity, then installs the
+validated candidate. Checkpoints from resource-using programs with the old
+byte-array stream binding require their original runtime. Other programs keep
+their existing checkpoint version and format.
 
 Sources are the [CLDC 1.1 Class contract](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html)
-and [MIDP 2.1 Application Resource Files](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/lang/package-summary.html#package_description).
+and the [CLDC 1.1 InputStream contract](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/InputStream.html).
+Suite path resolution follows [MIDP Application Resource Files](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/lang/package-summary.html#package_description).
 
 ## Scalar Math
 

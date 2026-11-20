@@ -223,9 +223,15 @@ pub(super) fn generated(method: &MethodProgram) -> bool {
     method_kind(method).is_some_and(|kind| kind != IoMethod::AbstractWriteByte)
 }
 pub(super) fn native_call(method: &MethodProgram) -> Option<IoCall> {
-    method_kind(method)
-        .and_then(IoMethod::call)
-        .or_else(|| byte_input::native_call(method).map(IoCall::Input))
+    method_kind(method).and_then(IoMethod::call).or_else(|| {
+        byte_input::native_call(method).map(|call| {
+            if method.owner == ClassId::PackageInputStream {
+                IoCall::PackageInput(call)
+            } else {
+                IoCall::Input(call)
+            }
+        })
+    })
 }
 
 pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
@@ -310,6 +316,7 @@ pub(super) fn virtual_site(
                     | ClassId::DataOutputStream
                     | ClassId::PrintStream
             ) && !class.declared_fields.is_empty()
+                || class.id == ClassId::PackageInputStream
         }))
         .map(|class| class.id)
         .collect();
@@ -493,6 +500,7 @@ fn build_method(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum IoCall {
     Input(byte_input::Call),
+    PackageInput(byte_input::Call),
     WriteByte,
     WriteRange,
     Close,
@@ -506,6 +514,9 @@ impl IoCall {
         if let Self::Input(call) = self {
             return call.owner();
         }
+        if matches!(self, Self::PackageInput(_)) {
+            return ClassId::PackageInputStream;
+        }
         if self == Self::CheckRange {
             ClassId::OutputStream
         } else {
@@ -514,7 +525,7 @@ impl IoCall {
     }
     pub(super) fn parameters(self) -> &'static [ValueType] {
         match self {
-            Self::Input(call) => call.parameters(),
+            Self::Input(call) | Self::PackageInput(call) => call.parameters(),
             Self::WriteByte => &[ValueType::Int],
             Self::WriteRange | Self::CheckRange => &[
                 ValueType::Reference(ClassId::ByteArray),
@@ -526,14 +537,14 @@ impl IoCall {
     }
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
-            Self::Input(call) => call.result(),
+            Self::Input(call) | Self::PackageInput(call) => call.result(),
             Self::Size => Some(ValueType::Int),
             Self::Copy => Some(ValueType::Reference(ClassId::ByteArray)),
             _ => None,
         }
     }
     pub(super) fn can_throw(self, class: ClassId) -> bool {
-        if let Self::Input(call) = self {
+        if let Self::Input(call) | Self::PackageInput(call) = self {
             return call.can_throw(class);
         }
         class == ClassId::NullPointerException
@@ -717,6 +728,9 @@ impl IntMachine {
     ) -> Result<Option<Value>, IoFault> {
         if let IoCall::Input(call) = call {
             return self.call_byte_input(call, args);
+        }
+        if let IoCall::PackageInput(call) = call {
+            return self.call_package_input(call, args);
         }
         let receiver = match args[0] {
             Value::Object(id) => id,
@@ -902,7 +916,7 @@ pub(super) fn allocation_need(
         }
         _ => return gc::AllocationNeed::Object,
     };
-    if matches!(call, IoCall::Input(_)) {
+    if matches!(call, IoCall::Input(_) | IoCall::PackageInput(_)) {
         return gc::AllocationNeed::Object;
     }
     let start = frame

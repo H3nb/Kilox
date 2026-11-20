@@ -5,6 +5,7 @@ use super::{byte_io::integer, *};
 
 const BASE: ClassId = ClassId::InputStream;
 const BUFFER: ClassId = ClassId::ByteArrayInputStream;
+const PACKAGE: ClassId = ClassId::PackageInputStream;
 pub(super) const BUFFER_NAME: &[u8] = b"java/io/ByteArrayInputStream";
 const ARRAY: ValueType = ValueType::Reference(ClassId::ByteArray);
 const RANGE: &[ValueType] = &[ARRAY, ValueType::Int, ValueType::Int];
@@ -118,11 +119,12 @@ const COMMON: &[(&[u8], &[u8], Call, Call)] = &[
 ];
 
 pub(super) fn is_class(class: ClassId) -> bool {
-    matches!(class, ClassId::InputStream | ClassId::ByteArrayInputStream)
+    matches!(class, BASE | BUFFER | PACKAGE)
 }
 
 pub(super) fn uses(program: &IntProgram) -> bool {
-    program_references_class(program, is_class)
+    program.class_environment.class(PACKAGE).is_some()
+        || program_references_class(program, is_class)
         || program.fields.iter().any(|field| field.owner == BUFFER)
         || program.class_environment.users.iter().any(|class| {
             program
@@ -131,23 +133,28 @@ pub(super) fn uses(program: &IntProgram) -> bool {
         })
 }
 
-pub(super) fn register_classes(environment: &mut ClassEnvironment) {
+pub(super) fn register_classes(environment: &mut ClassEnvironment, package_resources: bool) {
     for (id, name, parent) in [
         (BASE, b"java/io/InputStream".as_slice(), ClassId::Object),
         (BUFFER, BUFFER_NAME, BASE),
-    ] {
+    ]
+    .into_iter()
+    .chain(package_resources.then_some((PACKAGE, super::package_input::NAME, BASE)))
+    {
         let methods = if id == BASE {
             vec![
                 (b"<init>".as_slice(), b"()V".as_slice(), 1),
                 (b"read", b"()I", 0x0401),
                 (b"read", b"([B)I", 1),
             ]
-        } else {
+        } else if id == BUFFER {
             vec![
                 (b"<init>".as_slice(), b"([B)V".as_slice(), 1),
                 (b"<init>", b"([BII)V", 1),
                 (b"read", b"()I", 1),
             ]
+        } else {
+            vec![(b"read".as_slice(), b"()I".as_slice(), 1)]
         };
         let methods = methods
             .into_iter()
@@ -172,7 +179,11 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             id,
             name: name.to_vec(),
             superclass: Some(parent),
-            access_flags: if id == BASE { 0x0401 } else { 1 },
+            access_flags: match id {
+                BASE => 0x0401,
+                PACKAGE => 0x0010,
+                _ => 1,
+            },
             interfaces: Vec::new(),
             is_interface: false,
             is_abstract: id == BASE,
@@ -232,9 +243,9 @@ fn resolve_call(owner: ClassId, name: &[u8], descriptor: &[u8]) -> Option<Call> 
         return None;
     }
     match (owner, name, descriptor) {
-        (BUFFER, b"read", b"()I") => Some(Call::Read),
-        (BUFFER, b"read", b"([BII)I") => Some(Call::ReadRange),
-        (BUFFER, b"skip", b"(J)J") => Some(Call::Skip),
+        (BUFFER | PACKAGE, b"read", b"()I") => Some(Call::Read),
+        (BUFFER | PACKAGE, b"read", b"([BII)I") => Some(Call::ReadRange),
+        (BUFFER | PACKAGE, b"skip", b"(J)J") => Some(Call::Skip),
         _ => COMMON
             .iter()
             .find(|&&(member, desc, ..)| name == member && descriptor == desc)
@@ -326,7 +337,11 @@ fn build(
                 _ => unreachable!("input argument type"),
             });
         }
-        ops.push(Op::ByteIo(IoCall::Input(call)));
+        ops.push(Op::ByteIo(if owner == PACKAGE {
+            IoCall::PackageInput(call)
+        } else {
+            IoCall::Input(call)
+        }));
         ops.push(match return_type {
             ReturnType::Int => Op::ReturnInt,
             ReturnType::Long => Op::ReturnLong,
@@ -500,57 +515,6 @@ fn default_skip(site: usize) -> Vec<Op> {
 }
 
 impl IntMachine {
-    pub(super) fn install_resource_input(
-        &mut self,
-        bytes: &[u8],
-    ) -> Result<ObjectId, ExecutionError> {
-        if !has_layout(&self.program.class_environment) {
-            return Err(ExecutionError::UnsupportedClassOperation);
-        }
-        if self.objects.len() + 2 > MAX_OBJECTS {
-            return Err(ExecutionError::ObjectLimitExceeded);
-        }
-        let next_id = self
-            .next_object_id
-            .checked_add(2)
-            .ok_or(ExecutionError::ObjectIdExhausted)?;
-        self.array_allocation_budget(ArrayKind::Byte, bytes.len())?;
-        self.objects
-            .try_reserve(2)
-            .map_err(|_| ExecutionError::AllocationFailed)?;
-
-        let array = ObjectId(self.next_object_id);
-        let stream = ObjectId(next_id - 1);
-        let mut values = Vec::new();
-        values
-            .try_reserve_exact(bytes.len())
-            .map_err(|_| ExecutionError::AllocationFailed)?;
-        values.extend(bytes.iter().map(|&byte| byte as i8));
-        let fields = vec![
-            Value::Object(array),
-            Value::Int(0),
-            Value::Int(0),
-            Value::Int(values.len() as i32),
-        ];
-        self.objects.extend([
-            ObjectRecord {
-                id: array,
-                class: ClassId::ByteArray,
-                construction_complete: true,
-                throwable_trace: None,
-                body: ObjectBody::ByteArray(values.into_boxed_slice()),
-            },
-            ObjectRecord {
-                id: stream,
-                class: BUFFER,
-                construction_complete: true,
-                throwable_trace: None,
-                body: ObjectBody::Instance(fields),
-            },
-        ]);
-        self.next_object_id = next_id;
-        Ok(stream)
-    }
     pub(super) fn initialize_byte_input(
         &mut self,
         frame: usize,

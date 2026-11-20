@@ -518,7 +518,6 @@ pub(super) fn allocation_need(
     machine: &IntMachine,
     frame: &IntFrame,
     call: ClassCall,
-    services: Option<&dyn SessionServiceHandler>,
 ) -> AllocationNeed {
     let environment = &machine.program.class_environment;
     match call {
@@ -530,22 +529,6 @@ pub(super) fn allocation_need(
                 .and_then(|id| environment.class(id))
                 .map_or(0, |info| (info.name.len() + 10) * 2);
             AllocationNeed::String(bytes)
-        }
-        ClassCall::GetResourceAsStream => {
-            let path = (|| {
-                let [receiver, name] = frame.stack.get(frame.stack.len().checked_sub(2)?..)? else {
-                    return None;
-                };
-                let represented = machine.mirror_type(*receiver).ok()?;
-                resource_path(environment, represented, machine.string_value(*name).ok()?)
-            })();
-            if let Some(bytes) = path
-                .and_then(|path| services?.resource_size(&path))
-                .filter(|bytes| *bytes <= MAX_ARRAY_ELEMENTS)
-            {
-                return AllocationNeed::ArrayBatch { objects: 2, bytes };
-            }
-            AllocationNeed::Object
         }
         _ => AllocationNeed::Object,
     }
@@ -644,13 +627,10 @@ impl IntMachine {
                 let Some(path) = resource_path(environment, class, self.string_value(arg)?) else {
                     return Ok(Value::Null);
                 };
-                let Some(bytes) = services
-                    .ok_or(ExecutionError::SessionServiceUnavailable)?
-                    .read_resource(&path, MAX_ARRAY_ELEMENTS)?
-                else {
-                    return Ok(Value::Null);
-                };
-                return Ok(Value::Object(self.install_resource_input(&bytes)?));
+                let services = services.ok_or(ExecutionError::SessionServiceUnavailable)?;
+                return Ok(self
+                    .open_package_input(path, services)?
+                    .map_or(Value::Null, Value::Object));
             }
             ClassCall::GetClass(_) | ClassCall::ForName | ClassCall::NewInstance => {
                 unreachable!("handled by dedicated dispatch")

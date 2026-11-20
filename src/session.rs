@@ -799,6 +799,7 @@ impl<'a> HeadlessSession<'a> {
                 candidate.scheduler,
                 Some(candidate.timeline.now_nanos()),
                 Some(&candidate.records),
+                Some(&self.archive),
                 provider,
             )
             .map_err(SessionError::CoreCheckpoint)?;
