@@ -325,6 +325,9 @@ With an isolated 4,096-record diagnostic build, all three first change the
 surface between ticks 29 and 42. At four seconds of simulated host time the
 MIDlets remain Active with a Canvas selected and a Quiescent scheduler. The
 heaps contain 1,174–1,438 records. The diagnostic changes only the record cap.
+A separate run with the cleanup optimization captures one drawn Canvas at
+tick 42 with 1,306 records. A fresh process restores the visible frame and
+produces an identical checkpoint.
 
 The seven declared-field preparation failures report the same first types
 under both profiles. The four MIDP 2.0 packages require `SensorConnection`,
