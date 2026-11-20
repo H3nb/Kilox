@@ -189,6 +189,10 @@ fn is_system_arraycopy(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
     owner == SYSTEM_CLASS_NAME && name == b"arraycopy" && descriptor == SYSTEM_ARRAYCOPY_DESCRIPTOR
 }
 
+fn is_system_gc(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
+    (owner, name, descriptor) == (b"java/lang/System".as_slice(), b"gc", b"()V")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BundleMode {
     Singleton,
@@ -684,6 +688,7 @@ enum Op {
     DoubleText(DoubleTextCall),
     Math(MathCall),
     CurrentTimeMillis,
+    SystemGc,
     StringInit(StringConstructor),
     StringBufferInit,
     CommandCall(CommandCall),
@@ -3717,6 +3722,7 @@ impl MethodProgram {
                     out.stack.push(VerificationValue::Long);
                     vec![index + 1]
                 }
+                Op::SystemGc => vec![index + 1],
                 Op::Call(target) => {
                     let callee = &methods[target];
                     if !callee.is_static && !callee.constructor {
@@ -5697,6 +5703,10 @@ impl IntProgram {
                         }
                         if is_system_arraycopy(owner, target_name, descriptor) {
                             instruction.op = Op::ArrayCopy;
+                            continue;
+                        }
+                        if owner != guest_name && is_system_gc(owner, target_name, descriptor) {
+                            instruction.op = Op::SystemGc;
                             continue;
                         }
                         if owner != guest_name {
@@ -7924,6 +7934,12 @@ fn prepare_bundle_program(
                         instruction.op = Op::ArrayCopy;
                         continue;
                     }
+                    if is_system_gc(target_owner, name, descriptor)
+                        && environment.id_for_name(target_owner).is_none()
+                    {
+                        instruction.op = Op::SystemGc;
+                        continue;
+                    }
                     if (target_owner, name, descriptor)
                         == (b"java/lang/System".as_slice(), b"currentTimeMillis", b"()J")
                         && environment.id_for_name(target_owner).is_none()
@@ -9372,7 +9388,7 @@ struct MonitorRecord {
 struct SchedulerInstructionContext<'a, 'services> {
     thread_id: u64,
     guest_thread: Option<ObjectId>,
-    thread_count: usize,
+    contexts: &'a [SchedulerContext],
     owns_monitor: bool,
     monitors: &'a mut [Option<MonitorRecord>],
     next_timer_sequence: &'a mut u64,
@@ -10840,7 +10856,7 @@ impl IntMachine {
                 }
                 Some(monitor) if monitor.owner_thread.is_some() => {
                     if monitor.entry_queue.contains(&context.thread_id)
-                        || monitor.entry_queue.len() >= context.thread_count
+                        || monitor.entry_queue.len() >= context.contexts.len()
                         || monitor.entry_queue.try_reserve(1).is_err()
                     {
                         self.outcome =
@@ -11214,6 +11230,23 @@ impl IntMachine {
             let frame = &mut self.frames[current];
             frame.stack.push(Value::Long(millis));
             frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
+        if instruction.op == Op::SystemGc {
+            let (contexts, monitors) = scheduler.map_or((&[][..], &mut [][..]), |context| {
+                (context.contexts, &mut *context.monitors)
+            });
+            let plan = match self.plan_collection(contexts, monitors) {
+                Ok(plan) => plan,
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            if plan.reclaimed > 0 {
+                self.apply_collection(plan, monitors);
+            }
+            self.frames[current].position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
         if let Op::SessionCall(service) = instruction.op {
@@ -12498,6 +12531,7 @@ impl IntMachine {
             | Op::Call(_)
             | Op::SessionCall(_)
             | Op::CurrentTimeMillis
+            | Op::SystemGc
             | Op::MidletNotify(..)
             | Op::CallInstance(_)
             | Op::InitializeClass(_)
@@ -13662,7 +13696,7 @@ impl SchedulerMachine {
             let mut scheduler_context = SchedulerInstructionContext {
                 thread_id,
                 guest_thread,
-                thread_count: self.contexts.len(),
+                contexts: &self.contexts,
                 owns_monitor,
                 monitors: &mut self.monitors,
                 next_timer_sequence: &mut self.next_timer_sequence,

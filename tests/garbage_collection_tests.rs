@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::{
+    classfile::parse_class,
     execution::{
-        ExecutionError, IntMachine, IntProgram, SchedulerRunStop, SchedulerStep, Step, Value,
+        ExecutionError, HostObjectHandle, IntMachine, IntProgram, SchedulerRunStop, SchedulerStep,
+        SchedulerTerminalOutcome, SchedulerThreadState, Step, Value,
     },
     session::{CallbackEntry, HeadlessSession},
     surface::Surface,
 };
+use std::{io::Write, sync::OnceLock};
 
 const JAR: &[u8] = include_bytes!("fixtures/gc-proof-45_3.jar");
 const SESSION_JAR: &[u8] = include_bytes!("fixtures/gc-session-45_3.jar");
 const CLASS: &[u8] = b"GcSessionProof";
+const GUEST_GC: &[u8] = include_bytes!("fixtures/compiled/GuestGcProof.class");
 
 fn machine(class: &[u8], entry: &[u8]) -> IntMachine {
     IntMachine::new(IntProgram::prepare_class_bundle_from_jar(JAR, class, entry, b"()I").unwrap())
@@ -286,8 +290,7 @@ fn gc_timer_process_probe() {
     }
 }
 
-#[test]
-fn collected_heap_and_callback_timer_restore_in_a_different_process() {
+fn run_gc_process_probe(worker: &str) {
     let directory = std::env::temp_dir().join(format!(
         "j2me-gc-{}-{}",
         std::process::id(),
@@ -300,7 +303,7 @@ fn collected_heap_and_callback_timer_restore_in_a_different_process() {
     let image = directory.join("checkpoint");
     for mode in ["produce", "restore"] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "gc_timer_process_probe", "--nocapture"])
+            .args(["--exact", worker, "--nocapture"])
             .env("J2ME_GC_PROCESS_MODE", mode)
             .env("J2ME_GC_PROCESS_IMAGE", &image)
             .output()
@@ -320,4 +323,131 @@ fn collected_heap_and_callback_timer_restore_in_a_different_process() {
         std::fs::remove_file(path).unwrap();
     }
     std::fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn collected_heap_and_callback_timer_restore_in_a_different_process() {
+    run_gc_process_probe("gc_timer_process_probe");
+}
+
+#[test]
+fn guest_gc_collects_below_pressure_in_both_single_machine_preparers() {
+    let program = IntProgram::prepare_class_bundle_from_bytes(
+        &[GUEST_GC],
+        b"GuestGcProof",
+        b"direct",
+        b"()I",
+    )
+    .unwrap();
+    let class = parse_class(GUEST_GC).unwrap();
+    let singleton = IntProgram::prepare_reference_program(&class, b"direct", b"()I").unwrap();
+    for program in [program, singleton] {
+        let mut vm = IntMachine::new(program);
+        assert_eq!(vm.run(500), Some(42));
+        assert_eq!(vm.object_count(), 1);
+    }
+}
+
+fn guest_gc_session() -> HeadlessSession<'static> {
+    static ARCHIVE: OnceLock<Vec<u8>> = OnceLock::new();
+    let jar = ARCHIVE.get_or_init(|| {
+        let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+        let (entry, config) = archive.new_file("GuestGcProof.class").start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(GUEST_GC).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+        archive.finish().unwrap()
+    });
+    HeadlessSession::new(
+        jar,
+        &[
+            (b"GuestGcProof", b"collect", b"()I"),
+            (b"GuestGcProof", b"retainAcrossSleep", b"()I"),
+        ],
+        Surface::new(1, 1, 0).unwrap(),
+    )
+    .unwrap()
+}
+
+fn before_guest_gc(vm: &mut HeadlessSession<'_>) -> HostObjectHandle {
+    let mut discarded = None;
+    for _ in 0..200 {
+        match (discarded, vm.scheduler().static_field(b"discarded", b"[I")) {
+            (Some(handle), Some(Value::Null)) => return handle,
+            (_, Some(Value::Object(_))) => {
+                discarded = vm.scheduler().static_object_field(b"discarded", b"[I");
+            }
+            _ => {}
+        }
+        assert!(matches!(
+            vm.step(),
+            SchedulerStep::Advanced { .. } | SchedulerStep::TimerBlocked { .. }
+        ));
+    }
+    panic!("guest did not reach System.gc()");
+}
+
+#[test]
+fn guest_gc_process_probe() {
+    let Ok(mode) = std::env::var("J2ME_GC_PROCESS_MODE") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(std::env::var_os("J2ME_GC_PROCESS_IMAGE").unwrap());
+    let mut vm = guest_gc_session();
+    let discarded = if mode == "produce" {
+        let handle = before_guest_gc(&mut vm);
+        std::fs::write(&path, vm.checkpoint().unwrap()).unwrap();
+        std::fs::write(path.with_extension("pid"), std::process::id().to_string()).unwrap();
+        Some(handle)
+    } else {
+        assert_eq!(mode, "restore");
+        assert_ne!(
+            std::fs::read_to_string(path.with_extension("pid")).unwrap(),
+            std::process::id().to_string()
+        );
+        let image = std::fs::read(&path).unwrap();
+        vm.restore_checkpoint(&image).unwrap();
+        assert_eq!(vm.checkpoint().unwrap(), image);
+        None
+    };
+    assert_eq!(vm.scheduler().object_count(), 2);
+    assert_eq!(
+        vm.scheduler().thread_state(2),
+        Some(SchedulerThreadState::WaitingForTimer {
+            deadline: 1_000_000
+        })
+    );
+    assert!(matches!(
+        vm.step(),
+        SchedulerStep::Advanced { thread_id: 1, .. }
+    ));
+    assert_eq!(vm.scheduler().object_count(), 1);
+    if let Some(handle) = discarded {
+        assert_eq!(vm.scheduler().object_class_name(handle), None);
+    }
+    assert_eq!(
+        vm.drive(1_000_000, 1_000).unwrap(),
+        SchedulerRunStop::Complete
+    );
+    for (thread_id, answer) in [(1, 42), (2, 73)] {
+        assert_eq!(
+            vm.scheduler().thread_terminal_outcome(thread_id),
+            Some(SchedulerTerminalOutcome::Returned(answer))
+        );
+    }
+    let final_image = vm.checkpoint().unwrap();
+    if mode == "produce" {
+        std::fs::write(path.with_extension("expected"), final_image).unwrap();
+    } else {
+        assert_eq!(
+            final_image,
+            std::fs::read(path.with_extension("expected")).unwrap()
+        );
+    }
+}
+
+#[test]
+fn guest_gc_resumes_in_a_fresh_process_with_other_threads_roots() {
+    run_gc_process_probe("guest_gc_process_probe");
 }

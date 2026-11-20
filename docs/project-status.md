@@ -97,6 +97,9 @@ Windows MSVC.
 - `System.currentTimeMillis()` reads the session's signed Unix wall clock.
   A fresh process restores its fractional millisecond and resumes a guest
   `Thread.sleep` with independent timer pacing.
+- `System.gc()` collects discarded objects below allocation pressure.
+  A fresh process performs the requested collection and resumes a sleeping
+  thread with its local array intact.
 - [Checked I/O exceptions](cldc-library-coverage.md#checked-io-exceptions)
   support zero-argument and String construction, guest subclasses, and
   checked catch matching. A fresh process resumes `Throwable.getMessage()`
@@ -223,8 +226,9 @@ through a guest subclass and CLDC `Math.max(int, int)`. Preparation accepts
 a resolved virtual call with no concrete receiver class in the bundle.
 All three pass `Canvas.hasPointerMotionEvents()` through a guest subclass,
 then resolve CLDC `String(byte[])`, `String.lastIndexOf(int)` and
-`StringBuffer.append(char)`. Preparation passes
-`System.currentTimeMillis()` and now stops at `System.gc()`.
+`StringBuffer.append(char)`. Preparation also resolves
+`System.currentTimeMillis()` and `System.gc()`, then stops at MMAPI
+`Player.removePlayerListener(PlayerListener)`.
 The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.

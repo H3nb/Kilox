@@ -1268,7 +1268,7 @@ Automatic reclamation follows JVMS Second Edition
 [§3.5.3](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html);
 the marking algorithm and collection timing are independently chosen.
 
-Collection is an explicit `GarbageCollected { objects }` step before retrying
+Automatic collection is an explicit `GarbageCollected { objects }` step before retrying
 an allocation-capable instruction or issuing a screen Graphics record. It
 executes no guest instruction, leaves PCs, scheduler quantum and virtual time
 unchanged, and consumes one bounded run-loop work unit. Pause prevents this
@@ -1278,6 +1278,13 @@ live heap still reports `ObjectLimitExceeded` without changing the failing
 instruction's frames, heap or allocation counter. Payload and host allocation
 failures retain their explicit existing errors rather than claiming complete
 Java `OutOfMemoryError` behavior.
+
+CLDC `System.gc()` runs the same collector directly within the guest call.
+It traces the complete root set even when the heap is below its limits.
+The call consumes a regular instruction budget unit and returns void.
+The scheduler retains the other contexts and monitor roots while the call
+runs. A checkpoint before the call resumes the collection at the same PC.
+[CLDC 1.1 System.gc](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html#gc())
 
 Roots include every context's frames and immutable invocation receiver,
 including references in verifier-unusable locals, static fields, the launched

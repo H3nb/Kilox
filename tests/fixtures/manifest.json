@@ -2,6 +2,22 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/GuestGcProof.class",
+      "source": "java/GuestGcProof.java",
+      "source_sha256": "5e66886c20940c8d51fed6bc2c9d5aee751572e3359da2cb8bddada3106714a9",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC System.gc fixture with an unreachable array and a sleeping thread.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused,-serial -d target/system-gc-classes tests/fixtures/java/GuestGcProof.java; copy GuestGcProof.class to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 542,
+      "sha256": "731a6557c5aa85ad822c3c4026b287c8b60b836b48ed5046427a1a2be0b54eca",
+      "expected": "direct returns 42 with only the reachable array left. collect requests GC with two allocated arrays while retainAcrossSleep is blocked. Only the sleeping thread array survives and the roots return 42 and 73. Restoring before the request in a fresh process yields identical final checkpoint bytes.",
+      "specification": "CLDC 1.1 System.gc and Thread.sleep API contracts. Collector scheduling, object bounds and checkpoint format are Kilox policy."
+    },
+    {
       "path": "compiled/WallClockProof.class",
       "source": "java/WallClockProof.java",
       "source_sha256": "bce556f86c96747a013407d6c9fe3203f391c3008998b84e9903e40e235b5e86",
