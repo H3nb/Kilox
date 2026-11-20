@@ -34,6 +34,7 @@ mod list;
 mod math;
 mod media;
 mod multi_array;
+mod object_methods;
 mod package_input;
 mod print_stream;
 mod random;
@@ -7286,6 +7287,7 @@ fn build_class_environment(
     let media_listeners = media && media::listeners_referenced(class_files);
     boxed_integral::Kind::Long.register_if_used(&mut environment, class_files, media_listeners);
     boxed_integral::Kind::Int.register_if_used(&mut environment, class_files, false);
+    object_methods::register(&mut environment);
     if media {
         media::register(&mut environment, media_listeners);
     }
@@ -9067,25 +9069,28 @@ fn prepare_bundle_program(
                         symbolic_owner
                     };
                     let mut targets = Vec::new();
+                    let object_method = object_methods::supports(name, descriptor);
                     let receiver_classes = environment
                         .users
                         .iter()
                         .chain(environment.bootstrap.iter().filter(|c| {
-                            matches!(
-                                c.id,
-                                ClassId::StringBuffer
-                                    | ClassId::PackageInputStream
-                                    | ClassId::Vector
-                                    | ClassId::Random
-                                    | ClassId::PcmPlayer
-                                    | ClassId::Display
-                                    | ClassId::Form
-                                    | ClassId::StringItem
-                                    | ClassId::TextField
-                                    | ClassId::ChoiceGroup
-                                    | ClassId::List
-                                    | ClassId::Alert
-                            ) || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
+                            object_method
+                                || matches!(
+                                    c.id,
+                                    ClassId::StringBuffer
+                                        | ClassId::PackageInputStream
+                                        | ClassId::Vector
+                                        | ClassId::Random
+                                        | ClassId::PcmPlayer
+                                        | ClassId::Display
+                                        | ClassId::Form
+                                        | ClassId::StringItem
+                                        | ClassId::TextField
+                                        | ClassId::ChoiceGroup
+                                        | ClassId::List
+                                        | ClassId::Alert
+                                )
+                                || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayOutputStream
                                     && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayInputStream
@@ -9103,6 +9108,12 @@ fn prepare_bundle_program(
                                 || (checked_exception::is_getter(name, descriptor)
                                     && environment.is_throwable(c.id))
                         }))
+                        .chain(
+                            environment
+                                .typed_arrays
+                                .iter()
+                                .filter_map(|(info, _)| object_method.then_some(info)),
+                        )
                         .map(|info| info.id)
                         .collect::<Vec<_>>();
                     for receiver_class in receiver_classes {
@@ -9420,6 +9431,9 @@ fn enqueue_bundle_method(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
+    if let Some(result) = object_methods::enqueue(owner, member_index, queue, pc) {
+        return result;
+    }
     if let Some(kind) = boxed_integral::Kind::of_class(owner).filter(|_| member_index == 0) {
         return boxed_integral::enqueue(kind, queue, pc);
     }
@@ -18161,6 +18175,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                     || input_stream_reader::generated(method)
                     || method.owner == ClassId::Vector
                     || writer::generated(method)
+                    || object_methods::generated(method)
             })
             .count()
         + if input_stream_reader::uses(program) {
@@ -18291,6 +18306,7 @@ fn validate_checkpoint_state(
             || method.owner == ClassId::Reader
             || input_stream_reader::resumable_frame(method)
             || writer::resumable_frame(method)
+            || object_methods::generated(method)
             || method.owner == ClassId::DataInputStream
             || method.owner == ClassId::DataOutputStream
             || method.owner == ClassId::PrintStream
@@ -18716,6 +18732,7 @@ fn validate_scheduler_checkpoint_state(
                 || method.owner == ClassId::Reader
                 || input_stream_reader::resumable_frame(method)
                 || writer::resumable_frame(method)
+                || object_methods::generated(method)
                 || method.owner == ClassId::DataInputStream
                 || method.owner == ClassId::DataOutputStream
                 || method.owner == ClassId::PrintStream
@@ -20008,6 +20025,7 @@ fn validate_frame_invocation_receiver(
     if !string_buffer::valid_wrapper_receiver(frame, method, id)
         || !random::valid_wrapper_receiver(frame, method, id)
         || !vector::valid_wrapper_receiver(frame, method, id)
+        || !object_methods::valid_receiver(frame, method, id)
     {
         return Err(CheckpointError::InvalidFrame);
     }

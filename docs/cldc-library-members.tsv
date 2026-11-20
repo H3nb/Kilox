@@ -369,9 +369,9 @@ java.lang.NullPointerException	constructor	<init>	(Ljava/lang/String;)V	public		
 java.lang.NumberFormatException	constructor	<init>	()V	public			bootstrap-constructor	partial
 java.lang.NumberFormatException	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.Object	constructor	<init>	()V	public			bootstrap-constructor	partial
-java.lang.Object	method	equals	(Ljava/lang/Object;)Z	public			none	missing
+java.lang.Object	method	equals	(Ljava/lang/Object;)Z	public			guest-object-methods	partial
 java.lang.Object	method	getClass	()Ljava/lang/Class;	public final			none	missing
-java.lang.Object	method	hashCode	()I	public			none	missing
+java.lang.Object	method	hashCode	()I	public			guest-object-methods	partial
 java.lang.Object	method	notify	()V	public final			none	missing
 java.lang.Object	method	notifyAll	()V	public final			none	missing
 java.lang.Object	method	toString	()Ljava/lang/String;	public			none	missing

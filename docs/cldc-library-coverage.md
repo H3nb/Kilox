@@ -391,9 +391,21 @@ Null, invalid syntax, invalid radix and overflow raise
 restore boxed values through Object and wrapper-array references and preserve
 a caught parse fault with its trace across processes.
 
-Calls use the exact wrapper owner. Object-owned virtual dispatch and the
-integral `String.valueOf` overloads remain open. The same source-use and
-publication limitations apply.
+Equality and hashing also dispatch through `Object` to the Integer and Long
+overrides. The integral `String.valueOf` overloads remain open.
+
+## Object identity and virtual equality
+
+In closed bundles, the base `Object.equals` uses reference identity. The base
+`hashCode` uses the same stable VM identity as `System.identityHashCode`.
+Virtual calls reach guest overrides and the bound String, Integer and Long
+overrides. Inherited methods work on ordinary objects and arrays, including
+typed and nested arrays. Explicit superclass calls reach the base methods.
+An original fixture restores a pending virtual String equality call in a
+fresh process and checks null-receiver exceptions and virtual hashing.
+
+[CLDC 1.1 Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html)
+· [Object guest test](../tests/object_methods_guest.rs)
 
 ## Scalar Double conversion
 

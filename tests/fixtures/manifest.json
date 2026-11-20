@@ -2,6 +2,36 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/ObjectMethodsProof.class",
+      "source": "java/ObjectMethodsProof.java",
+      "source_sha256": "daf9cb13536a5d0fdfdac0086a0ea9a7619006f314f343a75e0fbd902b3492d6",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches ECJ input",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest fixture for CLDC Object equality and hash dispatch.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/object-methods-classes target/object-methods-input/ObjectMethodsProof.java; copy the three generated classes to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1048,
+      "sha256": "b466bf35f22d394b808eda49aed0d8a250cdcbdcaa67d318bd7db89969de02d3",
+      "classes": [
+        {
+          "path": "compiled/ObjectMethodsProof.class",
+          "sha256": "b466bf35f22d394b808eda49aed0d8a250cdcbdcaa67d318bd7db89969de02d3"
+        },
+        {
+          "path": "compiled/PlainKey.class",
+          "sha256": "6f2a815bdc78b164dd0a3eb98a52822e91dc66f8864bbc787e25ff0ed5610d08"
+        },
+        {
+          "path": "compiled/ValueKey.class",
+          "sha256": "409a8b64ca66f5d0bbce95db404d2f9ff18e6cfbcd150d80c5a0a1bf4a61b95c"
+        }
+      ],
+      "expected": "answer() returns 42 after checking inherited identity methods, array receivers, guest and platform overrides, explicit superclass calls, and a null receiver. A fresh process restores with String.equals active and reproduces the result.",
+      "specification": "Oracle CLDC 1.1 Object public API and version-specific JVM method dispatch."
+    },
+    {
       "path": "compiled/VectorProof.class",
       "source": "java/VectorProof.java",
       "source_sha256": "4f36d840fdb727f9a0c997da0862f83a705e8245e23df829fe185d56b6d268dc",
