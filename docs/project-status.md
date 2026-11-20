@@ -6,8 +6,8 @@ baselines. Consult live GitHub and local refs for current branch state.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. The application and test code at `480f074` passed formatting,
-strict all-target Clippy and 675 tests in the locked offline Cargo suite on
+runtime. The application and test code at `e450521` passed formatting,
+strict all-target Clippy and 678 tests in the locked offline Cargo suite on
 Windows MSVC.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
@@ -19,6 +19,12 @@ remain open. The guest
 `Random` binding supplies the seeded generator, protected dispatch and
 monitor behavior. A fresh process continues the same sequence from the
 checkpoint.
+
+Package-backed `Class.getResourceAsStream` keeps independent cursors and marks
+over shared verified bytes. An original MIDP 2.1 fixture reads a 1,738,360-byte
+DEFLATE entry and resumes both streams in a fresh process. Checkpoint restore
+rejects missing entries, length mismatches and out-of-bounds cursor and mark
+values before mutating the target session.
 
 - The [package launcher](architecture.md#2-boundary-of-responsibility)
   selects a numbered MIDlet from local JAR/JAD metadata. The composition
@@ -285,9 +291,13 @@ The archives have identical class bytes, with 14 initializer declarations
 across 236 classes. Six local pairs have advanced beyond resolution of
 `Player` or `PlayerListener` type identities.
 These three variants now fault during startup execution. Two reach the
-64-record object heap cap after collection. The other tries to open a
-1,738,360-byte JAR resource through `Class.getResourceAsStream`, which
-currently copies the resource into a guest array limited to 1,048,576 bytes.
+64-record object heap cap after collection. The third now opens a
+1,738,360-byte DEFLATE resource through `Class.getResourceAsStream` and stops
+at the application's own byte-array allocation of the same size at offset 19.
+The accepted VM still caps an individual array at 1,048,576 elements. A
+separate diagnostic build allowing this byte array within the existing 4 MiB
+aggregate limit advanced that variant to the same object-heap failure at
+offset 138 as the other two.
 The active Form sample again completes input, command dispatch, a fresh-process
 checkpoint and the pause/resume/destroy sequence. Another MIDP 2.0 pair still
 encounters `VideoControl`.
