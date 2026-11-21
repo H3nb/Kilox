@@ -26,6 +26,7 @@ mod form_render;
 mod game_canvas;
 mod game_canvas_binding;
 mod gc;
+mod hashtable;
 mod image_stream;
 mod input_stream_reader;
 mod java_thread;
@@ -809,6 +810,7 @@ enum Op {
     StringBufferInit(string_buffer::Constructor),
     Vector(vector::Call),
     VectorInit,
+    Hashtable(hashtable::Action),
     CommandCall(CommandCall),
     CommandInit(CommandConstructor),
     ByteIo(IoCall),
@@ -1060,6 +1062,7 @@ enum ClassId {
     Stack,
     EmptyStackException,
     VectorEnumeration,
+    Hashtable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1247,7 +1250,11 @@ fn check_guest_method_access(
     let flags = declaration.access_flags;
     let pointer_callback = declaring_owner == ClassId::Canvas
         && ui::is_pointer_callback((&declaration.name, &declaration.descriptor));
-    if !matches!(declaring_owner, ClassId::User(_) | ClassId::PrintStream) && !pointer_callback {
+    if !matches!(
+        declaring_owner,
+        ClassId::User(_) | ClassId::PrintStream | ClassId::Hashtable
+    ) && !pointer_callback
+    {
         reject_protected_guest_call(flags, pc)?;
     }
     if !member_is_accessible_from(environment, declaring_owner, flags, caller) {
@@ -1740,6 +1747,7 @@ impl ClassEnvironment {
                                 | ClassId::Vector
                                 | ClassId::Stack
                                 | ClassId::VectorEnumeration
+                                | ClassId::Hashtable
                                 | ClassId::Writer
                                 | ClassId::Reference
                                 | ClassId::WeakReference
@@ -1813,6 +1821,11 @@ impl ClassEnvironment {
                     self.bootstrap
                         .iter()
                         .filter(|class| matches!(class.id, ClassId::Layer | ClassId::Sprite)),
+                )
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| class.id == hashtable::CLASS),
                 )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
@@ -2958,6 +2971,7 @@ impl MethodProgram {
                                 | ClassId::InputStreamReader
                                 | ClassId::Vector
                                 | ClassId::Stack
+                                | ClassId::Hashtable
                                 | ClassId::Writer
                                 | ClassId::TextField
                                 | ClassId::ChoiceGroup
@@ -3195,6 +3209,12 @@ impl MethodProgram {
                 Op::VectorInit => vec![index + 1],
                 Op::Vector(call) => {
                     if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
+                Op::Hashtable(action) => {
+                    if let Some(result) = action.result() {
                         out.stack.push(verification_value_type(result));
                     }
                     vec![index + 1]
@@ -4673,6 +4693,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::InputStreamReader => Some(ClassId::Reader),
         ClassId::Vector | ClassId::VectorEnumeration | ClassId::Reference => Some(ClassId::Object),
         ClassId::Stack => Some(ClassId::Vector),
+        ClassId::Hashtable => Some(ClassId::Object),
         ClassId::WeakReference => Some(ClassId::Reference),
         ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
@@ -4811,6 +4832,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Vector
         | ClassId::Stack
         | ClassId::VectorEnumeration
+        | ClassId::Hashtable
         | ClassId::Reference
         | ClassId::WeakReference
         | ClassId::MidletStateChangeException
@@ -5097,6 +5119,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Vector => Some("java.util.Vector"),
         ClassId::VectorEnumeration => Some("org.kilox.internal.VectorEnumeration"),
         ClassId::Stack => Some("java.util.Stack"),
+        ClassId::Hashtable => Some("java.util.Hashtable"),
         ClassId::EmptyStackException => Some("java.util.EmptyStackException"),
         ClassId::Reference => Some("java.lang.ref.Reference"),
         ClassId::WeakReference => Some("java.lang.ref.WeakReference"),
@@ -7332,6 +7355,7 @@ fn build_class_environment(
 
     let mut environment = ClassEnvironment::bootstrap();
     vector::register(&mut environment, class_files);
+    hashtable::register(&mut environment, class_files);
     if random::referenced(class_files) {
         environment.enable_random();
     }
@@ -7795,6 +7819,7 @@ fn build_class_environment(
 
     boxed_integral::install_fields(&mut environment, &mut fields, static_slot)?;
     vector::install_fields(&mut environment, &mut fields)?;
+    hashtable::install_fields(&mut environment, &mut fields)?;
     vector::enumeration::install_fields(&mut environment, &mut fields)?;
     let input_stream_reader_referenced = input_stream_reader::referenced(class_files);
     reader::install_lock(
@@ -9170,6 +9195,7 @@ fn prepare_bundle_program(
                                         | ClassId::Vector
                                         | ClassId::Stack
                                         | ClassId::VectorEnumeration
+                                        | ClassId::Hashtable
                                         | ClassId::WeakReference
                                         | ClassId::Random
                                         | ClassId::PcmPlayer
@@ -9571,6 +9597,9 @@ fn enqueue_bundle_method(
     }
     if vector::is_class(owner) {
         return vector::enqueue(owner, member_index, queue, pc);
+    }
+    if owner == hashtable::CLASS {
+        return hashtable::enqueue(member_index, queue, pc);
     }
     if owner == ClassId::Reader {
         return reader::enqueue(member_index, queue, pc);
@@ -11845,6 +11874,7 @@ impl IntMachine {
                     || string_buffer::generated(method)
                     || random::generated(method)
                     || vector::generated(method)
+                    || hashtable::generated(method)
                 {
                     let Some(value) = self.frames[current].stack.last().copied() else {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
@@ -12665,10 +12695,14 @@ impl IntMachine {
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
-        if matches!(instruction.op, Op::VectorInit | Op::Vector(_)) {
+        if matches!(
+            instruction.op,
+            Op::VectorInit | Op::Vector(_) | Op::Hashtable(_)
+        ) {
             let result = match instruction.op {
                 Op::VectorInit => self.initialize_vector(current).map(|()| None),
                 Op::Vector(call) => self.call_vector(current, call),
+                Op::Hashtable(action) => self.call_hashtable(current, action),
                 _ => unreachable!(),
             };
             match result {
@@ -13636,6 +13670,7 @@ impl IntMachine {
             | Op::StringInit(_)
             | Op::StringBufferInit(_)
             | Op::VectorInit
+            | Op::Hashtable(_)
             | Op::Vector(_)
             | Op::CommandCall(_)
             | Op::CommandInit(_)
@@ -16058,6 +16093,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Stack => 115,
         ClassId::EmptyStackException => 116,
         ClassId::VectorEnumeration => 117,
+        ClassId::Hashtable => 118,
         ClassId::Writer => 98,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
@@ -16185,6 +16221,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         115 => environment
             .class(ClassId::Stack)
             .map(|_| ClassId::Stack)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        118 => environment
+            .class(ClassId::Hashtable)
+            .map(|_| ClassId::Hashtable)
             .ok_or(CheckpointError::InvalidObjectGraph),
         117 => environment
             .class(ClassId::VectorEnumeration)
@@ -18333,6 +18373,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                     || method.owner == ClassId::Reader
                     || input_stream_reader::generated(method)
                     || vector::is_class(method.owner)
+                    || method.owner == hashtable::CLASS
                     || writer::generated(method)
                     || object_methods::generated(method)
                     || reference::generated(method)
@@ -18473,6 +18514,7 @@ fn validate_checkpoint_state(
             || method.owner == ClassId::PrintStream
             || string_buffer::generated(method)
             || vector::generated(method)
+            || hashtable::generated(method)
             || random::generated(method)
             || checked_exception::is_generated_getter(method)
             || class_reflection::is_factory(method)
@@ -18901,6 +18943,7 @@ fn validate_scheduler_checkpoint_state(
                 || method.owner == ClassId::PrintStream
                 || string_buffer::generated(method)
                 || vector::generated(method)
+                || hashtable::generated(method)
                 || random::generated(method)
                 || checked_exception::is_generated_getter(method)
                 || class_reflection::is_factory(method)
@@ -18944,6 +18987,7 @@ fn validate_scheduler_checkpoint_state(
             if string_buffer::wrapper_holds_monitor(method, frame.position)
                 || random::wrapper_holds_monitor(method, frame.position)
                 || vector::wrapper_holds_monitor(method, frame.position)
+                || hashtable::wrapper_holds_monitor(method, frame.position)
             {
                 let receiver = frame
                     .invocation_receiver
@@ -19359,6 +19403,7 @@ fn validate_throwable_trace(
                 (ClassId::String, Op::StringInit(_))
                     | (ClassId::StringBuffer, Op::StringBufferInit(_))
                     | (ClassId::Vector, Op::VectorInit)
+                    | (ClassId::Hashtable, Op::Hashtable(hashtable::Action::Init))
             );
         let form_fault = index + 1 == trace.len()
             && matches!(instruction.op, Op::Form(call) if call.can_throw(object_class));
@@ -19379,6 +19424,7 @@ fn validate_throwable_trace(
             && method.owner != ClassId::PrintStream
             && !string_buffer::generated(method)
             && !vector::generated(method)
+            && !hashtable::generated(method)
             && !random::generated(method)
             && !game_canvas_binding::generated(method)
             && !layer_sprite::generated(method)
@@ -19481,6 +19527,7 @@ fn validate_throwable_trace(
                 Op::StringBufferInit(constructor) => constructor.can_throw(object_class),
                 Op::Vector(call) => call.can_throw(object_class),
                 Op::VectorInit => object_class == ClassId::IllegalArgumentException,
+                Op::Hashtable(action) => action.can_throw(object_class),
                 _ => false,
             };
             let implicit_command_fault = match instruction.op {
@@ -19663,7 +19710,8 @@ fn validate_object_graph(
     let mut string_buffer_bytes = 0usize;
     let mut image_bytes = 0usize;
     for object in objects {
-        if !vector::enumeration::valid(object) {
+        if !vector::enumeration::valid(object) || !hashtable::valid_object(program, object, objects)
+        {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if object.class == ClassId::Math
@@ -20204,6 +20252,7 @@ fn validate_frame_invocation_receiver(
     if !string_buffer::valid_wrapper_receiver(frame, method, id)
         || !random::valid_wrapper_receiver(frame, method, id)
         || !vector::valid_wrapper_receiver(frame, method, id)
+        || (hashtable::generated(method) && !vector::wrapper_receiver_matches(frame, method, id))
         || !object_methods::valid_receiver(frame, method, id)
         || !reference::valid_receiver(frame, method, id)
     {

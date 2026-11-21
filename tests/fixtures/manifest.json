@@ -2,6 +2,36 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/HashtableGuestProof.class",
+      "source": "java/HashtableGuestProof.java",
+      "source_sha256": "1d9dd7010557778386b7b00b1563b0d92d42e7a5a2013c1734af394b4cc834d1",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches ECJ input",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest Hashtable fixture and original key and Hashtable subclasses.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-serial -d tests/fixtures/compiled tests/fixtures/java/HashtableGuestProof.java",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 1372,
+      "sha256": "601fabd9ce05778b1ae979fdd7f84d93f2dbb16886857e3842689c932ff6e5e8",
+      "classes": [
+        {
+          "path": "compiled/HashtableGuestProof.class",
+          "sha256": "601fabd9ce05778b1ae979fdd7f84d93f2dbb16886857e3842689c932ff6e5e8"
+        },
+        {
+          "path": "compiled/HashtableGuestKey.class",
+          "sha256": "54566afaf45ae3f8f3dacf552432ca90b9eb28f3c810a4b79c6abfd237eed8a5"
+        },
+        {
+          "path": "compiled/CountingHashtable.class",
+          "sha256": "afc7a73f9d10d511dfa1192eb8bea04d36832e811ccc2c421f58374167b0fe98"
+        }
+      ],
+      "expected": "answer(), invalidArguments() and reentrantLookup() return 42. The fixture checks colliding keys and replacement, a protected rehash override, null key/value rejection, reentrant mutation, and a fresh-process checkpoint while guest equality is pending.",
+      "specification": "Oracle CLDC 1.1 Hashtable and Object.hashCode()/equals() public APIs."
+    },
+    {
       "path": "compiled/VectorEnumerationProof.class",
       "source": "java/VectorEnumerationProof.java",
       "source_sha256": "8978937afe33a002c9bae15526c9fbec983d9ebade35ca8a6de9c1e9ac8ea7f5",

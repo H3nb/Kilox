@@ -298,6 +298,10 @@ pub(super) fn virtual_site(
     let (parameters, return_type) = parse_reference_descriptor_in(descriptor, queue.environment)
         .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
     let object_method = stream == ClassId::Object && object_methods::supports(name, descriptor);
+    // Hashtable generates this call on its own receiver, so it can invoke its
+    // protected rehash method and any guest override.
+    let hashtable_rehash =
+        stream == ClassId::Hashtable && (name, descriptor) == (b"rehash", b"()V");
     let receivers: Vec<_> = queue
         .environment
         .users
@@ -305,6 +309,7 @@ pub(super) fn virtual_site(
         .chain(queue.environment.bootstrap.iter().filter(|class| {
             object_method
                 || stream == ClassId::Vector && vector::is_class(class.id)
+                || hashtable_rehash && class.id == ClassId::Hashtable
                 || matches!(
                     class.id,
                     ClassId::ByteArrayInputStream
@@ -346,8 +351,12 @@ pub(super) fn virtual_site(
         if declaration.access_flags & 0x0400 != 0 {
             continue;
         }
-        reject_protected_guest_call(declaration.access_flags, pc)?;
-        if declaration.access_flags & 1 == 0 {
+        if !hashtable_rehash {
+            reject_protected_guest_call(declaration.access_flags, pc)?;
+        }
+        if declaration.access_flags & 1 == 0
+            && !(hashtable_rehash && is_protected_method(declaration.access_flags))
+        {
             return Err(error(pc, PrepareErrorKind::InvalidMethodReference));
         }
         let target = enqueue_bundle_method(owner, index, queue, pc)?;

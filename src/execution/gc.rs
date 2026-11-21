@@ -35,8 +35,10 @@ pub(super) fn incomplete_cleanup(engine: &mut IntMachine) -> bool {
     engine.incomplete_scan_from = first.id.0;
     matches!(first.class, ClassId::User(_))
         || vector::is_class(first.class)
+        || first.class == hashtable::CLASS
         || incomplete.any(|object| {
-            matches!(object.class, ClassId::User(_)) || vector::is_class(object.class)
+            matches!(object.class, ClassId::User(_) | ClassId::Hashtable)
+                || vector::is_class(object.class)
         })
         || uses_strings(&engine.program)
         || string_buffer::uses(&engine.program)
@@ -106,6 +108,7 @@ pub(super) fn allocation_need(
             super::string_buffer::allocation_need(program, frame, objects)
         }
         Op::Vector(_) | Op::VectorInit => vector::allocation_need(instruction.op, frame, objects),
+        Op::Hashtable(action) => hashtable::allocation_need(action, frame, objects),
         Op::DoubleText(DoubleTextCall::ParseDouble) => Some(AllocationNeed::Object),
         Op::DoubleText(DoubleTextCall::ToString) => {
             // Covers a shortest binary64 spelling, including its sign and exponent.

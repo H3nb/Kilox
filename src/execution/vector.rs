@@ -235,11 +235,14 @@ pub(super) fn generated(method: &MethodProgram) -> bool {
 }
 
 pub(super) fn wrapper_holds_monitor(method: &MethodProgram, position: usize) -> bool {
-    generated(method)
-        && method.exception_handlers.first().is_some_and(|handler| {
-            (handler.start_pc..=handler.end_pc + 1).contains(&position)
-                || (handler.handler_index..=handler.handler_index + 2).contains(&position)
-        })
+    generated(method) && generated_wrapper_holds_monitor(method, position)
+}
+
+pub(super) fn generated_wrapper_holds_monitor(method: &MethodProgram, position: usize) -> bool {
+    method.exception_handlers.first().is_some_and(|handler| {
+        (handler.start_pc..=handler.end_pc + 1).contains(&position)
+            || (handler.handler_index..=handler.handler_index + 2).contains(&position)
+    })
 }
 
 pub(super) fn valid_wrapper_receiver(
@@ -247,9 +250,14 @@ pub(super) fn valid_wrapper_receiver(
     method: &MethodProgram,
     id: ObjectId,
 ) -> bool {
-    if !generated(method) {
-        return true;
-    }
+    !generated(method) || wrapper_receiver_matches(frame, method, id)
+}
+
+pub(super) fn wrapper_receiver_matches(
+    frame: &IntFrame,
+    method: &MethodProgram,
+    id: ObjectId,
+) -> bool {
     let receiver = Value::Object(id);
     frame.locals.first() == Some(&Some(receiver))
         && method
@@ -339,7 +347,7 @@ pub(super) fn enqueue(
     Ok(id)
 }
 
-fn synchronized_method(
+pub(super) fn synchronized_method(
     owner: ClassId,
     declaration: MethodDeclaration,
     parameters: Vec<ValueType>,
