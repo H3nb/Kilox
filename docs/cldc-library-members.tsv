@@ -580,7 +580,7 @@ java.util.Date	method	getTime	()J	public			none	missing
 java.util.Date	method	hashCode	()I	public			none	missing
 java.util.Date	method	setTime	(J)V	public			none	missing
 java.util.Date	method	toString	()Ljava/lang/String;	public			none	missing
-java.util.EmptyStackException	constructor	<init>	()V	public			none	missing
+java.util.EmptyStackException	constructor	<init>	()V	public			guest-stack	partial
 java.util.Enumeration	method	hasMoreElements	()Z	public			interface-dispatch	partial
 java.util.Enumeration	method	nextElement	()Ljava/lang/Object;	public	NoSuchElementException		interface-dispatch	partial
 java.util.Hashtable	constructor	<init>	()V	public			none	missing
@@ -608,12 +608,12 @@ java.util.Random	method	nextInt	()I	public			guest-random	partial
 java.util.Random	method	nextInt	(I)I	public			guest-random	partial
 java.util.Random	method	nextLong	()J	public			guest-random	partial
 java.util.Random	method	setSeed	(J)V	public			guest-random	partial
-java.util.Stack	constructor	<init>	()V	public			none	missing
-java.util.Stack	method	empty	()Z	public			none	missing
-java.util.Stack	method	peek	()Ljava/lang/Object;	public			none	missing
-java.util.Stack	method	pop	()Ljava/lang/Object;	public			none	missing
-java.util.Stack	method	push	(Ljava/lang/Object;)Ljava/lang/Object;	public			none	missing
-java.util.Stack	method	search	(Ljava/lang/Object;)I	public			none	missing
+java.util.Stack	constructor	<init>	()V	public			guest-stack	partial
+java.util.Stack	method	empty	()Z	public			guest-stack	partial
+java.util.Stack	method	peek	()Ljava/lang/Object;	public			guest-stack	partial
+java.util.Stack	method	pop	()Ljava/lang/Object;	public			guest-stack	partial
+java.util.Stack	method	push	(Ljava/lang/Object;)Ljava/lang/Object;	public			guest-stack	partial
+java.util.Stack	method	search	(Ljava/lang/Object;)I	public			guest-stack	partial
 java.util.TimeZone	constructor	<init>	()V	public			none	missing
 java.util.TimeZone	method	getAvailableIDs	()[Ljava/lang/String;	public static			none	missing
 java.util.TimeZone	method	getDefault	()Ljava/util/TimeZone;	public static			none	missing

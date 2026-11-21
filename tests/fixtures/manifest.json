@@ -2,6 +2,32 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/StackProof.class",
+      "source": "java/StackProof.java",
+      "source_sha256": "82d386ffe000d7fea44f276f59039194cba86c5d45a5bec79379fb1c48c40e09",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches ECJ input",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest behavior fixture for Stack and EmptyStackException.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/stack-classes target/stack-input/StackProof.java; copy both generated classes to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 842,
+      "sha256": "240d6984d656730ff1d39c2906912db087ab1edb05c7e790b2ff42b82d025cd3",
+      "classes": [
+        {
+          "path": "compiled/StackProof.class",
+          "sha256": "240d6984d656730ff1d39c2906912db087ab1edb05c7e790b2ff42b82d025cd3"
+        },
+        {
+          "path": "compiled/CountingStack.class",
+          "sha256": "da0866b225c6b0751d24cf4f1ca80af3708aacecfcc8494ee7e2267054e99d2c"
+        }
+      ],
+      "expected": "answer() returns 42 with LIFO identity, null entries, one-based search, inherited storage and virtual addElement, and null-message EmptyStackException. A fresh process resumes with nested Stack and Vector frames holding the same monitor and an equality call active.",
+      "specification": "Oracle CLDC 1.1 Stack and EmptyStackException public APIs."
+    },
+    {
       "path": "compiled/VectorSearchProof.class",
       "source": "java/VectorSearchProof.java",
       "source_sha256": "e759d3f998ecc5a8a0197da9484688a5451877a3c8d4d42403fa10aebc63b9c2",

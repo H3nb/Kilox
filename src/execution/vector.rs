@@ -5,6 +5,7 @@ use super::*;
 use byte_io::integer;
 
 mod search;
+mod stack;
 
 const CLASS: ClassId = ClassId::Vector;
 const NAME: &[u8] = b"java/util/Vector";
@@ -115,7 +116,15 @@ impl Call {
     }
 }
 
-pub(super) fn register(environment: &mut ClassEnvironment) {
+pub(super) fn is_class(id: ClassId) -> bool {
+    matches!(id, CLASS | stack::CLASS)
+}
+
+pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
+    let stack = form::references(classes, &[stack::NAME]);
+    if !stack && !form::references(classes, &[NAME]) {
+        return;
+    }
     environment.by_name.insert(NAME.to_vec(), CLASS);
     let methods = CONSTRUCTORS
         .iter()
@@ -151,6 +160,9 @@ pub(super) fn register(environment: &mut ClassEnvironment) {
             })
             .collect(),
     });
+    if stack {
+        stack::register(environment);
+    }
 }
 
 pub(super) fn install_fields(
@@ -195,11 +207,16 @@ pub(super) fn install_fields(
     class.declared_fields = (start..fields.len()).collect();
     class.instance_layout.clone_from(&class.declared_fields);
     class.instance_field_count = layout.len();
+    let layout = class.instance_layout.clone();
+    if let Some(stack) = environment.class_mut(stack::CLASS) {
+        stack.instance_field_count = layout.len();
+        stack.instance_layout = layout;
+    }
     Ok(())
 }
 
 pub(super) fn generated(method: &MethodProgram) -> bool {
-    method.owner == CLASS && !method.constructor
+    is_class(method.owner) && !method.constructor
 }
 
 pub(super) fn wrapper_holds_monitor(method: &MethodProgram, position: usize) -> bool {
@@ -230,13 +247,14 @@ pub(super) fn valid_wrapper_receiver(
 }
 
 pub(super) fn enqueue(
+    owner: ClassId,
     index: usize,
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
     let declaration = queue
         .environment
-        .class(CLASS)
+        .class(owner)
         .and_then(|class| class.methods.get(index))
         .cloned()
         .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
@@ -246,7 +264,9 @@ pub(super) fn enqueue(
     let (parameters, return_type) =
         parse_reference_descriptor_in(&declaration.descriptor, queue.environment)
             .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
-    let method = if declaration.name == b"<init>" {
+    let method = if owner == stack::CLASS {
+        stack::build(declaration, parameters, return_type, queue, pc)?
+    } else if declaration.name == b"<init>" {
         let mut method = bootstrap_super_constructor(CLASS, 1);
         method.max_locals += parameters.len();
         method.parameters = parameters;
@@ -278,6 +298,7 @@ pub(super) fn enqueue(
             .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
         let exception = parameters.len() + 1;
         synchronized_method(
+            CLASS,
             declaration,
             parameters,
             return_type,
@@ -294,14 +315,15 @@ pub(super) fn enqueue(
     queue.methods.push(Some(method));
     queue
         .environment
-        .class_mut(CLASS)
-        .expect("registered Vector")
+        .class_mut(owner)
+        .expect("registered Vector family")
         .methods[index]
         .program_method = Some(id);
     Ok(id)
 }
 
 fn synchronized_method(
+    owner: ClassId,
     declaration: MethodDeclaration,
     parameters: Vec<ValueType>,
     return_type: ReturnType,
@@ -339,7 +361,7 @@ fn synchronized_method(
         max_locals: exception + 1,
         parameters,
         return_type,
-        owner: CLASS,
+        owner,
         access_flags: declaration.access_flags,
         is_static: false,
         constructor: false,

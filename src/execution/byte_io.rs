@@ -304,6 +304,7 @@ pub(super) fn virtual_site(
         .iter()
         .chain(queue.environment.bootstrap.iter().filter(|class| {
             object_method
+                || stream == ClassId::Vector && vector::is_class(class.id)
                 || matches!(
                     class.id,
                     ClassId::ByteArrayInputStream

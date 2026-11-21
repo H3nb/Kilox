@@ -7,6 +7,7 @@ const GET_MESSAGE: &[u8] = b"getMessage";
 const GET_MESSAGE_DESCRIPTOR: &[u8] = b"()Ljava/lang/String;";
 const MESSAGE_CONSTRUCTOR: &[u8] = b"(Ljava/lang/String;)V";
 const NO_SUCH_ELEMENT: &[u8] = b"java/util/NoSuchElementException";
+const EMPTY_STACK: &[u8] = b"java/util/EmptyStackException";
 
 pub(super) fn is_class(class: ClassId) -> bool {
     matches!(
@@ -15,6 +16,7 @@ pub(super) fn is_class(class: ClassId) -> bool {
             | ClassId::EofException
             | ClassId::UtfDataFormatException
             | ClassId::NoSuchElementException
+            | ClassId::EmptyStackException
     ) || is_reflection_class(class)
 }
 
@@ -39,6 +41,13 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
     .then_some((
         ClassId::NoSuchElementException,
         NO_SUCH_ELEMENT,
+        ClassId::RuntimeException,
+    ));
+    let empty_stack = (environment.class(ClassId::Stack).is_some()
+        || form::references(classes, &[EMPTY_STACK]))
+    .then_some((
+        ClassId::EmptyStackException,
+        EMPTY_STACK,
         ClassId::RuntimeException,
     ));
     for (id, name, parent) in [
@@ -70,6 +79,7 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
     ]
     .into_iter()
     .chain(no_such_element)
+    .chain(empty_stack)
     {
         environment.by_name.insert(name.to_vec(), id);
         environment.bootstrap.push(ClassInfo {
@@ -85,6 +95,11 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
             declared_fields: Vec::new(),
             methods: [b"()V".as_slice(), MESSAGE_CONSTRUCTOR]
                 .into_iter()
+                .take(if id == ClassId::EmptyStackException {
+                    1
+                } else {
+                    2
+                })
                 .map(|descriptor| MethodDeclaration {
                     name: b"<init>".to_vec(),
                     descriptor: descriptor.to_vec(),

@@ -1051,6 +1051,8 @@ enum ClassId {
     Vector,
     Reference,
     WeakReference,
+    Stack,
+    EmptyStackException,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1729,6 +1731,7 @@ impl ClassEnvironment {
                                 | ClassId::Reader
                                 | ClassId::InputStreamReader
                                 | ClassId::Vector
+                                | ClassId::Stack
                                 | ClassId::Writer
                                 | ClassId::Reference
                                 | ClassId::WeakReference
@@ -1793,6 +1796,9 @@ impl ClassEnvironment {
                         .iter()
                         .filter(|class| reference::is_class(class.id)),
                 )
+                .chain(self.bootstrap.iter().filter(|class| {
+                    matches!(class.id, ClassId::Stack | ClassId::EmptyStackException)
+                }))
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
@@ -2929,6 +2935,7 @@ impl MethodProgram {
                                 | ClassId::BoxedInteger
                                 | ClassId::InputStreamReader
                                 | ClassId::Vector
+                                | ClassId::Stack
                                 | ClassId::Writer
                                 | ClassId::TextField
                                 | ClassId::ChoiceGroup
@@ -4633,6 +4640,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::InputStream | ClassId::Reader | ClassId::Writer => Some(ClassId::Object),
         ClassId::InputStreamReader => Some(ClassId::Reader),
         ClassId::Vector | ClassId::Reference => Some(ClassId::Object),
+        ClassId::Stack => Some(ClassId::Vector),
         ClassId::WeakReference => Some(ClassId::Reference),
         ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
@@ -4667,6 +4675,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::IllegalStateException
         | ClassId::ArithmeticException
         | ClassId::NoSuchElementException
+        | ClassId::EmptyStackException
         | ClassId::ClassCastException => Some(ClassId::RuntimeException),
     }
 }
@@ -4766,6 +4775,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Runnable
         | ClassId::Enumeration
         | ClassId::Vector
+        | ClassId::Stack
         | ClassId::Reference
         | ClassId::WeakReference
         | ClassId::MidletStateChangeException
@@ -4799,6 +4809,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::IllegalArgumentException
         | ClassId::NumberFormatException
         | ClassId::NoSuchElementException
+        | ClassId::EmptyStackException
         | ClassId::IoException
         | ClassId::EofException
         | ClassId::UtfDataFormatException
@@ -5047,6 +5058,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Enumeration => Some("java.util.Enumeration"),
         ClassId::NoSuchElementException => Some("java.util.NoSuchElementException"),
         ClassId::Vector => Some("java.util.Vector"),
+        ClassId::Stack => Some("java.util.Stack"),
+        ClassId::EmptyStackException => Some("java.util.EmptyStackException"),
         ClassId::Reference => Some("java.lang.ref.Reference"),
         ClassId::WeakReference => Some("java.lang.ref.WeakReference"),
         ClassId::Class => Some("java.lang.Class"),
@@ -7272,9 +7285,7 @@ fn build_class_environment(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
-    if form::references(class_files, &[b"java/util/Vector"]) {
-        vector::register(&mut environment);
-    }
+    vector::register(&mut environment, class_files);
     if random::referenced(class_files) {
         environment.enable_random();
     }
@@ -9098,6 +9109,7 @@ fn prepare_bundle_program(
                                     ClassId::StringBuffer
                                         | ClassId::PackageInputStream
                                         | ClassId::Vector
+                                        | ClassId::Stack
                                         | ClassId::WeakReference
                                         | ClassId::Random
                                         | ClassId::PcmPlayer
@@ -9493,8 +9505,8 @@ fn enqueue_bundle_method(
     if owner == ClassId::InputStreamReader {
         return input_stream_reader::enqueue(member_index, queue, pc);
     }
-    if owner == ClassId::Vector {
-        return vector::enqueue(member_index, queue, pc);
+    if vector::is_class(owner) {
+        return vector::enqueue(owner, member_index, queue, pc);
     }
     if owner == ClassId::Reader {
         return reader::enqueue(member_index, queue, pc);
@@ -15960,6 +15972,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Reference => 99,
         ClassId::WeakReference => 100,
         ClassId::Vector => 109,
+        ClassId::Stack => 115,
+        ClassId::EmptyStackException => 116,
         ClassId::Writer => 98,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
@@ -16083,6 +16097,14 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         100 => environment
             .class(ClassId::WeakReference)
             .map(|_| ClassId::WeakReference)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        115 => environment
+            .class(ClassId::Stack)
+            .map(|_| ClassId::Stack)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        116 => environment
+            .class(ClassId::EmptyStackException)
+            .map(|_| ClassId::EmptyStackException)
             .ok_or(CheckpointError::InvalidObjectGraph),
         109 => environment
             .class(ClassId::Vector)
@@ -18205,7 +18227,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                 byte_input::is_class(method.owner)
                     || method.owner == ClassId::Reader
                     || input_stream_reader::generated(method)
-                    || method.owner == ClassId::Vector
+                    || vector::is_class(method.owner)
                     || writer::generated(method)
                     || object_methods::generated(method)
                     || reference::generated(method)

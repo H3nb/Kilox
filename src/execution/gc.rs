@@ -33,8 +33,11 @@ pub(super) fn incomplete_cleanup(engine: &mut IntMachine) -> bool {
         return false;
     };
     engine.incomplete_scan_from = first.id.0;
-    matches!(first.class, ClassId::User(_) | ClassId::Vector)
-        || incomplete.any(|object| matches!(object.class, ClassId::User(_) | ClassId::Vector))
+    matches!(first.class, ClassId::User(_))
+        || vector::is_class(first.class)
+        || incomplete.any(|object| {
+            matches!(object.class, ClassId::User(_)) || vector::is_class(object.class)
+        })
         || uses_strings(&engine.program)
         || string_buffer::uses(&engine.program)
         || random::has_state_field(&engine.program.fields)

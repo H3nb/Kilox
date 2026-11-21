@@ -173,6 +173,7 @@ impl Search {
         let done = ops.len();
         patch_target(&mut ops, found_result, done);
         Ok(synchronized_method(
+            CLASS,
             declaration,
             parameters,
             ReturnType::Int,
