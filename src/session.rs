@@ -21,6 +21,7 @@ pub(crate) use timeline::InputEvent;
 pub use timeline::{KeyInput, PointerInput, SessionTimeline, TimedInput, TimelineError};
 
 use std::borrow::Cow;
+use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 
@@ -79,6 +80,51 @@ pub enum SessionError {
     AllocationFailed,
 }
 
+/// One bounded HTTP request issued by a guest `HttpConnection`.
+///
+/// The host adapter must enforce both `deadline` and `max_response_bytes` while
+/// using its own transport, must release all native resources before returning,
+/// and must not re-enter the VM. This value is transient and is never
+/// checkpointed. A restored checkpoint taken before the response was committed
+/// can repeat the GET if the process stopped after the server received it.
+#[derive(Debug)]
+pub struct HttpRequest {
+    pub method: &'static str,
+    pub url: String,
+    pub max_response_bytes: usize,
+    pub deadline: Instant,
+}
+
+/// Fully buffered, native-resource-free HTTP response returned to the VM.
+/// Response header fields are not exposed by this experimental bridge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    /// `None` represents a response whose status line could not be parsed.
+    pub status_code: Option<u16>,
+    pub status_message: Option<String>,
+    pub body: Vec<u8>,
+}
+
+/// Failure reported by an explicitly attached HTTP transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpTransportError {
+    /// The host policy denied this request.
+    Denied,
+    /// The host transport reached its configured deadline.
+    TimedOut,
+    /// A transport or protocol error occurred.
+    Failed,
+}
+
+/// Explicit host-provided HTTP transport. There is no ambient network fallback.
+/// The VM records a completed response in guest state, so restoring a checkpoint
+/// taken after that point does not repeat the request. Exactly-once server-side
+/// effects are not guaranteed if an earlier checkpoint is restored.
+pub trait HttpTransport {
+    /// Perform the bounded request and return the complete response.
+    fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError>;
+}
+
 /// An isolated scheduler, raster, records and input timeline backed by one JAR.
 ///
 /// Package reads and raster operations are available to the embedding host.
@@ -95,6 +141,7 @@ pub struct HeadlessSession<'a> {
     timeline: SessionTimeline,
     wall_clock: Option<WallClock>,
     streams: ResourceStreams<'a>,
+    http_transport: Option<Box<dyn HttpTransport>>,
     pacing: Pacing,
     paused: bool,
 }
@@ -292,6 +339,7 @@ impl<'a> HeadlessSession<'a> {
             timeline: SessionTimeline::default(),
             wall_clock,
             streams: ResourceStreams::default(),
+            http_transport: None,
             pacing: Pacing::default(),
             paused: false,
         })
@@ -311,6 +359,18 @@ impl<'a> HeadlessSession<'a> {
     /// Releases an open stream and its share of the expanded byte budget.
     pub fn close_resource_stream(&mut self, handle: i32) -> Result<(), ResourceStreamError> {
         self.streams.close(handle)
+    }
+
+    /// Attaches an explicit, synchronous HTTP adapter. No transport is used
+    /// unless the embedding calls this method.
+    pub fn set_http_transport<T: HttpTransport + 'static>(&mut self, transport: T) {
+        self.http_transport = Some(Box::new(transport));
+    }
+
+    /// Removes the explicit HTTP adapter. Buffered guest responses remain
+    /// usable; an unopened HTTP connection will be denied when it first sends.
+    pub fn clear_http_transport(&mut self) {
+        self.http_transport = None;
     }
 
     /// Activates a visible Canvas, Form, List or Alert command for the run or step driver.
@@ -759,6 +819,7 @@ impl<'a> HeadlessSession<'a> {
             streams: &mut self.streams,
             timeline: &mut self.timeline,
             wall_clock: self.wall_clock,
+            http_transport: self.http_transport.as_deref_mut(),
             midlet,
         };
         self.scheduler.step_with_session(Some(&mut services))
@@ -786,6 +847,7 @@ impl<'a> HeadlessSession<'a> {
             streams: &mut self.streams,
             timeline: &mut self.timeline,
             wall_clock: self.wall_clock,
+            http_transport: self.http_transport.as_deref_mut(),
             midlet,
         };
         self.scheduler.run_with_session(budget, &mut services)
@@ -913,12 +975,14 @@ impl<'a> HeadlessSession<'a> {
         self.timeline = candidate.timeline;
         self.wall_clock = candidate.wall_clock;
         self.streams = candidate.streams;
+        // The adapter is transient host authority, not checkpoint state.
+        // Restore keeps the target's currently attached transport.
         self.pacing.reset_fraction();
         Ok(())
     }
 }
 
-struct ServiceState<'a, 'jar> {
+struct ServiceState<'a, 'jar, 'transport> {
     surface: Option<&'a mut Surface>,
     records: &'a mut SessionRecords,
     record_slot: &'a mut Option<RecordSlot>,
@@ -928,6 +992,7 @@ struct ServiceState<'a, 'jar> {
     streams: &'a mut ResourceStreams<'jar>,
     timeline: &'a mut SessionTimeline,
     wall_clock: Option<WallClock>,
+    http_transport: Option<&'transport mut (dyn HttpTransport + 'static)>,
     midlet: Option<&'a mut midlet::Lifecycle>,
 }
 
@@ -946,7 +1011,14 @@ fn apply_rms_mutation(
     }
 }
 
-impl SessionServiceHandler for ServiceState<'_, '_> {
+impl SessionServiceHandler for ServiceState<'_, '_, '_> {
+    fn http_request(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError> {
+        self.http_transport
+            .as_deref_mut()
+            .ok_or(HttpTransportError::Denied)?
+            .perform(request)
+    }
+
     fn app_property(&self, key: &[u16]) -> Option<&str> {
         self.app_properties.get_units(key)
     }

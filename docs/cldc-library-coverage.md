@@ -1032,15 +1032,17 @@ implementation is added by this inventory.
 ## Generic Connection Framework binding dependencies
 
 The ten baseline [javax.microedition.io types](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/package-summary.html)
-contribute 38 declarations, all still missing backend and guest bindings.
-Datagram inherits DataInput/DataOutput; stream interfaces inherit their parent
-connection members. Those inherited declarations are not duplicated.
+contribute 38 declarations. Most remain missing backend and guest bindings.
+An experimental MIDP 2.0 HTTP GET subset binds Connector and the stream/content
+interfaces it needs; this does not complete the CLDC GCF inventory. Datagram
+inherits DataInput/DataOutput; stream interfaces inherit their parent connection
+members. Those inherited declarations are not duplicated.
 
 | Scope / primary API | Required integration and limits |
 | --- | --- |
-| [Connector](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/Connector.html) | Define protocol-handler availability, access policy, requested mode/timeout handling and VM-owned connection identity. Its convenience methods also need java.io wrappers and correct underlying connection dispatch. No real host resource is opened by the inventory. |
+| [Connector](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/Connector.html) | The experimental MIDP HTTP slice accepts bounded absolute ASCII `http://` URLs with DNS or bracketed IPv6 hosts, in READ or READ_WRITE mode, and creates a checkpointable guest identity. A request is issued only through an explicitly attached synchronous host adapter; no adapter means denial. The adapter receives a fixed 10-second deadline and 1 MiB body limit. Other GCF protocols, convenience stream methods, and full protocol permission handling remain unsupported. |
 | [Datagram](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/Datagram.html) / [DatagramConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/DatagramConnection.html) | Model byte[] data, offsets, length, address and data-input/output cursor with bounded validation and documented sharing/copy behavior. Concrete protocol/address syntax is profile-defined; declaration availability does not implement any transport. Inherited DataInput/DataOutput contracts, including data UTF, still apply. |
-| [InputConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/InputConnection.html) / [OutputConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/OutputConnection.html) / [ContentConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/ContentConnection.html) | Supply guest stream/String identities and connection-backed lifecycle. ContentConnection declares getType/getEncoding/getLength independently of java.io Reader/Writer. [StreamConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/StreamConnection.html) combines the input/output interfaces with zero own members. Its single-stream example is descriptive, rather than a universal requirement. |
+| [InputConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/InputConnection.html) / [OutputConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/OutputConnection.html) / [ContentConnection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/ContentConnection.html) | The HTTP slice buffers a bounded response body and checkpoints its guest input stream and cursor. It supports status code/message, URL components, GET, body length, and input-stream reads. Only the `GET`, `HEAD`, `POST` string constants and `HTTP_OK` status constant are bound. Calls for request properties, response headers/dates, content type/encoding, and output streams are rejected during preparation; no synthetic header or content metadata is returned. Other request methods are outside this slice. The stream/content binding remains incomplete outside that slice. |
 | [StreamConnectionNotifier](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/StreamConnectionNotifier.html) / [Connection](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/Connection.html) | acceptAndOpen and receive can block. Stream/send/close operations can produce external effects. Define suspension, partial transfer, cancellation/timeout and host recovery/replay before claiming checkpoint continuation. Native connections/OS descriptors are not durable guest identities. |
 
 The baseline Connector page already documents SecurityException for prohibited
@@ -1049,5 +1051,7 @@ handler access. That does not add the permission classes proposed in the
 clauses name IOException; subclasses such as ConnectionNotFoundException and
 unchecked security failures do not contradict that declaration. Protocol
 support and access rights require their own applicable profile/host contracts.
-No MIDP HttpConnection/SocketConnection, file API or 1.1.1 permission surface is
-silently added to this CLDC 1.1 inventory.
+This experimental MIDP 2.0 slice follows the public [HttpConnection API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/io/HttpConnection.html)
+for its selected methods; the host adapter's opt-in is project policy, not the
+MIDP suite permission system. It does not add SocketConnection, file APIs, or a
+1.1.1 permission surface to the CLDC 1.1 inventory.

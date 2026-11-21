@@ -2,8 +2,8 @@
 //! Single-MIDlet lifecycle control for the local bootstrap subset.
 
 use super::{
-    CallbackArgument, HeadlessSession, RecordSlot, RecordSlotError, SessionError, SpeedError,
-    TimelineError,
+    CallbackArgument, HeadlessSession, HttpTransport, RecordSlot, RecordSlotError, SessionError,
+    SpeedError, TimelineError,
 };
 use crate::descriptor::{
     open_suite_archive, ApplicationDescriptor, DescriptorError, PackageMatchError, SUITE_IDENTITY,
@@ -344,6 +344,16 @@ impl<'a> MidletRuntime<'a> {
     /// Read-only access prevents bypassing lifecycle ordering through raw hooks.
     pub fn session(&self) -> &HeadlessSession<'a> {
         &self.session
+    }
+
+    /// Attaches an explicit HTTP adapter for guest GCF requests.
+    pub fn set_http_transport<T: HttpTransport + 'static>(&mut self, transport: T) {
+        self.session.set_http_transport(transport);
+    }
+
+    /// Removes the adapter. Buffered guest responses remain usable.
+    pub fn clear_http_transport(&mut self) {
+        self.session.clear_http_transport();
     }
 
     /// Attaches a durable host record slot to this MIDlet session.
@@ -778,6 +788,7 @@ impl<'a> MidletRuntime<'a> {
             .ensure_candidate_records_durable(&candidate.records)
             .map_err(MidletError::Session)?;
         candidate.record_slot = self.session.record_slot.take();
+        candidate.http_transport = self.session.http_transport.take();
         self.session = candidate;
         self.lifecycle = lifecycle;
         self.fault = None;

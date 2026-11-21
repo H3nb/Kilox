@@ -360,6 +360,14 @@ request may safely be reissued. Network sends, purchases or external file
 writes are not undone by rewinding local memory. Checkpoint refusal must be
 reported; do not silently omit a resource or hang indefinitely waiting for it.
 
+The experimental MIDP HTTP GET bridge uses a synchronous host adapter. A
+checkpoint cannot be taken from inside the adapter call. Once it returns, the
+status, bounded response body, and stream cursor are guest-owned checkpoint
+state; restoring a checkpoint with that committed response does not send again.
+Restoring an earlier checkpoint after a process failure between the external
+request and the next checkpoint can repeat the GET. This is at-least-once
+delivery across that failure window, not an exactly-once server transaction.
+
 ## 11. Time, replay and persistent storage
 
 The initial deterministic envelope is a fixed semantics/build version, guest

@@ -43,6 +43,7 @@ pub(super) fn incomplete_cleanup(engine: &mut IntMachine) -> bool {
         || uses_strings(&engine.program)
         || string_buffer::uses(&engine.program)
         || random::has_state_field(&engine.program.fields)
+        || http_connection::uses(&engine.program)
         || byte_io::uses(&engine.program)
         || byte_input::uses(&engine.program)
 }
@@ -63,6 +64,19 @@ pub(super) fn allocation_need(
         return Some(AllocationNeed::Object);
     }
     match instruction.op {
+        Op::HttpCall(call) => http_connection::allocation_need(machine, frame, call),
+        Op::GetStatic(field) => http_connection::static_string(&program.fields[field])
+            .map(|text| AllocationNeed::String(text.len() * 2)),
+        Op::CallInstance(site) if http_connection::uses(program) => program
+            .call_sites
+            .get(site)
+            .and_then(|site| {
+                site.targets.iter().find_map(|(_, target)| {
+                    http_connection::native_call(&program.methods[*target])
+                        .map(|call| http_connection::allocation_need(machine, frame, call))
+                })
+            })
+            .flatten(),
         Op::ByteIo(_) | Op::ByteIoInit(_) | Op::CallInstance(_) if byte_io::uses(program) => {
             Some(byte_io::allocation_need(program, frame, objects))
         }

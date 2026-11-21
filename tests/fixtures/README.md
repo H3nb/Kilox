@@ -2481,3 +2481,34 @@ construction using an injected guest wall clock, and Random state restored
 between separate test processes. `tests/random_guest_tests.rs` drives these
 cases. The outputs are behavior expectations for this VM, not Java ME
 conformance evidence.
+
+## MIDP 2.0 HTTP GET fixture
+
+`midp-http-get-45_3.jar` contains only the original `HttpGetProof.class`.
+The local GCF and `HttpConnection` declarations under `api-http/` are
+compile-only and are not packaged. The manifest records normalized source,
+API declaration, generator, class and JAR hashes. Rebuild with ECJ 3.26.0 and
+Microsoft OpenJDK 17.0.20:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/http-get-classes tests/fixtures/java/HttpGetProof.java tests/fixtures/api-http/javax/microedition/io/Connection.java tests/fixtures/api-http/javax/microedition/io/InputConnection.java tests/fixtures/api-http/javax/microedition/io/OutputConnection.java tests/fixtures/api-http/javax/microedition/io/StreamConnection.java tests/fixtures/api-http/javax/microedition/io/ContentConnection.java tests/fixtures/api-http/javax/microedition/io/HttpConnection.java tests/fixtures/api-http/javax/microedition/io/Connector.java tests/fixtures/api-http/javax/microedition/io/ConnectionNotFoundException.java
+python tests/fixtures/generate_http_get.py target/http-get-classes
+```
+
+`tests/http_connection_tests.rs` attaches only in-memory test transports; these
+tests never access a network. The guest checks HTTP URL decomposition, delayed
+request dispatch, the response status/message/body and stream cursor, denial
+without an attached adapter, and unsupported schemes/modes. A fresh OS process
+restores the partially read body and cursor and confirms that it does not call
+the replacement transport. A separate host-boundary test rejects a body larger
+than the 1 MiB limit.
+
+This fixture covers a limited MIDP 2.0 `HttpConnection` GET subset. Calls for
+response headers/dates, content type/encoding, request properties, and output
+streams are rejected during preparation; they do not return synthetic missing
+metadata. Methods other than GET are outside this slice. The adapter runs synchronously; the
+committed response is checkpointed, but restoring an older image after a
+process failure between server receipt and the next checkpoint can repeat a
+GET. This proves local response recovery, not exactly-once delivery or MIDP
+conformance. Contract sources are the public [CLDC 1.1 Connector API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/Connector.html)
+and [MIDP 2.0 HttpConnection API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/io/HttpConnection.html).

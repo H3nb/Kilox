@@ -27,6 +27,7 @@ mod game_canvas;
 mod game_canvas_binding;
 mod gc;
 mod hashtable;
+mod http_connection;
 mod image_stream;
 mod input_stream_reader;
 mod java_thread;
@@ -158,6 +159,10 @@ const SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION: u16 = 48;
 const SCHEDULER_RANDOM_RUNTIME_VERSION: u16 = 49;
 const SCHEDULER_PACKAGE_INPUT_RUNTIME_VERSION: u16 = 50;
 const SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION: u16 = 52;
+const SCHEDULER_HTTP_RUNTIME_VERSION: u16 = 54;
+const SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION: u16 = 55;
+const SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION: u16 = 56;
+const SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION: u16 = 57;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -377,6 +382,12 @@ impl SessionService {
 
 pub(crate) trait SessionServiceHandler {
     fn now_nanos(&self) -> u64;
+    fn http_request(
+        &mut self,
+        _request: &crate::session::HttpRequest,
+    ) -> Result<crate::session::HttpResponse, crate::session::HttpTransportError> {
+        Err(crate::session::HttpTransportError::Denied)
+    }
     fn current_time_millis(&self) -> Option<i64> {
         None
     }
@@ -814,6 +825,7 @@ enum Op {
     CommandCall(CommandCall),
     CommandInit(CommandConstructor),
     ByteIo(IoCall),
+    HttpCall(http_connection::Call),
     ByteIoInit(IoMethod),
     ByteInputInit(byte_input::Constructor),
     DataInputDecode(data_input::Decode),
@@ -1063,6 +1075,17 @@ enum ClassId {
     EmptyStackException,
     VectorEnumeration,
     Hashtable,
+    Connection,
+    InputConnection,
+    OutputConnection,
+    StreamConnection,
+    ContentConnection,
+    HttpConnection,
+    HttpConnectionImpl,
+    Connector,
+    HttpInputStream,
+    SecurityException,
+    ConnectionNotFoundException,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1729,6 +1752,7 @@ impl ClassEnvironment {
                 .chain(&self.users)
                 .filter(|component| {
                     !checked_exception::is_class(component.id)
+                        && !http_connection::is_class(component.id)
                         && !byte_input::is_class(component.id)
                         && !data_input::is_class(component.id)
                         && !data_output::is_class(component.id)
@@ -3418,6 +3442,30 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::HttpCall(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if let Some(receiver_class) = call.receiver_class() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            ValueType::Reference(receiver_class),
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
                 Op::DataInputDecode(kind) => {
                     let (input, output) = kind.types();
                     if self.owner != ClassId::DataInputStream
@@ -4638,6 +4686,12 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Object
         | ClassId::Runnable
         | ClassId::Enumeration
+        | ClassId::Connection
+        | ClassId::InputConnection
+        | ClassId::OutputConnection
+        | ClassId::StreamConnection
+        | ClassId::ContentConnection
+        | ClassId::HttpConnection
         | ClassId::DataInput
         | ClassId::DataOutput
         | ClassId::Player
@@ -4659,6 +4713,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::TypedArray(_)
         | ClassId::String
         | ClassId::StringBuffer
+        | ClassId::HttpConnectionImpl
+        | ClassId::Connector
         | ClassId::Random
         | ClassId::BoxedLong
         | ClassId::BoxedInteger
@@ -4690,6 +4746,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::OutputStream => Some(ClassId::Object),
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
         ClassId::InputStream | ClassId::Reader | ClassId::Writer => Some(ClassId::Object),
+        ClassId::HttpInputStream => Some(ClassId::InputStream),
         ClassId::InputStreamReader => Some(ClassId::Reader),
         ClassId::Vector | ClassId::VectorEnumeration | ClassId::Reference => Some(ClassId::Object),
         ClassId::Stack => Some(ClassId::Vector),
@@ -4713,12 +4770,14 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::Error => Some(ClassId::Throwable),
         ClassId::NoClassDefFoundError => Some(ClassId::Error),
         ClassId::IoException | ClassId::MediaException => Some(ClassId::Exception),
+        ClassId::ConnectionNotFoundException => Some(ClassId::IoException),
         ClassId::EofException | ClassId::UtfDataFormatException => Some(ClassId::IoException),
         ClassId::InterruptedException
         | ClassId::ClassNotFoundException
         | ClassId::InstantiationException
         | ClassId::IllegalAccessException => Some(ClassId::Exception),
         ClassId::RuntimeException | ClassId::MidletStateChangeException => Some(ClassId::Exception),
+        ClassId::SecurityException => Some(ClassId::RuntimeException),
         ClassId::NullPointerException
         | ClassId::IllegalMonitorStateException
         | ClassId::IndexOutOfBoundsException
@@ -4757,6 +4816,17 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"java/lang/StringBuffer" => Some(ClassId::StringBuffer),
         b"java/io/InputStreamReader" => Some(ClassId::InputStreamReader),
         b"java/io/Writer" => Some(ClassId::Writer),
+        b"javax/microedition/io/Connection" => Some(ClassId::Connection),
+        b"javax/microedition/io/InputConnection" => Some(ClassId::InputConnection),
+        b"javax/microedition/io/OutputConnection" => Some(ClassId::OutputConnection),
+        b"javax/microedition/io/StreamConnection" => Some(ClassId::StreamConnection),
+        b"javax/microedition/io/ContentConnection" => Some(ClassId::ContentConnection),
+        b"javax/microedition/io/HttpConnection" => Some(ClassId::HttpConnection),
+        b"javax/microedition/io/Connector" => Some(ClassId::Connector),
+        b"javax/microedition/io/ConnectionNotFoundException" => {
+            Some(ClassId::ConnectionNotFoundException)
+        }
+        b"java/lang/SecurityException" => Some(ClassId::SecurityException),
         b"java/util/Random" => Some(ClassId::Random),
         b"java/lang/Throwable" => Some(ClassId::Throwable),
         b"java/lang/Exception" => Some(ClassId::Exception),
@@ -4929,6 +4999,17 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::RecordStoreNotOpenException
         | ClassId::RecordStoreFullException
         | ClassId::InvalidRecordIdException => None,
+        ClassId::HttpConnectionImpl
+        | ClassId::Connector
+        | ClassId::HttpInputStream
+        | ClassId::SecurityException
+        | ClassId::ConnectionNotFoundException
+        | ClassId::Connection
+        | ClassId::InputConnection
+        | ClassId::OutputConnection
+        | ClassId::StreamConnection
+        | ClassId::ContentConnection
+        | ClassId::HttpConnection => None,
     }
 }
 
@@ -5123,6 +5204,19 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::EmptyStackException => Some("java.util.EmptyStackException"),
         ClassId::Reference => Some("java.lang.ref.Reference"),
         ClassId::WeakReference => Some("java.lang.ref.WeakReference"),
+        ClassId::Connection => Some("javax.microedition.io.Connection"),
+        ClassId::InputConnection => Some("javax.microedition.io.InputConnection"),
+        ClassId::OutputConnection => Some("javax.microedition.io.OutputConnection"),
+        ClassId::StreamConnection => Some("javax.microedition.io.StreamConnection"),
+        ClassId::ContentConnection => Some("javax.microedition.io.ContentConnection"),
+        ClassId::HttpConnection => Some("javax.microedition.io.HttpConnection"),
+        ClassId::HttpConnectionImpl => Some("kilox.internal.HttpConnectionImpl"),
+        ClassId::Connector => Some("javax.microedition.io.Connector"),
+        ClassId::HttpInputStream => Some("kilox.internal.HttpInputStream"),
+        ClassId::SecurityException => Some("java.lang.SecurityException"),
+        ClassId::ConnectionNotFoundException => {
+            Some("javax.microedition.io.ConnectionNotFoundException")
+        }
         ClassId::Class => Some("java.lang.Class"),
         ClassId::ClassNotFoundException => Some("java.lang.ClassNotFoundException"),
         ClassId::Math => Some("java.lang.Math"),
@@ -7361,6 +7455,7 @@ fn build_class_environment(
         environment.enable_random();
     }
     reference::register(&mut environment, class_files);
+    let http_referenced = http_connection::referenced(class_files);
     byte_io::register_classes(&mut environment);
     byte_input::register_classes(
         &mut environment,
@@ -7373,6 +7468,9 @@ fn build_class_environment(
     }
     data_input::register(&mut environment);
     data_output::register(&mut environment);
+    if http_referenced {
+        http_connection::register_classes(&mut environment);
+    }
     print_stream::register(&mut environment, class_files);
     checked_exception::register(&mut environment, class_files);
     if form::references(class_files, &[b"java/util/Enumeration"]) {
@@ -7584,7 +7682,11 @@ fn build_class_environment(
     environment.enable_descriptor_arrays(class_files)?;
 
     let mut fields = Vec::new();
-    let mut static_slot = 0usize;
+    let mut static_slot = if http_referenced {
+        http_connection::ensure_fields(&mut environment, &mut fields, 0)?
+    } else {
+        0
+    };
     for (class_index, class) in class_files.iter().enumerate() {
         let owner = ClassId::User(class_index as u16);
         let class_fields_start = fields.len();
@@ -8593,6 +8695,18 @@ fn prepare_bundle_program(
                         instruction.op = Op::ClassCall(call);
                         continue;
                     }
+                    if let Some(call) = http_connection::open_call(target_owner, name, descriptor) {
+                        if !allow_session_services {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::UnsupportedMethod(
+                                    "HTTP connections require a package session",
+                                ),
+                            ));
+                        }
+                        instruction.op = Op::HttpCall(call);
+                        continue;
+                    }
                     if let Some(call) = RmsCall::resolve(target_owner, name, descriptor, true) {
                         instruction.op = Op::RmsCall(call);
                         continue;
@@ -9037,6 +9151,14 @@ fn prepare_bundle_program(
                             PrepareErrorKind::InvalidMethodReference,
                         ));
                     }
+                    if let Some(reason) =
+                        http_connection::unsupported_member(target_owner_name, name, descriptor)
+                    {
+                        return Err(error(
+                            instruction.pc,
+                            PrepareErrorKind::UnsupportedMethod(reason),
+                        ));
+                    }
                     if !is_interface_instruction {
                         if let Some(call) = boxed_integral::Call::resolve(
                             target_owner_name,
@@ -9215,6 +9337,8 @@ fn prepare_bundle_program(
                                         | ClassId::ChoiceGroup
                                         | ClassId::List
                                         | ClassId::Alert
+                                        | ClassId::HttpConnectionImpl
+                                        | ClassId::HttpInputStream
                                 )
                                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayOutputStream
@@ -9593,6 +9717,9 @@ fn enqueue_bundle_method(
     }
     if owner == ClassId::Thread {
         return java_thread::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if http_connection::is_class(owner) {
+        return http_connection::enqueue_builtin(owner, member_index, queue, pc);
     }
     if byte_io::is_class(owner) {
         return byte_io::enqueue_builtin(owner, member_index, queue, pc);
@@ -10208,6 +10335,20 @@ struct SchedulerInstructionContext<'a, 'services> {
     monitors: &'a mut [Option<MonitorRecord>],
     next_timer_sequence: &'a mut u64,
     session_services: Option<&'services mut dyn SessionServiceHandler>,
+}
+
+impl<'context, 'services> SchedulerInstructionContext<'context, 'services> {
+    fn reborrowed_session_services<'borrow>(
+        &'borrow mut self,
+    ) -> Option<&'borrow mut (dyn SessionServiceHandler + 'borrow)>
+    where
+        'services: 'borrow,
+    {
+        match self.session_services.as_mut() {
+            Some(services) => Some(&mut **services),
+            None => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12581,6 +12722,19 @@ impl IntMachine {
             if let Some(call) = byte_io::native_call(callee) {
                 return self.step_byte_io(current, call, instruction.pc, owns_monitor);
             }
+            if let Some(call) = http_connection::native_call(callee) {
+                let services = scheduler
+                    .as_mut()
+                    .and_then(|context| context.reborrowed_session_services());
+                return http_connection::step(
+                    self,
+                    call,
+                    current,
+                    instruction.pc,
+                    owns_monitor,
+                    services,
+                );
+            }
             if self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
                 self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
                 return Step::Failed(ExecutionError::CallDepthExceeded);
@@ -12996,6 +13150,19 @@ impl IntMachine {
         }
         if let Op::ByteIo(call) = instruction.op {
             return self.step_byte_io(current, call, instruction.pc, owns_monitor);
+        }
+        if let Op::HttpCall(call) = instruction.op {
+            let services = scheduler
+                .as_mut()
+                .and_then(|context| context.reborrowed_session_services());
+            return http_connection::step(
+                self,
+                call,
+                current,
+                instruction.pc,
+                owns_monitor,
+                services,
+            );
         }
         if matches!(
             instruction.op,
@@ -13456,6 +13623,25 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
 
+        if let Op::GetStatic(field_id) = instruction.op {
+            let field = &self.program.fields[field_id];
+            if let Some(text) = http_connection::static_string(field) {
+                let value = match http_connection::allocate_http_constant(self, text) {
+                    Ok(value) => value,
+                    Err(StringFault::Guest(class)) => {
+                        return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                    }
+                    Err(StringFault::Host(reason)) => {
+                        self.outcome = MachineOutcome::Failed(reason);
+                        return Step::Failed(reason);
+                    }
+                };
+                self.frames[current].stack.push(value);
+                self.frames[current].position += 1;
+                return Step::Advanced { next_pc: self.pc() };
+            }
+        }
+
         let frame = &mut self.frames[current];
         frame.position += 1;
         match instruction.op {
@@ -13864,6 +14050,7 @@ impl IntMachine {
             | Op::TimerPoll
             | Op::TimerFinish
             | Op::ByteIo(_)
+            | Op::HttpCall(_)
             | Op::ByteIoInit(_)
             | Op::ByteInputInit(_)
             | Op::DataInputDecode(_)
@@ -16300,6 +16487,17 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::VectorEnumeration => 117,
         ClassId::Hashtable => 118,
         ClassId::Writer => 98,
+        ClassId::Connection => 101,
+        ClassId::InputConnection => 102,
+        ClassId::OutputConnection => 103,
+        ClassId::StreamConnection => 104,
+        ClassId::ContentConnection => 105,
+        ClassId::HttpConnection => 106,
+        ClassId::HttpConnectionImpl => 107,
+        ClassId::Connector => 108,
+        ClassId::HttpInputStream => 110,
+        ClassId::SecurityException => 111,
+        ClassId::ConnectionNotFoundException => 112,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
     }
@@ -16447,6 +16645,26 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::Writer)
             .map(|_| ClassId::Writer)
             .ok_or(CheckpointError::InvalidObjectGraph),
+        101..=108 | 110..=112 => {
+            let class = match tag {
+                101 => ClassId::Connection,
+                102 => ClassId::InputConnection,
+                103 => ClassId::OutputConnection,
+                104 => ClassId::StreamConnection,
+                105 => ClassId::ContentConnection,
+                106 => ClassId::HttpConnection,
+                107 => ClassId::HttpConnectionImpl,
+                108 => ClassId::Connector,
+                110 => ClassId::HttpInputStream,
+                111 => ClassId::SecurityException,
+                112 => ClassId::ConnectionNotFoundException,
+                _ => unreachable!(),
+            };
+            environment
+                .class(class)
+                .map(|_| class)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         96 => environment
             .class(ClassId::PackageInputStream)
             .map(|_| ClassId::PackageInputStream)
@@ -17188,7 +17406,8 @@ fn uses_arraycopy(program: &IntProgram) -> bool {
 
 fn uses_arrays(program: &IntProgram) -> bool {
     // Bootstrap metadata is always present; the wire profile follows prepared behavior.
-    byte_io::uses(program)
+    http_connection::uses(program)
+        || byte_io::uses(program)
         || byte_input::uses(program)
         || program_references_class(program, |class| {
             is_array_class(class) || is_array_exception(class)
@@ -17264,7 +17483,8 @@ fn uses_lcdui(program: &IntProgram) -> bool {
 }
 
 fn uses_strings(program: &IntProgram) -> bool {
-    list::uses(program)
+    http_connection::uses(program)
+        || list::uses(program)
         || media::uses_listeners(&program.class_environment)
         || string_buffer::uses(program)
         || form::uses_text(program)
@@ -17656,6 +17876,13 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
+    if http_connection::uses(program) {
+        return if program.class_environment.class(ClassId::Midlet).is_some() {
+            SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
+        } else {
+            SCHEDULER_HTTP_RUNTIME_VERSION
+        };
+    }
     let package_input = program
         .class_environment
         .class(ClassId::PackageInputStream)
@@ -17675,6 +17902,10 @@ fn scheduler_checkpoint_has_canvas_viewport(program: &IntProgram, version: u16) 
             | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION
+            | SCHEDULER_HTTP_RUNTIME_VERSION
+            | SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION
     ) && ui::uses_canvas_viewport(program)
 }
 
@@ -17683,6 +17914,14 @@ fn scheduler_runtime_version_with_heap_limit(
     identity: &ProgramIdentity,
     object_record_limit: usize,
 ) -> u16 {
+    if http_connection::uses(program) && program.class_environment.class(ClassId::Midlet).is_some()
+    {
+        return match object_record_limit {
+            EXPANDED_MIDLET_HEAP_OBJECT_RECORDS => SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION,
+            LARGE_MIDLET_HEAP_OBJECT_RECORDS => SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION,
+            _ => SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION,
+        };
+    }
     match object_record_limit {
         EXPANDED_MIDLET_HEAP_OBJECT_RECORDS => {
             SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
@@ -17782,6 +18021,9 @@ fn is_midlet_runtime_version(version: u16) -> bool {
             | SCHEDULER_CHECKPOINT_MIDLET_NOTIFICATION_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION
+            | SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION
     )
 }
 
@@ -18102,6 +18344,10 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_PACKAGE_INPUT_VIEWPORT_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION
+            | SCHEDULER_HTTP_RUNTIME_VERSION
+            | SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -18160,6 +18406,7 @@ fn decode_scheduler_checkpoint(
         || features.lcdui
         || features.reference_checks
         || features.arithmetic_faults
+        || http_connection::uses(program)
         || object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS;
     let extended_runtime = matches!(
         runtime_version,
@@ -18195,6 +18442,10 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION
             | SCHEDULER_UI_RUNTIME_VERSION
             | SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
+            | SCHEDULER_HTTP_RUNTIME_VERSION
+            | SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION
     );
     if (fixed_profile && runtime_version != expected_runtime && !legacy_canvas)
         || (!fixed_profile && extended_runtime)
@@ -18223,6 +18474,7 @@ fn decode_scheduler_checkpoint(
         || features.lcdui
         || features.reference_checks
         || features.arithmetic_faults
+        || http_connection::uses(program)
         || object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS;
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
@@ -19801,6 +20053,7 @@ fn validate_throwable_trace(
                                 .contains_key(&method.owner)))));
             let implicit_io_fault = match instruction.op {
                 Op::ByteIo(call) => call.can_throw(object_class),
+                Op::HttpCall(call) => call.can_throw(object_class),
                 Op::ByteIoInit(constructor) => constructor.can_throw(object_class),
                 Op::ByteInputInit(constructor) => constructor.can_throw(object_class),
                 Op::PrintEncode(kind) => kind.can_throw(object_class),
@@ -19813,6 +20066,8 @@ fn validate_throwable_trace(
                     site.targets.iter().any(|(_, target)| {
                         byte_io::native_call(&program.methods[*target])
                             .is_some_and(|call| call.can_throw(object_class))
+                            || http_connection::native_call(&program.methods[*target])
+                                .is_some_and(|call| call.can_throw(object_class))
                     })
                 }),
                 _ => false,
@@ -20181,6 +20436,9 @@ fn validate_object_graph(
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if !random::valid_object(&program.class_environment, &program.fields, object) {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        if !http_connection::valid_object(object, objects) {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         for field_id in &class.instance_layout {

@@ -6126,6 +6126,69 @@
       "bytes": 2188,
       "sha256": "05504b52c195800071d2d2fc37fc246e31d4beda9fd5d86fa9dd5fb547fc9ea0",
       "expected": "The original fixture returns 42 after checking Layer position, movement, wrapping and visibility through a Layer reference to Sprite; Sprite raw/custom frame sequence behavior, copy semantics, all eight transforms, reference pixel positioning, and transformed painting. It verifies exact output pixels and checkpoint recovery of a Sprite and Sprite[] in a different process before paint resumes."
+    },
+    {
+      "path": "midp-http-get-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP 2.0 HTTP GET, host-boundary and checkpoint fixture. Compile-only API declarations are excluded from the JAR.",
+      "sources": [
+        {
+          "path": "java/HttpGetProof.java",
+          "sha256": "e1e25399ca829842f0afeb518505fb5920db19e82d084e5cfcc00ebef4c08dff"
+        },
+        {
+          "path": "api-http/javax/microedition/io/Connection.java",
+          "sha256": "57093dbc1842e2e4bdf37c2b26f22e49b465de4e1142ae844e69b25e30f4f8be"
+        },
+        {
+          "path": "api-http/javax/microedition/io/InputConnection.java",
+          "sha256": "502c47d32ad2645a80b69f2117ad89e74091df0502f08a004e433dca5cb41b5b"
+        },
+        {
+          "path": "api-http/javax/microedition/io/OutputConnection.java",
+          "sha256": "fe0394b7036793f9bf869b3837d295153d89b1b67ba7a4b8bc39e502986e7414"
+        },
+        {
+          "path": "api-http/javax/microedition/io/StreamConnection.java",
+          "sha256": "e0ee4458fbac0fb8f49d3e1b04b3b60ae5bf42c9d1f7a017a934cce40a26e75c"
+        },
+        {
+          "path": "api-http/javax/microedition/io/ContentConnection.java",
+          "sha256": "6874274dd99922b87b643fc89f0775dac59abf48832cdee1e75e6520cfded9d6"
+        },
+        {
+          "path": "api-http/javax/microedition/io/HttpConnection.java",
+          "sha256": "e2c6ab3cee3dd73b0d9842f62d36b767437397f22652004c6b712c0b9103d8a0"
+        },
+        {
+          "path": "api-http/javax/microedition/io/Connector.java",
+          "sha256": "a5a035aa3109c3b6064bc3ac330fc6195f05fdc2babc1d050ea84a07131bc635"
+        },
+        {
+          "path": "api-http/javax/microedition/io/ConnectionNotFoundException.java",
+          "sha256": "bd3e31e37713797306c7fc03671c142fbf7f7a9de1534dfb177b771345cdc4d1"
+        },
+        {
+          "path": "generate_http_get.py",
+          "sha256": "136e0e87ab7e2eb9f1df913d1c46dd64ab327c0841cc10bd55b2fe2f0c374530"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 source files normalized to LF; the API declarations are local compile-only signatures.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/http-get-classes tests/fixtures/java/HttpGetProof.java tests/fixtures/api-http/javax/microedition/io/Connection.java tests/fixtures/api-http/javax/microedition/io/InputConnection.java tests/fixtures/api-http/javax/microedition/io/OutputConnection.java tests/fixtures/api-http/javax/microedition/io/StreamConnection.java tests/fixtures/api-http/javax/microedition/io/ContentConnection.java tests/fixtures/api-http/javax/microedition/io/HttpConnection.java tests/fixtures/api-http/javax/microedition/io/Connector.java tests/fixtures/api-http/javax/microedition/io/ConnectionNotFoundException.java; python tests/fixtures/generate_http_get.py target/http-get-classes",
+      "packaging": "Python zipfile ZIP_STORED, one original guest class only, fixed 1980-01-01 timestamp and create_system=0",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "HttpGetProof.class",
+          "sha256": "3ab20959e5500a53d5e452af5d4807ee91509ddedc0c9e6cc6232a2173e48124"
+        }
+      ],
+      "bytes": 2545,
+      "sha256": "2db6c1a05f58f44e3aa38775b8d380f2dcab9ce862d1e045b6005bd2d3272959",
+      "expected": "readBody returns 42 after checking Connector.open, HTTP GET response status/message/length and bounded input-stream reads. setupDoesNotRequest proves URL inspection does not send. deniedWithoutTransport, rejectsOtherProtocols and rejectsWriteMode check host opt-in and early errors. checkpointedRead stores a partially consumed response; a separate process restores the guest body/cursor and finishes without calling its attached poison transport. All transports are synthetic test adapters; no test makes a network connection.",
+      "specification": "Oracle CLDC 1.1 Connector and GCF public API plus MIDP 2.0 HttpConnection public API, especially the setup/connected/closed transition. Original VM behavior fixture, not a Java ME conformance claim."
     }
   ]
 }
