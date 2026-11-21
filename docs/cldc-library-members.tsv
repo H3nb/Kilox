@@ -633,7 +633,7 @@ java.util.Vector	method	capacity	()I	public			guest-vector	partial
 java.util.Vector	method	contains	(Ljava/lang/Object;)Z	public			guest-vector	partial
 java.util.Vector	method	copyInto	([Ljava/lang/Object;)V	public			guest-vector	partial
 java.util.Vector	method	elementAt	(I)Ljava/lang/Object;	public			guest-vector	partial
-java.util.Vector	method	elements	()Ljava/util/Enumeration;	public			none	missing
+java.util.Vector	method	elements	()Ljava/util/Enumeration;	public			guest-vector	partial
 java.util.Vector	method	ensureCapacity	(I)V	public			guest-vector	partial
 java.util.Vector	method	firstElement	()Ljava/lang/Object;	public			guest-vector	partial
 java.util.Vector	method	indexOf	(Ljava/lang/Object;)I	public			guest-vector	partial

@@ -987,9 +987,15 @@ frame. After a guest callback changes the current component, the search
 checks the new component before returning its index or removing it.
 The search fixture exercises explicit bounds, lock release on a guest
 exception, and fresh-process restore with a guest equality callback active.
-Vector enumeration and text conversion remain open.
+`elements()` creates independent, live cursors that retain their Vector
+through collection. Each read observes the current backing storage at the
+cursor's position. It can return null, and exhaustion raises
+`NoSuchElementException`. The cursor and its source are ordinary guest heap
+fields, so they survive fresh-process restore. Vector text conversion remains
+open.
 [CLDC 1.1 Vector](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Vector.html)
 Â· [Storage fixture](../tests/vector_guest.rs) · [Search fixture](../tests/vector_search_guest.rs)
+· [Enumeration fixture](../tests/vector_enumeration_guest.rs)
 
 
 ### Guest Stack
@@ -1009,7 +1015,7 @@ the Stack and its nested Vector call hold the same monitor.
 
 | Scope / primary API | Required integration and limits |
 | --- | --- |
-| [Vector](#guest-vector) | Complete enumeration and text conversion. Stack inherits the same remaining Vector members. |
+| [Vector](#guest-vector) | Complete text conversion. Stack inherits this remaining Vector method. |
 | [Hashtable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Hashtable.html) / [Enumeration](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Enumeration.html) | Keys/values and enumeration cursors need VM-owned roots/state. Hashing and equality can invoke guest overrides, throw or reenter; an unowned Rust iterator or native stack cannot represent a durable continuation. Honor null restrictions and NoSuchElementException on exhausted enumeration. Do not introduce modern fail-fast collection contracts from absent APIs. |
 | [Calendar](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Calendar.html) | Supply a concrete implementation of the abstract field conversions. Its protected fields[] and isSet[] require guest int[] and boolean[] identities, alongside time and time-zone state. The existing byte[] representation does not supply boolean[]. Index validation and conversion/normalization rules need executable proof. |
 | [Date](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/Date.html) / [TimeZone](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/util/TimeZone.html) | Share VM-controlled epoch time with System and define default zone behavior. TimeZone's API requires GMT as minimum support and permits unknown IDs to fall back to GMT; do not assume a complete host zone database. getAvailableIDs returns String[], requiring reference arrays. Offset/daylight behavior and Date text formatting need version-correct contracts. |

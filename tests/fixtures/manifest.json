@@ -2,6 +2,22 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "compiled/VectorEnumerationProof.class",
+      "source": "java/VectorEnumerationProof.java",
+      "source_sha256": "8978937afe33a002c9bae15526c9fbec983d9ebade35ca8a6de9c1e9ac8ea7f5",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches ECJ input",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest fixture for live Vector enumerations.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/vector-enum-classes target/vector-enum-input/VectorEnumerationProof.java; copy the generated class to tests/fixtures/compiled/",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 739,
+      "sha256": "7e67b5ce93e8165dfd5f72f11bac2b9657b19413a54fe070795f360321600821",
+      "expected": "answer() returns 42. The fixture checks independent cursor positions, live growth, null values, retaining the Vector through collection, exhaustion, and fresh-process resume of a pending read.",
+      "specification": "Oracle CLDC 1.1 Vector.elements(), Enumeration.hasMoreElements() and Enumeration.nextElement() public APIs."
+    },
+    {
       "path": "compiled/StackProof.class",
       "source": "java/StackProof.java",
       "source_sha256": "82d386ffe000d7fea44f276f59039194cba86c5d45a5bec79379fb1c48c40e09",

@@ -4,6 +4,7 @@
 use super::*;
 use byte_io::integer;
 
+pub(super) mod enumeration;
 mod search;
 mod stack;
 
@@ -30,6 +31,9 @@ pub(super) enum Call {
     SetSize,
     Ensure,
     Trim,
+    Elements,
+    HasMoreElements,
+    NextElement,
 }
 
 const CALLS: &[Call] = &[
@@ -48,6 +52,7 @@ const CALLS: &[Call] = &[
     Call::SetSize,
     Call::Ensure,
     Call::Trim,
+    Call::Elements,
 ];
 
 impl Call {
@@ -68,13 +73,21 @@ impl Call {
             Self::SetSize => (b"setSize", b"(I)V"),
             Self::Ensure => (b"ensureCapacity", b"(I)V"),
             Self::Trim => (b"trimToSize", b"()V"),
+            Self::Elements => (b"elements", b"()Ljava/util/Enumeration;"),
+            Self::HasMoreElements => (b"hasMoreElements", b"()Z"),
+            Self::NextElement => (b"nextElement", b"()Ljava/lang/Object;"),
         }
     }
 
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
-            Self::Size | Self::Capacity | Self::IsEmpty => Some(ValueType::Int),
-            Self::At | Self::First | Self::Last => Some(ValueType::Reference(ClassId::Object)),
+            Self::Size | Self::Capacity | Self::IsEmpty | Self::HasMoreElements => {
+                Some(ValueType::Int)
+            }
+            Self::At | Self::First | Self::Last | Self::NextElement => {
+                Some(ValueType::Reference(ClassId::Object))
+            }
+            Self::Elements => Some(ValueType::Reference(ClassId::Enumeration)),
             _ => None,
         }
     }
@@ -89,7 +102,9 @@ impl Call {
                     Self::Insert | Self::Put | Self::Remove | Self::At | Self::SetSize
                 )
             }
-            ClassId::NoSuchElementException => matches!(self, Self::First | Self::Last),
+            ClassId::NoSuchElementException => {
+                matches!(self, Self::First | Self::Last | Self::NextElement)
+            }
             ClassId::ArrayStoreException => {
                 matches!(self, Self::Add | Self::Insert | Self::Put | Self::CopyInto)
             }
@@ -117,7 +132,7 @@ impl Call {
 }
 
 pub(super) fn is_class(id: ClassId) -> bool {
-    matches!(id, CLASS | stack::CLASS)
+    matches!(id, CLASS | stack::CLASS | enumeration::CLASS)
 }
 
 pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
@@ -264,7 +279,9 @@ pub(super) fn enqueue(
     let (parameters, return_type) =
         parse_reference_descriptor_in(&declaration.descriptor, queue.environment)
             .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
-    let method = if owner == stack::CLASS {
+    let method = if owner == enumeration::CLASS {
+        enumeration::build(declaration)?
+    } else if owner == stack::CLASS {
         stack::build(declaration, parameters, return_type, queue, pc)?
     } else if declaration.name == b"<init>" {
         let mut method = bootstrap_super_constructor(CLASS, 1);
@@ -502,6 +519,13 @@ impl IntMachine {
         call: Call,
     ) -> Result<Option<Value>, StringFault> {
         let (receiver, args) = arguments(&self.frames[current])?;
+        match call {
+            Call::Elements => return enumeration::create(self, receiver).map(Some),
+            Call::HasMoreElements | Call::NextElement => {
+                return enumeration::read(self, receiver, call).map(Some);
+            }
+            _ => {}
+        }
         let mut state = state(&self.objects, receiver)?;
         let index = match call {
             Call::At | Call::Remove => checked_index(args[0], state.len)?,
@@ -597,6 +621,9 @@ impl IntMachine {
                 None
             }
             Call::Ensure | Call::Trim => None,
+            Call::Elements | Call::HasMoreElements | Call::NextElement => {
+                unreachable!("enumeration calls handled before Vector storage")
+            }
         };
         Ok(value)
     }

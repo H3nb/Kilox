@@ -1053,6 +1053,7 @@ enum ClassId {
     WeakReference,
     Stack,
     EmptyStackException,
+    VectorEnumeration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1732,6 +1733,7 @@ impl ClassEnvironment {
                                 | ClassId::InputStreamReader
                                 | ClassId::Vector
                                 | ClassId::Stack
+                                | ClassId::VectorEnumeration
                                 | ClassId::Writer
                                 | ClassId::Reference
                                 | ClassId::WeakReference
@@ -4646,7 +4648,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::ByteArrayOutputStream => Some(ClassId::OutputStream),
         ClassId::InputStream | ClassId::Reader | ClassId::Writer => Some(ClassId::Object),
         ClassId::InputStreamReader => Some(ClassId::Reader),
-        ClassId::Vector | ClassId::Reference => Some(ClassId::Object),
+        ClassId::Vector | ClassId::VectorEnumeration | ClassId::Reference => Some(ClassId::Object),
         ClassId::Stack => Some(ClassId::Vector),
         ClassId::WeakReference => Some(ClassId::Reference),
         ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
@@ -4783,6 +4785,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Enumeration
         | ClassId::Vector
         | ClassId::Stack
+        | ClassId::VectorEnumeration
         | ClassId::Reference
         | ClassId::WeakReference
         | ClassId::MidletStateChangeException
@@ -5065,6 +5068,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Enumeration => Some("java.util.Enumeration"),
         ClassId::NoSuchElementException => Some("java.util.NoSuchElementException"),
         ClassId::Vector => Some("java.util.Vector"),
+        ClassId::VectorEnumeration => Some("org.kilox.internal.VectorEnumeration"),
         ClassId::Stack => Some("java.util.Stack"),
         ClassId::EmptyStackException => Some("java.util.EmptyStackException"),
         ClassId::Reference => Some("java.lang.ref.Reference"),
@@ -7319,6 +7323,7 @@ fn build_class_environment(
     checked_exception::register(&mut environment, class_files);
     if form::references(class_files, &[b"java/util/Enumeration"]) {
         environment.enable_enumeration();
+        vector::enumeration::register(&mut environment, class_files);
     }
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
@@ -7756,6 +7761,7 @@ fn build_class_environment(
 
     boxed_integral::install_fields(&mut environment, &mut fields, static_slot)?;
     vector::install_fields(&mut environment, &mut fields)?;
+    vector::enumeration::install_fields(&mut environment, &mut fields)?;
     let input_stream_reader_referenced = input_stream_reader::referenced(class_files);
     reader::install_lock(
         &mut environment,
@@ -9128,6 +9134,7 @@ fn prepare_bundle_program(
                                         | ClassId::PackageInputStream
                                         | ClassId::Vector
                                         | ClassId::Stack
+                                        | ClassId::VectorEnumeration
                                         | ClassId::WeakReference
                                         | ClassId::Random
                                         | ClassId::PcmPlayer
@@ -15994,6 +16001,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Vector => 109,
         ClassId::Stack => 115,
         ClassId::EmptyStackException => 116,
+        ClassId::VectorEnumeration => 117,
         ClassId::Writer => 98,
         ClassId::Command => 29,
         ClassId::CommandListener => 30,
@@ -16121,6 +16129,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
         115 => environment
             .class(ClassId::Stack)
             .map(|_| ClassId::Stack)
+            .ok_or(CheckpointError::InvalidObjectGraph),
+        117 => environment
+            .class(ClassId::VectorEnumeration)
+            .map(|_| ClassId::VectorEnumeration)
             .ok_or(CheckpointError::InvalidObjectGraph),
         116 => environment
             .class(ClassId::EmptyStackException)
@@ -19569,6 +19581,9 @@ fn validate_object_graph(
     let mut string_buffer_bytes = 0usize;
     let mut image_bytes = 0usize;
     for object in objects {
+        if !vector::enumeration::valid(object) {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
         if object.class == ClassId::Math
             || (object.class == ClassId::ClassCastException && !features.reference_checks)
             || (object.class == ClassId::ArithmeticException && !features.arithmetic_faults)
