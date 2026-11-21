@@ -2260,6 +2260,19 @@ struct CallSiteProgram {
     targets: Vec<(ClassId, usize)>,
 }
 
+impl CallSiteProgram {
+    fn target_for(&self, receiver: ClassId) -> Option<usize> {
+        match self.kind {
+            CallKind::Special => self.targets.first().map(|(_, target)| *target),
+            CallKind::Virtual | CallKind::Interface => self
+                .targets
+                .iter()
+                .find(|(class, _)| *class == receiver)
+                .map(|(_, target)| *target),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FieldProgram {
     owner: ClassId,
@@ -20805,16 +20818,7 @@ fn checkpoint_call_matches(
             {
                 return false;
             }
-            match site.kind {
-                CallKind::Special => site
-                    .targets
-                    .first()
-                    .is_some_and(|(_, target)| *target == child.method),
-                CallKind::Virtual | CallKind::Interface => site
-                    .targets
-                    .iter()
-                    .any(|(class, target)| *class == object.class && *target == child.method),
-            }
+            site.target_for(object.class) == Some(child.method)
         }
         _ => false,
     }

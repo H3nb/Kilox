@@ -67,16 +67,30 @@ pub(super) fn allocation_need(
         Op::HttpCall(call) => http_connection::allocation_need(machine, frame, call),
         Op::GetStatic(field) => http_connection::static_string(&program.fields[field])
             .map(|text| AllocationNeed::String(text.len() * 2)),
-        Op::CallInstance(site) if http_connection::uses(program) => program
-            .call_sites
-            .get(site)
-            .and_then(|site| {
-                site.targets.iter().find_map(|(_, target)| {
-                    http_connection::native_call(&program.methods[*target])
-                        .map(|call| http_connection::allocation_need(machine, frame, call))
-                })
-            })
-            .flatten(),
+        Op::CallInstance(site_id) if http_connection::uses(program) => {
+            let Some(site) = program.call_sites.get(site_id) else {
+                return Some(AllocationNeed::Object);
+            };
+            let Some(start) = frame.stack.len().checked_sub(site.parameters.len() + 1) else {
+                return Some(AllocationNeed::Object);
+            };
+            let target = match frame.stack.get(start) {
+                Some(Value::Object(id)) => {
+                    heap_object(objects, *id).and_then(|object| site.target_for(object.class))
+                }
+                _ => None,
+            };
+            if let Some(call) = target
+                .and_then(|target| program.methods.get(target))
+                .and_then(http_connection::native_call)
+            {
+                http_connection::allocation_need(machine, frame, call)
+            } else if byte_io::uses(program) {
+                Some(byte_io::allocation_need(program, frame, objects))
+            } else {
+                Some(AllocationNeed::Object)
+            }
+        }
         Op::ByteIo(_) | Op::ByteIoInit(_) | Op::CallInstance(_) if byte_io::uses(program) => {
             Some(byte_io::allocation_need(program, frame, objects))
         }
@@ -723,6 +737,84 @@ mod tests {
             )
             .unwrap(),
         )
+    }
+
+    #[test]
+    fn http_registration_preserves_byte_array_output_growth_preflight() {
+        let mut program = IntProgram::prepare_class_bundle_from_jar(
+            include_bytes!("../../tests/fixtures/byte-array-output-45_3.jar"),
+            b"ByteArrayOutputProof",
+            b"pressureAndRetainedAliases",
+            b"()I",
+        )
+        .unwrap();
+        http_connection::register_classes(&mut program.class_environment);
+        assert!(http_connection::uses(&program));
+        assert!(byte_io::uses(&program));
+        let mut machine = IntMachine::new(program);
+
+        for _ in 0..2_000 {
+            let frame = machine.frames.last().unwrap();
+            let instruction = &machine.program.methods[frame.method].instructions[frame.position];
+            if let Op::CallInstance(site_id) = &instruction.op {
+                let site = &machine.program.call_sites[*site_id];
+                if site.name == b"write" && site.descriptor == b"(I)V" {
+                    let start = frame.stack.len() - site.parameters.len() - 1;
+                    let Some(Value::Object(receiver)) = frame.stack.get(start) else {
+                        panic!("write receiver");
+                    };
+                    let object = heap_object(&machine.objects, *receiver).unwrap();
+                    let targets_byte_io = site
+                        .target_for(object.class)
+                        .and_then(|target| machine.program.methods.get(target))
+                        .and_then(byte_io::native_call)
+                        .is_some();
+                    let count = machine
+                        .instance_field_for_class(
+                            *receiver,
+                            b"java/io/ByteArrayOutputStream",
+                            b"count",
+                            b"I",
+                        )
+                        .unwrap();
+                    let buffer = machine
+                        .instance_field_for_class(
+                            *receiver,
+                            b"java/io/ByteArrayOutputStream",
+                            b"buf",
+                            b"[B",
+                        )
+                        .unwrap();
+                    if targets_byte_io
+                        && count == Value::Int(1)
+                        && matches!(buffer, Value::Object(id) if machine.byte_array(id).is_some_and(|bytes| bytes.len() == 1))
+                    {
+                        let actual = allocation_need(&machine, frame, None);
+                        let byte_io =
+                            byte_io::allocation_need(&machine.program, frame, &machine.objects);
+                        let describe = |need: Option<&AllocationNeed>| match need {
+                            None => "None".to_owned(),
+                            Some(AllocationNeed::Object) => "Object".to_owned(),
+                            Some(AllocationNeed::Array(bytes)) => format!("Array({bytes})"),
+                            Some(_) => "Other".to_owned(),
+                        };
+                        assert!(
+                            matches!(actual, Some(AllocationNeed::Array(2))),
+                            "gc={}, byte_io={}, callsite={:?}",
+                            describe(actual.as_ref()),
+                            describe(Some(&byte_io)),
+                            site
+                        );
+                        return;
+                    }
+                }
+            }
+            assert!(matches!(
+                machine.step(),
+                Step::Advanced { .. } | Step::GarbageCollected { .. }
+            ));
+        }
+        panic!("ByteArrayOutputStream growth site was not reached");
     }
 
     fn collected_machine() -> IntMachine {

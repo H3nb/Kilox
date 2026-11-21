@@ -917,14 +917,10 @@ pub(super) fn allocation_need(
             let Some(object) = heap_object(objects, *id) else {
                 return gc::AllocationNeed::Object;
             };
-            let target = match site.kind {
-                CallKind::Special => site.targets.first(),
-                _ => site
-                    .targets
-                    .iter()
-                    .find(|(class, _)| *class == object.class),
+            let Some(target) = site.target_for(object.class) else {
+                return gc::AllocationNeed::Object;
             };
-            let Some(call) = target.and_then(|(_, id)| native_call(&program.methods[*id])) else {
+            let Some(call) = program.methods.get(target).and_then(native_call) else {
                 return gc::AllocationNeed::Object;
             };
             call
