@@ -424,6 +424,23 @@ method resolution. Their next unresolved references are
 `Display.callSerially(Runnable)` and `IOException.toString()`. The other 92
 archive outcomes match the Stack candidate.
 
+The local Layer and Sprite binding at `6549304` covers position, visibility,
+frame sequences, transforms, reference pixels and painting. The original
+Sprite fixture checks rendered pixels and restores a Sprite and Sprite array
+in a separate process. Collision, image replacement and copy construction
+remain open. Formatting, strict all-target Clippy and 725 locked offline
+Cargo tests passed on Windows MSVC at that revision.
+
+All 58 additional MIDP 2.1 JARs with a first Sprite or Sprite array field
+rejection passed that check at `6549304`. The next first field is
+`Hashtable` in 46, `TiledLayer` in three and `LayerManager` in one.
+Eight proceed beyond the field descriptor check. Across the full 94-JAR
+set, `Hashtable` is the first field blocker in 67, and all 94 still stop
+during preparation. A separate release run matched all 69 earlier paired
+package/profile diagnostics, repeated three 360-tick Canvas continuations
+through fresh-process restore, and verified Form input, commands, and
+pause/resume/destroy.
+
 A constant-pool import scan shows `Sprite.setFrame` in 78 archives,
 `Sprite.paint` in 76, `Hashtable.get` and `put` in 77 each, and
 `Vector.removeElement` in 39. Runtime reachability remains unverified.
