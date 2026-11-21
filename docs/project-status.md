@@ -7,12 +7,12 @@ records what GitHub contributors can reproduce from `main`.
 ## Local CLDC 1.1 and MIDP 2.1 integration
 
 The local `codex/cldc-midp-runtime` branch contains the integrated bounded
-runtime. On Windows MSVC, `0bac52a` passed formatting, strict all-target
-Clippy and all 708 tests in the locked offline Cargo suite. All 69 local
-package/profile outcomes and diagnostics match the previous candidate. Three
-Canvas packages reproduce the next 360 ticks of frame checksums and final
-checkpoint bytes after fresh-process restore, and the interactive Form
-passes lifecycle, input, command and restore checks.
+runtime. On Windows MSVC, `48f6fc3` passed formatting, strict all-target
+Clippy and all 716 tests in the locked offline Cargo suite. In the corpus
+replay at `6b17efd`, all 69 package/profile outcomes matched the prior
+candidate. Three Canvas packages reproduced 360 ticks of frame checksums
+and final checkpoint bytes after fresh-process restore. The interactive Form
+passed lifecycle, input, command and restore checks.
 
 Both CLDC substring-search overloads link. Guest `Reader` subclasses can
 use the protected constructors and inherit virtual character reads. An
@@ -29,9 +29,19 @@ configured lock. Named encodings and `OutputStreamWriter` remain open.
 The guest `Random` binding supplies the seeded generator, protected dispatch
 and monitor behavior. A fresh process continues the same sequence from the
 checkpoint. The guest [Vector binding](cldc-library-coverage.md#guest-vector)
-supports construction, protected storage, and positional operations. Its
-fixture restores a pending insertion while holding the receiver monitor.
-Virtual equality-based operations, enumeration and text conversion remain open.
+supports construction, protected storage, positional operations, and search
+and removal through virtual guest equality. The fixtures restore a pending
+insertion and a nested equality call while holding the receiver monitor.
+`Stack` inherits that storage and supports its constructor and all five
+declared operations, including `EmptyStackException` on empty peek and pop.
+A separate process resumes an active Stack search while its Vector call holds
+the same monitor. Vector enumeration and text conversion remain open.
+
+Virtual `Object.equals` and `hashCode` dispatch to guest overrides and the
+bound String, Integer and Long implementations. The defaults use stable VM
+identities. `WeakReference` clears weak-only referents under collection while
+preserving ordinary strong fields in subclasses. Original fixtures recover
+both live and cleared references in a fresh process.
 
 The four [CLDC Float and Double bit conversions](cldc-library-coverage.md#scalar-float-and-double-bit-conversion)
 preserve signed zero and infinity and canonicalize NaNs when converting a
@@ -394,8 +404,14 @@ A diagnostic that recorded the first rejected field type showed that all
 34 of the former `Vector` blockers reached the next field check, 29 at
 `Sprite` or `Sprite[]` and five at `Hashtable`. Across the 94 archives,
 the first rejected field type is now `Sprite` or `Sprite[]` in 58,
-`Hashtable` in 20, `Stack` in one, and `TextBox` in one. The release build at
-`0bac52a` produced the same 94 preparation diagnostics.
+`Hashtable` in 20, `Stack` in one, and `TextBox` in one. The release builds at
+`0bac52a` and `6b17efd` produced the same 94 preparation diagnostics.
+At `48f6fc3`, the Stack case moved from field resolution to method admission.
+The rejected method has flags `0x0022` (`private synchronized`). All 94 still
+stop during preparation, with 93 matching the prior diagnostics. In the
+parsed classes, 13 archives declare synchronized instance methods and one
+declares a synchronized static method. One archive contains an unparsed
+class. These declarations alone establish no runtime reachability.
 
 A constant-pool import scan shows `Sprite.setFrame` in 78 archives,
 `Sprite.paint` in 76, `Hashtable.get` and `put` in 77 each, and
