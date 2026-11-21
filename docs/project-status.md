@@ -35,7 +35,10 @@ insertion and a nested equality call while holding the receiver monitor.
 `Stack` inherits that storage and supports its constructor and all five
 declared operations, including `EmptyStackException` on empty peek and pop.
 A separate process resumes an active Stack search while its Vector call holds
-the same monitor. Vector enumeration and text conversion remain open.
+the same monitor. The Vector enumeration at `fccf0c3` keeps independent live
+cursors on guest fields. Its source Vector survives collection and a pending
+cursor read resumes in a different process. Vector text conversion remains
+open.
 
 Virtual `Object.equals` and `hashCode` dispatch to guest overrides and the
 bound String, Integer and Long implementations. The defaults use stable VM
@@ -412,6 +415,14 @@ stop during preparation, with 93 matching the prior diagnostics. In the
 parsed classes, 13 archives declare synchronized instance methods and one
 declares a synchronized static method. One archive contains an unparsed
 class. These declarations alone establish no runtime reachability.
+
+Closed bundles at `96506dd` assign String `ConstantValue` through the interned
+literal pool immediately before the declaring initializer. The original
+fixtures regenerate byte for byte and recover the constant after a process
+restart. Both archives previously blocked by this attribute advance to
+method resolution. Their next unresolved references are
+`Display.callSerially(Runnable)` and `IOException.toString()`. The other 92
+archive outcomes match the Stack candidate.
 
 A constant-pool import scan shows `Sprite.setFrame` in 78 archives,
 `Sprite.paint` in 76, `Hashtable.get` and `put` in 77 each, and
