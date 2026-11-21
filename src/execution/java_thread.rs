@@ -245,7 +245,7 @@ pub(super) fn resolve_priority_constant(
         name: name.to_vec(),
         descriptor: b"I".to_vec(),
         value_type: ValueType::Int,
-        constant_value: Some(Value::Int(value)),
+        constant_value: Some(FieldConstantValue::Primitive(Value::Int(value))),
         access_flags: 0x0019,
         is_static: true,
         slot,

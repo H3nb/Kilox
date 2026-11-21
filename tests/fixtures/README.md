@@ -1966,6 +1966,38 @@ the Oracle-hosted CLDC 1.1 `java.lang.String` API and JVMS Second Edition
 class-file/constant-loading contracts. These unpreverified fixtures are not a
 CLDC verifier, conformance, certification, or implementation-use-rights claim.
 
+## String ConstantValue initialization fixture
+
+`StringConstantValueProducer.class` and `StringConstantValueReader.class` are
+original, unpreverified 48.0 guest classes. The producer declares a mutable
+static `String VALUE` and checks it from `<clinit>`; the consumer is compiled
+against that non-final declaration so its `getstatic` is retained. After
+compilation, `add_string_constant_value.py` adds one valid String
+`ConstantValue` attribute to the producer without changing its bytecode. No
+Java API, SDK, CLDC, or vendor class is packaged.
+
+Stage the two Java sources as UTF-8 with LF line endings, compile with ECJ
+3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) on
+Microsoft OpenJDK 17.0.20, then add the attribute and copy the consumer:
+
+```text
+python -c "from pathlib import Path; source=Path('tests/fixtures/java'); target=Path('target/string-constant-value-input'); target.mkdir(parents=True, exist_ok=True); names=['StringConstantValueProducer.java','StringConstantValueReader.java']; [(target/name).write_bytes((source/name).read_bytes().replace(b'\\r\\n',b'\\n').replace(b'\\r',b'\\n')) for name in names]"
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-unused -warn:-serial -d target/string-constant-value-classes target/string-constant-value-input/StringConstantValueProducer.java target/string-constant-value-input/StringConstantValueReader.java
+python tests/fixtures/add_string_constant_value.py target/string-constant-value-classes/StringConstantValueProducer.class tests/fixtures/compiled/StringConstantValueProducer.class
+copy target/string-constant-value-classes/StringConstantValueReader.class tests/fixtures/compiled/StringConstantValueReader.class
+```
+
+`answer()I` returns 42 after checking that the field is non-null, is the same
+object as the reader's literal, and remains that literal after `intern()`;
+the producer's initializer also records that it observed the assigned value
+before `<clinit>` ran. A checkpoint is taken after producer initialization
+while the reader is still at its first `getstatic`. One process exits after
+writing it, and a separate process restores it and reaches the same result.
+The manifest records source and class hashes. Behavior follows JVMS Second
+Edition §§4.7.2, 5.1, and 5.5; this is a bounded VM experiment, not a
+conformance claim.
+
 ## CLDC String substring search
 
 `string-index-of-45_3.jar` contains only the original

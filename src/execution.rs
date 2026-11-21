@@ -2214,17 +2214,24 @@ struct FieldProgram {
     name: Vec<u8>,
     descriptor: Vec<u8>,
     value_type: ValueType,
-    constant_value: Option<Value>,
+    constant_value: Option<FieldConstantValue>,
     access_flags: u16,
     is_static: bool,
     slot: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FieldConstantValue {
+    Primitive(Value),
+    StringLiteral(usize),
+}
+
 impl FieldProgram {
     fn initial_value(&self) -> Value {
-        self.constant_value
-            .map(|value| self.normalize_store_value(value))
-            .unwrap_or_else(|| default_value(self.value_type))
+        match self.constant_value {
+            Some(FieldConstantValue::Primitive(value)) => self.normalize_store_value(value),
+            Some(FieldConstantValue::StringLiteral(_)) | None => default_value(self.value_type),
+        }
     }
 
     fn normalize_store_value(&self, value: Value) -> Value {
@@ -7220,12 +7227,13 @@ fn check_class_admission(class: &ClassFile<'_>) -> Result<(), PrepareError> {
     Ok(())
 }
 
-fn primitive_constant_value(
+fn field_constant_value(
     class: &ClassFile<'_>,
     member: &Member<'_>,
     descriptor: &[u8],
     is_static: bool,
-) -> Result<Option<Value>, PrepareError> {
+    string_literals: &mut Vec<JavaString>,
+) -> Result<Option<FieldConstantValue>, PrepareError> {
     let mut attributes = member
         .attributes
         .iter()
@@ -7245,15 +7253,19 @@ fn primitive_constant_value(
         .constant_pool
         .get(usize::from(u16::from_be_bytes(index)));
     let value = match (descriptor, constant) {
-        (b"I" | b"Z" | b"B" | b"C" | b"S", Some(Constant::Integer(value))) => Value::Int(*value),
-        (b"J", Some(Constant::Long(value))) => Value::Long(*value),
-        (b"F", Some(Constant::Float(bits))) => Value::Float(*bits),
-        (b"D", Some(Constant::Double(bits))) => Value::Double(*bits),
+        (b"I" | b"Z" | b"B" | b"C" | b"S", Some(Constant::Integer(value))) => {
+            FieldConstantValue::Primitive(Value::Int(*value))
+        }
+        (b"J", Some(Constant::Long(value))) => FieldConstantValue::Primitive(Value::Long(*value)),
+        (b"F", Some(Constant::Float(bits))) => FieldConstantValue::Primitive(Value::Float(*bits)),
+        (b"D", Some(Constant::Double(bits))) => FieldConstantValue::Primitive(Value::Double(*bits)),
         (b"Ljava/lang/String;", Some(Constant::String { .. })) => {
-            return Err(error(
-                0,
-                PrepareErrorKind::UnsupportedMethod("String ConstantValue unsupported"),
-            ));
+            let Op::StringLiteral(index) =
+                strings::literal(class, u16::from_be_bytes(index), string_literals, 0)?
+            else {
+                unreachable!("String ConstantValue yields a literal operation")
+            };
+            FieldConstantValue::StringLiteral(index)
         }
         _ => return Err(invalid()),
     };
@@ -7264,6 +7276,7 @@ fn build_class_environment(
     class_files: &[ClassFile<'_>],
     allow_session_services: bool,
     midlet: bool,
+    string_literals: &mut Vec<JavaString>,
 ) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
@@ -7555,7 +7568,8 @@ fn build_class_environment(
             }
             let field_id = fields.len();
             let is_static = member.access_flags & ACC_STATIC != 0;
-            let constant_value = primitive_constant_value(class, member, descriptor, is_static)?;
+            let constant_value =
+                field_constant_value(class, member, descriptor, is_static, string_literals)?;
             let slot = if is_static {
                 let slot = static_slot;
                 static_slot += 1;
@@ -7921,8 +7935,13 @@ fn prepare_bundle_program(
         mode,
         BundleMode::Session | BundleMode::ConstructorSession | BundleMode::MidletSession
     );
-    let (mut environment, mut fields) =
-        build_class_environment(class_files, allow_session_services, midlet)?;
+    let mut string_literals = Vec::new();
+    let (mut environment, mut fields) = build_class_environment(
+        class_files,
+        allow_session_services,
+        midlet,
+        &mut string_literals,
+    )?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -8130,7 +8149,6 @@ fn prepare_bundle_program(
         declaration.program_method = Some(*method_id);
     }
 
-    let mut string_literals = Vec::new();
     let mut call_sites = Vec::new();
     let mut stack_maps = BTreeMap::new();
     let mut user_method_count = root_members.len();
@@ -11846,7 +11864,9 @@ impl IntMachine {
                 .declared_fields
             {
                 let field = &self.program.fields[field];
-                if field.is_static && field.constant_value.is_some() {
+                if field.is_static
+                    && matches!(field.constant_value, Some(FieldConstantValue::Primitive(_)))
+                {
                     self.static_fields[field.slot] = field.initial_value();
                 }
             }
@@ -19525,7 +19545,9 @@ fn validate_object_graph(
             ClassId::Thread | ClassId::BoxedLong | ClassId::BoxedInteger
         ) && field
             .constant_value
-            .is_some_and(|constant| constant != value)
+            .is_some_and(|constant| {
+                matches!(constant, FieldConstantValue::Primitive(constant) if constant != value)
+            })
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -21315,16 +21337,17 @@ mod tests {
             .iter()
             .find(|field| class.utf8_bytes(field.descriptor_index) == Some(b"I"))
             .unwrap();
+        let mut string_literals = Vec::new();
         assert_eq!(
-            primitive_constant_value(&class, original, b"I", false).unwrap(),
+            field_constant_value(&class, original, b"I", false, &mut string_literals).unwrap(),
             None
         );
         assert_eq!(
-            primitive_constant_value(&class, original, b"I", true).unwrap(),
-            Some(Value::Int(42))
+            field_constant_value(&class, original, b"I", true, &mut string_literals).unwrap(),
+            Some(FieldConstantValue::Primitive(Value::Int(42)))
         );
         assert_eq!(
-            primitive_constant_value(&class, original, b"J", true)
+            field_constant_value(&class, original, b"J", true, &mut string_literals)
                 .unwrap_err()
                 .kind,
             PrepareErrorKind::InvalidConstantReference
@@ -21339,7 +21362,42 @@ mod tests {
             .clone();
         malformed.attributes.push(attribute);
         assert_eq!(
-            primitive_constant_value(&class, &malformed, b"I", true)
+            field_constant_value(&class, &malformed, b"I", true, &mut string_literals)
+                .unwrap_err()
+                .kind,
+            PrepareErrorKind::InvalidConstantReference
+        );
+    }
+
+    #[test]
+    fn string_constant_value_with_a_wrong_pool_kind_fails_bundle_preflight() {
+        let bytes = include_bytes!("../tests/fixtures/compiled/StringConstantValueProducer.class");
+        let mut class = parse_class(bytes).unwrap();
+        let field_index = class
+            .fields
+            .iter()
+            .position(|field| class.utf8_bytes(field.name_index) == Some(b"VALUE".as_slice()))
+            .unwrap();
+        let constant_index = {
+            let field = &class.fields[field_index];
+            let attribute = field
+                .attributes
+                .iter()
+                .find(|attribute| {
+                    class.utf8_bytes(attribute.name_index) == Some(b"ConstantValue".as_slice())
+                })
+                .unwrap();
+            usize::from(u16::from_be_bytes(attribute.info.try_into().unwrap()))
+        };
+        class.constant_pool[constant_index] = Constant::Integer(7);
+
+        let roots = [(
+            b"StringConstantValueProducer".as_slice(),
+            b"answer".as_slice(),
+            b"()I".as_slice(),
+        )];
+        assert_eq!(
+            prepare_bundle_program(&[class], &roots, &[], BundleMode::Singleton)
                 .unwrap_err()
                 .kind,
             PrepareErrorKind::InvalidConstantReference
@@ -21408,8 +21466,9 @@ mod tests {
             b"access/internal/VisibleChild",
             b"access/external/VisibleChild",
         );
+        let mut string_literals = Vec::new();
         assert_eq!(
-            build_class_environment(&[base, child], false, false)
+            build_class_environment(&[base, child], false, false, &mut string_literals)
                 .unwrap_err()
                 .kind,
             PrepareErrorKind::InvalidClassReference
@@ -21432,10 +21491,16 @@ mod tests {
         ))
         .unwrap();
         rename_fixture_class(&mut implementor, b"BundleLeft", b"p/LeftName");
+        let mut string_literals = Vec::new();
         assert_eq!(
-            build_class_environment(&[interface, base, implementor], false, false)
-                .unwrap_err()
-                .kind,
+            build_class_environment(
+                &[interface, base, implementor],
+                false,
+                false,
+                &mut string_literals
+            )
+            .unwrap_err()
+            .kind,
             PrepareErrorKind::InvalidClassReference
         );
     }
@@ -21984,8 +22049,9 @@ mod tests {
             class.constant_pool.push(Constant::Utf8(name));
             class.super_class = class.constant_pool.len() as u16;
             class.constant_pool.push(Constant::Class { name_index });
+            let mut string_literals = Vec::new();
             assert!(matches!(
-                build_class_environment(&[class], false, false)
+                build_class_environment(&[class], false, false, &mut string_literals)
                     .unwrap_err()
                     .kind,
                 PrepareErrorKind::UnsupportedMethod(_)
@@ -22973,7 +23039,7 @@ mod tests {
                 PrepareErrorKind::InvalidClassReference
             );
             assert_eq!(
-                build_class_environment(&[shadow], false, false)
+                build_class_environment(&[shadow], false, false, &mut Vec::new())
                     .unwrap_err()
                     .kind,
                 PrepareErrorKind::InvalidClassReference

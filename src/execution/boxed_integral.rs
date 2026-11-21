@@ -294,7 +294,7 @@ pub(super) fn install_fields(
                 name: name.to_vec(),
                 descriptor: descriptor.to_vec(),
                 value_type: kind.value_type(),
-                constant_value: Some(constant),
+                constant_value: Some(FieldConstantValue::Primitive(constant)),
                 access_flags: ACC_PUBLIC | ACC_STATIC | ACC_FINAL,
                 is_static: true,
                 slot: static_slot,

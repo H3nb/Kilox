@@ -290,8 +290,11 @@ wrappers call Object's existing partial constructor before installing payloads;
 only needed wrappers are prepared. Caught String constructor failures trigger
 the shared full-root collector at safe boundaries so unreachable incomplete
 records do not permanently block snapshots. Live/in-progress construction
-remains unsupported for checkpointing. The current field subset excludes
-String `ConstantValue`. Class initializers follow the
+remains unsupported for checkpointing. The closed-bundle field subset admits
+static String `ConstantValue` values, resolves them through the canonical
+literal table, and assigns them before `<clinit>`; a separate original guest
+fixture covers initializer ordering and fresh-process restore. Class
+initializers follow the
 [execution contract](wp02-execution-contract.md#local-class-initialization).
 
 String bodies, canonical membership and monotonic IDs are restored through the

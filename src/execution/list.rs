@@ -124,7 +124,7 @@ pub(super) fn register_constant(
         name: SELECT.to_vec(),
         descriptor: COMMAND.to_vec(),
         value_type: ValueType::Reference(ClassId::Command),
-        constant_value: Some(value),
+        constant_value: Some(FieldConstantValue::Primitive(value)),
         access_flags: 0x0019,
         is_static: true,
         slot: fields.iter().filter(|field| field.is_static).count(),
@@ -180,7 +180,13 @@ pub(super) fn valid_constant(
             .fields
             .iter()
             .find(|field| field.owner == ClassId::List && field.name == SELECT)
-            .is_some_and(|field| statics.get(field.slot) == field.constant_value.as_ref())
+            .is_some_and(|field| {
+                matches!(
+                    field.constant_value,
+                    Some(FieldConstantValue::Primitive(value))
+                        if statics.get(field.slot) == Some(&value)
+                )
+            })
 }
 
 impl IntMachine {

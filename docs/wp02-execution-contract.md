@@ -854,14 +854,16 @@ Bundled methods also admit boolean parameters and results as single-word int
 operands, retaining the exact `Z` descriptor when resolving calls.
 [JVMS Second Edition `ireturn`](https://docs.oracle.com/javase/specs/jvms/se6/html/Instructions2.doc6.html)
 
-The closed bundle initializes primitive static fields from `ConstantValue`
-for the admitted `I`, `Z`, `J`, `F`, and `D` descriptors. The fixed-width
-attribute must occur at most once per field and reference the matching
-constant-pool kind. A well-formed instance-field attribute has no effect.
-This follows [JVMS Second Edition §4.7.2](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
-within the current bundle model, which excludes executable class
-initializers. Static String constants require a separate initialization path
-for interned objects.
+The closed bundle initializes static fields from `ConstantValue` for the
+admitted `I`, `Z`, `J`, `F`, `D`, and `Ljava/lang/String;` descriptors. The
+fixed-width attribute must occur at most once per field and reference the
+matching constant-pool kind. A well-formed instance-field attribute has no
+effect. String values resolve through the bundle's canonical literal table
+and are assigned before the declaring class's `<clinit>` runs. This follows
+[JVMS Second Edition §4.7.2](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html),
+which orders assignment before `<clinit>`, and
+[§5.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html),
+which requires identical literals and `String.intern()` to share identity.
 
 Scalar `float` (`F`) fields, parameters and returns use one stack or local
 word and preserve IEEE 754 binary32 bits. Fields default to positive zero.
@@ -1063,8 +1065,9 @@ fixture restores an initializer suspended in `Thread.sleep` while a second
 thread is waiting. It checks both classes that initialized successfully and
 classes that failed on later use. The existing ban on checkpoints during
 MIDlet construction still applies, including its pre-constructor initialization.
-The initializer body must fit the current linking and opcode subset.
-`ConstantValue` on String fields remains outside field admission.
+The initializer body must fit the current linking and opcode subset. Static
+String `ConstantValue` fields use the same bounded initializer path and the
+canonical literal table described above.
 
 ### Explicit roots from package bytes
 
@@ -1385,11 +1388,11 @@ prevents the step. Active/live incomplete records remain roots and snapshots
 remain UnsupportedState during active construction. Programs without String or byte-output capability retain
 the previous pressure-only policy and checkpoint profiles.
 
-String-valued ConstantValue and general class initialization remain outside
-this slice. Literal binding does not
-supply general linking, Object/Class methods, String-message exception APIs,
-character encodings or CLDC verification. Original guest fixtures and staged
-restore tests are described by [testing](../tests/fixtures/README.md#cldc-string-guest-fixture).
+General linking, unrestricted class initialization, Object/Class methods,
+String-message exception APIs, character encodings and CLDC verification
+remain outside this slice. Original guest fixtures and staged restore tests
+are described by [testing](../tests/fixtures/README.md#cldc-string-guest-fixture)
+and the String `ConstantValue` fixture section below it.
 
 ## Memory-only guest byte output
 

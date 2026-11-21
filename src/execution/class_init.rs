@@ -79,25 +79,42 @@ pub(super) fn enqueue(
         .contains_key(&current)
         .then_some(current);
     for (owner, initializer) in chain.into_iter().rev() {
-        if initializer.is_none() && previous.is_none() {
+        let declared_fields = &queue
+            .environment
+            .class(owner)
+            .expect("linked user class")
+            .declared_fields;
+        let has_string_constants = declared_fields.iter().any(|&id| {
+            queue.fields[id].is_static
+                && matches!(
+                    queue.fields[id].constant_value,
+                    Some(FieldConstantValue::StringLiteral(_))
+                )
+        });
+        if initializer.is_none() && previous.is_none() && !has_string_constants {
             continue;
         }
         let mut ops = Vec::new();
         if let Some(parent) = previous {
             ops.push(Op::InitializeClass(parent));
         }
-        let has_constants = queue
-            .environment
-            .class(owner)
-            .expect("linked user class")
-            .declared_fields
-            .iter()
-            .any(|&id| {
-                let field = &queue.fields[id];
-                field.is_static && field.constant_value.is_some()
-            });
-        if has_constants {
+        let has_primitive_constants = declared_fields.iter().any(|&id| {
+            queue.fields[id].is_static
+                && matches!(
+                    queue.fields[id].constant_value,
+                    Some(FieldConstantValue::Primitive(_))
+                )
+        });
+        if has_primitive_constants {
             ops.push(Op::InitializeConstants(owner));
+        }
+        for &field_id in declared_fields {
+            if let Some(FieldConstantValue::StringLiteral(literal)) =
+                queue.fields[field_id].constant_value
+            {
+                ops.push(Op::StringLiteral(literal));
+                ops.push(Op::PutStatic(field_id));
+            }
         }
         if let Some(member) = initializer {
             let target = enqueue_bundle_method(owner, member, queue, 0)?;
@@ -125,7 +142,7 @@ pub(super) fn enqueue(
                 .map(|(pc, &op)| Instruction { pc, op })
                 .collect(),
             code_len: ops.len(),
-            max_stack: 0,
+            max_stack: usize::from(has_string_constants),
             max_locals: 0,
             parameters: Vec::new(),
             return_type: ReturnType::Void,

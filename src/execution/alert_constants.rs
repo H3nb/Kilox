@@ -63,7 +63,7 @@ pub(super) fn register(
             name: name.to_vec(),
             descriptor: descriptor.to_vec(),
             value_type,
-            constant_value: Some(value),
+            constant_value: Some(FieldConstantValue::Primitive(value)),
             access_flags: 0x0019,
             is_static: true,
             slot,
@@ -123,5 +123,11 @@ pub(super) fn valid(program: &IntProgram, static_fields: &[Value], heap: &[Objec
             .filter(|field| {
                 field.is_static && matches!(field.owner, ClassId::AlertType | ClassId::Alert)
             })
-            .all(|field| static_fields.get(field.slot) == field.constant_value.as_ref())
+            .all(|field| {
+                matches!(
+                    field.constant_value,
+                    Some(FieldConstantValue::Primitive(value))
+                        if static_fields.get(field.slot) == Some(&value)
+                )
+            })
 }

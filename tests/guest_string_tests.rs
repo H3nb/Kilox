@@ -13,6 +13,10 @@ use kilox::{
 const JAR: &[u8] = include_bytes!("fixtures/guest-strings-45_3.jar");
 const CLASS: &[u8] = b"StringGuestProof";
 const STRING: &[u8] = b"Ljava/lang/String;";
+const STRING_CONSTANT_VALUE_PRODUCER: &[u8] =
+    include_bytes!("fixtures/compiled/StringConstantValueProducer.class");
+const STRING_CONSTANT_VALUE_READER: &[u8] =
+    include_bytes!("fixtures/compiled/StringConstantValueReader.class");
 
 fn machine(entry: &[u8]) -> IntMachine {
     IntMachine::new(IntProgram::prepare_class_bundle_from_jar(JAR, CLASS, entry, b"()I").unwrap())
@@ -544,7 +548,7 @@ fn caught_constructor_failures_are_collected_before_core_and_session_restore() {
 }
 
 #[test]
-fn string_static_initialization_remains_explicitly_unsupported() {
+fn reference_preparer_keeps_constant_values_and_clinit_outside_its_subset() {
     use kilox::{
         classfile::{Attribute, Constant},
         execution::PrepareErrorKind,
@@ -581,6 +585,96 @@ fn string_static_initialization_remains_explicitly_unsupported() {
             .kind,
         PrepareErrorKind::UnsupportedMethod("class initialization unsupported")
     );
+}
+
+const STRING_CONSTANT_VALUE_TRANSFER: &str = "KILOX_STRING_CONSTANT_VALUE_TRANSFER";
+
+fn string_constant_value_machine() -> IntMachine {
+    IntMachine::new(
+        IntProgram::prepare_class_bundle_from_bytes(
+            &[STRING_CONSTANT_VALUE_PRODUCER, STRING_CONSTANT_VALUE_READER],
+            b"StringConstantValueReader",
+            b"answer",
+            b"()I",
+        )
+        .unwrap(),
+    )
+}
+
+fn string_constant_value_initialized(vm: &IntMachine) -> bool {
+    vm.frame_method_signature(0) == Some((b"answer".as_slice(), b"()I".as_slice()))
+        && vm.frame_pc(0) == Some(0)
+        && matches!(vm.static_field(b"VALUE", STRING), Some(Value::Object(_)))
+        && vm.static_field(b"initSawValue", b"I") == Some(Value::Int(42))
+}
+
+#[test]
+fn string_constant_value_checkpoint_worker() {
+    let Some(mode) = std::env::var_os(STRING_CONSTANT_VALUE_TRANSFER) else {
+        return;
+    };
+    let mode = mode.to_str().unwrap();
+    let path = std::env::var_os("KILOX_STRING_CONSTANT_VALUE_IMAGE").unwrap();
+    let mut vm = string_constant_value_machine();
+    match mode {
+        "produce" => {
+            for _ in 0..1_000 {
+                if string_constant_value_initialized(&vm) {
+                    break;
+                }
+                assert!(matches!(
+                    vm.step(),
+                    Step::Advanced { .. } | Step::GarbageCollected { .. }
+                ));
+            }
+            assert!(string_constant_value_initialized(&vm));
+            let image = vm.checkpoint().unwrap();
+            std::fs::write(path, image).unwrap();
+            assert_eq!(vm.run(10_000), Some(42));
+        }
+        "restore" => {
+            let image = std::fs::read(path).unwrap();
+            vm.restore_checkpoint(&image).unwrap();
+            assert_eq!(vm.checkpoint().unwrap(), image);
+            assert!(string_constant_value_initialized(&vm));
+            assert_eq!(vm.run(10_000), Some(42));
+        }
+        other => panic!("unexpected transfer mode {other}"),
+    }
+}
+
+#[test]
+fn string_constant_value_is_interned_before_clinit_and_restores_after_process_exit() {
+    let directory = std::env::temp_dir().join(format!(
+        "kilox-string-constant-value-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&directory).unwrap();
+    let image = directory.join("state.bin");
+    for mode in ["produce", "restore"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "string_constant_value_checkpoint_worker",
+                "--nocapture",
+            ])
+            .env(STRING_CONSTANT_VALUE_TRANSFER, mode)
+            .env("KILOX_STRING_CONSTANT_VALUE_IMAGE", &image)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{mode}: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    std::fs::remove_file(image).unwrap();
+    std::fs::remove_dir(directory).unwrap();
 }
 
 #[test]

@@ -62,7 +62,7 @@ pub(super) fn register_constants(
             name: name.to_vec(),
             descriptor: b"I".to_vec(),
             value_type: ValueType::Int,
-            constant_value: Some(Value::Int(value)),
+            constant_value: Some(FieldConstantValue::Primitive(Value::Int(value))),
             is_static: true,
             access_flags: 0x0019,
             slot,
