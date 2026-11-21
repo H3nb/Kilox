@@ -6002,6 +6002,60 @@
       "sha256": "f9082c6e9d1a9971555dbb6ade41faad702d95bb2c8ce0e3ddce463cc9d34fef",
       "expected": "MIDlet-1 keeps the existing resource-stream checks and checkpoint coverage. MIDlet-2 reads the same 1,738,360-byte DEFLATE resource into an equal-sized guest byte array, exposes that nonempty array at a checkpoint, and checks every array byte after fresh-process restore. The array test selects Expanded and Legacy profiles through the host constructor; Legacy rejects the allocation.",
       "specification": "CLDC 1.1 java.io.InputStream public methods; MIDP 2.1 Class.getResourceAsStream and Application Resource Files. The fixture is not a Java ME conformance claim."
+    },
+    {
+      "path": "sprite-layer-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP Layer and Sprite guest fixture. The independently authored compile-only public API declarations are excluded from the archive.",
+      "sources": [
+        {
+          "path": "java/SpriteLayerProof.java",
+          "bytes": 3280,
+          "sha256": "919b15043e4479cf3738260fec3ec11349d2cde95a662767a576c899e24f06ba"
+        },
+        {
+          "path": "api-sprite/javax/microedition/lcdui/game/Layer.java",
+          "bytes": 665,
+          "sha256": "f8e07128e9646c20374c1b7ff3eb92c00726fc64c8854518598912e945f29692"
+        },
+        {
+          "path": "api-sprite/javax/microedition/lcdui/game/Sprite.java",
+          "bytes": 1368,
+          "sha256": "f38dc40a587ace2fc5515262a80e2c8701481b891ead3dc103dd253b8f272ad4"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "bytes": 431,
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "bytes": 618,
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "generate_sprite_layer.py",
+          "bytes": 594,
+          "sha256": "4fcd3fab6683306e2ca884b9dfb5a7e68e085ce4201bfc9627ea07e21c1373fb"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/sprite-layer-classes tests/fixtures/java/SpriteLayerProof.java tests/fixtures/api-sprite/javax/microedition/lcdui/game/Layer.java tests/fixtures/api-sprite/javax/microedition/lcdui/game/Sprite.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java; python tests/fixtures/generate_sprite_layer.py target/sprite-layer-classes",
+      "packaging": "Python 3.14.4 zipfile ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; explicit original-class allowlist",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "MIDP 2.0 JSR 118 public Layer, Sprite and Graphics API contracts: https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Layer.html; https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html; https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html. Documentation terms and any implementation-use grant remain unresolved; the fixture is not a conformance claim.",
+      "classes": [
+        {
+          "path": "SpriteLayerProof.class",
+          "bytes": 2046,
+          "sha256": "0f3fa78bdd3092977f2a908ba5e5861ad45af0b18bc760f8b79d6c833cf9b814"
+        }
+      ],
+      "bytes": 2188,
+      "sha256": "05504b52c195800071d2d2fc37fc246e31d4beda9fd5d86fa9dd5fb547fc9ea0",
+      "expected": "The original fixture returns 42 after checking Layer position, movement, wrapping and visibility through a Layer reference to Sprite; Sprite raw/custom frame sequence behavior, copy semantics, all eight transforms, reference pixel positioning, and transformed painting. It verifies exact output pixels and checkpoint recovery of a Sprite and Sprite[] in a different process before paint resumes."
     }
   ]
 }

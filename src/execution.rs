@@ -29,6 +29,7 @@ mod gc;
 mod image_stream;
 mod input_stream_reader;
 mod java_thread;
+mod layer_sprite;
 mod lcdui;
 mod list;
 mod math;
@@ -61,6 +62,7 @@ use class_reflection::ClassCall;
 use command::{CommandCall, CommandConstructor};
 use game_canvas_binding::GameCanvasCall;
 use java_thread::{ThreadCall, ThreadConstructor};
+use layer_sprite::{Call as LayerSpriteCall, Init as LayerSpriteInit};
 use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
 use math::MathCall;
 pub use media::PlayingAudio;
@@ -819,6 +821,8 @@ enum Op {
     ThreadInit(ThreadConstructor),
     GameCanvas(GameCanvasCall),
     GameCanvasInit,
+    LayerSprite(LayerSpriteCall),
+    LayerSpriteInit(LayerSpriteInit),
     Form(form_binding::Call),
     LoadInt(usize),
     StoreInt(usize),
@@ -1008,6 +1012,8 @@ enum ClassId {
     Displayable,
     Canvas,
     GameCanvas,
+    Layer,
+    Sprite,
     Screen,
     Form,
     Item,
@@ -1741,6 +1747,8 @@ impl ClassEnvironment {
                                 | ClassId::BoxedInteger
                                 | ClassId::PrintStream
                                 | ClassId::System
+                                | ClassId::Layer
+                                | ClassId::Sprite
                         )
                 })
                 .chain(number_format_exception)
@@ -1801,6 +1809,11 @@ impl ClassEnvironment {
                 .chain(self.bootstrap.iter().filter(|class| {
                     matches!(class.id, ClassId::Stack | ClassId::EmptyStackException)
                 }))
+                .chain(
+                    self.bootstrap
+                        .iter()
+                        .filter(|class| matches!(class.id, ClassId::Layer | ClassId::Sprite)),
+                )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {
                 continue;
@@ -3309,6 +3322,14 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::LayerSprite(call) => {
+                    layer_sprite::verify_op(call, self, &mut out, instruction.pc, environment)?;
+                    vec![index + 1]
+                }
+                Op::LayerSpriteInit(init) => {
+                    layer_sprite::verify_init(init, self, &mut out, instruction.pc, environment)?;
+                    vec![index + 1]
+                }
                 Op::Form(call) => {
                     let (name, descriptor) = call.signature();
                     let parameters = call.parameters(environment).ok_or_else(|| {
@@ -4637,6 +4658,8 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Canvas => Some(ClassId::Displayable),
         ClassId::GameCanvas => Some(ClassId::Canvas),
+        ClassId::Layer => Some(ClassId::Object),
+        ClassId::Sprite => Some(ClassId::Layer),
         ClassId::Screen => Some(ClassId::Displayable),
         ClassId::Form | ClassId::List => Some(ClassId::Screen),
         ClassId::Item => Some(ClassId::Object),
@@ -4742,6 +4765,8 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"javax/microedition/lcdui/Image" => Some(ClassId::Image),
         b"javax/microedition/lcdui/Graphics" => Some(ClassId::Graphics),
         b"javax/microedition/lcdui/Font" => Some(ClassId::Font),
+        layer_sprite::LAYER_NAME => Some(ClassId::Layer),
+        layer_sprite::SPRITE_NAME => Some(ClassId::Sprite),
         b"java/lang/StringIndexOutOfBoundsException" => {
             Some(ClassId::StringIndexOutOfBoundsException)
         }
@@ -4832,6 +4857,8 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::Displayable
         | ClassId::Canvas
         | ClassId::GameCanvas
+        | ClassId::Layer
+        | ClassId::Sprite
         | ClassId::Screen
         | ClassId::Form
         | ClassId::Item
@@ -5138,6 +5165,8 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
         ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
         ClassId::GameCanvas => Some("javax.microedition.lcdui.game.GameCanvas"),
+        ClassId::Layer => Some("javax.microedition.lcdui.game.Layer"),
+        ClassId::Sprite => Some("javax.microedition.lcdui.game.Sprite"),
         ClassId::Screen => Some("javax.microedition.lcdui.Screen"),
         ClassId::Form => Some("javax.microedition.lcdui.Form"),
         ClassId::Item => Some("javax.microedition.lcdui.Item"),
@@ -7345,6 +7374,8 @@ fn build_class_environment(
     } else {
         (false, false, false, false)
     };
+    let layer_referenced = layer_sprite::references_layer(class_files);
+    let sprite_referenced = layer_sprite::references_sprite(class_files);
     if midlet
         && (command_referenced
             || form_referenced
@@ -7373,6 +7404,9 @@ fn build_class_environment(
         if lists {
             list::register_class(&mut environment);
         }
+    }
+    if layer_referenced || sprite_referenced {
+        layer_sprite::register_classes(&mut environment, sprite_referenced);
     }
     if midlet {
         environment.enable_midlet();
@@ -7775,6 +7809,7 @@ fn build_class_environment(
     )?;
     writer::install_lock(&mut environment, &mut fields)?;
     reference::install_field(&mut environment, &mut fields)?;
+    layer_sprite::install_fields(&mut environment, &mut fields)?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -9139,6 +9174,7 @@ fn prepare_bundle_program(
                                         | ClassId::Random
                                         | ClassId::PcmPlayer
                                         | ClassId::Display
+                                        | ClassId::Sprite
                                         | ClassId::Form
                                         | ClassId::StringItem
                                         | ClassId::TextField
@@ -9501,6 +9537,9 @@ fn enqueue_bundle_method(
     }
     if owner == ClassId::GameCanvas {
         return game_canvas_binding::enqueue_builtin(owner, member_index, queue, pc);
+    }
+    if layer_sprite::is_class(owner) {
+        return layer_sprite::enqueue_builtin(owner, member_index, queue, pc);
     }
     if form_binding::is_class(owner)
         || owner == ClassId::Displayable
@@ -12141,6 +12180,19 @@ impl IntMachine {
                 scheduler.as_ref().map(|c| c.thread_id),
             );
         }
+        if let Op::LayerSpriteInit(init) = instruction.op {
+            return layer_sprite::execute_init(self, current, init, instruction.pc, owns_monitor);
+        }
+        if let Op::LayerSprite(call) = instruction.op {
+            return layer_sprite::execute_call(
+                self,
+                current,
+                call,
+                instruction.pc,
+                owns_monitor,
+                scheduler.as_ref().map(|context| context.thread_id),
+            );
+        }
         if let Op::Form(call) = instruction.op {
             return self.step_form(current, call, instruction.pc, owns_monitor);
         }
@@ -13603,6 +13655,8 @@ impl IntMachine {
             | Op::ThreadInit(_)
             | Op::GameCanvas(_)
             | Op::GameCanvasInit
+            | Op::LayerSprite(_)
+            | Op::LayerSpriteInit(_)
             | Op::Form(_)
             | Op::Lcdui(_) => {
                 unreachable!("handled or rejected before execution")
@@ -15950,6 +16004,8 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Displayable => 21,
         ClassId::Canvas => 22,
         ClassId::GameCanvas => 40,
+        ClassId::Layer => 113,
+        ClassId::Sprite => 114,
         ClassId::Form => 41,
         ClassId::StringItem => 42,
         ClassId::TextField => 43,
@@ -16186,6 +16242,17 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::GameCanvas)
             .map(|_| ClassId::GameCanvas)
             .ok_or(CheckpointError::InvalidObjectGraph),
+        113 | 114 => {
+            let class = if tag == 113 {
+                ClassId::Layer
+            } else {
+                ClassId::Sprite
+            };
+            environment
+                .class(class)
+                .map(|_| class)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         41..=43 | 45..=47 => {
             let class = match tag {
                 41 => ClassId::Form,
@@ -16939,7 +17006,8 @@ fn uses_reference_checks(program: &IntProgram) -> bool {
 }
 
 fn uses_lcdui(program: &IntProgram) -> bool {
-    game_canvas_binding::uses(program)
+    layer_sprite::uses(program)
+        || game_canvas_binding::uses(program)
         || form::uses_choice(program)
         || form::uses_alerts(program)
         || program_references_class(program, is_lcdui_class)
@@ -18242,6 +18310,11 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
         } else {
             0
         }
+        + if layer_sprite::uses(program) {
+            layer_sprite::METHOD_ALLOWANCE
+        } else {
+            0
+        }
         + if command::uses(program) {
             command::METHOD_ALLOWANCE + ui::COMMAND_METHOD_ALLOWANCE
         } else {
@@ -18406,6 +18479,7 @@ fn validate_checkpoint_state(
             || command::resumable_frame(method)
             || form_binding::resumable_frame(method)
             || game_canvas_binding::resumable_frame(method)
+            || layer_sprite::resumable_frame(method)
             || java_thread::resumable_frame(method))
             || method.constructor
             || method.native_hook.is_some()
@@ -18833,6 +18907,7 @@ fn validate_scheduler_checkpoint_state(
                 || command::resumable_frame(method)
                 || form_binding::resumable_frame(method)
                 || game_canvas_binding::resumable_frame(method)
+                || layer_sprite::resumable_frame(method)
                 || java_thread::resumable_frame(method)
                 || timer::resumable_frame(method)
                 || media::generated(method)
@@ -19306,6 +19381,7 @@ fn validate_throwable_trace(
             && !vector::generated(method)
             && !random::generated(method)
             && !game_canvas_binding::generated(method)
+            && !layer_sprite::generated(method)
             && !java_thread::generated(method)
             && !timer::resumable_frame(method)
             && !media::generated(method)
@@ -19458,6 +19534,11 @@ fn validate_throwable_trace(
                 Op::GameCanvas(call) => call.can_throw(object_class),
                 _ => false,
             };
+            let implicit_layer_sprite_fault = match instruction.op {
+                Op::LayerSprite(call) => call.can_throw(object_class),
+                Op::LayerSpriteInit(init) => init.can_throw(object_class),
+                _ => false,
+            };
             let implicit_copy_fault = instruction.op == Op::ArrayCopy
                 && matches!(
                     object_class,
@@ -19471,6 +19552,7 @@ fn validate_throwable_trace(
                 && !implicit_string_buffer_fault
                 && !implicit_io_fault
                 && !implicit_game_canvas_fault
+                && !implicit_layer_sprite_fault
                 && !form_fault
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
@@ -19822,6 +19904,9 @@ fn validate_object_graph(
                 .get(field.slot)
                 .ok_or(CheckpointError::InvalidObjectGraph)?;
             validate_field_value(value, field, program, objects)?;
+        }
+        if !layer_sprite::validate_object(program, object, objects) {
+            return Err(CheckpointError::InvalidObjectGraph);
         }
         if program.class_environment.is_throwable(object.class) {
             let trace = object
@@ -20584,6 +20669,45 @@ mod tests {
             legacy_scheduler_runtime_version(&program, &identity),
             SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
         );
+    }
+
+    #[test]
+    fn layer_sprite_typed_arrays_preserve_existing_component_identity() {
+        let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
+        layer_sprite::register_classes(&mut environment, true);
+        environment.enable_typed_arrays();
+
+        let user_array = environment.reference_array_of(ClassId::User(0)).unwrap();
+        let layer_array = environment.reference_array_of(ClassId::Layer).unwrap();
+        let sprite_array = environment.reference_array_of(ClassId::Sprite).unwrap();
+        assert_eq!(user_array, ClassId::TypedArray(20));
+        assert_eq!(layer_array, ClassId::TypedArray(27));
+        assert_eq!(sprite_array, ClassId::TypedArray(28));
+        assert_eq!(class_tag(user_array), 0x0214);
+        assert_eq!(class_tag(layer_array), 0x021b);
+        assert_eq!(class_tag(sprite_array), 0x021c);
+    }
+
+    #[test]
+    fn sprite_reference_keeps_unrelated_display_bootstrap_dormant() {
+        let program = IntProgram::prepare_class_bundle_from_jar(
+            include_bytes!("../tests/fixtures/sprite-layer-45_3.jar"),
+            b"SpriteLayerProof",
+            b"run",
+            b"()I",
+        )
+        .unwrap();
+        let environment = &program.class_environment;
+        assert!(environment.class(ClassId::Layer).is_some());
+        assert!(environment.class(ClassId::Sprite).is_some());
+        for class in [
+            ClassId::Display,
+            ClassId::Displayable,
+            ClassId::Canvas,
+            ClassId::GameCanvas,
+        ] {
+            assert!(environment.class(class).is_none());
+        }
     }
 
     #[test]

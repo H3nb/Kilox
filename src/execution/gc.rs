@@ -140,6 +140,13 @@ pub(super) fn allocation_need(
             Some(AllocationNeed::Image(width as usize * height as usize * 4))
         }
         Op::GameCanvas(_) => Some(AllocationNeed::Object),
+        Op::LayerSprite(LayerSpriteCall::SpriteSetFrameSequence) => match frame.stack.last() {
+            Some(Value::Object(id)) => machine
+                .int_array(*id)
+                .map(|array| AllocationNeed::Array(size_of_val(array))),
+            _ => None,
+        },
+        Op::LayerSprite(_) | Op::LayerSpriteInit(_) => Some(AllocationNeed::Object),
         Op::Form(call) => Some(form::allocation_need(call, frame, objects)),
         Op::NewMultiArray { class, dimensions } => {
             let start = frame.stack.len().checked_sub(usize::from(dimensions))?;
