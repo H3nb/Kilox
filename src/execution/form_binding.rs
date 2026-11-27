@@ -48,6 +48,7 @@ const CHOICE_METHODS: &[(&[u8], &[u8])] = &[
 
 const CALLS: &[Call] = &[
     Call::FormInit,
+    Call::FormInitItems,
     Call::StringItemInit,
     Call::AppendItem,
     Call::AppendString,
@@ -118,6 +119,7 @@ pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
     FormInit,
+    FormInitItems,
     StringItemInit,
     AppendItem,
     AppendString,
@@ -179,6 +181,7 @@ impl Call {
     pub(super) fn owner(self) -> ClassId {
         match self {
             Self::FormInit
+            | Self::FormInitItems
             | Self::AppendItem
             | Self::AppendString
             | Self::Insert
@@ -237,6 +240,10 @@ impl Call {
     pub(super) fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
             Self::FormInit => FORM_INIT,
+            Self::FormInitItems => (
+                b"<init>",
+                b"(Ljava/lang/String;[Ljavax/microedition/lcdui/Item;)V",
+            ),
             Self::StringItemInit => STRING_ITEM_INIT,
             Self::AppendItem => (b"append", b"(Ljavax/microedition/lcdui/Item;)I"),
             Self::AppendString => (b"append", b"(Ljava/lang/String;)I"),
@@ -340,6 +347,7 @@ impl Call {
                 Some(ValueType::Int)
             }
             Self::FormInit
+            | Self::FormInitItems
             | Self::StringItemInit
             | Self::TextFieldInit
             | Self::Insert
@@ -385,6 +393,7 @@ impl Call {
         matches!(
             self,
             Self::FormInit
+                | Self::FormInitItems
                 | Self::StringItemInit
                 | Self::TextFieldInit
                 | Self::ChoiceGroupInit
@@ -398,7 +407,7 @@ impl Call {
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match self {
-            Self::AppendItem => matches!(
+            Self::FormInitItems | Self::AppendItem => matches!(
                 class,
                 ClassId::NullPointerException | ClassId::IllegalStateException
             ),
@@ -716,7 +725,9 @@ pub(super) fn enqueue_builtin(
             .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
         if call.is_constructor() {
             let parent_owner = match call {
-                Call::FormInit | Call::ListInit | Call::ListInitElements => ClassId::Screen,
+                Call::FormInit | Call::FormInitItems | Call::ListInit | Call::ListInitElements => {
+                    ClassId::Screen
+                }
                 Call::StringItemInit
                 | Call::TextFieldInit
                 | Call::ChoiceGroupInit

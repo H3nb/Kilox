@@ -7,6 +7,10 @@ public class Form extends Screen {
         super(title);
     }
 
+    public Form(String title, Item[] items) {
+        super(title);
+    }
+
     public native int append(Item item);
 
     public native int append(String text);

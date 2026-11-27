@@ -51,7 +51,7 @@ fn start_until_append_has_run(vm: &mut MidletRuntime<'_>) {
                 b"append".as_slice(),
                 b"(Ljavax/microedition/lcdui/Item;)I".as_slice(),
             ))
-            && frame.operand_stack() == [Value::Int(0)]
+            && frame.operand_stack() == [Value::Int(1)]
         {
             return;
         }

@@ -3025,6 +3025,7 @@ impl MethodProgram {
                                 | ClassId::Stack
                                 | ClassId::Hashtable
                                 | ClassId::Writer
+                                | ClassId::Form
                                 | ClassId::TextField
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException

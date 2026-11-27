@@ -4599,15 +4599,15 @@
       "sources": [
         {
           "path": "java/FormLifecycleMidlet.java",
-          "bytes": 8101,
-          "sha256": "a62d98888baa032f30b101b3fcd200f4eaac764390da3154560e7017af3a4fea",
-          "compiler_input_sha256": "a62d98888baa032f30b101b3fcd200f4eaac764390da3154560e7017af3a4fea"
+          "bytes": 8885,
+          "sha256": "dada845caffb83db8cf5b254a1aa7b10e34cb39b276eb38c351947eebb48b2cf",
+          "compiler_input_sha256": "dada845caffb83db8cf5b254a1aa7b10e34cb39b276eb38c351947eebb48b2cf"
         },
         {
           "path": "java/FormProbeScreen.java",
-          "bytes": 520,
-          "sha256": "e085315487b5abd645357f27a4762023ebce4117a08ae0d6267c8a182204bf10",
-          "compiler_input_sha256": "e085315487b5abd645357f27a4762023ebce4117a08ae0d6267c8a182204bf10"
+          "bytes": 579,
+          "sha256": "4132aed68e9434a9c9564280db272dd80be60112f20dc45014da33d13c70efde",
+          "compiler_input_sha256": "4132aed68e9434a9c9564280db272dd80be60112f20dc45014da33d13c70efde"
         },
         {
           "path": "api-form/javax/microedition/lcdui/Displayable.java",
@@ -4641,9 +4641,9 @@
         },
         {
           "path": "api-form/javax/microedition/lcdui/Form.java",
-          "bytes": 675,
-          "sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3",
-          "compiler_input_sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3"
+          "bytes": 750,
+          "sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911",
+          "compiler_input_sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911"
         },
         {
           "path": "api-form/javax/microedition/lcdui/Display.java",
@@ -4711,18 +4711,18 @@
       "classes": [
         {
           "path": "FormLifecycleMidlet.class",
-          "bytes": 4079,
-          "sha256": "67d1af9a346ec1a3b50d3d214680dd37a4fea731447e955097121b4986d46141"
+          "bytes": 4362,
+          "sha256": "a0becedcccfd80107a69c0fe22a5f14496552d16ee473d7b4b1c37012de4cd76"
         },
         {
           "path": "FormProbeScreen.class",
-          "bytes": 387,
-          "sha256": "fcc63d9a8a9379b69f9a7eea3dae1f3336d17d18dd8ba2bc880369df37c1beb0"
+          "bytes": 420,
+          "sha256": "c86fa0b001c0c8e31e2f1b8b135f0fb7ed0fafc6ae8d362b47b20bfeafc0d880"
         }
       ],
-      "bytes": 4732,
-      "sha256": "44c33132f91bd941d315a889ee486d55c63290808c1ff27bec56b594c9a28f33",
-      "expected": "After startApp(), initialDiagnostic=42 and current Form 'Form Probe' is shown with Status: Ready and Phase: Initial. The first phase checks append(Item) indices, get/size identity, Item labels, StringItem text, getTitle/isShown/getCurrent, duplicate same-Form and cross-Form ownership IllegalStateException, null append NullPointerException, and invalid get/delete IndexOutOfBoundsException. pauseApp() changes visible labels/texts to Paused status, Paused: awaiting resume, Pause phase, and Paused; pauseDiagnostic=42. The next startApp() validates that state, then append(String) creates a real StringItem with null label and text Transfer text; set(0,phase) releases that old StringItem so it can be appended again; insert(1,status) preserves item order; duplicate moved items remain rejected; deleteAll releases items so they can be appended to the main Form again. resumeDiagnostic=42 after restoring the two main items as Status: Resumed: verified and Phase: Complete. All displayed text is ASCII. Form remains the declared type of the visible field while its instance is FormProbeScreen; the subclass constructor fields and overridden size() are checked through lifecycle phases and virtual calls. The transfer form remains a base Form. No Commands, listeners or rich item styles are used."
+      "bytes": 5048,
+      "sha256": "cad8d10e14d4adf4727a5d879fe8632afb64f3b7229b6bd3b28b7f8ab46e7432",
+      "expected": "After startApp(), initialDiagnostic=42 and current Form 'Form Probe' is shown with Status: Ready and Phase: Initial. The first phase checks copied initial Item[] membership, constructor rollback for null and owned or duplicate items, null array as empty, append(Item) index, get/size identity, Item labels, StringItem text, getTitle/isShown/getCurrent, duplicate same-Form and cross-Form ownership IllegalStateException, null append NullPointerException, and invalid get/delete IndexOutOfBoundsException. pauseApp() changes visible labels/texts to Paused status, Paused: awaiting resume, Pause phase, and Paused; pauseDiagnostic=42. The next startApp() validates that state, then append(String) creates a real StringItem with null label and text Transfer text; set(0,phase) releases that old StringItem so it can be appended again; insert(1,status) preserves item order; duplicate moved items remain rejected; deleteAll releases items so they can be appended to the main Form again. resumeDiagnostic=42 after restoring the two main items as Status: Resumed: verified and Phase: Complete. All displayed text is ASCII. Form remains the declared type of the visible field while its instance is FormProbeScreen; the subclass constructor fields and overridden size() are checked through lifecycle phases and virtual calls. The transfer form remains a base Form. No Commands, listeners or rich item styles are used."
     },
     {
       "path": "lcdui-text-field-48_0.jar",
@@ -4773,9 +4773,9 @@
         },
         {
           "path": "api-form/javax/microedition/lcdui/Form.java",
-          "bytes": 675,
-          "sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3",
-          "compiler_input_sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3"
+          "bytes": 750,
+          "sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911",
+          "compiler_input_sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911"
         },
         {
           "path": "api-form/javax/microedition/lcdui/Display.java",
@@ -4894,9 +4894,9 @@
         },
         {
           "path": "api-form/javax/microedition/lcdui/Form.java",
-          "bytes": 675,
-          "sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3",
-          "compiler_input_sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3"
+          "bytes": 750,
+          "sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911",
+          "compiler_input_sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911"
         },
         {
           "path": "api-form/javax/microedition/lcdui/ItemStateListener.java",
@@ -5031,9 +5031,9 @@
         },
         {
           "path": "api-form/javax/microedition/lcdui/Form.java",
-          "bytes": 675,
-          "sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3",
-          "compiler_input_sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3"
+          "bytes": 750,
+          "sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911",
+          "compiler_input_sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911"
         },
         {
           "path": "api-form/javax/microedition/lcdui/Display.java",
@@ -5348,9 +5348,9 @@
         },
         {
           "path": "api-form/javax/microedition/lcdui/Form.java",
-          "bytes": 675,
-          "sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3",
-          "compiler_input_sha256": "bcf2fffcb6f9177628b9d3d4a6e8894ea0949879d3c7e2ee8efbcd68c428afb3"
+          "bytes": 750,
+          "sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911",
+          "compiler_input_sha256": "6fed27a0013ff2f477a2061268fa815b057a75b408c6ac7dd2763ef023258911"
         },
         {
           "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",

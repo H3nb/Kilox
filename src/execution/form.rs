@@ -344,9 +344,19 @@ impl IntMachine {
             | Call::ListInitElements
             | Call::ListSetTitle
             | Call::ListSetSelectCommand => self.call_list(call, receiver, args),
-            Call::FormInit => {
+            Call::FormInit | Call::FormInitItems => {
+                let items = if let Some(array) = args.get(2).copied().and_then(nullable_object) {
+                    self.form_initial_items(array)?
+                } else {
+                    Vec::new()
+                };
+                for &id in &items {
+                    item_mut(&mut self.objects, id).owner = Some(receiver);
+                }
                 let form = get_mut(&mut self.objects, receiver).expect("allocated Form");
                 form.title = nullable_object(args[1]);
+                form.dirty = !items.is_empty();
+                form.items = items;
                 Ok(None)
             }
             Call::StringItemInit => {
@@ -575,6 +585,31 @@ impl IntMachine {
         if let Some(owner) = field.item.owner {
             get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
         }
+    }
+
+    fn form_initial_items(&self, array: ObjectId) -> Result<Vec<ObjectId>, LcduiFault> {
+        let ObjectBody::ReferenceArray(values) = &heap_object(&self.objects, array)
+            .ok_or(ExecutionError::InvalidHeapState)?
+            .body
+        else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(values.len().min(self.objects.len()))
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        // Validate the entire array before linking any item to this constructor's receiver.
+        for &id in values {
+            if id.0 == 0 {
+                return Err(LcduiFault::Guest(ClassId::NullPointerException));
+            }
+            let state = item(&self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
+            if state.owner.is_some() || items.contains(&id) {
+                return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+            }
+            items.push(id);
+        }
+        Ok(items)
     }
 
     fn put_form_item(

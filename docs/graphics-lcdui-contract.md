@@ -845,7 +845,11 @@ fresh-process restore.
 ## Form and display-only items
 
 The MIDlet bundle can construct and show a Form with plain StringItems.
-The class hierarchy includes Screen and Item. The application can append
+The class hierarchy includes Screen and Item. A Form constructor can take
+an Item array in display order. It accepts a null array as empty, copies
+the item references and validates the whole array before assigning any owner.
+A null element raises NullPointerException. A duplicate or already owned
+item raises IllegalStateException. The application can append
 an Item or a String, insert, replace, delete, clear, and retrieve items in
 index order. Appending a String creates a guest StringItem with a null label.
 Label and text getters return the stored guest String identities, and their

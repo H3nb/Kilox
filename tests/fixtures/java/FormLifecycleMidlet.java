@@ -31,11 +31,12 @@ public final class FormLifecycleMidlet extends MIDlet {
 
     private void startFirst() {
         display = Display.getDisplay(this);
-        form = new FormProbeScreen("Form Probe");
-        transferForm = new Form("Transfer");
         status = new StringItem("Status", "Ready");
         phase = new StringItem("Phase", "Initial");
-        int statusIndex = form.append(status);
+        Item[] items = {status};
+        form = new FormProbeScreen("Form Probe", items);
+        items[0] = phase;
+        transferForm = new Form("Transfer", null);
         int phaseIndex = form.append(phase);
         display.setCurrent(form);
 
@@ -80,7 +81,7 @@ public final class FormLifecycleMidlet extends MIDlet {
         Item second = form.get(1);
         boolean visible = display.getCurrent() == form && form.isShown()
                 && same(form.getTitle(), "Form Probe");
-        boolean contents = statusIndex == 0 && phaseIndex == 1
+        boolean contents = phaseIndex == 1
                 && form.size() == 2 && first == status && second == phase
                 && same(first.getLabel(), "Status") && same(status.getText(), "Ready")
                 && same(second.getLabel(), "Phase") && same(phase.getText(), "Initial");
@@ -90,7 +91,29 @@ public final class FormLifecycleMidlet extends MIDlet {
         boolean unchanged = form.size() == 2 && transferForm.size() == 0;
         initialDiagnostic = visible && contents && subclassState && unchanged && duplicateInForm
                 && duplicateInOtherForm && nullRejected && negativeGetRejected
-                && upperGetRejected && upperDeleteRejected ? 42 : 0;
+                && upperGetRejected && upperDeleteRejected
+                && arrayFaultsAreAtomic() ? 42 : 0;
+    }
+
+    private boolean arrayFaultsAreAtomic() {
+        StringItem spare = new StringItem(null, "spare");
+        try {
+            new Form(null, new Item[] {spare, status});
+            return false;
+        } catch (IllegalStateException expected) {
+        }
+        try {
+            new Form(null, new Item[] {spare, null});
+            return false;
+        } catch (NullPointerException expected) {
+        }
+        try {
+            new Form(null, new Item[] {spare, spare});
+            return false;
+        } catch (IllegalStateException expected) {
+        }
+        Form recovered = new Form(null, new Item[] {spare});
+        return recovered.getTitle() == null && recovered.size() == 1 && recovered.get(0) == spare;
     }
 
     protected void pauseApp() {
