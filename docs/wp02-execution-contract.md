@@ -297,8 +297,10 @@ exactly one Throwable reference for the handler edge. Runtime dispatch keeps
 the selected frame's actual locals, clears its complete operand stack and
 pushes the thrown identity. The verifier checks handler stack capacity, local
 merges and all normal control-flow/type invariants. `athrow` has no normal
-successor; a reachable abrupt exit satisfies termination without an invented
-normal return.
+successor. A method may have only in-bounds cyclic control flow. The
+verifier still rejects any path that can fall off the end of the code array
+under [JVMS Second Edition §4.9.2](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html).
+The instruction budget limits execution even when the guest method loops.
 An integer, Object-typed or uninitialized operand cannot be thrown. As explicit
 experimental restrictions, protected constructor invocations and any
 uninitialized local fact at the start or modeled end of protected code are

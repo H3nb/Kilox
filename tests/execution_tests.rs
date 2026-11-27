@@ -329,6 +329,26 @@ fn a_branch_fallthrough_cannot_escape_the_method() {
 }
 
 #[test]
+fn closed_bundle_accepts_and_resumes_a_method_without_a_reachable_exit() {
+    let (start, length) = method_code_offset(CLASS, b"answer");
+    let mut bytes = CLASS.to_vec();
+    bytes[start..start + length].copy_from_slice(&[0xa7, 0x00, 0x00]); // goto pc=0
+    let program =
+        IntProgram::prepare_class_bundle_from_bytes(&[&bytes], b"MinimalClass", b"answer", b"()I")
+            .unwrap();
+    let mut vm = IntMachine::new(program.clone());
+    assert_eq!(vm.run(100), None);
+    assert_eq!(vm.failure(), None);
+    assert_eq!(vm.pc(), 0);
+    let image = vm.checkpoint().unwrap();
+
+    let mut restored = IntMachine::new(program);
+    restored.restore_checkpoint(&image).unwrap();
+    assert_eq!(restored.step(), Step::Advanced { next_pc: 0 });
+    assert_eq!(restored.checkpoint().unwrap(), image);
+}
+
+#[test]
 fn large_host_budget_does_not_spin_forever_on_guest_back_edge() {
     // If input == 0, return 1; otherwise execute goto pc=5 forever.
     // The verifier accepts the reachable return while run enforces a cap.

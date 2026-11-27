@@ -3135,8 +3135,6 @@ impl MethodProgram {
         let mut states = vec![None::<FrameShape>; instructions.len()];
         states[0] = Some(entry);
         let mut pending = VecDeque::from([0]);
-        let mut has_return = false;
-        let mut has_throw = false;
         while let Some(index) = pending.pop_front() {
             let instruction = &instructions[index];
             let mut out = states[index].as_ref().expect("queued state").clone();
@@ -4457,7 +4455,6 @@ impl MethodProgram {
                     if out.stack[0] != expected {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    has_return = true;
                     Vec::new()
                 }
                 Op::ReturnReference => {
@@ -4471,7 +4468,6 @@ impl MethodProgram {
                     if !assignable_to(out.stack[0], ValueType::Reference(class), environment) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    has_return = true;
                     Vec::new()
                 }
                 Op::ReturnVoid => {
@@ -4481,7 +4477,6 @@ impl MethodProgram {
                     if self.constructor && !out.constructor_super_initialized {
                         return Err(error(instruction.pc, PrepareErrorKind::InvalidConstructor));
                     }
-                    has_return = true;
                     Vec::new()
                 }
                 Op::Throw => {
@@ -4495,7 +4490,6 @@ impl MethodProgram {
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    has_throw = true;
                     Vec::new()
                 }
                 Op::Invoke(_)
@@ -4589,9 +4583,6 @@ impl MethodProgram {
                     environment,
                 )?;
             }
-        }
-        if !has_return && !has_throw {
-            return Err(error(self.code_len, PrepareErrorKind::MissingReturn));
         }
         for (index, state) in states.iter().enumerate() {
             if state.is_none() {
