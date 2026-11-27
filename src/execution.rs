@@ -84,6 +84,7 @@ use crate::classfile::{
 };
 
 const MAX_CODE: usize = 4096;
+const MAX_MIDLET_CODE: usize = 16 * 1024;
 const MAX_STACK: usize = 64;
 const MAX_LEGACY_LOCALS: usize = 64;
 const MAX_TYPED_LOCALS: usize = 512;
@@ -2334,6 +2335,7 @@ struct OpcodeAdmission {
     calls: bool,
     references: bool,
     monitors: bool,
+    large_methods: bool,
 }
 
 fn error(pc: usize, kind: PrepareErrorKind) -> PrepareError {
@@ -2460,6 +2462,7 @@ impl MethodProgram {
                 calls: allow_calls,
                 references: allow_reference_ops,
                 monitors: false,
+                large_methods: false,
             },
             !constructor,
         )
@@ -2478,6 +2481,7 @@ impl MethodProgram {
             calls: allow_calls,
             references: allow_reference_ops,
             monitors: allow_monitor_ops,
+            large_methods,
         } = admission;
         let bytes = code.instructions;
         let max_stack = code.max_stack as usize;
@@ -2487,7 +2491,16 @@ impl MethodProgram {
         } else {
             MAX_LEGACY_LOCALS
         };
-        if bytes.len() > MAX_CODE || max_stack > MAX_STACK || max_locals > local_limit {
+        let code_limit = if large_methods {
+            // Verification keeps one abstract frame per instruction. Use byte count
+            // as an upper bound on instructions and retain the old worst-case slot budget.
+            let frame_slots = 1 + max_stack + max_locals;
+            let slot_budget = MAX_CODE * (1 + MAX_STACK + MAX_TYPED_LOCALS);
+            MAX_MIDLET_CODE.min(slot_budget / frame_slots)
+        } else {
+            MAX_CODE
+        };
+        if bytes.len() > code_limit || max_stack > MAX_STACK || max_locals > local_limit {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("resource budget exceeded"),
@@ -6186,6 +6199,7 @@ impl IntProgram {
                     calls: true,
                     references: true,
                     monitors: scheduler,
+                    large_methods: false,
                 },
                 !constructor,
             )?;
@@ -7999,6 +8013,7 @@ fn build_class_environment(
                         calls: true,
                         references: true,
                         monitors: true,
+                        large_methods: midlet,
                     },
                     member.access_flags & ACC_STATIC != 0,
                 )
@@ -8452,6 +8467,7 @@ fn prepare_bundle_program(
                 calls: true,
                 references: true,
                 monitors: mode != BundleMode::Singleton,
+                large_methods: midlet,
             },
             is_static,
         )?;
@@ -22836,6 +22852,7 @@ mod tests {
                 calls: true,
                 references: true,
                 monitors: false,
+                large_methods: false,
             };
             assert!(MethodProgram::decode_typed_with_admission(
                 &code,

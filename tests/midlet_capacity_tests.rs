@@ -2,7 +2,10 @@
 
 use kilox::{
     archive::ArchiveError,
-    execution::{PackageProgramError, ReferenceProgramError, SchedulerRunStop, Value},
+    classfile::parse_class,
+    execution::{
+        PackageProgramError, PrepareErrorKind, ReferenceProgramError, SchedulerRunStop, Value,
+    },
     session::{MidletError, MidletRuntime, MidletState, SessionError},
     surface::Surface,
 };
@@ -10,6 +13,7 @@ use std::{fs, io::Write, path::PathBuf, process::Command, time::SystemTime};
 
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/CapacityMidlet.class");
 const TRANSFER: &str = "KILOX_MIDLET_CAPACITY_TRANSFER";
+const LONG_METHOD_PADDING: usize = 8_500;
 
 // Original abstract class with five static fields, seven declared methods and
 // one opaque attribute. Its name sorts before CapacityMidlet in each bundle.
@@ -48,6 +52,10 @@ fn filler_class(name: &str, padding: u32) -> Vec<u8> {
 }
 
 fn suite(fillers: usize, padding: u32) -> Vec<u8> {
+    suite_with_class(CLASS, fillers, padding)
+}
+
+fn suite_with_class(class: &[u8], fillers: usize, padding: u32) -> Vec<u8> {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
 MIDlet-Name: Capacity Test\n\
 MIDlet-Version: 1.0\n\
@@ -65,12 +73,43 @@ MIDlet-1: Capacity, , CapacityMidlet\n\n";
         entry.finish(descriptor).unwrap();
     };
     add("META-INF/MANIFEST.MF", MANIFEST);
-    add("CapacityMidlet.class", CLASS);
+    add("CapacityMidlet.class", class);
     for index in 0..fillers {
         let name = format!("A{index:04}");
         add(&format!("{name}.class"), &filler_class(&name, padding));
     }
     archive.finish().unwrap()
+}
+
+fn suite_with_long_start(padding: usize, locals: u16) -> Vec<u8> {
+    let class = parse_class(CLASS).unwrap();
+    let start = class
+        .methods
+        .iter()
+        .find(|member| class.utf8_bytes(member.name_index) == Some(b"startApp"))
+        .unwrap();
+    let attribute = start
+        .attributes
+        .iter()
+        .find(|attribute| class.utf8_bytes(attribute.name_index) == Some(b"Code"))
+        .unwrap();
+    let code = start.code.as_ref().unwrap();
+    assert!(code.exceptions.is_empty() && code.attributes.is_empty());
+
+    // Each iconst_0/pop pair leaves the original frame shape unchanged;
+    // relative branches still target the same instructions after the prefix.
+    let info = attribute.info_offset;
+    let mut padded_class = CLASS.to_vec();
+    padded_class[info - 4..info]
+        .copy_from_slice(&((attribute.info.len() + padding) as u32).to_be_bytes());
+    padded_class[info + 2..info + 4].copy_from_slice(&locals.to_be_bytes());
+    padded_class[info + 4..info + 8]
+        .copy_from_slice(&((code.instructions.len() + padding) as u32).to_be_bytes());
+    padded_class.splice(
+        info + 8..info + 8,
+        [0x03, 0x57].into_iter().cycle().take(padding),
+    );
+    suite_with_class(&padded_class, 0, 0)
 }
 
 fn launch(jar: &[u8]) -> Result<MidletRuntime<'_>, MidletError> {
@@ -132,6 +171,12 @@ fn scaled_midlet_preserves_class_array_and_lifecycle_in_a_fresh_process() {
     let image = vm.checkpoint().unwrap();
     assert!(image.len() > 2 * 1024 * 1024);
 
+    let restored = checkpoint_in_worker(&image, "restore_large_midlet_worker");
+    resume(&mut vm);
+    assert_eq!(restored, vm.checkpoint().unwrap());
+}
+
+fn checkpoint_in_worker(image: &[u8], worker: &str) -> Vec<u8> {
     let nonce = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap()
@@ -142,7 +187,7 @@ fn scaled_midlet_preserves_class_array_and_lifecycle_in_a_fresh_process() {
     ));
     fs::write(&path, image).unwrap();
     let child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "restore_large_midlet_worker", "--nocapture"])
+        .args(["--exact", worker, "--nocapture"])
         .env(TRANSFER, &path)
         .output();
     let restored_image = fs::read(&path);
@@ -154,8 +199,52 @@ fn scaled_midlet_preserves_class_array_and_lifecycle_in_a_fresh_process() {
         String::from_utf8_lossy(&child.stdout),
         String::from_utf8_lossy(&child.stderr),
     );
-    resume(&mut vm);
-    assert_eq!(restored_image.unwrap(), vm.checkpoint().unwrap());
+    restored_image.unwrap()
+}
+
+#[test]
+fn restore_long_start_app_worker() {
+    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
+        return;
+    };
+    let jar = suite_with_long_start(LONG_METHOD_PADDING, 1);
+    let mut vm = launch(&jar).unwrap();
+    vm.restore_checkpoint(&fs::read(&path).unwrap()).unwrap();
+    idle(&mut vm);
+    assert_started(&vm, 1);
+    fs::write(path, vm.checkpoint().unwrap()).unwrap();
+}
+
+#[test]
+fn larger_midlet_method_resumes_beyond_the_legacy_code_limit() {
+    let jar = suite_with_long_start(LONG_METHOD_PADDING, 1);
+    let mut vm = launch(&jar).unwrap();
+    idle(&mut vm);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(5_000).unwrap(), SchedulerRunStop::BudgetExhausted);
+    let restored = checkpoint_in_worker(&vm.checkpoint().unwrap(), "restore_long_start_app_worker");
+    idle(&mut vm);
+    assert_started(&vm, 1);
+    assert_eq!(restored, vm.checkpoint().unwrap());
+}
+
+#[test]
+fn expanded_method_length_and_frame_cost_remain_bounded() {
+    for jar in [
+        suite_with_long_start(16_384, 1),
+        suite_with_long_start(LONG_METHOD_PADDING, 512),
+    ] {
+        let Err(MidletError::Session(SessionError::Program(PackageProgramError::Program(
+            ReferenceProgramError::Prepare(error),
+        )))) = launch(&jar)
+        else {
+            panic!("expected a method resource limit");
+        };
+        assert_eq!(
+            error.kind,
+            PrepareErrorKind::UnsupportedMethod("resource budget exceeded")
+        );
+    }
 }
 
 #[test]

@@ -670,7 +670,7 @@ instruction from the existing execution/scheduler budget.
 Preparation checks method-relative four-byte alignment, zero padding,
 complete signed operands, valid table ranges/counts and strictly increasing
 lookup keys. Counts must fit the remaining payload before allocation, within
-the existing 4,096-byte method budget. All case/default offsets are relative
+the applicable method bytecode budget. All case/default offsets are relative
 to the switch opcode and must resolve to instruction boundaries in that
 method. Verification checks every successor, requires an int key and retains
 the existing uninitialized-reference backedge rule. There is no implicit
@@ -1082,7 +1082,15 @@ class bytes. Its tables allow 8,192 fields including registered bootstrap
 fields, 16,384 application method declarations and 16,384 reached application
 methods. The 64-class and 512 KiB limits apply to the other bundle entry
 points. Hierarchy validation visits declarations in parent-first order and
-rejects cycles before linking. These bounds are host resource policy.
+rejects cycles before linking.
+
+A MIDlet method may have up to 16,384 bytecode bytes when its declared frame
+fits the verification budget. Verification retains an abstract frame per
+instruction, so preparation charges code length times one plus declared
+operand and local slots. The limit equals the worst-case cost of a 4,096-byte
+method with 64 operand slots and 512 locals. Other bundle modes retain their
+4,096-byte code limit. These are host resource bounds. The classfile format
+allows up to 65,535 code bytes under [JVMS Second Edition §4.8.1](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html).
 
 A v7 image binds the canonical class bytes and ordered qualified roots.
 Different ZIP compression and entry order therefore preserve execution
