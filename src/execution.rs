@@ -14372,14 +14372,15 @@ impl SchedulerMachine {
             .transpose()
             .map_err(|_| error(0, PrepareErrorKind::InvalidClassReference))?
             .map(Value::UninitializedObject);
-        print_stream::install_standard(&mut engine)
-            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        // The UI constants have fixed identities immediately after the launch receiver.
         if form::uses_alerts(&engine.program) {
             alert_constants::install(&mut engine)?;
         }
         if list::uses(&engine.program) {
             list::install_constant(&mut engine)?;
         }
+        print_stream::install_standard(&mut engine)
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         let mut contexts = Vec::new();
         contexts
             .try_reserve_exact(MAX_THREADS)

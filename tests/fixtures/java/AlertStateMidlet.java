@@ -62,6 +62,7 @@ public final class AlertStateMidlet extends MIDlet implements CommandListener {
         imageGraphics.fillRect(0, 0, 2, 2);
 
         timed = new Alert("Timed Alert");
+        System.err.println("Timed Alert");
         dismissCommand = Alert.DISMISS_COMMAND;
         boolean emptyDefaults = timed.getString() == null && timed.getImage() == null
                 && timed.getType() == null;

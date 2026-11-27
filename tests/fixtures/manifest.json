@@ -4995,9 +4995,9 @@
       "sources": [
         {
           "path": "java/AlertStateMidlet.java",
-          "bytes": 6989,
-          "sha256": "83a20365923ed57930e6148739bbd98eef3c769967ed32a07e57b9319f6f807c",
-          "compiler_input_sha256": "83a20365923ed57930e6148739bbd98eef3c769967ed32a07e57b9319f6f807c"
+          "bytes": 7032,
+          "sha256": "7f74985a3aed5b36cf832e4fcf088d9452651f7468cb822f39aa651b8a38b2a8",
+          "compiler_input_sha256": "7f74985a3aed5b36cf832e4fcf088d9452651f7468cb822f39aa651b8a38b2a8"
         },
         {
           "path": "api-form/javax/microedition/lcdui/Displayable.java",
@@ -5101,13 +5101,13 @@
       "classes": [
         {
           "path": "AlertStateMidlet.class",
-          "bytes": 5116,
-          "sha256": "9c326ee92b2900b0e09a133da1765a044e3e1be4e13b54caabaa3a486a5d9a5d"
+          "bytes": 5233,
+          "sha256": "6025773596d4d4a78638860b84e8ab11b69decbf3f2be1933e0e1689cf370164"
         }
       ],
-      "bytes": 5589,
-      "sha256": "a308f6f8f4d6326a39c77ff319bf7d5256701c34112906d4c73dc7137fd3ae71",
-      "expected": "On first startApp(), diagnostic, timedDiagnostic, and timedImageDiagnostic are 42. The one-argument Alert constructor creates title \"Timed Alert\"; the guest exercises initial null text/image/type values, setters and getters for text/image/type/timeout, rejection of timeout 0, and AlertType.INFO. Display.setCurrent(timed, returnForm) gives the default listener a Form to show after the 100 ms timeout. The public alertImage field starts as mutable 2x2 magenta, is assigned by setImage, then its source top-left becomes red; the Alert display snapshot remains magenta. After pause and another startApp(), the four-argument constructor creates a WARNING modal Alert from the red source image. A single named \"Continue\" command remains after a temporary second command demonstrates automatic FOREVER timeout and removal restores 100 ms; the fixture then explicitly sets FOREVER. The source image top-left changes to blue after modal construction, so the modal display snapshot remains red. On the host-selected modalCommand, commandAction reaches stage 1 before recording lastCommand/lastDisplayable, changes homeStatus to \"Modal command accepted\", routes to home with Display.setCurrent(home), then sets callbackDiagnostic=42 and stage=2. returnForm is the explicit timed-alert destination; modal callback routing uses the application listener.",
+      "bytes": 5706,
+      "sha256": "40ae5aed4eaa9ffff97993946950ced2dae28fd94705cda2016446ac71a272de",
+      "expected": "On first startApp(), diagnostic, timedDiagnostic, and timedImageDiagnostic are 42. The fixture also writes the title to guest System.err and verifies it alongside Alert constants after restore. The one-argument Alert constructor creates title \"Timed Alert\"; the guest exercises initial null text/image/type values, setters and getters for text/image/type/timeout, rejection of timeout 0, and AlertType.INFO. Display.setCurrent(timed, returnForm) gives the default listener a Form to show after the 100 ms timeout. The public alertImage field starts as mutable 2x2 magenta, is assigned by setImage, then its source top-left becomes red; the Alert display snapshot remains magenta. After pause and another startApp(), the four-argument constructor creates a WARNING modal Alert from the red source image. A single named \"Continue\" command remains after a temporary second command demonstrates automatic FOREVER timeout and removal restores 100 ms; the fixture then explicitly sets FOREVER. The source image top-left changes to blue after modal construction, so the modal display snapshot remains red. On the host-selected modalCommand, commandAction reaches stage 1 before recording lastCommand/lastDisplayable, changes homeStatus to \"Modal command accepted\", routes to home with Display.setCurrent(home), then sets callbackDiagnostic=42 and stage=2. returnForm is the explicit timed-alert destination; modal callback routing uses the application listener.",
       "packaged_resources": [
         {
           "path": "META-INF/MANIFEST.MF",

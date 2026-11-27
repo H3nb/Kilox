@@ -66,6 +66,15 @@ fn start(vm: &mut MidletRuntime<'_>) {
     assert_eq!(vm.pending_operation(), None);
     assert_eq!(int_field(vm, b"timedDiagnostic"), Some(Value::Int(42)));
     assert_eq!(int_field(vm, b"timedImageDiagnostic"), Some(Value::Int(42)));
+    let error_output = vm.session().scheduler().standard_error().unwrap();
+    assert!(error_output
+        .iter()
+        .map(|&byte| byte as u8)
+        .eq(*b"Timed Alert\n"));
+    assert_eq!(
+        vm.session().scheduler().standard_output(),
+        Some([].as_slice())
+    );
     assert_eq!(
         current(vm),
         object_field(vm, b"timed", b"Ljavax/microedition/lcdui/Alert;")
