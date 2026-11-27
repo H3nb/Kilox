@@ -9069,6 +9069,16 @@ fn prepare_bundle_program(
                         } else {
                             (resolved_owner, resolved_index)
                         };
+                        if target_owner == ClassId::Object
+                            && object_methods::missing_description_override(
+                                &environment,
+                                caller.superclass.unwrap_or(symbolic_owner),
+                                name,
+                                descriptor,
+                            )
+                        {
+                            return Err(unresolved());
+                        }
                         let target_flags = environment
                             .class(target_owner)
                             .expect("method owner")
@@ -9401,6 +9411,16 @@ fn prepare_bundle_program(
                         else {
                             continue;
                         };
+                        if implementation_owner == ClassId::Object
+                            && object_methods::missing_description_override(
+                                &environment,
+                                receiver_class,
+                                name,
+                                descriptor,
+                            )
+                        {
+                            continue;
+                        }
                         let implementation = &environment
                             .class(implementation_owner)
                             .expect("implementation owner")
@@ -19932,6 +19952,7 @@ fn validate_throwable_trace(
             && !image_stream::generated(method)
             && !class_reflection::is_factory(method)
             && !checked_exception::is_generated_method(method)
+            && !object_methods::generated(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }

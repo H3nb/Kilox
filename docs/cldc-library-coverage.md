@@ -410,6 +410,14 @@ fresh process and checks null-receiver exceptions and virtual hashing.
 [CLDC 1.1 Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html)
 · [Object guest test](../tests/object_methods_guest.rs)
 
+Default `Object.toString()` combines the runtime binary class name, `@`, and
+the unsigned hexadecimal result of virtual `hashCode()`. Calls through Object
+reach user overrides and the bound String, StringBuffer, Integer, Long,
+Class, and Throwable descriptions. The [original fixture](../tests/object_string_guest.rs)
+recovers while an overridden hash is active and checks array names and
+explicit superclass dispatch. Collection and Thread descriptions remain
+unbound.
+
 ## Scalar Double conversion
 
 The typed and closed-bundle paths bind static `Double.parseDouble(String)`
