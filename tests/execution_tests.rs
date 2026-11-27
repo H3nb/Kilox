@@ -4,7 +4,8 @@
 
 use kilox::classfile::{parse_class, Attribute, Constant, ParseErrorKind};
 use kilox::execution::{
-    ExecutionError, IntMachine, IntProgram, PrepareError, PrepareErrorKind, Step, Value,
+    ExecutionError, IntMachine, IntProgram, PrepareError, PrepareErrorKind, ReferenceProgramError,
+    Step, Value,
 };
 
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/MinimalClass.class");
@@ -389,6 +390,20 @@ fn original_reference_identity_preserves_aliases_and_null_through_a_call() {
     assert_eq!(vm.run(200), Some(0));
     assert_eq!(vm.object_count(), 2);
     assert_eq!(vm.result(), Some(0));
+}
+
+#[test]
+fn class_preparation_rejects_a_primitive_reference_return() {
+    let malformed = replace_code_byte(REFERENCE_IDENTITY, b"echo", 0, 0x03); // iconst_0
+    assert!(parse_class(&malformed).is_ok());
+    assert_eq!(
+        IntProgram::prepare_reference_program_from_bytes(&malformed, b"evaluate", b"()I")
+            .unwrap_err(),
+        ReferenceProgramError::Prepare(PrepareError {
+            pc: 1,
+            kind: PrepareErrorKind::TypeMismatch,
+        })
+    );
 }
 
 #[test]
