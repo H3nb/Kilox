@@ -654,6 +654,35 @@ new full value. This is deterministic scheduler evidence, not Java
 `Thread`/`Runnable` or a broader Java memory-model claim. The class is **not
 CLDC-preverified**.
 
+### Checked I/O and Throwable description fixture
+
+`IoExceptionProof.java` is an original GPL-3.0-only guest fixture. Compile it
+with the verified offline ECJ 3.26.0 JAR (SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) using
+Microsoft OpenJDK 17.0.20:
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:-serial -d target/throwable-description-classes tests/fixtures/java/IoExceptionProof.java
+copy target/throwable-description-classes/IoExceptionProof.class and IOExceptionMessageOverride.class to tests/fixtures/compiled/
+```
+
+The outputs are original version 48.0 guest classes; no platform class file is
+packaged. The source SHA-256 (UTF-8, LF) is
+`546e0b1027987f789f60dbb9ea62232b87909e133cb91c95b75d6cbf8fa5297f`.
+`IoExceptionProof.class` is 1,224 bytes with SHA-256
+`9af85ef6c3fd4983c02322f6df9d9e8b3b6c1154c1a69de14b0903ea53c2b30d`;
+`IOExceptionMessageOverride.class` is 321 bytes with SHA-256
+`e055d0eb06e87d81dba483e73670bdef7182928da7d9c26728cffd5d00b276b1`.
+
+The `describe()I` root checks runtime class names, null, empty and nonempty
+messages, and the inherited `Throwable.toString()` call to a guest virtual
+`getMessage()` override. The Rust test checkpoints while that override is
+suspended before its side effect, restores in a separate process, and verifies
+the side effect occurs once. These are bounded execution and checkpoint
+results, not CLDC verification or conformance. See the exact recipe and
+expected results in [`manifest.json`](manifest.json) and the public
+[CLDC 1.1 Throwable API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html).
+
 ### W19 `GuestExceptionProof.class` (fixed guest exceptions and null faults)
 
 `GuestExceptionProof.java` is an original GPL-3.0-only fixture compiled with

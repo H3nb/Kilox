@@ -9368,7 +9368,7 @@ fn prepare_bundle_program(
                                     && print_stream::has_layout(&environment))
                                 || (c.id == ClassId::Command && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::Timer && timer::has_layout(&environment, c.id))
-                                || (checked_exception::is_getter(name, descriptor)
+                                || (checked_exception::is_dispatch_method(name, descriptor)
                                     && environment.is_throwable(c.id))
                         }))
                         .chain(
@@ -18890,7 +18890,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
             .iter()
             .filter(|method| {
                 checked_exception::is_class(method.owner)
-                    || checked_exception::is_generated_getter(method)
+                    || checked_exception::is_generated_method(method)
             })
             .count()
 }
@@ -18979,7 +18979,7 @@ fn validate_checkpoint_state(
             || vector::generated(method)
             || hashtable::generated(method)
             || random::generated(method)
-            || checked_exception::is_generated_getter(method)
+            || checked_exception::is_generated_method(method)
             || class_reflection::is_factory(method)
             || command::resumable_frame(method)
             || form_binding::resumable_frame(method)
@@ -19409,7 +19409,7 @@ fn validate_scheduler_checkpoint_state(
                 || vector::generated(method)
                 || hashtable::generated(method)
                 || random::generated(method)
-                || checked_exception::is_generated_getter(method)
+                || checked_exception::is_generated_method(method)
                 || class_reflection::is_factory(method)
                 || command::resumable_frame(method)
                 || form_binding::resumable_frame(method)
@@ -19931,6 +19931,7 @@ fn validate_throwable_trace(
             && !media::generated(method)
             && !image_stream::generated(method)
             && !class_reflection::is_factory(method)
+            && !checked_exception::is_generated_method(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -20762,11 +20763,14 @@ fn validate_frame_invocation_receiver(
     {
         return Err(CheckpointError::InvalidFrame);
     }
-    if checked_exception::is_generated_getter(method) {
+    if checked_exception::is_generated_method(method) {
         let receiver = Value::Object(id);
+        let reads_receiver = matches!(
+            method.instructions[frame.position].op,
+            Op::GetField(_, _) | Op::ClassCall(ClassCall::GetClass(_)) | Op::CallInstance(_)
+        );
         if frame.locals.first() != Some(&Some(receiver))
-            || (matches!(method.instructions[frame.position].op, Op::GetField(_, _))
-                && frame.stack.last() != Some(&receiver))
+            || (reads_receiver && frame.stack.last() != Some(&receiver))
         {
             return Err(CheckpointError::InvalidFrame);
         }

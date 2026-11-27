@@ -4,6 +4,7 @@ import java.io.IOException;
 
 public final class IoExceptionProof extends IOException {
     private static IOException retained;
+    static int overrideCalls;
 
     public IoExceptionProof(String message) {
         super(message);
@@ -41,5 +42,35 @@ public final class IoExceptionProof extends IOException {
 
     public static int observer() {
         return 17;
+    }
+
+    public static int describe() {
+        if (!"java.io.IOException".equals(new IOException().toString())
+                || !"java.io.IOException: detail".equals(new IOException("detail").toString())
+                || !"java.io.IOException: ".equals(new IOException("").toString())
+                || !"java.io.EOFException: end".equals(new EOFException("end").toString())
+                || !"IoExceptionProof: detail".equals(new IoExceptionProof("detail").toString())) {
+            return -1;
+        }
+        overrideCalls = 0;
+        IOException overridden = new IOExceptionMessageOverride();
+        if (!"IOExceptionMessageOverride: override".equals(overridden.toString())) {
+            return -2;
+        }
+        if (overrideCalls != 1) {
+            return -3;
+        }
+        return 42;
+    }
+}
+
+class IOExceptionMessageOverride extends IOException {
+    IOExceptionMessageOverride() {
+        super("stored");
+    }
+
+    public String getMessage() {
+        IoExceptionProof.overrideCalls++;
+        return "override";
     }
 }

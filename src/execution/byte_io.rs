@@ -309,6 +309,7 @@ pub(super) fn virtual_site(
         .chain(queue.environment.bootstrap.iter().filter(|class| {
             object_method
                 || stream == ClassId::Vector && vector::is_class(class.id)
+                || stream == ClassId::Throwable && queue.environment.is_throwable(class.id)
                 || hashtable_rehash && class.id == ClassId::Hashtable
                 || matches!(
                     class.id,

@@ -615,10 +615,15 @@ extend `IOException`. Catch selection follows the checked hierarchy through
 `IOException`, `Exception` and `Throwable`. `Throwable.getMessage()`
 returns the original guest String reference or null. The private message
 slot uses the existing instance layout, garbage collector and checkpoint
-validation. The [execution test](../tests/checked_exception_tests.rs) resumes a
-message read in a fresh process with the caught exception and its trace.
+validation. `Throwable.toString()` uses the actual runtime class name; for a
+non-null message it appends `": "` and the result of a virtual
+`getMessage()` call. A null message returns only the class name. The
+[execution test](../tests/checked_exception_tests.rs) checks null, empty and
+nonempty messages, a guest `getMessage()` override, and fresh-process restore
+while that override is suspended before its side effect.
 [CLDC 1.1 IOException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/IOException.html),
-[CLDC 1.1 EOFException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/EOFException.html)
+[CLDC 1.1 EOFException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/io/EOFException.html),
+[CLDC 1.1 Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html)
 
 ## Data input
 
@@ -921,7 +926,7 @@ the floating operations. [CLDC 1.1 Math](https://docs.oracle.com/javame/config/c
 | Scope / primary API | Required behavior and current integration boundary |
 | --- | --- |
 | [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | The local [Class binding](#class-reflection-and-suite-resources) provides type queries, closed-bundle lookup, no-argument construction and packaged resources. Additional platform constructors, static synchronization and object identity contracts still need integration. |
-| [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage. The checked I/O exceptions, InstantiationException and IllegalAccessException have String constructors. The remaining String constructors, toString and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
+| [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage and toString. The checked I/O exceptions, InstantiationException and IllegalAccessException have String constructors. The remaining String constructors and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Package sessions bind currentTimeMillis through the [session clock](architecture.md#11-time-replay-and-persistent-storage). System.gc runs the VM collector. See [System properties and identity](#system-properties-and-identity) and [standard output](#printstream-and-standard-output) for the bound services. Runtime object methods, memory accounting and profile-specific exit behavior remain pending. |
 | [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) | Scalar floating execution, [Math](#scalar-math), static Float and Double text conversion, and the four static CLDC bit conversions are bound. Float/Double wrapper object methods, including equality and hashing, remain outside the current binding. |

@@ -7,17 +7,32 @@ use kilox::execution::{
 use std::{fs, path::PathBuf, process::Command, time::SystemTime};
 
 const CLASS: &[u8] = include_bytes!("fixtures/compiled/IoExceptionProof.class");
+const OVERRIDE: &[u8] = include_bytes!("fixtures/compiled/IOExceptionMessageOverride.class");
 const REFLECTION: &[u8] = include_bytes!("fixtures/compiled/ReflectionExceptionProof.class");
 const NAME: &[u8] = b"IoExceptionProof";
 const RETAINED: &[u8] = b"Ljava/io/IOException;";
 const ANSWER: (&[u8], &[u8], &[u8]) = (NAME, b"answer", b"()I");
 const GETTER: Option<(&[u8], &[u8])> = Some((b"getMessage", b"()Ljava/lang/String;"));
+const TO_STRING: Option<(&[u8], &[u8])> = Some((b"toString", b"()Ljava/lang/String;"));
+const DESCRIBE: (&[u8], &[u8], &[u8]) = (NAME, b"describe", b"()I");
 const TRANSFER: &str = "KILOX_IO_EXCEPTION_TRANSFER";
 
 fn core() -> IntMachine {
     IntMachine::new(
         IntProgram::prepare_class_bundle_from_bytes(&[CLASS], ANSWER.0, ANSWER.1, ANSWER.2)
             .unwrap(),
+    )
+}
+
+fn description_core() -> IntMachine {
+    IntMachine::new(
+        IntProgram::prepare_class_bundle_from_bytes(
+            &[CLASS, OVERRIDE],
+            DESCRIBE.0,
+            DESCRIBE.1,
+            DESCRIBE.2,
+        )
+        .unwrap(),
     )
 }
 
@@ -87,6 +102,56 @@ fn resume_in_new_process(vm: &IntMachine, worker: &str) {
         String::from_utf8_lossy(&child.stdout),
         String::from_utf8_lossy(&child.stderr)
     );
+}
+
+fn assert_description_call(vm: &IntMachine) {
+    assert_eq!(
+        vm.frame_owner_name(1),
+        Some(b"java/lang/Throwable".as_slice())
+    );
+    assert_eq!(vm.frame_method_signature(1), TO_STRING);
+    assert_eq!(
+        vm.frame_owner_name(2),
+        Some(b"IOExceptionMessageOverride".as_slice())
+    );
+    assert_eq!(vm.frame_method_signature(2), GETTER);
+    assert_eq!(vm.static_field(b"overrideCalls", b"I"), Some(Value::Int(0)));
+}
+
+#[test]
+fn throwable_description_worker() {
+    let Some(path) = std::env::var_os(TRANSFER).map(PathBuf::from) else {
+        return;
+    };
+    let image = fs::read(path).unwrap();
+    let mut vm = description_core();
+    vm.restore_checkpoint(&image).unwrap();
+    assert_description_call(&vm);
+    assert_eq!(vm.checkpoint().unwrap(), image);
+    assert_eq!(vm.run(4_000), Some(42));
+    assert_eq!(vm.static_field(b"overrideCalls", b"I"), Some(Value::Int(1)));
+}
+
+#[test]
+fn throwable_to_string_uses_runtime_class_and_virtual_message_after_restore() {
+    let mut vm = description_core();
+    for _ in 0..4_000 {
+        if vm.frame_owner_name(1) == Some(b"java/lang/Throwable".as_slice())
+            && vm.frame_method_signature(1) == TO_STRING
+            && vm.frame_owner_name(2) == Some(b"IOExceptionMessageOverride".as_slice())
+            && vm.frame_method_signature(2) == GETTER
+        {
+            break;
+        }
+        assert!(matches!(
+            vm.step(),
+            Step::Advanced { .. } | Step::GarbageCollected { .. }
+        ));
+    }
+    assert_description_call(&vm);
+    resume_in_new_process(&vm, "throwable_description_worker");
+    assert_eq!(vm.run(4_000), Some(42));
+    assert_eq!(vm.static_field(b"overrideCalls", b"I"), Some(Value::Int(1)));
 }
 
 fn reflection_machine() -> IntMachine {
