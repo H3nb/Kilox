@@ -10327,15 +10327,8 @@ fn resolve_instance_target(
     site: &CallSiteProgram,
     receiver_class: ClassId,
 ) -> Option<usize> {
-    match site.kind {
-        CallKind::Special => site.targets.first().map(|(_, method)| *method),
-        CallKind::Virtual | CallKind::Interface => site
-            .targets
-            .iter()
-            .find(|(class, _)| *class == receiver_class)
-            .map(|(_, method)| *method),
-    }
-    .filter(|target| program.methods.get(*target).is_some())
+    site.target_for(receiver_class)
+        .filter(|target| program.methods.get(*target).is_some())
 }
 
 struct SchedulerInstructionContext<'a, 'services> {
