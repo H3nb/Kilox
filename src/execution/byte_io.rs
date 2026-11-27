@@ -348,6 +348,16 @@ pub(super) fn virtual_site(
         else {
             continue;
         };
+        if owner == ClassId::Object
+            && object_methods::missing_description_override(
+                queue.environment,
+                receiver,
+                name,
+                descriptor,
+            )
+        {
+            continue;
+        }
         let declaration = &queue.environment.class(owner).unwrap().methods[index];
         if declaration.access_flags & 0x0400 != 0 {
             continue;

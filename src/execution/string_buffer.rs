@@ -89,6 +89,7 @@ impl Constructor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
     AppendString,
+    AppendObject,
     AppendCharArray,
     AppendCharArrayRange,
     ToString,
@@ -107,6 +108,7 @@ pub(super) enum Call {
 
 const CALLS: &[Call] = &[
     Call::AppendString,
+    Call::AppendObject,
     Call::AppendCharArray,
     Call::AppendCharArrayRange,
     Call::ToString,
@@ -141,6 +143,7 @@ impl Call {
     pub(super) fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
             Self::AppendString => (b"append", b"(Ljava/lang/String;)Ljava/lang/StringBuffer;"),
+            Self::AppendObject => (b"append", b"(Ljava/lang/Object;)Ljava/lang/StringBuffer;"),
             Self::AppendCharArray => (b"append", b"([C)Ljava/lang/StringBuffer;"),
             Self::AppendCharArrayRange => (b"append", b"([CII)Ljava/lang/StringBuffer;"),
             Self::ToString => (b"toString", b"()Ljava/lang/String;"),
@@ -162,6 +165,7 @@ impl Call {
     pub(super) fn parameters(self) -> &'static [ValueType] {
         match self {
             Self::AppendString => &[ValueType::Reference(ClassId::String)],
+            Self::AppendObject => &[ValueType::Reference(ClassId::Object)],
             Self::AppendCharArray => &[ValueType::Reference(ClassId::CharArray)],
             Self::AppendCharArrayRange => &[
                 ValueType::Reference(ClassId::CharArray),
@@ -263,9 +267,15 @@ pub(super) fn generated(method: &MethodProgram) -> bool {
     method_kind(method).is_some()
 }
 
+pub(super) fn uses_implicit_monitor(method: &MethodProgram) -> bool {
+    method_kind(method) == Some(Call::AppendObject)
+}
+
 pub(super) fn wrapper_holds_monitor(method: &MethodProgram, position: usize) -> bool {
-    // Wrappers acquire at instruction 1 and release immediately before returning.
-    generated(method) && (2..method.instructions.len() - 1).contains(&position)
+    // The straight-line wrappers acquire at instruction 1.
+    generated(method)
+        && !uses_implicit_monitor(method)
+        && (2..method.instructions.len() - 1).contains(&position)
 }
 
 pub(super) fn valid_wrapper_receiver(
@@ -283,7 +293,12 @@ pub(super) fn valid_wrapper_receiver(
     let Some(instruction) = method.instructions.get(frame.position) else {
         return false;
     };
-    // Each wrapper is straight-line and never changes its receiver or argument.
+    if call == Call::AppendObject {
+        return (frame.position == 0 || frame.stack.first() == Some(&receiver))
+            && (!matches!(instruction.op, Op::NullBranch(..) | Op::CallInstance(_))
+                || frame.locals.get(1) == Some(&frame.stack.last().copied()));
+    }
+    // The straight-line wrappers never change their receiver or argument.
     let returns_receiver = call.return_type() == ReturnType::Reference(ClassId::StringBuffer);
     match instruction.op {
         Op::MonitorEnter => frame.stack.first() == Some(&receiver),
@@ -334,7 +349,24 @@ pub(super) fn enqueue_builtin(
         &declaration.descriptor,
     )
     .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-    let id = call_target(call, queue.methods, pc)?;
+    let id = if call == Call::AppendObject {
+        let to_string = byte_io::virtual_site(
+            queue,
+            ClassId::Object,
+            b"toString",
+            b"()Ljava/lang/String;",
+            pc,
+        )?;
+        queue
+            .methods
+            .try_reserve(1)
+            .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+        let id = queue.methods.len();
+        queue.methods.push(Some(build_append_object(to_string)));
+        id
+    } else {
+        call_target(call, queue.methods, pc)?
+    };
     queue
         .environment
         .class_mut(owner)
@@ -350,6 +382,12 @@ pub(super) fn legacy_call_site(
     sites: &mut Vec<CallSiteProgram>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
+    if call == Call::AppendObject {
+        return Err(error(
+            pc,
+            PrepareErrorKind::UnsupportedMethod("Object append requires a prepared class bundle"),
+        ));
+    }
     let target = call_target(call, methods, pc)?;
     if let Some(id) = sites
         .iter()
@@ -393,8 +431,24 @@ fn call_target(
     Ok(id)
 }
 
+fn build_append_object(to_string: usize) -> MethodProgram {
+    // Keep the buffer receiver below either the virtual result or the null
+    // marker. The existing String append also handles a null toString result.
+    let ops = vec![
+        Op::LoadReference(0),
+        Op::LoadReference(1),
+        Op::NullBranch(true, 6),
+        Op::LoadReference(1),
+        Op::CallInstance(to_string),
+        Op::Goto(7),
+        Op::PushNull,
+        Op::StringBuffer(Call::AppendString),
+        Op::ReturnReference,
+    ];
+    method_with_body(Call::AppendObject, ops, 2)
+}
+
 fn build_method(call: Call) -> MethodProgram {
-    let (name, descriptor) = call.signature();
     let mut ops = vec![Op::LoadReference(0), Op::MonitorEnter, Op::LoadReference(0)];
     let mut local_slots = 1;
     for parameter in call.parameters() {
@@ -417,6 +471,11 @@ fn build_method(call: Call) -> MethodProgram {
             _ => unreachable!("StringBuffer wrapper return type"),
         },
     ]);
+    method_with_body(call, ops, local_slots)
+}
+
+fn method_with_body(call: Call, ops: Vec<Op>, local_slots: usize) -> MethodProgram {
+    let (name, descriptor) = call.signature();
     let code_len = ops.len();
     MethodProgram {
         instructions: ops
@@ -607,6 +666,7 @@ pub(super) fn allocation_need(
                 return Some(gc::AllocationNeed::Object);
             };
             let added_length = match call {
+                Call::AppendObject => unreachable!("Object append uses a guest wrapper"),
                 Call::AppendString | Call::InsertString => {
                     if call == Call::InsertString
                         && state
@@ -1042,6 +1102,7 @@ impl IntMachine {
                 let string = self.allocate_string(value, false)?;
                 Ok(Some(Value::Object(string)))
             }
+            Call::AppendObject => unreachable!("Object append uses a guest wrapper"),
             Call::Length => Ok(Some(Value::Int(state.units.len() as i32))),
             Call::Capacity => Ok(Some(Value::Int(state.capacity as i32))),
             Call::EnsureCapacity | Call::SetLength => {

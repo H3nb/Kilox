@@ -10353,7 +10353,7 @@ struct MonitorRecord {
 const ACC_SYNCHRONIZED: u16 = 0x0020;
 
 fn is_synchronized_instance(method: &MethodProgram) -> bool {
-    matches!(method.owner, ClassId::User(_))
+    (matches!(method.owner, ClassId::User(_)) || string_buffer::uses_implicit_monitor(method))
         && !method.is_static
         && method.access_flags & ACC_SYNCHRONIZED != 0
 }

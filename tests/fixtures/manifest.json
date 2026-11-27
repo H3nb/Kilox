@@ -288,6 +288,22 @@
       "specification": "CLDC 1.1 StringBuffer constructors, length, capacity, ensureCapacity, setLength and insert(int, String), and String(StringBuffer)."
     },
     {
+      "path": "compiled/StringBufferObjectProof.class",
+      "source": "java/StringBufferObjectProof.java",
+      "source_sha256": "dfcdda588e8d4bbee718f29f61e6bd2ef910d51d6e8a74151790be5f5aacc270",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches ECJ input",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC Object append, virtual conversion and synchronized recovery fixture.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -d tests/fixtures/compiled tests/fixtures/java/StringBufferObjectProof.java",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 944,
+      "sha256": "c3ae14fb40e4a99f979eb6ab727c3972574b26e8838c07608d7dfe989562dabd",
+      "expected": "The fixture returns 42 after verifying null arguments, null conversion results, boxed and guest override dispatch, reentrant append, and no text append on a conversion failure. A fresh process restores while the virtual conversion owns the StringBuffer monitor and completes with that monitor released.",
+      "specification": "CLDC 1.1 StringBuffer append(Object) and String valueOf(Object) signatures, with overlapping CLDC 1.0 API behavior and synchronization contract."
+    },
+    {
       "path": "compiled/PrintStreamMidlet.class",
       "sources": [
         {

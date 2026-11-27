@@ -314,8 +314,8 @@ existing rights gate, not CLDC conformance.
 ## Mutable StringBuffer
 
 Guest execution binds all three constructors, `length()`, `capacity()`,
-`ensureCapacity(int)`, `setLength(int)`, `toString()`, `insert(int, String)`, and the String,
-char, boolean, int and long overloads of `append`. The no-argument constructor
+`ensureCapacity(int)`, `setLength(int)`, `toString()`, `insert(int, String)`, and the
+Object, String, char, boolean, int and long overloads of `append`. The no-argument constructor
 starts with room for 16 UTF-16 code units. An explicit capacity may start at zero. The String
 constructor copies the UTF-16 contents and starts with 16 extra units of
 capacity. A negative capacity throws `NegativeArraySizeException`, and a
@@ -325,8 +325,14 @@ null constructor String throws `NullPointerException`.
 it chooses the larger of the requested capacity and twice the old capacity
 plus two. A nonpositive request has no effect. `setLength` truncates or pads with
 NUL code units. Truncation preserves capacity. A negative length throws
-`IndexOutOfBoundsException` before changing the buffer. Append grows the buffer as needed
-and returns the receiver. A null String appends `"null"`. A char contributes
+`IndexOutOfBoundsException` before changing the buffer. Append grows the buffer
+as needed and returns the receiver. A null String appends `"null"`.
+Closed bundles bind `append(Object)` through virtual `toString()`, using the
+same text for a null argument or null return. The instance monitor protects
+the conversion and append. A guest exception from conversion propagates
+before append and releases the monitor. A fixture restores the suspended
+conversion in a fresh process and checks a reentrant append and exception
+unwind. A char contributes
 one UTF-16 unit, including NUL or an isolated surrogate. Boolean values use
 `"true"` or `"false"`, and int and long use signed decimal text. The String
 insertion accepts a UTF-16 offset from zero through the current length and
@@ -360,7 +366,8 @@ The insertion test also restores a pending call while it holds the monitor
 and has both arguments on its operand stack. Additional overloads and
 mutations remain open.
 [StringBuffer tests](../tests/string_buffer_tests.rs) ·
-[Constructor and capacity tests](../tests/string_buffer_capacity_tests.rs)
+[Constructor and capacity tests](../tests/string_buffer_capacity_tests.rs) ·
+[Object append test](../tests/string_buffer_object_tests.rs)
 
 ## Guest Integer and Long
 

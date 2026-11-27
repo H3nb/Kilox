@@ -454,7 +454,7 @@ java.lang.StringBuffer	method	append	(D)Ljava/lang/StringBuffer;	public	?		none	
 java.lang.StringBuffer	method	append	(F)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	(I)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	(J)Ljava/lang/StringBuffer;	public	?		none	missing
-java.lang.StringBuffer	method	append	(Ljava/lang/Object;)Ljava/lang/StringBuffer;	public	?		none	missing
+java.lang.StringBuffer	method	append	(Ljava/lang/Object;)Ljava/lang/StringBuffer;	public	?		utf16-buffer	partial
 java.lang.StringBuffer	method	append	(Ljava/lang/String;)Ljava/lang/StringBuffer;	public	?		utf16-buffer	partial
 java.lang.StringBuffer	method	append	(Z)Ljava/lang/StringBuffer;	public	?		none	missing
 java.lang.StringBuffer	method	append	([C)Ljava/lang/StringBuffer;	public	NullPointerException		utf16-buffer	partial
