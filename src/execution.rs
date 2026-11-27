@@ -23081,6 +23081,34 @@ mod tests {
     }
 
     #[test]
+    fn reference_return_requires_a_reference_operand() {
+        let class = crate::classfile::parse_class(REFERENCE_IDENTITY).unwrap();
+        let program = prepare_reference(&class).unwrap();
+        let mut method = program
+            .methods
+            .iter()
+            .find(|method| method.name == b"echo")
+            .unwrap()
+            .clone();
+        assert_eq!(method.return_type, ReturnType::Reference(ClassId::Object));
+        method.instructions[0].op = Op::Push(42);
+        let failure = method.validate_with_environment(
+            &program.methods,
+            &program.fields,
+            &program.class_environment,
+            &program.call_sites,
+            &[],
+        );
+        assert_eq!(
+            failure,
+            Err(error(
+                method.instructions[1].pc,
+                PrepareErrorKind::TypeMismatch
+            ))
+        );
+    }
+
+    #[test]
     fn throwable_constructor_chain_separates_super_return_from_object_completion() {
         let class = crate::classfile::parse_class(THROWABLE_IDENTITY).unwrap();
         let program = prepare_reference(&class).unwrap();
