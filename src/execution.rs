@@ -18,6 +18,7 @@ mod class_reflection;
 mod command;
 mod data_input;
 mod data_output;
+mod device_control;
 mod double_text;
 mod font;
 mod form;
@@ -968,6 +969,7 @@ enum Op {
     SessionCall(SessionService),
     MidletNotify(MidletNotification, ClassId),
     MidletAppProperty(ClassId),
+    SetBacklight(usize),
     CallInstance(usize),
     InitializeClass(ClassId),
     InitializeConstants(ClassId),
@@ -4273,6 +4275,14 @@ impl MethodProgram {
                     out.stack.push(verification_value_type(ValueType::Reference(
                         ClassId::String,
                     )));
+                    vec![index + 1]
+                }
+                Op::SetBacklight(_) => {
+                    for _ in 0..2 {
+                        if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
                     vec![index + 1]
                 }
                 Op::SessionCall(service) => {
@@ -8931,6 +8941,17 @@ fn prepare_bundle_program(
                         instruction.op = Op::SystemCall(call);
                         continue;
                     }
+                    if midlet
+                        && device_control::resolves(target_owner, name, descriptor)
+                        && environment.id_for_name(target_owner).is_none()
+                    {
+                        instruction.op = Op::SetBacklight(device_control::level_slot(
+                            &environment,
+                            &mut fields,
+                            instruction.pc,
+                        )?);
+                        continue;
+                    }
                     let symbolic_owner =
                         environment.id_for_name(target_owner).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
@@ -13355,6 +13376,25 @@ impl IntMachine {
         if let Op::Random(primitive) = instruction.op {
             return self.step_random(current, primitive);
         }
+        if let Op::SetBacklight(slot) = instruction.op {
+            let frame = &mut self.frames[current];
+            let stack = &mut frame.stack;
+            let arguments = stack.len() - 2;
+            let [Value::Int(light), Value::Int(level)] = stack[arguments..] else {
+                unreachable!("verified DeviceControl.setLights operands");
+            };
+            if !device_control::valid_request(light, level) {
+                return self.throw_implicit_exception(
+                    ClassId::IllegalArgumentException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            self.static_fields[slot] = Value::Int(level);
+            stack.truncate(arguments);
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if instruction.op == Op::RandomBoundCheck {
             return self.step_random_bound_check(current, instruction.pc, owns_monitor);
         }
@@ -14275,6 +14315,7 @@ impl IntMachine {
             | Op::SystemCall(_)
             | Op::MidletNotify(..)
             | Op::MidletAppProperty(..)
+            | Op::SetBacklight(..)
             | Op::CallInstance(_)
             | Op::InitializeClass(_)
             | Op::InitializeConstants(_)
@@ -15185,6 +15226,10 @@ impl SchedulerMachine {
     ) -> Option<Value> {
         self.engine
             .instance_field_for_class(self.object_id(handle)?, class_name, name, descriptor)
+    }
+
+    pub(crate) fn backlight_level(&self) -> Option<u8> {
+        device_control::level(&self.engine.program, &self.engine.static_fields)
     }
 
     pub fn thread_frame_pc(&self, thread_id: u64, depth: usize) -> Option<usize> {
@@ -17214,6 +17259,7 @@ fn encode_object_record(
                 || features.rms
                 || features.text_fields
                 || features.timers
+                || features.device_lights
                 || features.media)
                 && object.class == ClassId::IllegalArgumentException)
             && !((features.forms || features.timers || features.media)
@@ -17438,6 +17484,7 @@ fn decode_object_record(
                 || features.rms
                 || features.text_fields
                 || features.timers
+                || features.device_lights
                 || features.media)
                 && class == ClassId::IllegalArgumentException)
             && !((features.forms || features.timers || features.media)
@@ -17989,6 +18036,7 @@ struct HeapFeatures {
     rms: bool,
     rms_enumerations: bool,
     timers: bool,
+    device_lights: bool,
     media: bool,
     sprite_collisions: bool,
 }
@@ -18034,6 +18082,7 @@ impl HeapFeatures {
             rms: rms_binding::uses(program),
             rms_enumerations: rms_enumeration::uses(program),
             timers: timer::uses(program),
+            device_lights: device_control::uses(program),
             media: media::uses(program),
             sprite_collisions: layer_sprite::uses_sprite(program),
         }
@@ -20638,7 +20687,7 @@ fn validate_throwable_trace(
                 && !implicit_command_fault
                 && !implicit_thread_fault
                 && !implicit_library_fault
-                && !(instruction.op == Op::RandomBoundCheck
+                && !(matches!(instruction.op, Op::RandomBoundCheck | Op::SetBacklight(_))
                     && object_class == ClassId::IllegalArgumentException)
                 && !implicit_class_init_fault
             {
@@ -20710,6 +20759,9 @@ fn validate_object_graph(
             .get(field.slot)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
         validate_field_value(value, field, program, objects)?;
+        if !device_control::valid_static(field, value) {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
         if matches!(
             field.owner,
             ClassId::Thread | ClassId::BoxedByte | ClassId::BoxedLong | ClassId::BoxedInteger
@@ -23640,6 +23692,7 @@ mod tests {
                 rms: false,
                 rms_enumerations: false,
                 timers: false,
+                device_lights: false,
                 media: false,
                 sprite_collisions: false,
             },
@@ -23730,6 +23783,7 @@ mod tests {
                         rms: false,
                         rms_enumerations: false,
                         timers: false,
+                        device_lights: false,
                         media: false,
                         sprite_collisions: false,
                     },
@@ -26565,6 +26619,7 @@ mod tests {
             rms: false,
             rms_enumerations: false,
             timers: false,
+            device_lights: false,
             media: false,
             sprite_collisions: false,
         };

@@ -496,6 +496,11 @@ impl<'a> HeadlessSession<'a> {
             .unwrap_or_else(|| self.scheduler.ui_surface().expect("UI surface"))
     }
 
+    /// Returns the emulated display brightness requested by the suite, in 0–100.
+    pub fn backlight_level(&self) -> Option<u8> {
+        self.scheduler.backlight_level()
+    }
+
     /// Borrows the private probe raster. Canvas screens are read-only to hosts;
     /// logical pixels can be changed only through their VM-owned target bindings.
     pub fn surface_mut(&mut self) -> Option<&mut Surface> {

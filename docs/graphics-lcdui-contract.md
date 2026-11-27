@@ -151,10 +151,19 @@ only when transparency is enabled. The API does not specify this rounding.
 The short-format tests check channel placement, transparency, quantization,
 negative strides, transformed/clipped drawing and atomic invalid layouts.
 
-Byte formats, polygons, FullCanvas,
-DeviceControl and sound remain unsupported. There are no guest Nokia classes,
-device-version properties, or saved Nokia drawing-state records. Supporting
-these pixel formats is not support for the whole Nokia UI API.
+Byte formats, polygons, FullCanvas and Nokia sound remain unsupported.
+
+### Emulated display backlight
+
+The closed MIDlet preparer binds `com.nokia.mid.ui.DeviceControl.setLights(int,int)`
+using the [Nokia UI API 1.1 DeviceControl contract](https://nikita36078.github.io/J2ME_Docs/docs/Nokia_UI_API_1_1/com/nokia/mid/ui/DeviceControl.html).
+Light ID `0` accepts brightness levels from `0` to `100`. Other IDs and
+out-of-range levels throw `IllegalArgumentException` before changing the
+setting. The VM retains the requested level and exposes it through
+`HeadlessSession::backlight_level()` for host presentation. The Canvas raster
+retains its logical pixels. The checkpoint uses the existing typed static
+storage and validates the level on restore. The other DeviceControl methods
+remain outside this binding.
 
 ## Owned images and transparent drawing targets
 

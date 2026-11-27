@@ -6490,6 +6490,50 @@
       "sha256": "9642e27fadca4e6a2abe9f20b3586d685918c8bdf5375daeb106514934d55b96",
       "expected": "The callback first drops a 1024x1024 mutable image so the named-image preflight must collect its 4 MiB pixel payload. It then loads exact PNG pixels through relative and absolute suite resource names into immutable Images; missing and malformed resources throw IOException, and a null name throws NullPointerException. The decoded image pixels survive checkpoint and restore.",
       "specification": "MIDP 2.0 JSR 118 Image.createImage(String) and java.lang Application Resource Files. Relative-name class anchor is project policy because the static factory does not name one; not a conformance or implementation-use claim."
+    },
+    {
+      "path": "device-lights-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original DeviceLightsMidlet and synthetic manifest. All API declarations are compile-only and excluded from the archive.",
+      "sources": [
+        {
+          "path": "java/DeviceLightsMidlet.java",
+          "sha256": "6f2b010c4b0321fe0add046232772031a44074a822257a9895d1e55fa7475459"
+        },
+        {
+          "path": "java-device-control/com/nokia/mid/ui/DeviceControl.java",
+          "sha256": "0b8a1e2a8630a519131d96c1393abff1ede74e8e46389d80f4773bf2527c1c74"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
+          "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011"
+        },
+        {
+          "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
+          "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813"
+        },
+        {
+          "path": "generate_device_lights.py",
+          "sha256": "a035e64b68f471af1dde6050001d4c6821170c8b641300f306b809b64c0a092d"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 Java inputs normalized to LF; source hashes match the ECJ inputs.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/device-lights-classes target/device-lights-input/java/DeviceLightsMidlet.java target/device-lights-input/java-device-control/com/nokia/mid/ui/DeviceControl.java target/device-lights-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/device-lights-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; python tests/fixtures/generate_device_lights.py target/device-lights-classes",
+      "packaging": "Python 3.14.4 ZIP_STORED with fixed entry order, 1980-01-01 timestamps and create_system=0.",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "DeviceLightsMidlet.class",
+          "bytes": 583,
+          "sha256": "d619ffd15d0ef79acf1fa2ad3abaed2a36ffe971d955b3af2f25460617d75cce"
+        }
+      ],
+      "bytes": 1068,
+      "sha256": "0f31c8e744d4f2645a483f26ba84953960949006a8649920cf3b6e82c3b5d774",
+      "expected": "Suite launch requests level 75 and catches invalid light ID and levels above or below range without losing the last valid request. Fresh-process restore keeps the level and caught exception. Pause sets level 0 and preserves logical pixel values.",
+      "specification": "Nokia UI API 1.1 DeviceControl.setLights(int,int). The returned host-facing brightness and static checkpoint storage are Kilox presentation policy."
     }
   ]
 }

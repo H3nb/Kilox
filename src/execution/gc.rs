@@ -159,6 +159,14 @@ pub(super) fn allocation_need(
         Op::SystemCall(SystemCall::GetProperty) => {
             system::property_allocation_need(machine, *frame.stack.last()?)
         }
+        Op::SetBacklight(_) => match frame.stack.as_slice() {
+            [.., Value::Int(light), Value::Int(level)]
+                if !device_control::valid_request(*light, *level) =>
+            {
+                Some(AllocationNeed::Object)
+            }
+            _ => None,
+        },
         Op::BoxedIntegral(call) => {
             if call.result() == ValueType::Reference(ClassId::String) {
                 Some(AllocationNeed::String(65 * 2))

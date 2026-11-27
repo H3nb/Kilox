@@ -1618,6 +1618,7 @@ mod tests {
             rms: false,
             rms_enumerations: false,
             timers: false,
+            device_lights: false,
             media: false,
             sprite_collisions: false,
             threads: false,
