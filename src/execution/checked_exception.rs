@@ -472,37 +472,6 @@ fn trace_frame_parts<'a>(
     Ok((class_name, &method.name, frame.pc))
 }
 
-fn modified_utf8_unit_count(bytes: &[u8]) -> Result<usize, ExecutionError> {
-    let mut position = 0;
-    let mut count = 0usize;
-    while position < bytes.len() {
-        let first = bytes[position];
-        let (width, mut unit) = match first {
-            0x01..=0x7f => (1, u16::from(first)),
-            0xc0..=0xdf => (2, u16::from(first & 0x1f)),
-            0xe0..=0xef => (3, u16::from(first & 0x0f)),
-            _ => return Err(ExecutionError::InvalidHeapState),
-        };
-        let tail = bytes
-            .get(position + 1..position + width)
-            .ok_or(ExecutionError::InvalidHeapState)?;
-        for &byte in tail {
-            if byte & 0xc0 != 0x80 {
-                return Err(ExecutionError::InvalidHeapState);
-            }
-            unit = (unit << 6) | u16::from(byte & 0x3f);
-        }
-        if (width == 2 && unit != 0 && unit < 0x80) || (width == 3 && unit < 0x800) {
-            return Err(ExecutionError::InvalidHeapState);
-        }
-        count = count
-            .checked_add(1)
-            .ok_or(ExecutionError::ArrayLimitExceeded)?;
-        position += width;
-    }
-    Ok(count)
-}
-
 fn trace_frame_length(
     class_name: &[u8],
     method_name: &[u8],
@@ -511,11 +480,15 @@ fn trace_frame_length(
     let mut decimal = [0u16; 65];
     let pc_value = i64::try_from(pc_value).map_err(|_| ExecutionError::InvalidHeapState)?;
     let pc = integral::decimal_units(&mut decimal, pc_value);
-    let class_length = modified_utf8_unit_count(class_name)?;
-    let method_length = modified_utf8_unit_count(method_name)?;
+    // Parsed classfile names and bootstrap names are valid modified UTF-8.
+    // Every leading byte encodes one UTF-16 unit, including a lone surrogate.
+    let name_units = class_name
+        .iter()
+        .chain(method_name)
+        .filter(|&&byte| byte & 0xc0 != 0x80)
+        .count();
     let length = 10usize
-        .checked_add(class_length)
-        .and_then(|length| length.checked_add(method_length))
+        .checked_add(name_units)
         .and_then(|length| length.checked_add(pc.len()))
         .filter(|length| {
             length
@@ -661,9 +634,9 @@ mod tests {
 
     #[test]
     fn trace_sizing_counts_modified_utf8_utf16_units() {
-        assert_eq!(modified_utf8_unit_count(b"\xc0\x80"), Ok(1));
-        assert_eq!(modified_utf8_unit_count(b"\xe2\x82\xac"), Ok(1));
-        assert_eq!(modified_utf8_unit_count(b"\xed\xa0\xbd\xed\xb8\x80"), Ok(2));
-        assert!(modified_utf8_unit_count(b"\xf0\x9f\x98\x80").is_err());
+        assert_eq!(
+            trace_frame_length(b"p/\xe2\x82\xac\xed\xa0\xbd\xed\xb8\x80", b"method", 123),
+            Ok(24)
+        );
     }
 }

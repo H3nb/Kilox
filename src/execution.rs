@@ -20887,16 +20887,21 @@ fn validate_frame_invocation_receiver(
     }
     if checked_exception::is_generated_method(method) {
         let receiver = Value::Object(id);
-        let reads_receiver = match method.instructions[frame.position].op {
-            Op::GetField(_, _) | Op::ClassCall(ClassCall::GetClass(_)) => true,
+        let receiver_offset = match method.instructions[frame.position].op {
+            Op::GetField(_, _)
+            | Op::ClassCall(ClassCall::GetClass(_))
+            | Op::ThrowableTraceLength => Some(0),
+            Op::ThrowableTraceFrame => Some(1),
             Op::CallInstance(site) => program
                 .call_sites
                 .get(site)
-                .is_some_and(|site| site.owner == ClassId::Throwable),
-            _ => false,
+                .filter(|site| site.owner == ClassId::Throwable)
+                .map(|_| 0),
+            _ => None,
         };
         if frame.locals.first() != Some(&Some(receiver))
-            || (reads_receiver && frame.stack.last() != Some(&receiver))
+            || receiver_offset
+                .is_some_and(|offset| frame.stack.iter().rev().nth(offset) != Some(&receiver))
         {
             return Err(CheckpointError::InvalidFrame);
         }

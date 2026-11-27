@@ -85,11 +85,19 @@ fn bundle_type_index(types: &[(&[u8], usize)], name: &[u8]) -> Option<usize> {
     types.get(entry).map(|(_, index)| *index)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ThrowableAncestry {
+    Unseen,
+    InProgress,
+    Throwable,
+    Other,
+}
+
 fn bundle_type_is_throwable(
     environment: &ClassEnvironment,
     classes: &[ClassFile<'_>],
     types: &[(&[u8], usize)],
-    states: &mut [u8],
+    states: &mut [ThrowableAncestry],
     path: &mut Vec<usize>,
     name: &[u8],
 ) -> bool {
@@ -99,23 +107,23 @@ fn bundle_type_is_throwable(
     let Some(mut current) = bundle_type_index(types, name) else {
         return false;
     };
-    if states[current] != 0 {
-        return states[current] == 2;
+    if states[current] != ThrowableAncestry::Unseen {
+        return states[current] == ThrowableAncestry::Throwable;
     }
 
     path.clear();
     let mut result = false;
     for _ in 0..classes.len() {
         match states[current] {
-            1 | 3 => break,
-            2 => {
+            ThrowableAncestry::Other | ThrowableAncestry::InProgress => break,
+            ThrowableAncestry::Throwable => {
                 result = true;
                 break;
             }
-            _ => {}
+            ThrowableAncestry::Unseen => {}
         }
         path.push(current);
-        states[current] = 3;
+        states[current] = ThrowableAncestry::InProgress;
         let class = &classes[current];
         if class.super_class == 0 {
             break;
@@ -133,7 +141,11 @@ fn bundle_type_is_throwable(
         current = parent;
     }
     for index in path.drain(..) {
-        states[index] = if result { 2 } else { 1 };
+        states[index] = if result {
+            ThrowableAncestry::Throwable
+        } else {
+            ThrowableAncestry::Other
+        };
     }
     result
 }
@@ -168,7 +180,7 @@ fn stack_trace_referenced(
     states
         .try_reserve_exact(classes.len())
         .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
-    states.resize(classes.len(), 0);
+    states.resize(classes.len(), ThrowableAncestry::Unseen);
     let mut path = Vec::new();
     path.try_reserve_exact(classes.len())
         .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
