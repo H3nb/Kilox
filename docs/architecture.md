@@ -472,7 +472,7 @@ and host record files validate the complete record section before publishing
 the candidate state.
 
 The guest `RecordStore` binding covers same-package open, close, store
-deletion, record count, and record add, copy-read, set and delete.
+deletion, record count, and record add, size lookup, copy-read, set and delete.
 Repeated opens return the same object until the last close. A live open
 object keeps its reference count and store name in the core checkpoint.
 Session restore validates the name against its accompanying record collection.

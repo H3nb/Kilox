@@ -4365,15 +4365,15 @@
       "sources": [
         {
           "path": "java/RmsProof.java",
-          "bytes": 4403,
-          "sha256": "785cf1e16ce3740c87fda5a0f7ff09be8ceac7501c858b4f69563c541f2b8dc3",
-          "compiler_input_sha256": "785cf1e16ce3740c87fda5a0f7ff09be8ceac7501c858b4f69563c541f2b8dc3"
+          "bytes": 4860,
+          "sha256": "d9bf797793052d86219c6527367ea4ae2e32e21125701e1cb10ce4743b8e99af",
+          "compiler_input_sha256": "d9bf797793052d86219c6527367ea4ae2e32e21125701e1cb10ce4743b8e99af"
         },
         {
           "path": "api-rms/javax/microedition/rms/RecordStore.java",
-          "bytes": 1392,
-          "sha256": "9fb2315fd151abcc3fee9e30dabd800b63882c3408136d5ce7c0dc3e364b51f3",
-          "compiler_input_sha256": "9fb2315fd151abcc3fee9e30dabd800b63882c3408136d5ce7c0dc3e364b51f3"
+          "bytes": 1563,
+          "sha256": "6a41b336fec865fcc39323775944c3de3c6eae0abb4d186f53ec2cafd76511f6",
+          "compiler_input_sha256": "6a41b336fec865fcc39323775944c3de3c6eae0abb4d186f53ec2cafd76511f6"
         },
         {
           "path": "api-rms/javax/microedition/rms/RecordStoreException.java",
@@ -4417,12 +4417,12 @@
       "classes": [
         {
           "path": "RmsProof.class",
-          "sha256": "06643d7e9054fa6dedd574ec0a34786319b5148229c356a34edc2926327bd01d"
+          "sha256": "57c5c53561ee401cfe5197e90ee2e62126f4da55ce3ff86995e0f233664fa838"
         }
       ],
-      "bytes": 1797,
-      "sha256": "466d2a54496971d605c59659b69fc326d4503e48586d9e112d06e917a0083edc",
-      "expected": "prepare()I returns 15 after opening the named store twice and checking object identity, adding an offset slice containing [0x12,0x23,0x34] and a zero-length record with distinct positive IDs, closing once, and retaining a reference that still reports two records for the checkpoint. After that checkpoint, finish()I returns 127 after checking count two and copied bytes, copy independence, null result for the zero-length record, setRecord offset data [0x44,0x55], positive-ID deletion leaving count one and InvalidRecordIDException, closed-store RecordStoreNotOpenException, reopen with count one, final record deletion leaving count zero, deleteRecordStore, and RecordStoreNotFoundException on a later open. Negative values identify failure stages; not a conformance result."
+      "bytes": 1928,
+      "sha256": "c86e38d4b3ed7eff3f58b8bbfa9c11d2fe8270e49cbe3f58046d0f203c5bdbd1",
+      "expected": "prepare()I returns 15 after opening the named store twice and checking object identity, adding an offset slice containing [0x12,0x23,0x34] and a zero-length record with distinct positive IDs, closing once, and retaining a reference that still reports two records for the checkpoint. After that checkpoint, finish()I returns 127 after checking count two, exact stored sizes, and copied bytes, copy independence, null result for the zero-length record, setRecord offset data [0x44,0x55], positive-ID deletion leaving count one and InvalidRecordIDException, closed-store RecordStoreNotOpenException, reopen with count one, final record deletion leaving count zero, deleteRecordStore, and RecordStoreNotFoundException on a later open. Negative values identify failure stages; not a conformance result."
     },
     {
       "path": "lcdui-game-canvas-45_3.jar",

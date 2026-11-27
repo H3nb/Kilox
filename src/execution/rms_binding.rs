@@ -11,6 +11,7 @@ pub(super) enum RmsCall {
     CloseRecordStore,
     AddRecord,
     GetRecord,
+    GetRecordSize,
     SetRecord,
     DeleteRecord,
     GetNumRecords,
@@ -36,6 +37,7 @@ impl RmsCall {
             (b"closeRecordStore", b"()V", false) => Self::CloseRecordStore,
             (b"addRecord", b"([BII)I", false) => Self::AddRecord,
             (b"getRecord", b"(I)[B", false) => Self::GetRecord,
+            (b"getRecordSize", b"(I)I", false) => Self::GetRecordSize,
             (b"setRecord", b"(I[BII)V", false) => Self::SetRecord,
             (b"deleteRecord", b"(I)V", false) => Self::DeleteRecord,
             (b"getNumRecords", b"()I", false) => Self::GetNumRecords,
@@ -53,6 +55,7 @@ impl RmsCall {
             Self::CloseRecordStore => (b"closeRecordStore", b"()V"),
             Self::AddRecord => (b"addRecord", b"([BII)I"),
             Self::GetRecord => (b"getRecord", b"(I)[B"),
+            Self::GetRecordSize => (b"getRecordSize", b"(I)I"),
             Self::SetRecord => (b"setRecord", b"(I[BII)V"),
             Self::DeleteRecord => (b"deleteRecord", b"(I)V"),
             Self::GetNumRecords => (b"getNumRecords", b"()I"),
@@ -70,7 +73,7 @@ impl RmsCall {
             Self::OpenRecordStore => &[Reference(ClassId::String), Int],
             Self::CloseRecordStore | Self::GetNumRecords => &[],
             Self::AddRecord => &[Reference(ClassId::ByteArray), Int, Int],
-            Self::GetRecord | Self::DeleteRecord => &[Int],
+            Self::GetRecord | Self::GetRecordSize | Self::DeleteRecord => &[Int],
             Self::SetRecord => &[Int, Reference(ClassId::ByteArray), Int, Int],
             Self::DeleteRecordStore => &[Reference(ClassId::String)],
         }
@@ -79,7 +82,7 @@ impl RmsCall {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::OpenRecordStore => Some(ValueType::Reference(ClassId::RecordStore)),
-            Self::AddRecord | Self::GetNumRecords => Some(ValueType::Int),
+            Self::AddRecord | Self::GetRecordSize | Self::GetNumRecords => Some(ValueType::Int),
             Self::GetRecord => Some(ValueType::Reference(ClassId::ByteArray)),
             Self::CloseRecordStore
             | Self::SetRecord
@@ -108,6 +111,7 @@ impl RmsCall {
                 Self::CloseRecordStore
                     | Self::AddRecord
                     | Self::GetRecord
+                    | Self::GetRecordSize
                     | Self::SetRecord
                     | Self::DeleteRecord
                     | Self::GetNumRecords
@@ -119,7 +123,10 @@ impl RmsCall {
                 )
             }
             ClassId::InvalidRecordIdException => {
-                matches!(self, Self::GetRecord | Self::SetRecord | Self::DeleteRecord)
+                matches!(
+                    self,
+                    Self::GetRecord | Self::GetRecordSize | Self::SetRecord | Self::DeleteRecord
+                )
             }
             _ => false,
         }
@@ -183,6 +190,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
         (RmsCall::CloseRecordStore, 0x0001),
         (RmsCall::AddRecord, 0x0001),
         (RmsCall::GetRecord, 0x0001),
+        (RmsCall::GetRecordSize, 0x0001),
         (RmsCall::SetRecord, 0x0001),
         (RmsCall::DeleteRecord, 0x0001),
         (RmsCall::GetNumRecords, 0x0001),

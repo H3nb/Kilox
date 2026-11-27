@@ -172,6 +172,12 @@ impl IntMachine {
                     .map(Some)
                     .map_err(Into::into)
             }
+            RmsCall::GetRecordSize => {
+                let data = read_record(services, name, args[1])?;
+                let size =
+                    i32::try_from(data.len()).map_err(|_| ExecutionError::InvalidHeapState)?;
+                Ok(Some(Value::Int(size)))
+            }
             RmsCall::SetRecord => {
                 read_record(services, name, args[1])?;
                 let payload = payload(&self.objects, args[2], int(args[3]), int(args[4]))?;

@@ -60,7 +60,7 @@ public final class RmsProof {
         }
         int score = 0;
         try {
-            if (store.getNumRecords() != 2) {
+            if (store.getNumRecords() != 2 || store.getRecordSize(recordId) != 3) {
                 return -11;
             }
             byte[] copy = store.getRecord(recordId);
@@ -75,7 +75,7 @@ public final class RmsProof {
             }
             score = score + 1;
 
-            if (store.getRecord(emptyRecordId) != null) {
+            if (store.getRecord(emptyRecordId) != null || store.getRecordSize(emptyRecordId) != 0) {
                 return -14;
             }
             score = score + 2;
@@ -85,7 +85,7 @@ public final class RmsProof {
             byte[] changed = store.getRecord(recordId);
             if (changed == null || changed.length != 2
                     || changed[0] != 0x44 || changed[1] != 0x55
-                    || store.getNumRecords() != 2) {
+                    || store.getNumRecords() != 2 || store.getRecordSize(recordId) != 2) {
                 return -15;
             }
             score = score + 4;
@@ -99,12 +99,22 @@ public final class RmsProof {
                 return -17;
             } catch (InvalidRecordIDException expected) {
             }
+            try {
+                store.getRecordSize(emptyRecordId);
+                return -22;
+            } catch (InvalidRecordIDException expected) {
+            }
             score = score + 8;
 
             store.closeRecordStore();
             try {
                 store.getNumRecords();
                 return -18;
+            } catch (RecordStoreNotOpenException expected) {
+            }
+            try {
+                store.getRecordSize(recordId);
+                return -23;
             } catch (RecordStoreNotOpenException expected) {
             }
             score = score + 16;

@@ -31,6 +31,12 @@ public class RecordStore {
         return 0;
     }
 
+    public int getRecordSize(int id)
+            throws RecordStoreNotOpenException, InvalidRecordIDException,
+            RecordStoreException {
+        return 0;
+    }
+
     public byte[] getRecord(int id)
             throws RecordStoreNotOpenException, InvalidRecordIDException,
             RecordStoreException {
