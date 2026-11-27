@@ -7339,6 +7339,7 @@ fn build_class_environment(
     const ACC_PROTECTED: u16 = 0x0004;
     const ACC_STATIC: u16 = 0x0008;
     const ACC_FINAL: u16 = 0x0010;
+    const ACC_SYNCHRONIZED: u16 = 0x0020;
     const ACC_VOLATILE: u16 = 0x0040;
     const ACC_NATIVE: u16 = 0x0100;
     const ACC_INTERFACE: u16 = 0x0200;
@@ -7736,7 +7737,8 @@ fn build_class_environment(
                     })?;
                 let _ = signature;
                 const VISIBILITY: u16 = ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED;
-                const ALLOWED: u16 = VISIBILITY | ACC_STATIC | ACC_FINAL | ACC_ABSTRACT;
+                const ALLOWED: u16 =
+                    VISIBILITY | ACC_STATIC | ACC_FINAL | ACC_SYNCHRONIZED | ACC_ABSTRACT;
                 if member.access_flags & !ALLOWED != 0
                     || (member.access_flags & VISIBILITY).count_ones() > 1
                 {
@@ -8301,13 +8303,19 @@ fn prepare_bundle_program(
         let declaration = &environment.class(owner).expect("known owner").methods[member_index];
         let is_constructor = declaration.name == b"<init>";
         let is_static = declaration.access_flags & ACC_STATIC != 0;
-        if declaration.access_flags & (ACC_SYNCHRONIZED | ACC_NATIVE) != 0 {
+        if declaration.access_flags & ACC_NATIVE != 0 {
             return Err(error(
                 0,
-                PrepareErrorKind::UnsupportedMethod(
-                    "synchronized and native methods are unsupported",
-                ),
+                PrepareErrorKind::UnsupportedMethod("native methods are unsupported"),
             ));
+        }
+        if declaration.access_flags & ACC_SYNCHRONIZED != 0 && (is_static || is_constructor) {
+            let reason = if is_static {
+                "static synchronized methods are unsupported"
+            } else {
+                "synchronized constructors are unsupported"
+            };
+            return Err(error(0, PrepareErrorKind::UnsupportedMethod(reason)));
         }
         let (parameters, return_type, catch_classes) = bundle_method_shape(
             class,
@@ -10166,10 +10174,36 @@ struct MonitorRecord {
     entry_queue: VecDeque<u64>,
 }
 
+const ACC_SYNCHRONIZED: u16 = 0x0020;
+
+fn is_synchronized_instance(method: &MethodProgram) -> bool {
+    matches!(method.owner, ClassId::User(_))
+        && !method.is_static
+        && method.access_flags & ACC_SYNCHRONIZED != 0
+}
+
+fn resolve_instance_target(
+    program: &IntProgram,
+    site: &CallSiteProgram,
+    receiver_class: ClassId,
+) -> Option<usize> {
+    match site.kind {
+        CallKind::Special => site.targets.first().map(|(_, method)| *method),
+        CallKind::Virtual | CallKind::Interface => site
+            .targets
+            .iter()
+            .find(|(class, _)| *class == receiver_class)
+            .map(|(_, method)| *method),
+    }
+    .filter(|target| program.methods.get(*target).is_some())
+}
+
 struct SchedulerInstructionContext<'a, 'services> {
     thread_id: u64,
     guest_thread: Option<ObjectId>,
     contexts: &'a [SchedulerContext],
+    /// True only for claims that remain explicit after subtracting active
+    /// synchronized-method frames for this context.
     owns_monitor: bool,
     monitors: &'a mut [Option<MonitorRecord>],
     next_timer_sequence: &'a mut u64,
@@ -10262,6 +10296,8 @@ impl HostBindingState {
 pub struct IntMachine {
     program: IntProgram,
     frames: Vec<IntFrame>,
+    has_synchronized_instance_methods: bool,
+    synchronized_frame_scratch: Vec<(usize, usize, ObjectId, Option<usize>)>,
     objects: Vec<ObjectRecord>,
     object_record_limit: usize,
     next_object_id: u64,
@@ -10503,6 +10539,8 @@ impl IntMachine {
             ui: self.ui.clone(),
             program: self.program.clone(),
             frames: self.frames.clone(),
+            has_synchronized_instance_methods: self.has_synchronized_instance_methods,
+            synchronized_frame_scratch: Vec::new(),
             objects: self.objects.clone(),
             object_record_limit: self.object_record_limit,
             next_object_id: self.next_object_id,
@@ -10664,6 +10702,8 @@ impl IntMachine {
         program: IntProgram,
         object_record_limit: usize,
     ) -> Self {
+        let has_synchronized_instance_methods =
+            program.methods.iter().any(is_synchronized_instance);
         let class_initialization = class_init::initial_states(&program);
         let static_fields = program
             .fields
@@ -10680,6 +10720,8 @@ impl IntMachine {
         Self {
             program,
             frames: Vec::new(),
+            has_synchronized_instance_methods,
+            synchronized_frame_scratch: Vec::new(),
             objects: Vec::new(),
             object_record_limit,
             next_object_id: 1,
@@ -11719,6 +11761,64 @@ impl IntMachine {
             || self.reader_skip_lock_is_initialized_constructor_receiver(frame_index, object.id)
     }
 
+    fn acquire_monitor(
+        &mut self,
+        frame_index: usize,
+        object_id: ObjectId,
+        context: &mut SchedulerInstructionContext<'_, '_>,
+    ) -> Result<bool, ExecutionError> {
+        let Some(object_index) = object_index(&self.objects, object_id) else {
+            return Err(ExecutionError::InvalidMonitorState);
+        };
+        if !self.monitor_operand_is_ready(&self.objects[object_index], frame_index) {
+            return Err(ExecutionError::InvalidMonitorState);
+        }
+        let Some(monitor_slot) = context.monitors.get_mut(object_index) else {
+            return Err(ExecutionError::InvalidMonitorState);
+        };
+        match monitor_slot {
+            None => {
+                *monitor_slot = Some(MonitorRecord {
+                    owner_thread: Some(context.thread_id),
+                    reentry_count: 1,
+                    entry_queue: VecDeque::new(),
+                });
+            }
+            Some(monitor) if monitor.owner_thread == Some(context.thread_id) => {
+                monitor.reentry_count = monitor
+                    .reentry_count
+                    .checked_add(1)
+                    .ok_or(ExecutionError::MonitorReentryLimitExceeded)?;
+            }
+            Some(monitor) if monitor.owner_thread.is_some() => {
+                if monitor.entry_queue.contains(&context.thread_id)
+                    || monitor.entry_queue.len() >= context.contexts.len()
+                    || monitor.entry_queue.try_reserve(1).is_err()
+                {
+                    return Err(ExecutionError::MonitorQueueLimitExceeded);
+                }
+                monitor.entry_queue.push_back(context.thread_id);
+                return Ok(false);
+            }
+            Some(monitor) if monitor.entry_queue.is_empty() => {
+                monitor.owner_thread = Some(context.thread_id);
+                monitor.reentry_count = 1;
+            }
+            Some(_) => return Err(ExecutionError::InvalidMonitorState),
+        }
+        Ok(true)
+    }
+
+    fn synchronized_claim_count(&self, object_id: ObjectId) -> usize {
+        self.frames
+            .iter()
+            .filter(|frame| {
+                frame.invocation_receiver == Some(object_id)
+                    && is_synchronized_instance(&self.program.methods[frame.method])
+            })
+            .count()
+    }
+
     fn step_monitor_instruction(
         &mut self,
         frame_index: usize,
@@ -11738,58 +11838,28 @@ impl IntMachine {
         let Value::Object(object_id) = value else {
             unreachable!("verified monitor reference")
         };
-        let Some(object_index) = object_index(&self.objects, object_id) else {
-            self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
-            return Step::Failed(ExecutionError::InvalidMonitorState);
-        };
-        if !self.monitor_operand_is_ready(&self.objects[object_index], frame_index) {
-            self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
-            return Step::Failed(ExecutionError::InvalidMonitorState);
-        }
-        let Some(monitor_slot) = context.monitors.get_mut(object_index) else {
-            self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
-            return Step::Failed(ExecutionError::InvalidMonitorState);
-        };
-
         match instruction.op {
-            Op::MonitorEnter => match monitor_slot {
-                None => {
-                    *monitor_slot = Some(MonitorRecord {
-                        owner_thread: Some(context.thread_id),
-                        reentry_count: 1,
-                        entry_queue: VecDeque::new(),
-                    });
-                }
-                Some(monitor) if monitor.owner_thread == Some(context.thread_id) => {
-                    let Some(count) = monitor.reentry_count.checked_add(1) else {
-                        self.outcome =
-                            MachineOutcome::Failed(ExecutionError::MonitorReentryLimitExceeded);
-                        return Step::Failed(ExecutionError::MonitorReentryLimitExceeded);
-                    };
-                    monitor.reentry_count = count;
-                }
-                Some(monitor) if monitor.owner_thread.is_some() => {
-                    if monitor.entry_queue.contains(&context.thread_id)
-                        || monitor.entry_queue.len() >= context.contexts.len()
-                        || monitor.entry_queue.try_reserve(1).is_err()
-                    {
-                        self.outcome =
-                            MachineOutcome::Failed(ExecutionError::MonitorQueueLimitExceeded);
-                        return Step::Failed(ExecutionError::MonitorQueueLimitExceeded);
-                    }
-                    monitor.entry_queue.push_back(context.thread_id);
-                    return Step::MonitorBlocked(object_id);
-                }
-                Some(monitor) if monitor.entry_queue.is_empty() => {
-                    monitor.owner_thread = Some(context.thread_id);
-                    monitor.reentry_count = 1;
-                }
-                Some(_) => {
-                    self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
-                    return Step::Failed(ExecutionError::InvalidMonitorState);
+            Op::MonitorEnter => match self.acquire_monitor(frame_index, object_id, context) {
+                Ok(true) => {}
+                Ok(false) => return Step::MonitorBlocked(object_id),
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
                 }
             },
             Op::MonitorExit => {
+                let Some(object_index) = object_index(&self.objects, object_id) else {
+                    self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                    return Step::Failed(ExecutionError::InvalidMonitorState);
+                };
+                if !self.monitor_operand_is_ready(&self.objects[object_index], frame_index) {
+                    self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                    return Step::Failed(ExecutionError::InvalidMonitorState);
+                }
+                let Some(monitor_slot) = context.monitors.get_mut(object_index) else {
+                    self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                    return Step::Failed(ExecutionError::InvalidMonitorState);
+                };
                 let Some(monitor) = monitor_slot.as_mut() else {
                     return self.throw_implicit_exception(
                         ClassId::IllegalMonitorStateException,
@@ -11798,6 +11868,18 @@ impl IntMachine {
                     );
                 };
                 if monitor.owner_thread != Some(context.thread_id) {
+                    return self.throw_implicit_exception(
+                        ClassId::IllegalMonitorStateException,
+                        instruction.pc,
+                        context.owns_monitor,
+                    );
+                }
+                let implicit_claims = self.synchronized_claim_count(object_id);
+                if (monitor.reentry_count as usize) < implicit_claims {
+                    self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                    return Step::Failed(ExecutionError::InvalidMonitorState);
+                }
+                if monitor.reentry_count as usize == implicit_claims {
                     return self.throw_implicit_exception(
                         ClassId::IllegalMonitorStateException,
                         instruction.pc,
@@ -11850,6 +11932,98 @@ impl IntMachine {
     }
 
     fn step_with_scheduler_context(
+        &mut self,
+        reserved_frames: usize,
+        mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
+    ) -> Step {
+        if !self.has_synchronized_instance_methods || scheduler.is_none() {
+            return self.step_with_scheduler_context_inner(reserved_frames, scheduler);
+        }
+        let mut synchronized_receivers = std::mem::take(&mut self.synchronized_frame_scratch);
+        synchronized_receivers.clear();
+        if synchronized_receivers
+            .try_reserve(self.frames.len())
+            .is_err()
+        {
+            self.synchronized_frame_scratch = synchronized_receivers;
+            self.outcome = MachineOutcome::Failed(ExecutionError::AllocationFailed);
+            return Step::Failed(ExecutionError::AllocationFailed);
+        }
+        synchronized_receivers.extend(self.frames.iter().enumerate().filter_map(
+            |(index, frame)| {
+                let method = &self.program.methods[frame.method];
+                is_synchronized_instance(method).then(|| {
+                    frame
+                        .invocation_receiver
+                        .map(|receiver| (index, frame.method, receiver, frame.call_site_pc))
+                })?
+            },
+        ));
+
+        let result =
+            self.step_with_scheduler_context_inner(reserved_frames, scheduler.as_deref_mut());
+        let context = scheduler.expect("synchronized-frame tracking requires scheduler context");
+        for (frame_index, method_id, receiver, call_site_pc) in &synchronized_receivers {
+            let same_activation = self.frames.get(*frame_index).is_some_and(|frame| {
+                frame.method == *method_id
+                    && frame.invocation_receiver == Some(*receiver)
+                    && frame.call_site_pc == *call_site_pc
+            });
+            if same_activation {
+                continue;
+            }
+            let Some(object_index) = object_index(&self.objects, *receiver) else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                return Step::Failed(ExecutionError::InvalidMonitorState);
+            };
+            let Some(Some(monitor)) = context.monitors.get(object_index) else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                return Step::Failed(ExecutionError::InvalidMonitorState);
+            };
+            let implicit_count = synchronized_receivers
+                .iter()
+                .filter(|(_, _, active_receiver, _)| active_receiver == receiver)
+                .count();
+            if monitor.owner_thread != Some(context.thread_id)
+                || (monitor.reentry_count as usize) < implicit_count
+            {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                return Step::Failed(ExecutionError::InvalidMonitorState);
+            }
+        }
+        for (frame_index, method_id, receiver, call_site_pc) in &synchronized_receivers {
+            let same_activation = self.frames.get(*frame_index).is_some_and(|frame| {
+                frame.method == *method_id
+                    && frame.invocation_receiver == Some(*receiver)
+                    && frame.call_site_pc == *call_site_pc
+            });
+            if same_activation {
+                continue;
+            }
+            let Some(object_index) = object_index(&self.objects, *receiver) else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                return Step::Failed(ExecutionError::InvalidMonitorState);
+            };
+            let Some(Some(monitor)) = context.monitors.get_mut(object_index) else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                return Step::Failed(ExecutionError::InvalidMonitorState);
+            };
+            if monitor.owner_thread != Some(context.thread_id) || monitor.reentry_count == 0 {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
+                return Step::Failed(ExecutionError::InvalidMonitorState);
+            }
+            if monitor.reentry_count == 1 {
+                monitor.owner_thread = None;
+                monitor.reentry_count = 0;
+            } else {
+                monitor.reentry_count -= 1;
+            }
+        }
+        self.synchronized_frame_scratch = synchronized_receivers;
+        result
+    }
+
+    fn step_with_scheduler_context_inner(
         &mut self,
         reserved_frames: usize,
         mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
@@ -12368,14 +12542,7 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
-            let target = match site.kind {
-                CallKind::Special => site.targets.first().map(|(_, method)| *method),
-                CallKind::Virtual | CallKind::Interface => site
-                    .targets
-                    .iter()
-                    .find(|(class, _)| *class == object.class)
-                    .map(|(_, method)| *method),
-            };
+            let target = resolve_instance_target(&self.program, &site, object.class);
             let Some(target) = target else {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
@@ -12419,6 +12586,10 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::CallDepthExceeded);
             }
             let argument_values = arguments.to_vec();
+            if self.frames.try_reserve(1).is_err() {
+                self.outcome = MachineOutcome::Failed(ExecutionError::AllocationFailed);
+                return Step::Failed(ExecutionError::AllocationFailed);
+            }
             let callee_frame = IntFrame::new(
                 target,
                 callee,
@@ -12426,6 +12597,18 @@ impl IntMachine {
                 &argument_values,
                 Some(instruction.pc),
             );
+            if is_synchronized_instance(callee) {
+                if let Some(context) = scheduler.as_deref_mut() {
+                    match self.acquire_monitor(current, receiver_id, context) {
+                        Ok(true) => {}
+                        Ok(false) => return Step::MonitorBlocked(receiver_id),
+                        Err(reason) => {
+                            self.outcome = MachineOutcome::Failed(reason);
+                            return Step::Failed(reason);
+                        }
+                    }
+                }
+            }
             self.frames[current].position += 1;
             self.frames[current].stack.truncate(start);
             self.frames.push(callee_frame);
@@ -14094,6 +14277,28 @@ impl SchedulerMachine {
             .any(|monitor| monitor.owner_thread == Some(thread_id) && monitor.reentry_count > 0)
     }
 
+    fn owns_explicit_monitor(&self, thread_id: u64, frames: &[IntFrame]) -> bool {
+        self.monitors.iter().enumerate().any(|(index, slot)| {
+            let Some(monitor) = slot.as_ref() else {
+                return false;
+            };
+            if monitor.owner_thread != Some(thread_id) || monitor.reentry_count == 0 {
+                return false;
+            }
+            let receiver = self.engine.objects.get(index).map(|object| object.id);
+            let implicit_count = receiver.map_or(0, |receiver| {
+                frames
+                    .iter()
+                    .filter(|frame| {
+                        frame.invocation_receiver == Some(receiver)
+                            && is_synchronized_instance(&self.engine.program.methods[frame.method])
+                    })
+                    .count()
+            });
+            monitor.reentry_count as usize > implicit_count
+        })
+    }
+
     /// Returns the application object after its launch constructor completes.
     pub fn launch_receiver(&self) -> Option<HostObjectHandle> {
         self.launch_receiver_id()
@@ -14825,7 +15030,7 @@ impl SchedulerMachine {
             .filter(|context| context.id != thread_id && context.terminal.is_none())
             .map(|context| context.frames.len())
             .sum();
-        let owns_monitor = self.owns_monitor(thread_id);
+        let owns_monitor = self.owns_explicit_monitor(thread_id, &context.frames);
         let worker = timer::worker_receiver(&self.engine.program, context);
         let guest_thread = context.guest_thread;
 
@@ -14866,6 +15071,7 @@ impl SchedulerMachine {
         };
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
         self.wake_class_initialization_waiters();
+        self.wake_released_monitors();
 
         match result {
             // A void activation completes when its root frame returns.
@@ -14886,7 +15092,6 @@ impl SchedulerMachine {
             }
             Step::Advanced { .. } => {
                 self.engine.outcome = MachineOutcome::Running;
-                self.wake_released_monitors();
                 if yielded {
                     self.finish_selected(thread_id);
                     if self.selected.is_some() {
@@ -18924,6 +19129,7 @@ fn validate_scheduler_checkpoint_state(
             .filter(|count| *count <= MAX_FRAMES)
             .ok_or(CheckpointError::InputTooLarge)?;
         frame_offsets.push(flat_frames.len());
+        let mut implicit_monitor_counts = BTreeMap::<u64, u32>::new();
         for (depth, frame) in context.frames.iter().enumerate() {
             let method = program
                 .methods
@@ -18984,6 +19190,13 @@ fn validate_scheduler_checkpoint_state(
                 return Err(CheckpointError::InvalidFrame);
             }
             validate_frame_invocation_receiver(frame, method, program, objects)?;
+            if is_synchronized_instance(method) {
+                let receiver = frame
+                    .invocation_receiver
+                    .ok_or(CheckpointError::InvalidFrame)?;
+                let count = implicit_monitor_counts.entry(receiver.0).or_default();
+                *count = count.checked_add(1).ok_or(CheckpointError::InvalidFrame)?;
+            }
             if string_buffer::wrapper_holds_monitor(method, frame.position)
                 || random::wrapper_holds_monitor(method, frame.position)
                 || vector::wrapper_holds_monitor(method, frame.position)
@@ -19035,6 +19248,15 @@ fn validate_scheduler_checkpoint_state(
                 validate_scheduler_reference(value, objects)?;
             }
             flat_frames.push(frame);
+        }
+        for (receiver_id, implicit_count) in implicit_monitor_counts {
+            let monitor = object_index(objects, ObjectId(receiver_id))
+                .and_then(|index| monitors.get(index))
+                .and_then(Option::as_ref)
+                .ok_or(CheckpointError::InvalidFrame)?;
+            if monitor.owner_thread != Some(context.id) || monitor.reentry_count < implicit_count {
+                return Err(CheckpointError::InvalidFrame);
+            }
         }
     }
 
@@ -19148,9 +19370,27 @@ fn validate_scheduler_checkpoint_state(
                 if queued_contexts.get(&context.id) != Some(&object_id) {
                     return Err(CheckpointError::InvalidEncoding);
                 }
-                if method.instructions[frame.position].op != Op::MonitorEnter
-                    || frame.stack.last() != Some(&Value::Object(object_id))
-                {
+                let waiting_on_entry = match method.instructions[frame.position].op {
+                    Op::MonitorEnter => frame.stack.last() == Some(&Value::Object(object_id)),
+                    Op::CallInstance(site_id) => {
+                        let Some(site) = program.call_sites.get(site_id) else {
+                            return Err(CheckpointError::InvalidFrame);
+                        };
+                        let Some(start) = frame.stack.len().checked_sub(site.parameters.len() + 1)
+                        else {
+                            return Err(CheckpointError::InvalidFrame);
+                        };
+                        let receiver_matches =
+                            frame.stack.get(start) == Some(&Value::Object(object_id));
+                        let target_is_synchronized = heap_object(objects, object_id)
+                            .and_then(|object| resolve_instance_target(program, site, object.class))
+                            .and_then(|target| program.methods.get(target))
+                            .is_some_and(is_synchronized_instance);
+                        receiver_matches && target_is_synchronized
+                    }
+                    _ => false,
+                };
+                if !waiting_on_entry {
                     return Err(CheckpointError::InvalidFrame);
                 }
             }
@@ -26188,5 +26428,56 @@ mod tests {
             ExecutionError::UnsupportedMonitorTermination,
         );
         assert_eq!(machine.engine.objects.len(), 1);
+    }
+
+    #[test]
+    fn explicit_exit_cannot_consume_a_synchronized_method_claim() {
+        let jar = include_bytes!("../tests/fixtures/synchronized-methods-45_3.jar");
+        let mut program = IntProgram::prepare_scheduler_bundle_from_jar(
+            jar,
+            &[
+                (b"SynchronizedMethodProof", b"owner", b"()I"),
+                (b"SynchronizedMethodProof", b"contender", b"()I"),
+            ],
+        )
+        .unwrap();
+        let method = program
+            .methods
+            .iter_mut()
+            .find(|method| method.name == b"enter")
+            .unwrap();
+        method.instructions = vec![
+            Instruction {
+                pc: 0,
+                op: Op::LoadReference(0),
+            },
+            Instruction {
+                pc: 1,
+                op: Op::MonitorExit,
+            },
+            Instruction {
+                pc: 2,
+                op: Op::Push(17),
+            },
+            Instruction {
+                pc: 3,
+                op: Op::ReturnInt,
+            },
+        ];
+
+        let mut machine = SchedulerMachine::new(program).unwrap();
+        assert_eq!(machine.run(20_000), SchedulerRunStop::Complete);
+        assert_eq!(
+            machine.thread_terminal_outcome(1),
+            Some(SchedulerTerminalOutcome::Returned(41))
+        );
+        let exception = machine
+            .thread_uncaught_exception(2)
+            .expect("explicit exit must raise a guest exception");
+        assert_eq!(
+            machine.exception_class_name(exception),
+            Some("java.lang.IllegalMonitorStateException")
+        );
+        assert!(machine.failure().is_none());
     }
 }

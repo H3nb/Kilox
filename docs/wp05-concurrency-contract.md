@@ -1,11 +1,12 @@
 # WP05 virtual concurrency contract and prerequisites
 
-**Status:** W16 design contract with bounded unpublished W17–W21 local
+**Status:** W16 design contract with bounded unpublished W17–W22 local
 execution/checkpoint experiments. W20 adds explicit object monitor execution;
 W21 adds one closed class bundle and dynamic instance calls to the launch-plan
-scheduler. These do not establish G4 acceptance, Java ME
-thread support, or capability on public `main`. The final CLDC crosswalk and
-implementation-use rights remain unresolved.
+scheduler. W22 adds synchronized guest instance methods while reusing the W20
+monitor records and checkpoint encoding. These do not establish G4 acceptance,
+Java ME thread support, or capability on public `main`. The final CLDC
+crosswalk and implementation-use rights remain unresolved.
 
 ## Authority and scope
 
@@ -224,14 +225,18 @@ invocation with its operands intact, without a checkpointable half-entered
 callee. A null monitor operand raises `NullPointerException`; a non-owner exit
 raises `IllegalMonitorStateException`.
 
-W20 admits only explicit `monitorenter` and `monitorexit` in scheduler mode.
-Singleton reference preparation rejects those opcodes. Reentry uses a checked
-`u32`; overflow and entry-queue exhaustion fail globally as structured resource
-errors before changing the instruction, monitor ownership, operand stack, PC,
-or peer state. These are project resource policies, not guest exceptions.
-Releasing a monitor to zero wakes all queued entrants in FIFO order and clears
-the queue. They return to Ready and retry their saved `monitorenter`; no owner
-is reserved and no Java FIFO acquisition-fairness claim is made. If all live
+W22 admits explicit `monitorenter`/`monitorexit` and synchronized guest
+instance methods in scheduler bundle mode. Singleton reference preparation
+still rejects explicit monitor opcodes. Synchronized-call acquisition uses the
+same checked reentry count and entry queue as `monitorenter`; on contention the
+caller retains its invocation PC and operands and no callee frame is created.
+Reentry uses a checked `u32`; overflow and entry-queue exhaustion fail globally
+as structured resource errors before changing the instruction, monitor
+ownership, operand stack, PC, or peer state. These are project resource
+policies, not guest exceptions. Releasing a monitor to zero wakes all queued
+entrants in FIFO order and clears the queue. They return to Ready and retry
+their saved explicit monitor entry or synchronized invocation; no owner is
+reserved and no Java FIFO acquisition-fairness claim is made. If all live
 contexts are blocked with no Ready context, `Quiescent` is distinct from
 completion and is checkpointable.
 
@@ -242,7 +247,21 @@ Concurrent class initialization separately requires class-initialization lock
 state; neither exists in the current experiment. Static synchronized methods
 and concurrent class initialization are therefore excluded until those
 prerequisites exist. Explicit `monitorenter`/`monitorexit` and instance
-synchronized methods must share the same monitor owner and reentry count.
+synchronized methods share the same monitor owner and reentry count. A
+synchronized frame's implicit claim is derived from its immutable invocation
+receiver and method flag. Normal return or exception unwinding releases that
+claim; a handler within the method keeps it. Checkpoint validation derives
+per-object implicit counts from live frames and requires the saved monitor
+owner and count to cover them, so held frames and blocked callers recover
+without adding serialized fields. An explicit `monitorexit` requires a count
+above the live implicit claims for that object; it cannot consume a method
+claim, and otherwise raises `IllegalMonitorStateException` without changing
+ownership. The [JVMS Second Edition §§3.11.8 and 3.11.11](https://docs.oracle.com/javase/specs/jvms/se6/html/Overview.doc.html)
+and [§7.14](https://docs.oracle.com/javase/specs/jvms/se6/html/Compiling.doc.html)
+place method monitor entry and exit in invocation/return and completion
+semantics. Its [§8.13](https://docs.oracle.com/javase/specs/jvms/se6/html/Threads.doc.html)
+makes structured-lock enforcement optional. The explicit-exit guard here is a
+project ownership-integrity policy, not a claim about CLDC verifier behavior.
 
 `Object.wait()` is valid only for the owner. It stores the current reentry
 count, releases all claims on that object and enters its wait set; it does not
@@ -413,8 +432,10 @@ explicit monitor ownership, reentry, entry order, and blocked causes. W21
 advances core and scheduler images to version 7 for exact closed-bundle
 identity, qualified roots, dynamic object classes, and instance invocation
 receivers. Long value tag 4 and its signed big-endian `i64` encoding and
-monitor records retain their meanings. Versions 1–6 are rejected without
-migration.
+monitor records retain their meanings. W22 adds synchronized instance method
+ownership without changing these encodings: implicit claim counts are derived
+from frame flags and receivers, then checked against the existing monitor
+records. Versions 1–6 are rejected without migration.
 
 A complete threaded image preserves shared statics and heap IDs, including
 VM-owned special object state such as the bounded Throwable null-message value
@@ -488,7 +509,7 @@ log, never inferred from the new process's wall clock.
 | Generic admission and ordered access for supported volatile fields | Busy-wait visibility in the first fixture | Scheduler preparation admits `ACC_VOLATILE` generically for supported field types. The global instruction order supplies this slice's access order; no broader memory-model claim follows. |
 | `Thread` objects, scheduling integration, and exact `Thread.start()` / `run()V` behavior | Real CLDC `Thread` support | The [local guest Thread slice](#local-guest-thread-slice) builds on W21 virtual and interface dispatch. Dynamic class loading and full CLDC linkage timing remain open. |
 | Thread/Object exception identities beyond the fixed monitor errors (`IllegalThreadStateException`, `InterruptedException`, remaining null/runtime failures) | Observable API errors from start, wait, interrupt or monitor operations | Duplicate start throws `IllegalThreadStateException`. The runtime admits the `InterruptedException` type. Interruption and the corresponding exception delivery remain open. |
-| Implicit synchronized-method entry/exit, `Class` objects and initialization locks for static synchronization | Synchronized methods, wait/notify, joins and concurrent class initialization | W20 owns explicit monitorenter/exit state only. Class initialization is a completed precondition; no `Class` objects exist. |
+| Static synchronized methods, `Class` objects and initialization locks for static synchronization | `Object.wait`/notify, joins and concurrent class initialization | W22 admits guest instance synchronized methods with the shared object monitor and reentry count; static synchronization remains excluded because class mirrors are not implemented. Class initialization is a completed precondition. |
 | Timer input, deadlines and wake ordering | `sleep(long)`, timed `wait` and real-time mapping | `Thread.sleep(long)` converts milliseconds to checked virtual deadlines and uses the recoverable session timer queue. Timed `wait` and real-time hosting remain open. |
 | Per-thread host pending records and activation-safe multi-request delivery | Any host/native call reachable by multiple guest threads | W15 stores one pending request. First backend rejects host hooks in its multi-entry program. |
 | Versioned whole-scheduler snapshots and atomic restore | G4 checkpoint claims | W21 adds a bounded v7 closed-bundle, dynamic-class, monitor/blocked-state codec; time, wait-set, Thread and host multi-request state remain outside it. |
@@ -767,7 +788,8 @@ This is unpublished local execution evidence; issue #30 remains open.
 The slice uses the fixed 32-instruction round-robin quantum, shared-state
 instruction order, per-context frames/outcomes, thread inspection, bounded
 execution and versioned process checkpoint/restore, including explicit held
-and contended monitors. It rejects Object wait/notify, synchronized methods, Java
+and contended monitors, including guest instance synchronized methods. It rejects
+Object wait/notify, static synchronized methods, Java
 Thread/Runnable API references, arbitrary native hooks, class initialization, and
 unsupported value/exception forms. Constructor execution is supported, but
 active constructor frames and incomplete allocations remain checkpoint-ineligible.

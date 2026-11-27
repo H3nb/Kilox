@@ -2230,6 +2230,30 @@ python tests/fixtures/generate_writer.py target/writer-classes
 CLDC 1.1 Writer API contract. This original behavior probe is not a
 conformance test.
 
+## Synchronized instance method fixture
+
+The [synchronized-method proof](java/SynchronizedMethodProof.java) exercises
+virtual selection of a synchronized override, a private synchronized call,
+reentry shared with an explicit `synchronized(this)` block, exception handling
+inside the held method, and a contended interface call. The scheduler test
+checks that the blocked caller retains its invocation PC and receiver operand,
+then restores the owner and blocked caller in a new process. The owner exits
+abruptly from the synchronized method; the contender must acquire the released
+monitor and both roots must return their expected values.
+
+Compile the original source with ECJ 3.26.0 and Microsoft OpenJDK 17.0.20:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/synchronized-method-classes tests/fixtures/java/SynchronizedMethodProof.java
+python tests/fixtures/generate_synchronized_methods.py target/synchronized-method-classes
+```
+
+`synchronized-methods-45_3.jar` contains only the proof, interface, base and
+implementation classes at version 45.3 without preverification. Its SHA-256 is
+`81588fba90e8300170cdffee7c1611f1ac91bbec10473eb402b9a51bfa03913a`. The
+[manifest](manifest.json) records normalized source, class and archive hashes.
+The fixture is an original behavior probe, not a conformance test.
+
 ## CLDC InputStreamReader fixture
 
 The [InputStreamReader proof](java/InputStreamReaderProof.java) checks the
