@@ -8,6 +8,8 @@ public final class StringBufferCapacityProof {
     private static StringBuffer zero;
     private static StringBuffer small;
     private static StringBuffer inserted;
+    private static StringBuffer edited;
+    private static String beforeEdit;
     private static NullPointerException nullArgument;
     private static NullPointerException nullBuffer;
     private static NegativeArraySizeException negativeCapacity;
@@ -75,7 +77,25 @@ public final class StringBufferCapacityProof {
         } catch (NullPointerException expected) {
             nullBuffer = expected;
         }
+        if (!editBuffer()) return -18;
         return continueAfterCheckpoint();
+    }
+
+    private static boolean editBuffer() {
+        edited = new StringBuffer("ab\ud83d\ude00cd");
+        beforeEdit = edited.toString();
+        edited.setCharAt(1, '\u0000');
+        if (edited.deleteCharAt(2) != edited || edited.charAt(2) != '\ude00') return false;
+        if (edited.delete(3, 100) != edited || edited.delete(3, 3) != edited) return false;
+        if (edited.insert(1, -9223372036854775808L) != edited) return false;
+        int faults = 0;
+        try { edited.delete(2, 1); }
+        catch (StringIndexOutOfBoundsException expected) { faults++; }
+        try { edited.setCharAt(edited.length(), 'x'); }
+        catch (IndexOutOfBoundsException expected) { faults++; }
+        try { edited.insert(-1, 7L); }
+        catch (StringIndexOutOfBoundsException expected) { faults++; }
+        return faults == 3;
     }
 
     private static int continueAfterCheckpoint() {
@@ -103,6 +123,9 @@ public final class StringBufferCapacityProof {
         if (inserted.capacity() != 14 || inserted.length() != 12
                 || !inserted.toString().equals("x\u00e9\ud83d\ude00ynull\u0000\ud800!")
                 || !snapshot.equals("x\u00e9\ud83d\ude00ynull\u0000\ud800")) return -11;
+        if (edited.length() != 23 || edited.capacity() != 46
+                || !edited.toString().equals("a-9223372036854775808\u0000\ude00")
+                || !beforeEdit.equals("ab\ud83d\ude00cd")) return -19;
         return 42;
     }
 

@@ -340,6 +340,11 @@ returns the receiver. Inserting a null String contributes `"null"`. An
 offset outside the range throws `StringIndexOutOfBoundsException` before
 changing the buffer. `insert(int, char)` has the same offset bounds and
 inserts exactly one UTF-16 unit.
+The long overload inserts signed decimal text at the same offsets.
+`charAt` and `setCharAt` read or replace one UTF-16 code unit. `deleteCharAt`
+removes one code unit and `delete` removes a half-open range, clipping the
+end to the buffer length. Edits preserve capacity and leave previously
+returned String values independent. Invalid indices fail before mutation.
 The `append(char[])` and `insert(int, char[])` overloads copy the array's code
 units into the buffer; null arrays throw `NullPointerException`. The ranged
 append validates a nonnegative offset and count and the complete source range

@@ -105,6 +105,11 @@ pub(super) enum Call {
     InsertChar,
     InsertCharArray,
     GetChars,
+    CharAt,
+    SetCharAt,
+    Delete,
+    DeleteCharAt,
+    InsertLong,
 }
 
 const CALLS: &[Call] = &[
@@ -125,6 +130,11 @@ const CALLS: &[Call] = &[
     Call::InsertChar,
     Call::InsertCharArray,
     Call::GetChars,
+    Call::CharAt,
+    Call::SetCharAt,
+    Call::Delete,
+    Call::DeleteCharAt,
+    Call::InsertLong,
 ];
 
 impl Call {
@@ -161,6 +171,11 @@ impl Call {
             Self::InsertChar => (b"insert", b"(IC)Ljava/lang/StringBuffer;"),
             Self::InsertCharArray => (b"insert", b"(I[C)Ljava/lang/StringBuffer;"),
             Self::GetChars => (b"getChars", b"(II[CI)V"),
+            Self::CharAt => (b"charAt", b"(I)C"),
+            Self::SetCharAt => (b"setCharAt", b"(IC)V"),
+            Self::Delete => (b"delete", b"(II)Ljava/lang/StringBuffer;"),
+            Self::DeleteCharAt => (b"deleteCharAt", b"(I)Ljava/lang/StringBuffer;"),
+            Self::InsertLong => (b"insert", b"(IJ)Ljava/lang/StringBuffer;"),
         }
     }
 
@@ -176,7 +191,8 @@ impl Call {
                 ValueType::Int,
             ],
             Self::InsertString => &[ValueType::Int, ValueType::Reference(ClassId::String)],
-            Self::InsertChar => &[ValueType::Int, ValueType::Int],
+            Self::InsertChar | Self::SetCharAt | Self::Delete => &[ValueType::Int, ValueType::Int],
+            Self::InsertLong => &[ValueType::Int, ValueType::Long],
             Self::InsertCharArray => &[ValueType::Int, ValueType::Reference(ClassId::CharArray)],
             Self::GetChars => &[
                 ValueType::Int,
@@ -188,7 +204,9 @@ impl Call {
             | Self::AppendBoolean
             | Self::AppendInt
             | Self::EnsureCapacity
-            | Self::SetLength => &[ValueType::Int],
+            | Self::SetLength
+            | Self::CharAt
+            | Self::DeleteCharAt => &[ValueType::Int],
             Self::AppendLong => &[ValueType::Long],
             Self::ToString | Self::Length | Self::Capacity => &[],
         }
@@ -206,8 +224,10 @@ impl Call {
     fn return_type(self) -> ReturnType {
         match self {
             Self::ToString => ReturnType::Reference(ClassId::String),
-            Self::Length | Self::Capacity => ReturnType::Int,
-            Self::EnsureCapacity | Self::SetLength | Self::GetChars => ReturnType::Void,
+            Self::Length | Self::Capacity | Self::CharAt => ReturnType::Int,
+            Self::EnsureCapacity | Self::SetLength | Self::GetChars | Self::SetCharAt => {
+                ReturnType::Void
+            }
             _ => ReturnType::Reference(ClassId::StringBuffer),
         }
     }
@@ -216,7 +236,14 @@ impl Call {
         class == ClassId::NullPointerException
             || (matches!(
                 self,
-                Self::InsertString | Self::InsertChar | Self::InsertCharArray
+                Self::InsertString
+                    | Self::InsertChar
+                    | Self::InsertCharArray
+                    | Self::InsertLong
+                    | Self::CharAt
+                    | Self::SetCharAt
+                    | Self::Delete
+                    | Self::DeleteCharAt
             ) && class == ClassId::StringIndexOutOfBoundsException)
             || (matches!(
                 self,
@@ -579,7 +606,9 @@ fn primitive_units(call: Call, value: Value, scratch: &mut [u16; 65]) -> &[u16] 
             }
         }
         (Call::AppendInt, Value::Int(value)) => integral::decimal_units(scratch, i64::from(value)),
-        (Call::AppendLong, Value::Long(value)) => integral::decimal_units(scratch, value),
+        (Call::AppendLong | Call::InsertLong, Value::Long(value)) => {
+            integral::decimal_units(scratch, value)
+        }
         _ => unreachable!("verified primitive StringBuffer argument"),
     }
 }
@@ -765,6 +794,12 @@ pub(super) fn allocation_need(
                     ));
                 }
                 Call::Length | Call::Capacity => return None,
+                Call::CharAt | Call::SetCharAt | Call::Delete | Call::DeleteCharAt => {
+                    return state
+                        .edit_range(call, &frame.stack[receiver_position + 1..])
+                        .err()
+                        .map(|_| gc::AllocationNeed::Object);
+                }
                 Call::EnsureCapacity | Call::SetLength => {
                     let Value::Int(minimum) = frame.stack[receiver_position + 1] else {
                         unreachable!("verified length or capacity argument");
@@ -778,14 +813,15 @@ pub(super) fn allocation_need(
                     }
                     return Some(buffer_growth(state, state.capacity_for_length(minimum)));
                 }
-                Call::InsertChar => {
+                primitive @ (Call::InsertChar | Call::InsertLong) => {
                     if state
                         .insertion_offset(frame.stack[receiver_position + 1])
                         .is_err()
                     {
                         return Some(gc::AllocationNeed::Object);
                     }
-                    1
+                    primitive_units(primitive, frame.stack[receiver_position + 2], &mut [0; 65])
+                        .len()
                 }
                 primitive @ (Call::AppendChar
                 | Call::AppendBoolean
@@ -854,6 +890,27 @@ impl State {
         usize::try_from(offset)
             .ok()
             .filter(|&offset| offset <= self.units.len())
+            .ok_or(StringFault::Guest(ClassId::StringIndexOutOfBoundsException))
+    }
+
+    fn edit_range(
+        &self,
+        call: Call,
+        args: &[Value],
+    ) -> Result<std::ops::Range<usize>, StringFault> {
+        let start = self.insertion_offset(args[0])?;
+        let end = if call == Call::Delete {
+            let Value::Int(end) = args[1] else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            usize::try_from(end)
+                .ok()
+                .map(|end| end.min(self.units.len()))
+        } else {
+            (start < self.units.len()).then_some(start + 1)
+        };
+        end.filter(|&end| start <= end)
+            .map(|end| start..end)
             .ok_or(StringFault::Guest(ClassId::StringIndexOutOfBoundsException))
     }
 
@@ -992,6 +1049,27 @@ impl IntMachine {
         };
         let state = self.string_buffer_state(receiver)?;
         match call {
+            Call::CharAt | Call::SetCharAt | Call::Delete | Call::DeleteCharAt => {
+                let range = state.edit_range(call, &args[1..])?;
+                if call == Call::CharAt {
+                    return Ok(Some(Value::Int(i32::from(state.units[range.start]))));
+                }
+                let object = heap_object_mut(&mut self.objects, receiver)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let ObjectBody::StringBuffer(state) = &mut object.body else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                if call == Call::SetCharAt {
+                    let Value::Int(unit) = args[2] else {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    };
+                    state.units[range.start] = unit as u16;
+                    Ok(None)
+                } else {
+                    drop(state.units.drain(range));
+                    Ok(Some(Value::Object(receiver)))
+                }
+            }
             Call::AppendCharArray | Call::AppendCharArrayRange | Call::InsertCharArray => {
                 let (offset, source_value) = match call {
                     Call::AppendCharArray => (state.units.len(), args[1]),
@@ -1147,10 +1225,11 @@ impl IntMachine {
             }
             primitive @ (Call::AppendChar
             | Call::InsertChar
+            | Call::InsertLong
             | Call::AppendBoolean
             | Call::AppendInt
             | Call::AppendLong) => {
-                let (offset, value) = if primitive == Call::InsertChar {
+                let (offset, value) = if matches!(primitive, Call::InsertChar | Call::InsertLong) {
                     (state.insertion_offset(args[1])?, args[2])
                 } else {
                     (state.units.len(), args[1])
