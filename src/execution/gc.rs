@@ -387,7 +387,7 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
                 sum.checked_add(bytes)
             })
             .and_then(|used| used.checked_add(requested))
-            .is_none_or(|total| total > lcdui::MAX_IMAGE_PAYLOAD_BYTES),
+            .is_none_or(|total| total > lcdui::image_payload_limit(engine.object_record_limit)),
     }
 }
 

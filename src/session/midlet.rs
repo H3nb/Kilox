@@ -38,7 +38,7 @@ pub enum MidletHeapProfile {
     Legacy,
     /// A 256-record heap that permits a byte array to use the 4 MiB array budget.
     Expanded,
-    /// A 4096-record heap with a 262144-slot budget for user-class instances.
+    /// A 4096-record heap with 262144 user-instance slots and 8 MiB of decoded images.
     Large,
 }
 

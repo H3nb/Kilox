@@ -125,12 +125,29 @@ fn large_restore_worker() {
     vm.restore_checkpoint(&image).unwrap();
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(retained_nodes(&vm, OVERFLOW_CLASS), 300);
+    assert_retained_images(&vm);
     assert!(vm.session().scheduler().object_count() > 256);
     assert!(
         vm.session().scheduler().object_count() < MidletHeapProfile::Large.max_object_records()
     );
     assert_eq!(vm.checkpoint().unwrap(), image);
     fs::write(path, vm.checkpoint().unwrap()).unwrap();
+}
+
+fn assert_retained_images(vm: &MidletRuntime<'_>) {
+    let scheduler = vm.session().scheduler();
+    for name in [b"firstImage".as_slice(), b"secondImage"] {
+        let handle = scheduler
+            .static_object_field_for_class(
+                OVERFLOW_CLASS,
+                name,
+                b"Ljavax/microedition/lcdui/Image;",
+            )
+            .unwrap();
+        let image = scheduler.image(handle).unwrap();
+        assert_eq!(image.surface().dimensions(), (768, 768));
+        assert_eq!(image.surface().pixels()[0], 0xffff_ffff);
+    }
 }
 
 #[test]
@@ -193,6 +210,7 @@ fn large_profile_checkpoints_a_300_object_graph_and_rejects_other_profiles() {
     construct(&mut large);
     start_to_completion(&mut large);
     assert_eq!(retained_nodes(&large, OVERFLOW_CLASS), 300);
+    assert_retained_images(&large);
     let large_count = large.session().scheduler().object_count();
     assert!(large_count > MidletHeapProfile::Expanded.max_object_records());
     assert!(large_count < MidletHeapProfile::Large.max_object_records());

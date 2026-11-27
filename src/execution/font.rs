@@ -551,7 +551,13 @@ mod tests {
             throwable_trace: None,
         };
         assert_eq!(
-            lcdui::validate_body(&object, &[wrong_font], &mut 0, true),
+            lcdui::validate_body(
+                &object,
+                &[wrong_font],
+                &mut 0,
+                lcdui::image_payload_limit(DEFAULT_HEAP_OBJECT_RECORDS),
+                true,
+            ),
             Err(CheckpointError::InvalidObjectGraph)
         );
     }

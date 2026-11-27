@@ -562,11 +562,13 @@ an entire immutable image unchanged.
 At the existing allocation safepoint, the binding validates the live source,
 region and transform and estimates output pixel bytes. The source remains a
 guest root while unreachable images may be collected; the same call is then
-retried. The native call revalidates, checks the per-image and aggregate 4 MiB
+retried. The native call revalidates, checks the per-image and aggregate
 image-pixel budgets, reserves an object identity, copies transformed pixels
 into a new Surface and commits only the immutable Image record. Existing image
 records already retain exact pixels and mutability in checkpoints, so no
-checkpoint layout changes are needed. The focused fixture covers all
+checkpoint layout changes are needed. A single image is capped at 4 MiB.
+The Large MIDlet heap profile permits 8 MiB of aggregate decoded pixels.
+Other profiles retain the 4 MiB aggregate bound. The focused fixture covers all
 transforms, alpha-preserving crops, mutable-source snapshots and exception cases.
 A fresh process resumes a pending factory call after collection and verifies
 the mirrored ARGB output.

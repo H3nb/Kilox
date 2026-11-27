@@ -17547,13 +17547,7 @@ fn decode_object_record(
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
         }
-        lcdui::decode_body(
-            reader,
-            class,
-            &mut budget.image_bytes,
-            features.ui,
-            features.fonts,
-        )?
+        lcdui::decode_body(reader, class, budget, features.ui, features.fonts)?
     } else if is_array_class(class) {
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -20898,7 +20892,13 @@ fn validate_object_graph(
             if !features.lcdui || object.throwable_trace.is_some() {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
-            lcdui::validate_body(object, objects, &mut image_bytes, features.fonts)?;
+            lcdui::validate_body(
+                object,
+                objects,
+                &mut image_bytes,
+                lcdui::image_payload_limit(object_record_limit),
+                features.fonts,
+            )?;
             continue;
         }
         if is_array_class(object.class) {

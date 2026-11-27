@@ -513,6 +513,12 @@ bytes. Other bundle modes retain their 512 KiB class-byte bound. The
 session envelope admits the larger core image while the core reader
 enforces the applicable bound.
 
+The Large MIDlet profile permits 8 MiB of aggregate decoded image pixels.
+The allocator, GC allocation preflight and checkpoint restore use the same
+profile cap. The per-image limit remains 4 MiB, and other heap profiles cap
+aggregate image pixels at 4 MiB. The overall checkpoint length bound still
+applies to the combined image, class, audio and other state.
+
 The expanded MIDlet class table uses reserved scheduler record tags
 `0x1040..=0x17ff` for application class indexes starting at 64 and tags
 `0x2100..=0x2fff` for typed-array indexes starting at 256. Earlier

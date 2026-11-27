@@ -2,8 +2,9 @@
 //! Synchronous LCDUI image bindings on the VM-owned heap.
 
 use super::{
-    heap_object, object_index, ClassId, ExecutionError, GraphicsTarget, IntMachine, ObjectBody,
-    ObjectId, ObjectRecord, Value, ValueType,
+    heap_object, object_index, ClassId, ExecutionError, GraphicsTarget, HeapDecodeBudget,
+    IntMachine, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
+    LARGE_MIDLET_HEAP_OBJECT_RECORDS,
 };
 use crate::graphics::{
     image::{ImageRegionCopyError, PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
@@ -13,7 +14,16 @@ use crate::graphics::{
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
 use std::borrow::Cow;
 
-pub(super) const MAX_IMAGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+const DEFAULT_IMAGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+const LARGE_IMAGE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+
+pub(super) fn image_payload_limit(object_record_limit: usize) -> usize {
+    if object_record_limit == LARGE_MIDLET_HEAP_OBJECT_RECORDS {
+        LARGE_IMAGE_PAYLOAD_BYTES
+    } else {
+        DEFAULT_IMAGE_PAYLOAD_BYTES
+    }
+}
 
 // Graphics width is nonzero and bounded by MAX_PIXELS. Reserve its high bit
 // for dotted strokes so previously encoded widths still describe solid state.
@@ -790,7 +800,7 @@ impl IntMachine {
             .ok_or(ExecutionError::ImageLimitExceeded)?;
         if used
             .checked_add(pixels as usize * 4)
-            .is_none_or(|total| total > MAX_IMAGE_PAYLOAD_BYTES)
+            .is_none_or(|total| total > image_payload_limit(self.object_record_limit))
         {
             return Err(ExecutionError::ImageLimitExceeded.into());
         }
@@ -1264,7 +1274,7 @@ pub(super) fn encode_body(
 pub(super) fn decode_body(
     reader: &mut super::CheckpointReader<'_>,
     class: ClassId,
-    image_bytes: &mut usize,
+    budget: &mut HeapDecodeBudget,
     ui: bool,
     fonts: bool,
 ) -> Result<ObjectBody, super::CheckpointError> {
@@ -1286,9 +1296,10 @@ pub(super) fn decode_body(
                 return Err(CheckpointError::InvalidObjectGraph);
             }
             let bytes = count.checked_mul(4).ok_or(CheckpointError::InputTooLarge)?;
-            *image_bytes = image_bytes
+            budget.image_bytes = budget
+                .image_bytes
                 .checked_add(bytes)
-                .filter(|total| *total <= MAX_IMAGE_PAYLOAD_BYTES)
+                .filter(|total| *total <= image_payload_limit(budget.object_record_limit))
                 .ok_or(CheckpointError::InputTooLarge)?;
             let raw = reader.take(bytes)?;
             if mutable && raw.as_chunks::<4>().0.iter().any(|pixel| pixel[0] != 255) {
@@ -1363,6 +1374,7 @@ pub(super) fn validate_body(
     object: &ObjectRecord,
     objects: &[ObjectRecord],
     image_bytes: &mut usize,
+    image_payload_limit: usize,
     fonts: bool,
 ) -> Result<(), super::CheckpointError> {
     use super::CheckpointError;
@@ -1383,7 +1395,7 @@ pub(super) fn validate_body(
             }
             *image_bytes = image_bytes
                 .checked_add(count.checked_mul(4).ok_or(CheckpointError::InputTooLarge)?)
-                .filter(|total| *total <= MAX_IMAGE_PAYLOAD_BYTES)
+                .filter(|total| *total <= image_payload_limit)
                 .ok_or(CheckpointError::InputTooLarge)?;
         }
         (ObjectBody::Font(spec), ClassId::Font) if fonts => {
@@ -1454,6 +1466,7 @@ mod tests {
     use super::super::{
         crc32_parts, decode_object_record, decode_value, verify_program_identity, CheckpointError,
         CheckpointReader, HeapDecodeBudget, HeapFeatures, IntProgram, Step, CHECKPOINT_HEADER_LEN,
+        DEFAULT_HEAP_OBJECT_RECORDS,
     };
     use super::*;
     const JAR: &[u8] = include_bytes!("../../tests/fixtures/lcdui-images-45_3.jar");
@@ -1559,17 +1572,26 @@ mod tests {
         wire.extend_from_slice(&1u32.to_be_bytes());
         wire.push(1);
         wire.extend_from_slice(&2u32.to_be_bytes());
-        let mut used = MAX_IMAGE_PAYLOAD_BYTES - 4;
-        assert_eq!(
-            decode_body(
-                &mut CheckpointReader::new(&wire),
-                ClassId::Image,
-                &mut used,
-                false,
-                false,
-            ),
-            Err(CheckpointError::InputTooLarge)
-        );
+        for object_record_limit in [
+            DEFAULT_HEAP_OBJECT_RECORDS,
+            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+        ] {
+            let mut budget = HeapDecodeBudget {
+                object_record_limit,
+                image_bytes: image_payload_limit(object_record_limit) - 4,
+                ..HeapDecodeBudget::default()
+            };
+            assert_eq!(
+                decode_body(
+                    &mut CheckpointReader::new(&wire),
+                    ClassId::Image,
+                    &mut budget,
+                    false,
+                    false,
+                ),
+                Err(CheckpointError::InputTooLarge)
+            );
+        }
         let vm = stopped_drawing();
         let bytes = vm.checkpoint().unwrap();
         let image = records(&vm, &bytes)
