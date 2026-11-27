@@ -314,7 +314,7 @@ existing rights gate, not CLDC conformance.
 ## Mutable StringBuffer
 
 Guest execution binds all three constructors, `length()`, `capacity()`,
-`ensureCapacity(int)`, `toString()`, `insert(int, String)`, and the String,
+`ensureCapacity(int)`, `setLength(int)`, `toString()`, `insert(int, String)`, and the String,
 char, boolean, int and long overloads of `append`. The no-argument constructor
 starts with room for 16 UTF-16 code units. An explicit capacity may start at zero. The String
 constructor copies the UTF-16 contents and starts with 16 extra units of
@@ -323,7 +323,9 @@ null constructor String throws `NullPointerException`.
 
 `ensureCapacity` leaves the length and contents intact. If growth is needed,
 it chooses the larger of the requested capacity and twice the old capacity
-plus two. A nonpositive request has no effect. Append grows the buffer as needed
+plus two. A nonpositive request has no effect. `setLength` truncates or pads with
+NUL code units. Truncation preserves capacity. A negative length throws
+`IndexOutOfBoundsException` before changing the buffer. Append grows the buffer as needed
 and returns the receiver. A null String appends `"null"`. A char contributes
 one UTF-16 unit, including NUL or an isolated surrogate. Boolean values use
 `"true"` or `"false"`, and int and long use signed decimal text. The String

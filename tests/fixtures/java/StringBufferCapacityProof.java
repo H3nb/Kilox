@@ -52,6 +52,16 @@ public final class StringBufferCapacityProof {
         snapshot = new String(inserted);
         if (snapshot == "x\u00e9\ud83d\ude00ynull\u0000\ud800") return -12;
         inserted.append('!');
+        small.setLength(9);
+        small.append('a').append('\ud800');
+        small.setLength(10);
+        small.setLength(12);
+        try {
+            small.setLength(-1);
+            return -14;
+        } catch (IndexOutOfBoundsException expected) {
+            if (small.length() != 12 || small.capacity() != 20) return -15;
+        }
         try {
             new String((StringBuffer) null);
             return -13;
@@ -65,7 +75,10 @@ public final class StringBufferCapacityProof {
         if (copied.length() != 3 || copied.capacity() != 19
                 || !saved.equals(source) || saved == source
                 || zero.length() != 0 || zero.capacity() != 0
-                || small.length() != 0 || small.capacity() != 3) return -3;
+                || small.length() != 12 || small.capacity() != 20
+                || small.toString().charAt(8) != 0 || small.toString().charAt(9) != 'a'
+                || small.toString().charAt(10) != 0 || small.toString().charAt(11) != 0) return -3;
+        small = new StringBuffer(3);
         zero.append('x');
         small.ensureCapacity(-1);
         small.ensureCapacity(3);

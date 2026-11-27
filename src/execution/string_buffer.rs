@@ -99,6 +99,7 @@ pub(super) enum Call {
     Length,
     Capacity,
     EnsureCapacity,
+    SetLength,
     InsertString,
     InsertCharArray,
     GetChars,
@@ -116,6 +117,7 @@ const CALLS: &[Call] = &[
     Call::Length,
     Call::Capacity,
     Call::EnsureCapacity,
+    Call::SetLength,
     Call::InsertString,
     Call::InsertCharArray,
     Call::GetChars,
@@ -149,6 +151,7 @@ impl Call {
             Self::Length => (b"length", b"()I"),
             Self::Capacity => (b"capacity", b"()I"),
             Self::EnsureCapacity => (b"ensureCapacity", b"(I)V"),
+            Self::SetLength => (b"setLength", b"(I)V"),
             Self::InsertString => (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;"),
             Self::InsertCharArray => (b"insert", b"(I[C)Ljava/lang/StringBuffer;"),
             Self::GetChars => (b"getChars", b"(II[CI)V"),
@@ -173,9 +176,11 @@ impl Call {
                 ValueType::Reference(ClassId::CharArray),
                 ValueType::Int,
             ],
-            Self::AppendChar | Self::AppendBoolean | Self::AppendInt | Self::EnsureCapacity => {
-                &[ValueType::Int]
-            }
+            Self::AppendChar
+            | Self::AppendBoolean
+            | Self::AppendInt
+            | Self::EnsureCapacity
+            | Self::SetLength => &[ValueType::Int],
             Self::AppendLong => &[ValueType::Long],
             Self::ToString | Self::Length | Self::Capacity => &[],
         }
@@ -194,7 +199,7 @@ impl Call {
         match self {
             Self::ToString => ReturnType::Reference(ClassId::String),
             Self::Length | Self::Capacity => ReturnType::Int,
-            Self::EnsureCapacity | Self::GetChars => ReturnType::Void,
+            Self::EnsureCapacity | Self::SetLength | Self::GetChars => ReturnType::Void,
             _ => ReturnType::Reference(ClassId::StringBuffer),
         }
     }
@@ -203,8 +208,10 @@ impl Call {
         class == ClassId::NullPointerException
             || (matches!(self, Self::InsertString | Self::InsertCharArray)
                 && class == ClassId::StringIndexOutOfBoundsException)
-            || (matches!(self, Self::AppendCharArrayRange | Self::GetChars)
-                && class == ClassId::IndexOutOfBoundsException)
+            || (matches!(
+                self,
+                Self::AppendCharArrayRange | Self::GetChars | Self::SetLength
+            ) && class == ClassId::IndexOutOfBoundsException)
     }
 
     pub(super) fn uses_char_array(self) -> bool {
@@ -692,10 +699,13 @@ pub(super) fn allocation_need(
                     ));
                 }
                 Call::Length | Call::Capacity => return None,
-                Call::EnsureCapacity => {
+                Call::EnsureCapacity | Call::SetLength => {
                     let Value::Int(minimum) = frame.stack[receiver_position + 1] else {
-                        unreachable!("verified capacity argument");
+                        unreachable!("verified length or capacity argument");
                     };
+                    if call == Call::SetLength && minimum < 0 {
+                        return Some(gc::AllocationNeed::Object);
+                    }
                     let minimum = minimum.max(0) as usize;
                     if minimum <= state.capacity {
                         return None;
@@ -1034,12 +1044,16 @@ impl IntMachine {
             }
             Call::Length => Ok(Some(Value::Int(state.units.len() as i32))),
             Call::Capacity => Ok(Some(Value::Int(state.capacity as i32))),
-            Call::EnsureCapacity => {
+            Call::EnsureCapacity | Call::SetLength => {
                 let Value::Int(minimum) = args[1] else {
-                    unreachable!("verified capacity argument");
+                    unreachable!("verified length or capacity argument");
                 };
-                let capacity = state.capacity_for_length(minimum.max(0) as usize)?;
-                if capacity != state.capacity {
+                if call == Call::SetLength && minimum < 0 {
+                    return Err(StringFault::Guest(ClassId::IndexOutOfBoundsException));
+                }
+                let minimum = minimum.max(0) as usize;
+                let capacity = state.capacity_for_length(minimum)?;
+                if capacity != state.capacity || call == Call::SetLength {
                     self.string_buffer_budget(receiver, capacity)?;
                     let ObjectBody::StringBuffer(state) =
                         &mut heap_object_mut(&mut self.objects, receiver)
@@ -1049,6 +1063,9 @@ impl IntMachine {
                         return Err(ExecutionError::InvalidHeapState.into());
                     };
                     state.reserve_capacity(capacity)?;
+                    if call == Call::SetLength {
+                        state.units.resize(minimum, 0);
+                    }
                 }
                 Ok(None)
             }
