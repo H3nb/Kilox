@@ -2599,6 +2599,26 @@ between separate test processes. `tests/random_guest_tests.rs` drives these
 cases. The outputs are behavior expectations for this VM, not Java ME
 conformance evidence.
 
+## CLDC Byte fixture
+
+`BoxedByteProof.class` is an original GPL-3.0-only CLDC guest probe compiled
+with ECJ 3.26.0 (`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+using Microsoft OpenJDK 17.0.20. It is class-file version 45.3 without
+preverification. Rebuild with:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -encoding UTF-8 -d target/boxed-byte-classes tests/fixtures/java/BoxedByteProof.java
+```
+
+The 1,425-byte class SHA-256 is
+`0123966e6cfff77e019e9dd0e87cb2d2ae20369e36b335b9e6668d26c33b9a7b`;
+the normalized source SHA-256 is
+`1f733caba3dc44adc9750391ac618607b9d477a0ad0060e691f3a464539c3687`.
+`tests/boxed_integral_tests.rs` checks signed endpoints, decimal and radix
+parsing, invalid syntax/radix/range, exact wrapper identity and equality,
+signed hash/text results, null-receiver failure, and a caught parse failure
+restored with its aliases in a fresh process.
+
 ## MIDP 2.0 HTTP GET fixture
 
 `midp-http-get-45_3.jar` contains only the original `HttpGetProof.class`.

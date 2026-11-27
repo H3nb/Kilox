@@ -3,9 +3,10 @@
 
 use super::*;
 
-const CLASSES: [ClassId; 4] = [
+const CLASSES: [ClassId; 5] = [
     ClassId::Object,
     ClassId::String,
+    ClassId::BoxedByte,
     ClassId::BoxedInteger,
     ClassId::BoxedLong,
 ];
@@ -63,7 +64,7 @@ impl Method {
             (ClassId::Object, Self::HashCode) => Op::SystemCall(SystemCall::IdentityHashCode),
             (ClassId::String, Self::Equals) => Op::StringCall(StringCall::Equals),
             (ClassId::String, Self::HashCode) => Op::StringCall(StringCall::HashCode),
-            (ClassId::BoxedInteger | ClassId::BoxedLong, method) => {
+            (ClassId::BoxedByte | ClassId::BoxedInteger | ClassId::BoxedLong, method) => {
                 let kind = boxed_integral::Kind::of_class(owner).expect("bound wrapper");
                 let call = match method {
                     Self::Equals => boxed_integral::InstanceCall::Equals,
@@ -106,7 +107,7 @@ fn description(
         }
         ClassId::String => Op::StringCall(StringCall::ToString),
         ClassId::Class => Op::ClassCall(ClassCall::ToString),
-        ClassId::BoxedInteger | ClassId::BoxedLong => {
+        ClassId::BoxedByte | ClassId::BoxedInteger | ClassId::BoxedLong => {
             Op::BoxedIntegral(boxed_integral::Call::Instance(
                 boxed_integral::Kind::of_class(owner).expect("bound wrapper"),
                 boxed_integral::InstanceCall::Text,

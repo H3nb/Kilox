@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! CLDC 1.1 Integer and Long bindings backed by ordinary immutable instance fields.
+//! CLDC 1.1 Byte, Integer and Long bindings backed by ordinary immutable instance fields.
 
 use super::*;
 use crate::class_library::integral;
@@ -11,6 +11,7 @@ const ACC_FINAL: u16 = 0x0010;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
+    Byte,
     Int,
     Long,
 }
@@ -18,6 +19,7 @@ pub(super) enum Kind {
 impl Kind {
     fn name(self) -> &'static [u8] {
         match self {
+            Self::Byte => b"java/lang/Byte",
             Self::Int => b"java/lang/Integer",
             Self::Long => b"java/lang/Long",
         }
@@ -25,6 +27,7 @@ impl Kind {
 
     pub(super) fn class(self) -> ClassId {
         match self {
+            Self::Byte => ClassId::BoxedByte,
             Self::Int => ClassId::BoxedInteger,
             Self::Long => ClassId::BoxedLong,
         }
@@ -32,13 +35,14 @@ impl Kind {
 
     fn value_type(self) -> ValueType {
         match self {
-            Self::Int => ValueType::Int,
+            Self::Byte | Self::Int => ValueType::Int,
             Self::Long => ValueType::Long,
         }
     }
 
     fn constructor(self) -> &'static [u8] {
         match self {
+            Self::Byte => b"(B)V",
             Self::Int => b"(I)V",
             Self::Long => b"(J)V",
         }
@@ -46,6 +50,10 @@ impl Kind {
 
     fn constants(self) -> [Value; 2] {
         match self {
+            Self::Byte => [
+                Value::Int(i32::from(i8::MIN)),
+                Value::Int(i32::from(i8::MAX)),
+            ],
             Self::Int => [Value::Int(i32::MIN), Value::Int(i32::MAX)],
             Self::Long => [Value::Long(i64::MIN), Value::Long(i64::MAX)],
         }
@@ -53,6 +61,7 @@ impl Kind {
 
     fn referenced(self, classes: &[ClassFile<'_>]) -> bool {
         let descriptor: &[u8] = match self {
+            Self::Byte => b"Ljava/lang/Byte;",
             Self::Int => b"Ljava/lang/Integer;",
             Self::Long => b"Ljava/lang/Long;",
         };
@@ -67,6 +76,7 @@ impl Kind {
 
     pub(super) fn of_class(class: ClassId) -> Option<Self> {
         match class {
+            ClassId::BoxedByte => Some(Self::Byte),
             ClassId::BoxedInteger => Some(Self::Int),
             ClassId::BoxedLong => Some(Self::Long),
             _ => None,
@@ -142,6 +152,7 @@ impl Call {
         is_static: bool,
     ) -> Option<Self> {
         let kind = match owner {
+            b"java/lang/Byte" => Kind::Byte,
             b"java/lang/Integer" => Kind::Int,
             b"java/lang/Long" => Kind::Long,
             _ => return None,
@@ -149,12 +160,12 @@ impl Call {
         if !is_static {
             use InstanceCall::*;
             let member = match (name, descriptor) {
-                (b"byteValue", b"()B") if kind == Kind::Int => ByteValue,
+                (b"byteValue", b"()B") if matches!(kind, Kind::Byte | Kind::Int) => ByteValue,
                 (b"shortValue", b"()S") if kind == Kind::Int => ShortValue,
                 (b"intValue", b"()I") if kind == Kind::Int => IntValue,
-                (b"longValue", b"()J") => LongValue,
-                (b"floatValue", b"()F") => FloatValue,
-                (b"doubleValue", b"()D") => DoubleValue,
+                (b"longValue", b"()J") if kind != Kind::Byte => LongValue,
+                (b"floatValue", b"()F") if kind != Kind::Byte => FloatValue,
+                (b"doubleValue", b"()D") if kind != Kind::Byte => DoubleValue,
                 (b"equals", b"(Ljava/lang/Object;)Z") => Equals,
                 (b"hashCode", b"()I") => HashCode,
                 (b"toString", b"()Ljava/lang/String;") => Text,
@@ -163,6 +174,8 @@ impl Call {
             return Some(Self::Instance(kind, member));
         }
         Some(match (kind, name, descriptor) {
+            (Kind::Byte, b"parseByte", b"(Ljava/lang/String;)B") => Self::Parse(kind, false),
+            (Kind::Byte, b"parseByte", b"(Ljava/lang/String;I)B") => Self::Parse(kind, true),
             (Kind::Int, b"toString", b"(I)Ljava/lang/String;")
             | (Kind::Long, b"toString", b"(J)Ljava/lang/String;") => Self::SignedText(kind, false),
             (Kind::Int, b"toString", b"(II)Ljava/lang/String;")
@@ -193,16 +206,20 @@ impl Call {
     pub(super) fn arguments(self) -> &'static [ValueType] {
         use ValueType::{Int, Long, Reference};
         match self {
+            Self::Instance(Kind::Byte, InstanceCall::Equals) => {
+                &[Reference(ClassId::BoxedByte), Reference(ClassId::Object)]
+            }
             Self::Instance(Kind::Int, InstanceCall::Equals) => {
                 &[Reference(ClassId::BoxedInteger), Reference(ClassId::Object)]
             }
             Self::Instance(Kind::Long, InstanceCall::Equals) => {
                 &[Reference(ClassId::BoxedLong), Reference(ClassId::Object)]
             }
+            Self::Instance(Kind::Byte, _) => &[Reference(ClassId::BoxedByte)],
             Self::Instance(Kind::Int, _) => &[Reference(ClassId::BoxedInteger)],
             Self::Instance(Kind::Long, _) => &[Reference(ClassId::BoxedLong)],
-            Self::SignedText(Kind::Int, false) | Self::UnsignedText(_) => &[Int],
-            Self::SignedText(Kind::Int, true) => &[Int, Int],
+            Self::SignedText(Kind::Byte | Kind::Int, false) | Self::UnsignedText(_) => &[Int],
+            Self::SignedText(Kind::Byte | Kind::Int, true) => &[Int, Int],
             Self::SignedText(Kind::Long, false) => &[Long],
             Self::SignedText(Kind::Long, true) => &[Long, Int],
             Self::Parse(_, false) | Self::ValueOf(false) => &[Reference(ClassId::String)],
@@ -252,8 +269,8 @@ pub(super) fn install_fields(
     fields: &mut Vec<FieldProgram>,
     mut static_slot: usize,
 ) -> Result<(), PrepareError> {
-    // Retain the established Long field indices when Integer is absent.
-    for kind in [Kind::Long, Kind::Int] {
+    // Append Byte after the established Long and Integer field slots.
+    for kind in [Kind::Long, Kind::Int, Kind::Byte] {
         let owner = kind.class();
         let limit = environment.bundle_limits().fields;
         let Some(class) = environment.class_mut(owner) else {
@@ -269,6 +286,7 @@ pub(super) fn install_fields(
             .try_reserve(3)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         let descriptor: &[u8] = match kind {
+            Kind::Byte => b"B",
             Kind::Int => b"I",
             Kind::Long => b"J",
         };
@@ -331,6 +349,7 @@ pub(super) fn enqueue(
         Instruction {
             pc: 5,
             op: match kind {
+                Kind::Byte => Op::LoadInt(1),
                 Kind::Int => Op::LoadInt(1),
                 Kind::Long => Op::LoadLong(1),
             },
@@ -381,6 +400,7 @@ fn boxed_value(objects: &[ObjectRecord], kind: Kind, value: Value) -> Option<i64
         return None;
     }
     match (kind, object.instance_fields()?) {
+        (Kind::Byte, [Value::Int(value)]) => Some(i64::from(*value as i8)),
         (Kind::Int, [Value::Int(value)]) => Some(i64::from(*value)),
         (Kind::Long, [Value::Long(value)]) => Some(*value),
         _ => None,
@@ -457,7 +477,7 @@ impl IntMachine {
                         boxed_value(&self.objects, kind, args[1]) == Some(value),
                     )),
                     HashCode => Value::Int(match kind {
-                        Kind::Int => value as i32,
+                        Kind::Byte | Kind::Int => value as i32,
                         Kind::Long => (value ^ ((value as u64 >> 32) as i64)) as i32,
                     }),
                     Text => return self.format_integral(value, 10),
@@ -472,6 +492,9 @@ impl IntMachine {
         } else {
             let source = self.string_value(value)?;
             integral::parse_long(source.as_units(), radix).and_then(|parsed| match kind {
+                Kind::Byte => i8::try_from(parsed)
+                    .ok()
+                    .map(|value| Value::Int(i32::from(value))),
                 Kind::Int => i32::try_from(parsed).ok().map(Value::Int),
                 Kind::Long => Some(Value::Long(parsed)),
             })

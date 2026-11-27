@@ -663,6 +663,22 @@
       "specification": "MIDP Player and PlayerListener callback, order, registration and payload contracts."
     },
     {
+      "path": "compiled/BoxedByteProof.class",
+      "source": "java/BoxedByteProof.java",
+      "source_sha256": "1f733caba3dc44adc9750391ac618607b9d477a0ad0060e691f3a464539c3687",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original CLDC guest Byte range, parsing, identity and recovery fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -encoding UTF-8 -d target/boxed-byte-classes tests/fixtures/java/BoxedByteProof.java; copy BoxedByteProof.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 1425,
+      "sha256": "0123966e6cfff77e019e9dd0e87cb2d2ae20369e36b335b9e6668d26c33b9a7b",
+      "expected": "answer returns 42 after checking signed byte boundaries, parsing failures, wrapper identity, equality and hashing. A fresh process restores the aliases and caught parse fault and reaches the same final image.",
+      "specification": "CLDC 1.1 Byte members, signed byte range and NumberFormatException parsing contract."
+    },
+    {
       "path": "compiled/BoxedIntegerProof.class",
       "source": "java/BoxedIntegerProof.java",
       "source_sha256": "864d045a09a260aa007a21bd09ba92c81292371ebb74b936e59423e59a683338",

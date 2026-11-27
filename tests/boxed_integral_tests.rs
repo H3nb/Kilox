@@ -17,6 +17,7 @@ fn assert_constants(vm: &IntMachine, class: &[u8], descriptor: &[u8], bounds: [V
 
 fn open(fixture: &str, entry: &[u8]) -> IntMachine {
     let bytes = match fixture {
+        "BoxedByteProof" => include_bytes!("fixtures/compiled/BoxedByteProof.class").as_slice(),
         "BoxedLongProof" => include_bytes!("fixtures/compiled/BoxedLongProof.class").as_slice(),
         "BoxedIntegerProof" => {
             include_bytes!("fixtures/compiled/BoxedIntegerProof.class").as_slice()
@@ -27,19 +28,26 @@ fn open(fixture: &str, entry: &[u8]) -> IntMachine {
         IntProgram::prepare_class_bundle_from_bytes(&[bytes], fixture.as_bytes(), entry, b"()I")
             .unwrap();
     let vm = IntMachine::new(program);
-    assert_constants(
-        &vm,
-        b"java/lang/Long",
-        b"J",
-        [Value::Long(i64::MIN), Value::Long(i64::MAX)],
-    );
-    if fixture == "BoxedIntegerProof" {
-        assert_constants(
+    match fixture {
+        "BoxedByteProof" => assert_constants(
+            &vm,
+            b"java/lang/Byte",
+            b"B",
+            [Value::Int(-128), Value::Int(127)],
+        ),
+        "BoxedLongProof" => assert_constants(
+            &vm,
+            b"java/lang/Long",
+            b"J",
+            [Value::Long(i64::MIN), Value::Long(i64::MAX)],
+        ),
+        "BoxedIntegerProof" => assert_constants(
             &vm,
             b"java/lang/Integer",
             b"I",
             [Value::Int(i32::MIN), Value::Int(i32::MAX)],
-        );
+        ),
+        _ => panic!("unknown fixture {fixture}"),
     }
     vm
 }
@@ -125,6 +133,11 @@ fn boxed_longs_and_parse_faults_keep_their_identities_in_a_fresh_process() {
 #[test]
 fn boxed_integers_and_parse_faults_keep_their_identities_in_a_fresh_process() {
     check_restored_fixture("BoxedIntegerProof");
+}
+
+#[test]
+fn boxed_bytes_and_parse_faults_keep_their_identities_in_a_fresh_process() {
+    check_restored_fixture("BoxedByteProof");
 }
 
 #[test]

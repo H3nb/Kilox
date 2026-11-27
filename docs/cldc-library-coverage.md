@@ -370,10 +370,11 @@ mutations remain open.
 [Constructor and capacity tests](../tests/string_buffer_capacity_tests.rs) ·
 [Object append test](../tests/string_buffer_object_tests.rs)
 
-## Guest Integer and Long
+## Guest Byte, Integer and Long
 
 [`class_library::integral`](../src/class_library/integral.rs) implements the
-String-producing calculations for the CLDC 1.1
+String-producing calculations and signed parsing for the CLDC 1.1
+[`Byte`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Byte.html),
 [`Integer`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Integer.html)
 and [`Long`](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Long.html)
 formatting member contracts. Signed values use lowercase radix 2–36 digits,
@@ -389,13 +390,22 @@ The formatter uses at most 65 stack UTF-16 units before allocating the String.
 The [backend tests](../tests/integral_backend_tests.rs) check boundary magnitudes,
 radices, invalid-radix fallback and signed/unsigned distinctions.
 
-Closed bundles bind constructors, numeric conversions, equality, hashing,
+Closed bundles bind the CLDC-declared `Byte` surface: construction, the
+`MIN_VALUE`/`MAX_VALUE` constants, `byteValue`, equality, hashing, decimal
+`toString`, and both `parseByte` overloads. `Byte` extends `Object` directly;
+it has no `Number` conversions or `valueOf` overloads. Parsed values must fit
+the signed range -128 through 127. The shared signed parser handles the radix
+and syntax, and the Byte binding applies the byte range before returning.
+
+Closed bundles also bind constructors, numeric conversions, equality, hashing,
 signed formatting, parsing and the bounds constants for `Integer` and
 `Long`. Integer also binds binary, octal and hexadecimal formatting and
 both `valueOf(String, ...)` overloads. Each successful `valueOf` returns
-a newly allocated Integer. Both final wrapper classes use an immutable
-primitive field in the ordinary heap and the existing instance checkpoint
-encoding.
+a newly allocated Integer. All three final wrappers use immutable primitive
+fields in the ordinary heap and the existing instance checkpoint encoding.
+Byte values use the signed computational integer representation for the JVM's
+byte type; `hashCode` returns that signed value as an int, a project choice
+because the CLDC 1.1 method contract does not prescribe a formula.
 
 Parsing uses the default CLDC Latin-1 digit repertoire, allows an optional
 leading minus and checks the signed range of the destination type.
@@ -404,14 +414,14 @@ Null, invalid syntax, invalid radix and overflow raise
 restore boxed values through Object and wrapper-array references and preserve
 a caught parse fault with its trace across processes.
 
-Equality and hashing also dispatch through `Object` to the Integer and Long
+Equality and hashing also dispatch through `Object` to the Byte, Integer and Long
 overrides. The integral `String.valueOf` overloads remain open.
 
 ## Object identity and virtual equality
 
 In closed bundles, the base `Object.equals` uses reference identity. The base
 `hashCode` uses the same stable VM identity as `System.identityHashCode`.
-Virtual calls reach guest overrides and the bound String, Integer and Long
+Virtual calls reach guest overrides and the bound String, Byte, Integer and Long
 overrides. Inherited methods work on ordinary objects and arrays, including
 typed and nested arrays. Explicit superclass calls reach the base methods.
 An original fixture restores a pending virtual String equality call in a
@@ -422,7 +432,7 @@ fresh process and checks null-receiver exceptions and virtual hashing.
 
 Default `Object.toString()` combines the runtime binary class name, `@`, and
 the unsigned hexadecimal result of virtual `hashCode()`. Calls through Object
-reach user overrides and the bound String, StringBuffer, Integer, Long,
+reach user overrides and the bound String, StringBuffer, Byte, Integer, Long,
 Class, and Throwable descriptions. The [original fixture](../tests/object_string_guest.rs)
 recovers while an overridden hash is active and checks array names and
 explicit superclass dispatch. Collection and Thread descriptions remain

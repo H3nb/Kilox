@@ -969,6 +969,7 @@ enum Op {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ClassId {
+    BoxedByte,
     BoxedLong,
     Object,
     Runnable,
@@ -1780,6 +1781,7 @@ impl ClassEnvironment {
                                 | ClassId::WeakReference
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
+                                | ClassId::BoxedByte
                                 | ClassId::PrintStream
                                 | ClassId::System
                                 | ClassId::Layer
@@ -3020,6 +3022,7 @@ impl MethodProgram {
                                 | ClassId::StringBuffer
                                 | ClassId::BoxedLong
                                 | ClassId::BoxedInteger
+                                | ClassId::BoxedByte
                                 | ClassId::InputStreamReader
                                 | ClassId::Vector
                                 | ClassId::Stack
@@ -4771,6 +4774,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::HttpConnectionImpl
         | ClassId::Connector
         | ClassId::Random
+        | ClassId::BoxedByte
         | ClassId::BoxedLong
         | ClassId::BoxedInteger
         | ClassId::Class
@@ -4978,6 +4982,7 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::String
         | ClassId::StringBuffer
         | ClassId::Random
+        | ClassId::BoxedByte
         | ClassId::BoxedLong
         | ClassId::BoxedInteger
         | ClassId::IndexOutOfBoundsException
@@ -5290,6 +5295,7 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::String => Some("java.lang.String"),
         ClassId::StringBuffer => Some("java.lang.StringBuffer"),
         ClassId::Random => Some("java.util.Random"),
+        ClassId::BoxedByte => Some("java.lang.Byte"),
         ClassId::BoxedLong => Some("java.lang.Long"),
         ClassId::BoxedInteger => Some("java.lang.Integer"),
         ClassId::Throwable => Some("java.lang.Throwable"),
@@ -7541,6 +7547,7 @@ fn build_class_environment(
     let media_listeners = media && media::listeners_referenced(class_files);
     boxed_integral::Kind::Long.register_if_used(&mut environment, class_files, media_listeners);
     boxed_integral::Kind::Int.register_if_used(&mut environment, class_files, false);
+    boxed_integral::Kind::Byte.register_if_used(&mut environment, class_files, false);
     object_methods::register(&mut environment);
     if media {
         media::register(&mut environment, media_listeners);
@@ -16571,6 +16578,7 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::Math => 87,
         ClassId::BoxedLong => 88,
         ClassId::BoxedInteger => 89,
+        ClassId::BoxedByte => 119,
         ClassId::PrintStream => 90,
         ClassId::System => 91,
         ClassId::Random => 92,
@@ -16689,6 +16697,10 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
                 .map(|_| class)
                 .ok_or(CheckpointError::InvalidObjectGraph)
         }
+        119 => environment
+            .class(ClassId::BoxedByte)
+            .map(|_| ClassId::BoxedByte)
+            .ok_or(CheckpointError::InvalidObjectGraph),
         90 | 91 => {
             let class = if tag == 90 {
                 ClassId::PrintStream
@@ -20310,7 +20322,7 @@ fn validate_object_graph(
         validate_field_value(value, field, program, objects)?;
         if matches!(
             field.owner,
-            ClassId::Thread | ClassId::BoxedLong | ClassId::BoxedInteger
+            ClassId::Thread | ClassId::BoxedByte | ClassId::BoxedLong | ClassId::BoxedInteger
         ) && field
             .constant_value
             .is_some_and(|constant| {

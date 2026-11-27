@@ -200,15 +200,15 @@ java.lang.Boolean	method	booleanValue	()Z	public			none	missing
 java.lang.Boolean	method	equals	(Ljava/lang/Object;)Z	public			none	missing
 java.lang.Boolean	method	hashCode	()I	public			none	missing
 java.lang.Boolean	method	toString	()Ljava/lang/String;	public			none	missing
-java.lang.Byte	constructor	<init>	(B)V	public			none	missing
-java.lang.Byte	field	MAX_VALUE	B	public static final		127	none	missing
-java.lang.Byte	field	MIN_VALUE	B	public static final		-128	none	missing
-java.lang.Byte	method	byteValue	()B	public			none	missing
-java.lang.Byte	method	equals	(Ljava/lang/Object;)Z	public			none	missing
-java.lang.Byte	method	hashCode	()I	public			none	missing
-java.lang.Byte	method	parseByte	(Ljava/lang/String;)B	public static	java.lang.NumberFormatException		none	missing
-java.lang.Byte	method	parseByte	(Ljava/lang/String;I)B	public static	java.lang.NumberFormatException		none	missing
-java.lang.Byte	method	toString	()Ljava/lang/String;	public			none	missing
+java.lang.Byte	constructor	<init>	(B)V	public			signed-byte-wrapper	partial
+java.lang.Byte	field	MAX_VALUE	B	public static final		127	signed-byte-wrapper	partial
+java.lang.Byte	field	MIN_VALUE	B	public static final		-128	signed-byte-wrapper	partial
+java.lang.Byte	method	byteValue	()B	public			signed-byte-wrapper	partial
+java.lang.Byte	method	equals	(Ljava/lang/Object;)Z	public			signed-byte-wrapper	partial
+java.lang.Byte	method	hashCode	()I	public			signed-byte-wrapper	partial
+java.lang.Byte	method	parseByte	(Ljava/lang/String;)B	public static	java.lang.NumberFormatException		signed-byte-wrapper	partial
+java.lang.Byte	method	parseByte	(Ljava/lang/String;I)B	public static	java.lang.NumberFormatException		signed-byte-wrapper	partial
+java.lang.Byte	method	toString	()Ljava/lang/String;	public			signed-byte-wrapper	partial
 java.lang.Character	constructor	<init>	(C)V	public			none	missing
 java.lang.Character	field	MAX_RADIX	I	public static final		36	none	missing
 java.lang.Character	field	MAX_VALUE	C	public static final		65535	none	missing
