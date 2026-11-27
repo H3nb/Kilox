@@ -441,6 +441,17 @@ package/profile diagnostics, repeated three 360-tick Canvas continuations
 through fresh-process restore, and verified Form input, commands, and
 pause/resume/destroy.
 
+Local runtime commit `2bf3bbe` binds CLDC Hashtable construction, key lookup
+and mutation, size, clearing, and protected rehash. An original fixture
+checks colliding keys, reentrant mutation, and fresh-process recovery while
+a guest equality call is active. Formatting, strict all-target Clippy, and
+727 locked offline Cargo tests passed on Windows MSVC.
+
+The same 67 archives now pass the Hashtable field check. Of those, 65
+advance beyond field descriptor resolution. The other two next need
+`java.lang.Runtime` and `HttpConnection`. All 94 archives in the additional
+corpus still stop during preparation.
+
 A constant-pool import scan shows `Sprite.setFrame` in 78 archives,
 `Sprite.paint` in 76, `Hashtable.get` and `put` in 77 each, and
 `Vector.removeElement` in 39. Runtime reachability remains unverified.
