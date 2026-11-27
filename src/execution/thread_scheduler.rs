@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use java_thread::{ThreadCall, ALIVE, NEW, TERMINATED};
+use java_thread::{ThreadCall, ThreadConstructor, ALIVE, NEW, TERMINATED};
 
 impl SchedulerMachine {
     pub(super) fn step_java_thread(
@@ -11,9 +11,16 @@ impl SchedulerMachine {
         owns_monitor: bool,
         now_nanos: Option<u64>,
     ) -> (Step, bool) {
-        let frame = self.engine.frames.last().expect("selected thread frame");
-        let operand = frame.stack.last().copied();
+        let operand = self
+            .engine
+            .frames
+            .last()
+            .expect("selected thread frame")
+            .stack
+            .last()
+            .copied();
         let mut result = None;
+        let mut current_thread_result = None;
         let mut yielded = false;
         match call {
             ThreadCall::Start => {
@@ -46,6 +53,16 @@ impl SchedulerMachine {
                 }
                 if let Err(reason) = self.start_java_thread(receiver) {
                     return (Step::Failed(reason), false);
+                }
+            }
+            ThreadCall::CurrentThread => {
+                let thread_id = self.selected.expect("selected scheduler context");
+                let Some(index) = self.context_index(thread_id) else {
+                    return (Step::Failed(ExecutionError::InvalidHeapState), false);
+                };
+                match self.current_thread_object(index) {
+                    Ok(id) => current_thread_result = Some(Value::Object(id)),
+                    Err(reason) => return (Step::Failed(reason), false),
                 }
             }
             ThreadCall::Yield => yielded = true,
@@ -93,7 +110,11 @@ impl SchedulerMachine {
             .frames
             .last_mut()
             .expect("selected thread frame");
-        if call != ThreadCall::Yield {
+        if call == ThreadCall::CurrentThread {
+            frame
+                .stack
+                .push(current_thread_result.expect("currentThread returns an object"));
+        } else if call != ThreadCall::Yield {
             frame.stack.pop();
         }
         frame.position += 1;
@@ -131,7 +152,41 @@ impl SchedulerMachine {
         Ok(())
     }
 
+    fn current_thread_object(&mut self, context_index: usize) -> Result<ObjectId, ExecutionError> {
+        let context = &self.contexts[context_index];
+        match (context.guest_thread, context.implicit_thread) {
+            (Some(id), None) | (None, Some(id)) => return Ok(id),
+            (Some(_), Some(_)) => return Err(ExecutionError::InvalidHeapState),
+            (None, None) => {}
+        }
+
+        let id = self.engine.allocate_object(ClassId::Thread)?;
+        java_thread::initialize(
+            &self.engine.program,
+            &mut self.engine.objects,
+            id,
+            ThreadConstructor::Default,
+            Value::Null,
+            java_thread::NORM_PRIORITY,
+        )?;
+        heap_object_mut(&mut self.engine.objects, id)
+            .ok_or(ExecutionError::InvalidHeapState)?
+            .construction_complete = true;
+        self.engine.set_thread_state(id, ALIVE)?;
+        self.contexts[context_index].implicit_thread = Some(id);
+        Ok(id)
+    }
+
+    pub(super) fn terminate_implicit_thread(&mut self, index: usize) {
+        if let Some(id) = self.contexts[index].implicit_thread {
+            self.engine
+                .set_thread_state(id, TERMINATED)
+                .expect("implicit Thread object remains valid");
+        }
+    }
+
     pub(super) fn retire_java_thread(&mut self, index: usize) {
+        self.terminate_implicit_thread(index);
         if let Some(id) = self.contexts[index].guest_thread {
             self.engine
                 .set_thread_state(id, TERMINATED)

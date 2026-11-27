@@ -647,6 +647,9 @@ impl IntMachine {
             if let Some(id) = context.guest_thread {
                 marker.object(id)?;
             }
+            if let Some(id) = context.implicit_thread {
+                marker.object(id)?;
+            }
             if let Some(SchedulerTerminalOutcome::Uncaught(id)) = context.terminal {
                 marker.object(id)?;
             }
@@ -1280,6 +1283,7 @@ mod tests {
             id: context_id,
             root_method: owner_method,
             guest_thread: None,
+            implicit_thread: None,
             frames: vec![IntFrame {
                 method: owner_method,
                 position: 0,

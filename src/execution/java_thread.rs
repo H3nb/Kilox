@@ -16,11 +16,12 @@ const PRIORITY_NAME: &[u8] = b"priority";
 const MIN_PRIORITY: i32 = 1;
 pub(super) const NORM_PRIORITY: i32 = 5;
 const MAX_PRIORITY: i32 = 10;
-pub(super) const METHOD_ALLOWANCE: usize = 9;
+pub(super) const METHOD_ALLOWANCE: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadCall {
     Start,
+    CurrentThread,
     IsAlive,
     GetPriority,
     SetPriority,
@@ -32,6 +33,7 @@ impl ThreadCall {
     pub(super) fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
         match (name, descriptor) {
             (b"start", b"()V") => Some(Self::Start),
+            (b"currentThread", b"()Ljava/lang/Thread;") => Some(Self::CurrentThread),
             (b"isAlive", b"()Z") => Some(Self::IsAlive),
             (b"getPriority", b"()I") => Some(Self::GetPriority),
             (b"setPriority", b"(I)V") => Some(Self::SetPriority),
@@ -44,6 +46,7 @@ impl ThreadCall {
     pub(super) fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
             Self::Start => (b"start", b"()V"),
+            Self::CurrentThread => (b"currentThread", b"()Ljava/lang/Thread;"),
             Self::IsAlive => (b"isAlive", b"()Z"),
             Self::GetPriority => (b"getPriority", b"()I"),
             Self::SetPriority => (b"setPriority", b"(I)V"),
@@ -61,18 +64,22 @@ impl ThreadCall {
     }
 
     pub(super) fn result(self) -> Option<ValueType> {
-        matches!(self, Self::IsAlive | Self::GetPriority).then_some(ValueType::Int)
+        match self {
+            Self::CurrentThread => Some(ValueType::Reference(ClassId::Thread)),
+            Self::IsAlive | Self::GetPriority => Some(ValueType::Int),
+            _ => None,
+        }
     }
 
     pub(super) fn is_static(self) -> bool {
-        matches!(self, Self::Yield | Self::Sleep)
+        matches!(self, Self::CurrentThread | Self::Yield | Self::Sleep)
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match self {
             Self::Start => class == ClassId::IllegalThreadStateException,
             Self::Sleep | Self::SetPriority => class == ClassId::IllegalArgumentException,
-            Self::IsAlive | Self::GetPriority | Self::Yield => false,
+            Self::CurrentThread | Self::IsAlive | Self::GetPriority | Self::Yield => false,
         }
     }
 }
@@ -120,6 +127,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             (b"<init>", b"(Ljava/lang/Runnable;)V", 0x0001),
             (b"run", b"()V", 0x0001),
             (b"start", b"()V", 0x0001),
+            (b"currentThread", b"()Ljava/lang/Thread;", 0x0009),
             (b"isAlive", b"()Z", 0x0011),
             (b"getPriority", b"()I", 0x0011),
             (b"setPriority", b"(I)V", 0x0011),
@@ -347,6 +355,14 @@ pub(super) fn uses(program: &IntProgram) -> bool {
             .iter()
             .any(|instruction| matches!(instruction.op, Op::JavaThread(_) | Op::ThreadInit(_)))
     })
+}
+
+pub(super) fn uses_current_thread(program: &IntProgram) -> bool {
+    program
+        .methods
+        .iter()
+        .flat_map(|method| &method.instructions)
+        .any(|instruction| instruction.op == Op::JavaThread(ThreadCall::CurrentThread))
 }
 
 pub(super) fn run_method(program: &IntProgram, actual_class: ClassId) -> Option<usize> {
@@ -632,10 +648,11 @@ fn build_method(
             operations.push(Op::LoadLong(0));
         }
         operations.push(Op::JavaThread(call));
-        operations.push(if call.result().is_some() {
-            Op::ReturnInt
-        } else {
-            Op::ReturnVoid
+        operations.push(match call.result() {
+            Some(ValueType::Reference(_)) => Op::ReturnReference,
+            Some(ValueType::Int) => Op::ReturnInt,
+            Some(_) => return Err(error(pc, PrepareErrorKind::UnresolvedMethod)),
+            None => Op::ReturnVoid,
         });
         Ok(MethodProgram {
             code_len: operations.len(),
@@ -668,7 +685,7 @@ fn build_method(
             owner: ClassId::Thread,
             access_flags: match call {
                 ThreadCall::IsAlive | ThreadCall::GetPriority | ThreadCall::SetPriority => 0x0011,
-                ThreadCall::Yield | ThreadCall::Sleep => 0x0009,
+                ThreadCall::CurrentThread | ThreadCall::Yield | ThreadCall::Sleep => 0x0009,
                 ThreadCall::Start => 0x0001,
             },
             is_static: call.is_static(),

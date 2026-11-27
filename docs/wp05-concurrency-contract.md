@@ -3,10 +3,10 @@
 **Status:** W16 design contract with bounded unpublished W17–W22 local
 execution/checkpoint experiments. W20 adds explicit object monitor execution;
 W21 adds one closed class bundle and dynamic instance calls to the launch-plan
-scheduler. W22 adds synchronized guest instance methods while reusing the W20
-monitor records and checkpoint encoding. These do not establish G4 acceptance,
-Java ME thread support, or capability on public `main`. The final CLDC
-crosswalk and implementation-use rights remain unresolved.
+scheduler. W22 adds synchronized guest instance methods using the W20 monitor
+records and checkpoint encoding. The current local runtime also binds
+`Thread.currentThread()` to scheduler execution contexts. G4 acceptance, the
+final CLDC crosswalk, and implementation-use rights remain open.
 
 ## Authority and scope
 
@@ -135,12 +135,18 @@ terminated. CLDC 1.1 declares `Thread()` / `Thread(String)` and
 present, and otherwise the base implementation returns. A thread object starts
 at most once. `Thread.start()` creates the runnable execution of that object's
 dynamically selected `run()V`; directly invoking `run()` is an ordinary method
-call. The API also includes `activeCount`, `currentThread`, name and priority
-queries, `isAlive`, `join`, `setPriority`, `toString`, `sleep`, `yield`, and
-`interrupt`; these observable operations remain prerequisites beyond the
-backend. The thread record retains the associated `Thread` object ID,
+call. The local runtime binds `currentThread()` in scheduler-backed guest execution. It
+returns the associated object in a started `Thread` context, and a stable
+VM-owned `Thread` identity for a root or callback context on its first call.
+The identity remains a GC root and checkpointed context association, reports
+alive while that context is active, and becomes terminated with the context.
+The `IntMachine` backend has no scheduler context and returns the explicit
+`SchedulerContextRequired` execution failure. `activeCount`, name queries,
+`join`, `toString`, and `interrupt` remain prerequisites beyond this slice.
+The thread record retains the associated `Thread` object ID,
 `Runnable` target/dispatch identity and started state; the current private
-launch backend has no guest `Thread` object. An uncaught guest
+launch backend has no guest `Thread` object unless `currentThread()` is used.
+An uncaught guest
 exception terminates only its own context; it must not corrupt another thread's
 frames or the VM's shared state. Application/runtime policy for reporting an
 uncaught exception and deciding when a MIDlet session ends is a later WP06
@@ -861,25 +867,32 @@ retains its start history. A second `start()` throws
 
 With reachable `getPriority()` or `setPriority(int)`, each Thread object
 stores its priority. Construction copies the creator's priority, with
-`NORM_PRIORITY` for host-owned launch and callback contexts. The setter admits
-the CLDC range of 1–10, including changes before start and while sleeping, and
-throws `IllegalArgumentException` on an out-of-range write. The scheduler picks
-the highest-priority ready context, with queue order breaking ties. A priority
-change takes effect at the next selection. Explicit `yield()` lets another ready
-context run, including a lower-priority one.
+`NORM_PRIORITY` for launch and callback contexts until an implicit current
+Thread identity is created. Subsequent Thread construction inherits that
+identity's priority. The setter admits the CLDC range of 1–10, including
+changes before start and while sleeping, and throws
+`IllegalArgumentException` on an out-of-range write. The scheduler picks the
+highest-priority ready context using its started or implicit Thread identity,
+with queue order breaking ties. A priority change takes effect at the next
+selection. Explicit `yield()` lets another ready context run, including a
+lower-priority one.
 
 Positive `sleep(long)` uses the virtual clock and preserves monitor ownership.
 The local policy treats zero milliseconds as a yield and rejects delays beyond
 the virtual clock horizon before registering a timer. Named constructors,
-`currentThread()`, `join()`, interruption, and host elapsed-time mapping
-remain open.
+`join()`, interruption, and host elapsed-time mapping remain open.
 
-The scheduler image records active context–Thread object associations and
-checks their live state and prepared `run()` method. Priorities use the existing
-typed object encoding with the layout derived from the exact prepared program.
-Restore validates each stored priority before committing. A MIDlet fixture
-restores three sleeping workers, checks the order in which they run, and
-verifies inherited priority and an identical final image in a fresh process.
+The scheduler image keeps actual started-Thread associations distinct from
+implicit context identities. It reuses the association discriminator with a
+separate tag for implicit identities, accepted only when the prepared program
+uses `currentThread()`. Restore checks identity uniqueness, object class and
+state against each context's live or terminal outcome. Priorities use the
+existing typed object encoding with the layout derived from the exact prepared
+program. Restore validates each stored priority before committing. An original
+fixture checks repeated root identity, collection while the identity is held
+only by the scheduler, identity equality in a started `Thread`, inherited
+priority, lifecycle termination, and a fresh-process restore while the root
+and worker are sleeping. This remains unpublished local execution evidence.
 
 ## Local Canvas event lane
 

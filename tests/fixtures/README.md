@@ -817,6 +817,33 @@ chapter 6 allocation, invocation, field-access, branch, and return instructions.
 This fixture is scheduler evidence only, not CLDC preverification, conformance,
 or rights-clearance evidence.
 
+### CLDC 1.1 `Thread.currentThread()` identity slice
+
+`CurrentThreadProof.java` contains an original two-class fixture for stable
+root and started-thread identity. ECJ 3.26.0 (`v20210609-0549`, compiler
+SHA-256 `ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+on Microsoft OpenJDK 17.0.20 compiles its UTF-8/LF source with
+`-1.3 -g:none -warn:-unused -warn:-serial`. The classes are unpreverified
+version 45.3; the manifest records source, class and archive hashes.
+
+Rebuild with an approved local ECJ copy and Python 3:
+
+```sh
+mkdir -p target/current-thread-classes
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/current-thread-classes tests/fixtures/java/CurrentThreadProof.java
+python tests/fixtures/generate_current_thread.py target/current-thread-classes
+```
+
+The JAR contains only `CurrentThreadProof.class` and
+`CurrentThreadWorker.class`. `main()I` compares two root `currentThread()` calls,
+collects while its identity has no guest reference, then checks priority
+inheritance and identity again after a cross-process restore. The started
+worker compares repeated calls with its own `Thread` object before and after
+restore. A lower-priority root probes scheduler priority selection; a delayed
+lifecycle check confirms the root and worker objects report dead after
+termination. The fixture is original local scheduler evidence, not CLDC
+preverification, conformance or rights-clearance evidence.
+
 The package-access proof adds `access/internal/HiddenBase.java`,
 `VisibleChild.java`, and `access/external/AccessCaller.java`. They are original
 GPL-3.0-only sources. Microsoft OpenJDK `javac` 17.0.20 compiles them with

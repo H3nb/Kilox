@@ -10353,7 +10353,7 @@ fn resolve_instance_target(
 
 struct SchedulerInstructionContext<'a, 'services> {
     thread_id: u64,
-    guest_thread: Option<ObjectId>,
+    current_thread: Option<ObjectId>,
     contexts: &'a [SchedulerContext],
     /// True only for claims that remain explicit after subtracting active
     /// synchronized-method frames for this context.
@@ -10660,6 +10660,7 @@ struct SchedulerContext {
     id: u64,
     root_method: usize,
     guest_thread: Option<ObjectId>,
+    implicit_thread: Option<ObjectId>,
     frames: Vec<IntFrame>,
     blocked: Option<SchedulerBlock>,
     terminal: Option<SchedulerTerminalOutcome>,
@@ -13259,7 +13260,7 @@ impl IntMachine {
             };
             let creator_priority = scheduler
                 .as_ref()
-                .and_then(|context| context.guest_thread)
+                .and_then(|context| context.current_thread)
                 .and_then(|id| java_thread::priority(&self.program, &self.objects, id))
                 .unwrap_or(java_thread::NORM_PRIORITY);
             match java_thread::initialize(
@@ -14343,6 +14344,7 @@ impl SchedulerMachine {
                 id,
                 root_method,
                 guest_thread: None,
+                implicit_thread: None,
                 frames,
                 blocked: None,
                 terminal: None,
@@ -14683,6 +14685,7 @@ impl SchedulerMachine {
         if self.contexts[index].terminal.is_none() {
             return Err(SchedulerActivationError::ContextStillActive);
         }
+        self.terminate_implicit_thread(index);
         self.contexts.remove(index);
         Ok(())
     }
@@ -14780,6 +14783,7 @@ impl SchedulerMachine {
             id: self.next_thread_id,
             root_method,
             guest_thread: None,
+            implicit_thread: None,
             frames,
             blocked: None,
             terminal: None,
@@ -15245,43 +15249,44 @@ impl SchedulerMachine {
             .sum();
         let owns_monitor = self.owns_explicit_monitor(thread_id, &context.frames);
         let worker = timer::worker_receiver(&self.engine.program, context);
-        let guest_thread = context.guest_thread;
+        let current_thread = context.guest_thread.or(context.implicit_thread);
 
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
-        use java_thread::ThreadCall::{Sleep, Start, Yield};
-        let (result, yielded) = if let Op::JavaThread(call @ (Start | Yield | Sleep)) = op {
-            let now = services.as_deref().map(SessionServiceHandler::now_nanos);
-            self.step_java_thread(call, pc, owns_monitor, now)
-        } else if matches!(op, Op::TimerCall(_) | Op::TimerPoll | Op::TimerFinish) {
-            let now = services.as_deref().map(SessionServiceHandler::now_nanos);
-            (self.step_timer(op, pc, owns_monitor, now), false)
-        } else if op == Op::ReturnVoid
-            && self.engine.frames.len() == 1
-            && worker.is_some_and(|timer| self.rearm_timer_worker(timer))
-        {
-            (
-                Step::Advanced {
-                    next_pc: self.engine.pc(),
-                },
-                false,
-            )
-        } else {
-            let mut scheduler_context = SchedulerInstructionContext {
-                thread_id,
-                guest_thread,
-                contexts: &self.contexts,
-                owns_monitor,
-                monitors: &mut self.monitors,
-                next_timer_sequence: &mut self.next_timer_sequence,
-                session_services: services,
+        use java_thread::ThreadCall::{CurrentThread, Sleep, Start, Yield};
+        let (result, yielded) =
+            if let Op::JavaThread(call @ (CurrentThread | Start | Yield | Sleep)) = op {
+                let now = services.as_deref().map(SessionServiceHandler::now_nanos);
+                self.step_java_thread(call, pc, owns_monitor, now)
+            } else if matches!(op, Op::TimerCall(_) | Op::TimerPoll | Op::TimerFinish) {
+                let now = services.as_deref().map(SessionServiceHandler::now_nanos);
+                (self.step_timer(op, pc, owns_monitor, now), false)
+            } else if op == Op::ReturnVoid
+                && self.engine.frames.len() == 1
+                && worker.is_some_and(|timer| self.rearm_timer_worker(timer))
+            {
+                (
+                    Step::Advanced {
+                        next_pc: self.engine.pc(),
+                    },
+                    false,
+                )
+            } else {
+                let mut scheduler_context = SchedulerInstructionContext {
+                    thread_id,
+                    current_thread,
+                    contexts: &self.contexts,
+                    owns_monitor,
+                    monitors: &mut self.monitors,
+                    next_timer_sequence: &mut self.next_timer_sequence,
+                    session_services: services,
+                };
+                (
+                    self.engine
+                        .step_with_scheduler_context(reserved_frames, Some(&mut scheduler_context)),
+                    false,
+                )
             };
-            (
-                self.engine
-                    .step_with_scheduler_context(reserved_frames, Some(&mut scheduler_context)),
-                false,
-            )
-        };
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
         self.wake_class_initialization_waiters();
         self.wake_released_monitors();
@@ -15360,6 +15365,7 @@ impl SchedulerMachine {
                 self.engine.outcome = MachineOutcome::Running;
                 self.contexts[context_index].terminal =
                     Some(SchedulerTerminalOutcome::Returned(value));
+                self.terminate_implicit_thread(context_index);
                 self.finish_selected(thread_id);
                 SchedulerStep::Returned {
                     thread_id,
@@ -15683,7 +15689,7 @@ impl SchedulerMachine {
                 .max_by_key(|&(index, thread)| {
                     let priority = self
                         .context(*thread)
-                        .and_then(|context| context.guest_thread)
+                        .and_then(|context| context.guest_thread.or(context.implicit_thread))
                         .and_then(|id| {
                             java_thread::priority(&self.engine.program, &self.engine.objects, id)
                         })
@@ -18200,16 +18206,22 @@ fn encode_scheduler_checkpoint(
         }
     }
     payload.u16(machine.contexts.len())?;
+    let current_thread_enabled = java_thread::uses_current_thread(&machine.engine.program);
     for context in &machine.contexts {
         payload.u64(context.id)?;
         payload.u16(context.root_method)?;
         if features.threads {
-            match context.guest_thread {
-                Some(id) => {
+            match (context.guest_thread, context.implicit_thread) {
+                (Some(id), None) => {
                     payload.u8(1)?;
                     payload.object_id(id)?;
                 }
-                None => payload.u8(0)?,
+                (None, Some(id)) if current_thread_enabled => {
+                    payload.u8(2)?;
+                    payload.object_id(id)?;
+                }
+                (None, None) => payload.u8(0)?,
+                _ => return Err(CheckpointError::InvalidObjectGraph),
             }
         }
         match context.terminal {
@@ -18654,14 +18666,15 @@ fn decode_scheduler_checkpoint(
         {
             return Err(CheckpointError::InvalidEncoding);
         }
-        let guest_thread = if features.threads {
+        let (guest_thread, implicit_thread) = if features.threads {
             match reader.u8()? {
-                0 => None,
-                1 => Some(reader.object_id()?),
+                0 => (None, None),
+                1 => (Some(reader.object_id()?), None),
+                2 if java_thread::uses_current_thread(program) => (None, Some(reader.object_id()?)),
                 _ => return Err(CheckpointError::InvalidEncoding),
             }
         } else {
-            None
+            (None, None)
         };
         let terminal = match reader.u8()? {
             0 => None,
@@ -18771,6 +18784,7 @@ fn decode_scheduler_checkpoint(
             id,
             root_method,
             guest_thread,
+            implicit_thread,
             frames,
             blocked,
             terminal,
@@ -19305,6 +19319,8 @@ fn validate_scheduler_checkpoint_state(
 
     let fixed_count = program.entries.len() as u64;
     let mut previous_dynamic_id = fixed_count;
+    let current_thread_enabled = java_thread::uses_current_thread(program);
+    let mut associated_threads = BTreeMap::new();
     let mut live_guest_threads = BTreeMap::new();
     for (launch_index, context) in contexts.iter().enumerate() {
         let fixed_root = program.entries.get(launch_index);
@@ -19328,7 +19344,9 @@ fn validate_scheduler_checkpoint_state(
             let thread = heap_object(objects, id).ok_or(CheckpointError::InvalidObjectGraph)?;
             if fixed_root.is_some()
                 || context.terminal.is_some()
+                || context.implicit_thread.is_some()
                 || java_thread::state(program, objects, id) != Some(java_thread::ALIVE)
+                || associated_threads.insert(id.0, ()).is_some()
                 || live_guest_threads.insert(id.0, ()).is_some()
                 || java_thread::run_method(program, thread.class) != Some(context.root_method)
                 || context
@@ -19339,6 +19357,25 @@ fn validate_scheduler_checkpoint_state(
                 || ui.is_some_and(|ui| ui.active.is_some_and(|active| active.context == context.id))
             {
                 return Err(CheckpointError::InvalidObjectGraph);
+            }
+        }
+        if let Some(id) = context.implicit_thread {
+            let thread = heap_object(objects, id).ok_or(CheckpointError::InvalidObjectGraph)?;
+            let expected_state = if context.terminal.is_some() {
+                java_thread::TERMINATED
+            } else {
+                java_thread::ALIVE
+            };
+            if !current_thread_enabled
+                || context.guest_thread.is_some()
+                || thread.class != ClassId::Thread
+                || java_thread::state(program, objects, id) != Some(expected_state)
+                || associated_threads.insert(id.0, ()).is_some()
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            if expected_state == java_thread::ALIVE {
+                live_guest_threads.insert(id.0, ());
             }
         }
         if ui::is_listener_callback(root)

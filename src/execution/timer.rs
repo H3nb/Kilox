@@ -827,6 +827,7 @@ impl SchedulerMachine {
             self.cancel_timer(timer);
             self.finish_timer_task(timer);
         }
+        self.terminate_implicit_thread(index);
         self.contexts.remove(index);
     }
 }
