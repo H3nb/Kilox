@@ -896,6 +896,10 @@ direct `Class.toString` call. A VM-owned Class object identifies a class
 in the prepared environment, including supported array classes and interfaces.
 Equal represented types share one live guest Class identity. Restore validates
 the represented type and rejects duplicate identities before installing state.
+Type queries can read the runtime class of an ordinary guest reference after
+the superclass constructor returns, including when the constructor calls
+Object.toString(). Frame verification still restricts uninitialized references.
+[JVMS Second Edition, section 4.8.2](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
 `forName` resolves types already present in the closed environment and raises
 `ClassNotFoundException` for absent names. This lookup stays inside the closed
 bundle and leaves class initialization to active use.

@@ -9,8 +9,11 @@ public final class ObjectStringProof {
         Object key = new ObjectStringKey();
         if (!key.toString().equals("ObjectStringKey@ffffffff") || hashCalls != 1) return -1;
         Object custom = new ObjectStringOverride();
+        ObjectStringOverride constructed = (ObjectStringOverride) custom;
         if (!custom.toString().equals("override")
-                || !((ObjectStringOverride) custom).baseDescription().equals("ObjectStringOverride@a")) return -2;
+                || !constructed.baseDescription().equals("ObjectStringOverride@a")
+                || !constructed.constructorDescription.equals("ObjectStringOverride@a")
+                || !constructed.constructorTypeCheck) return -2;
         Object failure = new IOException("detail");
         if (!failure.toString().equals("java.io.IOException: detail")) return -3;
         Object string = new String("text");
@@ -41,6 +44,14 @@ final class ObjectStringKey {
 }
 
 final class ObjectStringOverride {
+    final String constructorDescription;
+    final boolean constructorTypeCheck;
+
+    ObjectStringOverride() {
+        constructorDescription = super.toString();
+        constructorTypeCheck = getClass().isInstance(this);
+    }
+
     public int hashCode() {
         return 10;
     }

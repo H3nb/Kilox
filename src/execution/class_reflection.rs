@@ -568,9 +568,11 @@ impl IntMachine {
     fn reflected_object(&self, reference: Value) -> Result<&ObjectRecord, StringFault> {
         match reference {
             Value::Null => Err(StringFault::Guest(ClassId::NullPointerException)),
-            Value::Object(id) => heap_object(&self.objects, id)
-                .filter(|object| object.construction_complete)
-                .ok_or(ExecutionError::InvalidHeapState.into()),
+            // The verifier admits ordinary reference use after the superclass
+            // call returns, while the most-derived constructor may still run.
+            Value::Object(id) => {
+                heap_object(&self.objects, id).ok_or(ExecutionError::InvalidHeapState.into())
+            }
             _ => Err(ExecutionError::InvalidHeapState.into()),
         }
     }

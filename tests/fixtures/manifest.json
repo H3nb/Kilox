@@ -4,7 +4,7 @@
     {
       "path": "compiled/ObjectStringProof.class",
       "source": "java/ObjectStringProof.java",
-      "source_sha256": "abd7d97621c6e221d80dad886491d34d682357e14ab1658322b2e0debbe7cb5b",
+      "source_sha256": "cb18342114a5acc3f0b4bdcfb32f0941cd968bd7b9be2b114c1915d92bee5560",
       "source_sha256_normalization": "UTF-8 source normalized to LF; digest matches ECJ input",
       "license": "GPL-3.0-only",
       "authoring": "Original Object description, arbitrary guest hash override and explicit superclass dispatch fixture.",
@@ -12,12 +12,12 @@
       "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -d tests/fixtures/compiled tests/fixtures/java/ObjectStringProof.java",
       "class_file_version": "45.3",
       "preverified": false,
-      "bytes": 1323,
-      "sha256": "e4f80d0e816a3e2fb04f72056c47826f06a12f15cbd324d0f46c6641ae9df73f",
+      "bytes": 1440,
+      "sha256": "e449a1f733eb32e318f74f4ce908283a245301c800c42fcd65af29cc7fa4d0a9",
       "classes": [
         {
           "path": "compiled/ObjectStringProof.class",
-          "sha256": "e4f80d0e816a3e2fb04f72056c47826f06a12f15cbd324d0f46c6641ae9df73f"
+          "sha256": "e449a1f733eb32e318f74f4ce908283a245301c800c42fcd65af29cc7fa4d0a9"
         },
         {
           "path": "compiled/ObjectStringKey.class",
@@ -25,11 +25,11 @@
         },
         {
           "path": "compiled/ObjectStringOverride.class",
-          "sha256": "1e7466937acb47b5965ffdcf001624dd3f35ec2f12e3fa9e6debeed4119cd2a5"
+          "sha256": "761fd96adc9f06cedc1ca796877b3043c4ef1806b14a7446f3abda7304bd9464"
         }
       ],
-      "expected": "answer() returns 42. Guest hash and description overrides, superclass invocation, array names, platform overrides and fresh-process recovery during hash dispatch are checked. unboundVectorDescription() remains unresolved at preparation.",
-      "specification": "Official CLDC 1.1 Object.toString, Object.hashCode, Integer.toHexString and platform description override contracts."
+      "expected": "answer() returns 42. Guest hash and description overrides, superclass invocation, array names, platform overrides and fresh-process recovery during hash dispatch are checked. unboundVectorDescription() remains unresolved at preparation. The subclass constructor calls Object.toString and queries its own runtime type before it returns.",
+      "specification": "Official CLDC 1.1 Object.toString, Object.hashCode, Integer.toHexString and platform description override contracts. JVMS Second Edition section 4.8.2 references after the superclass constructor call."
     },
     {
       "path": "compiled/HashtableGuestProof.class",
