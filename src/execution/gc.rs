@@ -665,8 +665,10 @@ impl IntMachine {
             if let Some(SchedulerTerminalOutcome::Uncaught(id)) = context.terminal {
                 marker.object(id)?;
             }
-            if let Some(SchedulerBlock::Monitor(id)) = context.blocked {
-                marker.object(id)?;
+            match context.blocked {
+                Some(SchedulerBlock::Monitor(id)) => marker.object(id)?,
+                Some(SchedulerBlock::ServiceRepaints(id)) => marker.object(id)?,
+                _ => {}
             }
         }
         for (index, monitor) in monitors.iter().enumerate() {
@@ -702,6 +704,24 @@ impl IntMachine {
                 if let Some(delivery) = active.delivery {
                     marker.object(delivery.receiver)?;
                     marker.object(delivery.argument)?;
+                }
+            }
+            for waiter in &ui.service_waiters {
+                marker.object(waiter.canvas)?;
+            }
+            for batch in &ui.service_batches {
+                for waiter in &batch.waiters {
+                    marker.object(waiter.canvas)?;
+                }
+                if let Some(parent) = batch.parent {
+                    marker.object(parent.displayable)?;
+                    if let Some(graphics) = parent.graphics {
+                        marker.object(graphics)?;
+                    }
+                    if let Some(delivery) = parent.delivery {
+                        marker.object(delivery.receiver)?;
+                        marker.object(delivery.argument)?;
+                    }
                 }
             }
         }

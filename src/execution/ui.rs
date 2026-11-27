@@ -113,6 +113,15 @@ pub(super) fn uses_ui(program: &IntProgram) -> bool {
         || program.methods.iter().any(|m| is_ui_class(m.owner))
 }
 
+pub(super) fn uses_service_repaints(program: &IntProgram) -> bool {
+    program.methods.iter().any(|method| {
+        method
+            .instructions
+            .iter()
+            .any(|instruction| instruction.op == Op::Lcdui(LcduiCall::Ui(UiCall::ServiceRepaints)))
+    })
+}
+
 pub(super) fn uses_canvas_viewport(program: &IntProgram) -> bool {
     program.methods.iter().any(|method| {
         builtin_call(method) == Some(UiCall::SetFullScreenMode)
@@ -137,6 +146,7 @@ pub(super) enum UiCall {
     IsShown,
     Repaint,
     RepaintRegion,
+    ServiceRepaints,
     SetFullScreenMode,
     HasPointerEvents,
     HasPointerMotionEvents,
@@ -161,6 +171,7 @@ impl UiCall {
             | Self::SetCommandListener => ClassId::Displayable,
             Self::Repaint
             | Self::RepaintRegion
+            | Self::ServiceRepaints
             | Self::SetFullScreenMode
             | Self::HasPointerEvents
             | Self::HasPointerMotionEvents
@@ -215,6 +226,7 @@ impl UiCall {
             Self::IsShown => (b"isShown", b"()Z"),
             Self::Repaint => (b"repaint", b"()V"),
             Self::RepaintRegion => (b"repaint", b"(IIII)V"),
+            Self::ServiceRepaints => (b"serviceRepaints", b"()V"),
             Self::SetFullScreenMode => (b"setFullScreenMode", b"(Z)V"),
             Self::HasPointerEvents => (b"hasPointerEvents", b"()Z"),
             Self::HasPointerMotionEvents => (b"hasPointerMotionEvents", b"()Z"),
@@ -281,6 +293,7 @@ const CALLS: &[UiCall] = &[
     UiCall::IsShown,
     UiCall::Repaint,
     UiCall::RepaintRegion,
+    UiCall::ServiceRepaints,
     UiCall::SetFullScreenMode,
     UiCall::HasPointerEvents,
     UiCall::HasPointerMotionEvents,
@@ -334,7 +347,10 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
             descriptor,
             if call == UiCall::GetDisplay {
                 9
-            } else if matches!(call, UiCall::Repaint | UiCall::RepaintRegion) {
+            } else if matches!(
+                call,
+                UiCall::Repaint | UiCall::RepaintRegion | UiCall::ServiceRepaints
+            ) {
                 17
             } else {
                 1
@@ -587,6 +603,8 @@ pub(super) struct UiState {
     pub started: bool,
     pub canvases: Vec<CanvasState>,
     pub active: Option<UiActivation>,
+    pub(super) service_waiters: Vec<UiServiceWaiter>,
+    pub(super) service_batches: Vec<UiServiceBatch>,
     pub pending_alert_return: Option<ObjectId>,
     pub alert: Option<AlertPresentation>,
 }
@@ -615,6 +633,19 @@ pub(super) struct UiActivation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct UiServiceWaiter {
+    pub(super) context: u64,
+    pub(super) canvas: ObjectId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct UiServiceBatch {
+    pub(super) paint_context: u64,
+    pub(super) parent: Option<UiActivation>,
+    pub(super) waiters: Vec<UiServiceWaiter>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct UiDelivery {
     pub receiver: ObjectId,
     pub argument: ObjectId,
@@ -632,6 +663,8 @@ impl UiState {
             started: false,
             canvases: Vec::new(),
             active: None,
+            service_waiters: Vec::new(),
+            service_batches: Vec::new(),
             pending_alert_return: None,
             alert: None,
         }
@@ -901,6 +934,7 @@ impl IntMachine {
                 Ok(None)
             }
             UiCall::HasPointerEvents | UiCall::HasPointerMotionEvents => Ok(Some(Value::Int(1))),
+            UiCall::ServiceRepaints => Ok(None),
             UiCall::Repaint | UiCall::RepaintRegion => {
                 let canvas = ui
                     .canvas(receiver)
@@ -927,6 +961,57 @@ impl IntMachine {
                 Ok(None)
             }
         }
+    }
+
+    pub(super) fn service_repaints_pending(
+        &self,
+        arguments: &[Value],
+    ) -> Result<Option<ObjectId>, LcduiFault> {
+        let receiver = self.ui_object(arguments[0], ClassId::Canvas)?;
+        let ui = self
+            .ui
+            .as_ref()
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let canvas = ui
+            .canvas(receiver)
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        Ok((canvas.shown && canvas.dirty.is_some()).then_some(receiver))
+    }
+
+    pub(super) fn queue_service_repaints(
+        &mut self,
+        context: u64,
+        canvas: ObjectId,
+    ) -> Result<(), ExecutionError> {
+        let ui = self
+            .ui
+            .as_mut()
+            .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        if ui
+            .service_waiters
+            .iter()
+            .any(|waiter| waiter.context == context)
+            || ui
+                .service_batches
+                .iter()
+                .any(|batch| batch.waiters.iter().any(|waiter| waiter.context == context))
+        {
+            return Err(ExecutionError::InvalidHeapState);
+        }
+        ui.service_waiters
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        ui.service_waiters.push(UiServiceWaiter { context, canvas });
+        Ok(())
+    }
+
+    pub(super) fn pending_service_repaints_context(&self, context: u64) -> Option<ObjectId> {
+        self.ui
+            .as_ref()?
+            .service_waiters
+            .iter()
+            .find(|waiter| waiter.context == context)
+            .map(|waiter| waiter.canvas)
     }
 }
 
@@ -1555,7 +1640,14 @@ impl SchedulerMachine {
             return false;
         };
         if let Some(active) = ui.active {
-            return self.thread_terminal_outcome(active.context).is_some();
+            return ui
+                .service_waiters
+                .iter()
+                .any(|waiter| waiter.context == active.context)
+                || self.thread_terminal_outcome(active.context).is_some();
+        }
+        if !ui.service_waiters.is_empty() {
+            return true;
         }
         if ui.pending.is_some() {
             return true;
@@ -1597,7 +1689,23 @@ impl SchedulerMachine {
     }
 
     pub(crate) fn lifecycle_contexts_valid(&self) -> bool {
-        let active = self.engine.ui.as_ref().and_then(|ui| ui.active);
+        let Some(ui) = self.engine.ui.as_ref() else {
+            return self
+                .contexts
+                .iter()
+                .skip(1)
+                .find(|context| {
+                    context.guest_thread.is_none()
+                        && !timer::is_worker(&self.engine.program.methods[context.root_method])
+                        && !media::owns_context(&self.engine.objects, context.id)
+                })
+                .is_none();
+        };
+        let ui_contexts = ui
+            .service_batches
+            .iter()
+            .filter_map(|batch| batch.parent.map(|parent| parent.context))
+            .chain(ui.active.map(|active| active.context));
         self.contexts
             .iter()
             .skip(1)
@@ -1607,7 +1715,7 @@ impl SchedulerMachine {
                     && !media::owns_context(&self.engine.objects, context.id)
             })
             .map(|context| context.id)
-            .eq(active.map(|active| active.context))
+            .eq(ui_contexts)
     }
 
     pub(super) fn pump_ui(
@@ -1684,6 +1792,13 @@ impl SchedulerMachine {
         if let Some(active) = ui.active {
             let terminal = self.thread_terminal_outcome(active.context);
             let Some(terminal) = terminal else {
+                if ui
+                    .service_waiters
+                    .iter()
+                    .any(|waiter| waiter.context == active.context)
+                {
+                    self.start_pending_service_batch(ui)?;
+                }
                 return Ok(());
             };
             // The completion record also supplies the bounded input/paint alternation.
@@ -1696,6 +1811,14 @@ impl SchedulerMachine {
             }
             self.retire_callback(active.context)
                 .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+            if let Some(batch) = ui
+                .service_batches
+                .pop_if(|batch| batch.paint_context == active.context)
+            {
+                ui.active = batch.parent;
+                self.wake_service_repaints(&batch.waiters)?;
+                return Ok(());
+            }
             if active.kind == 1 {
                 let display = ui.screen.dimensions();
                 let canvas = ui
@@ -1706,6 +1829,9 @@ impl SchedulerMachine {
                 canvas.shown = true;
                 canvas.repaint_all(display);
             }
+        }
+        if self.start_pending_service_batch(ui)? {
+            return Ok(());
         }
         self.pump_alert_timer(ui, handler.now_nanos())?;
         if ui.active.is_some() {
@@ -1903,60 +2029,122 @@ impl SchedulerMachine {
             }
         }
         if let Some(dirty) = dirty {
-            if self.engine.objects.len() >= self.engine.object_record_limit {
-                return Err(ExecutionError::ObjectLimitExceeded);
-            }
-            self.engine
-                .objects
-                .try_reserve(1)
-                .map_err(|_| ExecutionError::AllocationFailed)?;
-            let graphics = self.engine.available_object_id()?;
-            let state =
-                GraphicsState::from_parts(dimensions, Point { x: 0, y: 0 }, dirty, 0xff00_0000)
-                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
-            let lease = self.next_thread_id;
-            self.engine.objects.push(ObjectRecord {
-                id: graphics,
-                class: ClassId::Graphics,
-                construction_complete: true,
-                throwable_trace: None,
-                body: ObjectBody::Graphics {
-                    target: GraphicsTarget::Screen {
-                        canvas: current,
-                        lease,
-                    },
-                    state,
-                    font: None,
-                },
-            });
-            if let Err(error) =
-                self.start_ui_callback(ui, current, 2, OwnedCallbackArgument::Graphics(graphics))
-            {
-                self.engine.objects.pop();
-                return Err(error);
-            }
-            self.engine.consume_object_id(graphics);
-            ui.canvases
-                .iter_mut()
-                .find(|c| c.id == current)
-                .expect("Canvas")
-                .dirty = None;
-            ui.active.as_mut().expect("paint activation").graphics = Some(graphics);
-            if dimensions.1 < ui.screen.dimensions().1 {
-                let label = ui
-                    .canvas(current)
-                    .expect("current Canvas")
-                    .commands
-                    .iter()
-                    .filter_map(|&id| self.engine.command_data(id))
-                    .min_by_key(|data| data.priority)
-                    .ok_or(ExecutionError::InvalidHeapState)?
-                    .short_label;
-                form_render::paint_canvas_command_row(&mut ui.screen, dimensions.1, label)?;
-            }
+            self.start_canvas_paint(ui, current, dirty)?;
             return Ok(());
         }
         Ok(())
+    }
+
+    fn start_pending_service_batch(&mut self, ui: &mut UiState) -> Result<bool, ExecutionError> {
+        if ui.service_waiters.is_empty() {
+            return Ok(false);
+        }
+        let parent = match ui.active {
+            Some(active)
+                if ui
+                    .service_waiters
+                    .iter()
+                    .any(|waiter| waiter.context == active.context) =>
+            {
+                Some(active)
+            }
+            Some(_) => return Ok(false),
+            None => None,
+        };
+        let canvas = parent.map_or(ui.service_waiters[0].canvas, |active| active.displayable);
+        if ui
+            .service_waiters
+            .iter()
+            .any(|waiter| waiter.canvas != canvas)
+        {
+            return Err(ExecutionError::InvalidHeapState);
+        }
+        let pending = ui
+            .canvas(canvas)
+            .is_some_and(|canvas| canvas.shown && canvas.dirty.is_some());
+        if !pending {
+            let waiters = std::mem::take(&mut ui.service_waiters);
+            self.wake_service_repaints(&waiters)?;
+            return Ok(true);
+        }
+        ui.service_batches
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        let dirty = ui
+            .canvas(canvas)
+            .and_then(|canvas| canvas.dirty)
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        let waiters = std::mem::take(&mut ui.service_waiters);
+        let paint_context = self.start_canvas_paint(ui, canvas, dirty)?;
+        ui.service_batches.push(UiServiceBatch {
+            paint_context,
+            parent,
+            waiters,
+        });
+        Ok(true)
+    }
+
+    fn start_canvas_paint(
+        &mut self,
+        ui: &mut UiState,
+        current: ObjectId,
+        dirty: Rect,
+    ) -> Result<u64, ExecutionError> {
+        if self.engine.objects.len() >= self.engine.object_record_limit {
+            return Err(ExecutionError::ObjectLimitExceeded);
+        }
+        self.engine
+            .objects
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        let graphics = self.engine.available_object_id()?;
+        let dimensions = ui
+            .canvas(current)
+            .ok_or(ExecutionError::UnsupportedClassOperation)?
+            .dimensions(ui.screen.dimensions());
+        let state = GraphicsState::from_parts(dimensions, Point { x: 0, y: 0 }, dirty, 0xff00_0000)
+            .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+        let lease = self.next_thread_id;
+        self.engine.objects.push(ObjectRecord {
+            id: graphics,
+            class: ClassId::Graphics,
+            construction_complete: true,
+            throwable_trace: None,
+            body: ObjectBody::Graphics {
+                target: GraphicsTarget::Screen {
+                    canvas: current,
+                    lease,
+                },
+                state,
+                font: None,
+            },
+        });
+        if let Err(error) =
+            self.start_ui_callback(ui, current, 2, OwnedCallbackArgument::Graphics(graphics))
+        {
+            self.engine.objects.pop();
+            return Err(error);
+        }
+        self.engine.consume_object_id(graphics);
+        ui.canvas_mut(current)
+            .ok_or(ExecutionError::InvalidHeapState)?
+            .dirty = None;
+        let active = ui.active.as_mut().expect("paint activation");
+        debug_assert_eq!(active.context, lease);
+        active.graphics = Some(graphics);
+        if dimensions.1 < ui.screen.dimensions().1 {
+            let label = ui
+                .canvas(current)
+                .expect("current Canvas")
+                .commands
+                .iter()
+                .filter_map(|&id| self.engine.command_data(id))
+                .min_by_key(|data| data.priority)
+                .ok_or(ExecutionError::InvalidHeapState)?
+                .short_label;
+            form_render::paint_canvas_command_row(&mut ui.screen, dimensions.1, label)?;
+        }
+        Ok(lease)
     }
 
     fn start_ui_callback(
@@ -1992,14 +2180,20 @@ fn scroll_line(current: u32, code: i32) -> u32 {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CheckpointFeatures {
+    pub(super) commands: bool,
+    pub(super) game_canvas: bool,
+    pub(super) item_events: bool,
+    pub(super) alerts: bool,
+    pub(super) canvas_viewport: bool,
+    pub(super) service_repaints: bool,
+}
+
 pub(super) fn encode(
     writer: &mut CheckpointWriter,
     ui: &UiState,
-    commands: bool,
-    game_canvas: bool,
-    item_events: bool,
-    alerts: bool,
-    canvas_viewport: bool,
+    features: CheckpointFeatures,
 ) -> Result<(), CheckpointError> {
     let (width, height) = ui.screen.dimensions();
     writer.u32(width as usize)?;
@@ -2023,7 +2217,7 @@ pub(super) fn encode(
     writer.u16(ui.canvases.len())?;
     for canvas in &ui.canvases {
         writer.object_id(canvas.id)?;
-        if canvas_viewport {
+        if features.canvas_viewport {
             writer.u8(u8::from(canvas.full_screen))?;
             writer.u32(canvas.reported_height.unwrap_or(0) as usize)?;
         } else {
@@ -2040,14 +2234,14 @@ pub(super) fn encode(
             writer.u32(rect.width as usize)?;
             writer.u32(rect.height as usize)?;
         }
-        if commands {
+        if features.commands {
             writer.u16(canvas.commands.len())?;
             for command in &canvas.commands {
                 writer.object_id(*command)?;
             }
             writer.object_id(canvas.listener.unwrap_or(ObjectId(0)))?;
         }
-        if game_canvas {
+        if features.game_canvas {
             writer.u8(u8::from(canvas.game.is_some()))?;
             if let Some(game) = &canvas.game {
                 writer.object_id(game.buffer)?;
@@ -2063,7 +2257,7 @@ pub(super) fn encode(
         writer.object_id(active.displayable)?;
         writer.u8(active.kind)?;
         writer.object_id(active.graphics.unwrap_or(ObjectId(0)))?;
-        if active.kind == ITEM_STATE_EVENT && !item_events {
+        if active.kind == ITEM_STATE_EVENT && !features.item_events {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if let Some(delivery) = active.delivery {
@@ -2071,8 +2265,51 @@ pub(super) fn encode(
             writer.object_id(delivery.argument)?;
         }
     }
+    if features.service_repaints {
+        if ui.service_waiters.len() > super::MAX_THREADS
+            || ui.service_batches.len() > super::MAX_THREADS
+        {
+            return Err(CheckpointError::InputTooLarge);
+        }
+        writer.u16(ui.service_waiters.len())?;
+        for waiter in &ui.service_waiters {
+            writer.u64(waiter.context)?;
+            writer.object_id(waiter.canvas)?;
+        }
+        writer.u16(ui.service_batches.len())?;
+        for batch in &ui.service_batches {
+            writer.u64(batch.paint_context)?;
+            match batch.parent {
+                Some(parent) => {
+                    writer.u8(1)?;
+                    writer.u64(parent.context)?;
+                    writer.object_id(parent.displayable)?;
+                    writer.u8(parent.kind)?;
+                    writer.object_id(parent.graphics.unwrap_or(ObjectId(0)))?;
+                    if parent.kind == ITEM_STATE_EVENT && !features.item_events {
+                        return Err(CheckpointError::InvalidObjectGraph);
+                    }
+                    if let Some(delivery) = parent.delivery {
+                        writer.object_id(delivery.receiver)?;
+                        writer.object_id(delivery.argument)?;
+                    }
+                }
+                None => writer.u8(0)?,
+            }
+            if batch.waiters.is_empty() || batch.waiters.len() > super::MAX_THREADS {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            writer.u16(batch.waiters.len())?;
+            for waiter in &batch.waiters {
+                writer.u64(waiter.context)?;
+                writer.object_id(waiter.canvas)?;
+            }
+        }
+    } else if !ui.service_waiters.is_empty() || !ui.service_batches.is_empty() {
+        return Err(CheckpointError::InvalidObjectGraph);
+    }
     writer.u8(u8::from(ui.started))?;
-    if alerts {
+    if features.alerts {
         writer.object_id(ui.pending_alert_return.unwrap_or(ObjectId(0)))?;
         writer.u8(u8::from(ui.alert.is_some()))?;
         if let Some(alert) = ui.alert {
@@ -2109,11 +2346,7 @@ fn optional_id(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, Ch
 
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
-    commands: bool,
-    game_canvas: bool,
-    item_events: bool,
-    alerts: bool,
-    canvas_viewport: bool,
+    features: CheckpointFeatures,
     object_record_limit: usize,
 ) -> Result<UiState, CheckpointError> {
     let width = reader.u32()?;
@@ -2154,7 +2387,7 @@ pub(super) fn decode(
         .map_err(|_| CheckpointError::AllocationFailed)?;
     for _ in 0..count {
         let id = reader.object_id()?;
-        let (full_screen, reported_height) = if canvas_viewport {
+        let (full_screen, reported_height) = if features.canvas_viewport {
             let full_screen = boolean(reader)?;
             let reported = reader.u32()? as u32;
             (full_screen, (reported != 0).then_some(reported))
@@ -2179,7 +2412,7 @@ pub(super) fn decode(
         canvas.full_screen = full_screen;
         canvas.shown = shown;
         canvas.dirty = dirty;
-        if commands {
+        if features.commands {
             let count = bounded_count(reader.u16()?, object_record_limit)?;
             canvas
                 .commands
@@ -2190,7 +2423,7 @@ pub(super) fn decode(
             }
             canvas.listener = optional_id(reader)?;
         }
-        if game_canvas && boolean(reader)? {
+        if features.game_canvas && boolean(reader)? {
             canvas.game = Some(game_canvas::GameCanvasState {
                 buffer: reader.object_id()?,
                 suppress: boolean(reader)?,
@@ -2205,15 +2438,16 @@ pub(super) fn decode(
         let displayable = reader.object_id()?;
         let kind = reader.u8()?;
         let graphics = optional_id(reader)?;
-        let delivery =
-            if commands && kind == COMMAND_EVENT || item_events && kind == ITEM_STATE_EVENT {
-                Some(UiDelivery {
-                    receiver: reader.object_id()?,
-                    argument: reader.object_id()?,
-                })
-            } else {
-                None
-            };
+        let delivery = if features.commands && kind == COMMAND_EVENT
+            || features.item_events && kind == ITEM_STATE_EVENT
+        {
+            Some(UiDelivery {
+                receiver: reader.object_id()?,
+                argument: reader.object_id()?,
+            })
+        } else {
+            None
+        };
         Some(UiActivation {
             context,
             displayable,
@@ -2224,7 +2458,75 @@ pub(super) fn decode(
     } else {
         None
     };
-    if !canvas_viewport {
+    let (service_waiters, service_batches) = if features.service_repaints {
+        let waiter_count = bounded_count(reader.u16()?, super::MAX_THREADS)?;
+        let mut service_waiters = Vec::new();
+        service_waiters
+            .try_reserve_exact(waiter_count)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for _ in 0..waiter_count {
+            service_waiters.push(UiServiceWaiter {
+                context: reader.u64()?,
+                canvas: reader.object_id()?,
+            });
+        }
+        let batch_count = bounded_count(reader.u16()?, super::MAX_THREADS)?;
+        let mut service_batches = Vec::new();
+        service_batches
+            .try_reserve_exact(batch_count)
+            .map_err(|_| CheckpointError::AllocationFailed)?;
+        for _ in 0..batch_count {
+            let paint_context = reader.u64()?;
+            let parent = if boolean(reader)? {
+                let context = reader.u64()?;
+                let displayable = reader.object_id()?;
+                let kind = reader.u8()?;
+                let graphics = optional_id(reader)?;
+                let delivery = if features.commands && kind == COMMAND_EVENT
+                    || features.item_events && kind == ITEM_STATE_EVENT
+                {
+                    Some(UiDelivery {
+                        receiver: reader.object_id()?,
+                        argument: reader.object_id()?,
+                    })
+                } else {
+                    None
+                };
+                Some(UiActivation {
+                    context,
+                    displayable,
+                    kind,
+                    graphics,
+                    delivery,
+                })
+            } else {
+                None
+            };
+            let waiter_count = bounded_count(reader.u16()?, super::MAX_THREADS)?;
+            if waiter_count == 0 {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            let mut waiters = Vec::new();
+            waiters
+                .try_reserve_exact(waiter_count)
+                .map_err(|_| CheckpointError::AllocationFailed)?;
+            for _ in 0..waiter_count {
+                waiters.push(UiServiceWaiter {
+                    context: reader.u64()?,
+                    canvas: reader.object_id()?,
+                });
+            }
+            service_batches.push(UiServiceBatch {
+                paint_context,
+                parent,
+                waiters,
+            });
+        }
+        (service_waiters, service_batches)
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    if !features.canvas_viewport {
         for canvas in &mut canvases {
             let sizing =
                 active.is_some_and(|event| event.kind == 0 && event.displayable == canvas.id);
@@ -2247,8 +2549,12 @@ pub(super) fn decode(
         }
     }
     let started = boolean(reader)?;
-    let pending_alert_return = if alerts { optional_id(reader)? } else { None };
-    let alert = if alerts && boolean(reader)? {
+    let pending_alert_return = if features.alerts {
+        optional_id(reader)?
+    } else {
+        None
+    };
+    let alert = if features.alerts && boolean(reader)? {
         let return_to = optional_id(reader)?;
         let timer = match reader.u8()? {
             0 => AlertTimer::Idle,
@@ -2271,6 +2577,8 @@ pub(super) fn decode(
         desired_foreground,
         canvases,
         active,
+        service_waiters,
+        service_batches,
         pending_alert_return,
         alert,
     })
@@ -2403,6 +2711,127 @@ pub(super) fn validate(
             }
         }
     }
+    let service_repaints = uses_service_repaints(program);
+    let service_waiter_count = ui
+        .service_waiters
+        .len()
+        .checked_add(
+            ui.service_batches
+                .iter()
+                .map(|batch| batch.waiters.len())
+                .sum::<usize>(),
+        )
+        .ok_or(invalid)?;
+    if (!service_repaints && (!ui.service_waiters.is_empty() || !ui.service_batches.is_empty()))
+        || service_waiter_count > super::MAX_THREADS
+        || ui.service_batches.len() > super::MAX_THREADS
+    {
+        return Err(invalid);
+    }
+    let validate_waiter = |waiter: UiServiceWaiter| {
+        is_canvas(waiter.canvas)
+            && ui.current == Some(waiter.canvas)
+            && ui.canvas(waiter.canvas).is_some_and(|canvas| canvas.shown)
+            && contexts.iter().any(|context| {
+                context.id == waiter.context
+                    && context.terminal.is_none()
+                    && context.blocked
+                        == Some(super::SchedulerBlock::ServiceRepaints(waiter.canvas))
+            })
+    };
+    for (index, waiter) in ui.service_waiters.iter().copied().enumerate() {
+        if !validate_waiter(waiter)
+            || ui.service_waiters[..index]
+                .iter()
+                .any(|prior| prior.context == waiter.context)
+        {
+            return Err(invalid);
+        }
+        if ui.service_batches.iter().any(|batch| {
+            batch
+                .waiters
+                .iter()
+                .any(|prior| prior.context == waiter.context)
+        }) {
+            return Err(invalid);
+        }
+    }
+    for (index, batch) in ui.service_batches.iter().enumerate() {
+        if batch.waiters.is_empty()
+            || batch.waiters.len() > super::MAX_THREADS
+            || batch
+                .waiters
+                .iter()
+                .any(|waiter| !validate_waiter(*waiter) || waiter.canvas != batch.waiters[0].canvas)
+            || batch.waiters[..]
+                .iter()
+                .enumerate()
+                .any(|(waiter_index, waiter)| {
+                    batch.waiters[..waiter_index]
+                        .iter()
+                        .any(|prior| prior.context == waiter.context)
+                })
+            || ui.service_waiters.iter().any(|pending| {
+                batch
+                    .waiters
+                    .iter()
+                    .any(|waiter| waiter.context == pending.context)
+            })
+            || ui.service_batches[..index].iter().any(|prior| {
+                prior.waiters.iter().any(|prior_waiter| {
+                    batch
+                        .waiters
+                        .iter()
+                        .any(|waiter| waiter.context == prior_waiter.context)
+                })
+            })
+        {
+            return Err(invalid);
+        }
+        let paint_context = contexts
+            .iter()
+            .find(|context| context.id == batch.paint_context)
+            .ok_or(invalid)?;
+        if paint_context
+            .terminal
+            .is_some_and(|terminal| terminal != SchedulerTerminalOutcome::ReturnedVoid)
+        {
+            return Err(invalid);
+        }
+        if let Some(parent) = batch.parent {
+            if !batch.waiters.iter().any(|waiter| {
+                waiter.context == parent.context && waiter.canvas == parent.displayable
+            }) {
+                return Err(invalid);
+            }
+        }
+        if index > 0
+            && batch.parent.map(|parent| parent.context)
+                != Some(ui.service_batches[index - 1].paint_context)
+        {
+            return Err(invalid);
+        }
+    }
+    if ui.service_batches.last().is_some_and(|batch| {
+        ui.active.is_none_or(|active| {
+            active.context != batch.paint_context
+                || active.kind != 2
+                || active.displayable != batch.waiters[0].canvas
+        })
+    }) {
+        return Err(invalid);
+    }
+    if ui.service_waiters.iter().any(|waiter| {
+        ui.active
+            .is_some_and(|active| active.context == waiter.context)
+            && !contexts.iter().any(|context| {
+                context.id == waiter.context
+                    && context.blocked
+                        == Some(super::SchedulerBlock::ServiceRepaints(waiter.canvas))
+            })
+    }) {
+        return Err(invalid);
+    }
     for (i, item) in objects.iter().enumerate() {
         if let ObjectBody::Graphics {
             target: GraphicsTarget::Screen { canvas, lease },
@@ -2421,8 +2850,16 @@ pub(super) fn validate(
             {
                 return Err(invalid);
             }
+            let authorized = ui
+                .active
+                .is_some_and(|active| active.kind == 2 && active.context == *lease)
+                || ui.service_batches.iter().any(|batch| {
+                    batch
+                        .parent
+                        .is_some_and(|active| active.kind == 2 && active.context == *lease)
+                });
             if objects[..i].iter().any(|other| matches!(other.body, ObjectBody::Graphics { target: GraphicsTarget::Screen { lease: previous, .. }, .. } if previous == *lease))
-                || contexts.iter().any(|context| context.id == *lease && !ui.active.is_some_and(|active| active.kind == 2 && active.context == context.id)) {
+                || contexts.iter().any(|context| context.id == *lease && !authorized) {
                 return Err(invalid);
             }
             if ui.active.is_some_and(|a| {
@@ -2436,18 +2873,29 @@ pub(super) fn validate(
             }
         }
     }
+    let is_ui_activation = |context| {
+        ui.active.is_some_and(|active| active.context == context)
+            || ui
+                .service_batches
+                .iter()
+                .any(|batch| batch.parent.is_some_and(|parent| parent.context == context))
+    };
     for context in contexts.iter().skip(program.entries.len()) {
         let root = program.methods.get(context.root_method).ok_or(invalid)?;
         if program
             .class_environment
             .is_assignable(root.owner, ClassId::Canvas)
             && is_canvas_callback((root.name.as_slice(), root.descriptor.as_slice()))
-            && !ui.active.is_some_and(|active| active.context == context.id)
+            && !is_ui_activation(context.id)
         {
             return Err(invalid);
         }
     }
-    if let Some(active) = ui.active {
+    for active in ui
+        .active
+        .into_iter()
+        .chain(ui.service_batches.iter().filter_map(|batch| batch.parent))
+    {
         if active.kind > POINTER_RELEASED
             || matches!(active.kind, COMMAND_EVENT | ITEM_STATE_EVENT) != active.delivery.is_some()
             || ui.current != Some(active.displayable)

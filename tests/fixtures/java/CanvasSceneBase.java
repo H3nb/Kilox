@@ -15,6 +15,8 @@ public class CanvasSceneBase extends Canvas {
     private int keyValue;
     private int shownDuringPaint;
     private int marker;
+    private int serviceInPaint;
+    private int serviceReturnPaintCount;
     private Graphics retained;
     private Graphics firstGraphics;
 
@@ -39,6 +41,14 @@ public class CanvasSceneBase extends Canvas {
         log = log * 10 + 3;
         paintCount++;
         retained = g;
+        if (serviceInPaint == 1) {
+            serviceInPaint = 2;
+            repaint(1, 0, 1, 1);
+            serviceRepaints();
+        } else if (serviceInPaint == 2) {
+            serviceInPaint = 3;
+            repaint(2, 0, 1, 1);
+        }
         if (paintCount == 1) {
             firstGraphics = g;
         }
@@ -47,7 +57,11 @@ public class CanvasSceneBase extends Canvas {
         g.fillRect(0, 0, getWidth(), getHeight());
         SessionClock.delayNanos(10);
         g.setColor(0x345678);
-        g.fillRect(0, 0, 1, 1);
+        if (serviceInPaint > 0) {
+            g.fillRect(0, 0, getWidth(), getHeight());
+        } else {
+            g.fillRect(0, 0, 1, 1);
+        }
         marker = 42;
         g.translate(1, 0);
     }
@@ -63,6 +77,21 @@ public class CanvasSceneBase extends Canvas {
         }
         if (code == 51) {
             firstGraphics.fillRect(0, 0, 1, 1);
+        }
+        if (code == 52) {
+            repaint(0, 0, 1, 1);
+            serviceRepaints();
+            serviceReturnPaintCount = paintCount;
+        }
+        if (code == 53) {
+            serviceInPaint = 1;
+            repaint(0, 0, 1, 1);
+            serviceRepaints();
+            serviceReturnPaintCount = paintCount;
+        }
+        if (code == 54) {
+            serviceRepaints();
+            serviceReturnPaintCount = paintCount;
         }
     }
 

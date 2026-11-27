@@ -1268,8 +1268,9 @@ constructor taking Display, so all protected callbacks are inherited from
 
 The base retains private `display`, `log`, `width`, `height`, `initialWidth`,
 `initialHeight`, `paintCount`, `keyValue`, `shownDuringPaint`, `marker`,
-`retained`, and `firstGraphics` fields. Construction reads the initial
-dimensions before visibility. Callback log digits identify `sizeChanged=1`,
+`serviceInPaint`, `serviceReturnPaintCount`, `retained`, and `firstGraphics`
+fields. Construction reads the initial dimensions before visibility.
+Callback log digits identify `sizeChanged=1`,
 `showNotify=2`, `paint=3`, `keyPressed=4`, `keyReleased=5`, and `hideNotify=6`.
 Each callback appends its digit as `log*10+digit`.
 
@@ -1278,7 +1279,8 @@ and the first size/show/paint sequence leaves `log=123`, `width=3`,
 `height=2`, `paintCount=1`, and `shownDuringPaint=1`. Paint retains its
 Graphics argument, also saving the first argument separately. It fills the
 current clip with `0xff123456`, suspends for 10 virtual nanoseconds, then
-paints the top-left pixel `0xff345678`, sets `marker=42`, and translates by
+paints the top-left pixel `0xff345678`; service-specific paints fill their
+entire clip with that second color. It sets `marker=42` and translates by
 `(1,0)` before returning. During the first delay all six pixels should be
 `0xff123456`; afterward the row-major pixels should be
 `[0xff345678,0xff123456,0xff123456,0xff123456,0xff123456,0xff123456]`.
@@ -1293,6 +1295,20 @@ renewed authority when another paint starts. Both press and release save
 serial input/hide delivery while paint is suspended and fresh Graphics state
 for each paint. They do not establish device or full MIDP conformance.
 
+`CanvasSceneMidlet.startApp` calls `serviceRepaints()` before selecting the
+Canvas, exercising the immediate hidden-Canvas return. Key code 52 requests a
+1x1 repaint and then services it; its queued release callback runs only after
+the servicing paint returns. Code 53 requests a paint whose callback requests
+another region and calls `serviceRepaints()` recursively; that nested paint
+requests a third region without a nested service. The caller resumes only
+after the two nested service paints return, and the third repaint runs later
+on the ordinary UI lane. The fixture records `serviceInPaint` and
+`serviceReturnPaintCount` for these order assertions. Code 54 calls the method
+with no dirty repaint pending and returns without another paint. Requests
+made after a service paint starts are left dirty for later unless a nested
+service call captures them; this is the bounded controller policy tested by
+the fixture.
+
 The original minimal declarations under `api-canvas/` follow MIDP 2.0
 [Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),
 [Canvas](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html),
@@ -1305,13 +1321,17 @@ is static. Display has a private compile-reference constructor. Native
 modifiers on compile-only service declarations omit bodies; these classes
 are not packaged and supply no runtime implementation. Existing MIDlet,
 exception, and Graphics declarations are reused unchanged.
+This fixture uses the separate original compile-only
+`api-canvas-service/javax/microedition/lcdui/Canvas.java` declaration, which
+adds the public final `serviceRepaints()` signature; the shared `api-canvas`
+declaration remains unchanged for other fixtures.
 
 Rebuild offline using ECJ 3.26.0, Microsoft OpenJDK 17.0.20, and Python
 3.14.4. Stage the ten source inputs as UTF-8 with LF line endings:
 
 ```text
-python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/canvas-scene-input'); names=['java/CanvasSceneBase.java','java/CanvasScene.java','java/CanvasSceneMidlet.java','api-canvas/javax/microedition/lcdui/Displayable.java','api-canvas/javax/microedition/lcdui/Canvas.java','api-canvas/javax/microedition/lcdui/Display.java','api-lcdui/javax/microedition/lcdui/Graphics.java','api-notifications/javax/microedition/midlet/MIDlet.java','api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java','java/org/j2mevm/probe/SessionClock.java']; [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in names]; [(target/name).write_bytes((source/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\r',b'\n')) for name in names]"
-java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/canvas-scene-classes target/canvas-scene-input/java/CanvasSceneBase.java target/canvas-scene-input/java/CanvasScene.java target/canvas-scene-input/java/CanvasSceneMidlet.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Displayable.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Canvas.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Display.java target/canvas-scene-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/canvas-scene-input/api-notifications/javax/microedition/midlet/MIDlet.java target/canvas-scene-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/canvas-scene-input/java/org/j2mevm/probe/SessionClock.java
+python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/canvas-scene-input'); names=['java/CanvasSceneBase.java','java/CanvasScene.java','java/CanvasSceneMidlet.java','api-canvas/javax/microedition/lcdui/Displayable.java','api-canvas-service/javax/microedition/lcdui/Canvas.java','api-canvas/javax/microedition/lcdui/Display.java','api-lcdui/javax/microedition/lcdui/Graphics.java','api-notifications/javax/microedition/midlet/MIDlet.java','api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java','java/org/j2mevm/probe/SessionClock.java']; [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in names]; [(target/name).write_bytes((source/name).read_bytes().replace(b'\r\n',b'\n').replace(b'\r',b'\n')) for name in names]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/canvas-scene-classes target/canvas-scene-input/java/CanvasSceneBase.java target/canvas-scene-input/java/CanvasScene.java target/canvas-scene-input/java/CanvasSceneMidlet.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Displayable.java target/canvas-scene-input/api-canvas-service/javax/microedition/lcdui/Canvas.java target/canvas-scene-input/api-canvas/javax/microedition/lcdui/Display.java target/canvas-scene-input/api-lcdui/javax/microedition/lcdui/Graphics.java target/canvas-scene-input/api-notifications/javax/microedition/midlet/MIDlet.java target/canvas-scene-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/canvas-scene-input/java/org/j2mevm/probe/SessionClock.java
 python tests/fixtures/generate_canvas_scene.py target/canvas-scene-classes
 ```
 
@@ -2228,7 +2248,7 @@ Stage the manifest's nine Java inputs into their equivalent
 `target/composition-input/` paths, normalizing to LF, then run:
 
 ```sh
-java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/composition-classes target/composition-input/java/CompositionMidlet.java target/composition-input/java/CompositionCanvas.java target/composition-input/api-canvas/javax/microedition/lcdui/Canvas.java target/composition-input/api-canvas/javax/microedition/lcdui/Display.java target/composition-input/api-canvas/javax/microedition/lcdui/Displayable.java target/composition-input/api-graphics-blit/javax/microedition/lcdui/Graphics.java target/composition-input/api-notifications/javax/microedition/midlet/MIDlet.java target/composition-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/composition-input/api-png/javax/microedition/lcdui/Image.java
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/composition-classes target/composition-input/java/CompositionMidlet.java target/composition-input/java/CompositionCanvas.java target/composition-input/api-canvas-service/javax/microedition/lcdui/Canvas.java target/composition-input/api-canvas/javax/microedition/lcdui/Display.java target/composition-input/api-canvas/javax/microedition/lcdui/Displayable.java target/composition-input/api-graphics-blit/javax/microedition/lcdui/Graphics.java target/composition-input/api-notifications/javax/microedition/midlet/MIDlet.java target/composition-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java target/composition-input/api-png/javax/microedition/lcdui/Image.java
 python tests/fixtures/generate_midlet_composition.py target/composition-classes
 ```
 

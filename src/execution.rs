@@ -10606,6 +10606,8 @@ pub enum SchedulerThreadState {
     Running,
     /// Waiting in this object's entry queue; the context will retry monitorenter.
     BlockedOnMonitor(ObjectId),
+    /// Waiting for a Canvas serviceRepaints call to complete.
+    WaitingForRepaints(ObjectId),
     WaitingForClassInitialization(u16),
     WaitingForTimer {
         deadline: u64,
@@ -10732,6 +10734,7 @@ struct SchedulerContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SchedulerBlock {
     Monitor(ObjectId),
+    ServiceRepaints(ObjectId),
     ClassInitialization(u16),
     Timer { deadline: u64, sequence: u64 },
     Host(PendingHostCall),
@@ -10859,6 +10862,37 @@ impl IntMachine {
         let start = self.frames[current].stack.len() - count;
         let mut arguments = [Value::Null; MAX_ARGUMENT_SLOTS];
         arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
+        if call == LcduiCall::Ui(ui::UiCall::ServiceRepaints) {
+            match self.service_repaints_pending(&arguments[..count]) {
+                Ok(Some(canvas)) => {
+                    let Some(context) = context_id.filter(|_| services.is_some()) else {
+                        let reason = if context_id.is_none() {
+                            ExecutionError::SchedulerContextRequired
+                        } else {
+                            ExecutionError::UnsupportedClassOperation
+                        };
+                        self.outcome = MachineOutcome::Failed(reason);
+                        return Step::Failed(reason);
+                    };
+                    if let Err(reason) = self.queue_service_repaints(context, canvas) {
+                        self.outcome = MachineOutcome::Failed(reason);
+                        return Step::Failed(reason);
+                    }
+                    let frame = &mut self.frames[current];
+                    frame.stack.truncate(start);
+                    frame.position += 1;
+                    return Step::Advanced { next_pc: self.pc() };
+                }
+                Ok(None) => {}
+                Err(LcduiFault::Guest(exception)) => {
+                    return self.throw_implicit_exception(exception, pc, owns_monitor)
+                }
+                Err(LcduiFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
+        }
         let caller = self.program.methods[self.frames[current].method].owner;
         let result = match self.call_lcdui_with_services(
             call,
@@ -12369,13 +12403,15 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
             if let Some(call) = ui::builtin_call(&self.program.methods[target]) {
+                let context_id = scheduler.as_ref().map(|context| context.thread_id);
+                let services = scheduler.and_then(|context| context.session_services.as_deref());
                 return self.step_lcdui(
                     current,
                     LcduiCall::Ui(call),
                     instruction.pc,
                     owns_monitor,
-                    scheduler.as_ref().map(|c| c.thread_id),
-                    None,
+                    context_id,
+                    services,
                 );
             }
             if let Some(operation) = self.program.methods[target].native_hook {
@@ -12816,13 +12852,15 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
             if let Some(call) = ui::builtin_call(callee) {
+                let context_id = scheduler.as_ref().map(|context| context.thread_id);
+                let services = scheduler.and_then(|context| context.session_services.as_deref());
                 return self.step_lcdui(
                     current,
                     LcduiCall::Ui(call),
                     instruction.pc,
                     owns_monitor,
-                    scheduler.as_ref().map(|c| c.thread_id),
-                    None,
+                    context_id,
+                    services,
                 );
             }
             if let Some(call) = byte_io::native_call(callee) {
@@ -14894,6 +14932,9 @@ impl SchedulerMachine {
                 Some(SchedulerBlock::Monitor(object)) => {
                     SchedulerThreadState::BlockedOnMonitor(object)
                 }
+                Some(SchedulerBlock::ServiceRepaints(canvas)) => {
+                    SchedulerThreadState::WaitingForRepaints(canvas)
+                }
                 Some(SchedulerBlock::ClassInitialization(class)) => {
                     SchedulerThreadState::WaitingForClassInitialization(class)
                 }
@@ -15393,6 +15434,26 @@ impl SchedulerMachine {
                     pc,
                 }
             }
+            Step::Advanced { .. }
+                if self
+                    .engine
+                    .pending_service_repaints_context(thread_id)
+                    .is_some() =>
+            {
+                let canvas = self
+                    .engine
+                    .pending_service_repaints_context(thread_id)
+                    .expect("checked service repaint wait");
+                self.engine.outcome = MachineOutcome::Running;
+                self.contexts[context_index].blocked =
+                    Some(SchedulerBlock::ServiceRepaints(canvas));
+                self.finish_selected(thread_id);
+                SchedulerStep::Advanced {
+                    thread_id,
+                    method_id,
+                    pc,
+                }
+            }
             Step::Advanced { .. } => {
                 self.engine.outcome = MachineOutcome::Running;
                 if yielded {
@@ -15840,6 +15901,30 @@ impl SchedulerMachine {
         if self.selected.is_none() && !self.ready.is_empty() {
             self.select_next();
         }
+    }
+
+    fn wake_service_repaints(
+        &mut self,
+        waiters: &[ui::UiServiceWaiter],
+    ) -> Result<(), ExecutionError> {
+        self.ready
+            .try_reserve(waiters.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        for waiter in waiters {
+            let context_index = self
+                .context_index(waiter.context)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let context = &mut self.contexts[context_index];
+            if context.blocked != Some(SchedulerBlock::ServiceRepaints(waiter.canvas)) {
+                return Err(ExecutionError::InvalidHeapState);
+            }
+            context.blocked = None;
+            self.ready.push_back(waiter.context);
+        }
+        if self.selected.is_none() && !self.ready.is_empty() {
+            self.select_next();
+        }
+        Ok(())
     }
 }
 
@@ -18255,11 +18340,17 @@ fn encode_scheduler_checkpoint(
                 .ui
                 .as_ref()
                 .ok_or(CheckpointError::UnsupportedState)?,
-            features.commands,
-            game_canvas_binding::uses(&machine.engine.program),
-            features.item_events(),
-            features.alerts,
-            scheduler_checkpoint_has_canvas_viewport(&machine.engine.program, runtime_version),
+            ui::CheckpointFeatures {
+                commands: features.commands,
+                game_canvas: game_canvas_binding::uses(&machine.engine.program),
+                item_events: features.item_events(),
+                alerts: features.alerts,
+                canvas_viewport: scheduler_checkpoint_has_canvas_viewport(
+                    &machine.engine.program,
+                    runtime_version,
+                ),
+                service_repaints: ui::uses_service_repaints(&machine.engine.program),
+            },
         )?;
     }
     let active_monitors = machine
@@ -18338,6 +18429,10 @@ fn encode_scheduler_checkpoint(
             Some(SchedulerBlock::Monitor(object)) => {
                 payload.u8(1)?;
                 payload.object_id(object)?;
+            }
+            Some(SchedulerBlock::ServiceRepaints(canvas)) => {
+                payload.u8(5)?;
+                payload.object_id(canvas)?;
             }
             Some(SchedulerBlock::ClassInitialization(index)) => {
                 payload.u8(4)?;
@@ -18684,11 +18779,14 @@ fn decode_scheduler_checkpoint(
     let ui = if features.ui {
         Some(ui::decode(
             &mut reader,
-            features.commands,
-            game_canvas_binding::uses(program),
-            features.item_events(),
-            features.alerts,
-            scheduler_checkpoint_has_canvas_viewport(program, runtime_version),
+            ui::CheckpointFeatures {
+                commands: features.commands,
+                game_canvas: game_canvas_binding::uses(program),
+                item_events: features.item_events(),
+                alerts: features.alerts,
+                canvas_viewport: scheduler_checkpoint_has_canvas_viewport(program, runtime_version),
+                service_repaints: ui::uses_service_repaints(program),
+            },
             object_record_limit,
         )?)
     } else {
@@ -18787,6 +18885,9 @@ fn decode_scheduler_checkpoint(
         let blocked = match reader.u8()? {
             0 => None,
             1 => Some(SchedulerBlock::Monitor(reader.object_id()?)),
+            5 if ui::uses_service_repaints(program) => {
+                Some(SchedulerBlock::ServiceRepaints(reader.object_id()?))
+            }
             4 if features.class_initializers => {
                 Some(SchedulerBlock::ClassInitialization(reader.u16()? as u16))
             }
@@ -19796,6 +19897,48 @@ fn validate_scheduler_checkpoint_state(
                     _ => false,
                 };
                 if !waiting_on_entry {
+                    return Err(CheckpointError::InvalidFrame);
+                }
+            }
+            SchedulerBlock::ServiceRepaints(canvas) => {
+                let service_call = frame
+                    .position
+                    .checked_sub(1)
+                    .and_then(|position| method.instructions.get(position))
+                    .is_some_and(|instruction| match instruction.op {
+                        Op::Lcdui(LcduiCall::Ui(ui::UiCall::ServiceRepaints)) => true,
+                        Op::CallInstance(site_id) => {
+                            let Some(site) = program.call_sites.get(site_id) else {
+                                return false;
+                            };
+                            site.owner == ClassId::Canvas
+                                && site.name == b"serviceRepaints"
+                                && site.descriptor == b"()V"
+                                && site.targets.iter().any(|(_, target)| {
+                                    program.methods.get(*target).is_some_and(|target| {
+                                        target.owner == ClassId::Canvas
+                                            && target.name == b"serviceRepaints"
+                                            && target.descriptor == b"()V"
+                                            && target.instructions.len() == 3
+                                            && target.instructions[0].op == Op::LoadReference(0)
+                                            && target.instructions[1].op
+                                                == Op::Lcdui(LcduiCall::Ui(
+                                                    ui::UiCall::ServiceRepaints,
+                                                ))
+                                            && target.instructions[2].op == Op::ReturnVoid
+                                    })
+                                })
+                        }
+                        _ => false,
+                    });
+                if !ui::uses_service_repaints(program)
+                    || !service_call
+                    || !heap_object(objects, canvas).is_some_and(|object| {
+                        program
+                            .class_environment
+                            .is_assignable(object.class, ClassId::Canvas)
+                    })
+                {
                     return Err(CheckpointError::InvalidFrame);
                 }
             }

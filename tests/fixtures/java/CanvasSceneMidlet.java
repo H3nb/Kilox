@@ -14,6 +14,7 @@ public final class CanvasSceneMidlet extends MIDlet {
             display = Display.getDisplay(this);
             canvas = new CanvasScene(display);
         }
+        canvas.serviceRepaints();
         display.setCurrent(canvas);
     }
 

@@ -355,16 +355,10 @@ fn get_display_null_fault_keeps_the_guest_invocation_pc_and_can_be_restored() {
     panic!("getDisplay(null) did not throw at its invocation");
 }
 
-fn repaint_no_arguments(bytes: &mut [u8], method_name: &[u8]) -> u16 {
+fn repaint_region_reference(bytes: &[u8]) -> u16 {
     use kilox::classfile::Constant;
     let class = parse_class(bytes).unwrap();
-    let void = class
-        .constant_pool
-        .iter()
-        .enumerate()
-        .find_map(|(i, c)| matches!(c, Constant::Utf8(b"()V")).then_some(i as u16))
-        .unwrap();
-    let (nt, name, descriptor) = class
+    let name_and_type = class
         .constant_pool
         .iter()
         .enumerate()
@@ -372,86 +366,86 @@ fn repaint_no_arguments(bytes: &mut [u8], method_name: &[u8]) -> u16 {
             Constant::NameAndType {
                 name_index,
                 descriptor_index,
-            } if class.utf8_bytes(*name_index) == Some(method_name) => {
-                Some((i as u16, *name_index, *descriptor_index))
+            } if class.utf8_bytes(*name_index) == Some(b"repaint")
+                && class.utf8_bytes(*descriptor_index) == Some(b"(IIII)V") =>
+            {
+                Some(i as u16)
             }
             _ => None,
         })
         .unwrap();
-    let method = class.constant_pool.iter().enumerate().find_map(|(i,c)| matches!(c, Constant::Methodref { name_and_type_index, .. } if *name_and_type_index == nt).then_some(i as u16)).unwrap();
-    let code = class
-        .methods
+    class
+        .constant_pool
         .iter()
-        .find(|m| class.utf8_bytes(m.name_index) == Some(b"keyPressed"))
+        .enumerate()
+        .find_map(|(i, c)| {
+            matches!(c, Constant::Methodref { name_and_type_index, .. } if *name_and_type_index == name_and_type)
+                .then_some(i as u16)
+        })
         .unwrap()
-        .code
-        .as_ref()
-        .unwrap()
-        .instructions;
-    assert_eq!(&code[25..29], &[0x03, 0x03, 0x04, 0x04]);
-    let code_offset = code.as_ptr() as usize - bytes.as_ptr() as usize;
-    let mut pattern = vec![12];
-    pattern.extend_from_slice(&name.to_be_bytes());
-    pattern.extend_from_slice(&descriptor.to_be_bytes());
-    let offset = bytes
-        .windows(pattern.len())
-        .position(|v| v == pattern)
-        .unwrap();
-    bytes[offset + 3..offset + 5].copy_from_slice(&void.to_be_bytes());
-    // Preserve code length and branch targets while removing four arguments.
-    bytes[code_offset + 25..code_offset + 29].copy_from_slice(&[0x03, 0x57, 0x03, 0x57]);
-    method
 }
 
 #[test]
-fn service_repaints_is_rejected_during_preparation() {
-    let jar = changed_jar(|name, bytes| {
-        if name == "CanvasSceneBase.class" {
-            rename_utf8(bytes, b"repaint", b"serviceRepaints");
-            repaint_no_arguments(bytes, b"serviceRepaints");
-        }
-        None
-    });
-    assert!(matches!(
-        MidletRuntime::new(&jar, b"CanvasSceneMidlet", Surface::new(3, 2, 0).unwrap()),
-        Err(MidletError::Session(kilox::session::SessionError::Program(
-            kilox::execution::PackageProgramError::Program(
-                kilox::execution::ReferenceProgramError::Prepare(kilox::execution::PrepareError {
-                    pc: 29,
-                    kind: kilox::execution::PrepareErrorKind::UnresolvedMethod
-                })
-            )
-        )))
-    ));
+fn service_repaints_waits_for_paint_and_allows_nested_service_from_paint() {
+    let mut vm = started();
+    vm.drive(10, 1_000).unwrap();
+
+    input(&mut vm, KeyInput::Pressed(52));
+    input(&mut vm, KeyInput::Released(52));
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(field(&vm, b"keyValue"), 52);
+    assert_eq!(field(&vm, b"log"), 12_343);
+    assert_eq!(field(&vm, b"paintCount"), 2);
+    assert_eq!(field(&vm, b"serviceReturnPaintCount"), 0);
+
+    vm.drive(10, 1_000).unwrap();
+    assert_eq!(field(&vm, b"serviceReturnPaintCount"), 2);
+    assert_eq!(field(&vm, b"log"), 12_3435);
+    assert_eq!(vm.session().surface().pixels()[0], 0xff34_5678);
+}
+
+#[test]
+fn service_repaints_returns_immediately_when_no_repaint_is_pending() {
+    let mut vm = started();
+    vm.drive(10, 1_000).unwrap();
+    input(&mut vm, KeyInput::Pressed(54));
+
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(field(&vm, b"paintCount"), 1);
+    assert_eq!(field(&vm, b"serviceReturnPaintCount"), 1);
+    assert_eq!(field(&vm, b"log"), 1_234);
 }
 
 #[test]
 fn continuously_dirty_paint_and_pending_keys_both_make_progress() {
     let jar = changed_jar(|name, bytes| {
         if name == "CanvasSceneBase.class" {
-            let repaint = repaint_no_arguments(bytes, b"repaint");
+            let repaint = repaint_region_reference(bytes);
             let class = parse_class(bytes).unwrap();
-            let code = class
+            let paint = class
                 .methods
                 .iter()
                 .find(|m| class.utf8_bytes(m.name_index) == Some(b"paint"))
                 .unwrap()
                 .code
                 .as_ref()
-                .unwrap()
-                .instructions;
+                .unwrap();
+            let code = paint.instructions;
             let end = code.len() - 7;
             assert_eq!(&code[end..end + 4], &[0x2b, 0x04, 0x03, 0xb6]);
-            let offset = code.as_ptr() as usize - bytes.as_ptr() as usize + end;
-            // Replace the terminal translate with repaint() on the same Canvas.
-            bytes[offset..offset + 6].copy_from_slice(&[
+            let mut instructions = code[..end].to_vec();
+            instructions.extend_from_slice(&[
                 0x2a,
                 0x03,
-                0x57,
+                0x03,
+                0x04,
+                0x04,
                 0xb6,
                 (repaint >> 8) as u8,
                 repaint as u8,
+                0xb1,
             ]);
+            replace_code(bytes, b"paint", &instructions, paint.max_stack);
         }
         None
     });
@@ -851,6 +845,14 @@ fn process_phase(phase: &str) -> MidletRuntime<'static> {
             vm.set_foreground(true).unwrap();
             assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
         }
+        "service" => {
+            input(&mut vm, KeyInput::Pressed(53));
+            assert_eq!(vm.drive(10, 1_000).unwrap(), SchedulerRunStop::Quiescent);
+            assert_eq!(field(&vm, b"log"), 12_3433);
+            assert_eq!(field(&vm, b"paintCount"), 3);
+            assert_eq!(field(&vm, b"serviceInPaint"), 3);
+            assert_eq!(field(&vm, b"serviceReturnPaintCount"), 0);
+        }
         _ => panic!("unknown phase"),
     }
     vm
@@ -881,7 +883,14 @@ fn canvas_process_probe() {
             .unwrap();
         vm
     };
-    assert_eq!(vm.drive(10, 1_000).unwrap(), SchedulerRunStop::Complete);
+    let mut stop = vm.drive(10, 1_000).unwrap();
+    if phase == "service" {
+        assert_eq!(stop, SchedulerRunStop::Quiescent);
+        stop = vm.drive(10, 1_000).unwrap();
+        assert_eq!(stop, SchedulerRunStop::Quiescent);
+        stop = vm.drive(10, 1_000).unwrap();
+    }
+    assert_eq!(stop, SchedulerRunStop::Complete);
     assert_eq!(field(&vm, b"marker"), 42);
     assert_eq!(
         field(&vm, b"paintCount"),
@@ -889,21 +898,37 @@ fn canvas_process_probe() {
             1
         } else if phase == "collected" {
             129
+        } else if phase == "service" {
+            4
         } else {
             2
         }
     );
-    assert_eq!(
-        vm.session().surface().pixels(),
+    let expected_pixels = if phase == "service" {
+        &[
+            0xff34_5678,
+            0xff34_5678,
+            0xff34_5678,
+            0xff12_3456,
+            0xff12_3456,
+            0xff12_3456,
+        ][..]
+    } else {
         &[
             0xff34_5678,
             0xff12_3456,
             0xff12_3456,
             0xff12_3456,
             0xff12_3456,
-            0xff12_3456
-        ]
-    );
+            0xff12_3456,
+        ][..]
+    };
+    assert_eq!(vm.session().surface().pixels(), expected_pixels);
+    if phase == "service" {
+        assert_eq!(field(&vm, b"log"), 1_234_333);
+        assert_eq!(field(&vm, b"serviceReturnPaintCount"), 3);
+        assert_eq!(field(&vm, b"serviceInPaint"), 3);
+    }
     let final_image = vm.checkpoint().unwrap();
     if mode == "produce" {
         std::fs::write(expected, final_image).unwrap();
@@ -913,7 +938,7 @@ fn canvas_process_probe() {
 }
 
 #[test]
-fn fresh_processes_restore_timer_clipped_repaint_and_foreground_continuations() {
+fn fresh_processes_restore_timer_clipped_repaint_foreground_and_service_continuations() {
     let directory = std::env::temp_dir().join(format!(
         "j2me-ui-{}-{}",
         std::process::id(),
@@ -923,7 +948,7 @@ fn fresh_processes_restore_timer_clipped_repaint_and_foreground_continuations() 
             .as_nanos()
     ));
     std::fs::create_dir(&directory).unwrap();
-    for phase in ["timer", "clipped", "foreground", "collected"] {
+    for phase in ["timer", "clipped", "foreground", "collected", "service"] {
         let image = directory.join(format!("{phase}.image"));
         for mode in ["produce", "restore"] {
             let output = std::process::Command::new(std::env::current_exe().unwrap())

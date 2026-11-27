@@ -930,8 +930,18 @@ Screen Graphics checks the current executing context and issued paint lease
 on every operation. A suspended paint retains its lease; a terminated context
 cannot execute under it, and later contexts never renew retained Graphics IDs.
 Unsupported exits remain explicit host failures rather than invented Java
-exceptions or continuation stubs. serviceRepaints is not admitted: its
-synchronous exception to event serialization requires further implementation.
+exceptions or continuation stubs. `Canvas.serviceRepaints()` adds a bounded
+waiter to the same UI lane. When called from an active event callback, the
+servicing paint runs reentrantly and the callback, event lane and parent
+Graphics lease remain suspended until that paint returns. Nested service
+calls retain each parent activation as VM-owned state. Repaint requests made
+after a servicing paint starts remain dirty for a later paint. Waiters,
+batches, parent activations and their Canvas/Graphics references are encoded
+in the scheduler checkpoint profile, validated before restore mutation, and
+included in collection roots. A fresh process restores two nested service
+paints and the later pending repaint. This is local controller evidence; it
+does not establish full MIDP behavior or device conformance.
+
 The collector reclaims unreachable paint records without recycling logical
 IDs; the fixed 64-live-object bound still applies. Collection roots every
 context and owned/queued monitor and preserves aligned monitor storage; see
