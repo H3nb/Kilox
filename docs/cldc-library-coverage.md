@@ -338,7 +338,8 @@ one UTF-16 unit, including NUL or an isolated surrogate. Boolean values use
 insertion accepts a UTF-16 offset from zero through the current length and
 returns the receiver. Inserting a null String contributes `"null"`. An
 offset outside the range throws `StringIndexOutOfBoundsException` before
-changing the buffer.
+changing the buffer. `insert(int, char)` has the same offset bounds and
+inserts exactly one UTF-16 unit.
 The `append(char[])` and `insert(int, char[])` overloads copy the array's code
 units into the buffer; null arrays throw `NullPointerException`. The ranged
 append validates a nonnegative offset and count and the complete source range

@@ -62,6 +62,13 @@ public final class StringBufferCapacityProof {
         } catch (IndexOutOfBoundsException expected) {
             if (small.length() != 12 || small.capacity() != 20) return -15;
         }
+        if (small.insert(8, '\ud800') != small || small.insert(small.length(), 'x') != small) return -16;
+        try {
+            small.insert(15, 'q');
+            return -17;
+        } catch (IndexOutOfBoundsException expected) {
+            // An invalid insertion must preserve existing code units.
+        }
         try {
             new String((StringBuffer) null);
             return -13;
@@ -72,12 +79,14 @@ public final class StringBufferCapacityProof {
     }
 
     private static int continueAfterCheckpoint() {
+        String resized = small.toString();
         if (copied.length() != 3 || copied.capacity() != 19
                 || !saved.equals(source) || saved == source
                 || zero.length() != 0 || zero.capacity() != 0
-                || small.length() != 12 || small.capacity() != 20
-                || small.toString().charAt(8) != 0 || small.toString().charAt(9) != 'a'
-                || small.toString().charAt(10) != 0 || small.toString().charAt(11) != 0) return -3;
+                || small.length() != 14 || small.capacity() != 20
+                || resized.charAt(8) != '\ud800' || resized.charAt(9) != 0
+                || resized.charAt(10) != 'a' || resized.charAt(11) != 0
+                || resized.charAt(12) != 0 || resized.charAt(13) != 'x') return -3;
         small = new StringBuffer(3);
         zero.append('x');
         small.ensureCapacity(-1);

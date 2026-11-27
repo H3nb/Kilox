@@ -102,6 +102,7 @@ pub(super) enum Call {
     EnsureCapacity,
     SetLength,
     InsertString,
+    InsertChar,
     InsertCharArray,
     GetChars,
 }
@@ -121,6 +122,7 @@ const CALLS: &[Call] = &[
     Call::EnsureCapacity,
     Call::SetLength,
     Call::InsertString,
+    Call::InsertChar,
     Call::InsertCharArray,
     Call::GetChars,
 ];
@@ -156,6 +158,7 @@ impl Call {
             Self::EnsureCapacity => (b"ensureCapacity", b"(I)V"),
             Self::SetLength => (b"setLength", b"(I)V"),
             Self::InsertString => (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;"),
+            Self::InsertChar => (b"insert", b"(IC)Ljava/lang/StringBuffer;"),
             Self::InsertCharArray => (b"insert", b"(I[C)Ljava/lang/StringBuffer;"),
             Self::GetChars => (b"getChars", b"(II[CI)V"),
         }
@@ -173,6 +176,7 @@ impl Call {
                 ValueType::Int,
             ],
             Self::InsertString => &[ValueType::Int, ValueType::Reference(ClassId::String)],
+            Self::InsertChar => &[ValueType::Int, ValueType::Int],
             Self::InsertCharArray => &[ValueType::Int, ValueType::Reference(ClassId::CharArray)],
             Self::GetChars => &[
                 ValueType::Int,
@@ -210,8 +214,10 @@ impl Call {
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         class == ClassId::NullPointerException
-            || (matches!(self, Self::InsertString | Self::InsertCharArray)
-                && class == ClassId::StringIndexOutOfBoundsException)
+            || (matches!(
+                self,
+                Self::InsertString | Self::InsertChar | Self::InsertCharArray
+            ) && class == ClassId::StringIndexOutOfBoundsException)
             || (matches!(
                 self,
                 Self::AppendCharArrayRange | Self::GetChars | Self::SetLength
@@ -561,7 +567,7 @@ pub(super) fn uses(program: &IntProgram) -> bool {
 
 fn primitive_units(call: Call, value: Value, scratch: &mut [u16; 65]) -> &[u16] {
     match (call, value) {
-        (Call::AppendChar, Value::Int(value)) => {
+        (Call::AppendChar | Call::InsertChar, Value::Int(value)) => {
             scratch[0] = value as u16;
             &scratch[..1]
         }
@@ -574,7 +580,7 @@ fn primitive_units(call: Call, value: Value, scratch: &mut [u16; 65]) -> &[u16] 
         }
         (Call::AppendInt, Value::Int(value)) => integral::decimal_units(scratch, i64::from(value)),
         (Call::AppendLong, Value::Long(value)) => integral::decimal_units(scratch, value),
-        _ => unreachable!("verified primitive append argument"),
+        _ => unreachable!("verified primitive StringBuffer argument"),
     }
 }
 
@@ -771,6 +777,15 @@ pub(super) fn allocation_need(
                         return None;
                     }
                     return Some(buffer_growth(state, state.capacity_for_length(minimum)));
+                }
+                Call::InsertChar => {
+                    if state
+                        .insertion_offset(frame.stack[receiver_position + 1])
+                        .is_err()
+                    {
+                        return Some(gc::AllocationNeed::Object);
+                    }
+                    1
                 }
                 primitive @ (Call::AppendChar
                 | Call::AppendBoolean
@@ -1131,11 +1146,17 @@ impl IntMachine {
                 Ok(None)
             }
             primitive @ (Call::AppendChar
+            | Call::InsertChar
             | Call::AppendBoolean
             | Call::AppendInt
             | Call::AppendLong) => {
+                let (offset, value) = if primitive == Call::InsertChar {
+                    (state.insertion_offset(args[1])?, args[2])
+                } else {
+                    (state.units.len(), args[1])
+                };
                 let mut scratch = [0; 65];
-                let units = primitive_units(primitive, args[1], &mut scratch);
+                let units = primitive_units(primitive, value, &mut scratch);
                 let capacity = state.capacity_after_addition(units.len())?;
                 self.string_buffer_budget(receiver, capacity)?;
                 let object = heap_object_mut(&mut self.objects, receiver)
@@ -1143,7 +1164,7 @@ impl IntMachine {
                 let ObjectBody::StringBuffer(state) = &mut object.body else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
-                state.insert_with_capacity(state.units.len(), units, capacity)?;
+                state.insert_with_capacity(offset, units, capacity)?;
                 Ok(Some(Value::Object(receiver)))
             }
         }

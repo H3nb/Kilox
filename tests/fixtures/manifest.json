@@ -274,7 +274,7 @@
     {
       "path": "compiled/StringBufferCapacityProof.class",
       "source": "java/StringBufferCapacityProof.java",
-      "source_sha256": "0e2e538a54e488083fe8b9a3598f1d4e5c760708e24a19f4cf76f8d47e1a9e2b",
+      "source_sha256": "2bd6d1c287b7ce617f8cbcf3bdde2e18ba7f1ad484c6e04a015ca78d621f8fb9",
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "license": "GPL-3.0-only",
       "authoring": "Original CLDC StringBuffer capacity, length, insertion, String copy, and recovery fixture.",
@@ -282,10 +282,10 @@
       "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:none -d target/string-buffer-capacity-classes tests/fixtures/java/StringBufferCapacityProof.java; copy StringBufferCapacityProof.class to tests/fixtures/compiled/",
       "class_file_version": "45.3",
       "preverified": false,
-      "bytes": 2437,
-      "sha256": "2eb9914dcd89f17934473c5cec55cd9d87aa2eae83cc828b7b15661540efbcd0",
-      "expected": "answer returns 42 after restoring capacities, constructor and insertion faults, and an independent String snapshot with NUL and an unpaired surrogate. End and interior insertion preserve order, null inserts its literal name, and invalid offsets preserve the buffer. Resizing truncates and pads with NUL, preserves capacity on shrink and leaves contents unchanged on a negative length. Restoration during a pending insertion produces the same final checkpoint. copyAfterPressure returns 42 after the collector frees an unreachable String to make room for the new String's copied units.",
-      "specification": "CLDC 1.1 StringBuffer constructors, length, capacity, ensureCapacity, setLength and insert(int, String), and String(StringBuffer)."
+      "bytes": 2549,
+      "sha256": "a951011c86456ffb483f4d3065a5a9acfa769cceb3a8f3efea6c51f702391c1d",
+      "expected": "answer returns 42 after restoring capacities, constructor and insertion faults, and an independent String snapshot with NUL and an unpaired surrogate. End and interior insertion preserve order, null inserts its literal name, and invalid offsets preserve the buffer. Char insertion retains an isolated surrogate and succeeds at the end. Resizing truncates and pads with NUL, preserves capacity on shrink and leaves contents unchanged on a negative length. Restoration during a pending insertion produces the same final checkpoint. copyAfterPressure returns 42 after the collector frees an unreachable String to make room for the new String's copied units.",
+      "specification": "CLDC 1.1 StringBuffer constructors, length, capacity, ensureCapacity, setLength and insert(int, String/char), and String(StringBuffer)."
     },
     {
       "path": "compiled/StringBufferObjectProof.class",
