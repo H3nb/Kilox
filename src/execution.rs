@@ -4399,7 +4399,8 @@ impl MethodProgram {
                     let base = out.stack.len() - needed;
                     let initialized = if callee.constructor {
                         let receiver = out.stack[base];
-                        if callee.access_flags & 0x0004 != 0
+                        if is_protected_method(callee.access_flags)
+                            && !same_runtime_package(environment, callee.owner, self.owner)
                             && !matches!(receiver, VerificationValue::UninitializedThis(_))
                         {
                             return Err(error(
@@ -9165,6 +9166,7 @@ fn prepare_bundle_program(
                             environment.declared_method(symbolic_owner, name, descriptor);
                         if let Some(method) = declaration {
                             if is_protected_method(method.access_flags)
+                                && !same_runtime_package(&environment, symbolic_owner, owner)
                                 && (!is_constructor
                                     || !environment
                                         .is_constructor_delegation(owner, symbolic_owner))

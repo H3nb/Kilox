@@ -957,9 +957,11 @@ cannot fall back to a bootstrap no-argument constructor. A long argument uses
 one logical operand and two local words, like ordinary typed calls.
 A constructor may delegate through `this(...)` or its direct superclass.
 A package-private constructor requires the same runtime package as the caller.
-A private constructor requires the caller to be its declaring class. Protected
-constructors remain limited to initialization calls with an uninitialized
-`this`.
+A private constructor requires the caller to be its declaring class. A
+protected constructor can initialize a new allocation when the caller and
+declaration share a runtime package. Across runtime packages it requires an
+uninitialized `this` in a legal delegation call under [JVMS Second Edition
+§5.4.4](https://docs.oracle.com/javase/specs/jvms/se6/html/ConstantPool.doc.html).
 The symbolic relationship and receiver token are both checked. Delegation
 initializes the caller's `this`, while allocation-site aliases become usable
 only when the outermost constructor returns. A Throwable's creation trace is

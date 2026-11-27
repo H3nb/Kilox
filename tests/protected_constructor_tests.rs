@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std::io::Write;
+
 use kilox::{
+    archive::PackageArchive,
+    classfile::parse_class,
     execution::{
-        CheckpointError, IntProgram, PackageProgramError, PrepareError, PrepareErrorKind,
-        ReferenceProgramError, SchedulerRunStop, Value,
+        CheckpointError, IntMachine, IntProgram, PackageProgramError, PrepareError,
+        PrepareErrorKind, ReferenceProgramError, SchedulerRunStop, Value,
     },
     session::{CallbackEntry, HeadlessSession, SessionError},
     surface::Surface,
@@ -68,7 +72,7 @@ fn protected_superclass_constructor_completes_once_before_callback_restore() {
 }
 
 #[test]
-fn protected_constructor_cannot_be_a_host_launch_or_a_peer_allocation() {
+fn protected_constructor_admits_same_package_allocations_and_checks_cross_package_receivers() {
     assert!(matches!(
         HeadlessSession::new_for_class(
             JAR,
@@ -85,31 +89,65 @@ fn protected_constructor_cannot_be_a_host_launch_or_a_peer_allocation() {
             })
         )))
     ));
-    let peer = HeadlessSession::new_for_class(
+    let mut peer = HeadlessSession::new_for_class(
         JAR,
         b"ProtectedConstructorPeer",
         &[],
         Surface::new(1, 1, 0).unwrap(),
     )
-    .err();
-    let ordinary = IntProgram::prepare_class_bundle_from_jar(
+    .unwrap();
+    assert_eq!(peer.run(100), SchedulerRunStop::Complete);
+    assert_eq!(peer.scheduler().object_count(), 2);
+    let factory = IntProgram::prepare_class_bundle_from_jar(
         JAR,
         b"ProtectedConstructorBase",
         b"create",
         b"()I",
     )
-    .err();
-    for error in [peer, ordinary.map(SessionError::Program)] {
-        assert!(matches!(
-            error,
-            Some(SessionError::Program(PackageProgramError::Program(
-                ReferenceProgramError::Prepare(PrepareError {
-                    kind: PrepareErrorKind::UnsupportedMethod(
-                        "protected constructor requires superclass initialization"
-                    ),
-                    ..
-                })
-            )))
-        ));
+    .unwrap();
+    let mut factory = IntMachine::new(factory);
+    assert_eq!(factory.run(100), Some(0));
+    assert_eq!(factory.object_count(), 1);
+
+    // Move the original peer into a different package. Its super call stays
+    // legal there, but its separate allocation of the base class does not.
+    let archive = PackageArchive::open(JAR).unwrap();
+    let base = archive
+        .read("ProtectedConstructorBase.class")
+        .unwrap()
+        .unwrap();
+    let mut foreign = archive
+        .read("ProtectedConstructorPeer.class")
+        .unwrap()
+        .unwrap()
+        .into_owned();
+    let name = parse_class(&foreign).unwrap().class_name_bytes().unwrap();
+    let start = name.as_ptr() as usize - foreign.as_ptr() as usize;
+    const FOREIGN: &[u8] = b"outside/ProtectedPeerXXX";
+    assert_eq!(name.len(), FOREIGN.len());
+    foreign[start..start + FOREIGN.len()].copy_from_slice(FOREIGN);
+
+    let mut writer = rawzip::ZipArchiveWriter::new(Vec::new());
+    for (path, bytes) in [
+        ("ProtectedConstructorBase.class", base.as_ref()),
+        ("outside/ProtectedPeerXXX.class", foreign.as_slice()),
+    ] {
+        let (entry, config) = writer.new_file(path).start().unwrap();
+        let mut content = config.wrap(entry);
+        content.write_all(bytes).unwrap();
+        let (entry, descriptor) = content.finish().unwrap();
+        entry.finish(descriptor).unwrap();
     }
+    let foreign_jar = writer.finish().unwrap();
+    assert!(matches!(
+        HeadlessSession::new_for_class(&foreign_jar, FOREIGN, &[], Surface::new(1, 1, 0).unwrap()),
+        Err(SessionError::Program(PackageProgramError::Program(
+            ReferenceProgramError::Prepare(PrepareError {
+                kind: PrepareErrorKind::UnsupportedMethod(
+                    "protected constructor requires superclass initialization"
+                ),
+                ..
+            })
+        )))
+    ));
 }

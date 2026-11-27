@@ -259,8 +259,9 @@ recipe above. The classes are version 45.3 without preverification.
 field to 7. The public constructor of `ProtectedConstructorProof` calls
 that superclass constructor and writes its own field as 9. A protected
 callback changes the child field to 16. The base's static factory and the
-constructor of `ProtectedConstructorPeer` attempt separate protected
-allocations, which the current subset rejects.
+constructor of `ProtectedConstructorPeer` each allocate a separate base
+object in the same runtime package. The test also moves the peer to another
+package to verify that its separate allocation is rejected there.
 
 ```text
 java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/protected-constructor-classes tests/fixtures/java/ProtectedConstructorBase.java tests/fixtures/java/ProtectedConstructorProof.java tests/fixtures/java/ProtectedConstructorPeer.java
