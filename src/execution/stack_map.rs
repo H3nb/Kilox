@@ -2,8 +2,8 @@
 //! Optional legacy StackMap cross-checks for closed-bundle methods.
 
 use super::{
-    error, referenced_class_name, ClassEnvironment, ClassFile, Code, FrameShape, MethodProgram, Op,
-    PrepareError, PrepareErrorKind, VerificationValue,
+    error, is_array_class, referenced_class_name, ClassEnvironment, ClassFile, Code, FrameShape,
+    MethodProgram, Op, PrepareError, PrepareErrorKind, VerificationValue,
 };
 
 pub(super) struct Frame {
@@ -91,9 +91,25 @@ pub(super) fn check(
     method: &MethodProgram,
     declared: &[Frame],
     inferred: &[FrameShape],
+    environment: &ClassEnvironment,
 ) -> Result<(), PrepareError> {
     for (declared, inferred) in declared.iter().zip(inferred) {
-        if declared.locals != inferred.locals || declared.stack != inferred.stack {
+        let locals_match =
+            inferred
+                .locals
+                .iter()
+                .zip(&declared.locals)
+                .all(|(&actual, &expected)| match (actual, expected) {
+                    (Some(actual), Some(expected)) => matches_type(actual, expected, environment),
+                    _ => actual == expected,
+                });
+        let stack_matches = inferred.stack.len() == declared.stack.len()
+            && inferred
+                .stack
+                .iter()
+                .zip(&declared.stack)
+                .all(|(&actual, &expected)| matches_type(actual, expected, environment));
+        if !locals_match || !stack_matches {
             return Err(error(
                 method.instructions[declared.position].pc,
                 PrepareErrorKind::StackMapTypeMismatch,
@@ -101,6 +117,28 @@ pub(super) fn check(
         }
     }
     Ok(())
+}
+
+fn matches_type(
+    actual: VerificationValue,
+    expected: VerificationValue,
+    environment: &ClassEnvironment,
+) -> bool {
+    use VerificationValue::{Null, Reference};
+
+    match (actual, expected) {
+        (Null, Reference(_)) => true,
+        (Reference(actual), Reference(expected)) => {
+            // Legacy CLDC typechecking treats interface targets like Object
+            // for class references. These maps never refine inferred state.
+            environment.is_assignable(actual, expected)
+                || !is_array_class(actual)
+                    && environment
+                        .class(expected)
+                        .is_some_and(|info| info.is_interface)
+        }
+        _ => actual == expected,
+    }
 }
 
 struct Reader<'a, 'method, 'class> {
@@ -193,6 +231,57 @@ mod tests {
     use crate::classfile::{parse_class, Attribute, Constant};
 
     use super::*;
+    use crate::execution::{rms_enumeration, ClassId, ReturnType, ValueType};
+
+    #[test]
+    fn legacy_stack_map_compares_interface_references_without_asserting_a_concrete_type() {
+        let mut class = parse_class(include_bytes!(
+            "../../tests/fixtures/compiled/FloatExecutionProof.class"
+        ))
+        .unwrap();
+        let mut environment = ClassEnvironment::test_environment();
+        rms_enumeration::register_classes(&mut environment);
+        let code = Code {
+            max_stack: 1,
+            max_locals: 1,
+            instructions: &[0x2a, 0xb0],
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let method = MethodProgram::decode_typed(
+            &code,
+            vec![ValueType::Reference(ClassId::Object)],
+            ReturnType::Reference(ClassId::Object),
+            ClassId::User(0),
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+        for (name, expected) in [
+            (
+                b"javax/microedition/rms/RecordEnumeration".as_slice(),
+                Ok(()),
+            ),
+            (
+                b"java/lang/String".as_slice(),
+                Err(PrepareErrorKind::StackMapTypeMismatch),
+            ),
+        ] {
+            let name_index = u16::try_from(class.constant_pool.len()).unwrap();
+            class.constant_pool.push(Constant::Utf8(name));
+            class.constant_pool.push(Constant::Class { name_index });
+            let [high, low] = (name_index + 1).to_be_bytes();
+            let info = [0, 1, 0, 1, 0, 1, 7, high, low, 0, 1, 7, high, low];
+            let frames = decode(&info, &method, &class, &environment).unwrap();
+            assert_eq!(
+                method
+                    .validate_with_environment(&[], &[], &environment, &[], &frames)
+                    .map_err(|error| error.kind),
+                expected,
+            );
+        }
+    }
 
     #[test]
     fn extracts_only_legacy_stack_map_and_rejects_duplicates() {

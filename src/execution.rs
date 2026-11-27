@@ -3065,7 +3065,7 @@ impl MethodProgram {
             environment,
             call_sites,
         )?;
-        stack_map::check(self, stack_map, &inferred)
+        stack_map::check(self, stack_map, &inferred, environment)
     }
 
     /// Validate the method with the same data-flow analysis used at prepare

@@ -892,7 +892,12 @@ arrays remain outside this slice.
 For prepared closed-bundle methods, the optional legacy `StackMap` can be
 checked against the instruction-entry types inferred by the existing verifier.
 Each supplied frame must name an instruction boundary in increasing order.
-Locals and stack entries must match the inferred types exactly. The decoder
+Initialized references are checked from inferred type to declared type. A
+class reference can match an interface declaration under CLDC's historical
+interface assignment rule. Arrays keep their array assignment rules. Null
+matches reference declarations. Primitive categories, uninitialized
+references and empty local slots still require the same verifier type.
+Declared frames do not replace independently inferred state. The decoder
 checks frame counts, word limits, class references and allocation offsets.
 The layout follows the published CLDC typechecker appendix §2.1. The
 [specification map](specification-map.md) records the historical edition gap.
@@ -918,6 +923,7 @@ maps. Other bounded nested `Code` attributes are opaque metadata. In
 particular, `StackMapTable` supplies no types to the legacy verifier. Full
 CLDC preverification and historical error mapping remain outside the
 experimental contract.
+[January 2003 CLDC typechecker manuscript, §3.1.1](https://www.researchgate.net/publication/242481956_CLDC_Byte_Code_Typechecker_Specification)
 [JVMS Second Edition §4.7](https://docs.oracle.com/javase/specs/jvms/se6/html/ClassFile.doc.html)
 
 This path admits public and package-private guest classes and abstract
