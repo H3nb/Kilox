@@ -8,25 +8,27 @@ use kilox::{
 const JAR: &[u8] = include_bytes!("fixtures/graphics-drawing-45_3.jar");
 const CANVAS_JAR: &[u8] = include_bytes!("fixtures/graphics-drawing-canvas-45_3.jar");
 const WHITE: u32 = 0xffff_ffff;
-const LINE: u32 = 0xff11_2233;
 const RECT: u32 = 0xff44_5566;
+const ROUND: u32 = 0xff66_7788;
 const TRIANGLE: u32 = 0xff77_8899;
 const DIAGONAL: u32 = 0xffaa_bbcc;
+const SQUARE_POLICY: u32 = 0xff12_3456;
+const OVAL: u32 = 0xffab_cdef;
 
 fn first_pixels() -> [u32; 42] {
     [
-        WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, RECT, RECT, RECT, RECT, RECT,
-        WHITE, WHITE, RECT, LINE, LINE, RECT, WHITE, WHITE, WHITE, RECT, RECT, RECT, RECT, LINE,
-        WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE,
-        WHITE, WHITE,
+        WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, ROUND, ROUND, ROUND, ROUND, RECT,
+        WHITE, WHITE, ROUND, ROUND, ROUND, ROUND, ROUND, WHITE, WHITE, ROUND, ROUND, ROUND, ROUND,
+        ROUND, WHITE, WHITE, ROUND, ROUND, ROUND, ROUND, ROUND, WHITE, WHITE, WHITE, WHITE, WHITE,
+        WHITE, WHITE, WHITE,
     ]
 }
 
 fn final_pixels() -> [u32; 42] {
     [
-        WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, DIAGONAL, TRIANGLE, RECT, RECT,
-        RECT, WHITE, WHITE, TRIANGLE, DIAGONAL, TRIANGLE, TRIANGLE, TRIANGLE, WHITE, WHITE, RECT,
-        TRIANGLE, DIAGONAL, TRIANGLE, LINE, WHITE, WHITE, WHITE, TRIANGLE, WHITE, DIAGONAL,
+        WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, DIAGONAL, TRIANGLE, ROUND, ROUND,
+        RECT, WHITE, WHITE, TRIANGLE, DIAGONAL, TRIANGLE, TRIANGLE, TRIANGLE, WHITE, WHITE, ROUND,
+        TRIANGLE, DIAGONAL, TRIANGLE, ROUND, WHITE, WHITE, ROUND, TRIANGLE, ROUND, DIAGONAL,
         TRIANGLE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE, WHITE,
     ]
 }
@@ -47,7 +49,7 @@ fn pixels(vm: &IntMachine) -> &[u32] {
 }
 
 #[test]
-fn guest_line_rectangle_and_triangle_use_exact_arguments_and_target_pixels() {
+fn guest_line_rectangles_and_triangle_use_exact_arguments_and_target_pixels() {
     let mut vm = prepare(b"run");
     assert_eq!(vm.run(10_000), Some(42));
     assert_eq!(pixels(&vm), final_pixels());
@@ -56,6 +58,45 @@ fn guest_line_rectangle_and_triangle_use_exact_arguments_and_target_pixels() {
     assert_eq!(pixels(&extreme), &[0xff12_3456; 4]);
     let mut nulls = prepare(b"nullFailures");
     assert_eq!(nulls.run(1_000), Some(3));
+}
+
+#[test]
+fn guest_round_rect_normalizes_diameters_and_preserves_empty_extents() {
+    let mut vm = prepare(b"roundedNormalization");
+    assert_eq!(vm.run(1_000), Some(42));
+    assert_eq!(
+        pixels(&vm),
+        &[
+            SQUARE_POLICY,
+            SQUARE_POLICY,
+            SQUARE_POLICY,
+            WHITE,
+            OVAL,
+            OVAL,
+            WHITE,
+            SQUARE_POLICY,
+            SQUARE_POLICY,
+            SQUARE_POLICY,
+            OVAL,
+            OVAL,
+            OVAL,
+            OVAL,
+            SQUARE_POLICY,
+            SQUARE_POLICY,
+            SQUARE_POLICY,
+            OVAL,
+            OVAL,
+            OVAL,
+            OVAL,
+            SQUARE_POLICY,
+            SQUARE_POLICY,
+            SQUARE_POLICY,
+            WHITE,
+            OVAL,
+            OVAL,
+            WHITE,
+        ]
+    );
 }
 
 #[test]

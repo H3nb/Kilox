@@ -232,6 +232,9 @@ scan position is derived from monotonic object IDs and rebuilt on restore.
 - [LCDUI arcs](graphics-lcdui-contract.md#lcdui-arcs) fill and outline signed
   elliptical sectors. An original fixture restores the image, clip,
   translation and color before a second fill and a solid outline.
+- [LCDUI rounded rectangles](graphics-lcdui-contract.md#lcdui-rounded-rectangle-fill)
+  fill image and screen targets with translated, clipped pixel-center ellipse
+  corners; the original guest fixture checks exact pixels and diameter policy.
 - [JVM wide locals](wp02-execution-contract.md#widened-local-instructions)
   support typed loads, stores and signed 16-bit increments. Standalone and
   scheduler checkpoints restore a live value in local 300 in a fresh process.
@@ -796,9 +799,9 @@ unpublished subset. This is not the complete System class or a general
 native library interface.
 
 The local LCDUI subset now executes standard offscreen Image factories,
-Graphics acquisition, retained color/translation/clip and fillRect, plus
-readback into the guest int[] heap. Exact pixels, target references and state
-survive validated restore and detached forks. Original fresh-process
+Graphics acquisition, retained color/translation/clip, fillRect and
+fillRoundRect, plus readback into the guest int[] heap. Exact pixels, target
+references and state survive validated restore and detached forks. Original fresh-process
 continuations cover drawing, caught native faults and generic/MIDlet callbacks.
 The byte-array Image factory now decodes bounded PNG data into immutable
 pixels, with range/fault checks and GC preflight. Separate processes restore

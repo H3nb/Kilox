@@ -1707,25 +1707,29 @@ exact 64-object cap and collection checkpoints are project test policy.
 The MIDP 2.0 Image API contract states that every pixel in the new mutable
 image is white: [Image API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html).
 
-## Graphics line, rectangle and triangle fixtures
+## Graphics line, rectangle, triangle and rounded rectangle fixtures
 
 `graphics-drawing-45_3.jar` contains only the original `GraphicsDrawingProof`.
 The Canvas archive adds original `GraphicsDrawingCanvas`,
 `GraphicsDrawingMidlet` and project-owned `SessionClock` classes. The separate
 original `api-graphics-drawing` declaration supplies compile-time signatures;
-no API/SDK classes are packaged and earlier fixture inputs remain unchanged.
+no API/SDK classes are packaged.
 
 The application draws a 7x6 image in two phases. The first fills white, then
 uses translation (1,1) and a physical clip at (1,1) sized 5x4. It draws the
 same line forward/backward, a rectangle with width 3 and height 2, a negative
-width no-op, and a zero-size rectangle point. The `finish()` helper is an
-active offscreen checkpoint boundary. The second phase checks retained state,
-fills a six-argument triangle and a point triangle, then draws a diagonal
-between both signed-int coordinate extremes. Return value is `42`; the exact
+width no-op, a zero-size rectangle point, and a clipped translated rounded
+rectangle with 4x4 corner diameters. The `finish()` helper is an active
+offscreen checkpoint boundary. The second phase checks retained state, fills
+a six-argument triangle and a point triangle, then draws a diagonal between
+both signed-int coordinate extremes. Return value is `42`; the exact
 phase/final pixel matrices are literal expectations in
-`graphics_drawing_guest_tests`. Separate `extremeTriangle` creates a 2x2 image
-and fills all four pixels `ff123456` using extreme vertices. `nullFailures`
-catches three NullPointerExceptions, including before no-op geometry.
+`graphics_drawing_guest_tests`, covering both image and Canvas screen targets.
+`roundedNormalization` checks oversized diameters, the backend's square-corner
+policy for a negative diameter, and zero/negative width or height no-ops.
+Separate `extremeTriangle` creates a 2x2 image and fills all four pixels
+`ff123456` using extreme vertices. `nullFailures` catches three
+NullPointerExceptions, including before no-op geometry.
 
 The Canvas runs the same application drawing, with a 10-virtual-nanosecond
 paint suspension between phases. Result changes from 1 to 42. Emulator pause
@@ -1738,8 +1742,8 @@ lifecycle/session bytes. Default solid drawing is the only admitted style.
 
 | Archive | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `graphics-drawing-45_3.jar` | 1753 | `ea15a804a8232ac01d1d085546c41147871bad82b8c2c0068cae1d3074408ab1` |
-| `graphics-drawing-canvas-45_3.jar` | 3601 | `817f859469a169989cf1877495bebc7e92a3e18872ff15f1d00b9de39597c3d8` |
+| `graphics-drawing-45_3.jar` | 1983 | `405fea4e75b42252fc13966aba106321958a73a3b7a764bc76b23128848c5d79` |
+| `graphics-drawing-canvas-45_3.jar` | 3831 | `a10d1a039447f06ea694cd5be52cace5e26cf6c4c30c4b1e99569a650da3b5b0` |
 
 The GPL-3.0-only sources and per-class hashes are recorded in `manifest.json`,
 with all LF-normalized inputs and the exact compiler command. Compilation uses
@@ -1753,10 +1757,11 @@ Python 3.14.4 packages explicit allowlists with ZIP_STORED, fixed 1980-01-01
 timestamps and create_system=0. Class-file version is 45.3, unpreverified.
 The API basis is MIDP 2.0
 [Graphics](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
-drawLine/drawRect/fillTriangle and coordinate/clipping contracts. Diagonal
-sampling, triangle boundary union and expired-use failure remain explicit
-project policies. These local checks imply no device pixel identity, full
-MIDP/Nokia compatibility, certification or implementation-use rights.
+drawLine/drawRect/fillTriangle/fillRoundRect and coordinate/clipping
+contracts. Diagonal sampling, triangle boundary union, rounded-rectangle
+diameter normalization and expired-use failure remain explicit project
+policies. These local checks imply no device pixel identity, full MIDP/Nokia
+compatibility, certification or implementation-use rights.
 
 ## CLDC scalar and char-array fixtures
 

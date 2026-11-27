@@ -18,6 +18,10 @@ public final class GraphicsDrawingProof {
         g.drawRect(0, 0, 3, 2);
         g.drawRect(1, 1, -1, 2);
         g.drawRect(4, 0, 0, 0);
+        g.setColor(0x667788);
+        g.fillRoundRect(-1, 0, 6, 5, 4, 4);
+        g.fillRoundRect(0, 0, 0, 2, 4, 4);
+        g.setColor(0x445566);
     }
 
     public static int second(Graphics g) {
@@ -46,6 +50,20 @@ public final class GraphicsDrawingProof {
         graphics = image.getGraphics();
         graphics.setColor(0x123456);
         graphics.fillTriangle(-2147483648, -2147483648, 2147483647, -2147483648, 0, 2147483647);
+        return 42;
+    }
+
+    public static int roundedNormalization() {
+        image = Image.createImage(7, 4);
+        graphics = image.getGraphics();
+        graphics.setColor(0xffffff);
+        graphics.fillRect(0, 0, 7, 4);
+        graphics.setColor(0x123456);
+        graphics.fillRoundRect(0, 0, 3, 4, -2, 2);
+        graphics.setColor(0xabcdef);
+        graphics.fillRoundRect(3, 0, 4, 4, 99, 99);
+        graphics.fillRoundRect(0, 0, 0, 4, 99, 99);
+        graphics.fillRoundRect(0, 0, 7, -1, 99, 99);
         return 42;
     }
 

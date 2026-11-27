@@ -392,6 +392,25 @@ The original guest fixture restores the first fill, clip, translation and
 color in a fresh process, then fills and outlines clockwise sectors.
 [Arc tests](../tests/arc_drawing_tests.rs)
 
+## LCDUI rounded rectangle fill
+
+`Graphics.fillRoundRect(x, y, width, height, arcWidth, arcHeight)` fills
+with the current color. MIDP 2.0 specifies that nonpositive `width` or
+`height` draws nothing, and defines the two arc dimensions as the horizontal
+and vertical diameters at the four corners. Translation and clipping follow
+the shared `Graphics` state contract above. The [MIDP 2.0 Graphics API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
+does not specify behavior for nonpositive or oversized arc diameters; this
+backend clamps each to its corresponding rectangle extent, and treats a
+normalized zero diameter on either axis as square corners.
+
+Coverage samples pixel centers against the corner ellipse. Each clipped row
+uses an integer ellipse test and binary search for its first covered pixel;
+the opposite edge is mirrored to form one contiguous fill span. Work visits
+only rows in the translated bounds intersected with the clip and pixels in
+that row's visible span. Each covered pixel is composited once, including
+with translucent Nokia drawing colors. The implementation uses widened
+integer arithmetic and no floating-point geometry.
+
 ## Logical dimensions, render resolution, and presentation
 
 - **Logical size** defines guest Canvas/image coordinates, exact image readback,
@@ -469,9 +488,10 @@ remain outside this increment.
 The closed-bundle paths admit exact standard calls to Image.createImage(II),
 createImage(Image,IIIII), createImage([BII), createImage(InputStream),
 createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
-isMutable. Graphics admits fillRect(IIII), drawLine(IIII), drawRect(IIII),
-fillTriangle(IIIIII), fillArc(IIIIII), drawArc(IIIIII), setColor(I), setColor(III),
-setGrayScale(I), translate(II), setClip(IIII), clipRect(IIII), getColor,
+isMutable. Graphics admits fillRect(IIII), fillRoundRect(IIIIII), drawLine(IIII),
+drawRect(IIII), fillTriangle(IIIIII), fillArc(IIIIII), drawArc(IIIIII),
+setColor(I), setColor(III), setGrayScale(I), translate(II), setClip(IIII),
+clipRect(IIII), getColor,
 getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y and
 getClipX/Y/Width/Height, drawImage, drawRegion, copyArea and drawRGB.
 Return descriptors are the standard Image/Graphics references,

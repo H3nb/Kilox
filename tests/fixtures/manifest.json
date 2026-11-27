@@ -3491,7 +3491,7 @@
       "sources": [
         {
           "path": "java/GraphicsDrawingProof.java",
-          "sha256": "92943833eb91b45fb1b21f13adfb375f0158da3b3dea2fd0255e2281b7c724da"
+          "sha256": "aebe60086cfbc63b346d25e97dcc523cd3d95a31247278adcd7897ce7c7701b1"
         },
         {
           "path": "java/GraphicsDrawingCanvas.java",
@@ -3503,7 +3503,7 @@
         },
         {
           "path": "api-graphics-drawing/javax/microedition/lcdui/Graphics.java",
-          "sha256": "1aa700eca0a164cdd3cad980988018e579ef0b9005b7ec9d6bde4698ca33fec3"
+          "sha256": "2f173c4e99ebb43efeb7920ab497d43bca52a74b085a193826ac259b4495fa72"
         },
         {
           "path": "api-lcdui/javax/microedition/lcdui/Image.java",
@@ -3540,16 +3540,16 @@
       "packaging": "python tests/fixtures/generate_graphics_drawing.py target/graphics-drawing-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamps and create_system=0; explicit original application/probe allowlists",
       "class_file_version": "45.3",
       "preverified": false,
-      "specification": "MIDP 2.0 Graphics.drawLine, drawRect, fillTriangle and common coordinates/clipping contracts. Rectangle extent is width+1 by height+1; negative extents draw nothing. fillTriangle includes the connecting lines. Exact solid diagonal sampling, triangle boundary union and expired-paint-use failure are documented project policies. SessionClock.delayNanos is a project-private probe; no MIDP conformance or implementation-use-rights claim.",
+      "specification": "MIDP 2.0 Graphics.drawLine, drawRect, fillTriangle and fillRoundRect, plus common coordinates/clipping contracts. Rectangle outline extent is width+1 by height+1; negative extents draw nothing. fillTriangle includes the connecting lines. Rounded fills use pixel-center ellipse coverage; nonpositive arc diameters normalize to square corners and oversized diameters clamp to the rectangle as local policy. Exact solid diagonal sampling, triangle boundary union and expired-paint-use failure are documented project policies. SessionClock.delayNanos is a project-private probe; no MIDP conformance or implementation-use-rights claim.",
       "classes": [
         {
           "path": "GraphicsDrawingProof.class",
-          "sha256": "f3d0bd07ea1b5c8c73a64fa22c9dd2844d1c4f550ed7311706d5cb86ff907084"
+          "sha256": "491bb4c80ef3e9396b7c9344401e49e7d22c34c95a75e6635c6593cd23fb4b2e"
         }
       ],
-      "bytes": 1753,
-      "sha256": "ea15a804a8232ac01d1d085546c41147871bad82b8c2c0068cae1d3074408ab1",
-      "expected": "GraphicsDrawingProof.run creates one 7x6 mutable image, draws a translated/clipped line twice in reversed order, a rectangle with width3/height2 plus a negative-width no-op and zero-size point, then finishes with a six-argument triangle and extreme signed-int diagonal. It returns42 with the exact phase/final pixel matrices in graphics_drawing_guest_tests. The active finish() entry is a checkpoint boundary. extremeTriangle returns 42 with all four 2x2 pixels ff123456. nullFailures catches three NullPointerExceptions, including negative rectangle geometry."
+      "bytes": 1983,
+      "sha256": "405fea4e75b42252fc13966aba106321958a73a3b7a764bc76b23128848c5d79",
+      "expected": "GraphicsDrawingProof.run creates one 7x6 mutable image, draws a translated/clipped line twice in reversed order, a rectangle with width3/height2 plus a negative-width no-op and zero-size point, then a translated/clipped 6x5 fillRoundRect with 4x4 corner diameters, followed by a six-argument triangle and extreme signed-int diagonal. It returns42 with exact phase/final pixel matrices in graphics_drawing_guest_tests. The active finish() entry is a checkpoint boundary. roundedNormalization checks negative and oversized arc diameters plus zero/negative width and height. extremeTriangle returns 42 with all four 2x2 pixels ff123456. nullFailures catches three NullPointerExceptions, including negative rectangle geometry."
     },
     {
       "path": "graphics-drawing-canvas-45_3.jar",
@@ -3558,7 +3558,7 @@
       "sources": [
         {
           "path": "java/GraphicsDrawingProof.java",
-          "sha256": "92943833eb91b45fb1b21f13adfb375f0158da3b3dea2fd0255e2281b7c724da"
+          "sha256": "aebe60086cfbc63b346d25e97dcc523cd3d95a31247278adcd7897ce7c7701b1"
         },
         {
           "path": "java/GraphicsDrawingCanvas.java",
@@ -3570,7 +3570,7 @@
         },
         {
           "path": "api-graphics-drawing/javax/microedition/lcdui/Graphics.java",
-          "sha256": "1aa700eca0a164cdd3cad980988018e579ef0b9005b7ec9d6bde4698ca33fec3"
+          "sha256": "2f173c4e99ebb43efeb7920ab497d43bca52a74b085a193826ac259b4495fa72"
         },
         {
           "path": "api-lcdui/javax/microedition/lcdui/Image.java",
@@ -3607,11 +3607,11 @@
       "packaging": "python tests/fixtures/generate_graphics_drawing.py target/graphics-drawing-classes; Python 3.14.4 ZIP_STORED, fixed 1980-01-01 timestamps and create_system=0; explicit original application/probe allowlists",
       "class_file_version": "45.3",
       "preverified": false,
-      "specification": "MIDP 2.0 Graphics.drawLine, drawRect, fillTriangle and common coordinates/clipping contracts. Rectangle extent is width+1 by height+1; negative extents draw nothing. fillTriangle includes the connecting lines. Exact solid diagonal sampling, triangle boundary union and expired-paint-use failure are documented project policies. SessionClock.delayNanos is a project-private probe; no MIDP conformance or implementation-use-rights claim.",
+      "specification": "MIDP 2.0 Graphics.drawLine, drawRect, fillTriangle and fillRoundRect, plus common coordinates/clipping contracts. Rectangle outline extent is width+1 by height+1; negative extents draw nothing. fillTriangle includes the connecting lines. Rounded fills use pixel-center ellipse coverage; nonpositive arc diameters normalize to square corners and oversized diameters clamp to the rectangle as local policy. Exact solid diagonal sampling, triangle boundary union and expired-paint-use failure are documented project policies. SessionClock.delayNanos is a project-private probe; no MIDP conformance or implementation-use-rights claim.",
       "classes": [
         {
           "path": "GraphicsDrawingProof.class",
-          "sha256": "f3d0bd07ea1b5c8c73a64fa22c9dd2844d1c4f550ed7311706d5cb86ff907084"
+          "sha256": "491bb4c80ef3e9396b7c9344401e49e7d22c34c95a75e6635c6593cd23fb4b2e"
         },
         {
           "path": "GraphicsDrawingCanvas.class",
@@ -3626,9 +3626,9 @@
           "sha256": "04a049a66b2f3cb1385a64b57a96447354ab4e0de757b4a2fa90b4e310f5ecdb"
         }
       ],
-      "bytes": 3601,
-      "sha256": "817f859469a169989cf1877495bebc7e92a3e18872ff15f1d00b9de39597c3d8",
-      "expected": "The 7x6 Canvas draws the same first phase, saves result 1 and suspends paint for 10 virtual nanoseconds before completing triangle/diagonal and result 42. Exact pixels equal the offscreen fixture. Emulator pause preserves phase1 pixels and time. After paint, keys 1/2/3 deliberately use the retained Graphics for drawLine/drawRect/fillTriangle; each must fail its expired lease before accessing even no-op geometry. Separate producer/restorer processes match complete final lifecycle/session bytes and pixels."
+      "bytes": 3831,
+      "sha256": "a10d1a039447f06ea694cd5be52cace5e26cf6c4c30c4b1e99569a650da3b5b0",
+      "expected": "The 7x6 Canvas draws the same translated/clipped rounded-rectangle first phase as the offscreen fixture, saves result 1 and suspends paint for 10 virtual nanoseconds before completing triangle/diagonal and result 42. Exact pixels equal the offscreen fixture. Emulator pause preserves phase1 pixels and time. After paint, keys 1/2/3 deliberately use the retained Graphics for drawLine/drawRect/fillTriangle; each must fail its expired lease before accessing even no-op geometry. Separate producer/restorer processes match complete final lifecycle/session bytes and pixels."
     },
     {
       "path": "cldc-char-array-45_3.jar",

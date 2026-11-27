@@ -4,6 +4,7 @@ package javax.microedition.lcdui;
 public class Graphics {
     private Graphics() {}
     public native void fillRect(int x, int y, int width, int height);
+    public native void fillRoundRect(int x, int y, int width, int height, int arcWidth, int arcHeight);
     public native void drawLine(int x1, int y1, int x2, int y2);
     public native void drawRect(int x, int y, int width, int height);
     public native void fillTriangle(int x1, int y1, int x2, int y2, int x3, int y3);

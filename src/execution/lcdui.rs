@@ -40,6 +40,7 @@ pub(super) enum LcduiCall {
     Height,
     IsMutable,
     FillRect,
+    FillRoundRect,
     DrawLine,
     DrawRect,
     FillTriangle,
@@ -115,6 +116,9 @@ impl LcduiCall {
             }
             (b"javax/microedition/lcdui/Graphics", b"fillRect", b"(IIII)V", false) => {
                 Some(Self::FillRect)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"fillRoundRect", b"(IIIIII)V", false) => {
+                Some(Self::FillRoundRect)
             }
             (b"javax/microedition/lcdui/Graphics", b"drawLine", b"(IIII)V", false) => {
                 Some(Self::DrawLine)
@@ -248,7 +252,9 @@ impl LcduiCall {
             Self::FillRect | Self::DrawLine | Self::DrawRect | Self::SetClip | Self::ClipRect => {
                 &[Int, Int, Int, Int]
             }
-            Self::FillTriangle | Self::FillArc | Self::DrawArc => &[Int, Int, Int, Int, Int, Int],
+            Self::FillTriangle | Self::FillArc | Self::DrawArc | Self::FillRoundRect => {
+                &[Int, Int, Int, Int, Int, Int]
+            }
             Self::DrawImage => &[Reference(ClassId::Image), Int, Int, Int],
             Self::DrawRegion => &[
                 Reference(ClassId::Image),
@@ -512,6 +518,9 @@ fn draw(call: LcduiCall, graphics: &mut Graphics<'_>, arguments: &[Value]) {
     };
     match call {
         LcduiCall::FillRect => graphics.fill_rect(region(arguments)),
+        LcduiCall::FillRoundRect => {
+            graphics.fill_round_rect(region(arguments), int(arguments[4]), int(arguments[5]))
+        }
         LcduiCall::DrawRect => graphics.draw_rect(region(arguments)),
         LcduiCall::DrawLine => graphics.draw_line(point(0), point(2)),
         LcduiCall::FillTriangle => graphics.fill_triangle(point(0), point(2), point(4)),
@@ -1009,6 +1018,7 @@ impl IntMachine {
                 Ok(None)
             }
             LcduiCall::FillRect
+            | LcduiCall::FillRoundRect
             | LcduiCall::DrawLine
             | LcduiCall::DrawRect
             | LcduiCall::FillTriangle
