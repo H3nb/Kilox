@@ -3047,6 +3047,7 @@ impl MethodProgram {
                                 | ClassId::TextField
                                 | ClassId::ChoiceGroup
                                 | ClassId::NumberFormatException
+                                | ClassId::Timer
                         )
                         && !(vector::generated(self) && method.owner == ClassId::IndexOutOfBoundsException)
                         && !checked_exception::is_class(method.owner)

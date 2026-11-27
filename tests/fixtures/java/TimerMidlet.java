@@ -23,8 +23,14 @@ public final class TimerMidlet extends MIDlet {
         timer.schedule(delayed, 2, 3);
         timer.scheduleAtFixedRate(new TimerProbe(2), 3, 2);
         timer.schedule(new TimerProbe(4), 25);
-        Timer other = new Timer();
-        other.schedule(new TimerProbe(5), 4);
+        Timer other;
+        try {
+            other = new Timer();
+            other.schedule(new TimerProbe(5), 4);
+        } catch (IllegalStateException unexpected) {
+            badRuns++;
+            return;
+        }
         other.schedule(new TimerProbe(4), 6);
 
         TimerProbe cancelled = new TimerProbe(4);
