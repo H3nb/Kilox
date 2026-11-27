@@ -2153,6 +2153,41 @@ These are bounded guest API and recovery observations, not game/device
 qualification, Java certification, full LCDUI, or resolved implementation-use
 rights. Public CI consumes the original committed JAR without ECJ or SDK access.
 
+## MIDP named image resource fixture
+
+`named-image.jar` contains only the original `NamedImageProof` class and two
+package resources. The valid `imageprobe/pixels.png` is the existing original
+`png/rgb8-opaque.png`; `imageprobe/malformed.png` flips its final CRC byte. The
+compile-only Image declaration is not packaged. The guest checks a relative
+name with dot-segment normalization, an absolute JAR-root name, dimensions,
+immutability and exact pixels. It also requires `IOException` for a missing or
+malformed resource and `NullPointerException` for a null name. The integration
+test first drops a 1024x1024 mutable Image so named-image allocation must
+collect its 4 MiB pixel payload. It then checkpoints and restores the decoded
+Image using the existing heap image record.
+
+Normalize and stage the Java source and compile-only declaration under
+`target/named-image-input/`, then compile and package:
+
+```sh
+python -c "from pathlib import Path; source=Path('tests/fixtures'); target=Path('target/named-image-input'); names=['java/NamedImageProof.java','api-named-image/javax/microedition/lcdui/Image.java']; [(target/name).parent.mkdir(parents=True,exist_ok=True) for name in names]; [(target/name).write_bytes((source/name).read_bytes().replace(bytes([13,10]),bytes([10])).replace(bytes([13]),bytes([10]))) for name in names]"
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/named-image-classes target/named-image-input/java/NamedImageProof.java target/named-image-input/api-named-image/javax/microedition/lcdui/Image.java
+python tests/fixtures/generate_named_image.py target/named-image-classes
+```
+
+ECJ 3.26.0 (`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`)
+on Microsoft OpenJDK 17.0.20 produces an unpreverified 45.3 class. Python
+3.14.4 packages a fixed-order, `ZIP_STORED` archive with 1980-01-01 timestamps
+and `create_system=0`. `manifest.json` records normalized Java, API-stub and
+generator hashes, the original PNG and corrupted resource hashes, class/JAR
+hashes and expected results. No API classes or compiler binary are packaged.
+The behavior basis is MIDP 2.0 `Image.createImage(String)` and Application
+Resource Files. Since the static factory does not specify the class anchor for
+relative names, this project resolves them from the guest class containing the
+call. This fixture is not conformance or specification implementation-use
+evidence.
+
 ## Original MIDlet feature-composition fixture
 
 `midlet-composition-45_3.jar` contains only the original GPL-3.0-only

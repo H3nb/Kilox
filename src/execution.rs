@@ -10790,12 +10790,20 @@ impl IntMachine {
         pc: usize,
         owns_monitor: bool,
         context_id: Option<u64>,
+        services: Option<&dyn SessionServiceHandler>,
     ) -> Step {
         let count = call.parameters().len() + usize::from(!call.is_static());
         let start = self.frames[current].stack.len() - count;
         let mut arguments = [Value::Null; MAX_ARGUMENT_SLOTS];
         arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
-        let result = match self.call_lcdui(call, &arguments[..count], context_id) {
+        let caller = self.program.methods[self.frames[current].method].owner;
+        let result = match self.call_lcdui_with_services(
+            call,
+            &arguments[..count],
+            context_id,
+            caller,
+            services,
+        ) {
             Ok(result) => result,
             Err(LcduiFault::Guest(exception)) => {
                 return self.throw_implicit_exception(exception, pc, owns_monitor)
@@ -12304,6 +12312,7 @@ impl IntMachine {
                     instruction.pc,
                     owns_monitor,
                     scheduler.as_ref().map(|c| c.thread_id),
+                    None,
                 );
             }
             if let Some(operation) = self.program.methods[target].native_hook {
@@ -12744,6 +12753,7 @@ impl IntMachine {
                     instruction.pc,
                     owns_monitor,
                     scheduler.as_ref().map(|c| c.thread_id),
+                    None,
                 );
             }
             if let Some(call) = byte_io::native_call(callee) {
@@ -13332,12 +13342,15 @@ impl IntMachine {
             };
         }
         if let Op::Lcdui(call) = instruction.op {
+            let context_id = scheduler.as_ref().map(|context| context.thread_id);
+            let services = scheduler.and_then(|context| context.session_services.as_deref());
             return self.step_lcdui(
                 current,
                 call,
                 instruction.pc,
                 owns_monitor,
-                scheduler.as_ref().map(|c| c.thread_id),
+                context_id,
+                services,
             );
         }
         if instruction.op == Op::ArrayCopy {

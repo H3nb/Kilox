@@ -6267,6 +6267,58 @@
       "sha256": "2db6c1a05f58f44e3aa38775b8d380f2dcab9ce862d1e045b6005bd2d3272959",
       "expected": "readBody returns 42 after checking Connector.open, HTTP GET response status/message/length and bounded input-stream reads. setupDoesNotRequest proves URL inspection does not send. deniedWithoutTransport, rejectsOtherProtocols and rejectsWriteMode check host opt-in and early errors. checkpointedRead stores a partially consumed response; a separate process restores the guest body/cursor and finishes without calling its attached poison transport. All transports are synthetic test adapters; no test makes a network connection.",
       "specification": "Oracle CLDC 1.1 Connector and GCF public API plus MIDP 2.0 HttpConnection public API, especially the setup/connected/closed transition. Original VM behavior fixture, not a Java ME conformance claim."
+    },
+    {
+      "path": "named-image.jar",
+      "source": "java/NamedImageProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original named-resource Image factory fixture and compile-only Image declaration.",
+      "sources": [
+        {
+          "path": "java/NamedImageProof.java",
+          "sha256": "76ec8f860a1def86914e49f2d18cb6d870e78c3b8a5bcdd573c9f96fae16cf69"
+        },
+        {
+          "path": "api-named-image/javax/microedition/lcdui/Image.java",
+          "sha256": "d41cda79cce09238c80da3a2dd546d943ee31e26fd131e618681e676685a752f"
+        },
+        {
+          "path": "generate_named_image.py",
+          "sha256": "7dbed631b81a66847835ec46f7d32dc542217fa7c0d6a3d8c3b34347de776bef"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 Java inputs normalized to LF; source hashes match the ECJ inputs.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/named-image-classes target/named-image-input/java/NamedImageProof.java target/named-image-input/api-named-image/javax/microedition/lcdui/Image.java; python tests/fixtures/generate_named_image.py target/named-image-classes",
+      "packaging": "Python 3.14.4 zipfile ZIP_STORED; explicit file order, 1980-01-01 timestamps and create_system=0.",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "imageprobe/NamedImageProof.class",
+          "bytes": 1076,
+          "sha256": "39aefcdbbcc3bab0840c399614f31d55643eb4288d13082a81981c4113fb0598"
+        }
+      ],
+      "resources": [
+        {
+          "path": "imageprobe/pixels.png",
+          "source": "png/rgb8-opaque.png",
+          "bytes": 75,
+          "sha256": "5c6d15521e287bb45af51a10fd138add16afe22f01b954e75881c83d2767456d"
+        },
+        {
+          "path": "imageprobe/malformed.png",
+          "derived_from": "png/rgb8-opaque.png",
+          "transformation": "XOR the last byte with 1 to corrupt the IEND CRC.",
+          "bytes": 75,
+          "sha256": "b85da32bf11dec9e1812124a1ecf7b777e63883d2dbd0f80e00fdbea9b65f274"
+        }
+      ],
+      "bytes": 1630,
+      "sha256": "9642e27fadca4e6a2abe9f20b3586d685918c8bdf5375daeb106514934d55b96",
+      "expected": "The callback first drops a 1024x1024 mutable image so the named-image preflight must collect its 4 MiB pixel payload. It then loads exact PNG pixels through relative and absolute suite resource names into immutable Images; missing and malformed resources throw IOException, and a null name throws NullPointerException. The decoded image pixels survive checkpoint and restore.",
+      "specification": "MIDP 2.0 JSR 118 Image.createImage(String) and java.lang Application Resource Files. Relative-name class anchor is project policy because the static factory does not name one; not a conformance or implementation-use claim."
     }
   ]
 }

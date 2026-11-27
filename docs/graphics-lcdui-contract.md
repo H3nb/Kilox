@@ -307,10 +307,10 @@ collisions, alpha endpoints/intermediates, filters/Adam7, split IDAT,
 stored/fixed/dynamic DEFLATE, ignored metadata, corruption and bounds. They
 also verify the maximum-pixel RGBA16 row, immutable readback and compositing;
 see the [fixture recipe](../tests/fixtures/README.md#original-png-images).
-The guest byte-array factory below applies the existing image identity and
-aggregate-budget rules to these pixels. Resource/stream factories remain
-unsupported. No encoded bytes or codec state are serialized as part of an
-Image; a separately reachable guest byte array retains its ordinary array state.
+The guest byte-array, input-stream and named-resource factories below apply
+the existing image identity and aggregate-budget rules to these pixels. No
+encoded bytes or codec state are serialized as part of an Image; a separately
+reachable guest byte array retains its ordinary array state.
 
 ## Solid line and rectangle strokes
 
@@ -479,19 +479,19 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-DOTTED strokes, resource-name image factories, high-level screens,
+DOTTED strokes, high-level screens,
 serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
 ## Bounded guest Image/Graphics binding
 
 The closed-bundle paths admit exact standard calls to Image.createImage(II),
-createImage(Image,IIIII), createImage([BII), createImage(InputStream),
-createRGBImage([IIIZ), getGraphics, getRGB([IIIIIII), getWidth, getHeight and
-isMutable. Graphics admits fillRect(IIII), fillRoundRect(IIIIII), drawLine(IIII),
-drawRect(IIII), fillTriangle(IIIIII), fillArc(IIIIII), drawArc(IIIIII),
-setColor(I), setColor(III), setGrayScale(I), translate(II), setClip(IIII),
-clipRect(IIII), getColor,
+createImage(String), createImage(Image,IIIII), createImage([BII),
+createImage(InputStream), createRGBImage([IIIZ), getGraphics,
+getRGB([IIIIIII), getWidth, getHeight and isMutable. Graphics admits
+fillRect(IIII), fillRoundRect(IIIIII), drawLine(IIII), drawRect(IIII),
+fillTriangle(IIIIII), fillArc(IIIIII), drawArc(IIIIII), setColor(I), setColor(III),
+setGrayScale(I), translate(II), setClip(IIII), clipRect(IIII), getColor,
 getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y and
 getClipX/Y/Width/Height, drawImage, drawRegion, copyArea and drawRGB.
 Return descriptors are the standard Image/Graphics references,
@@ -570,6 +570,33 @@ fixtures exercise pre/post-factory and native-fault restoration in separate
 processes, plus pressure collection with a live byte source, unchanged failed
 instructions, immutable readback and drawing.
 
+### Named resource factory
+
+`Image.createImage(String)` resolves a bounded resource from the active suite
+archive and decodes it into a new immutable Image. This subset supports PNG.
+Null names throw `NullPointerException`; missing, unreadable, or malformed
+resources throw `IOException`. Absolute names begin at the JAR root. Relative
+names use the package of the guest class containing the call, then share
+`Class.getResourceAsStream` canonicalization: dot segments collapse, parent
+segments cannot escape the JAR, and class files are not exposed as resources.
+The MIDP 2.0 API refers to `Class.getResourceAsStream` resource rules but does
+not name the class anchor for this static factory; using the invoking guest
+class is project policy.
+
+The allocation safepoint reads the bounded resource to inspect its PNG IHDR
+and estimate pixel pressure while the name remains a guest root. It can
+collect unreachable image payloads before retrying the call. The native call
+re-reads and validates the resource, checks the aggregate image budget,
+decodes it and commits the existing Image record. The operation adds no
+checkpoint state or wire-format fields; restored images retain their decoded
+pixels through the existing heap image record. The original guest fixture
+checks relative/absolute resource names, pixels and immutability, missing and
+malformed resources, a null name and a checkpoint round trip.
+
+[MIDP 2.0 Image.createImage(String)](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html#createImage(java.lang.String))
+and the [Application Resource Files rules](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/java/lang/package-summary.html)
+are the behavior basis. Resource size and pixel limits remain project policy.
+
 ### InputStream factory
 
 `Image.createImage(InputStream)` dispatches the stream's virtual bulk
@@ -595,7 +622,7 @@ then checks pixels, the following stream byte and the resulting checkpoint
 in a fresh process. [Stream image tests](../tests/image_stream_tests.rs)
 
 Encoded factories currently support PNG. Baseline JPEG is an additional
-MIDP 2.1 requirement. The resource-name factory remains open.
+MIDP 2.1 requirement.
 [JSR 118 MIDP 2.1 maintenance change 38](https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf)
 
 ### Graphics state and drawing

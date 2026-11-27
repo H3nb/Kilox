@@ -464,12 +464,12 @@ fn binary_name_to_internal(units: &[u16]) -> Result<Option<Vec<u8>>, ExecutionEr
     Ok(Some(bytes))
 }
 
-fn resource_path(
+pub(super) fn resource_path(
     environment: &ClassEnvironment,
     mut represented: ClassId,
     name: &JavaString,
 ) -> Option<String> {
-    // MIDP 2.1 Application Resource Files. Resolve within the suite namespace.
+    // MIDP 2.0 Application Resource Files. Resolve within the suite namespace.
     let name = String::from_utf16(name.as_units()).ok()?;
     let mut segments = Vec::new();
     let package;

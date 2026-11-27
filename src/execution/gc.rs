@@ -232,6 +232,14 @@ pub(super) fn allocation_need(
                 let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
                 return Some(lcdui::encoded_image_allocation(args, objects));
             }
+            if call == LcduiCall::CreateNamedImage {
+                let count = call.parameters().len();
+                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
+                let caller = program.methods.get(frame.method)?.owner;
+                return Some(lcdui::named_image_allocation(
+                    machine, caller, args, services,
+                ));
+            }
             if call == LcduiCall::CreateImageRegion {
                 let count = call.parameters().len();
                 let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;

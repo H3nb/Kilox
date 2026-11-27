@@ -10,6 +10,7 @@ use crate::graphics::{
     Graphics, GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region, RgbLayout,
 };
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
+use std::borrow::Cow;
 
 pub(super) const MAX_IMAGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 
@@ -31,6 +32,7 @@ pub(super) enum LcduiCall {
     Text(super::font::TextCall),
     StreamImage(super::image_stream::Call),
     CreateImage,
+    CreateNamedImage,
     CreateImageRegion,
     CreateEncodedImage,
     CreateRgbImage,
@@ -82,6 +84,12 @@ impl LcduiCall {
                 b"(II)Ljavax/microedition/lcdui/Image;",
                 true,
             ) => Some(Self::CreateImage),
+            (
+                b"javax/microedition/lcdui/Image",
+                b"createImage",
+                b"(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;",
+                true,
+            ) => Some(Self::CreateNamedImage),
             (
                 b"javax/microedition/lcdui/Image",
                 b"createImage",
@@ -213,6 +221,7 @@ impl LcduiCall {
             self,
             Self::StreamImage(_)
                 | Self::CreateImage
+                | Self::CreateNamedImage
                 | Self::CreateImageRegion
                 | Self::CreateEncodedImage
                 | Self::CreateRgbImage
@@ -226,6 +235,7 @@ impl LcduiCall {
             Self::Text(call) => call.owner(),
             Self::StreamImage(_)
             | Self::CreateImage
+            | Self::CreateNamedImage
             | Self::CreateImageRegion
             | Self::CreateEncodedImage
             | Self::CreateRgbImage
@@ -245,6 +255,7 @@ impl LcduiCall {
             Self::Text(call) => call.parameters(),
             Self::StreamImage(call) => call.parameters(),
             Self::CreateImage | Self::Translate => &[Int, Int],
+            Self::CreateNamedImage => &[Reference(ClassId::String)],
             Self::CreateImageRegion => &[Reference(ClassId::Image), Int, Int, Int, Int, Int],
             Self::CreateEncodedImage => &[Reference(ClassId::ByteArray), Int, Int],
             Self::CreateRgbImage => &[Reference(ClassId::IntArray), Int, Int, Int],
@@ -306,7 +317,10 @@ impl LcduiCall {
                 !self.is_static()
                     || matches!(
                         self,
-                        Self::CreateImageRegion | Self::CreateEncodedImage | Self::CreateRgbImage
+                        Self::CreateImageRegion
+                            | Self::CreateNamedImage
+                            | Self::CreateEncodedImage
+                            | Self::CreateRgbImage
                     )
             }
             ClassId::IllegalArgumentException => matches!(
@@ -322,6 +336,7 @@ impl LcduiCall {
                     | Self::DrawRegion
                     | Self::CopyArea
             ),
+            ClassId::IoException => self == Self::CreateNamedImage,
             ClassId::ArrayIndexOutOfBoundsException => {
                 matches!(
                     self,
@@ -339,6 +354,7 @@ impl LcduiCall {
             Self::Text(call) => call.result(),
             Self::StreamImage(call) => call.result(),
             Self::CreateImage
+            | Self::CreateNamedImage
             | Self::CreateImageRegion
             | Self::CreateEncodedImage
             | Self::CreateRgbImage => Some(ValueType::Reference(ClassId::Image)),
@@ -418,6 +434,59 @@ fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), LcduiFault> {
         *byte = *value as u8;
     }
     RasterImage::png_dimensions(&header).map_err(png_error)
+}
+
+fn named_image_resource<'a>(
+    machine: &IntMachine,
+    caller: ClassId,
+    name: Value,
+    services: Option<&'a dyn super::SessionServiceHandler>,
+) -> Result<Cow<'a, [u8]>, LcduiFault> {
+    if name == Value::Null {
+        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+    }
+    let name = machine.string_value(name).map_err(|error| match error {
+        super::strings::StringFault::Guest(class) => LcduiFault::Guest(class),
+        super::strings::StringFault::Host(reason) => LcduiFault::Host(reason),
+    })?;
+    let path =
+        super::class_reflection::resource_path(&machine.program.class_environment, caller, name)
+            .ok_or(LcduiFault::Guest(ClassId::IoException))?;
+    let services = services.ok_or(LcduiFault::Guest(ClassId::IoException))?;
+    services
+        .read_resource(&path, MAX_ENCODED_PNG_BYTES)
+        .map_err(|_| LcduiFault::Guest(ClassId::IoException))?
+        .ok_or(LcduiFault::Guest(ClassId::IoException))
+}
+
+fn named_image_decode_error(error: PngDecodeError) -> LcduiFault {
+    match error {
+        PngDecodeError::InvalidData | PngDecodeError::DecoderInvariant => {
+            LcduiFault::Guest(ClassId::IoException)
+        }
+        PngDecodeError::LimitsExceeded => ExecutionError::ImageLimitExceeded.into(),
+        PngDecodeError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+    }
+}
+
+fn named_image_dimensions(source: &[u8]) -> Result<(u32, u32), LcduiFault> {
+    RasterImage::png_dimensions(source).map_err(named_image_decode_error)
+}
+
+pub(super) fn named_image_allocation(
+    machine: &IntMachine,
+    caller: ClassId,
+    arguments: &[Value],
+    services: Option<&dyn super::SessionServiceHandler>,
+) -> super::gc::AllocationNeed {
+    let dimensions = named_image_resource(machine, caller, arguments[0], services)
+        .and_then(|source| named_image_dimensions(&source));
+    match dimensions {
+        Ok((width, height)) => {
+            super::gc::AllocationNeed::Image(width as usize * height as usize * 4)
+        }
+        Err(_) => super::gc::AllocationNeed::Object,
+    }
 }
 
 struct RegionImageRequest {
@@ -729,6 +798,17 @@ impl IntMachine {
         arguments: &[Value],
         context_id: Option<u64>,
     ) -> Result<Option<Value>, LcduiFault> {
+        self.call_lcdui_with_services(call, arguments, context_id, ClassId::Object, None)
+    }
+
+    pub(super) fn call_lcdui_with_services(
+        &mut self,
+        call: LcduiCall,
+        arguments: &[Value],
+        context_id: Option<u64>,
+        caller: ClassId,
+        services: Option<&dyn super::SessionServiceHandler>,
+    ) -> Result<Option<Value>, LcduiFault> {
         if let LcduiCall::StreamImage(call) = call {
             return self.call_image_stream(call, arguments);
         }
@@ -750,6 +830,16 @@ impl IntMachine {
                 .map_err(|_| ExecutionError::AllocationFailed)?;
             encoded.extend(source.iter().map(|byte| *byte as u8));
             let image = RasterImage::from_png(&encoded).map_err(png_error)?;
+            return Ok(Some(
+                self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
+            ));
+        }
+        if call == LcduiCall::CreateNamedImage {
+            let encoded = named_image_resource(self, caller, arguments[0], services)?;
+            let (width, height) = named_image_dimensions(&encoded)?;
+            self.check_image_budget(width as i32, height as i32)?;
+            self.reserve_lcdui_object()?;
+            let image = RasterImage::from_png(&encoded).map_err(named_image_decode_error)?;
             return Ok(Some(
                 self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
             ));
