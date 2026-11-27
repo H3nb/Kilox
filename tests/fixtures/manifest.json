@@ -5561,6 +5561,23 @@
       "specification": "CLDC 1.1 Throwable.toString uses the runtime class name and, when getMessage is non-null, appends colon-space plus the result of virtual getMessage; see https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html. Also CLDC 1.1 IOException and EOFException constructors and JVMS Second Edition exception table matching."
     },
     {
+      "path": "compiled/ThrowablePrintStackTraceProof.class",
+      "source": "java/ThrowablePrintStackTraceProof.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored CLDC Throwable.printStackTrace guest and checkpoint fixture.",
+      "source_sha256": "f44f278bf37ea822e1684a98799d735ed7881aeb07a7f1e0f980161df31a3eff",
+      "source_sha256_normalization": "UTF-8 source normalized to LF; identical to compiler input",
+      "compiler_input_note": "ECJ uses the installed OpenJDK public API signatures for compilation. Only the original guest class is included; no platform class files are packaged.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/throwable-trace-classes tests/fixtures/java/ThrowablePrintStackTraceProof.java; copy target/throwable-trace-classes/ThrowablePrintStackTraceProof.class tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 464,
+      "sha256": "e3d620548b7c9cfc1e64b62473baff61ed648b59bf37c76e8d7aeca948e6181c",
+      "expected": "answer()I returns 42; standard error contains java.io.IOException: broken followed by the recorded raise and answer creation frames, while standard output remains empty. A fresh process restores after the header and emits the remaining trace with the same Throwable creation trace.",
+      "specification": "CLDC 1.1 Throwable.printStackTrace() prints the Throwable and backtrace to System.err, with the first line from toString(); the backtrace format is implementation-dependent. CLDC 1.1 System.err is the standard error stream. JVMS Second Edition exception table and abrupt completion behavior. Original execution evidence, not preverification, conformance, or rights clearance."
+    },
+    {
       "path": "compiled/CapacityMidlet.class",
       "source": "java/CapacityMidlet.java",
       "license": "GPL-3.0-only",

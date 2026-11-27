@@ -2,10 +2,13 @@
 //! CLDC exception constructors and Throwable message/description methods.
 
 use super::*;
+use crate::class_library::integral;
 
 const GET_MESSAGE: &[u8] = b"getMessage";
 const TO_STRING: &[u8] = b"toString";
 const DESCRIPTION_DESCRIPTOR: &[u8] = b"()Ljava/lang/String;";
+const PRINT_STACK_TRACE: &[u8] = b"printStackTrace";
+const VOID_DESCRIPTOR: &[u8] = b"()V";
 const MESSAGE_CONSTRUCTOR: &[u8] = b"(Ljava/lang/String;)V";
 const NO_SUCH_ELEMENT: &[u8] = b"java/util/NoSuchElementException";
 const EMPTY_STACK: &[u8] = b"java/util/EmptyStackException";
@@ -33,7 +36,8 @@ pub(super) fn is_getter(name: &[u8], descriptor: &[u8]) -> bool {
 }
 
 pub(super) fn is_dispatch_method(name: &[u8], descriptor: &[u8]) -> bool {
-    descriptor == DESCRIPTION_DESCRIPTOR && matches!(name, GET_MESSAGE | TO_STRING)
+    (descriptor == DESCRIPTION_DESCRIPTOR && matches!(name, GET_MESSAGE | TO_STRING))
+        || (name == PRINT_STACK_TRACE && descriptor == VOID_DESCRIPTOR)
 }
 
 pub(super) fn is_generated_method(method: &MethodProgram) -> bool {
@@ -131,6 +135,12 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
                 access_flags: 0x0001,
                 program_method: None,
             },
+            MethodDeclaration {
+                name: PRINT_STACK_TRACE.to_vec(),
+                descriptor: VOID_DESCRIPTOR.to_vec(),
+                access_flags: 0x0001,
+                program_method: None,
+            },
         ]);
 }
 
@@ -210,6 +220,25 @@ pub(super) fn enqueue(
             class_reflection::ensure_field(queue.environment, queue.fields, pc)?;
             let call_site = message_call_site(queue, pc)?;
             to_string(call_site)
+        } else if declaration.name == PRINT_STACK_TRACE && declaration.descriptor == VOID_DESCRIPTOR
+        {
+            let to_string = byte_io::virtual_site(
+                queue,
+                ClassId::Throwable,
+                TO_STRING,
+                DESCRIPTION_DESCRIPTOR,
+                pc,
+            )?;
+            let println = byte_io::virtual_site(
+                queue,
+                ClassId::PrintStream,
+                b"println",
+                b"(Ljava/lang/String;)V",
+                pc,
+            )?;
+            let error_field = print_stream::standard_error_field(queue.environment, queue.fields)
+                .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedField))?;
+            print_stack_trace(error_field, to_string, println)
         } else {
             return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
         }
@@ -371,5 +400,199 @@ fn to_string(message_call_site: usize) -> MethodProgram {
         exception_handlers: Vec::new(),
         native_hook: None,
         switches: Vec::new(),
+    }
+}
+
+fn print_stack_trace(error_field: usize, to_string: usize, println: usize) -> MethodProgram {
+    let ops = [
+        Op::GetStatic(error_field),
+        Op::LoadReference(0),
+        Op::CallInstance(to_string),
+        Op::CallInstance(println),
+        Op::LoadReference(0),
+        Op::ThrowableTraceLength,
+        Op::StoreInt(1),
+        Op::LoadInt(1),
+        Op::ZeroBranch(Comparison::Equal, 16),
+        Op::Increment(1, -1),
+        Op::GetStatic(error_field),
+        Op::LoadReference(0),
+        Op::LoadInt(1),
+        Op::ThrowableTraceFrame,
+        Op::CallInstance(println),
+        Op::Goto(7),
+        Op::ReturnVoid,
+    ];
+    MethodProgram {
+        instructions: ops
+            .into_iter()
+            .enumerate()
+            .map(|(pc, op)| Instruction { pc, op })
+            .collect(),
+        code_len: 17,
+        max_stack: 3,
+        max_locals: 2,
+        parameters: Vec::new(),
+        return_type: ReturnType::Void,
+        owner: ClassId::Throwable,
+        access_flags: 0x0001,
+        is_static: false,
+        constructor: false,
+        name: PRINT_STACK_TRACE.to_vec(),
+        descriptor: VOID_DESCRIPTOR.to_vec(),
+        exception_handlers: Vec::new(),
+        native_hook: None,
+        switches: Vec::new(),
+    }
+}
+
+fn trace_frame_text(
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+    id: ObjectId,
+    index: usize,
+) -> Result<JavaString, ExecutionError> {
+    let object = heap_object(objects, id).ok_or(ExecutionError::InvalidHeapState)?;
+    if !program.class_environment.is_throwable(object.class) {
+        return Err(ExecutionError::InvalidHeapState);
+    }
+    let frame = object
+        .throwable_trace
+        .as_deref()
+        .and_then(|trace| trace.get(index))
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let method = program
+        .methods
+        .get(usize::from(frame.method_id))
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let class_name = JavaString::from_modified_utf8(
+        program
+            .class_environment
+            .class_name(method.owner)
+            .ok_or(ExecutionError::InvalidHeapState)?,
+    )
+    .map_err(|_| ExecutionError::InvalidHeapState)?;
+    let method_name = JavaString::from_modified_utf8(&method.name)
+        .map_err(|_| ExecutionError::InvalidHeapState)?;
+    let mut decimal = [0u16; 65];
+    let pc_value = i64::try_from(frame.pc).map_err(|_| ExecutionError::InvalidHeapState)?;
+    let pc = integral::decimal_units(&mut decimal, pc_value);
+    let length = 10usize
+        .checked_add(class_name.as_units().len())
+        .and_then(|length| length.checked_add(method_name.as_units().len()))
+        .and_then(|length| length.checked_add(pc.len()))
+        .filter(|length| {
+            length
+                .checked_mul(2)
+                .is_some_and(|bytes| bytes <= strings::MAX_STRING_BYTES)
+        })
+        .ok_or(ExecutionError::ArrayLimitExceeded)?;
+    let mut units = Vec::new();
+    units
+        .try_reserve_exact(length)
+        .map_err(|_| ExecutionError::AllocationFailed)?;
+    units.extend([b'\t' as u16, b'a' as u16, b't' as u16, b' ' as u16]);
+    units.extend(class_name.as_units().iter().map(|&unit| {
+        if unit == b'/' as u16 {
+            b'.' as u16
+        } else {
+            unit
+        }
+    }));
+    units.push(b'.' as u16);
+    units.extend_from_slice(method_name.as_units());
+    units.extend([b'(' as u16, b'p' as u16, b'c' as u16, b' ' as u16]);
+    units.extend_from_slice(pc);
+    units.push(b')' as u16);
+    JavaString::from_owned_units(units).map_err(|_| ExecutionError::InvalidHeapState)
+}
+
+pub(super) fn trace_frame_allocation_need(
+    machine: &IntMachine,
+    frame: &IntFrame,
+) -> Option<gc::AllocationNeed> {
+    let start = frame.stack.len().checked_sub(2)?;
+    let Value::Object(id) = frame.stack[start] else {
+        return Some(gc::AllocationNeed::Object);
+    };
+    let Value::Int(index) = frame.stack[start + 1] else {
+        return Some(gc::AllocationNeed::Object);
+    };
+    let text = trace_frame_text(
+        &machine.program,
+        &machine.objects,
+        id,
+        usize::try_from(index).ok()?,
+    )
+    .ok()?;
+    Some(gc::AllocationNeed::String(text.as_units().len() * 2))
+}
+
+pub(super) fn step_trace(machine: &mut IntMachine, current: usize, op: Op) -> Step {
+    match op {
+        Op::ThrowableTraceLength => {
+            let Some(Value::Object(id)) = machine.frames[current].stack.last().copied() else {
+                machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
+                return Step::Failed(ExecutionError::InvalidHeapState);
+            };
+            let trace_length = heap_object(&machine.objects, id)
+                .filter(|object| machine.program.class_environment.is_throwable(object.class))
+                .and_then(|object| object.throwable_trace.as_deref())
+                .map(<[ThrowableTraceFrame]>::len)
+                .filter(|&length| length <= MAX_FRAMES)
+                .and_then(|length| i32::try_from(length).ok());
+            let Some(trace_length) = trace_length else {
+                machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
+                return Step::Failed(ExecutionError::InvalidHeapState);
+            };
+            let frame = &mut machine.frames[current];
+            frame.stack.pop();
+            frame.stack.push(Value::Int(trace_length));
+            frame.position += 1;
+            Step::Advanced {
+                next_pc: machine.pc(),
+            }
+        }
+        Op::ThrowableTraceFrame => {
+            let Some(start) = machine.frames[current].stack.len().checked_sub(2) else {
+                machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
+                return Step::Failed(ExecutionError::InvalidHeapState);
+            };
+            let receiver = machine.frames[current].stack[start];
+            let index = machine.frames[current].stack[start + 1];
+            let (Value::Object(id), Value::Int(index)) = (receiver, index) else {
+                machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
+                return Step::Failed(ExecutionError::InvalidHeapState);
+            };
+            let text = match usize::try_from(index)
+                .ok()
+                .ok_or(ExecutionError::InvalidHeapState)
+                .and_then(|index| trace_frame_text(&machine.program, &machine.objects, id, index))
+            {
+                Ok(text) => text,
+                Err(reason) => {
+                    machine.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let value = match machine.allocate_string(text, false) {
+                Ok(id) => Value::Object(id),
+                Err(StringFault::Host(reason)) => {
+                    machine.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+                Err(StringFault::Guest(class)) => {
+                    return machine.throw_implicit_exception(class, machine.pc(), false)
+                }
+            };
+            let frame = &mut machine.frames[current];
+            frame.stack.truncate(start);
+            frame.stack.push(value);
+            frame.position += 1;
+            Step::Advanced {
+                next_pc: machine.pc(),
+            }
+        }
+        _ => unreachable!("Throwable trace operation"),
     }
 }

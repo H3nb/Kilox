@@ -713,6 +713,27 @@ RuntimeException, and NullPointerException API contracts. These historical
 sources do not resolve final CLDC text or specification-use terms. The fixture
 does not establish CLDC compatibility, certification, or rights clearance.
 
+### CLDC 1.1 `Throwable.printStackTrace()` slice
+
+`ThrowablePrintStackTraceProof.java` is an original GPL-3.0-only fixture that
+constructs an `IOException` in `raise()`, catches it in `answer()`, and calls
+only `printStackTrace()`. Its constant pool does not mention `System` or
+`PrintStream`, so preparation must provide the standard error stream for the
+Throwable API call. ECJ 3.26.0 (`v20210609-0549`, compiler SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) on
+Microsoft OpenJDK 17.0.20 compiles it using `-1.3 -g:none -warn:-unused
+-warn:-serial`. The resulting single class is version 45.3 and unpreverified;
+no platform class files are included.
+
+The guest test checks the `toString()` header and the stored creation trace on
+`System.err`, with `System.out` remaining empty. It checkpoints after the header
+and resumes in a fresh process to complete the trace. The local deterministic
+frame form is `\tat <binary-name>.<method>(pc <n>)`, with the throw site first;
+CLDC 1.1 leaves frame formatting implementation-dependent. This is bounded
+execution and restore evidence, not CLDC preverification or conformance. The
+compiler command, expected result and fixture hashes are in
+[`manifest.json`](manifest.json).
+
 ### W20 `MonitorProof.class` (explicit monitor scheduling)
 
 `MonitorProof.java` is an original GPL-3.0-only fixture compiled with the

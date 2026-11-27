@@ -706,6 +706,15 @@ The [guest fixture](../tests/print_stream_tests.rs) resumes a custom wrapped
 stream after its first byte in a fresh process. It checks both standard
 streams, virtual writes, the latched error, and close after a failed flush.
 
+The local `Throwable.printStackTrace()` slice writes its first line from the
+virtual `toString()` result, then renders the Throwable's stored creation trace
+through the guest `System.err.println(String)` path. Trace frames appear from
+throw site outwards as `\tat <binary-name>.<method>(pc <n>)`; source/line info
+is not retained in this fixture. CLDC 1.1 leaves backtrace format
+implementation-dependent. The two streams and their bounded output buffers
+keep distinct identities and bytes through checkpoint/restore; the VM does
+not write to host stderr.
+
 ## System properties and identity
 
 `System.getProperty` exposes Kilox's emulated platform name, CLDC-1.1,
@@ -944,7 +953,7 @@ the floating operations. [CLDC 1.1 Math](https://docs.oracle.com/javame/config/c
 | Scope / primary API | Required behavior and current integration boundary |
 | --- | --- |
 | [Object](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Object.html) / [Class](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Class.html) | The local [Class binding](#class-reflection-and-suite-resources) provides type queries, closed-bundle lookup, no-argument construction and packaged resources. Additional platform constructors, static synchronization and object identity contracts still need integration. |
-| [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage and toString. The checked I/O exceptions, InstantiationException and IllegalAccessException have String constructors. The remaining String constructors and printStackTrace are unbound. printStackTrace needs System.err and guest output policy. Most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
+| [Throwable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Throwable.html) and errors/exceptions | Closed bundles bind getMessage and toString. The checked I/O exceptions, InstantiationException and IllegalAccessException have String constructors. `printStackTrace()V` writes virtual `toString()` and the stored creation trace through the distinct guest `System.err` PrintStream; frame formatting is deterministic project policy because CLDC 1.1 leaves it implementation-dependent. An original guest test checkpoints after the first line and resumes in a fresh process. Other Throwable constructors and most error types remain absent, including guest OutOfMemoryError on host allocation exhaustion. |
 | [Thread](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Thread.html) / [Runnable](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runnable.html) | Associate VM contexts with live guest Thread identities, targets, names, priorities and lifecycle; preserve them through GC/restore. start must reject repeat starts and dispatch run virtually. Object wait/notify need ownership checks, complete monitor release/reacquisition and interrupt handling; sleep retains monitors. Private scheduler operations are prerequisites, not these guest methods. See the [concurrency contract](wp05-concurrency-contract.md). |
 | [System](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/System.html) / [Runtime](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Runtime.html) | Package sessions bind currentTimeMillis through the [session clock](architecture.md#11-time-replay-and-persistent-storage). System.gc runs the VM collector. See [System properties and identity](#system-properties-and-identity) and [standard output](#printstream-and-standard-output) for the bound services. Runtime object methods, memory accounting and profile-specific exit behavior remain pending. |
 | [Float](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Float.html) / [Double](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/Double.html) | Scalar floating execution, [Math](#scalar-math), static Float and Double text conversion, and the four static CLDC bit conversions are bound. Float/Double wrapper object methods, including equality and hashing, remain outside the current binding. |

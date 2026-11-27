@@ -513,7 +513,7 @@ java.lang.Thread	method	yield	()V	public static			none	missing
 java.lang.Throwable	constructor	<init>	()V	public			bootstrap-constructor	partial
 java.lang.Throwable	constructor	<init>	(Ljava/lang/String;)V	public			none	missing
 java.lang.Throwable	method	getMessage	()Ljava/lang/String;	public			throwable-detail-message	partial
-java.lang.Throwable	method	printStackTrace	()V	public			none	missing
+java.lang.Throwable	method	printStackTrace	()V	public			throwable-print-stack-trace	partial
 java.lang.Throwable	method	toString	()Ljava/lang/String;	public			none	missing
 java.lang.VirtualMachineError	constructor	<init>	()V	public			none	missing
 java.lang.VirtualMachineError	constructor	<init>	(Ljava/lang/String;)V	public			none	missing

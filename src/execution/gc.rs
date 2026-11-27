@@ -138,6 +138,7 @@ pub(super) fn allocation_need(
             kind,
             *frame.stack.last()?,
         )),
+        Op::ThrowableTraceFrame => checked_exception::trace_frame_allocation_need(machine, frame),
         Op::StringLiteral(index) => Some(AllocationNeed::String(
             program.string_literals.get(index)?.as_units().len() * 2,
         )),

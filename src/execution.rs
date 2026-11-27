@@ -832,6 +832,8 @@ enum Op {
     DataInputDecode(data_input::Decode),
     DataOutputEncode(data_output::Encode),
     PrintEncode(print_stream::Encoding),
+    ThrowableTraceLength,
+    ThrowableTraceFrame,
     JavaThread(ThreadCall),
     ThreadInit(ThreadConstructor),
     GameCanvas(GameCanvasCall),
@@ -3532,6 +3534,31 @@ impl MethodProgram {
                     }
                     out.stack
                         .push(VerificationValue::Reference(ClassId::ByteArray));
+                    vec![index + 1]
+                }
+                Op::ThrowableTraceLength => {
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(ClassId::Throwable),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Int);
+                    vec![index + 1]
+                }
+                Op::ThrowableTraceFrame => {
+                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int
+                        || !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            ValueType::Reference(ClassId::Throwable),
+                            environment,
+                        )
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack
+                        .push(VerificationValue::Reference(ClassId::String));
                     vec![index + 1]
                 }
                 Op::JavaThread(call) => {
@@ -12620,6 +12647,12 @@ impl IntMachine {
                 .and_then(|context| context.session_services.as_deref());
             return self.step_class(current, call, instruction.pc, owns_monitor, services);
         }
+        if matches!(
+            instruction.op,
+            Op::ThrowableTraceLength | Op::ThrowableTraceFrame
+        ) {
+            return checked_exception::step_trace(self, current, instruction.op);
+        }
         if let Op::RmsCall(call) = instruction.op {
             let services = scheduler
                 .as_mut()
@@ -14112,6 +14145,8 @@ impl IntMachine {
             | Op::DataInputDecode(_)
             | Op::DataOutputEncode(_)
             | Op::PrintEncode(_)
+            | Op::ThrowableTraceLength
+            | Op::ThrowableTraceFrame
             | Op::JavaThread(_)
             | Op::ThreadInit(_)
             | Op::GameCanvas(_)

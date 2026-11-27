@@ -14,6 +14,9 @@ const OUTPUT_DESCRIPTOR: &[u8] = b"Ljava/io/OutputStream;";
 const CONSTRUCTOR: &[u8] = b"(Ljava/io/OutputStream;)V";
 const STANDARD_NAMES: [&[u8]; 2] = [b"out", b"err"];
 const RANGE: &[u8] = b"([BII)V";
+const THROWABLE_NAME: &[u8] = b"java/lang/Throwable";
+const TRACE_METHOD: &[u8] = b"printStackTrace";
+const TRACE_DESCRIPTOR: &[u8] = b"()V";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Encoding {
@@ -65,11 +68,53 @@ pub(super) fn has_layout(environment: &ClassEnvironment) -> bool {
         .is_some_and(|info| info.instance_field_count == 3)
 }
 
+fn throwable_type_name<'a>(classes: &[ClassFile<'a>], mut name: &'a [u8]) -> bool {
+    for _ in 0..=classes.len() {
+        if name == THROWABLE_NAME || name.ends_with(b"Exception") || name.ends_with(b"Error") {
+            return true;
+        }
+        let Some(class) = classes
+            .iter()
+            .find(|class| class.class_name_bytes() == Some(name))
+        else {
+            return false;
+        };
+        let Ok(parent) = referenced_class_name(class, class.super_class, 0) else {
+            return false;
+        };
+        name = parent;
+    }
+    false
+}
+
+fn stack_trace_referenced(classes: &[ClassFile<'_>]) -> bool {
+    classes.iter().any(|class| {
+        class
+            .constant_pool
+            .iter()
+            .enumerate()
+            .any(|(index, constant)| {
+                matches!(constant, Constant::Methodref { .. })
+                    && method_reference(class, index as u16, 0).is_ok_and(
+                        |(owner, name, descriptor)| {
+                            name == TRACE_METHOD
+                                && descriptor == TRACE_DESCRIPTOR
+                                && throwable_type_name(classes, owner)
+                        },
+                    )
+            })
+    })
+}
+
 pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
-    let referenced = classes.iter().any(|class| class.constant_pool.iter().any(|constant| {
-        matches!(constant, Constant::Utf8(bytes)
-            if *bytes == STREAM_NAME || bytes.windows(STREAM_DESCRIPTOR.len()).any(|part| part == STREAM_DESCRIPTOR))
-    }));
+    let stack_trace = stack_trace_referenced(classes);
+    let referenced = stack_trace
+        || classes.iter().any(|class| {
+            class.constant_pool.iter().any(|constant| {
+                matches!(constant, Constant::Utf8(bytes)
+                    if *bytes == STREAM_NAME || bytes.windows(STREAM_DESCRIPTOR.len()).any(|part| part == STREAM_DESCRIPTOR))
+            })
+        });
     if !referenced {
         return;
     }
@@ -90,22 +135,23 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
     }
     register_class(environment, STREAM, STREAM_NAME, OUTPUT, 1, methods);
 
-    let standard = classes.iter().any(|class| {
-        class
-            .constant_pool
-            .iter()
-            .enumerate()
-            .any(|(index, entry)| {
-                matches!(entry, Constant::Fieldref { .. })
-                    && field_reference(class, index as u16, 0).is_ok_and(
-                        |(owner, name, descriptor)| {
-                            owner == SYSTEM_NAME
-                                && STANDARD_NAMES.contains(&name)
-                                && descriptor == STREAM_DESCRIPTOR
-                        },
-                    )
-            })
-    });
+    let standard = stack_trace
+        || classes.iter().any(|class| {
+            class
+                .constant_pool
+                .iter()
+                .enumerate()
+                .any(|(index, entry)| {
+                    matches!(entry, Constant::Fieldref { .. })
+                        && field_reference(class, index as u16, 0).is_ok_and(
+                            |(owner, name, descriptor)| {
+                                owner == SYSTEM_NAME
+                                    && STANDARD_NAMES.contains(&name)
+                                    && descriptor == STREAM_DESCRIPTOR
+                            },
+                        )
+                })
+        });
     if standard {
         register_class(
             environment,
@@ -472,6 +518,15 @@ pub(super) fn install_standard(vm: &mut IntMachine) -> Result<(), ExecutionError
         vm.static_fields[slot] = Value::Object(stream);
     }
     Ok(())
+}
+
+pub(super) fn standard_error_field(
+    environment: &ClassEnvironment,
+    fields: &[FieldProgram],
+) -> Option<usize> {
+    environment
+        .resolve_field(fields, SYSTEM, b"err", STREAM_DESCRIPTOR)
+        .filter(|&field| fields[field].is_static)
 }
 
 pub(super) fn valid_instance(environment: &ClassEnvironment, object: &ObjectRecord) -> bool {
