@@ -29,7 +29,7 @@ const HTTP_CONNECTION_NAME: &[u8] = b"javax/microedition/io/HttpConnection";
 const IMPLEMENTATION_NAME: &[u8] = b"kilox/internal/HttpConnectionImpl";
 const CONNECTOR_NAME: &[u8] = b"javax/microedition/io/Connector";
 const INPUT_STREAM_NAME: &[u8] = b"kilox/internal/HttpInputStream";
-const NOT_FOUND_NAME: &[u8] = b"javax/microedition/io/ConnectionNotFoundException";
+pub(super) const NOT_FOUND_NAME: &[u8] = b"javax/microedition/io/ConnectionNotFoundException";
 const SECURITY_NAME: &[u8] = b"java/lang/SecurityException";
 
 pub(super) const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
@@ -315,7 +315,7 @@ pub(super) fn referenced(classes: &[ClassFile<'_>]) -> bool {
         CONTENT_CONNECTION_NAME,
         HTTP_CONNECTION_NAME,
         CONNECTOR_NAME,
-        b"javax/microedition/io/ConnectionNotFoundException",
+        NOT_FOUND_NAME,
     ];
     classes.iter().any(|class| {
         class.constant_pool.iter().any(|constant| match constant {
@@ -459,15 +459,6 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             false,
             false,
         ),
-        (
-            NOT_FOUND,
-            NOT_FOUND_NAME,
-            Some(ClassId::IoException),
-            Vec::new(),
-            Vec::new(),
-            false,
-            false,
-        ),
     ] {
         environment.by_name.insert(name.to_vec(), id);
         environment.bootstrap.push(ClassInfo {
@@ -484,6 +475,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             methods,
         });
     }
+    environment.enable_connection_not_found_exception();
 }
 
 fn method(name: &[u8], descriptor: &[u8], access_flags: u16) -> MethodDeclaration {

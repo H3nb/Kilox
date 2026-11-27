@@ -1696,7 +1696,7 @@ impl ClassEnvironment {
         if self.class(ClassId::ConnectionNotFoundException).is_some() {
             return;
         }
-        let name = b"javax/microedition/io/ConnectionNotFoundException".to_vec();
+        let name = http_connection::NOT_FOUND_NAME.to_vec();
         self.by_name
             .insert(name.clone(), ClassId::ConnectionNotFoundException);
         self.bootstrap.push(ClassInfo {
@@ -7641,7 +7641,7 @@ fn build_class_environment(
     reference::register(&mut environment, class_files);
     let http_referenced = http_connection::referenced(class_files);
     byte_io::register_classes(&mut environment);
-    if midlet && references_midlet_platform_request(class_files) {
+    if midlet && !http_referenced && references_midlet_platform_request(class_files) {
         environment.enable_connection_not_found_exception();
     }
     byte_input::register_classes(
@@ -22010,6 +22010,33 @@ mod tests {
         assert_eq!(class_tag(user_array), 0x0214);
         assert_eq!(class_tag(layer_array), 0x021b);
         assert_eq!(class_tag(sprite_array), 0x021c);
+    }
+
+    #[test]
+    fn platform_request_and_gcf_share_one_connection_not_found_exception() {
+        let fixture = include_bytes!("../tests/fixtures/compiled/PlatformRequestMidlet.class");
+        let with_gcf = parse_class(fixture).unwrap();
+        let mut without_gcf = with_gcf.clone();
+        for constant in &mut without_gcf.constant_pool {
+            if matches!(constant, Constant::Utf8(name) if *name == http_connection::NOT_FOUND_NAME)
+            {
+                *constant = Constant::Utf8(b"java/io/IOException");
+            }
+        }
+        for (class, gcf) in [(with_gcf, true), (without_gcf, false)] {
+            let classes = [class];
+            assert!(references_midlet_platform_request(&classes));
+            assert_eq!(http_connection::referenced(&classes), gcf);
+            let (environment, _) =
+                build_class_environment(&classes, true, true, &mut Vec::new()).unwrap();
+            let exceptions: Vec<_> = environment
+                .bootstrap
+                .iter()
+                .filter(|class| class.id == ClassId::ConnectionNotFoundException)
+                .collect();
+            assert_eq!(exceptions.len(), 1);
+            assert_eq!(exceptions[0].superclass, Some(ClassId::IoException));
+        }
     }
 
     #[test]
