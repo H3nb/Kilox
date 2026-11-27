@@ -73,6 +73,20 @@ public final class RmsProof {
             if (unchanged == null || unchanged.length != 3 || unchanged[0] != 0x12) {
                 return -13;
             }
+            byte[] destination = { -1, 0, 0, 0, -1 };
+            if (store.getRecord(recordId, destination, 1) != 3
+                    || destination[0] != -1 || destination[1] != 0x12
+                    || destination[2] != 0x23 || destination[3] != 0x34
+                    || destination[4] != -1) {
+                return -24;
+            }
+            try {
+                store.getRecord(recordId, destination, 3);
+                return -25;
+            } catch (ArrayIndexOutOfBoundsException expected) {
+                if (destination[3] != 0x34 || destination[4] != -1) return -26;
+            }
+            if (store.getRecord(emptyRecordId, destination, destination.length) != 0) return -27;
             score = score + 1;
 
             if (store.getRecord(emptyRecordId) != null || store.getRecordSize(emptyRecordId) != 0) {

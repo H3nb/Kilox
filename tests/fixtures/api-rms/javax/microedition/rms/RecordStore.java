@@ -43,6 +43,12 @@ public class RecordStore {
         return null;
     }
 
+    public int getRecord(int id, byte[] buffer, int offset)
+            throws RecordStoreNotOpenException, InvalidRecordIDException,
+            RecordStoreException {
+        return 0;
+    }
+
     public void setRecord(int id, byte[] data, int offset, int length)
             throws RecordStoreNotOpenException, InvalidRecordIDException,
             RecordStoreException, RecordStoreFullException {

@@ -473,6 +473,8 @@ the candidate state.
 
 The guest `RecordStore` binding covers same-package open, close, store
 deletion, record count, and record add, size lookup, copy-read, set and delete.
+The caller-buffer read checks the destination range before writing and returns
+the number of bytes copied.
 Repeated opens return the same object until the last close. A live open
 object keeps its reference count and store name in the core checkpoint.
 Session restore validates the name against its accompanying record collection.

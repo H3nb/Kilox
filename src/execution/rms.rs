@@ -172,6 +172,29 @@ impl IntMachine {
                     .map(Some)
                     .map_err(Into::into)
             }
+            RmsCall::ReadRecordInto => {
+                let data = read_record(services, name, args[1])?;
+                let destination = match args[2] {
+                    Value::Object(id) => id,
+                    Value::Null => return Err(RmsFault::Guest(ClassId::NullPointerException)),
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+                let Some(ObjectRecord {
+                    body: ObjectBody::ByteArray(buffer),
+                    ..
+                }) = heap_object_mut(&mut self.objects, destination)
+                else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let bounds = || RmsFault::Guest(ClassId::ArrayIndexOutOfBoundsException);
+                let start = usize::try_from(int(args[3])).map_err(|_| bounds())?;
+                let end = start.checked_add(data.len()).ok_or_else(bounds)?;
+                let target = buffer.get_mut(start..end).ok_or_else(bounds)?;
+                for (destination, source) in target.iter_mut().zip(data) {
+                    *destination = *source as i8;
+                }
+                Ok(Some(Value::Int(data.len() as i32)))
+            }
             RmsCall::GetRecordSize => {
                 let data = read_record(services, name, args[1])?;
                 let size =
