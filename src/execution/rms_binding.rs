@@ -17,6 +17,7 @@ pub(super) enum RmsCall {
     DeleteRecord,
     GetNumRecords,
     DeleteRecordStore,
+    EnumerateRecords,
 }
 
 impl RmsCall {
@@ -44,6 +45,11 @@ impl RmsCall {
             (b"deleteRecord", b"(I)V", false) => Self::DeleteRecord,
             (b"getNumRecords", b"()I", false) => Self::GetNumRecords,
             (b"deleteRecordStore", b"(Ljava/lang/String;)V", true) => Self::DeleteRecordStore,
+            (
+                b"enumerateRecords",
+                b"(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
+                false,
+            ) => Self::EnumerateRecords,
             _ => return None,
         })
     }
@@ -63,6 +69,10 @@ impl RmsCall {
             Self::DeleteRecord => (b"deleteRecord", b"(I)V"),
             Self::GetNumRecords => (b"getNumRecords", b"()I"),
             Self::DeleteRecordStore => (b"deleteRecordStore", b"(Ljava/lang/String;)V"),
+            Self::EnumerateRecords => (
+                b"enumerateRecords",
+                b"(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
+            ),
         }
     }
 
@@ -80,6 +90,11 @@ impl RmsCall {
             Self::ReadRecordInto => &[Int, Reference(ClassId::ByteArray), Int],
             Self::SetRecord => &[Int, Reference(ClassId::ByteArray), Int, Int],
             Self::DeleteRecordStore => &[Reference(ClassId::String)],
+            Self::EnumerateRecords => &[
+                Reference(ClassId::RecordFilter),
+                Reference(ClassId::RecordComparator),
+                Int,
+            ],
         }
     }
 
@@ -90,6 +105,7 @@ impl RmsCall {
                 Some(ValueType::Int)
             }
             Self::GetRecord => Some(ValueType::Reference(ClassId::ByteArray)),
+            Self::EnumerateRecords => Some(ValueType::Reference(ClassId::RecordEnumeration)),
             Self::CloseRecordStore
             | Self::SetRecord
             | Self::DeleteRecord
@@ -125,6 +141,7 @@ impl RmsCall {
                     | Self::SetRecord
                     | Self::DeleteRecord
                     | Self::GetNumRecords
+                    | Self::EnumerateRecords
             ),
             ClassId::RecordStoreFullException => {
                 matches!(
@@ -210,6 +227,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
         (RmsCall::DeleteRecord, 0x0001),
         (RmsCall::GetNumRecords, 0x0001),
         (RmsCall::DeleteRecordStore, 0x0009),
+        (RmsCall::EnumerateRecords, 0x0001),
     ]
     .into_iter()
     .map(|(call, access_flags)| {
@@ -234,10 +252,14 @@ pub(super) fn uses(program: &IntProgram) -> bool {
                 | ClassId::RecordStoreNotOpenException
                 | ClassId::RecordStoreFullException
                 | ClassId::InvalidRecordIdException
+                | ClassId::RecordEnumeration
+                | ClassId::RecordEnumerationImpl
+                | ClassId::RecordFilter
+                | ClassId::RecordComparator
         )
     }) || program
         .methods
         .iter()
         .flat_map(|method| &method.instructions)
-        .any(|instruction| matches!(instruction.op, Op::RmsCall(_)))
+        .any(|instruction| matches!(instruction.op, Op::RmsCall(_) | Op::RmsEnumeration(_)))
 }

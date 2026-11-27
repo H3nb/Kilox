@@ -178,6 +178,12 @@ pub(super) fn allocation_need(
             objects,
             services.and_then(SessionServiceHandler::rms_records),
         ),
+        Op::RmsEnumeration(call) => rms_enumeration::allocation_need(
+            call,
+            frame,
+            objects,
+            services.and_then(|services| services.rms_records()),
+        ),
         Op::RmsCall(_) => Some(AllocationNeed::Object),
         Op::GameCanvasInit => {
             let (width, height) = machine.ui.as_ref()?.screen.dimensions();
@@ -561,6 +567,11 @@ impl<'a> Marker<'a> {
                 }
                 ObjectBody::Player(player) => {
                     for id in media::player_references(player) {
+                        self.object(id)?;
+                    }
+                }
+                ObjectBody::RecordEnumeration(state) => {
+                    for id in rms_enumeration::references(state) {
                         self.object(id)?;
                     }
                 }
@@ -1155,6 +1166,9 @@ mod tests {
                     if let Some(id) = &mut player.source {
                         id.0 += 1;
                     }
+                }
+                ObjectBody::RecordEnumeration(state) => {
+                    rms_enumeration::shift_heap_ids(state);
                 }
                 ObjectBody::Instance(_)
                 | ObjectBody::PackageInput(_)

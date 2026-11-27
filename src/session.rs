@@ -16,6 +16,7 @@ pub use midlet::{
 pub use pacing::SpeedError;
 pub use record_slot::{RecordSlot, RecordSlotError};
 pub use records::{RecordError, SessionRecords};
+pub(crate) use records::{MAX_PAYLOAD_BYTES, MAX_RECORDS, MAX_RECORD_BYTES};
 pub use resource_streams::ResourceStreamError;
 pub(crate) use timeline::InputEvent;
 pub use timeline::{KeyInput, PointerInput, SessionTimeline, TimedInput, TimelineError};

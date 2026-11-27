@@ -1594,6 +1594,7 @@ mod tests {
             strings: false,
             commands: false,
             rms: false,
+            rms_enumerations: false,
             timers: false,
             media: false,
             threads: false,

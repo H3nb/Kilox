@@ -3,9 +3,9 @@ const LEGACY_MAX_NAME_BYTES: usize = 64;
 const MAX_STORE_NAME_BYTES: usize = 128;
 const MAX_STORE_NAME_CHARS: usize = 32;
 const MAX_STORES: usize = 256;
-const MAX_RECORDS: usize = 256;
-const MAX_RECORD_BYTES: usize = 64 * 1024;
-const MAX_PAYLOAD_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_RECORDS: usize = 256;
+pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_PAYLOAD_BYTES: usize = 256 * 1024;
 const LEGACY_RECORD_HEADER_BYTES: usize = 1 + 4 + 4;
 const STORE_HEADER_BYTES: usize = 2 + MAX_STORE_NAME_BYTES + 4 + 4 + 1 + 2;
 const RECORD_HEADER_BYTES: usize = 4 + 4;
@@ -140,6 +140,40 @@ impl SessionRecords {
         let store = self.stores.get(self.store_position(store).ok()?)?;
         let record = store.records.get(record_position(store, id).ok()?)?;
         Some(&record.payload)
+    }
+
+    /// Copies the current ordered record IDs and, when requested, their payloads.
+    pub(crate) fn record_snapshots(
+        &self,
+        name: &str,
+        include_payloads: bool,
+    ) -> Result<Vec<(u32, Vec<u8>)>, RecordError> {
+        validate_guest_name(name)?;
+        let store = self
+            .stores
+            .get(
+                self.store_position(name)
+                    .map_err(|_| RecordError::InvalidKey)?,
+            )
+            .filter(|store| store.rms_visible)
+            .ok_or(RecordError::InvalidKey)?;
+        let mut snapshots = Vec::new();
+        snapshots
+            .try_reserve_exact(store.records.len())
+            .map_err(|_| RecordError::AllocationFailed)?;
+        for record in &store.records {
+            let data = if include_payloads {
+                let mut data = Vec::new();
+                data.try_reserve_exact(record.payload.len())
+                    .map_err(|_| RecordError::AllocationFailed)?;
+                data.extend_from_slice(&record.payload);
+                data
+            } else {
+                Vec::new()
+            };
+            snapshots.push((record.id, data));
+        }
+        Ok(snapshots)
     }
 
     /// Returns the next ID available to `add_record` for a named store.

@@ -2674,3 +2674,33 @@ process failure between server receipt and the next checkpoint can repeat a
 GET. This proves local response recovery, not exactly-once delivery or MIDP
 conformance. Contract sources are the public [CLDC 1.1 Connector API](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/javax/microedition/io/Connector.html)
 and [MIDP 2.0 HttpConnection API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/io/HttpConnection.html).
+
+## MIDP 2.0 RecordEnumeration fixture
+
+`midp-rms-enumeration-45_3.jar` contains only the original
+`RmsEnumerationProof.class`. The declarations under `api-rms-enumeration/`
+and the checked-exception declarations under `api-rms/` are compile-only.
+The fixture exercises filtered and comparator-ordered snapshot enumeration,
+stable equal-key ordering, both cursor directions, rebuild, destroy, current
+record data, callback array isolation, reentrant store mutation, callback
+exceptions, behavior after closing and reopening the store, and
+`IllegalStateException` after destruction even when the store has closed. Its
+checkpoint case captures execution inside a live filter callback and resumes
+it in a separate process.
+
+The snapshot path is bounded by the existing RMS quotas: 256 records, 64 KiB
+per record, and 256 KiB of captured index state. It implements
+`enumerateRecords(..., false)` and `keepUpdated(false)`. A true keep-updated
+request is explicitly rejected with `UnsupportedClassOperation` at both the
+factory and mutator; it does not report a successful no-op. Live maintenance is
+a separate unsupported dependency. `tests/rms_enumeration_guest_tests.rs`
+checks both rejection points and the fixture behavior; these results are
+project expectations, not a conformance claim.
+
+The public contract references are the MIDP 2.0 JSR 118 APIs for
+[RecordEnumeration](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordEnumeration.html),
+[RecordStore](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordStore.html),
+[RecordFilter](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordFilter.html), and
+[RecordComparator](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordComparator.html).
+The specification documentation terms and any implementation-use grant remain
+unresolved.

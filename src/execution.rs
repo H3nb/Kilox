@@ -45,6 +45,7 @@ mod reader;
 mod reference;
 mod rms;
 mod rms_binding;
+mod rms_enumeration;
 mod stack_map;
 mod string_buffer;
 mod strings;
@@ -878,6 +879,7 @@ enum Op {
     ArrayCopy,
     Lcdui(LcduiCall),
     RmsCall(RmsCall),
+    RmsEnumeration(rms_enumeration::Call),
     ClassCall(ClassCall),
     TimerCall(timer::Call),
     Media(media::Call),
@@ -1063,6 +1065,10 @@ enum ClassId {
     RecordStoreNotOpenException,
     RecordStoreFullException,
     InvalidRecordIdException,
+    RecordEnumeration,
+    RecordEnumerationImpl,
+    RecordFilter,
+    RecordComparator,
     User(u16),
     TypedArray(u16),
     StringBuffer,
@@ -3838,6 +3844,30 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
+                Op::RmsEnumeration(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
+                    if !call.is_static()
+                        && !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            call.receiver(),
+                            environment,
+                        )
+                    {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
                 Op::Lcdui(call) => {
                     for parameter in call.parameters().iter().rev() {
                         let value = pop_type(&mut out.stack, instruction.pc)?;
@@ -4756,7 +4786,10 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::PlayerListener
         | ClassId::Controllable
         | ClassId::MediaControl
-        | ClassId::VolumeControl => None,
+        | ClassId::VolumeControl
+        | ClassId::RecordEnumeration
+        | ClassId::RecordFilter
+        | ClassId::RecordComparator => None,
         ClassId::Throwable
         | ClassId::Midlet
         | ClassId::IntArray
@@ -4790,6 +4823,7 @@ fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::Thread
         | ClassId::Display
         | ClassId::Displayable
+        | ClassId::RecordEnumerationImpl
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Canvas => Some(ClassId::Displayable),
         ClassId::GameCanvas => Some(ClassId::Canvas),
@@ -4924,6 +4958,9 @@ fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassId> {
         b"javax/microedition/lcdui/Command" => Some(ClassId::Command),
         b"javax/microedition/lcdui/CommandListener" => Some(ClassId::CommandListener),
         b"javax/microedition/rms/RecordStore" => Some(ClassId::RecordStore),
+        b"javax/microedition/rms/RecordEnumeration" => Some(ClassId::RecordEnumeration),
+        b"javax/microedition/rms/RecordFilter" => Some(ClassId::RecordFilter),
+        b"javax/microedition/rms/RecordComparator" => Some(ClassId::RecordComparator),
         b"javax/microedition/rms/RecordStoreException" => Some(ClassId::RecordStoreException),
         b"javax/microedition/rms/RecordStoreNotFoundException" => {
             Some(ClassId::RecordStoreNotFoundException)
@@ -5058,7 +5095,11 @@ fn exception_constructor_id(class: ClassId, root_count: usize) -> Option<usize> 
         | ClassId::RecordStoreNotFoundException
         | ClassId::RecordStoreNotOpenException
         | ClassId::RecordStoreFullException
-        | ClassId::InvalidRecordIdException => None,
+        | ClassId::InvalidRecordIdException
+        | ClassId::RecordEnumeration
+        | ClassId::RecordEnumerationImpl
+        | ClassId::RecordFilter
+        | ClassId::RecordComparator => None,
         ClassId::HttpConnectionImpl
         | ClassId::Connector
         | ClassId::HttpInputStream
@@ -5386,6 +5427,10 @@ fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::InvalidRecordIdException => {
             Some("javax.microedition.rms.InvalidRecordIDException")
         }
+        ClassId::RecordEnumeration => Some("javax.microedition.rms.RecordEnumeration"),
+        ClassId::RecordEnumerationImpl => Some("kilox.internal.RecordEnumerationImpl"),
+        ClassId::RecordFilter => Some("javax.microedition.rms.RecordFilter"),
+        ClassId::RecordComparator => Some("javax.microedition.rms.RecordComparator"),
         ClassId::User(_) | ClassId::TypedArray(_) => None,
     }
 }
@@ -7541,6 +7586,7 @@ fn build_class_environment(
     }
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
+    rms_enumeration::register_classes(&mut environment);
     class_reflection::register_classes(&mut environment);
     timer::register(&mut environment);
     let media = allow_session_services && media::referenced(class_files);
@@ -8784,7 +8830,24 @@ fn prepare_bundle_program(
                         continue;
                     }
                     if let Some(call) = RmsCall::resolve(target_owner, name, descriptor, true) {
-                        instruction.op = Op::RmsCall(call);
+                        if call == RmsCall::EnumerateRecords {
+                            let mut queue = BundleMethodQueue {
+                                class_files,
+                                environment: &mut environment,
+                                methods: &mut methods,
+                                queued: &mut pending,
+                                method_ids: &mut method_ids,
+                                user_method_count: &mut user_method_count,
+                                fields: &mut fields,
+                                call_sites: &mut call_sites,
+                            };
+                            instruction.op = Op::Call(rms_enumeration::enqueue_factory(
+                                &mut queue,
+                                instruction.pc,
+                            )?);
+                        } else {
+                            instruction.op = Op::RmsCall(call);
+                        }
                         continue;
                     }
                     if image_stream::resolves(target_owner, name, descriptor) {
@@ -9258,7 +9321,24 @@ fn prepare_bundle_program(
                         if let Some(call) =
                             RmsCall::resolve(target_owner_name, name, descriptor, false)
                         {
-                            instruction.op = Op::RmsCall(call);
+                            if call == RmsCall::EnumerateRecords {
+                                let mut queue = BundleMethodQueue {
+                                    class_files,
+                                    environment: &mut environment,
+                                    methods: &mut methods,
+                                    queued: &mut pending,
+                                    method_ids: &mut method_ids,
+                                    user_method_count: &mut user_method_count,
+                                    fields: &mut fields,
+                                    call_sites: &mut call_sites,
+                                };
+                                instruction.op = Op::Call(rms_enumeration::enqueue_factory(
+                                    &mut queue,
+                                    instruction.pc,
+                                )?);
+                            } else {
+                                instruction.op = Op::RmsCall(call);
+                            }
                             continue;
                         }
                         if let Some(call) = StringCall::resolve(target_owner_name, name, descriptor)
@@ -9425,6 +9505,7 @@ fn prepare_bundle_program(
                                         | ClassId::Alert
                                         | ClassId::HttpConnectionImpl
                                         | ClassId::HttpInputStream
+                                        | ClassId::RecordEnumerationImpl
                                 )
                                 || (c.id == ClassId::Thread && !c.declared_fields.is_empty())
                                 || (c.id == ClassId::ByteArrayOutputStream
@@ -9831,6 +9912,9 @@ fn enqueue_bundle_method(
     }
     if owner == hashtable::CLASS {
         return hashtable::enqueue(member_index, queue, pc);
+    }
+    if owner == ClassId::RecordEnumerationImpl {
+        return rms_enumeration::enqueue_builtin(member_index, queue, pc);
     }
     if owner == ClassId::Reader {
         return reader::enqueue(member_index, queue, pc);
@@ -10243,6 +10327,7 @@ enum ObjectBody {
         name: String,
         opens: u32,
     },
+    RecordEnumeration(rms_enumeration::State),
     Graphics {
         target: GraphicsTarget,
         state: GraphicsState,
@@ -10356,6 +10441,7 @@ impl ObjectRecord {
             ObjectBody::FloatArray(values) => values.len().checked_mul(4),
             ObjectBody::DoubleArray(values) => values.len().checked_mul(8),
             ObjectBody::ReferenceArray(values) => values.len().checked_mul(8),
+            ObjectBody::RecordEnumeration(state) => rms_enumeration::heap_bytes(state),
         }
     }
 
@@ -10386,6 +10472,7 @@ impl ObjectRecord {
             ObjectBody::FloatArray(values) => Some(values.len()),
             ObjectBody::DoubleArray(values) => Some(values.len()),
             ObjectBody::ReferenceArray(values) => Some(values.len()),
+            ObjectBody::RecordEnumeration(_) => None,
         }
     }
 }
@@ -12715,6 +12802,18 @@ impl IntMachine {
                 .and_then(|context| context.session_services.take());
             return self.step_rms(current, call, instruction.pc, owns_monitor, services);
         }
+        if let Op::RmsEnumeration(call) = instruction.op {
+            let services = scheduler
+                .as_mut()
+                .and_then(|context| context.session_services.take());
+            return self.step_rms_enumeration(
+                current,
+                call,
+                instruction.pc,
+                owns_monitor,
+                services,
+            );
+        }
         if instruction.op == Op::CurrentTimeMillis {
             let millis = scheduler
                 .as_ref()
@@ -14191,6 +14290,7 @@ impl IntMachine {
             | Op::CommandCall(_)
             | Op::CommandInit(_)
             | Op::RmsCall(_)
+            | Op::RmsEnumeration(_)
             | Op::ClassCall(_)
             | Op::Media(_)
             | Op::TimerCall(_)
@@ -16689,6 +16789,10 @@ fn class_tag(class: ClassId) -> u16 {
         ClassId::EmptyStackException => 116,
         ClassId::VectorEnumeration => 117,
         ClassId::Hashtable => 118,
+        ClassId::RecordEnumeration => 120,
+        ClassId::RecordEnumerationImpl => 121,
+        ClassId::RecordFilter => 122,
+        ClassId::RecordComparator => 123,
         ClassId::Writer => 98,
         ClassId::Connection => 101,
         ClassId::InputConnection => 102,
@@ -16836,6 +16940,19 @@ fn class_from_tag(tag: usize, environment: &ClassEnvironment) -> Result<ClassId,
             .class(ClassId::Hashtable)
             .map(|_| ClassId::Hashtable)
             .ok_or(CheckpointError::InvalidObjectGraph),
+        120..=123 => {
+            let id = match tag {
+                120 => ClassId::RecordEnumeration,
+                121 => ClassId::RecordEnumerationImpl,
+                122 => ClassId::RecordFilter,
+                123 => ClassId::RecordComparator,
+                _ => unreachable!(),
+            };
+            environment
+                .class(id)
+                .map(|_| id)
+                .ok_or(CheckpointError::InvalidObjectGraph)
+        }
         117 => environment
             .class(ClassId::VectorEnumeration)
             .map(|_| ClassId::VectorEnumeration)
@@ -17075,6 +17192,7 @@ fn encode_object_record(
             && !((features.forms || features.timers || features.media)
                 && object.class == ClassId::IllegalStateException))
         || (!features.ui && ui::is_ui_class(object.class))
+        || (!features.rms_enumerations && object.class == ClassId::RecordEnumerationImpl)
     {
         return Err(CheckpointError::UnsupportedState);
     }
@@ -17125,6 +17243,11 @@ fn encode_object_record(
             if features.rms && object.class == ClassId::RecordStore =>
         {
             rms::encode_body(writer, name, *opens)?;
+        }
+        ObjectBody::RecordEnumeration(state)
+            if features.rms_enumerations && object.class == ClassId::RecordEnumerationImpl =>
+        {
+            rms_enumeration::encode(writer, state)?;
         }
         ObjectBody::Image(_) if features.lcdui && object.class == ClassId::Image => {
             lcdui::encode_body(writer, &object.body, features.ui, features.fonts)?
@@ -17293,6 +17416,7 @@ fn decode_object_record(
             && !((features.forms || features.timers || features.media)
                 && class == ClassId::IllegalStateException))
         || (!features.ui && ui::is_ui_class(class))
+        || (!features.rms_enumerations && class == ClassId::RecordEnumerationImpl)
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
@@ -17405,6 +17529,11 @@ fn decode_object_record(
             return Err(CheckpointError::InvalidObjectGraph);
         }
         rms::decode_body(reader)?
+    } else if class == ClassId::RecordEnumerationImpl {
+        if !features.rms_enumerations || !construction_complete {
+            return Err(CheckpointError::InvalidObjectGraph);
+        }
+        ObjectBody::RecordEnumeration(rms_enumeration::decode(reader, budget)?)
     } else if is_lcdui_object_class(class) {
         if !construction_complete {
             return Err(CheckpointError::InvalidObjectGraph);
@@ -17596,6 +17725,11 @@ fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) 
                         Op::RmsCall(call) => {
                             call.parameters().iter().copied().any(matches_type)
                                 || call.result().is_some_and(matches_type)
+                        }
+                        Op::RmsEnumeration(call) => {
+                            call.parameters().iter().copied().any(matches_type)
+                                || call.result().is_some_and(matches_type)
+                                || matches_type(call.receiver())
                         }
                         _ => false,
                     })
@@ -17832,6 +17966,7 @@ struct HeapFeatures {
     arraycopy: bool,
     lcdui: bool,
     rms: bool,
+    rms_enumerations: bool,
     timers: bool,
     media: bool,
 }
@@ -17875,6 +18010,7 @@ impl HeapFeatures {
             arraycopy: uses_arraycopy(program),
             lcdui: uses_lcdui(program),
             rms: rms_binding::uses(program),
+            rms_enumerations: rms_enumeration::uses(program),
             timers: timer::uses(program),
             media: media::uses(program),
         }
@@ -17970,6 +18106,7 @@ struct HeapDecodeBudget {
     string_bytes: usize,
     string_buffer_bytes: usize,
     audio_bytes: usize,
+    rms_enumeration_bytes: usize,
 }
 
 impl Default for HeapDecodeBudget {
@@ -17982,6 +18119,7 @@ impl Default for HeapDecodeBudget {
             string_bytes: 0,
             string_buffer_bytes: 0,
             audio_bytes: 0,
+            rms_enumeration_bytes: 0,
         }
     }
 }
@@ -19065,6 +19203,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                     || writer::generated(method)
                     || object_methods::generated(method)
                     || reference::generated(method)
+                    || rms_enumeration::generated(method)
             })
             .count()
         + if input_stream_reader::uses(program) {
@@ -19210,7 +19349,8 @@ fn validate_checkpoint_state(
             || form_binding::resumable_frame(method)
             || game_canvas_binding::resumable_frame(method)
             || layer_sprite::resumable_frame(method)
-            || java_thread::resumable_frame(method))
+            || java_thread::resumable_frame(method)
+            || rms_enumeration::resumable_frame(method))
             || method.constructor
             || method.native_hook.is_some()
             || frame.constructor_super_initialized
@@ -19666,7 +19806,8 @@ fn validate_scheduler_checkpoint_state(
                 || java_thread::resumable_frame(method)
                 || timer::resumable_frame(method)
                 || media::generated(method)
-                || image_stream::generated(method))
+                || image_stream::generated(method)
+                || rms_enumeration::resumable_frame(method))
                 || method.constructor
                 || method.native_hook.is_some()
                 || frame.constructor_super_initialized
@@ -20223,6 +20364,7 @@ fn validate_throwable_trace(
             && !class_reflection::is_factory(method)
             && !checked_exception::is_generated_method(method)
             && !object_methods::generated(method)
+            && !rms_enumeration::generated(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);
         }
@@ -20331,6 +20473,7 @@ fn validate_throwable_trace(
             };
             let implicit_library_fault = match instruction.op {
                 Op::RmsCall(call) => call.can_throw(object_class),
+                Op::RmsEnumeration(call) => call.can_throw(object_class),
                 Op::ClassCall(call) => call.can_throw(object_class),
                 Op::TimerCall(call) => call.can_throw(object_class),
                 Op::Media(call) => call.can_throw(object_class),
@@ -20643,6 +20786,22 @@ fn validate_object_graph(
             }
             continue;
         }
+        if object.class == ClassId::RecordEnumerationImpl {
+            if !features.rms_enumerations
+                || !rms_enumeration::valid_body(object, objects, &program.class_environment)
+            {
+                return Err(CheckpointError::InvalidObjectGraph);
+            }
+            array_bytes = array_bytes
+                .checked_add(
+                    object
+                        .array_bytes()
+                        .ok_or(CheckpointError::InvalidObjectGraph)?,
+                )
+                .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
+                .ok_or(CheckpointError::InputTooLarge)?;
+            continue;
+        }
         if let Some(base) = form::storage_class(&program.class_environment, object.class) {
             if !features.forms || !form::valid(base, object, objects, &program.class_environment) {
                 return Err(CheckpointError::InvalidObjectGraph);
@@ -20762,6 +20921,7 @@ fn validate_object_graph(
             return Err(CheckpointError::InvalidObjectGraph);
         }
     }
+    rms_enumeration::validate_all(objects)?;
     Ok(())
 }
 fn validate_scheduler_reference(
@@ -23264,6 +23424,7 @@ mod tests {
                 arraycopy: false,
                 lcdui: false,
                 rms: false,
+                rms_enumerations: false,
                 timers: false,
                 media: false,
             },
@@ -23352,6 +23513,7 @@ mod tests {
                         arraycopy: false,
                         lcdui: false,
                         rms: false,
+                        rms_enumerations: false,
                         timers: false,
                         media: false,
                     },
@@ -26213,6 +26375,7 @@ mod tests {
             arraycopy: false,
             lcdui: false,
             rms: false,
+            rms_enumerations: false,
             timers: false,
             media: false,
         };
