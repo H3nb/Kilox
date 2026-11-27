@@ -21,6 +21,8 @@ pub(super) fn is_class(class: ClassId) -> bool {
             | ClassId::UtfDataFormatException
             | ClassId::NoSuchElementException
             | ClassId::EmptyStackException
+            | ClassId::Error
+            | ClassId::NoClassDefFoundError
     ) || is_reflection_class(class)
 }
 
@@ -102,21 +104,15 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
             instance_field_count: 0,
             instance_layout: Vec::new(),
             declared_fields: Vec::new(),
-            methods: [b"()V".as_slice(), MESSAGE_CONSTRUCTOR]
-                .into_iter()
-                .take(if id == ClassId::EmptyStackException {
-                    1
-                } else {
-                    2
-                })
-                .map(|descriptor| MethodDeclaration {
-                    name: b"<init>".to_vec(),
-                    descriptor: descriptor.to_vec(),
-                    access_flags: 0x0001,
-                    program_method: None,
-                })
-                .collect(),
+            methods: constructors(id).collect(),
         });
+    }
+    for id in [ClassId::Error, ClassId::NoClassDefFoundError] {
+        environment
+            .class_mut(id)
+            .expect("bootstrap error")
+            .methods
+            .extend(constructors(id));
     }
     environment
         .class_mut(ClassId::Throwable)
@@ -142,6 +138,22 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
                 program_method: None,
             },
         ]);
+}
+
+fn constructors(id: ClassId) -> impl Iterator<Item = MethodDeclaration> {
+    [VOID_DESCRIPTOR, MESSAGE_CONSTRUCTOR]
+        .into_iter()
+        .take(if id == ClassId::EmptyStackException {
+            1
+        } else {
+            2
+        })
+        .map(|descriptor| MethodDeclaration {
+            name: b"<init>".to_vec(),
+            descriptor: descriptor.to_vec(),
+            access_flags: 0x0001,
+            program_method: None,
+        })
 }
 
 fn ensure_message_field(
@@ -245,7 +257,7 @@ pub(super) fn enqueue(
     } else {
         let with_message = declaration.descriptor == MESSAGE_CONSTRUCTOR;
         let parent = superclass(owner).expect("checked exception superclass");
-        let superclass_constructor = if parent == ClassId::IoException {
+        let superclass_constructor = if is_class(parent) {
             enqueue(parent, 0, queue, pc)?
         } else {
             queue

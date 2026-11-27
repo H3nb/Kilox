@@ -180,6 +180,12 @@ fn assert_reflection_exceptions(vm: &IntMachine) {
             "java.lang.IllegalAccessException",
             true,
         ),
+        (
+            b"missing".as_slice(),
+            b"Ljava/lang/NoClassDefFoundError;".as_slice(),
+            "java.lang.NoClassDefFoundError",
+            true,
+        ),
     ] {
         let Some(Value::Object(id)) = vm.static_field(field, descriptor) else {
             panic!("missing caught {class_name}");

@@ -927,6 +927,11 @@ Closed bundles support explicit construction of `InstantiationException` and
 Both extend `Exception` and use the shared `Throwable.getMessage()` slot.
 The [execution test](../tests/checked_exception_tests.rs) restores both caught
 types, their traces and the detail String identity in a fresh process.
+The same fixture recovers an explicitly constructed NoClassDefFoundError
+caught as Error, including the shared detail message and trace. Both Error
+types support the no-argument and detail String constructors in closed
+bundles. This binding leaves loader error timing unchanged.
+[CLDC 1.1 NoClassDefFoundError](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/NoClassDefFoundError.html)
 [CLDC 1.1 InstantiationException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/InstantiationException.html),
 [CLDC 1.1 IllegalAccessException](https://docs.oracle.com/javame/config/cldc/ref-impl/cldc1.1/jsr139/java/lang/IllegalAccessException.html)
 
