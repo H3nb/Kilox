@@ -1,5 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
 public final class StringIndexOfProof {
+    private static int stringCalls;
+    private String description;
+
+    public String toString() {
+        ++stringCalls;
+        if (stringCalls == 3) {
+            throw new RuntimeException();
+        }
+        return description;
+    }
+
+    public static int objectValue() {
+        StringIndexOfProof guest = new StringIndexOfProof();
+        guest.description = "guest description";
+        if (!String.valueOf((Object) null).equals("null")
+                || String.valueOf((Object) guest.description) != guest.description
+                || String.valueOf(guest) != guest.description || stringCalls != 1) {
+            return 0;
+        }
+        guest.description = null;
+        if (String.valueOf(guest) != null || stringCalls != 2) {
+            return 0;
+        }
+        try {
+            String.valueOf(guest);
+            return 0;
+        } catch (RuntimeException expected) {
+            return stringCalls == 3 ? 42 : 0;
+        }
+    }
+
     public static int substringMatches() {
         String value = new String(new char[] {'A', 'B', 'A', 'B', 'A'});
         String aba = new String(new char[] {'A', 'B', 'A'});

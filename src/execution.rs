@@ -8807,6 +8807,24 @@ fn prepare_bundle_program(
                         instruction.op = Op::StringCall(call);
                         continue;
                     }
+                    if strings::resolves_object_value(target_owner, name, descriptor) {
+                        let mut queue = BundleMethodQueue {
+                            class_files,
+                            environment: &mut environment,
+                            methods: &mut methods,
+                            queued: &mut pending,
+                            method_ids: &mut method_ids,
+                            user_method_count: &mut user_method_count,
+                            fields: &mut fields,
+                            call_sites: &mut call_sites,
+                        };
+                        instruction.op = Op::Call(strings::enqueue_object_value(
+                            &mut queue,
+                            &mut string_literals,
+                            instruction.pc,
+                        )?);
+                        continue;
+                    }
                     if let Some(call) = ScalarBitsCall::resolve(target_owner, name, descriptor) {
                         instruction.op = Op::ScalarBits(call);
                         continue;
@@ -19273,6 +19291,7 @@ fn checkpoint_method_limit(program: &IntProgram) -> usize {
                     || method.owner == hashtable::CLASS
                     || writer::generated(method)
                     || object_methods::generated(method)
+                    || strings::is_object_value_method(method)
                     || reference::generated(method)
                     || rms_enumeration::generated(method)
             })
@@ -19406,6 +19425,7 @@ fn validate_checkpoint_state(
             || input_stream_reader::resumable_frame(method)
             || writer::resumable_frame(method)
             || object_methods::generated(method)
+            || strings::is_object_value_method(method)
             || reference::generated(method)
             || method.owner == ClassId::DataInputStream
             || method.owner == ClassId::DataOutputStream
@@ -19860,6 +19880,7 @@ fn validate_scheduler_checkpoint_state(
                 || input_stream_reader::resumable_frame(method)
                 || writer::resumable_frame(method)
                 || object_methods::generated(method)
+                || strings::is_object_value_method(method)
                 || reference::generated(method)
                 || method.owner == ClassId::DataInputStream
                 || method.owner == ClassId::DataOutputStream
@@ -20435,6 +20456,7 @@ fn validate_throwable_trace(
             && !class_reflection::is_factory(method)
             && !checked_exception::is_generated_method(method)
             && !object_methods::generated(method)
+            && !strings::is_object_value_method(method)
             && !rms_enumeration::generated(method)
         {
             return Err(CheckpointError::InvalidObjectGraph);

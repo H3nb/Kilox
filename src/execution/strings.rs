@@ -8,6 +8,7 @@ use crate::class_library::string::{CaseConversion, JavaString, StringChange, Str
 pub(super) const MAX_STRING_BYTES: usize = 1024 * 1024;
 // Each supported constructor descriptor can add one deduplicated wrapper.
 pub(super) const MAX_CONSTRUCTOR_METHODS: usize = 6;
+const OBJECT_VALUE_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;)Ljava/lang/String;";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StringCall {
@@ -269,6 +270,14 @@ pub(super) fn literal(
         .ok_or_else(|| error(pc, PrepareErrorKind::InvalidConstantReference))?;
     let value = JavaString::from_modified_utf8(bytes)
         .map_err(|_| error(pc, PrepareErrorKind::InvalidConstantReference))?;
+    register_literal(value, values, pc)
+}
+
+fn register_literal(
+    value: JavaString,
+    values: &mut Vec<JavaString>,
+    pc: usize,
+) -> Result<Op, PrepareError> {
     if let Some(index) = values.iter().position(|v| v == &value) {
         return Ok(Op::StringLiteral(index));
     }
@@ -284,6 +293,76 @@ pub(super) fn literal(
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
     values.push(value);
     Ok(Op::StringLiteral(values.len() - 1))
+}
+
+pub(super) fn resolves_object_value(owner: &[u8], name: &[u8], descriptor: &[u8]) -> bool {
+    (owner, name, descriptor) == (b"java/lang/String", b"valueOf", OBJECT_VALUE_DESCRIPTOR)
+}
+
+pub(super) fn is_object_value_method(method: &MethodProgram) -> bool {
+    method.owner == ClassId::String
+        && method.is_static
+        && method.name == b"valueOf"
+        && method.descriptor == OBJECT_VALUE_DESCRIPTOR
+}
+
+pub(super) fn enqueue_object_value(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    literals: &mut Vec<JavaString>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    if let Some(id) = queue
+        .methods
+        .iter()
+        .position(|method| method.as_ref().is_some_and(is_object_value_method))
+    {
+        return Ok(id);
+    }
+    let to_string = byte_io::virtual_site(
+        queue,
+        ClassId::Object,
+        b"toString",
+        b"()Ljava/lang/String;",
+        pc,
+    )?;
+    let null = JavaString::from_modified_utf8(b"null")
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let ops = [
+        Op::LoadReference(0),
+        Op::NullBranch(true, 5),
+        Op::LoadReference(0),
+        Op::CallInstance(to_string),
+        Op::ReturnReference,
+        register_literal(null, literals, pc)?,
+        Op::ReturnReference,
+    ];
+    queue
+        .methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let id = queue.methods.len();
+    queue.methods.push(Some(MethodProgram {
+        owner: ClassId::String,
+        name: b"valueOf".to_vec(),
+        descriptor: OBJECT_VALUE_DESCRIPTOR.to_vec(),
+        access_flags: 0x0009,
+        is_static: true,
+        constructor: false,
+        parameters: vec![ValueType::Reference(ClassId::Object)],
+        return_type: ReturnType::Reference(ClassId::String),
+        code_len: ops.len(),
+        max_stack: 1,
+        max_locals: 1,
+        instructions: ops
+            .into_iter()
+            .enumerate()
+            .map(|(pc, op)| Instruction { pc, op })
+            .collect(),
+        exception_handlers: Vec::new(),
+        native_hook: None,
+        switches: Vec::new(),
+    }));
+    Ok(id)
 }
 
 pub(super) fn constructor_target(

@@ -304,10 +304,12 @@ allocation-pressure and incomplete-record cleanup, hostile decode, constructor
 launch, and core/session continuations in different processes. The byte
 conversion fixture also restores a native byte-array result kept through an
 Object field in a fresh process. The static valueOf bindings cover boolean,
-char, char arrays and array ranges, int, long, and the existing bounded
-Double text format. Array conversions copy the selected units into a new
-String. The float and Object overloads remain open. The
-existing [backend tests](../tests/string_backend_tests.rs) cover additional
+char, char arrays and array ranges, int, long, float, and double. Array
+conversions copy the selected units into a new String. Closed class bundles
+also bind `String.valueOf(Object)`. It returns `"null"` for a null input and
+otherwise returns the result of the argument's virtual `toString()` call.
+An original fixture restores that call in a fresh process after a guest
+override updates a field. The [backend tests](../tests/string_backend_tests.rs) cover additional
 content helpers only. This is unpublished local execution research under the
 existing rights gate, not CLDC conformance.
 
@@ -420,7 +422,8 @@ restore boxed values through Object and wrapper-array references and preserve
 a caught parse fault with its trace across processes.
 
 Equality and hashing also dispatch through `Object` to the Byte, Integer and Long
-overrides. The integral `String.valueOf` overloads remain open.
+overrides. `String.valueOf(int)` and `String.valueOf(long)` use the same
+decimal representation as their boxed counterparts.
 
 ## Object identity and virtual equality
 

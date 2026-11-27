@@ -6163,7 +6163,7 @@
       "sources": [
         {
           "path": "java/StringIndexOfProof.java",
-          "sha256": "cacc47bacfcaba61fad213c5e210134a77a25346bc92091df67f4033b14384e4"
+          "sha256": "524f4389bd78f1acac8b2f968929f2439ddaa061e5c8d6511b1aa03ea56bfefc"
         }
       ],
       "source_sha256_normalization": "UTF-8 source normalized to LF; identical to staged compiler input",
@@ -6176,12 +6176,12 @@
       "classes": [
         {
           "path": "StringIndexOfProof.class",
-          "sha256": "f752fe0b22183120a7232093008b150b097161eecf08455dece01483ef841bbf"
+          "sha256": "c95c990d77f7d67968a5aba6cb2102c91e5dd636061e28ebe6ba4a0d7dfafbf5"
         }
       ],
-      "bytes": 2478,
-      "sha256": "7c01932af749eb9d1cddf3db9016ac56ab538a09f9754e072799b733291fee32",
-      "expected": "Each probe returns 42. The search probes check overlapping matches, UTF-16 units, start indices and nulls. replacement checks receiver identity and all matching units. regions checks case, bounds, overflow, negative and zero lengths, and null. staticConversions checks copies of the whole array and a range, null and invalid ranges, char and boolean values, minimum signed integers and negative double zero."
+      "bytes": 2932,
+      "sha256": "2e6c0ee3723f385b19777f9898b1ea24a21c57116b67661171d5f8b427ad359f",
+      "expected": "Each probe returns 42. The search probes check overlapping matches, UTF-16 units, start indices and nulls. replacement checks receiver identity and all matching units. regions checks case, bounds, overflow, negative and zero lengths, and null. staticConversions checks copies of the whole array and a range, null and invalid ranges, char and boolean values, minimum signed integers and negative double zero. objectValue checks null input, reference identity, a virtual override returning null or throwing, and fresh-process restore after the override's first side effect."
     },
     {
       "path": "constructor-unwind-45_3.jar",
