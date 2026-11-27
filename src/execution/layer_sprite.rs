@@ -38,6 +38,10 @@ const SPRITE_FIELDS: &[(&[u8], &[u8], ValueType)] = &[
     (b"vm$spriteRefX", b"I", ValueType::Int),
     (b"vm$spriteRefY", b"I", ValueType::Int),
     (b"vm$spriteTransform", b"I", ValueType::Int),
+    (b"vm$spriteCollisionX", b"I", ValueType::Int),
+    (b"vm$spriteCollisionY", b"I", ValueType::Int),
+    (b"vm$spriteCollisionWidth", b"I", ValueType::Int),
+    (b"vm$spriteCollisionHeight", b"I", ValueType::Int),
 ];
 
 const TRANSFORM_CONSTANTS: &[(&[u8], i32)] = &[
@@ -79,6 +83,8 @@ const SPRITE_CALLS: &[Call] = &[
     Call::SpriteGetRefPixelX,
     Call::SpriteGetRefPixelY,
     Call::SpriteSetRefPixelPosition,
+    Call::SpriteDefineCollisionRectangle,
+    Call::SpriteCollidesWith,
 ];
 
 pub(super) const METHOD_ALLOWANCE: usize = 1 + LAYER_CALLS.len() + SPRITE_CALLS.len();
@@ -109,6 +115,8 @@ pub(super) enum Call {
     SpriteGetRefPixelX,
     SpriteGetRefPixelY,
     SpriteSetRefPixelPosition,
+    SpriteDefineCollisionRectangle,
+    SpriteCollidesWith,
 }
 
 impl Call {
@@ -154,6 +162,11 @@ impl Call {
             Self::SpriteGetRefPixelX => (b"getRefPixelX", b"()I"),
             Self::SpriteGetRefPixelY => (b"getRefPixelY", b"()I"),
             Self::SpriteSetRefPixelPosition => (b"setRefPixelPosition", b"(II)V"),
+            Self::SpriteDefineCollisionRectangle => (b"defineCollisionRectangle", b"(IIII)V"),
+            Self::SpriteCollidesWith => (
+                b"collidesWith",
+                b"(Ljavax/microedition/lcdui/game/Sprite;Z)Z",
+            ),
         }
     }
 
@@ -164,6 +177,8 @@ impl Call {
             | Self::LayerMove
             | Self::SpriteDefineReferencePixel
             | Self::SpriteSetRefPixelPosition => &[Int, Int],
+            Self::SpriteDefineCollisionRectangle => &[Int, Int, Int, Int],
+            Self::SpriteCollidesWith => &[Reference(ClassId::Sprite), Int],
             Self::LayerSetVisible | Self::SpriteSetTransform | Self::SpriteSetFrame => &[Int],
             Self::SpriteImageConstructor => &[Reference(ClassId::Image)],
             Self::SpriteFramesConstructor => &[Reference(ClassId::Image), Int, Int],
@@ -185,7 +200,8 @@ impl Call {
             | Self::SpriteGetFrameSequenceLength
             | Self::SpriteGetRawFrameCount
             | Self::SpriteGetRefPixelX
-            | Self::SpriteGetRefPixelY => Some(ValueType::Int),
+            | Self::SpriteGetRefPixelY
+            | Self::SpriteCollidesWith => Some(ValueType::Int),
             _ => None,
         }
     }
@@ -207,6 +223,7 @@ impl Call {
                     | Self::SpriteFramesConstructor
                     | Self::SpriteCopyConstructor
                     | Self::SpritePaint
+                    | Self::SpriteCollidesWith
             ),
             ClassId::IllegalArgumentException => {
                 matches!(
@@ -215,6 +232,7 @@ impl Call {
                         | Self::SpritePaint
                         | Self::SpriteSetFrameSequence
                         | Self::SpriteSetTransform
+                        | Self::SpriteDefineCollisionRectangle
                 )
             }
             ClassId::IllegalStateException => self == Self::SpritePaint,
@@ -259,6 +277,10 @@ pub(super) fn references_sprite(classes: &[ClassFile<'_>]) -> bool {
 pub(super) fn uses(program: &IntProgram) -> bool {
     program.class_environment.class(ClassId::Layer).is_some()
         || program.class_environment.class(ClassId::Sprite).is_some()
+}
+
+pub(super) fn uses_sprite(program: &IntProgram) -> bool {
+    program.class_environment.class(ClassId::Sprite).is_some()
 }
 
 pub(super) fn is_class(class: ClassId) -> bool {
@@ -347,6 +369,12 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, sprite: bool)
             (b"getRefPixelX", b"()I", PUBLIC),
             (b"getRefPixelY", b"()I", PUBLIC),
             (b"setRefPixelPosition", b"(II)V", PUBLIC),
+            (b"defineCollisionRectangle", b"(IIII)V", PUBLIC),
+            (
+                b"collidesWith",
+                b"(Ljavax/microedition/lcdui/game/Sprite;Z)Z",
+                PUBLIC | FINAL,
+            ),
         ]
         .into_iter()
         .map(|(name, descriptor, access_flags)| MethodDeclaration {
@@ -900,6 +928,281 @@ fn transformed_dimensions(transform: i32, width: i32, height: i32) -> Option<(i3
     }
 }
 
+fn int_field(
+    program: &IntProgram,
+    object: &ObjectRecord,
+    owner: ClassId,
+    name: &[u8],
+) -> Option<i32> {
+    match field_value(program, object, owner, name)? {
+        Value::Int(value) => Some(value),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CollisionRect {
+    left: i64,
+    top: i64,
+    right: i64,
+    bottom: i64,
+}
+
+impl CollisionRect {
+    fn intersect(self, other: Self) -> Option<Self> {
+        let rect = Self {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CollisionSprite {
+    image: ObjectId,
+    frame_width: i32,
+    frame_height: i32,
+    raw_frame: i32,
+    transform: i32,
+    x: i32,
+    y: i32,
+    collision_x: i32,
+    collision_y: i32,
+    collision_width: i32,
+    collision_height: i32,
+}
+
+fn transformed_pixel(
+    transform: i32,
+    frame_width: i64,
+    frame_height: i64,
+    x: i64,
+    y: i64,
+) -> Option<(i64, i64)> {
+    Some(match transform {
+        0 => (x, y),
+        1 => (x, frame_height - 1 - y),
+        2 => (frame_width - 1 - x, y),
+        3 => (frame_width - 1 - x, frame_height - 1 - y),
+        4 => (y, x),
+        5 => (frame_height - 1 - y, x),
+        6 => (y, frame_width - 1 - x),
+        7 => (frame_height - 1 - y, frame_width - 1 - x),
+        _ => return None,
+    })
+}
+
+fn transformed_collision_rect(
+    transform: i32,
+    frame_width: i32,
+    frame_height: i32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Option<CollisionRect> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let x = i64::from(x);
+    let y = i64::from(y);
+    let right = x + i64::from(width) - 1;
+    let bottom = y + i64::from(height) - 1;
+    let corners = [(x, y), (right, y), (x, bottom), (right, bottom)];
+    let mut left = i64::MAX;
+    let mut top = i64::MAX;
+    let mut right = i64::MIN;
+    let mut bottom = i64::MIN;
+    for (x, y) in corners {
+        let (x, y) = transformed_pixel(
+            transform,
+            i64::from(frame_width),
+            i64::from(frame_height),
+            x,
+            y,
+        )?;
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x);
+        bottom = bottom.max(y);
+    }
+    Some(CollisionRect {
+        left,
+        top,
+        right: right + 1,
+        bottom: bottom + 1,
+    })
+}
+
+fn collision_sprite(
+    program: &IntProgram,
+    object: &ObjectRecord,
+    objects: &[ObjectRecord],
+) -> Option<CollisionSprite> {
+    let image =
+        field_value(program, object, ClassId::Sprite, b"vm$spriteImage").and_then(object_id)?;
+    let frame_width = int_field(program, object, ClassId::Sprite, b"vm$spriteFrameWidth")?;
+    let frame_height = int_field(program, object, ClassId::Sprite, b"vm$spriteFrameHeight")?;
+    let frame = int_field(program, object, ClassId::Sprite, b"vm$spriteFrame")?;
+    let sequence = field_value(program, object, ClassId::Sprite, b"vm$spriteSequence")?;
+    let raw_frame = if sequence == Value::Null {
+        frame
+    } else {
+        let sequence = object_id(sequence)?;
+        let object = heap_object(objects, sequence)?;
+        let ObjectBody::IntArray(values) = &object.body else {
+            return None;
+        };
+        *values.get(usize::try_from(frame).ok()?)?
+    };
+    Some(CollisionSprite {
+        image,
+        frame_width,
+        frame_height,
+        raw_frame,
+        transform: int_field(program, object, ClassId::Sprite, b"vm$spriteTransform")?,
+        x: int_field(program, object, ClassId::Layer, b"vm$layerX")?,
+        y: int_field(program, object, ClassId::Layer, b"vm$layerY")?,
+        collision_x: int_field(program, object, ClassId::Sprite, b"vm$spriteCollisionX")?,
+        collision_y: int_field(program, object, ClassId::Sprite, b"vm$spriteCollisionY")?,
+        collision_width: int_field(program, object, ClassId::Sprite, b"vm$spriteCollisionWidth")?,
+        collision_height: int_field(
+            program,
+            object,
+            ClassId::Sprite,
+            b"vm$spriteCollisionHeight",
+        )?,
+    })
+}
+
+fn collision_pixel_is_opaque(
+    image: &RasterImage,
+    sprite: CollisionSprite,
+    world_x: i64,
+    world_y: i64,
+) -> bool {
+    let Ok(x) = u32::try_from(world_x - i64::from(sprite.x)) else {
+        return false;
+    };
+    let Ok(y) = u32::try_from(world_y - i64::from(sprite.y)) else {
+        return false;
+    };
+    let Ok(transform) = ImageTransform::try_from(sprite.transform) else {
+        return false;
+    };
+    let (source_x, source_y) =
+        transform.source_pixel(x, y, sprite.frame_width as u32, sprite.frame_height as u32);
+    let (image_width, _) = image.surface().dimensions();
+    let columns = image_width / sprite.frame_width as u32;
+    let frame_x = (sprite.raw_frame as u32 % columns) * sprite.frame_width as u32;
+    let frame_y = (sprite.raw_frame as u32 / columns) * sprite.frame_height as u32;
+    let pixel_x = frame_x + source_x;
+    let pixel_y = frame_y + source_y;
+    let Ok(index) = usize::try_from(pixel_y * image_width + pixel_x) else {
+        return false;
+    };
+    image
+        .surface()
+        .pixels()
+        .get(index)
+        .is_some_and(|pixel| pixel >> 24 == 0xff)
+}
+
+fn sprites_collide(
+    left: CollisionSprite,
+    left_image: &RasterImage,
+    right: CollisionSprite,
+    right_image: &RasterImage,
+    pixel_level: bool,
+) -> bool {
+    let Some(left_collision) = transformed_collision_rect(
+        left.transform,
+        left.frame_width,
+        left.frame_height,
+        left.collision_x,
+        left.collision_y,
+        left.collision_width,
+        left.collision_height,
+    )
+    .map(|rect| CollisionRect {
+        left: rect.left + i64::from(left.x),
+        top: rect.top + i64::from(left.y),
+        right: rect.right + i64::from(left.x),
+        bottom: rect.bottom + i64::from(left.y),
+    }) else {
+        return false;
+    };
+    let Some(right_collision) = transformed_collision_rect(
+        right.transform,
+        right.frame_width,
+        right.frame_height,
+        right.collision_x,
+        right.collision_y,
+        right.collision_width,
+        right.collision_height,
+    )
+    .map(|rect| CollisionRect {
+        left: rect.left + i64::from(right.x),
+        top: rect.top + i64::from(right.y),
+        right: rect.right + i64::from(right.x),
+        bottom: rect.bottom + i64::from(right.y),
+    }) else {
+        return false;
+    };
+    let Some(mut overlap) = left_collision.intersect(right_collision) else {
+        return false;
+    };
+    if !pixel_level {
+        return true;
+    }
+    let left_width = transformed_dimensions(left.transform, left.frame_width, left.frame_height)
+        .expect("validated Sprite transform")
+        .0;
+    let left_height = transformed_dimensions(left.transform, left.frame_width, left.frame_height)
+        .expect("validated Sprite transform")
+        .1;
+    let right_width =
+        transformed_dimensions(right.transform, right.frame_width, right.frame_height)
+            .expect("validated Sprite transform")
+            .0;
+    let right_height =
+        transformed_dimensions(right.transform, right.frame_width, right.frame_height)
+            .expect("validated Sprite transform")
+            .1;
+    let left_frame = CollisionRect {
+        left: i64::from(left.x),
+        top: i64::from(left.y),
+        right: i64::from(left.x) + i64::from(left_width),
+        bottom: i64::from(left.y) + i64::from(left_height),
+    };
+    let right_frame = CollisionRect {
+        left: i64::from(right.x),
+        top: i64::from(right.y),
+        right: i64::from(right.x) + i64::from(right_width),
+        bottom: i64::from(right.y) + i64::from(right_height),
+    };
+    let Some(clipped) = overlap
+        .intersect(left_frame)
+        .and_then(|rect| rect.intersect(right_frame))
+    else {
+        return false;
+    };
+    overlap = clipped;
+    for world_y in overlap.top..overlap.bottom {
+        for world_x in overlap.left..overlap.right {
+            if collision_pixel_is_opaque(left_image, left, world_x, world_y)
+                && collision_pixel_is_opaque(right_image, right, world_x, world_y)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn sprite_state_valid(
     program: &IntProgram,
     object: &ObjectRecord,
@@ -934,6 +1237,8 @@ fn sprite_state_valid(
         Some(Value::Int(ref_x)),
         Some(Value::Int(ref_y)),
         Some(Value::Int(transform)),
+        Some(Value::Int(collision_width)),
+        Some(Value::Int(collision_height)),
         Some(sequence),
     ) = (
         field_value(program, object, ClassId::Sprite, b"vm$spriteFrameWidth"),
@@ -943,6 +1248,13 @@ fn sprite_state_valid(
         field_value(program, object, ClassId::Sprite, b"vm$spriteRefX"),
         field_value(program, object, ClassId::Sprite, b"vm$spriteRefY"),
         field_value(program, object, ClassId::Sprite, b"vm$spriteTransform"),
+        field_value(program, object, ClassId::Sprite, b"vm$spriteCollisionWidth"),
+        field_value(
+            program,
+            object,
+            ClassId::Sprite,
+            b"vm$spriteCollisionHeight",
+        ),
         field_value(program, object, ClassId::Sprite, b"vm$spriteSequence"),
     )
     else {
@@ -957,6 +1269,8 @@ fn sprite_state_valid(
             .ok()
             != Some(raw_count)
         || !(0..=7).contains(&transform)
+        || collision_width < 0
+        || collision_height < 0
         || transformed_dimensions(transform, frame_width, frame_height).is_none()
     {
         return false;
@@ -1293,6 +1607,42 @@ pub(super) fn execute_init(
                 ClassId::Sprite,
                 b"vm$spriteTransform",
                 Value::Int(0),
+            )
+        })
+        .and_then(|()| {
+            write_field(
+                &machine.program,
+                object,
+                ClassId::Sprite,
+                b"vm$spriteCollisionX",
+                Value::Int(0),
+            )
+        })
+        .and_then(|()| {
+            write_field(
+                &machine.program,
+                object,
+                ClassId::Sprite,
+                b"vm$spriteCollisionY",
+                Value::Int(0),
+            )
+        })
+        .and_then(|()| {
+            write_field(
+                &machine.program,
+                object,
+                ClassId::Sprite,
+                b"vm$spriteCollisionWidth",
+                Value::Int(frame_width),
+            )
+        })
+        .and_then(|()| {
+            write_field(
+                &machine.program,
+                object,
+                ClassId::Sprite,
+                b"vm$spriteCollisionHeight",
+                Value::Int(frame_height),
             )
         })
         .and_then(|()| {
@@ -1873,6 +2223,93 @@ pub(super) fn execute_call(
                     .is_err()
                 {
                     return internal_error!();
+                }
+            }
+        }
+        Call::SpriteDefineCollisionRectangle => {
+            let (x, y, width, height) = (int(args[1]), int(args[2]), int(args[3]), int(args[4]));
+            if width < 0 || height < 0 {
+                exception = Some(ClassId::IllegalArgumentException);
+            } else if set!(ClassId::Sprite, b"vm$spriteCollisionX", Value::Int(x)).is_err()
+                || set!(ClassId::Sprite, b"vm$spriteCollisionY", Value::Int(y)).is_err()
+                || set!(
+                    ClassId::Sprite,
+                    b"vm$spriteCollisionWidth",
+                    Value::Int(width)
+                )
+                .is_err()
+                || set!(
+                    ClassId::Sprite,
+                    b"vm$spriteCollisionHeight",
+                    Value::Int(height)
+                )
+                .is_err()
+            {
+                return internal_error!();
+            }
+        }
+        Call::SpriteCollidesWith => {
+            if args[1] == Value::Null {
+                exception = Some(ClassId::NullPointerException);
+            } else {
+                let Some(other_id) = object_id(args[1]) else {
+                    return internal_error!();
+                };
+                let Some(other_index) = object_index(&machine.objects, other_id) else {
+                    return internal_error!();
+                };
+                let other = &machine.objects[other_index];
+                if !other.construction_complete
+                    || !machine
+                        .program
+                        .class_environment
+                        .is_assignable(other.class, ClassId::Sprite)
+                    || !matches!(other.body, ObjectBody::Instance(_))
+                    || !sprite_state_valid(&machine.program, other, &machine.objects, false)
+                {
+                    return internal_error!();
+                }
+                let Some(other_visible) =
+                    int_field(&machine.program, other, ClassId::Layer, b"vm$layerVisible")
+                else {
+                    return internal_error!();
+                };
+                let Some(this_visible) = get_int!(ClassId::Layer, b"vm$layerVisible") else {
+                    return internal_error!();
+                };
+                if this_visible == 0 || other_visible == 0 {
+                    result = Some(Value::Int(0));
+                } else {
+                    let Some(left) = collision_sprite(
+                        &machine.program,
+                        &machine.objects[receiver_index],
+                        &machine.objects,
+                    ) else {
+                        return internal_error!();
+                    };
+                    let Some(right) = collision_sprite(&machine.program, other, &machine.objects)
+                    else {
+                        return internal_error!();
+                    };
+                    let Some(left_image) = heap_object(&machine.objects, left.image) else {
+                        return internal_error!();
+                    };
+                    let ObjectBody::Image(left_image) = &left_image.body else {
+                        return internal_error!();
+                    };
+                    let Some(right_image) = heap_object(&machine.objects, right.image) else {
+                        return internal_error!();
+                    };
+                    let ObjectBody::Image(right_image) = &right_image.body else {
+                        return internal_error!();
+                    };
+                    result = Some(Value::Int(i32::from(sprites_collide(
+                        left,
+                        left_image,
+                        right,
+                        right_image,
+                        int(args[2]) != 0,
+                    ))));
                 }
             }
         }

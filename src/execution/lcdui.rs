@@ -1597,6 +1597,7 @@ mod tests {
             rms_enumerations: false,
             timers: false,
             media: false,
+            sprite_collisions: false,
             threads: false,
             char_arrays: false,
             short_arrays: false,

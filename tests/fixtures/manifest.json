@@ -6323,6 +6323,60 @@
       "expected": "The original fixture returns 42 after checking Layer position, movement, wrapping and visibility through a Layer reference to Sprite; Sprite raw/custom frame sequence behavior, copy semantics, all eight transforms, reference pixel positioning, and transformed painting. It verifies exact output pixels and copy construction including mutable pixel independence and a null-source fault, and checkpoint recovery of a Sprite, its copy and Sprite[] in a different process before paint resumes."
     },
     {
+      "path": "sprite-collision-45_3.jar",
+      "license": "GPL-3.0-only",
+      "authoring": "Original project-authored MIDP 2.0 Sprite collision guest fixture. The compile-only API declarations are excluded from the archive.",
+      "sources": [
+        {
+          "path": "java/SpriteCollisionProof.java",
+          "bytes": 4793,
+          "sha256": "035cd00ce4aa82b6d54d1fd9798a4a3636d59b31fcfd7101f7a5b73e09c53c31"
+        },
+        {
+          "path": "api-sprite/javax/microedition/lcdui/game/Layer.java",
+          "bytes": 665,
+          "sha256": "f8e07128e9646c20374c1b7ff3eb92c00726fc64c8854518598912e945f29692"
+        },
+        {
+          "path": "api-sprite-collision/javax/microedition/lcdui/game/Sprite.java",
+          "bytes": 1575,
+          "sha256": "28f6fc7400fd7f1a4bd2156f05fd36ca2ab8a184e0cdd141db57fb2db0d843cd"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
+          "bytes": 431,
+          "sha256": "b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170"
+        },
+        {
+          "path": "api-lcdui/javax/microedition/lcdui/Image.java",
+          "bytes": 618,
+          "sha256": "22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb"
+        },
+        {
+          "path": "generate_sprite_collision.py",
+          "bytes": 610,
+          "sha256": "bda29ab5df11a8b946bffd48116057151ba41fc5ea089f96613ed329934b6a7e"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 sources normalized to LF",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/sprite-collision-classes tests/fixtures/java/SpriteCollisionProof.java tests/fixtures/api-sprite/javax/microedition/lcdui/game/Layer.java tests/fixtures/api-sprite-collision/javax/microedition/lcdui/game/Sprite.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java; python tests/fixtures/generate_sprite_collision.py target/sprite-collision-classes",
+      "packaging": "Python 3.14.4 zipfile ZIP_STORED, fixed 1980-01-01 timestamp and create_system=0; explicit original-class allowlist",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "specification": "MIDP 2.0 JSR 118 public Sprite collision and collision-rectangle contracts, and Image alpha contract: https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html; https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html. Documentation terms and any implementation-use grant remain unresolved; the fixture is not a conformance claim.",
+      "classes": [
+        {
+          "path": "SpriteCollisionProof.class",
+          "bytes": 1940,
+          "sha256": "441c58553979bba601b5fadc0fd0812df0ad2210974189e5341a0899bdf31c3e"
+        }
+      ],
+      "bytes": 2090,
+      "sha256": "decc0794669e13eb8e0d2d79201061d1bb19b3960b958422eaa7e364d85e9ceb",
+      "expected": "The original guest fixture returns 42 after checking bounds and pixel collisions, current frame selection, visibility, all eight transforms, custom and empty rectangles, collision rectangle copying, transparent pixels outside the frame, semitransparent versus opaque pixels, null and negative-size exceptions, and fresh-process checkpoint recovery of custom collision state."
+    },
+    {
       "path": "midp-http-get-45_3.jar",
       "license": "GPL-3.0-only",
       "authoring": "Original project-authored MIDP 2.0 HTTP GET, host-boundary and checkpoint fixture. Compile-only API declarations are excluded from the JAR.",

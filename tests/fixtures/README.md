@@ -2520,6 +2520,47 @@ The tests expect return value `42`, the exact transformed pixels in the
 original test image, and successful checkpoint recovery of a Sprite and
 `Sprite[]` in a different process before painting resumes.
 
+## MIDP Sprite collision fixture
+
+`sprite-collision-45_3.jar` contains only the original
+`SpriteCollisionProof` class. The compile-only Layer, Sprite, Graphics and
+Image declarations are original public API signatures and are excluded from
+the archive. Source hashes use UTF-8 with LF normalization; class and archive
+hashes cover the exact compiled and packaged bytes.
+
+| Kind | Path | SHA-256 |
+| --- | --- | --- |
+| Source | `java/SpriteCollisionProof.java` | `035cd00ce4aa82b6d54d1fd9798a4a3636d59b31fcfd7101f7a5b73e09c53c31` |
+| Compile-only API | `api-sprite/javax/microedition/lcdui/game/Layer.java` | `f8e07128e9646c20374c1b7ff3eb92c00726fc64c8854518598912e945f29692` |
+| Compile-only API | `api-sprite-collision/javax/microedition/lcdui/game/Sprite.java` | `28f6fc7400fd7f1a4bd2156f05fd36ca2ab8a184e0cdd141db57fb2db0d843cd` |
+| Compile-only API | `api-lcdui/javax/microedition/lcdui/Graphics.java` | `b9ca36e392f9c72fc4894344a312fef4e69c32c3e8b1cf7c997b7b1f04ff3170` |
+| Compile-only API | `api-lcdui/javax/microedition/lcdui/Image.java` | `22009827535b20e4ae282ef2d86d5037a3bcf3745b90a1479f5fbfb9e0aa04bb` |
+| Packager | `generate_sprite_collision.py` | `bda29ab5df11a8b946bffd48116057151ba41fc5ea089f96613ed329934b6a7e` |
+| Class | `SpriteCollisionProof.class` | `441c58553979bba601b5fadc0fd0812df0ad2210974189e5341a0899bdf31c3e` |
+| JAR | `sprite-collision-45_3.jar` (2,090 bytes) | `decc0794669e13eb8e0d2d79201061d1bb19b3960b958422eaa7e364d85e9ceb` |
+
+Compile with ECJ 3.26.0 (`v20210609-0549`, SHA-256
+`ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5`) and
+Microsoft OpenJDK 17.0.20, targeting unpreverified class-file version 45.3:
+
+```text
+java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -warn:-serial -d target/sprite-collision-classes tests/fixtures/java/SpriteCollisionProof.java tests/fixtures/api-sprite/javax/microedition/lcdui/game/Layer.java tests/fixtures/api-sprite-collision/javax/microedition/lcdui/game/Sprite.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java
+python tests/fixtures/generate_sprite_collision.py target/sprite-collision-classes
+```
+
+The original guest fixture checks bounds versus opaque-pixel collisions,
+frame selection, visibility, all eight transforms, custom and empty
+collision rectangles, transparent pixels outside the frame, semitransparent
+pixels, mutable opaque pixels, collision-rectangle copy behavior and the
+specified null/negative-size exceptions.
+Its checkpoint probe restores the custom rectangle in a different process.
+The API basis is the Oracle-hosted MIDP 2.0 JSR 118 public
+[Sprite](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html)
+and [Image](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html)
+contracts. The linked documentation terms and any implementation-use grant
+remain unresolved. No implementation source, sample program, SDK class or
+third-party fixture was used; the fixture does not claim conformance.
+
 ## MIDP RecordStore integration fixture
 
 `midp-rms-45_3.jar` contains only the original `RmsProof` application class.

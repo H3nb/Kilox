@@ -132,6 +132,7 @@ const WIDE_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 32;
 const FONT_CHECKPOINT_RUNTIME_VERSION: u16 = 33;
 const CLASS_INITIALIZATION_CHECKPOINT_RUNTIME_VERSION: u16 = 34;
 const RANDOM_CHECKPOINT_RUNTIME_VERSION: u16 = 35;
+const SPRITE_COLLISION_CHECKPOINT_RUNTIME_VERSION: u16 = 36;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
 const SCHEDULER_ARITHMETIC_RUNTIME_VERSION: u16 = 22;
@@ -165,6 +166,13 @@ const SCHEDULER_HTTP_RUNTIME_VERSION: u16 = 54;
 const SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION: u16 = 55;
 const SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION: u16 = 56;
 const SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION: u16 = 57;
+const SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION: u16 = 58;
+const SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION: u16 = 61;
+const SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION: u16 = 62;
+const SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION: u16 = 63;
+const SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION: u16 = 64;
+const SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION: u16 = 65;
+const SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION: u16 = 66;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -17969,6 +17977,7 @@ struct HeapFeatures {
     rms_enumerations: bool,
     timers: bool,
     media: bool,
+    sprite_collisions: bool,
 }
 
 impl HeapFeatures {
@@ -18013,6 +18022,7 @@ impl HeapFeatures {
             rms_enumerations: rms_enumeration::uses(program),
             timers: timer::uses(program),
             media: media::uses(program),
+            sprite_collisions: layer_sprite::uses_sprite(program),
         }
     }
     fn format(self) -> u16 {
@@ -18027,7 +18037,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.random {
+        if self.sprite_collisions {
+            SPRITE_COLLISION_CHECKPOINT_RUNTIME_VERSION
+        } else if self.random {
             RANDOM_CHECKPOINT_RUNTIME_VERSION
         } else if self.class_initializers {
             CLASS_INITIALIZATION_CHECKPOINT_RUNTIME_VERSION
@@ -18222,11 +18234,20 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
     if http_connection::uses(program) {
-        return if program.class_environment.class(ClassId::Midlet).is_some() {
+        return if layer_sprite::uses_sprite(program) {
+            if program.class_environment.class(ClassId::Midlet).is_some() {
+                SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
+            } else {
+                SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION
+            }
+        } else if program.class_environment.class(ClassId::Midlet).is_some() {
             SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
         } else {
             SCHEDULER_HTTP_RUNTIME_VERSION
         };
+    }
+    if layer_sprite::uses_sprite(program) {
+        return SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION;
     }
     let package_input = program
         .class_environment
@@ -18251,6 +18272,13 @@ fn scheduler_checkpoint_has_canvas_viewport(program: &IntProgram, version: u16) 
             | SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
     ) && ui::uses_canvas_viewport(program)
 }
 
@@ -18259,6 +18287,27 @@ fn scheduler_runtime_version_with_heap_limit(
     identity: &ProgramIdentity,
     object_record_limit: usize,
 ) -> u16 {
+    if layer_sprite::uses_sprite(program) {
+        return match (http_connection::uses(program), object_record_limit) {
+            (true, EXPANDED_MIDLET_HEAP_OBJECT_RECORDS) => {
+                SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+            }
+            (true, LARGE_MIDLET_HEAP_OBJECT_RECORDS) => {
+                SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+            }
+            (true, _) if program.class_environment.class(ClassId::Midlet).is_some() => {
+                SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
+            }
+            (true, _) => SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION,
+            (false, EXPANDED_MIDLET_HEAP_OBJECT_RECORDS) => {
+                SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION
+            }
+            (false, LARGE_MIDLET_HEAP_OBJECT_RECORDS) => {
+                SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION
+            }
+            (false, _) => SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION,
+        };
+    }
     if http_connection::uses(program) && program.class_environment.class(ClassId::Midlet).is_some()
     {
         return match object_record_limit {
@@ -18358,7 +18407,7 @@ fn legacy_scheduler_runtime_version(program: &IntProgram, identity: &ProgramIden
     }
 }
 
-fn is_midlet_runtime_version(version: u16) -> bool {
+fn is_midlet_runtime_version(program: &IntProgram, version: u16) -> bool {
     matches!(
         version,
         SCHEDULER_CHECKPOINT_MIDLET_RUNTIME_VERSION
@@ -18369,7 +18418,16 @@ fn is_midlet_runtime_version(version: u16) -> bool {
             | SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION
-    )
+    ) || (program.class_environment.class(ClassId::Midlet).is_some()
+        && matches!(
+            version,
+            SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION
+                | SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION
+                | SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION
+                | SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
+                | SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+                | SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+        ))
 }
 
 fn scheduler_preparation_mode(program: &IntProgram) -> u8 {
@@ -18423,9 +18481,10 @@ fn encode_scheduler_checkpoint(
         || features.doubles
         || features.number_format_exceptions
         || features.rms
+        || features.sprite_collisions
         || features.fonts
         || features.class_initializers
-        || is_midlet_runtime_version(expected_runtime)
+        || is_midlet_runtime_version(&machine.engine.program, expected_runtime)
         || features.ui
         || features.strings
         || features.object_arrays
@@ -18709,6 +18768,13 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -18765,6 +18831,7 @@ fn decode_scheduler_checkpoint(
         || features.object_arrays
         || features.arrays
         || features.lcdui
+        || features.sprite_collisions
         || features.reference_checks
         || features.arithmetic_faults
         || http_connection::uses(program)
@@ -18807,10 +18874,18 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
     );
     if (fixed_profile && runtime_version != expected_runtime && !legacy_canvas)
         || (!fixed_profile && extended_runtime)
-        || is_midlet_runtime_version(runtime_version) != is_midlet_runtime_version(expected_runtime)
+        || is_midlet_runtime_version(program, runtime_version)
+            != is_midlet_runtime_version(program, expected_runtime)
     {
         return Err(CheckpointError::ProgramMismatch);
     }
@@ -18827,12 +18902,13 @@ fn decode_scheduler_checkpoint(
         || features.boolean_arrays
         || runtime_version == SCHEDULER_COMMAND_RUNTIME_VERSION
         || runtime_version == SCHEDULER_THREAD_RUNTIME_VERSION
-        || is_midlet_runtime_version(runtime_version)
+        || is_midlet_runtime_version(program, runtime_version)
         || features.ui
         || features.strings
         || features.object_arrays
         || features.arrays
         || features.lcdui
+        || features.sprite_collisions
         || features.reference_checks
         || features.arithmetic_faults
         || http_connection::uses(program)
@@ -21719,6 +21795,121 @@ mod tests {
     }
 
     #[test]
+    fn sprite_collision_selects_new_checkpoint_profiles_only_when_used() {
+        let sprite = IntProgram::prepare_class_bundle_from_jar(
+            include_bytes!("../tests/fixtures/sprite-collision-45_3.jar"),
+            b"SpriteCollisionProof",
+            b"run",
+            b"()I",
+        )
+        .unwrap();
+        let identity = ProgramIdentity {
+            preparation_mode: CHECKPOINT_REFERENCE_PREPARATION_MODE,
+            entry_class: Vec::new(),
+            entry_name: Vec::new(),
+            entry_descriptor: Vec::new(),
+            launch_entries: Vec::new(),
+            callback_entries: Vec::new(),
+            class_files: Vec::new(),
+        };
+        let sprite_features = HeapFeatures::of(&sprite);
+        assert!(sprite_features.sprite_collisions);
+        assert_eq!(
+            sprite_features.runtime(),
+            SPRITE_COLLISION_CHECKPOINT_RUNTIME_VERSION
+        );
+        assert_eq!(
+            scheduler_runtime_version(&sprite, &identity),
+            SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION
+        );
+        assert_eq!(
+            scheduler_runtime_version_with_heap_limit(
+                &sprite,
+                &identity,
+                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
+            ),
+            SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION
+        );
+        assert_eq!(
+            scheduler_runtime_version_with_heap_limit(
+                &sprite,
+                &identity,
+                LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+            ),
+            SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION
+        );
+
+        let mut sprite_midlet = sprite.clone();
+        sprite_midlet.class_environment.enable_midlet();
+        assert!(is_midlet_runtime_version(
+            &sprite_midlet,
+            SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION
+        ));
+
+        let mut sprite_http = sprite.clone();
+        http_connection::register_classes(&mut sprite_http.class_environment);
+        assert_eq!(
+            scheduler_runtime_version(&sprite_http, &identity),
+            SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION
+        );
+        let mut sprite_http_midlet = sprite_http.clone();
+        sprite_http_midlet.class_environment.enable_midlet();
+        assert_eq!(
+            scheduler_runtime_version(&sprite_http_midlet, &identity),
+            SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
+        );
+        assert_eq!(
+            scheduler_runtime_version_with_heap_limit(
+                &sprite_http_midlet,
+                &identity,
+                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
+            ),
+            SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
+        );
+        assert_eq!(
+            scheduler_runtime_version_with_heap_limit(
+                &sprite_http_midlet,
+                &identity,
+                LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+            ),
+            SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+        );
+        assert_eq!(
+            [
+                SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION,
+                SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION,
+                SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION,
+                SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION,
+                SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION,
+                SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION,
+                SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION,
+            ],
+            [58, 61, 62, 63, 64, 65, 66]
+        );
+
+        let plain = IntProgram {
+            methods: Vec::new(),
+            entry: 0,
+            entries: Vec::new(),
+            fields: Vec::new(),
+            call_sites: Vec::new(),
+            class_environment: ClassEnvironment::one_user_class(b"PlainGuest"),
+            string_literals: Vec::new(),
+            checkpoint_identity: None,
+        };
+        let plain_features = HeapFeatures::of(&plain);
+        assert!(!plain_features.sprite_collisions);
+        assert_eq!(
+            plain_features.runtime(),
+            CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+        );
+        assert_eq!(
+            scheduler_runtime_version(&plain, &identity),
+            SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION
+        );
+    }
+
+    #[test]
     fn dormant_random_class_keeps_array_identity_and_profile() {
         let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
         environment.enable_random();
@@ -23427,6 +23618,7 @@ mod tests {
                 rms_enumerations: false,
                 timers: false,
                 media: false,
+                sprite_collisions: false,
             },
             &mut budget,
         )
@@ -23516,6 +23708,7 @@ mod tests {
                         rms_enumerations: false,
                         timers: false,
                         media: false,
+                        sprite_collisions: false,
                     },
                     &mut budget
                 ),
@@ -26378,6 +26571,7 @@ mod tests {
             rms_enumerations: false,
             timers: false,
             media: false,
+            sprite_collisions: false,
         };
         assert_eq!(
             decode_object_record(

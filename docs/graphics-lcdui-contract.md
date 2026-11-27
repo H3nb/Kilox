@@ -68,8 +68,10 @@ The API behavior references are the Oracle-hosted **MIDP 2.0 / JSR 118**
 `fillRect`, `drawLine`, `drawRect`, `drawRGB`, `drawImage`, `drawRegion`, `copyArea`)
 and [Image.getRGB](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html#getRGB(int[],%20int,%20int,%20int,%20int,%20int,%20int)).
 The [Sprite transform fields](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html)
-define the interoperable transform values; Sprite objects, animation and
-collision methods are not implemented here.
+define the interoperable transform values. The closed-bundle subset below
+binds Layer/Sprite positioning, visibility, frame state, transforms, painting,
+copy construction and Sprite-to-Sprite collision; other Sprite overloads and
+TiledLayer remain unsupported.
 The pages carry a 2006 notice; their linked
 [API documentation terms](https://docs.oracle.com/javame/license.html)
 distinguish internal evaluation from a conditional compliant-implementation
@@ -508,13 +510,42 @@ images; Graphics methods also address the paint-scoped screen targets below.
 ### Sprite copy construction
 
 `Sprite(Sprite)` copies the source sprite's position, visibility, reference
-pixel, frame dimensions, sequence and current frame, and transform into the
-new object. A mutable source image is captured as immutable pixels. The
-internal frame-sequence array is read-only and can be shared until one
+pixel, frame dimensions, sequence and current frame, collision rectangle and
+transform into the new object. A mutable source image is captured as immutable
+pixels. The internal frame-sequence array is read-only and can be shared until one
 sprite replaces its sequence. A null source raises NullPointerException.
 The original Sprite fixture verifies the copied attributes across
 fresh-process recovery and compares pixels after mutating the source
 image. [MIDP 2.0 Sprite](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html)
+
+### Sprite-to-Sprite collision
+
+`defineCollisionRectangle` stores a rectangle relative to the untransformed
+frame; construction initializes it to the frame bounds, zero extents are
+accepted, and negative width or height throws `IllegalArgumentException`.
+`collidesWith(Sprite, boolean)` returns false when either Sprite is invisible
+or the transformed collision rectangles do not intersect. With `pixelLevel`
+false, intersecting bounds are sufficient. With `pixelLevel` true, it checks
+only the overlap of those rectangles and the current transformed frame pixels;
+pixels outside either frame are transparent, and both source pixels must be
+fully opaque. It reads the selected raw frame's current image pixels, so a
+mutable image's current contents are observed. A null Sprite throws
+`NullPointerException`. These behaviors follow the MIDP 2.0
+[Sprite collision and rectangle contracts](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html)
+and [Image alpha contract](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Image.html).
+
+The four collision rectangle integers are ordinary hidden Sprite instance
+fields. Existing generic checkpoint encoding persists them; heap checkpoints
+use runtime version 36 and scheduler checkpoints use Sprite-specific runtime
+versions 58 and 61–66 so old Sprite layouts are rejected. Scheduler versions
+59 and 60 remain reserved for other runtime changes. Programs without Sprite
+keep their existing checkpoint profile and the wire format is unchanged. The
+original `SpriteCollisionProof` fixture covers bounds and opaque-pixel checks,
+all eight transforms, current frame selection, visibility, custom and empty
+rectangles, collision-rectangle copy behavior, out-of-frame transparency,
+semitransparent versus opaque pixels, the declared exceptions and fresh-process
+checkpoint recovery. This is focused guest evidence, not a Java ME conformance
+claim.
 
 ### Cropped and transformed image factory
 

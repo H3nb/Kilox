@@ -68,7 +68,7 @@ impl ImageTransform {
         }
     }
 
-    fn source_pixel(self, x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
+    pub(crate) fn source_pixel(self, x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
         match self {
             Self::None => (x, y),
             Self::Mirror => (width - 1 - x, y),
