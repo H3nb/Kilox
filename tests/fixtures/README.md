@@ -735,6 +735,22 @@ execution and restore evidence, not CLDC preverification or conformance. The
 compiler command, expected result and fixture hashes are in
 [`manifest.json`](manifest.json).
 
+### CLDC `Thread(Runnable)` Throwable trace checkpoint
+
+`ThreadThrowableTraceProof.java` is an original GPL-3.0-only guest fixture.
+ECJ 3.26.0 on Microsoft OpenJDK 17.0.20 compiles its two classes with
+`-1.3 -g:none -warn:-unused -warn:-serial`; the version 45.3 output is not
+preverified and packages no platform classes. Its `launch()I` starts a
+`Thread` with an original `Runnable`. The Runnable catches and retains an
+`IOException`, then completes. The scheduler checkpoint is captured after the
+exception is retained while the Java thread is still active; a fresh process
+restores and completes the same thread while preserving the stored creation
+trace. The trace's outer frame is the prepared `java.lang.Thread.run()` entry,
+followed by the guest Runnable frame. Source, compiler recipe and class hashes
+are in [`manifest.json`](manifest.json). This is targeted execution and
+checkpoint validation evidence, not CLDC preverification, conformance or
+rights clearance.
+
 ### W20 `MonitorProof.class` (explicit monitor scheduling)
 
 `MonitorProof.java` is an original GPL-3.0-only fixture compiled with the

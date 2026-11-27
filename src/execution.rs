@@ -20860,19 +20860,27 @@ fn validate_throwable_trace(
             }
         }
     }
-    let callback_root = program
-        .checkpoint_identity
-        .as_ref()
-        .is_some_and(|identity| {
-            matches!(
-                identity.preparation_mode,
-                CHECKPOINT_SCHEDULER_PREPARATION_MODE | CHECKPOINT_MIDLET_PREPARATION_MODE
-            ) && program
+    let root_method = trace[0].method_id;
+    let permitted_root = if program.entries.contains(&root_method) {
+        true
+    } else {
+        let scheduler_checkpoint = program
+            .checkpoint_identity
+            .as_ref()
+            .is_some_and(|identity| {
+                matches!(
+                    identity.preparation_mode,
+                    CHECKPOINT_SCHEDULER_PREPARATION_MODE | CHECKPOINT_MIDLET_PREPARATION_MODE
+                )
+            });
+        scheduler_checkpoint
+            && (program
                 .methods
-                .get(trace[0].method_id)
+                .get(root_method)
                 .is_some_and(|method| is_prepared_callback(method) || timer::is_worker(method))
-        });
-    if !program.entries.contains(&trace[0].method_id) && !callback_root {
+                || java_thread::is_thread_execution_root(program, root_method))
+    };
+    if !permitted_root {
         return Err(CheckpointError::InvalidObjectGraph);
     }
     Ok(())

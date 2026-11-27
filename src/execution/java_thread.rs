@@ -382,6 +382,17 @@ pub(super) fn run_method(program: &IntProgram, actual_class: ClassId) -> Option<
         .program_method
 }
 
+pub(super) fn is_thread_execution_root(program: &IntProgram, method_id: usize) -> bool {
+    if run_method(program, ClassId::Thread) == Some(method_id) {
+        return true;
+    }
+    program.class_environment.users.iter().any(|class| {
+        !class.is_abstract
+            && !class.is_interface
+            && run_method(program, class.id) == Some(method_id)
+    })
+}
+
 pub(super) fn state(program: &IntProgram, objects: &[ObjectRecord], id: ObjectId) -> Option<i32> {
     let object = heap_object(objects, id)?;
     if !object.construction_complete
