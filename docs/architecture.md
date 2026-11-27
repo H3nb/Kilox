@@ -489,8 +489,15 @@ collection before the guest call returns. A commit failure preserves the
 previous collection. Sessions without an attached slot keep their changes
 in memory for isolated execution and recovery tests.
 
-Record listeners, enumeration, cross-suite access, suite upgrades,
-timestamps and the remaining RMS overloads are outside this slice.
+The local runtime also supports `enumerateRecords(filter, comparator, false)`.
+It captures a bounded index of record IDs. Guest filter and comparator
+callbacks receive copies of the captured data. A checkpoint preserves the
+cursor and in-progress callbacks. Rebuilding takes a new capture, and calls
+that return record contents read the current store by ID.
+[MIDP 2.0 RecordEnumeration](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordEnumeration.html)
+
+Live enumeration updates, record listeners, cross-suite access, suite
+upgrades, timestamps and other RMS overloads remain open.
 The implementation-use conditions on the [JSR 118 final release](https://jcp.org/aboutJava/communityprocess/final/jsr118/)
 remain a separate rights gate; this partial subset and its tests do not
 establish that the grant applies.
