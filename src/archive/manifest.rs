@@ -52,11 +52,32 @@ impl ManifestMain {
             .map(|(name, value)| (name.as_str(), value.as_str()))
     }
 
-    pub(super) fn parse(mut bytes: &[u8]) -> Result<Self, ManifestError> {
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self, ManifestError> {
+        Self::parse_with_unterminated_final_line(bytes, false)
+    }
+
+    /// Suite identity matching alone tolerates a complete final line at EOF.
+    pub(super) fn parse_suite(bytes: &[u8]) -> Result<Self, ManifestError> {
+        Self::parse_with_unterminated_final_line(bytes, true)
+    }
+
+    fn parse_with_unterminated_final_line(
+        bytes: &[u8],
+        allow_unterminated_final_line: bool,
+    ) -> Result<Self, ManifestError> {
+        let mut bytes = bytes;
         let mut headers = BTreeMap::new();
         let mut current: Option<&mut Vec<u8>> = None;
         while !bytes.is_empty() {
-            let line = take_line(&mut bytes).ok_or(ManifestError::InvalidAttribute)?;
+            let line = match take_line(&mut bytes) {
+                Some(line) => line,
+                None if allow_unterminated_final_line => {
+                    let line = bytes;
+                    bytes = &[];
+                    line
+                }
+                None => return Err(ManifestError::InvalidAttribute),
+            };
             if line.is_empty() {
                 break;
             }

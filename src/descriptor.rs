@@ -246,7 +246,7 @@ pub(crate) fn open_suite_archive(
 ) -> Result<(PackageArchive<'_>, ManifestMain), PackageMatchError> {
     let archive = PackageArchive::open(jar).map_err(PackageMatchError::Archive)?;
     let manifest = archive
-        .manifest_main()
+        .suite_manifest_main()
         .map_err(PackageMatchError::Manifest)?
         .ok_or(PackageMatchError::MissingManifest)?;
     Ok((archive, manifest))

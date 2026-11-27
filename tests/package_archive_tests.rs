@@ -321,6 +321,72 @@ fn descriptor_matching_preserves_manifest_integrity_checks() {
     );
 }
 
+#[test]
+fn suite_matching_accepts_only_a_complete_final_manifest_line_without_a_newline() {
+    use kilox::archive::ManifestError;
+    use kilox::descriptor::{ApplicationDescriptor, PackageMatchError};
+
+    for manifest in [
+        b"MIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Name: Proof".as_slice(),
+        b"MIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Name: Pro\n of".as_slice(),
+    ] {
+        let jar = package_with_manifest(manifest);
+        let archive = PackageArchive::open(&jar).unwrap();
+        assert_eq!(
+            archive.manifest_main(),
+            Err(ManifestError::InvalidAttribute),
+            "the public package parser remains strict"
+        );
+
+        let jad = format!(
+            "MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Jar-URL: proof.jar\nMIDlet-Jar-Size: {}\n",
+            jar.len()
+        );
+        let descriptor = ApplicationDescriptor::parse(jad.as_bytes()).unwrap();
+        let archive = descriptor.open_matching_archive(&jar).unwrap();
+        assert_eq!(
+            archive.manifest_main(),
+            Err(ManifestError::InvalidAttribute),
+            "the suite-only parser must not relax the generic archive API"
+        );
+    }
+
+    let malformed = b"MIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Name:Proof";
+    let jar = package_with_manifest(malformed);
+    let jad = format!(
+        "MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Jar-URL: proof.jar\nMIDlet-Jar-Size: {}\n",
+        jar.len()
+    );
+    let descriptor = ApplicationDescriptor::parse(jad.as_bytes()).unwrap();
+    assert_eq!(
+        descriptor.open_matching_archive(&jar).unwrap_err(),
+        PackageMatchError::Manifest(ManifestError::InvalidAttribute)
+    );
+
+    for (manifest, expected) in [
+        (
+            b"MIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Name: Proof\nmidlet-name: Proof"
+                .as_slice(),
+            ManifestError::DuplicateAttribute,
+        ),
+        (
+            b"MIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Name: \xff".as_slice(),
+            ManifestError::InvalidAttribute,
+        ),
+    ] {
+        let jar = package_with_manifest(manifest);
+        let jad = format!(
+            "MIDlet-Name: Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Project\nMIDlet-Jar-URL: proof.jar\nMIDlet-Jar-Size: {}\n",
+            jar.len()
+        );
+        let descriptor = ApplicationDescriptor::parse(jad.as_bytes()).unwrap();
+        assert_eq!(
+            descriptor.open_matching_archive(&jar).unwrap_err(),
+            PackageMatchError::Manifest(expected)
+        );
+    }
+}
+
 fn package_with_manifest(bytes: &[u8]) -> Vec<u8> {
     use std::io::Write;
 

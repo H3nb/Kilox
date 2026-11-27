@@ -216,10 +216,22 @@ impl<'a> PackageArchive<'a> {
     /// The entry is limited to 256 KiB before inflation. A missing entry
     /// returns `None`. Named sections and signature metadata are not parsed.
     pub fn manifest_main(&self) -> Result<Option<ManifestMain>, ManifestError> {
+        self.manifest_main_with(manifest::ManifestMain::parse)
+    }
+
+    /// Applies the bounded MIDlet-suite compatibility rule for the final line.
+    pub(crate) fn suite_manifest_main(&self) -> Result<Option<ManifestMain>, ManifestError> {
+        self.manifest_main_with(manifest::ManifestMain::parse_suite)
+    }
+
+    fn manifest_main_with(
+        &self,
+        parse: fn(&[u8]) -> Result<ManifestMain, ManifestError>,
+    ) -> Result<Option<ManifestMain>, ManifestError> {
         self.read_bounded(manifest::MANIFEST_PATH, manifest::MAX_MANIFEST_BYTES)
             .map_err(ManifestError::Archive)?
             .as_deref()
-            .map(ManifestMain::parse)
+            .map(parse)
             .transpose()
     }
 

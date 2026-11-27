@@ -56,6 +56,15 @@ decoding UTF-8, and rejects duplicate names case-insensitively. The reader
 exposes values as metadata. Class admission, JAD reconciliation, suite
 selection, and signature verification remain separate.
 
+The public `PackageArchive::manifest_main()` keeps rejecting a final header or
+continuation without its required line terminator, matching the Oracle
+[JAR manifest grammar](https://docs.oracle.com/javase/8/docs/technotes/guides/jar/jar.html).
+MIDlet suite identity matching uses a crate-private path that also accepts one
+syntactically complete final header or continuation ending at EOF. This is a
+narrow compatibility policy for untrusted suite packages: it uses the same
+256 KiB, expanded-length and CRC checks and leaves every other parser rule
+unchanged. Generic archive reads keep the strict parser behavior.
+
 The local `descriptor::ApplicationDescriptor` experiment reads borrowed UTF-8
 JAD attributes under a 256 KiB input and 4,096-attribute bound. Names retain
 their exact case. The reader trims space and tab around values, ignores
