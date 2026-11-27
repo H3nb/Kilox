@@ -2,7 +2,8 @@
 
 **Status:** W15 local synthetic host-request contract, extended by W18's
 category-2 values, W19's fixed guest exception hierarchy, W20's monitor state,
-and W21's version-7 class-bundle checkpoint identity. It builds on the W13
+and W21's version-7 class-bundle checkpoint identity. A bounded local
+`MIDlet.platformRequest` host boundary is described below. It builds on the W13
 execution subset and is not an accepted G3H gate result and does not
 establish CLDC/MIDP acceptance, specification-use clearance, or production
 host-resource recovery. The [WP03 checkpoint contract](wp03-checkpoint-contract.md)
@@ -836,3 +837,53 @@ boundary. Known synthetic IO frames and their exact fault origins participate
 in linked throwable traces. Active construction remains UnsupportedState;
 caught trusted constructor failures reuse full-root orphan cleanup. See
 [execution behavior and limits](wp02-execution-contract.md#memory-only-guest-byte-output).
+
+### MIDP platform requests
+
+The guest binding implements the MIDP 2.0 JSR 118 public
+`MIDlet.platformRequest(String)` contract: the call completes without waiting
+for the requested action, returns true when the MIDlet suite must exit first,
+and returns false when the request can be handled while it remains active.
+For after-exit requests, only the last request is handled. An empty string
+cancels pending requests and returns false; an unsupported request throws the
+public `ConnectionNotFoundException`. The MIDP 2.1 maintenance changelog did
+not add the proposed extra request types, so this binding uses the published
+MIDP 2.0 signature and behavior. These are guest API semantics, not claims of
+device compatibility.
+
+The host installs a side-effect-free classifier for the URL's original UTF-16
+units. It must return promptly and classify only capabilities the host can
+offer. For each supported concurrent request, the VM synchronously calls the
+adapter's nonblocking ingress hook before returning from that guest
+instruction. The hook hands the request to host-owned permission handling; it
+must not start the requested action. The host can retain and resolve each
+concurrent request independently after explicit user acknowledgment. The VM
+does not queue concurrent requests. An empty URL clears the deferred
+after-exit request and tells the adapter to cancel unaccepted concurrent
+prompts. After-exit requests remain in one latest-request slot; the embedding
+can acknowledge the exact sequence only after lifecycle destruction and
+cleanup have completed. The VM never opens a URL, launches an application,
+dials, browses, or installs content.
+Unsupported URL syntax or a capability the adapter cannot offer is reported
+through `ConnectionNotFoundException`; the host classifier owns protocol and
+scheme support. The implementation bounds a guest URL at 4096 UTF-16 units;
+this limit is project policy.
+
+Programs that reach this binding use outer J2MSES version 8, while their
+scheduler image format remains unchanged. The envelope stores the sequence
+counter and latest deferred after-exit request. The concurrent ingress adapter
+and its pending prompts are transient host state: restore never invokes the
+classifier, resubmits a concurrent request, or acknowledges/dispatches the
+deferred request. Restore discards any old adapter-owned concurrent prompts
+through its cancellation hook. The embedding must obtain fresh explicit
+permission before any restored after-exit action. A separate-process fixture
+checks no automatic resubmission on restore, stale/early after-exit acknowledgment rejection,
+explicit handling after destruction, and no replay after an acknowledged
+checkpoint is restored. Its host adapter records deterministic test actions
+only. The API behavior reference is the public
+[MIDP 2.0 MIDlet API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html)
+and [ConnectionNotFoundException API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/io/ConnectionNotFoundException.html);
+the [MIDP 2.1 maintenance change log](https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf)
+records that proposed additions to request types were rejected. The
+specification-document terms and any implementation-use grant remain
+unresolved.

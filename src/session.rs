@@ -48,6 +48,9 @@ const STREAMS_VERSION: u16 = 4;
 const UI_VERSION: u16 = 5;
 const POINTER_UI_VERSION: u16 = 6;
 const WALL_CLOCK_VERSION: u16 = 7;
+const PLATFORM_REQUEST_VERSION: u16 = 8;
+const MAX_PLATFORM_REQUEST_UNITS: usize = 4_096;
+const PLATFORM_REQUEST_MAX_WIRE_BYTES: usize = 8 + 1 + 8 + 1 + 4 + MAX_PLATFORM_REQUEST_UNITS * 2;
 const HEADER_BYTES: usize = 54;
 const WORD_BYTES: usize = 4;
 const CHECKSUM_BYTES: usize = 4;
@@ -58,6 +61,7 @@ const MAX_IMAGE_BYTES: usize = HEADER_BYTES
     + timeline::MAX_WIRE_BYTES
     + resource_streams::MAX_WIRE_BYTES
     + wall_clock::WIRE_BYTES
+    + PLATFORM_REQUEST_MAX_WIRE_BYTES
     + CHECKSUM_BYTES
     + 1;
 
@@ -126,6 +130,52 @@ pub trait HttpTransport {
     fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError>;
 }
 
+/// Whether the platform may handle a request while the MIDlet suite remains active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlatformRequestDisposition {
+    Concurrent,
+    AfterMidletExit,
+}
+
+/// A guest request awaiting an explicit host decision.
+///
+/// `url` contains the exact Java UTF-16 code units. A host adapter can convert
+/// well-formed values to its native URL representation after authorization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformRequest {
+    pub sequence: u64,
+    pub url: Box<[u16]>,
+    pub disposition: PlatformRequestDisposition,
+}
+
+/// A nonblocking host ingress for guest platform requests.
+///
+/// Classification must be side-effect-free. Classification, concurrent
+/// handoff and cancellation must return promptly and must not re-enter the VM.
+/// Handoff delivers a request to host-owned permission handling; it must not
+/// perform the requested external action. The adapter must require explicit
+/// user acknowledgment before acting. Concurrent requests are handed off one
+/// by one and are not retained in a VM-owned queue.
+pub trait PlatformRequestPolicy {
+    /// Return `None` when no attached platform adapter can handle these URL units.
+    fn classify(&self, url: &[u16]) -> Option<PlatformRequestDisposition>;
+
+    /// Delivers one supported concurrent request to host-owned permission handling.
+    /// This confirms ingress, not user consent. Return false only when the
+    /// adapter could not accept the handoff.
+    fn submit_concurrent_request(&self, request: &PlatformRequest) -> bool;
+
+    /// Cancels outstanding host-side permission prompts that have not been accepted.
+    fn cancel_pending_requests(&self);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlatformRequestError {
+    NoPendingRequest,
+    StaleRequest,
+    MidletNotExited,
+}
+
 /// An isolated scheduler, raster, records and input timeline backed by one JAR.
 ///
 /// Package reads and raster operations are available to the embedding host.
@@ -143,6 +193,9 @@ pub struct HeadlessSession<'a> {
     wall_clock: Option<WallClock>,
     streams: ResourceStreams<'a>,
     http_transport: Option<Box<dyn HttpTransport>>,
+    platform_request_policy: Option<Box<dyn PlatformRequestPolicy>>,
+    pending_platform_request: Option<PlatformRequest>,
+    next_platform_request_sequence: u64,
     pacing: Pacing,
     paused: bool,
 }
@@ -341,6 +394,9 @@ impl<'a> HeadlessSession<'a> {
             wall_clock,
             streams: ResourceStreams::default(),
             http_transport: None,
+            platform_request_policy: None,
+            pending_platform_request: None,
+            next_platform_request_sequence: 1,
             pacing: Pacing::default(),
             paused: false,
         })
@@ -372,6 +428,53 @@ impl<'a> HeadlessSession<'a> {
     /// usable; an unopened HTTP connection will be denied when it first sends.
     pub fn clear_http_transport(&mut self) {
         self.http_transport = None;
+    }
+
+    /// Sets the nonblocking classifier and concurrent-request ingress adapter.
+    pub fn set_platform_request_policy<P: PlatformRequestPolicy + 'static>(&mut self, policy: P) {
+        if let Some(current) = self.platform_request_policy.as_deref() {
+            current.cancel_pending_requests();
+        }
+        self.platform_request_policy = Some(Box::new(policy));
+    }
+
+    /// Removes the platform adapter and cancels unaccepted concurrent prompts.
+    /// A deferred after-exit request remains visible and can be declined.
+    pub fn clear_platform_request_policy(&mut self) {
+        if let Some(policy) = self.platform_request_policy.as_deref() {
+            policy.cancel_pending_requests();
+        }
+        self.platform_request_policy = None;
+    }
+
+    /// Returns the latest request waiting for MIDlet-suite exit.
+    pub fn pending_platform_request(&self) -> Option<&PlatformRequest> {
+        self.pending_platform_request.as_ref()
+    }
+
+    /// Acknowledges or declines the current request. An accepted request that
+    /// must wait for suite exit is retained until the MIDlet has finished.
+    pub(crate) fn acknowledge_platform_request(
+        &mut self,
+        sequence: u64,
+        accepted: bool,
+        midlet_exited: bool,
+    ) -> Result<Option<PlatformRequest>, PlatformRequestError> {
+        let pending = self
+            .pending_platform_request
+            .as_ref()
+            .ok_or(PlatformRequestError::NoPendingRequest)?;
+        if pending.sequence != sequence {
+            return Err(PlatformRequestError::StaleRequest);
+        }
+        if accepted
+            && pending.disposition == PlatformRequestDisposition::AfterMidletExit
+            && !midlet_exited
+        {
+            return Err(PlatformRequestError::MidletNotExited);
+        }
+        let pending = self.pending_platform_request.take().expect("checked above");
+        Ok(accepted.then_some(pending))
     }
 
     /// Activates a visible Canvas, Form, List or Alert command for the run or step driver.
@@ -826,6 +929,9 @@ impl<'a> HeadlessSession<'a> {
             timeline: &mut self.timeline,
             wall_clock: self.wall_clock,
             http_transport: self.http_transport.as_deref_mut(),
+            platform_request_policy: self.platform_request_policy.as_deref(),
+            pending_platform_request: &mut self.pending_platform_request,
+            next_platform_request_sequence: &mut self.next_platform_request_sequence,
             midlet,
         };
         self.scheduler.step_with_session(Some(&mut services))
@@ -854,6 +960,9 @@ impl<'a> HeadlessSession<'a> {
             timeline: &mut self.timeline,
             wall_clock: self.wall_clock,
             http_transport: self.http_transport.as_deref_mut(),
+            platform_request_policy: self.platform_request_policy.as_deref(),
+            pending_platform_request: &mut self.pending_platform_request,
+            next_platform_request_sequence: &mut self.next_platform_request_sequence,
             midlet,
         };
         self.scheduler.run_with_session(budget, &mut services)
@@ -872,7 +981,9 @@ impl<'a> HeadlessSession<'a> {
             .surface
             .as_ref()
             .map_or(((0, 0), &[][..]), |s| (s.dimensions(), s.pixels()));
-        let version = if self.wall_clock.is_some() {
+        let version = if self.scheduler.uses_midlet_platform_request() {
+            PLATFORM_REQUEST_VERSION
+        } else if self.wall_clock.is_some() {
             WALL_CLOCK_VERSION
         } else if self.surface.is_none() {
             if self.timeline.has_pointer() || self.scheduler.has_active_pointer() {
@@ -893,6 +1004,11 @@ impl<'a> HeadlessSession<'a> {
             };
         let scheduler_len =
             u32::try_from(scheduler.len()).map_err(|_| SessionError::InvalidImage)?;
+        let platform_request_len = if self.scheduler.uses_midlet_platform_request() {
+            platform_request_wire_len(self.pending_platform_request.as_ref())
+        } else {
+            0
+        };
         let pixel_bytes = pixels
             .len()
             .checked_mul(WORD_BYTES)
@@ -903,7 +1019,9 @@ impl<'a> HeadlessSession<'a> {
             self.records.wire_len(),
             self.timeline.wire_len(),
             self.wall_clock.map_or(0, |_| wall_clock::WIRE_BYTES),
+            usize::from(version == PLATFORM_REQUEST_VERSION),
             streams_len,
+            platform_request_len,
             CHECKSUM_BYTES,
         ]
         .into_iter()
@@ -925,6 +1043,9 @@ impl<'a> HeadlessSession<'a> {
             image.extend_from_slice(&pixel.to_be_bytes());
         }
         self.timeline.encode_into(&mut image);
+        if version == PLATFORM_REQUEST_VERSION {
+            image.push(u8::from(self.wall_clock.is_some()));
+        }
         if let Some(clock) = self.wall_clock {
             clock.encode_into(&mut image);
         }
@@ -933,6 +1054,13 @@ impl<'a> HeadlessSession<'a> {
         }
         if version == STREAMS_VERSION || version >= UI_VERSION && self.streams.was_used() {
             self.streams.encode_into(&mut image);
+        }
+        if version == PLATFORM_REQUEST_VERSION {
+            encode_platform_request_state(
+                &mut image,
+                self.next_platform_request_sequence,
+                self.pending_platform_request.as_ref(),
+            );
         }
         self.records.encode_into(&mut image);
         image.extend_from_slice(&rawzip::crc32(&image).to_be_bytes());
@@ -960,7 +1088,12 @@ impl<'a> HeadlessSession<'a> {
         image: &[u8],
         provider: Option<&mut dyn HostIdentityProvider>,
     ) -> Result<(), SessionError> {
-        let candidate = decode_image(image, &self.checkpoint_identity, &self.archive)?;
+        let candidate = decode_image(
+            image,
+            &self.checkpoint_identity,
+            &self.archive,
+            self.scheduler.uses_midlet_platform_request(),
+        )?;
         if candidate.surface.is_some() != self.surface.is_some()
             || candidate.wall_clock.is_none() && self.scheduler.uses_current_time_millis()
         {
@@ -976,11 +1109,16 @@ impl<'a> HeadlessSession<'a> {
                 provider,
             )
             .map_err(SessionError::CoreCheckpoint)?;
+        if let Some(policy) = self.platform_request_policy.as_deref() {
+            policy.cancel_pending_requests();
+        }
         self.surface = candidate.surface;
         self.records = candidate.records;
         self.timeline = candidate.timeline;
         self.wall_clock = candidate.wall_clock;
         self.streams = candidate.streams;
+        self.pending_platform_request = candidate.pending_platform_request;
+        self.next_platform_request_sequence = candidate.next_platform_request_sequence;
         // The adapter is transient host authority, not checkpoint state.
         // Restore keeps the target's currently attached transport.
         self.pacing.reset_fraction();
@@ -999,6 +1137,9 @@ struct ServiceState<'a, 'jar, 'transport> {
     timeline: &'a mut SessionTimeline,
     wall_clock: Option<WallClock>,
     http_transport: Option<&'transport mut (dyn HttpTransport + 'static)>,
+    platform_request_policy: Option<&'a (dyn PlatformRequestPolicy + 'static)>,
+    pending_platform_request: &'a mut Option<PlatformRequest>,
+    next_platform_request_sequence: &'a mut u64,
     midlet: Option<&'a mut midlet::Lifecycle>,
 }
 
@@ -1027,6 +1168,54 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
 
     fn app_property(&self, key: &[u16]) -> Option<&str> {
         self.app_properties.get_units(key)
+    }
+
+    fn platform_request(
+        &mut self,
+        url: &[u16],
+    ) -> Result<Option<PlatformRequestDisposition>, ExecutionError> {
+        if url.is_empty() {
+            *self.pending_platform_request = None;
+            if let Some(policy) = self.platform_request_policy {
+                policy.cancel_pending_requests();
+            }
+            return Ok(Some(PlatformRequestDisposition::Concurrent));
+        }
+        if url.len() > MAX_PLATFORM_REQUEST_UNITS {
+            return Ok(None);
+        }
+        let Some(policy) = self.platform_request_policy else {
+            return Ok(None);
+        };
+        let Some(disposition) = policy.classify(url) else {
+            return Ok(None);
+        };
+        let sequence = *self.next_platform_request_sequence;
+        let next_sequence = sequence
+            .checked_add(1)
+            .ok_or(ExecutionError::SessionServiceRejected)?;
+        let mut owned_url = Vec::new();
+        owned_url
+            .try_reserve_exact(url.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        owned_url.extend_from_slice(url);
+        let request = PlatformRequest {
+            sequence,
+            url: owned_url.into_boxed_slice(),
+            disposition,
+        };
+        match disposition {
+            PlatformRequestDisposition::Concurrent => {
+                if !policy.submit_concurrent_request(&request) {
+                    return Ok(None);
+                }
+            }
+            PlatformRequestDisposition::AfterMidletExit => {
+                *self.pending_platform_request = Some(request);
+            }
+        }
+        *self.next_platform_request_sequence = next_sequence;
+        Ok(Some(disposition))
     }
 
     fn resource_size(&self, path: &str) -> Option<usize> {
@@ -1166,12 +1355,15 @@ struct Candidate<'image, 'jar> {
     timeline: SessionTimeline,
     wall_clock: Option<WallClock>,
     streams: ResourceStreams<'jar>,
+    pending_platform_request: Option<PlatformRequest>,
+    next_platform_request_sequence: u64,
 }
 
 fn decode_image<'image, 'jar>(
     image: &'image [u8],
     package_identity: &[u8; 32],
     archive: &PackageArchive<'jar>,
+    uses_platform_request: bool,
 ) -> Result<Candidate<'image, 'jar>, SessionError> {
     if image.len() > MAX_IMAGE_BYTES {
         return Err(SessionError::InvalidImage);
@@ -1195,8 +1387,12 @@ fn decode_image<'image, 'jar>(
             | UI_VERSION
             | POINTER_UI_VERSION
             | WALL_CLOCK_VERSION
+            | PLATFORM_REQUEST_VERSION
     ) {
         return Err(SessionError::UnsupportedVersion);
+    }
+    if uses_platform_request != (version == PLATFORM_REQUEST_VERSION) {
+        return Err(SessionError::InvalidImage);
     }
     if rawzip::crc32(body) != u32::from_be_bytes(*checksum) {
         return Err(SessionError::ChecksumMismatch);
@@ -1212,7 +1408,7 @@ fn decode_image<'image, 'jar>(
     let width = read_word(&header[46..50]);
     let height = read_word(&header[50..54]);
     let ui = matches!(version, UI_VERSION | POINTER_UI_VERSION)
-        || version == WALL_CLOCK_VERSION && width == 0 && height == 0;
+        || version >= WALL_CLOCK_VERSION && width == 0 && height == 0;
     let count = if ui {
         if width != 0 || height != 0 {
             return Err(SessionError::InvalidImage);
@@ -1233,7 +1429,16 @@ fn decode_image<'image, 'jar>(
     } else {
         (SessionTimeline::default(), runtime_state)
     };
-    let (wall_clock, rest) = if version == WALL_CLOCK_VERSION {
+    let (clock_present, rest) = if version == PLATFORM_REQUEST_VERSION {
+        match rest.split_first() {
+            Some((0, rest)) => (false, rest),
+            Some((1, rest)) => (true, rest),
+            _ => return Err(SessionError::InvalidImage),
+        }
+    } else {
+        (version == WALL_CLOCK_VERSION, rest)
+    };
+    let (wall_clock, rest) = if clock_present {
         let (clock, remainder) = WallClock::decode(rest).ok_or(SessionError::InvalidImage)?;
         (Some(clock), remainder)
     } else {
@@ -1253,6 +1458,13 @@ fn decode_image<'image, 'jar>(
     } else {
         (ResourceStreams::default(), rest)
     };
+    let (pending_platform_request, next_platform_request_sequence, records) =
+        if version == PLATFORM_REQUEST_VERSION {
+            let (next_sequence, pending, records) = decode_platform_request_state(records)?;
+            (pending, next_sequence, records)
+        } else {
+            (None, 1, records)
+        };
     let records = if version == LEGACY_VERSION {
         if !records.is_empty() {
             return Err(SessionError::InvalidImage);
@@ -1288,9 +1500,102 @@ fn decode_image<'image, 'jar>(
         timeline,
         wall_clock,
         streams,
+        pending_platform_request,
+        next_platform_request_sequence,
     })
 }
 
 fn read_word(bytes: &[u8]) -> u32 {
     u32::from_be_bytes(bytes.try_into().expect("fixed header word"))
+}
+
+fn platform_request_wire_len(request: Option<&PlatformRequest>) -> usize {
+    9 + request.map_or(0, |request| 13 + request.url.len() * 2)
+}
+
+fn encode_platform_request_state(
+    image: &mut Vec<u8>,
+    next_sequence: u64,
+    request: Option<&PlatformRequest>,
+) {
+    image.extend_from_slice(&next_sequence.to_be_bytes());
+    match request {
+        None => image.push(0),
+        Some(request) => {
+            image.push(1);
+            image.extend_from_slice(&request.sequence.to_be_bytes());
+            image.push(match request.disposition {
+                PlatformRequestDisposition::Concurrent => 0,
+                PlatformRequestDisposition::AfterMidletExit => 1,
+            });
+            image.extend_from_slice(&(request.url.len() as u32).to_be_bytes());
+            for unit in &request.url {
+                image.extend_from_slice(&unit.to_be_bytes());
+            }
+        }
+    }
+}
+
+fn decode_platform_request_state(
+    bytes: &[u8],
+) -> Result<(u64, Option<PlatformRequest>, &[u8]), SessionError> {
+    let (next_bytes, mut rest) = bytes
+        .split_first_chunk::<8>()
+        .ok_or(SessionError::InvalidImage)?;
+    let next_sequence = u64::from_be_bytes(*next_bytes);
+    if next_sequence == 0 {
+        return Err(SessionError::InvalidImage);
+    }
+    let (tag, remainder) = rest.split_first().ok_or(SessionError::InvalidImage)?;
+    rest = remainder;
+    let request = match tag {
+        0 => None,
+        1 => {
+            let (sequence_bytes, remainder) = rest
+                .split_first_chunk::<8>()
+                .ok_or(SessionError::InvalidImage)?;
+            rest = remainder;
+            let (disposition, remainder) = rest.split_first().ok_or(SessionError::InvalidImage)?;
+            rest = remainder;
+            let disposition = match disposition {
+                1 => PlatformRequestDisposition::AfterMidletExit,
+                _ => return Err(SessionError::InvalidImage),
+            };
+            let (length_bytes, remainder) = rest
+                .split_first_chunk::<4>()
+                .ok_or(SessionError::InvalidImage)?;
+            let length = usize::try_from(u32::from_be_bytes(*length_bytes))
+                .map_err(|_| SessionError::InvalidImage)?;
+            if length == 0 || length > MAX_PLATFORM_REQUEST_UNITS {
+                return Err(SessionError::InvalidImage);
+            }
+            let byte_length = length.checked_mul(2).ok_or(SessionError::InvalidImage)?;
+            let (unit_bytes, remainder) = remainder
+                .split_at_checked(byte_length)
+                .ok_or(SessionError::InvalidImage)?;
+            let sequence = u64::from_be_bytes(*sequence_bytes);
+            if sequence == 0 || sequence >= next_sequence {
+                return Err(SessionError::InvalidImage);
+            }
+            let mut url = Vec::new();
+            url.try_reserve_exact(length)
+                .map_err(|_| SessionError::AllocationFailed)?;
+            url.extend(
+                unit_bytes
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u16::from_be_bytes),
+            );
+            rest = remainder;
+            Some(PlatformRequest {
+                sequence,
+                url: url.into_boxed_slice(),
+                disposition,
+            })
+        }
+        _ => return Err(SessionError::InvalidImage),
+    };
+    Ok((next_sequence, request, rest))
 }

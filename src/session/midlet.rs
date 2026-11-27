@@ -2,8 +2,8 @@
 //! Single-MIDlet lifecycle control for the local bootstrap subset.
 
 use super::{
-    CallbackArgument, HeadlessSession, HttpTransport, RecordSlot, RecordSlotError, SessionError,
-    SpeedError, TimelineError,
+    CallbackArgument, HeadlessSession, HttpTransport, PlatformRequest, PlatformRequestError,
+    PlatformRequestPolicy, RecordSlot, RecordSlotError, SessionError, SpeedError, TimelineError,
 };
 use crate::descriptor::{
     open_suite_archive, ApplicationDescriptor, DescriptorError, PackageMatchError, SUITE_IDENTITY,
@@ -354,6 +354,32 @@ impl<'a> MidletRuntime<'a> {
     /// Removes the adapter. Buffered guest responses remain usable.
     pub fn clear_http_transport(&mut self) {
         self.session.clear_http_transport();
+    }
+
+    pub fn set_platform_request_policy<P: PlatformRequestPolicy + 'static>(&mut self, policy: P) {
+        self.session.set_platform_request_policy(policy);
+    }
+
+    pub fn clear_platform_request_policy(&mut self) {
+        self.session.clear_platform_request_policy();
+    }
+
+    pub fn pending_platform_request(&self) -> Option<&PlatformRequest> {
+        self.session.pending_platform_request()
+    }
+
+    /// Records the host's explicit accept/decline decision for the latest
+    /// after-exit request. Concurrent requests are handed to the attached host
+    /// policy during the guest call and are resolved by that host adapter.
+    /// Only an accepted after-exit request is returned for host-side handling;
+    /// the VM never dispatches an external action.
+    pub fn acknowledge_platform_request(
+        &mut self,
+        sequence: u64,
+        accepted: bool,
+    ) -> Result<Option<PlatformRequest>, PlatformRequestError> {
+        self.session
+            .acknowledge_platform_request(sequence, accepted, self.finished())
     }
 
     /// Attaches a durable host record slot to this MIDlet session.
@@ -787,8 +813,12 @@ impl<'a> MidletRuntime<'a> {
         self.session
             .ensure_candidate_records_durable(&candidate.records)
             .map_err(MidletError::Session)?;
+        if let Some(policy) = self.session.platform_request_policy.as_deref() {
+            policy.cancel_pending_requests();
+        }
         candidate.record_slot = self.session.record_slot.take();
         candidate.http_transport = self.session.http_transport.take();
+        candidate.platform_request_policy = self.session.platform_request_policy.take();
         self.session = candidate;
         self.lifecycle = lifecycle;
         self.fault = None;

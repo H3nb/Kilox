@@ -133,6 +133,7 @@ pub(super) fn allocation_need(
                 .and_then(|services| services.app_property(key.as_units()))
                 .map(|value| AllocationNeed::String(value.encode_utf16().count() * 2))
         }
+        Op::MidletPlatformRequest(_) => Some(AllocationNeed::Object),
         Op::PrintEncode(kind) => Some(print_stream::allocation_need(
             machine,
             kind,

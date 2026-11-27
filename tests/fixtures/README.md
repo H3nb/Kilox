@@ -2749,3 +2749,32 @@ The public contract references are the MIDP 2.0 JSR 118 APIs for
 [RecordComparator](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordComparator.html).
 The specification documentation terms and any implementation-use grant remain
 unresolved.
+
+## MIDP 2.0 platformRequest fixture
+
+`platform-request-48_0.jar` contains the original `PlatformRequestMidlet` and
+no compile-only API classes. Build the sources after normalizing them to UTF-8
+LF with ECJ 3.26.0 and Microsoft OpenJDK 17.0.20:
+
+```text
+java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/platform-request-classes tests/fixtures/java/PlatformRequestMidlet.java tests/fixtures/java-platform-request/javax/microedition/midlet/MIDlet.java tests/fixtures/java-platform-request/javax/microedition/io/ConnectionNotFoundException.java
+python tests/fixtures/generate_platform_request.py target/platform-request-classes
+```
+
+The compile-only MIDlet and `ConnectionNotFoundException` declarations are
+excluded from the JAR. The class file is version 48.0, 1,169 bytes, without
+preverification; its SHA-256 is
+`f30dbdad26a495fef458247dc3e648b02ab5dcf911890b809d3b0a69c6019242`.
+The source hashes and deterministic 1,321-byte JAR hash are recorded in
+`manifest.json`. The guest checks immediate versus after-exit results,
+unsupported and null URL exceptions, empty-string cancellation and
+latest-after-exit replacement. Its final two consecutive concurrent calls are
+both accepted by the host ingress during one multi-instruction drive and can
+be independently accepted/declined by the fake permission handler. The
+separate-process case restores a pending after-exit request without host
+dispatch, requires explicit acknowledgment after destruction, then restores
+the acknowledged state without replay. The adapter only records test actions;
+it never opens a resource or makes a device request. These are project
+behavior checks, not MIDP conformance or host UI evidence. The public behavior basis is the
+[MIDP 2.0 MIDlet API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/midlet/MIDlet.html)
+and [ConnectionNotFoundException API](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/io/ConnectionNotFoundException.html).

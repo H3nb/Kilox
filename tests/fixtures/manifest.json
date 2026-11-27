@@ -6534,6 +6534,47 @@
       "sha256": "0f31c8e744d4f2645a483f26ba84953960949006a8649920cf3b6e82c3b5d774",
       "expected": "Suite launch requests level 75 and catches invalid light ID and levels above or below range without losing the last valid request. Fresh-process restore keeps the level and caught exception. Pause sets level 0 and preserves logical pixel values.",
       "specification": "Nokia UI API 1.1 DeviceControl.setLights(int,int). The returned host-facing brightness and static checkpoint storage are Kilox presentation policy."
+    },
+    {
+      "path": "platform-request-48_0.jar",
+      "source": "java/PlatformRequestMidlet.java",
+      "license": "GPL-3.0-only",
+      "authoring": "Original platformRequest guest fixture and original compile-only MIDP API declarations, excluded from the application JAR.",
+      "sources": [
+        {
+          "path": "java/PlatformRequestMidlet.java",
+          "sha256": "3d6563d9faef83c182391d75b7f71d1c6cbbb857c11ec22e57956e0320d10e2b"
+        },
+        {
+          "path": "java-platform-request/javax/microedition/midlet/MIDlet.java",
+          "sha256": "1da158c064e3c0a1ed8ef50918e4b380c74d0e91f27ff74a2434fc1d9d208667"
+        },
+        {
+          "path": "java-platform-request/javax/microedition/io/ConnectionNotFoundException.java",
+          "sha256": "e25c861066df4332782371d305d8cbbe0bbd8da426dea3e629bb6f8714de445a"
+        },
+        {
+          "path": "generate_platform_request.py",
+          "sha256": "08cb41be4a779ba0b9cac29431aadd23071d10b7d6703a4e44d31798376093b8"
+        }
+      ],
+      "source_sha256_normalization": "UTF-8 Java inputs normalized to LF; hashes match the ECJ inputs.",
+      "compiler": "ECJ 3.26.0 (v20210609-0549), JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/platform-request-classes tests/fixtures/java/PlatformRequestMidlet.java tests/fixtures/java-platform-request/javax/microedition/midlet/MIDlet.java tests/fixtures/java-platform-request/javax/microedition/io/ConnectionNotFoundException.java; python tests/fixtures/generate_platform_request.py target/platform-request-classes",
+      "packaging": "Python zipfile ZIP_STORED, one original guest class only, fixed 1980-01-01 timestamp and create_system=0",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "PlatformRequestMidlet.class",
+          "bytes": 1169,
+          "sha256": "f30dbdad26a495fef458247dc3e648b02ab5dcf911890b809d3b0a69c6019242"
+        }
+      ],
+      "bytes": 1321,
+      "sha256": "aa2bdb4a41af2c6ee5e30ffd97d244b9b36d0b0dff0d2c2f3a759e9bf1053672",
+      "expected": "The guest checks immediate and after-exit return values, unsupported and null URL exceptions, empty cancellation, latest after-exit request retention, and two consecutive concurrent calls delivered through host ingress during one multi-instruction drive. The fake host independently accepts one and declines the other after both have been observed. A separate process restores the latest deferred request without dispatch, refuses stale and premature acceptance, allows explicit handling after lifecycle destruction, and restores the acknowledged state without replay. The adapter has no real external effect.",
+      "specification": "MIDP 2.0 JSR 118 MIDlet.platformRequest and ConnectionNotFoundException. The MIDP 2.1 maintenance change log records rejection of proposed additional request types. Host acknowledgment/restore behavior and the 4096 UTF-16-unit URL limit are project policy, not device conformance; specification-use terms remain unresolved."
     }
   ]
 }

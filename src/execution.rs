@@ -435,6 +435,13 @@ pub(crate) trait SessionServiceHandler {
     fn app_property(&self, _key: &[u16]) -> Option<&str> {
         None
     }
+
+    fn platform_request(
+        &mut self,
+        _url: &[u16],
+    ) -> Result<Option<crate::session::PlatformRequestDisposition>, ExecutionError> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -460,6 +467,26 @@ impl MidletNotification {
 
 fn is_midlet_app_property(name: &[u8], descriptor: &[u8]) -> bool {
     name == b"getAppProperty" && descriptor == b"(Ljava/lang/String;)Ljava/lang/String;"
+}
+
+fn is_midlet_platform_request(name: &[u8], descriptor: &[u8]) -> bool {
+    name == b"platformRequest" && descriptor == b"(Ljava/lang/String;)Z"
+}
+
+fn references_midlet_platform_request(classes: &[ClassFile<'_>]) -> bool {
+    classes.iter().any(|class| {
+        class.constant_pool.iter().any(|constant| {
+            let Constant::NameAndType {
+                name_index,
+                descriptor_index,
+            } = constant
+            else {
+                return false;
+            };
+            class.utf8_bytes(*name_index) == Some(b"platformRequest")
+                && class.utf8_bytes(*descriptor_index) == Some(b"(Ljava/lang/String;)Z")
+        })
+    })
 }
 
 pub(crate) enum SessionCallOutcome {
@@ -970,6 +997,7 @@ enum Op {
     MidletNotify(MidletNotification, ClassId),
     MidletAppProperty(ClassId),
     SetBacklight(usize),
+    MidletPlatformRequest(ClassId),
     CallInstance(usize),
     InitializeClass(ClassId),
     InitializeConstants(ClassId),
@@ -1648,6 +1676,7 @@ impl ClassEnvironment {
                     b"(Ljava/lang/String;)Ljava/lang/String;",
                     0x0011,
                 ),
+                (b"platformRequest", b"(Ljava/lang/String;)Z", 0x0011),
                 (b"notifyPaused", b"()V", 0x0011),
                 (b"notifyDestroyed", b"()V", 0x0011),
                 (b"resumeRequest", b"()V", 0x0011),
@@ -1660,6 +1689,28 @@ impl ClassEnvironment {
                 program_method: None,
             })
             .collect(),
+        });
+    }
+
+    fn enable_connection_not_found_exception(&mut self) {
+        if self.class(ClassId::ConnectionNotFoundException).is_some() {
+            return;
+        }
+        let name = b"javax/microedition/io/ConnectionNotFoundException".to_vec();
+        self.by_name
+            .insert(name.clone(), ClassId::ConnectionNotFoundException);
+        self.bootstrap.push(ClassInfo {
+            id: ClassId::ConnectionNotFoundException,
+            name,
+            access_flags: 0x0001,
+            superclass: Some(ClassId::IoException),
+            interfaces: Vec::new(),
+            is_interface: false,
+            is_abstract: false,
+            instance_field_count: 0,
+            instance_layout: Vec::new(),
+            declared_fields: Vec::new(),
+            methods: Vec::new(),
         });
     }
 
@@ -4281,6 +4332,21 @@ impl MethodProgram {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                         }
                     }
+                    vec![index + 1]
+                }
+                Op::MidletPlatformRequest(owner) => {
+                    if !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(ClassId::String),
+                        environment,
+                    ) || !assignable_to(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        ValueType::Reference(owner),
+                        environment,
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    out.stack.push(VerificationValue::Int);
                     vec![index + 1]
                 }
                 Op::SessionCall(service) => {
@@ -7574,6 +7640,9 @@ fn build_class_environment(
     reference::register(&mut environment, class_files);
     let http_referenced = http_connection::referenced(class_files);
     byte_io::register_classes(&mut environment);
+    if midlet && references_midlet_platform_request(class_files) {
+        environment.enable_connection_not_found_exception();
+    }
     byte_input::register_classes(
         &mut environment,
         allow_session_services && class_reflection::resource_referenced(class_files),
@@ -9169,6 +9238,12 @@ fn prepare_bundle_program(
                             instruction.op = Op::MidletAppProperty(symbolic_owner);
                             continue;
                         }
+                        if resolved_owner == ClassId::Midlet
+                            && is_midlet_platform_request(name, descriptor)
+                        {
+                            instruction.op = Op::MidletPlatformRequest(symbolic_owner);
+                            continue;
+                        }
                         if let Some(call @ ClassCall::GetClass(_)) =
                             ClassCall::resolve_virtual(resolved_owner, owner, name, descriptor)
                         {
@@ -9496,6 +9571,10 @@ fn prepare_bundle_program(
                     if !is_interface_instruction && resolved.0 == ClassId::Midlet {
                         if is_midlet_app_property(name, descriptor) {
                             instruction.op = Op::MidletAppProperty(symbolic_owner);
+                            continue;
+                        }
+                        if is_midlet_platform_request(name, descriptor) {
+                            instruction.op = Op::MidletPlatformRequest(symbolic_owner);
                             continue;
                         }
                         if let Some(notification) = MidletNotification::resolve(name, descriptor) {
@@ -12765,6 +12844,80 @@ impl IntMachine {
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
+        if let Op::MidletPlatformRequest(owner) = instruction.op {
+            let start = self.frames[current]
+                .stack
+                .len()
+                .checked_sub(2)
+                .expect("verified MIDlet.platformRequest operands");
+            let receiver = self.frames[current].stack[start];
+            let url = self.frames[current].stack[start + 1];
+            if receiver == Value::Null {
+                return self.throw_implicit_exception(
+                    ClassId::NullPointerException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            let receiver_is_midlet = match receiver {
+                Value::Object(id) => heap_object(&self.objects, id).is_some_and(|object| {
+                    self.program
+                        .class_environment
+                        .is_assignable(object.class, owner)
+                        && self
+                            .program
+                            .class_environment
+                            .is_class_assignable(object.class, ClassId::Midlet)
+                }),
+                _ => false,
+            };
+            if !receiver_is_midlet {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
+                return Step::Failed(ExecutionError::InvalidHeapState);
+            }
+            if url == Value::Null {
+                return self.throw_implicit_exception(
+                    ClassId::NullPointerException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            let disposition = match self.string_value(url) {
+                Ok(url) => scheduler
+                    .as_mut()
+                    .and_then(|context| context.session_services.as_deref_mut())
+                    .ok_or(ExecutionError::SessionServiceUnavailable)
+                    .and_then(|services| services.platform_request(url.as_units())),
+                Err(StringFault::Guest(class)) => {
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                }
+                Err(StringFault::Host(reason)) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let disposition = match disposition {
+                Ok(Some(disposition)) => disposition,
+                Ok(None) => {
+                    return self.throw_implicit_exception(
+                        ClassId::ConnectionNotFoundException,
+                        instruction.pc,
+                        owns_monitor,
+                    )
+                }
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            };
+            let frame = &mut self.frames[current];
+            frame.stack.truncate(start);
+            frame.stack.push(Value::Int(i32::from(
+                disposition == crate::session::PlatformRequestDisposition::AfterMidletExit,
+            )));
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if instruction.op == Op::GameCanvasInit {
             return match self.initialize_game_canvas(current) {
                 Ok(()) => {
@@ -14307,6 +14460,7 @@ impl IntMachine {
             | Op::MidletNotify(..)
             | Op::MidletAppProperty(..)
             | Op::SetBacklight(..)
+            | Op::MidletPlatformRequest(..)
             | Op::CallInstance(_)
             | Op::InitializeClass(_)
             | Op::InitializeConstants(_)
@@ -15134,6 +15288,10 @@ impl SchedulerMachine {
 
     pub(crate) fn uses_midlet_app_property(&self) -> bool {
         uses_midlet_app_property(&self.engine.program)
+    }
+
+    pub(crate) fn uses_midlet_platform_request(&self) -> bool {
+        uses_midlet_platform_request(&self.engine.program)
     }
 
     pub(crate) fn supports_midlet_notification(&self, requested: MidletNotification) -> bool {
@@ -17727,6 +17885,14 @@ fn uses_midlet_app_property(program: &IntProgram) -> bool {
         .any(|instruction| matches!(instruction.op, Op::MidletAppProperty(..)))
 }
 
+fn uses_midlet_platform_request(program: &IntProgram) -> bool {
+    program
+        .methods
+        .iter()
+        .flat_map(|method| &method.instructions)
+        .any(|instruction| matches!(instruction.op, Op::MidletPlatformRequest(..)))
+}
+
 fn program_references_class(program: &IntProgram, matches: fn(ClassId) -> bool) -> bool {
     let matches_type = |value_type| match value_type {
         ValueType::Reference(class) => matches(class),
@@ -17900,6 +18066,7 @@ fn uses_strings(program: &IntProgram) -> bool {
                     i.op,
                     Op::StringLiteral(_)
                         | Op::MidletAppProperty(..)
+                        | Op::MidletPlatformRequest(..)
                         | Op::StringCall(_)
                         | Op::DoubleText(_)
                         | Op::FloatText(_)
@@ -20539,6 +20706,7 @@ fn validate_throwable_trace(
                         | Op::CallInstance(_)
                         | Op::MidletNotify(..)
                         | Op::MidletAppProperty(..)
+                        | Op::MidletPlatformRequest(..)
                         | Op::MonitorEnter
                         | Op::MonitorExit
                         | Op::ArrayLength
@@ -20646,6 +20814,9 @@ fn validate_throwable_trace(
                 }),
                 _ => false,
             };
+            let implicit_platform_request_fault = object_class
+                == ClassId::ConnectionNotFoundException
+                && matches!(instruction.op, Op::MidletPlatformRequest(..));
             let implicit_game_canvas_fault = match instruction.op {
                 Op::GameCanvas(call) => call.can_throw(object_class),
                 _ => false,
@@ -20678,6 +20849,7 @@ fn validate_throwable_trace(
                 && !implicit_command_fault
                 && !implicit_thread_fault
                 && !implicit_library_fault
+                && !implicit_platform_request_fault
                 && !(matches!(instruction.op, Op::RandomBoundCheck | Op::SetBacklight(_))
                     && object_class == ClassId::IllegalArgumentException)
                 && !implicit_class_init_fault
