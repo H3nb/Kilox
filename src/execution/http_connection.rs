@@ -640,7 +640,7 @@ fn ensure_static_fields(
             name: name.to_vec(),
             descriptor: descriptor.to_vec(),
             value_type,
-            constant_value,
+            constant_value: constant_value.map(FieldConstantValue::Primitive),
             access_flags: 0x0019,
             is_static: true,
             slot: *next_slot,
@@ -1966,6 +1966,11 @@ pub(super) fn allocation_need(
     let state = connection_state(machine, id).ok()?;
     if object.class == IMPLEMENTATION {
         match call {
+            Call::GetProtocol => Some(gc::AllocationNeed::String("http".len() * 2)),
+            Call::GetHost | Call::GetFile | Call::GetRef | Call::GetQuery => {
+                Some(gc::AllocationNeed::String(MAX_URL_BYTES))
+            }
+            Call::GetRequestMethod => Some(gc::AllocationNeed::String("GET".len() * 2)),
             Call::GetResponseCode
             | Call::GetResponseMessage
             | Call::GetLength
@@ -1973,7 +1978,7 @@ pub(super) fn allocation_need(
             | Call::OpenDataInputStream
                 if state == STATE_SETUP =>
             {
-                Some(gc::AllocationNeed::ArrayBatch {
+                Some(gc::AllocationNeed::ArrayStringBatch {
                     objects: if call == Call::OpenDataInputStream {
                         4
                     } else if call == Call::OpenInputStream {
@@ -1981,7 +1986,8 @@ pub(super) fn allocation_need(
                     } else {
                         2
                     },
-                    bytes: MAX_RESPONSE_BYTES,
+                    array_bytes: MAX_RESPONSE_BYTES,
+                    string_bytes: MAX_RESPONSE_MESSAGE_BYTES,
                 })
             }
             Call::OpenInputStream => Some(gc::AllocationNeed::ObjectFields(INPUT_FIELDS.len())),

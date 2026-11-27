@@ -3,16 +3,28 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
 pub(super) enum AllocationNeed {
     Object,
     ObjectFields(usize),
     Array(usize),
-    ArrayBatch { objects: usize, bytes: usize },
+    ArrayBatch {
+        objects: usize,
+        bytes: usize,
+    },
     String(usize),
+    ArrayStringBatch {
+        objects: usize,
+        array_bytes: usize,
+        string_bytes: usize,
+    },
     Audio(usize),
     StringBuffer(usize),
     Image(usize),
-    ImageBatch { objects: usize, bytes: usize },
+    ImageBatch {
+        objects: usize,
+        bytes: usize,
+    },
 }
 
 pub(super) fn incomplete_cleanup(engine: &mut IntMachine) -> bool {
@@ -277,11 +289,35 @@ pub(super) fn allocation_need(
     }
 }
 
+fn string_under_pressure(engine: &IntMachine, requested: usize) -> bool {
+    engine
+        .objects
+        .iter()
+        .try_fold(0usize, |sum, object| {
+            sum.checked_add(match &object.body {
+                ObjectBody::String { value, .. } => value.as_units().len() * 2,
+                _ => 0,
+            })
+        })
+        .and_then(|used| used.checked_add(requested))
+        .is_none_or(|total| total > super::strings::MAX_STRING_BYTES)
+}
+
+fn array_under_pressure(engine: &IntMachine, requested: usize) -> bool {
+    engine
+        .objects
+        .iter()
+        .try_fold(0usize, |sum, object| sum.checked_add(object.array_bytes()?))
+        .and_then(|used| used.checked_add(requested))
+        .is_none_or(|total| total > MAX_ARRAY_PAYLOAD_BYTES)
+}
+
 pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool {
     let object_count = match need {
         AllocationNeed::ImageBatch { objects, .. } | AllocationNeed::ArrayBatch { objects, .. } => {
             objects
         }
+        AllocationNeed::ArrayStringBatch { objects, .. } => objects,
         _ => 1,
     };
     if engine.objects.len().saturating_add(object_count) > engine.object_record_limit {
@@ -297,17 +333,14 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
             })
         }
         AllocationNeed::Audio(bytes) => media::audio_under_pressure(&engine.objects, bytes),
-        AllocationNeed::String(requested) => engine
-            .objects
-            .iter()
-            .try_fold(0usize, |sum, o| {
-                sum.checked_add(match &o.body {
-                    ObjectBody::String { value, .. } => value.as_units().len() * 2,
-                    _ => 0,
-                })
-            })
-            .and_then(|used| used.checked_add(requested))
-            .is_none_or(|n| n > super::strings::MAX_STRING_BYTES),
+        AllocationNeed::String(requested) => string_under_pressure(engine, requested),
+        AllocationNeed::ArrayStringBatch {
+            array_bytes,
+            string_bytes,
+            ..
+        } => {
+            array_under_pressure(engine, array_bytes) || string_under_pressure(engine, string_bytes)
+        }
         AllocationNeed::StringBuffer(requested) => engine
             .objects
             .iter()
@@ -320,15 +353,8 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
             })
             .and_then(|used| used.checked_add(requested))
             .is_none_or(|total| total > super::string_buffer::MAX_BUFFER_BYTES),
-        AllocationNeed::Array(requested)
-        | AllocationNeed::ArrayBatch {
-            bytes: requested, ..
-        } => engine
-            .objects
-            .iter()
-            .try_fold(0usize, |sum, object| sum.checked_add(object.array_bytes()?))
-            .and_then(|used| used.checked_add(requested))
-            .is_none_or(|total| total > MAX_ARRAY_PAYLOAD_BYTES),
+        AllocationNeed::Array(requested) => array_under_pressure(engine, requested),
+        AllocationNeed::ArrayBatch { bytes, .. } => array_under_pressure(engine, bytes),
         AllocationNeed::Image(requested)
         | AllocationNeed::ImageBatch {
             bytes: requested, ..
@@ -815,6 +841,79 @@ mod tests {
             ));
         }
         panic!("ByteArrayOutputStream growth site was not reached");
+    }
+
+    #[test]
+    fn http_call_preflight_covers_component_and_response_strings() {
+        let archive = PackageArchive::open(include_bytes!(
+            "../../tests/fixtures/midp-http-get-45_3.jar"
+        ))
+        .unwrap();
+        let entries = [
+            (
+                b"HttpGetProof".as_slice(),
+                b"readBody".as_slice(),
+                b"()I".as_slice(),
+            ),
+            (b"HttpGetProof", b"observer", b"()I"),
+        ];
+        let program =
+            IntProgram::prepare_session_bundle_from_archive(&archive, &entries, &[]).unwrap();
+        let mut machine = SchedulerMachine::new(program).unwrap();
+        let mut checked_component = false;
+
+        for _ in 0..2_000 {
+            let frame = machine.contexts[0].frames.last().unwrap();
+            let instruction =
+                &machine.engine.program.methods[frame.method].instructions[frame.position];
+            if let Op::CallInstance(site_id) = &instruction.op {
+                let site = &machine.engine.program.call_sites[*site_id];
+                if site.name == b"getHost" {
+                    let need = allocation_need(&machine.engine, frame, None);
+                    assert!(
+                        matches!(need, Some(AllocationNeed::String(bytes)) if bytes >= 2 * "example.test".len())
+                    );
+                    checked_component = true;
+                }
+                if site.name == b"getResponseCode" {
+                    assert!(checked_component, "URL component preflight was not reached");
+                    let need = allocation_need(&machine.engine, frame, None).unwrap();
+                    assert!(matches!(
+                        need,
+                        AllocationNeed::ArrayStringBatch {
+                            objects: 2,
+                            array_bytes: http_connection::MAX_RESPONSE_BYTES,
+                            string_bytes,
+                        } if string_bytes > 0
+                    ));
+
+                    let used_string_bytes = machine.engine.objects.iter().fold(0, |sum, object| {
+                        sum + match &object.body {
+                            ObjectBody::String { value, .. } => value.as_units().len() * 2,
+                            _ => 0,
+                        }
+                    });
+                    let full_string_budget = JavaString::from_owned_units(vec![
+                        b'a' as u16;
+                        (strings::MAX_STRING_BYTES - used_string_bytes)
+                            / 2
+                    ])
+                    .unwrap();
+                    machine
+                        .engine
+                        .allocate_string(full_string_budget, false)
+                        .unwrap();
+                    assert!(under_pressure(&machine.engine, need));
+                    return;
+                }
+            }
+            match machine.step() {
+                SchedulerStep::Advanced { .. } | SchedulerStep::GarbageCollected { .. } => {}
+                SchedulerStep::Returned { .. } => {}
+                step => panic!("unexpected HTTP preflight setup step: {step:?}"),
+            }
+        }
+        panic!("HTTP response preflight site was not reached");
     }
 
     fn collected_machine() -> IntMachine {
