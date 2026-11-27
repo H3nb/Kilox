@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use kilox::graphics::{read_rgb, Graphics, GraphicsError, GraphicsState, Region, RgbLayout};
+use kilox::graphics::{
+    read_rgb, Graphics, GraphicsError, GraphicsState, Region, RgbLayout, StrokeStyle,
+};
 use kilox::surface::{Point, Surface};
 
 fn region(x: i32, y: i32, width: i32, height: i32) -> Region {
@@ -71,6 +73,34 @@ fn empty_extents_do_not_draw_or_reopen_an_empty_clip() {
     graphics.state_mut().clip_rect(region(0, 0, 3, 2));
     graphics.fill_rect(region(0, 0, 3, 2));
     assert_eq!(surface.pixels(), &[0xffff_ffff; 6]);
+}
+
+#[test]
+fn dotted_outlines_skip_solid_samples_and_keep_their_phase_through_clipping() {
+    for draw in [
+        |g: &mut Graphics<'_>| g.draw_rect(region(1, 1, 7, 6)),
+        |g: &mut Graphics<'_>| g.draw_arc(region(1, 1, 7, 6), 30, 260),
+        |g: &mut Graphics<'_>| g.draw_round_rect(region(1, 1, 7, 6), 5, 5),
+    ] {
+        let raster = |style, clip| {
+            let mut surface = Surface::new(10, 9, 0xffff_ffff).unwrap();
+            let mut state = GraphicsState::new(&surface);
+            state.set_stroke_style(style);
+            state.set_clip(clip);
+            draw(&mut Graphics::bind(&mut surface, &mut state).unwrap());
+            surface
+        };
+        let solid = raster(StrokeStyle::Solid, region(0, 0, 10, 9));
+        let dotted = raster(StrokeStyle::Dotted, region(0, 0, 10, 9));
+        let clipped = raster(StrokeStyle::Dotted, region(4, 0, 6, 9));
+        assert_ne!(solid.pixels(), dotted.pixels());
+        assert!(clipped.pixels().contains(&0xff00_0000));
+        for (index, (&solid, &dotted)) in solid.pixels().iter().zip(dotted.pixels()).enumerate() {
+            assert!(dotted == solid || dotted == 0xffff_ffff);
+            let expected = if index % 10 >= 4 { dotted } else { 0xffff_ffff };
+            assert_eq!(clipped.pixels()[index], expected);
+        }
+    }
 }
 
 #[test]

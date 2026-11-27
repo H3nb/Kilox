@@ -642,8 +642,12 @@ pixel bytes are checked before allocation. Mutable pixels must be opaque.
 
 Graphics records use the same prefix, then target:u16, target width/height:u32,
 ARGB color:u32, translation x/y:i32, physical clip x/y:i32 and width/height:u32,
-followed by zero trace tag. The complete candidate graph must contain the
-referenced mutable Image with matching dimensions. Clip and translation must
+followed by zero trace tag. The high bit of the Graphics width word denotes
+dotted stroke for both image and screen targets. Earlier checkpoints have
+this bit clear and restore a solid stroke. After separating the flag, width
+is subject to the usual dimension and pixel-budget checks. For an image target
+the candidate graph must contain the mutable Image with matching dimensions.
+Clip and translation must
 satisfy the backend reconstruction rules, and the MIDP color must be opaque.
 These cached dimensions constrain the association; the Image alone owns
 pixels. No host resource identity or native continuation is encoded.

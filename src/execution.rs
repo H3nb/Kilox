@@ -8663,6 +8663,17 @@ fn prepare_bundle_program(
                             math::read_constant(instruction.op, name, descriptor, instruction.pc)?;
                         continue;
                     }
+                    if let Some(stroke) = lcdui::stroke_constant(field_owner_name, name, descriptor)
+                    {
+                        if !matches!(instruction.op, Op::GetStatic(_)) {
+                            return Err(error(
+                                instruction.pc,
+                                PrepareErrorKind::InvalidFieldReference,
+                            ));
+                        }
+                        instruction.op = Op::Push(stroke);
+                        continue;
+                    }
                     let field_owner =
                         environment.id_for_name(field_owner_name).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidFieldReference)

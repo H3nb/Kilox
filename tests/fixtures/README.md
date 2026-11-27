@@ -1592,6 +1592,11 @@ compile input; earlier `api-lcdui` sources and existing fixture bytes remain
 unchanged. No API/SDK classes are included in either archive. Both archives
 are unpreverified class-file version 45.3, authored under GPL-3.0-only.
 
+The fixture checks independent solid and dotted state, rejection of an invalid
+style, and preservation of the selected style across an active paint restore.
+The offscreen outline entry also checks exact clipped line and rounded outline
+pixels. The filled areas remain solid while the stroke style is dotted.
+
 The offscreen entry returns `42` after checking packed RGB, component and
 gray setters, default state, translated clip queries and clip intersection.
 Five invalid color inputs are caught as IllegalArgumentException and preserve
@@ -1615,8 +1620,8 @@ is an explicit preparation-rejection probe, not a successful getGrayScale stub.
 
 | Archive | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `graphics-state-45_3.jar` | 2458 | `fecee570a2a458db0d04ae536129129274e5627667d6bfb32a343a108ebbbbc4` |
-| `graphics-state-canvas-45_3.jar` | 4282 | `3715851bef186caf5e9be213a44f667ecccdcb98349e701c870f21b8a8a513cc` |
+| `graphics-state-45_3.jar` | 2744 | `dc9e3ba48940bc28b7a95f13ef3d7466e62656c2ce4a83d62acebf6d0949ad3d` |
+| `graphics-state-canvas-45_3.jar` | 4568 | `457f39eb11a38d8dd26ea0bcf01f63b4ffec46e37939d3ec5ea918763184576c` |
 
 `manifest.json` records all LF-normalized compiler inputs, class hashes,
 expected results and the exact command. The compiler is ECJ 3.26.0

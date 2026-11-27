@@ -333,9 +333,15 @@ a zero extent collapses to a line or one pixel. Endpoint arithmetic is widened
 before addition. Corners are composited once per rectangle call, which is this
 backend's policy for Nokia ARGB colors. Drawing applies the same translation,
 clip and source-over rule on opaque or mutable ARGB image targets.
-Only solid strokes are supported; stroke-style selection and DOTTED remain
-unimplemented. These methods do not alter logical size, presentation, clock,
-or host pause/speed controls.
+MIDP `Graphics.setStrokeStyle` accepts `SOLID` (the default) and `DOTTED`;
+other values raise `IllegalArgumentException` before changing state. The
+stroke belongs to one Graphics object, and `getStrokeStyle` reports it.
+Lines, rectangle outlines, rounded outlines, and arcs in dotted mode keep
+alternating samples along each stroke's raster axis. The phase depends on shape
+geometry and is preserved when clipping. Fill, image, and text operations
+ignore stroke style. Rounded outlines use the boundary of the inclusive
+rounded rectangle with the same diameter normalization as rounded fills.
+[MIDP 2.0 Graphics](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Graphics.html)
 
 ## Triangle drawing
 
@@ -479,8 +485,7 @@ cargo run --locked --example graphics_probe -- output.ppm
 cargo run --locked --example nokia_graphics_probe -- nokia-output.ppm
 ```
 
-DOTTED strokes, high-level screens,
-serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
+High-level screens, serviceRepaints, M3G, Mascot Capsule, shaders and their additional state
 remain outside this increment.
 
 ## Bounded guest Image/Graphics binding
@@ -489,9 +494,10 @@ The closed-bundle paths admit exact standard calls to Image.createImage(II),
 createImage(String), createImage(Image,IIIII), createImage([BII),
 createImage(InputStream), createRGBImage([IIIZ), getGraphics,
 getRGB([IIIIIII), getWidth, getHeight and isMutable. Graphics admits
-fillRect(IIII), fillRoundRect(IIIIII), drawLine(IIII), drawRect(IIII),
-fillTriangle(IIIIII), fillArc(IIIIII), drawArc(IIIIII), setColor(I), setColor(III),
-setGrayScale(I), translate(II), setClip(IIII), clipRect(IIII), getColor,
+fillRect(IIII), fillRoundRect(IIIIII), drawRoundRect(IIIIII), drawLine(IIII),
+drawRect(IIII), fillTriangle(IIIIII), fillArc(IIIIII), drawArc(IIIIII),
+setColor(I), setColor(III), setGrayScale(I), setStrokeStyle(I), getStrokeStyle(),
+translate(II), setClip(IIII), clipRect(IIII), getColor,
 getRedComponent/getGreenComponent/getBlueComponent, getTranslateX/Y and
 getClipX/Y/Width/Height, drawImage, drawRegion, copyArea and drawRGB.
 Return descriptors are the standard Image/Graphics references,

@@ -166,9 +166,23 @@ impl std::fmt::Display for GraphicsError {
 
 impl std::error::Error for GraphicsError {}
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StrokeStyle {
+    #[default]
+    Solid = 0,
+    Dotted = 1,
+}
+
+impl StrokeStyle {
+    fn covers(self, position: i64) -> bool {
+        self == Self::Solid || position % 2 == 0
+    }
+}
+
 /// Logical drawing state retained independently of a temporary target borrow.
 ///
-/// The initial color is black, origin is zero, and clip is the whole target.
+/// The initial stroke is solid, color is black, origin is zero, and clip is
+/// the whole target.
 /// The embedding owns target identity and any eventual state encoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphicsState {
@@ -176,6 +190,7 @@ pub struct GraphicsState {
     translation: Point,
     clip: Rect,
     color: u32,
+    stroke_style: StrokeStyle,
 }
 
 impl GraphicsState {
@@ -190,11 +205,20 @@ impl GraphicsState {
                 height: dimensions.1,
             },
             color: 0xff00_0000,
+            stroke_style: StrokeStyle::Solid,
         }
     }
 
     pub fn color(&self) -> u32 {
         self.color & 0x00ff_ffff
+    }
+
+    pub fn stroke_style(&self) -> StrokeStyle {
+        self.stroke_style
+    }
+
+    pub fn set_stroke_style(&mut self, stroke_style: StrokeStyle) {
+        self.stroke_style = stroke_style;
     }
 
     pub(crate) fn target_dimensions(&self) -> (u32, u32) {
@@ -231,6 +255,7 @@ impl GraphicsState {
             translation,
             clip,
             color: argb,
+            stroke_style: StrokeStyle::Solid,
         })
     }
 
@@ -372,8 +397,8 @@ impl<'a> Graphics<'a> {
         }
     }
 
-    /// Solid one-pixel stroke with both endpoints included. The midpoint tie
-    /// rule is project policy; clipping retains the original line's samples.
+    /// One-pixel stroke with both endpoints included for a solid line.
+    /// Clipping retains the original line samples and dot phase.
     pub fn draw_line(&mut self, from: Point, to: Point) {
         self.draw_line_wide(
             (i64::from(from.x), i64::from(from.y)),
@@ -381,7 +406,7 @@ impl<'a> Graphics<'a> {
         );
     }
 
-    /// Solid outline occupying width+1 by height+1 pixels. Negative extents
+    /// Outline occupying width+1 by height+1 pixels. Negative extents
     /// draw nothing; a zero extent collapses to a line or one pixel. Corners
     /// are composited once per call, including with Nokia ARGB colors.
     pub fn draw_rect(&mut self, region: Region) {
@@ -397,13 +422,22 @@ impl<'a> Graphics<'a> {
         }
         self.draw_line_wide((left, top), (right, top));
         self.draw_line_wide((left, bottom), (right, bottom));
-        if region.height > 1 {
-            self.draw_line_wide((left, top + 1), (left, bottom - 1));
-            self.draw_line_wide((right, top + 1), (right, bottom - 1));
-        }
+        // Skip corners already drawn by the horizontal stroke.
+        let skip_right = i64::from(self.state.stroke_style.covers(i64::from(region.width)));
+        self.draw_line_samples((left, top), (left, bottom), (1, 1));
+        self.draw_line_samples((right, top), (right, bottom), (skip_right, skip_right));
     }
 
-    fn draw_line_wide(&mut self, mut from: (i64, i64), mut to: (i64, i64)) {
+    fn draw_line_wide(&mut self, from: (i64, i64), to: (i64, i64)) {
+        self.draw_line_samples(from, to, (0, 0));
+    }
+
+    fn draw_line_samples(
+        &mut self,
+        mut from: (i64, i64),
+        mut to: (i64, i64),
+        skip_ends: (i64, i64),
+    ) {
         let clip = self.state.clip;
         if clip.width == 0 || clip.height == 0 || self.state.alpha() == 0 {
             return;
@@ -418,16 +452,20 @@ impl<'a> Graphics<'a> {
         } else {
             (clip.origin.x, clip.width, clip.origin.y, clip.height)
         };
-        let first = line.from.0.max(i64::from(major_start));
-        let end = (line.to.0 + 1).min(i64::from(major_start) + i64::from(major_size));
+        let first = (line.from.0 + skip_ends.0).max(i64::from(major_start));
+        let end = (line.to.0 + 1 - skip_ends.1).min(i64::from(major_start) + i64::from(major_size));
         let minor_start = i64::from(minor_start);
         let minor_end = minor_start + i64::from(minor_size);
         let stride = self.target.dimensions().0 as usize;
         let color = self.state.color;
+        let stroke = self.state.stroke_style;
         let pixels = self.target.pixels_mut();
         // Evaluate original-line samples directly, rather than restarting a
         // rasterizer at clipped endpoints. Work is bounded by the clip extent.
         for major in first..end {
+            if !stroke.covers(major - line.from.0) {
+                continue;
+            }
             let minor = line.minor(major);
             if !(minor_start..minor_end).contains(&minor) {
                 continue;

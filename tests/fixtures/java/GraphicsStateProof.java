@@ -48,13 +48,22 @@ public final class GraphicsStateProof {
         if (x != 1 || y != 0 || width != 2 || height != 2) return -8;
         g.setClip(-100, -100, 500, 500);
         g.setClip(x, y, width, height);
+        if (g.getStrokeStyle() != Graphics.SOLID) return -12;
+        g.setStrokeStyle(Graphics.DOTTED);
+        try {
+            g.setStrokeStyle(2);
+            return -13;
+        } catch (IllegalArgumentException error) {
+            if (g.getStrokeStyle() != Graphics.DOTTED) return -14;
+        }
         return 42;
     }
 
     public static int finishGraphics(Graphics g) {
         if (g.getColor() != 0x0a141e || g.getTranslateX() != 0 || g.getTranslateY() != 0
             || g.getClipX() != 1 || g.getClipY() != 0
-            || g.getClipWidth() != 2 || g.getClipHeight() != 2) return -9;
+            || g.getClipWidth() != 2 || g.getClipHeight() != 2
+            || g.getStrokeStyle() != Graphics.DOTTED) return -9;
         g.fillRect(0, 0, 4, 3);
         g.clipRect(0, 0, -1, 4);
         if (g.getClipWidth() != 0) return -10;
@@ -67,7 +76,7 @@ public final class GraphicsStateProof {
         if (second.getColor() != 0 || second.getTranslateX() != 0
             || second.getTranslateY() != 0 || second.getClipX() != 0
             || second.getClipY() != 0 || second.getClipWidth() != 4
-            || second.getClipHeight() != 3) return -11;
+            || second.getClipHeight() != 3 || second.getStrokeStyle() != Graphics.SOLID) return -11;
         int result = finishGraphics(first);
         second.setGrayScale(77);
         second.fillRect(3, 2, 1, 1);
@@ -89,6 +98,17 @@ public final class GraphicsStateProof {
         try { absent.setColor(-1, 0, 0); } catch (NullPointerException error) { count++; }
         try { absent.clipRect(0, 0, 1, 1); } catch (NullPointerException error) { count++; }
         return count;
+    }
+
+    public static int strokeOutline() {
+        image = Image.createImage(9, 6);
+        Graphics g = image.getGraphics();
+        g.setClip(1, 0, 7, 6);
+        g.setStrokeStyle(Graphics.DOTTED);
+        g.drawLine(0, 0, 8, 0);
+        g.setStrokeStyle(Graphics.SOLID);
+        g.drawRoundRect(1, 1, 6, 4, 4, 4);
+        return g.getStrokeStyle() == Graphics.SOLID ? 42 : -1;
     }
 
     public static int unsupportedGray() {

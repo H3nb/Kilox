@@ -51,6 +51,26 @@ fn guest_state_queries_color_errors_and_clipping_produce_exact_image_pixels() {
 }
 
 #[test]
+fn guest_strokes_keep_the_dot_phase_at_the_clip_and_draw_rounded_outlines() {
+    let mut vm = prepare(b"strokeOutline");
+    assert_eq!(vm.run(1_000), Some(42));
+    let black = 0xff00_0000;
+    let mut expected = [0xffff_ffff; 54];
+    for x in [2, 4, 6] {
+        expected[x] = black;
+    }
+    for x in 2..=6 {
+        expected[9 + x] = black;
+        expected[45 + x] = black;
+    }
+    for y in 2..=4 {
+        expected[9 * y + 1] = black;
+        expected[9 * y + 7] = black;
+    }
+    assert_eq!(image_pixels(&vm), expected);
+}
+
+#[test]
 fn state_queries_after_restore_observe_the_same_retained_color_translation_and_clip() {
     let mut source = prepare(b"run");
     for _ in 0..10_000 {

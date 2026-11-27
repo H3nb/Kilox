@@ -8,11 +8,24 @@ use super::{
 use crate::graphics::{
     image::{ImageRegionCopyError, PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
     Graphics, GraphicsError, GraphicsState, ImageAnchor, ImageTransform, Region, RgbLayout,
+    StrokeStyle,
 };
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
 use std::borrow::Cow;
 
 pub(super) const MAX_IMAGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+
+// Graphics width is nonzero and bounded by MAX_PIXELS. Reserve its high bit
+// for dotted strokes so previously encoded widths still describe solid state.
+const DOTTED_STROKE_FLAG: u32 = 1 << 31;
+
+pub(super) fn stroke_constant(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<i32> {
+    match (owner, name, descriptor) {
+        (b"javax/microedition/lcdui/Graphics", b"SOLID", b"I") => Some(StrokeStyle::Solid as i32),
+        (b"javax/microedition/lcdui/Graphics", b"DOTTED", b"I") => Some(StrokeStyle::Dotted as i32),
+        _ => None,
+    }
+}
 
 pub(super) fn is_lcdui_object_class(class: ClassId) -> bool {
     matches!(class, ClassId::Image | ClassId::Graphics | ClassId::Font)
@@ -43,6 +56,7 @@ pub(super) enum LcduiCall {
     IsMutable,
     FillRect,
     FillRoundRect,
+    DrawRoundRect,
     DrawLine,
     DrawRect,
     FillTriangle,
@@ -55,6 +69,8 @@ pub(super) enum LcduiCall {
     SetColor,
     SetRgbColor,
     SetGrayScale,
+    SetStrokeStyle,
+    GetStrokeStyle,
     GetColor,
     GetRedComponent,
     GetGreenComponent,
@@ -128,6 +144,9 @@ impl LcduiCall {
             (b"javax/microedition/lcdui/Graphics", b"fillRoundRect", b"(IIIIII)V", false) => {
                 Some(Self::FillRoundRect)
             }
+            (b"javax/microedition/lcdui/Graphics", b"drawRoundRect", b"(IIIIII)V", false) => {
+                Some(Self::DrawRoundRect)
+            }
             (b"javax/microedition/lcdui/Graphics", b"drawLine", b"(IIII)V", false) => {
                 Some(Self::DrawLine)
             }
@@ -169,6 +188,12 @@ impl LcduiCall {
             }
             (b"javax/microedition/lcdui/Graphics", b"setGrayScale", b"(I)V", false) => {
                 Some(Self::SetGrayScale)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"setStrokeStyle", b"(I)V", false) => {
+                Some(Self::SetStrokeStyle)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getStrokeStyle", b"()I", false) => {
+                Some(Self::GetStrokeStyle)
             }
             (b"javax/microedition/lcdui/Graphics", b"getColor", b"()I", false) => {
                 Some(Self::GetColor)
@@ -263,9 +288,11 @@ impl LcduiCall {
             Self::FillRect | Self::DrawLine | Self::DrawRect | Self::SetClip | Self::ClipRect => {
                 &[Int, Int, Int, Int]
             }
-            Self::FillTriangle | Self::FillArc | Self::DrawArc | Self::FillRoundRect => {
-                &[Int, Int, Int, Int, Int, Int]
-            }
+            Self::FillTriangle
+            | Self::FillArc
+            | Self::DrawArc
+            | Self::FillRoundRect
+            | Self::DrawRoundRect => &[Int, Int, Int, Int, Int, Int],
             Self::DrawImage => &[Reference(ClassId::Image), Int, Int, Int],
             Self::DrawRegion => &[
                 Reference(ClassId::Image),
@@ -289,7 +316,7 @@ impl LcduiCall {
                 Int,
                 Int,
             ],
-            Self::SetColor | Self::SetGrayScale => &[Int],
+            Self::SetColor | Self::SetGrayScale | Self::SetStrokeStyle => &[Int],
             Self::SetRgbColor => &[Int, Int, Int],
             _ => &[],
         }
@@ -332,6 +359,7 @@ impl LcduiCall {
                     | Self::GetRgb
                     | Self::SetRgbColor
                     | Self::SetGrayScale
+                    | Self::SetStrokeStyle
                     | Self::DrawImage
                     | Self::DrawRegion
                     | Self::CopyArea
@@ -363,6 +391,7 @@ impl LcduiCall {
             | Self::Height
             | Self::IsMutable
             | Self::GetColor
+            | Self::GetStrokeStyle
             | Self::GetRedComponent
             | Self::GetGreenComponent
             | Self::GetBlueComponent
@@ -589,6 +618,9 @@ fn draw(call: LcduiCall, graphics: &mut Graphics<'_>, arguments: &[Value]) {
         LcduiCall::FillRect => graphics.fill_rect(region(arguments)),
         LcduiCall::FillRoundRect => {
             graphics.fill_round_rect(region(arguments), int(arguments[4]), int(arguments[5]))
+        }
+        LcduiCall::DrawRoundRect => {
+            graphics.draw_round_rect(region(arguments), int(arguments[4]), int(arguments[5]))
         }
         LcduiCall::DrawRect => graphics.draw_rect(region(arguments)),
         LcduiCall::DrawLine => graphics.draw_line(point(0), point(2)),
@@ -966,6 +998,7 @@ impl IntMachine {
                 Ok(None)
             }
             LcduiCall::GetColor
+            | LcduiCall::GetStrokeStyle
             | LcduiCall::GetRedComponent
             | LcduiCall::GetGreenComponent
             | LcduiCall::GetBlueComponent
@@ -980,6 +1013,7 @@ impl IntMachine {
                 };
                 Ok(Some(Value::Int(match call {
                     LcduiCall::GetColor => state.color() as i32,
+                    LcduiCall::GetStrokeStyle => state.stroke_style() as i32,
                     LcduiCall::GetRedComponent => (state.color() >> 16) as i32,
                     LcduiCall::GetGreenComponent => ((state.color() >> 8) & 255) as i32,
                     LcduiCall::GetBlueComponent => (state.color() & 255) as i32,
@@ -994,6 +1028,7 @@ impl IntMachine {
             LcduiCall::SetColor
             | LcduiCall::SetRgbColor
             | LcduiCall::SetGrayScale
+            | LcduiCall::SetStrokeStyle
             | LcduiCall::Translate
             | LcduiCall::SetClip
             | LcduiCall::ClipRect => {
@@ -1008,6 +1043,14 @@ impl IntMachine {
                     LcduiCall::SetGrayScale => state
                         .set_gray_scale(int(arguments[1]))
                         .map_err(|_| LcduiFault::Guest(ClassId::IllegalArgumentException))?,
+                    LcduiCall::SetStrokeStyle => {
+                        let style = match int(arguments[1]) {
+                            0 => StrokeStyle::Solid,
+                            1 => StrokeStyle::Dotted,
+                            _ => return Err(LcduiFault::Guest(ClassId::IllegalArgumentException)),
+                        };
+                        state.set_stroke_style(style);
+                    }
                     LcduiCall::Translate => state
                         .translate(Point {
                             x: int(arguments[1]),
@@ -1109,6 +1152,7 @@ impl IntMachine {
             }
             LcduiCall::FillRect
             | LcduiCall::FillRoundRect
+            | LcduiCall::DrawRoundRect
             | LcduiCall::DrawLine
             | LcduiCall::DrawRect
             | LcduiCall::FillTriangle
@@ -1190,7 +1234,12 @@ pub(super) fn encode_body(
                 _ => return Err(super::CheckpointError::UnsupportedState),
             }
             let (width, height) = state.target_dimensions();
-            writer.u32(width as usize)?;
+            let stroke = if state.stroke_style() == StrokeStyle::Dotted {
+                DOTTED_STROKE_FLAG
+            } else {
+                0
+            };
+            writer.u32((width | stroke) as usize)?;
             writer.u32(height as usize)?;
             writer.push(&(state.color() | (u32::from(state.alpha()) << 24)).to_be_bytes())?;
             let origin = state.translation();
@@ -1271,7 +1320,8 @@ pub(super) fn decode_body(
             } else {
                 GraphicsTarget::Image(reader.object_id()?)
             };
-            let dimensions = (reader.u32()? as u32, reader.u32()? as u32);
+            let width = reader.u32()? as u32;
+            let dimensions = (width & !DOTTED_STROKE_FLAG, reader.u32()? as u32);
             let color = u32::from_be_bytes(reader.take(4)?.try_into().expect("four bytes"));
             if color >> 24 != 255 {
                 return Err(CheckpointError::InvalidObjectGraph);
@@ -1288,8 +1338,11 @@ pub(super) fn decode_body(
                 width: reader.u32()? as u32,
                 height: reader.u32()? as u32,
             };
-            let state = GraphicsState::from_parts(dimensions, translation, clip, color)
+            let mut state = GraphicsState::from_parts(dimensions, translation, clip, color)
                 .map_err(|_| CheckpointError::InvalidObjectGraph)?;
+            if width & DOTTED_STROKE_FLAG != 0 {
+                state.set_stroke_style(StrokeStyle::Dotted);
+            }
             let font = if fonts {
                 let id = reader.object_id()?;
                 (id.0 != 0).then_some(id)

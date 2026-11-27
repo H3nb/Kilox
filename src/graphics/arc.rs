@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{intersect, intersect_bounds, source_over, Graphics, Region};
+use super::{intersect, intersect_bounds, source_over, Graphics, Region, StrokeStyle};
 
 const RAY_SCALE: i128 = 1 << 52;
 
@@ -43,7 +43,7 @@ impl Graphics<'_> {
         }
     }
 
-    /// Draws a solid MIDP arc inside inclusive bounds. A zero extent projects
+    /// Draws a MIDP arc inside inclusive bounds. A zero extent projects
     /// the selected arc onto the remaining axis.
     pub fn draw_arc(&mut self, bounds: Region, start_angle: i32, sweep_angle: i32) {
         if bounds.width < 0 || bounds.height < 0 || sweep_angle == 0 || self.state.alpha() == 0 {
@@ -82,8 +82,18 @@ impl Graphics<'_> {
         let stride = self.target.dimensions().0 as usize;
         let pixels = self.target.pixels_mut();
         let color = self.state.color;
-        let mut plot = |x, y| {
+        let stroke = self.state.stroke_style;
+        let mut plot = |x: i64, y: i64| {
             if xs.contains(&x) && ys.contains(&y) {
+                if stroke == StrokeStyle::Dotted {
+                    // Use the local tangent's major axis so diagonals retain
+                    // gaps and clipping cannot shift the phase.
+                    let normal_x = i128::from((2 * x - width).abs()) * i128::from(height).pow(2);
+                    let normal_y = i128::from((2 * y - height).abs()) * i128::from(width).pow(2);
+                    if !stroke.covers(if normal_x >= normal_y { y } else { x }) {
+                        return;
+                    }
+                }
                 let index = (top + y) as usize * stride + (left + x) as usize;
                 pixels[index] = source_over(color, pixels[index]);
             }
