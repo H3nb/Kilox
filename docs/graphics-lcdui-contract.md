@@ -500,6 +500,17 @@ these platform classes are explicitly unsupported. Application definitions
 cannot shadow the bootstrap identities. Image methods address owned offscreen
 images; Graphics methods also address the paint-scoped screen targets below.
 
+### Sprite copy construction
+
+`Sprite(Sprite)` copies the source sprite's position, visibility, reference
+pixel, frame dimensions, sequence and current frame, and transform into the
+new object. A mutable source image is captured as immutable pixels. The
+internal frame-sequence array is read-only and can be shared until one
+sprite replaces its sequence. A null source raises NullPointerException.
+The original Sprite fixture verifies the copied attributes across
+fresh-process recovery and compares pixels after mutating the source
+image. [MIDP 2.0 Sprite](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/game/Sprite.html)
+
 ### Cropped and transformed image factory
 
 `Image.createImage(Image, x, y, width, height, transform)` returns an immutable

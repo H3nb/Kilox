@@ -65,6 +65,7 @@ const LAYER_CALLS: &[Call] = &[
 const SPRITE_CALLS: &[Call] = &[
     Call::SpriteImageConstructor,
     Call::SpriteFramesConstructor,
+    Call::SpriteCopyConstructor,
     Call::SpritePaint,
     Call::SpriteSetTransform,
     Call::SpriteGetFrame,
@@ -94,6 +95,7 @@ pub(super) enum Call {
     LayerIsVisible,
     SpriteImageConstructor,
     SpriteFramesConstructor,
+    SpriteCopyConstructor,
     SpritePaint,
     SpriteSetTransform,
     SpriteGetFrame,
@@ -136,6 +138,9 @@ impl Call {
             Self::LayerIsVisible => (b"isVisible", b"()Z"),
             Self::SpriteImageConstructor => (b"<init>", b"(Ljavax/microedition/lcdui/Image;)V"),
             Self::SpriteFramesConstructor => (b"<init>", b"(Ljavax/microedition/lcdui/Image;II)V"),
+            Self::SpriteCopyConstructor => {
+                (b"<init>", b"(Ljavax/microedition/lcdui/game/Sprite;)V")
+            }
             Self::SpritePaint => (b"paint", b"(Ljavax/microedition/lcdui/Graphics;)V"),
             Self::SpriteSetTransform => (b"setTransform", b"(I)V"),
             Self::SpriteGetFrame => (b"getFrame", b"()I"),
@@ -162,6 +167,7 @@ impl Call {
             Self::LayerSetVisible | Self::SpriteSetTransform | Self::SpriteSetFrame => &[Int],
             Self::SpriteImageConstructor => &[Reference(ClassId::Image)],
             Self::SpriteFramesConstructor => &[Reference(ClassId::Image), Int, Int],
+            Self::SpriteCopyConstructor => &[Reference(ClassId::Sprite)],
             Self::SpritePaint => &[Reference(ClassId::Graphics)],
             Self::SpriteSetFrameSequence => &[Reference(ClassId::IntArray)],
             _ => &[],
@@ -187,7 +193,9 @@ impl Call {
     fn constructor(self) -> bool {
         matches!(
             self,
-            Self::SpriteImageConstructor | Self::SpriteFramesConstructor
+            Self::SpriteImageConstructor
+                | Self::SpriteFramesConstructor
+                | Self::SpriteCopyConstructor
         )
     }
 
@@ -195,7 +203,10 @@ impl Call {
         match class {
             ClassId::NullPointerException => matches!(
                 self,
-                Self::SpriteImageConstructor | Self::SpriteFramesConstructor | Self::SpritePaint
+                Self::SpriteImageConstructor
+                    | Self::SpriteFramesConstructor
+                    | Self::SpriteCopyConstructor
+                    | Self::SpritePaint
             ),
             ClassId::IllegalArgumentException => {
                 matches!(
@@ -219,13 +230,17 @@ pub(super) enum Init {
     Layer,
     SpriteImage,
     SpriteFrames,
+    SpriteCopy,
 }
 
 impl Init {
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match class {
             ClassId::NullPointerException => {
-                matches!(self, Self::SpriteImage | Self::SpriteFrames)
+                matches!(
+                    self,
+                    Self::SpriteImage | Self::SpriteFrames | Self::SpriteCopy
+                )
             }
             ClassId::IllegalArgumentException => self == Self::SpriteFrames,
             _ => false,
@@ -318,6 +333,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, sprite: bool)
                 Call::SpriteFramesConstructor.signature().1,
                 PUBLIC,
             ),
+            (b"<init>", Call::SpriteCopyConstructor.signature().1, PUBLIC),
             (b"paint", Call::SpritePaint.signature().1, PUBLIC | FINAL),
             (b"setTransform", b"(I)V", PUBLIC),
             (b"getFrame", b"()I", PUBLIC | FINAL),
@@ -591,10 +607,11 @@ fn build_method(
             .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
         (
             Some(enqueue_builtin(ClassId::Layer, parent_index, queue, pc)?),
-            Some(if call == Call::SpriteImageConstructor {
-                Init::SpriteImage
-            } else {
-                Init::SpriteFrames
+            Some(match call {
+                Call::SpriteImageConstructor => Init::SpriteImage,
+                Call::SpriteFramesConstructor => Init::SpriteFrames,
+                Call::SpriteCopyConstructor => Init::SpriteCopy,
+                _ => unreachable!("Sprite constructor call"),
             }),
         )
     } else {
@@ -740,6 +757,11 @@ pub(super) fn verify_init(
             ClassId::Sprite,
             Call::SpriteFramesConstructor.signature().1,
             Call::SpriteFramesConstructor.parameters(),
+        ),
+        Init::SpriteCopy => (
+            ClassId::Sprite,
+            Call::SpriteCopyConstructor.signature().1,
+            Call::SpriteCopyConstructor.parameters(),
         ),
     };
     if !method.constructor
@@ -1015,6 +1037,83 @@ fn live_state_valid(program: &IntProgram, object: &ObjectRecord, objects: &[Obje
         validate_object(program, object, objects)
     }
 }
+fn sprite_image_id(program: &IntProgram, source: &ObjectRecord) -> Option<ObjectId> {
+    field_value(program, source, ClassId::Sprite, b"vm$spriteImage").and_then(object_id)
+}
+
+pub(super) fn copy_allocation_need(machine: &IntMachine, frame: &IntFrame) -> gc::AllocationNeed {
+    let Some(image) = frame
+        .stack
+        .last()
+        .copied()
+        .and_then(object_id)
+        .and_then(|id| heap_object(&machine.objects, id))
+        .and_then(|sprite| sprite_image_id(&machine.program, sprite))
+        .and_then(|id| machine.image(id))
+        .filter(|image| image.is_mutable())
+    else {
+        return gc::AllocationNeed::Object;
+    };
+    gc::AllocationNeed::Image(size_of_val(image.surface().pixels()))
+}
+
+fn copy_sprite(
+    machine: &mut IntMachine,
+    receiver: ObjectId,
+    source: Value,
+) -> Result<(), lcdui::LcduiFault> {
+    if source == Value::Null {
+        return Err(lcdui::LcduiFault::Guest(ClassId::NullPointerException));
+    }
+    let invalid = ExecutionError::InvalidHeapState;
+    let source_index = object_id(source)
+        .and_then(|id| object_index(&machine.objects, id))
+        .ok_or(invalid)?;
+    let receiver_index = object_index(&machine.objects, receiver).ok_or(invalid)?;
+    let source = &machine.objects[source_index];
+    if source_index == receiver_index
+        || !source.construction_complete
+        || !machine
+            .program
+            .class_environment
+            .is_class_assignable(source.class, ClassId::Sprite)
+    {
+        return Err(invalid.into());
+    }
+    let slots = machine
+        .program
+        .class_environment
+        .class(ClassId::Sprite)
+        .ok_or(invalid)?
+        .instance_field_count;
+    let image_slot = machine.program.fields
+        [field_id(&machine.program, ClassId::Sprite, b"vm$spriteImage").ok_or(invalid)?]
+    .slot;
+    let image = sprite_image_id(&machine.program, source).ok_or(invalid)?;
+    if source
+        .instance_fields()
+        .is_none_or(|fields| fields.len() < slots)
+        || machine.objects[receiver_index]
+            .instance_fields()
+            .is_none_or(|fields| fields.len() < slots)
+        || image_slot >= slots
+    {
+        return Err(invalid.into());
+    }
+    let snapshot = machine.snapshot_image_for_display(Some(image))?;
+    let (target, source) = distinct_objects_mut(&mut machine.objects, receiver_index, source_index);
+    let target = target
+        .instance_fields_mut()
+        .expect("validated Sprite fields");
+    let source = source.instance_fields().expect("validated Sprite fields");
+    // setFrameSequence replaces its private sequence array, so the copies can share it.
+    target[..slots].copy_from_slice(&source[..slots]);
+    if let Some(snapshot) = snapshot {
+        target[image_slot] = Value::Object(snapshot);
+    }
+    Ok(())
+}
+
 pub(super) fn execute_init(
     machine: &mut IntMachine,
     current: usize,
@@ -1022,20 +1121,33 @@ pub(super) fn execute_init(
     pc: usize,
     owns_monitor: bool,
 ) -> Step {
+    let consumed = match init {
+        Init::Layer => 1,
+        Init::SpriteImage | Init::SpriteCopy => 2,
+        Init::SpriteFrames => 4,
+    };
     let start = machine.frames[current].stack.len();
-    let receiver = match machine.frames[current]
-        .stack
-        .get(start.saturating_sub(match init {
-            Init::Layer => 1,
-            Init::SpriteImage => 2,
-            Init::SpriteFrames => 4,
-        })) {
+    let base = start - consumed;
+    let receiver = match machine.frames[current].stack.get(base) {
         Some(Value::Object(id)) => *id,
         _ => {
             machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
             return Step::Failed(ExecutionError::InvalidHeapState);
         }
     };
+    if init == Init::SpriteCopy {
+        let source = machine.frames[current].stack[base + 1];
+        return match copy_sprite(machine, receiver, source) {
+            Ok(()) => complete_init(machine, current, base),
+            Err(lcdui::LcduiFault::Guest(class)) => {
+                machine.throw_implicit_exception(class, pc, owns_monitor)
+            }
+            Err(lcdui::LcduiFault::Host(reason)) => {
+                machine.outcome = MachineOutcome::Failed(reason);
+                Step::Failed(reason)
+            }
+        };
+    }
     let (owner, image_argument, width_argument, height_argument) = match init {
         Init::Layer => (ClassId::Layer, None, None, None),
         Init::SpriteImage => (ClassId::Sprite, Some(start - 1), None, None),
@@ -1045,6 +1157,7 @@ pub(super) fn execute_init(
             Some(start - 2),
             Some(start - 1),
         ),
+        Init::SpriteCopy => unreachable!("copy handled before image constructors"),
     };
     let mut initialization_error = None;
     let mut image_state = None;
@@ -1259,12 +1372,11 @@ pub(super) fn execute_init(
         machine.outcome = MachineOutcome::Failed(error);
         return Step::Failed(error);
     }
-    let consumed = match init {
-        Init::Layer => 1,
-        Init::SpriteImage => 2,
-        Init::SpriteFrames => 4,
-    };
-    machine.frames[current].stack.truncate(start - consumed);
+    complete_init(machine, current, base)
+}
+
+fn complete_init(machine: &mut IntMachine, current: usize, base: usize) -> Step {
+    machine.frames[current].stack.truncate(base);
     machine.frames[current].position += 1;
     Step::Advanced {
         next_pc: machine.pc(),
@@ -1405,7 +1517,9 @@ pub(super) fn execute_call(
                 return internal_error!();
             }
         }
-        Call::SpriteImageConstructor | Call::SpriteFramesConstructor => {
+        Call::SpriteImageConstructor
+        | Call::SpriteFramesConstructor
+        | Call::SpriteCopyConstructor => {
             unreachable!("constructors have an init op")
         }
         Call::SpritePaint => {

@@ -8,6 +8,7 @@ public final class SpriteLayerProof {
     public static Image source;
     public static Image target;
     public static Sprite sprite;
+    public static Sprite copied;
     public static Sprite[] sprites;
 
     public static int run() {
@@ -62,6 +63,11 @@ public final class SpriteLayerProof {
         if (sprite.getFrameSequenceLength() != 2 || sprite.getFrame() != 0) {
             return -5;
         }
+        sprite.setFrame(1);
+        sprite.setVisible(false);
+        copied = new Sprite(sprite);
+        sprite.setVisible(true);
+        sprite.setFrame(0);
         return finish();
     }
 
@@ -69,6 +75,13 @@ public final class SpriteLayerProof {
         Layer layer = sprite;
         if (sprites.length != 1 || sprites[0] != sprite || !layer.isVisible()) {
             return -6;
+        }
+        if (copied == sprite || copied.isVisible() || copied.getFrame() != 1
+                || copied.getFrameSequenceLength() != 2 || copied.getRawFrameCount() != 2
+                || copied.getX() != 2 || copied.getY() != 0
+                || copied.getWidth() != 2 || copied.getHeight() != 3
+                || copied.getRefPixelX() != 3 || copied.getRefPixelY() != 1) {
+            return -10;
         }
         sprite.nextFrame();
         if (sprite.getFrame() != 1) {
@@ -92,6 +105,32 @@ public final class SpriteLayerProof {
 
         layer.setVisible(true);
         layer.paint(graphics);
-        return 42;
+        sprite.setFrameSequence(new int[] {0});
+        if (copied.getFrameSequenceLength() != 2 || copied.getFrame() != 1) return -11;
+        return copiedPixelsAreIndependent() ? 42 : -12;
+    }
+
+    private static boolean copiedPixelsAreIndependent() {
+        Image tile = Image.createImage(1, 1);
+        Graphics tileGraphics = tile.getGraphics();
+        tileGraphics.setColor(0xff0000);
+        tileGraphics.fillRect(0, 0, 1, 1);
+        Sprite original = new Sprite(tile);
+        Sprite copy = new Sprite(original);
+        tileGraphics.setColor(0x00ff00);
+        tileGraphics.fillRect(0, 0, 1, 1);
+        Image result = Image.createImage(2, 1);
+        Graphics graphics = result.getGraphics();
+        original.paint(graphics);
+        copy.setPosition(1, 0);
+        copy.paint(graphics);
+        int[] actual = new int[2];
+        result.getRGB(actual, 0, 2, 0, 0, 2, 1);
+        try {
+            new Sprite((Sprite) null);
+            return false;
+        } catch (NullPointerException expected) {
+            return actual[0] == 0xff00ff00 && actual[1] == 0xffff0000;
+        }
     }
 }

@@ -14,6 +14,7 @@ public class Sprite extends Layer {
     public static final int TRANS_MIRROR_ROT270 = 4;
     public Sprite(Image image) {}
     public Sprite(Image image, int frameWidth, int frameHeight) {}
+    public Sprite(Sprite source) {}
     public final void paint(Graphics graphics) {}
     public void setTransform(int transform) {}
     public final int getFrame() { return 0; }

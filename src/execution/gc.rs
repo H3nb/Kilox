@@ -190,6 +190,9 @@ pub(super) fn allocation_need(
                 .map(|array| AllocationNeed::Array(size_of_val(array))),
             _ => None,
         },
+        Op::LayerSpriteInit(LayerSpriteInit::SpriteCopy) => {
+            Some(layer_sprite::copy_allocation_need(machine, frame))
+        }
         Op::LayerSprite(_) | Op::LayerSpriteInit(_) => Some(AllocationNeed::Object),
         Op::Form(call) => Some(form::allocation_need(call, frame, objects)),
         Op::NewMultiArray { class, dimensions } => {

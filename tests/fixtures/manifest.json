@@ -6191,8 +6191,8 @@
       "sources": [
         {
           "path": "java/SpriteLayerProof.java",
-          "bytes": 3280,
-          "sha256": "919b15043e4479cf3738260fec3ec11349d2cde95a662767a576c899e24f06ba"
+          "bytes": 4962,
+          "sha256": "16ec66bf9f68653a298a2d009a84ba5d8cb988cca2d254b5f79613d64a09ffb0"
         },
         {
           "path": "api-sprite/javax/microedition/lcdui/game/Layer.java",
@@ -6201,8 +6201,8 @@
         },
         {
           "path": "api-sprite/javax/microedition/lcdui/game/Sprite.java",
-          "bytes": 1368,
-          "sha256": "f38dc40a587ace2fc5515262a80e2c8701481b891ead3dc103dd253b8f272ad4"
+          "bytes": 1404,
+          "sha256": "c8d6d02113450a18b777eb257e47507a5f215faa5a231fcfcced74a91ce23e62"
         },
         {
           "path": "api-lcdui/javax/microedition/lcdui/Graphics.java",
@@ -6230,13 +6230,13 @@
       "classes": [
         {
           "path": "SpriteLayerProof.class",
-          "bytes": 2046,
-          "sha256": "0f3fa78bdd3092977f2a908ba5e5861ad45af0b18bc760f8b79d6c833cf9b814"
+          "bytes": 2744,
+          "sha256": "006bf98d7cb9f05812ffac74b2f7b781383a0578e8f14c5427309f7a101917e5"
         }
       ],
-      "bytes": 2188,
-      "sha256": "05504b52c195800071d2d2fc37fc246e31d4beda9fd5d86fa9dd5fb547fc9ea0",
-      "expected": "The original fixture returns 42 after checking Layer position, movement, wrapping and visibility through a Layer reference to Sprite; Sprite raw/custom frame sequence behavior, copy semantics, all eight transforms, reference pixel positioning, and transformed painting. It verifies exact output pixels and checkpoint recovery of a Sprite and Sprite[] in a different process before paint resumes."
+      "bytes": 2886,
+      "sha256": "d71a57ed7cb9ddb5b4b81b9fb23e7704d2379b711e16b82a4a4e68e318befb99",
+      "expected": "The original fixture returns 42 after checking Layer position, movement, wrapping and visibility through a Layer reference to Sprite; Sprite raw/custom frame sequence behavior, copy semantics, all eight transforms, reference pixel positioning, and transformed painting. It verifies exact output pixels and copy construction including mutable pixel independence and a null-source fault, and checkpoint recovery of a Sprite, its copy and Sprite[] in a different process before paint resumes."
     },
     {
       "path": "midp-http-get-45_3.jar",
