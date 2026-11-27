@@ -122,3 +122,30 @@ fn print_stack_trace_uses_stored_trace_and_system_err_across_restore() {
         String::from_utf8_lossy(&child.stderr)
     );
 }
+
+#[test]
+fn active_print_stream_calls_restore_with_their_guest_receiver() {
+    for target_pc in [3, 14] {
+        let mut vm = machine();
+        for _ in 0..5_000 {
+            if vm.frame_method_signature(1) == Some((&b"printStackTrace"[..], &b"()V"[..]))
+                && vm.frame_pc(1) == Some(target_pc)
+            {
+                break;
+            }
+            assert!(matches!(
+                vm.step(),
+                Step::Advanced { .. } | Step::GarbageCollected { .. }
+            ));
+        }
+        assert_eq!(vm.frame_pc(1), Some(target_pc));
+        let image = vm.checkpoint().unwrap();
+        let expected = expected_output(&vm);
+        let mut restored = machine();
+        restored.restore_checkpoint(&image).unwrap();
+        assert_eq!(restored.checkpoint().unwrap(), image);
+        assert_eq!(restored.run(5_000), Some(42));
+        assert_eq!(bytes(restored.standard_error()), expected);
+        assert_eq!(restored.standard_output(), Some([].as_slice()));
+    }
+}

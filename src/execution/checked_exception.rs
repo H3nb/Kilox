@@ -446,12 +446,12 @@ fn print_stack_trace(error_field: usize, to_string: usize, println: usize) -> Me
     }
 }
 
-fn trace_frame_text(
-    program: &IntProgram,
+fn trace_frame_parts<'a>(
+    program: &'a IntProgram,
     objects: &[ObjectRecord],
     id: ObjectId,
     index: usize,
-) -> Result<JavaString, ExecutionError> {
+) -> Result<(&'a [u8], &'a [u8], usize), ExecutionError> {
     let object = heap_object(objects, id).ok_or(ExecutionError::InvalidHeapState)?;
     if !program.class_environment.is_throwable(object.class) {
         return Err(ExecutionError::InvalidHeapState);
@@ -463,23 +463,59 @@ fn trace_frame_text(
         .ok_or(ExecutionError::InvalidHeapState)?;
     let method = program
         .methods
-        .get(usize::from(frame.method_id))
+        .get(frame.method_id)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    let class_name = JavaString::from_modified_utf8(
-        program
-            .class_environment
-            .class_name(method.owner)
-            .ok_or(ExecutionError::InvalidHeapState)?,
-    )
-    .map_err(|_| ExecutionError::InvalidHeapState)?;
-    let method_name = JavaString::from_modified_utf8(&method.name)
-        .map_err(|_| ExecutionError::InvalidHeapState)?;
+    let class_name = program
+        .class_environment
+        .class_name(method.owner)
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    Ok((class_name, &method.name, frame.pc))
+}
+
+fn modified_utf8_unit_count(bytes: &[u8]) -> Result<usize, ExecutionError> {
+    let mut position = 0;
+    let mut count = 0usize;
+    while position < bytes.len() {
+        let first = bytes[position];
+        let (width, mut unit) = match first {
+            0x01..=0x7f => (1, u16::from(first)),
+            0xc0..=0xdf => (2, u16::from(first & 0x1f)),
+            0xe0..=0xef => (3, u16::from(first & 0x0f)),
+            _ => return Err(ExecutionError::InvalidHeapState),
+        };
+        let tail = bytes
+            .get(position + 1..position + width)
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        for &byte in tail {
+            if byte & 0xc0 != 0x80 {
+                return Err(ExecutionError::InvalidHeapState);
+            }
+            unit = (unit << 6) | u16::from(byte & 0x3f);
+        }
+        if (width == 2 && unit != 0 && unit < 0x80) || (width == 3 && unit < 0x800) {
+            return Err(ExecutionError::InvalidHeapState);
+        }
+        count = count
+            .checked_add(1)
+            .ok_or(ExecutionError::ArrayLimitExceeded)?;
+        position += width;
+    }
+    Ok(count)
+}
+
+fn trace_frame_length(
+    class_name: &[u8],
+    method_name: &[u8],
+    pc_value: usize,
+) -> Result<usize, ExecutionError> {
     let mut decimal = [0u16; 65];
-    let pc_value = i64::try_from(frame.pc).map_err(|_| ExecutionError::InvalidHeapState)?;
+    let pc_value = i64::try_from(pc_value).map_err(|_| ExecutionError::InvalidHeapState)?;
     let pc = integral::decimal_units(&mut decimal, pc_value);
+    let class_length = modified_utf8_unit_count(class_name)?;
+    let method_length = modified_utf8_unit_count(method_name)?;
     let length = 10usize
-        .checked_add(class_name.as_units().len())
-        .and_then(|length| length.checked_add(method_name.as_units().len()))
+        .checked_add(class_length)
+        .and_then(|length| length.checked_add(method_length))
         .and_then(|length| length.checked_add(pc.len()))
         .filter(|length| {
             length
@@ -487,6 +523,27 @@ fn trace_frame_text(
                 .is_some_and(|bytes| bytes <= strings::MAX_STRING_BYTES)
         })
         .ok_or(ExecutionError::ArrayLimitExceeded)?;
+    Ok(length)
+}
+
+fn trace_frame_text(
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+    id: ObjectId,
+    index: usize,
+) -> Result<JavaString, ExecutionError> {
+    let (class_name_bytes, method_name_bytes, pc_value) =
+        trace_frame_parts(program, objects, id, index)?;
+    let length = trace_frame_length(class_name_bytes, method_name_bytes, pc_value)?;
+    let class_name = JavaString::from_modified_utf8(class_name_bytes)
+        .map_err(|_| ExecutionError::InvalidHeapState)?;
+    let method_name = JavaString::from_modified_utf8(method_name_bytes)
+        .map_err(|_| ExecutionError::InvalidHeapState)?;
+    let mut decimal = [0u16; 65];
+    let pc = integral::decimal_units(
+        &mut decimal,
+        i64::try_from(pc_value).map_err(|_| ExecutionError::InvalidHeapState)?,
+    );
     let mut units = Vec::new();
     units
         .try_reserve_exact(length)
@@ -518,14 +575,15 @@ pub(super) fn trace_frame_allocation_need(
     let Value::Int(index) = frame.stack[start + 1] else {
         return Some(gc::AllocationNeed::Object);
     };
-    let text = trace_frame_text(
+    let (class_name, method_name, pc) = trace_frame_parts(
         &machine.program,
         &machine.objects,
         id,
         usize::try_from(index).ok()?,
     )
     .ok()?;
-    Some(gc::AllocationNeed::String(text.as_units().len() * 2))
+    let length = trace_frame_length(class_name, method_name, pc).ok()?;
+    Some(gc::AllocationNeed::String(length * 2))
 }
 
 pub(super) fn step_trace(machine: &mut IntMachine, current: usize, op: Op) -> Step {
@@ -594,5 +652,18 @@ pub(super) fn step_trace(machine: &mut IntMachine, current: usize, op: Op) -> St
             }
         }
         _ => unreachable!("Throwable trace operation"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trace_sizing_counts_modified_utf8_utf16_units() {
+        assert_eq!(modified_utf8_unit_count(b"\xc0\x80"), Ok(1));
+        assert_eq!(modified_utf8_unit_count(b"\xe2\x82\xac"), Ok(1));
+        assert_eq!(modified_utf8_unit_count(b"\xed\xa0\xbd\xed\xb8\x80"), Ok(2));
+        assert!(modified_utf8_unit_count(b"\xf0\x9f\x98\x80").is_err());
     }
 }

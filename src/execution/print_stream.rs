@@ -14,7 +14,6 @@ const OUTPUT_DESCRIPTOR: &[u8] = b"Ljava/io/OutputStream;";
 const CONSTRUCTOR: &[u8] = b"(Ljava/io/OutputStream;)V";
 const STANDARD_NAMES: [&[u8]; 2] = [b"out", b"err"];
 const RANGE: &[u8] = b"([BII)V";
-const THROWABLE_NAME: &[u8] = b"java/lang/Throwable";
 const TRACE_METHOD: &[u8] = b"printStackTrace";
 const TRACE_DESCRIPTOR: &[u8] = b"()V";
 
@@ -68,46 +67,136 @@ pub(super) fn has_layout(environment: &ClassEnvironment) -> bool {
         .is_some_and(|info| info.instance_field_count == 3)
 }
 
-fn throwable_type_name<'a>(classes: &[ClassFile<'a>], mut name: &'a [u8]) -> bool {
-    for _ in 0..=classes.len() {
-        if name == THROWABLE_NAME || name.ends_with(b"Exception") || name.ends_with(b"Error") {
-            return true;
-        }
-        let Some(class) = classes
-            .iter()
-            .find(|class| class.class_name_bytes() == Some(name))
-        else {
-            return false;
-        };
-        let Ok(parent) = referenced_class_name(class, class.super_class, 0) else {
-            return false;
-        };
-        name = parent;
+fn stack_trace_owner<'a>(class: &ClassFile<'a>, index: usize) -> Option<&'a [u8]> {
+    if !matches!(
+        class.constant_pool.get(index),
+        Some(Constant::Methodref { .. })
+    ) {
+        return None;
     }
-    false
+    let (owner, name, descriptor) = method_reference(class, index as u16, 0).ok()?;
+    (name == TRACE_METHOD && descriptor == TRACE_DESCRIPTOR).then_some(owner)
 }
 
-fn stack_trace_referenced(classes: &[ClassFile<'_>]) -> bool {
-    classes.iter().any(|class| {
+fn bundle_type_index(types: &[(&[u8], usize)], name: &[u8]) -> Option<usize> {
+    let entry = types
+        .binary_search_by(|(candidate, _)| candidate.cmp(&name))
+        .ok()?;
+    types.get(entry).map(|(_, index)| *index)
+}
+
+fn bundle_type_is_throwable(
+    environment: &ClassEnvironment,
+    classes: &[ClassFile<'_>],
+    types: &[(&[u8], usize)],
+    states: &mut [u8],
+    path: &mut Vec<usize>,
+    name: &[u8],
+) -> bool {
+    if let Some(class) = environment.id_for_name(name) {
+        return environment.is_throwable(class);
+    }
+    let Some(mut current) = bundle_type_index(types, name) else {
+        return false;
+    };
+    if states[current] != 0 {
+        return states[current] == 2;
+    }
+
+    path.clear();
+    let mut result = false;
+    for _ in 0..classes.len() {
+        match states[current] {
+            1 | 3 => break,
+            2 => {
+                result = true;
+                break;
+            }
+            _ => {}
+        }
+        path.push(current);
+        states[current] = 3;
+        let class = &classes[current];
+        if class.super_class == 0 {
+            break;
+        }
+        let Ok(parent_name) = referenced_class_name(class, class.super_class, 0) else {
+            break;
+        };
+        if let Some(parent) = environment.id_for_name(parent_name) {
+            result = environment.is_throwable(parent);
+            break;
+        }
+        let Some(parent) = bundle_type_index(types, parent_name) else {
+            break;
+        };
+        current = parent;
+    }
+    for index in path.drain(..) {
+        states[index] = if result { 2 } else { 1 };
+    }
+    result
+}
+
+fn stack_trace_referenced(
+    environment: &ClassEnvironment,
+    classes: &[ClassFile<'_>],
+) -> Result<bool, PrepareError> {
+    let has_candidate = classes.iter().any(|class| {
         class
             .constant_pool
             .iter()
             .enumerate()
-            .any(|(index, constant)| {
-                matches!(constant, Constant::Methodref { .. })
-                    && method_reference(class, index as u16, 0).is_ok_and(
-                        |(owner, name, descriptor)| {
-                            name == TRACE_METHOD
-                                && descriptor == TRACE_DESCRIPTOR
-                                && throwable_type_name(classes, owner)
-                        },
-                    )
+            .any(|(index, _)| stack_trace_owner(class, index).is_some())
+    });
+    if !has_candidate {
+        return Ok(false);
+    }
+
+    let mut types = Vec::new();
+    types
+        .try_reserve_exact(classes.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+    for (index, class) in classes.iter().enumerate() {
+        if let Some(name) = class.class_name_bytes() {
+            types.push((name, index));
+        }
+    }
+    types.sort_unstable_by_key(|(name, _)| *name);
+
+    let mut states = Vec::new();
+    states
+        .try_reserve_exact(classes.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+    states.resize(classes.len(), 0);
+    let mut path = Vec::new();
+    path.try_reserve_exact(classes.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+
+    Ok(classes.iter().any(|class| {
+        class
+            .constant_pool
+            .iter()
+            .enumerate()
+            .filter_map(|(index, _)| stack_trace_owner(class, index))
+            .any(|owner| {
+                bundle_type_is_throwable(
+                    environment,
+                    classes,
+                    &types,
+                    &mut states,
+                    &mut path,
+                    owner,
+                )
             })
-    })
+    }))
 }
 
-pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
-    let stack_trace = stack_trace_referenced(classes);
+pub(super) fn register(
+    environment: &mut ClassEnvironment,
+    classes: &[ClassFile<'_>],
+) -> Result<(), PrepareError> {
+    let stack_trace = stack_trace_referenced(environment, classes)?;
     let referenced = stack_trace
         || classes.iter().any(|class| {
             class.constant_pool.iter().any(|constant| {
@@ -116,7 +205,7 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
             })
         });
     if !referenced {
-        return;
+        return Ok(());
     }
 
     let mut methods = vec![
@@ -162,6 +251,7 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
             Vec::new(),
         );
     }
+    Ok(())
 }
 
 fn register_class(
@@ -678,5 +768,78 @@ impl SchedulerMachine {
     /// Bytes written to the VM's CLDC standard error, when the suite links it.
     pub fn standard_error(&self) -> Option<&[i8]> {
         self.engine.standard_error()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn guest_class(
+        name: &'static [u8],
+        parent: &'static [u8],
+        calls_trace: bool,
+    ) -> ClassFile<'static> {
+        ClassFile {
+            minor_version: 0,
+            major_version: 45,
+            constant_pool: vec![
+                Constant::Unusable,
+                Constant::Utf8(name),
+                Constant::Class { name_index: 1 },
+                Constant::Utf8(parent),
+                Constant::Class { name_index: 3 },
+                Constant::Utf8(TRACE_METHOD),
+                Constant::Utf8(TRACE_DESCRIPTOR),
+                Constant::NameAndType {
+                    name_index: 5,
+                    descriptor_index: 6,
+                },
+                if calls_trace {
+                    Constant::Methodref {
+                        class_index: 9,
+                        name_and_type_index: 7,
+                    }
+                } else {
+                    Constant::Unusable
+                },
+                Constant::Class { name_index: 10 },
+                Constant::Utf8(name),
+            ],
+            access_flags: 0x0001,
+            this_class: 2,
+            super_class: 4,
+            interfaces: Vec::new(),
+            fields: Vec::new(),
+            methods: Vec::new(),
+            attributes: Vec::new(),
+        }
+    }
+
+    fn environment() -> ClassEnvironment {
+        let mut environment = ClassEnvironment::bootstrap();
+        checked_exception::register(&mut environment, &[]);
+        environment
+    }
+
+    #[test]
+    fn trace_reference_follows_exact_bundle_hierarchy_without_name_suffixes() {
+        let classes = [
+            guest_class(b"OddTrouble", b"MiddleTrouble", true),
+            guest_class(b"MiddleTrouble", b"java/lang/Exception", false),
+        ];
+        let mut environment = environment();
+        assert!(stack_trace_referenced(&environment, &classes).unwrap());
+        register(&mut environment, &classes).unwrap();
+        assert!(has_standard(&environment));
+    }
+
+    #[test]
+    fn non_throwable_exception_named_method_does_not_register_standard_streams() {
+        let classes = [guest_class(b"PretendException", b"java/lang/Object", true)];
+        let mut environment = environment();
+        assert!(!stack_trace_referenced(&environment, &classes).unwrap());
+        register(&mut environment, &classes).unwrap();
+        assert!(!has_standard(&environment));
     }
 }

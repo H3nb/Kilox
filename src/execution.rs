@@ -7525,8 +7525,8 @@ fn build_class_environment(
     if http_referenced {
         http_connection::register_classes(&mut environment);
     }
-    print_stream::register(&mut environment, class_files);
     checked_exception::register(&mut environment, class_files);
+    print_stream::register(&mut environment, class_files)?;
     if form::references(class_files, &[b"java/util/Enumeration"]) {
         environment.enable_enumeration();
         vector::enumeration::register(&mut environment, class_files);
@@ -20887,10 +20887,14 @@ fn validate_frame_invocation_receiver(
     }
     if checked_exception::is_generated_method(method) {
         let receiver = Value::Object(id);
-        let reads_receiver = matches!(
-            method.instructions[frame.position].op,
-            Op::GetField(_, _) | Op::ClassCall(ClassCall::GetClass(_)) | Op::CallInstance(_)
-        );
+        let reads_receiver = match method.instructions[frame.position].op {
+            Op::GetField(_, _) | Op::ClassCall(ClassCall::GetClass(_)) => true,
+            Op::CallInstance(site) => program
+                .call_sites
+                .get(site)
+                .is_some_and(|site| site.owner == ClassId::Throwable),
+            _ => false,
+        };
         if frame.locals.first() != Some(&Some(receiver))
             || (reads_receiver && frame.stack.last() != Some(&receiver))
         {
