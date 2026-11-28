@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Snapshot MIDP RecordEnumeration operations and callback-driven index building.
+//! MIDP RecordEnumeration snapshots and callback-driven index refreshes.
 
 use super::*;
 use crate::session::{RecordError, SessionRecords};
@@ -46,8 +46,40 @@ pub(super) struct State {
     filter: Option<ObjectId>,
     comparator: Option<ObjectId>,
     rebuild_target: Option<ObjectId>,
+    keep_updated: bool,
+    revision: u64,
+    indexed_revision: u64,
+    build_revision: u64,
+    preserve_cursor: bool,
     index: Index,
     cursor: Cursor,
+}
+
+#[cfg(test)]
+pub(super) fn checkpoint_test_state(store: ObjectId) -> State {
+    State {
+        store,
+        filter: None,
+        comparator: None,
+        rebuild_target: None,
+        keep_updated: false,
+        revision: 0,
+        indexed_revision: 0,
+        build_revision: 0,
+        preserve_cursor: false,
+        index: Index::Ready(Vec::new()),
+        cursor: Cursor::Initial,
+    }
+}
+
+struct BuilderRequest {
+    store: ObjectId,
+    filter: Option<ObjectId>,
+    comparator: Option<ObjectId>,
+    rebuild_target: Option<ObjectId>,
+    keep_updated: bool,
+    build_revision: u64,
+    preserve_cursor: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +90,7 @@ pub(super) enum Call {
     GetComparator,
     CandidateCount,
     CandidateData,
+    ContinueRefresh,
     RemoveCandidate,
     SwapCandidates,
     Finish,
@@ -114,7 +147,10 @@ impl Call {
     }
 
     pub(super) fn is_static(self) -> bool {
-        matches!(self, Self::Begin | Self::BeginRebuild)
+        matches!(
+            self,
+            Self::Begin | Self::BeginRebuild | Self::ContinueRefresh
+        )
     }
 
     pub(super) fn receiver(self) -> ValueType {
@@ -134,6 +170,7 @@ impl Call {
             Self::GetFilter
             | Self::GetComparator
             | Self::CandidateCount
+            | Self::ContinueRefresh
             | Self::Finish
             | Self::Destroy
             | Self::HasNext
@@ -167,6 +204,7 @@ impl Call {
             Self::HasNext | Self::HasPrevious | Self::IsKeptUpdated => Some(Int),
             Self::RemoveCandidate
             | Self::SwapCandidates
+            | Self::ContinueRefresh
             | Self::Finish
             | Self::Destroy
             | Self::KeepUpdated
@@ -379,6 +417,7 @@ pub(super) fn enqueue_factory(
     let filter = byte_io::virtual_site(queue, ClassId::RecordFilter, b"matches", b"([B)Z", pc)?;
     let comparator =
         byte_io::virtual_site(queue, ClassId::RecordComparator, b"compare", b"([B[B)I", pc)?;
+    enqueue_rebuild(queue, pc)?;
     queue
         .methods
         .try_reserve(1)
@@ -421,6 +460,9 @@ pub(super) fn enqueue_builtin(
     }
     let call = Call::resolve(&declaration.name, &declaration.descriptor)
         .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+    if call == Call::KeepUpdated {
+        enqueue_rebuild(queue, pc)?;
+    }
     let method = if call == Call::Rebuild {
         let filter = byte_io::virtual_site(queue, ClassId::RecordFilter, b"matches", b"([B)Z", pc)?;
         let comparator =
@@ -454,6 +496,23 @@ pub(super) fn enqueue_builtin(
     Ok(id)
 }
 
+fn enqueue_rebuild(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    let method_index = queue
+        .environment
+        .class(ClassId::RecordEnumerationImpl)
+        .and_then(|class| {
+            class
+                .methods
+                .iter()
+                .position(|method| method.name == b"rebuild" && method.descriptor == b"()V")
+        })
+        .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
+    enqueue_builtin(method_index, queue, pc)
+}
+
 fn build_native_method(declaration: &MethodDeclaration, call: Call) -> MethodProgram {
     let (parameters, return_type) = method_types(call);
     let return_op = match return_type {
@@ -476,7 +535,11 @@ fn build_native_method(declaration: &MethodDeclaration, call: Call) -> MethodPro
         });
         local += parameter.local_slots();
     }
-    ops.extend([Op::RmsEnumeration(call), return_op]);
+    ops.push(Op::RmsEnumeration(call));
+    if call == Call::KeepUpdated {
+        ops.push(Op::RmsEnumeration(Call::ContinueRefresh));
+    }
+    ops.push(return_op);
     let instructions = ops
         .into_iter()
         .enumerate()
@@ -670,6 +733,7 @@ fn build_index_method(spec: IndexProgramSpec<'_>) -> MethodProgram {
     ops.extend([
         Op::LoadReference(enumeration_local),
         Op::RmsEnumeration(Call::Finish),
+        Op::RmsEnumeration(Call::ContinueRefresh),
     ]);
     if rebuilding {
         ops.push(Op::ReturnVoid);
@@ -730,19 +794,172 @@ impl From<RecordError> for Fault {
     }
 }
 
+pub(super) fn preflight_record_mutation(
+    machine: &IntMachine,
+    store: ObjectId,
+) -> Result<(), ClassId> {
+    for object in &machine.objects {
+        let ObjectBody::RecordEnumeration(state) = &object.body else {
+            continue;
+        };
+        if state.store == store
+            && state.keep_updated
+            && !matches!(state.index, Index::Destroyed)
+            && state.revision.checked_add(1).is_none()
+        {
+            return Err(ClassId::RecordStoreException);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn record_store_changed(machine: &mut IntMachine, store: ObjectId) {
+    for object in &mut machine.objects {
+        let ObjectBody::RecordEnumeration(state) = &mut object.body else {
+            continue;
+        };
+        if state.store == store && state.keep_updated && !matches!(state.index, Index::Destroyed) {
+            state.revision = state
+                .revision
+                .checked_add(1)
+                .expect("mutation revision was preflighted");
+        }
+    }
+}
+
+pub(super) fn close_store(machine: &mut IntMachine, store: ObjectId) {
+    for object in &mut machine.objects {
+        let ObjectBody::RecordEnumeration(state) = &mut object.body else {
+            continue;
+        };
+        if state.store == store {
+            state.keep_updated = false;
+            state.indexed_revision = state.revision;
+        }
+    }
+}
+
+pub(super) fn has_active_builder_ancestor_for_store(
+    machine: &IntMachine,
+    current: usize,
+    store: ObjectId,
+) -> bool {
+    machine.frames[..current]
+        .iter()
+        .any(|frame| builder_store(machine, frame) == Some(store))
+}
+
+pub(super) fn callback_failure(machine: &IntMachine, frame: &IntFrame) -> Option<ObjectId> {
+    let target = refresh_target(frame, &machine.program)?;
+    let Value::Object(builder) = frame
+        .locals
+        .get(REBUILD_ENUMERATION_LOCAL)
+        .copied()
+        .flatten()?
+    else {
+        return None;
+    };
+    let ObjectBody::RecordEnumeration(state) = &heap_object(&machine.objects, builder)?.body else {
+        return None;
+    };
+    (state.rebuild_target == Some(target) && state.preserve_cursor).then_some(target)
+}
+
+pub(super) fn callback_failed(machine: &mut IntMachine, target: ObjectId) {
+    let store = match heap_object(&machine.objects, target).map(|object| &object.body) {
+        Some(ObjectBody::RecordEnumeration(state)) => state.store,
+        _ => return,
+    };
+    for object in &mut machine.objects {
+        if let ObjectBody::RecordEnumeration(state) = &mut object.body {
+            if state.store == store
+                && state.keep_updated
+                && state.revision != state.indexed_revision
+            {
+                state.keep_updated = false;
+                state.indexed_revision = state.revision;
+            }
+        }
+    }
+}
+
+pub(super) fn refresh_target(frame: &IntFrame, program: &IntProgram) -> Option<ObjectId> {
+    let method = program.methods.get(frame.method)?;
+    if method.owner != ClassId::RecordEnumerationImpl || method.name != b"rebuild" {
+        return None;
+    }
+    frame.invocation_receiver
+}
+
+pub(super) fn checkpoint_refresh_edge(
+    operation: &Op,
+    caller: &MethodProgram,
+    child: &IntFrame,
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+) -> bool {
+    let Some(target) = refresh_target(child, program) else {
+        return false;
+    };
+    let Some(object) = objects.iter().find(|object| object.id == target) else {
+        return false;
+    };
+    let ObjectBody::RecordEnumeration(state) = &object.body else {
+        return false;
+    };
+    if !state.keep_updated
+        || state.revision == state.indexed_revision
+        || !matches!(state.index, Index::Ready(_))
+    {
+        return false;
+    }
+
+    match operation {
+        Op::RmsCall(RmsCall::AddRecord | RmsCall::SetRecord | RmsCall::DeleteRecord) => true,
+        Op::RmsEnumeration(Call::ContinueRefresh) => {
+            caller.owner == ClassId::RecordEnumerationImpl
+                || caller.owner == ClassId::RecordStore && caller.name == FACTORY_NAME
+        }
+        _ => false,
+    }
+}
+
 impl IntMachine {
+    pub(super) fn step_rms_refresh(
+        &mut self,
+        current: usize,
+        store: ObjectId,
+        pc: usize,
+        reserved_frames: usize,
+        contexts: Option<&[SchedulerContext]>,
+    ) -> Step {
+        self.continue_refresh(current, store, pc, reserved_frames, contexts, false)
+    }
+
     pub(super) fn step_rms_enumeration(
         &mut self,
         current: usize,
         call: Call,
         pc: usize,
         owns_monitor: bool,
-        services: Option<&mut dyn SessionServiceHandler>,
+        reserved_frames: usize,
+        mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
     ) -> Step {
+        if call == Call::ContinueRefresh {
+            let Some(store) = continuation_store(self, current) else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
+                return Step::Failed(ExecutionError::InvalidHeapState);
+            };
+            let contexts = scheduler.as_ref().map(|context| context.contexts);
+            return self.continue_refresh(current, store, pc, reserved_frames, contexts, true);
+        }
         let count = call.parameters().len() + usize::from(!call.is_static());
         let start = self.frames[current].stack.len() - count;
         let mut args = [Value::Null; 5];
         args[..count].copy_from_slice(&self.frames[current].stack[start..]);
+        let services = scheduler
+            .as_mut()
+            .and_then(|context| context.session_services.take());
         let result = self.call_rms_enumeration(call, &args[..count], services);
         match result {
             Ok(value) => {
@@ -770,9 +987,7 @@ impl IntMachine {
             Call::Begin => {
                 let store = object_argument(args[0])?;
                 let store_name = open_store_name(&self.objects, store)?;
-                if int(args[3]) != 0 {
-                    return Err(Fault::Host(ExecutionError::UnsupportedClassOperation));
-                }
+                let keep_updated = int(args[3]) != 0;
                 let filter = optional_object(args[1])?;
                 let comparator = optional_object(args[2])?;
                 let records = services
@@ -782,19 +997,37 @@ impl IntMachine {
                 let snapshots = records
                     .record_snapshots(store_name, filter.is_some() || comparator.is_some())
                     .map_err(Fault::from)?;
-                self.new_builder(store, filter, comparator, None, snapshots)
-                    .map(Value::Object)
-                    .map(Some)
+                self.new_builder(
+                    BuilderRequest {
+                        store,
+                        filter,
+                        comparator,
+                        rebuild_target: None,
+                        keep_updated,
+                        build_revision: 0,
+                        preserve_cursor: false,
+                    },
+                    snapshots,
+                )
+                .map(Value::Object)
+                .map(Some)
             }
             Call::BeginRebuild => {
                 let target = object_argument(args[0])?;
-                let (store, filter, comparator) = {
+                let (store, filter, comparator, keep_updated, revision, indexed_revision) = {
                     let state = self.enumeration_state(target)?;
                     ensure_live(state)?;
                     let Index::Ready(_) = state.index else {
                         return Err(ExecutionError::InvalidHeapState.into());
                     };
-                    (state.store, state.filter, state.comparator)
+                    (
+                        state.store,
+                        state.filter,
+                        state.comparator,
+                        state.keep_updated,
+                        state.revision,
+                        state.indexed_revision,
+                    )
                 };
                 let store_name = open_store_name(&self.objects, store)?;
                 let records = services
@@ -804,9 +1037,20 @@ impl IntMachine {
                 let snapshots = records
                     .record_snapshots(store_name, filter.is_some() || comparator.is_some())
                     .map_err(Fault::from)?;
-                self.new_builder(store, filter, comparator, Some(target), snapshots)
-                    .map(Value::Object)
-                    .map(Some)
+                self.new_builder(
+                    BuilderRequest {
+                        store,
+                        filter,
+                        comparator,
+                        rebuild_target: Some(target),
+                        keep_updated,
+                        build_revision: revision,
+                        preserve_cursor: keep_updated && revision != indexed_revision,
+                    },
+                    snapshots,
+                )
+                .map(Value::Object)
+                .map(Some)
             }
             Call::GetFilter | Call::GetComparator => {
                 let id = object_argument(args[0])?;
@@ -877,17 +1121,55 @@ impl IntMachine {
             }
             Call::Finish => {
                 let builder = object_argument(args[0])?;
-                let state = self.enumeration_state(builder)?;
-                ensure_building(state)?;
-                open_store_name(&self.objects, state.store)?;
-                let Index::Building(rows) = &state.index else {
-                    unreachable!("checked building state")
+                let (store, target, build_revision, preserve_cursor, new_ids) = {
+                    let state = self.enumeration_state(builder)?;
+                    ensure_building(state)?;
+                    let Index::Building(rows) = &state.index else {
+                        unreachable!("checked building state")
+                    };
+                    let mut ids = Vec::new();
+                    ids.try_reserve_exact(rows.len())
+                        .map_err(|_| ExecutionError::AllocationFailed)?;
+                    ids.extend(rows.iter().map(|row| row.id));
+                    (
+                        state.store,
+                        state.rebuild_target,
+                        state.build_revision,
+                        state.preserve_cursor,
+                        ids,
+                    )
                 };
-                let mut ids = Vec::new();
-                ids.try_reserve_exact(rows.len())
-                    .map_err(|_| ExecutionError::AllocationFailed)?;
-                ids.extend(rows.iter().map(|row| row.id));
-                if let Some(target) = state.rebuild_target {
+                if let Some(target) = target {
+                    let target_state = self.enumeration_state(target)?;
+                    if matches!(target_state.index, Index::Destroyed)
+                        || (self.enumeration_state(builder)?.keep_updated
+                            && !target_state.keep_updated)
+                    {
+                        *self.enumeration_state_mut(builder)? = destroyed_state();
+                        return Ok(None);
+                    }
+                    if target_state.store != store {
+                        return Err(ExecutionError::InvalidHeapState.into());
+                    }
+                    if self.enumeration_state(builder)?.keep_updated
+                        && target_state.keep_updated
+                        && target_state.revision != build_revision
+                    {
+                        *self.enumeration_state_mut(builder)? = destroyed_state();
+                        return Ok(None);
+                    }
+                }
+                if let Err(error) = open_store_name(&self.objects, store) {
+                    if target.is_some()
+                        && self.enumeration_state(builder)?.keep_updated
+                        && matches!(error, Fault::Guest(ClassId::RecordStoreNotOpenException))
+                    {
+                        *self.enumeration_state_mut(builder)? = destroyed_state();
+                        return Ok(None);
+                    }
+                    return Err(error);
+                }
+                if let Some(target) = target {
                     if target == builder {
                         return Err(ExecutionError::InvalidHeapState.into());
                     }
@@ -918,17 +1200,30 @@ impl IntMachine {
                     else {
                         return Err(ExecutionError::InvalidHeapState.into());
                     };
-                    ensure_live(target_state)?;
+                    if matches!(target_state.index, Index::Destroyed) {
+                        *builder_state = destroyed_state();
+                        return Ok(None);
+                    }
                     if target_state.store != builder_state.store {
                         return Err(ExecutionError::InvalidHeapState.into());
                     }
-                    target_state.index = Index::Ready(ids);
-                    target_state.cursor = Cursor::Initial;
+                    let cursor = if preserve_cursor {
+                        let Index::Ready(old_ids) = &target_state.index else {
+                            return Err(ExecutionError::InvalidHeapState.into());
+                        };
+                        preserve_cursor_after_refresh(old_ids, &new_ids, target_state.cursor)
+                    } else {
+                        Cursor::Initial
+                    };
+                    target_state.index = Index::Ready(new_ids);
+                    target_state.cursor = cursor;
+                    target_state.indexed_revision = build_revision;
                     *builder_state = destroyed_state();
                 } else {
                     let state = self.enumeration_state_mut(builder)?;
-                    state.index = Index::Ready(ids);
+                    state.index = Index::Ready(new_ids);
                     state.cursor = Cursor::Initial;
+                    state.indexed_revision = build_revision;
                 }
                 Ok(None)
             }
@@ -959,16 +1254,24 @@ impl IntMachine {
                 Ok(Some(Value::Int(i32::from(available))))
             }
             Call::IsKeptUpdated => {
-                ensure_live(self.enumeration_state(object_argument(args[0])?)?)?;
-                Ok(Some(Value::Int(0)))
+                let state = self.enumeration_state(object_argument(args[0])?)?;
+                ensure_live(state)?;
+                Ok(Some(Value::Int(i32::from(state.keep_updated))))
             }
             Call::KeepUpdated => {
                 let id = object_argument(args[0])?;
                 let state = self.enumeration_state(id)?;
                 ensure_live(state)?;
                 open_store_name(&self.objects, state.store)?;
-                if int(args[1]) != 0 {
-                    return Err(Fault::Host(ExecutionError::UnsupportedClassOperation));
+                let next_revision = state
+                    .revision
+                    .checked_add(1)
+                    .ok_or(Fault::Guest(ClassId::RecordStoreException))?;
+                let state = self.enumeration_state_mut(id)?;
+                state.keep_updated = int(args[1]) != 0;
+                state.revision = next_revision;
+                if !state.keep_updated {
+                    state.indexed_revision = next_revision;
                 }
                 Ok(None)
             }
@@ -1031,17 +1334,101 @@ impl IntMachine {
                 Ok(None)
             }
             Call::Rebuild => Err(ExecutionError::InvalidHeapState.into()),
+            Call::ContinueRefresh => unreachable!("refresh driver is handled by the stepper"),
         }
+    }
+
+    fn continue_refresh(
+        &mut self,
+        current: usize,
+        store: ObjectId,
+        pc: usize,
+        reserved_frames: usize,
+        contexts: Option<&[SchedulerContext]>,
+        advance_caller: bool,
+    ) -> Step {
+        if advance_caller && has_active_builder_ancestor_for_store(self, current, store) {
+            self.frames[current].position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
+        let target = self.objects.iter().find_map(|object| match &object.body {
+            ObjectBody::RecordEnumeration(state)
+                if state.store == store
+                    && state.keep_updated
+                    && state.revision != state.indexed_revision
+                    && matches!(state.index, Index::Ready(_))
+                    && !refresh_is_active(self, object.id, state.revision, contexts, current) =>
+            {
+                Some(object.id)
+            }
+            _ => None,
+        });
+        let Some(target) = target else {
+            if advance_caller {
+                self.frames[current].position += 1;
+            }
+            return Step::Advanced { next_pc: self.pc() };
+        };
+        let Some(method) = self
+            .program
+            .class_environment
+            .class(ClassId::RecordEnumerationImpl)
+            .and_then(|class| {
+                class.methods.iter().find_map(|method| {
+                    (method.name == b"rebuild" && method.descriptor == b"()V")
+                        .then_some(method.program_method)
+                        .flatten()
+                })
+            })
+        else {
+            self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+            return Step::Failed(ExecutionError::UnsupportedClassOperation);
+        };
+        let tail_call = self.program.methods[self.frames[current].method].owner
+            == ClassId::RecordEnumerationImpl
+            && self.program.methods[self.frames[current].method].name == b"rebuild";
+        if !tail_call && self.frames.len().saturating_add(reserved_frames) >= MAX_FRAMES {
+            self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
+            return Step::Failed(ExecutionError::CallDepthExceeded);
+        }
+        let callee = &self.program.methods[method];
+        let call_site_pc = if tail_call {
+            self.frames[current].call_site_pc
+        } else {
+            Some(pc)
+        };
+        let frame = IntFrame::new(
+            method,
+            callee,
+            Some(Value::Object(target)),
+            &[],
+            call_site_pc,
+        );
+        if tail_call {
+            self.frames[current] = frame;
+        } else {
+            if advance_caller {
+                self.frames[current].position += 1;
+            }
+            self.frames.push(frame);
+        }
+        Step::Advanced { next_pc: self.pc() }
     }
 
     fn new_builder(
         &mut self,
-        store: ObjectId,
-        filter: Option<ObjectId>,
-        comparator: Option<ObjectId>,
-        rebuild_target: Option<ObjectId>,
+        request: BuilderRequest,
         snapshots: Vec<(u32, Vec<u8>)>,
     ) -> Result<ObjectId, Fault> {
+        let BuilderRequest {
+            store,
+            filter,
+            comparator,
+            rebuild_target,
+            keep_updated,
+            build_revision,
+            preserve_cursor,
+        } = request;
         if snapshots.len() > MAX_RECORDS
             || snapshots
                 .iter()
@@ -1088,6 +1475,11 @@ impl IntMachine {
                 filter,
                 comparator,
                 rebuild_target,
+                keep_updated,
+                revision: 0,
+                indexed_revision: 0,
+                build_revision,
+                preserve_cursor,
                 index: Index::Building(rows),
                 cursor: Cursor::Initial,
             }),
@@ -1108,6 +1500,94 @@ impl IntMachine {
             Some(ObjectBody::RecordEnumeration(state)) => Ok(state),
             _ => Err(ExecutionError::InvalidHeapState.into()),
         }
+    }
+}
+
+fn builder_store(machine: &IntMachine, frame: &IntFrame) -> Option<ObjectId> {
+    let method = machine.program.methods.get(frame.method)?;
+    match (method.owner, method.name.as_slice()) {
+        (ClassId::RecordStore, FACTORY_NAME) => match frame.locals.first().copied().flatten()? {
+            Value::Object(store) => Some(store),
+            _ => None,
+        },
+        (ClassId::RecordEnumerationImpl, b"rebuild") => {
+            let builder = frame
+                .locals
+                .get(REBUILD_ENUMERATION_LOCAL)
+                .copied()
+                .flatten()
+                .and_then(|value| match value {
+                    Value::Object(id) => Some(id),
+                    _ => None,
+                })
+                .or(frame.invocation_receiver)?;
+            match heap_object(&machine.objects, builder).map(|object| &object.body) {
+                Some(ObjectBody::RecordEnumeration(state)) => Some(state.store),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn active_refresh_revision(machine: &IntMachine, frame: &IntFrame) -> Option<(ObjectId, u64)> {
+    let method = machine.program.methods.get(frame.method)?;
+    if method.owner != ClassId::RecordEnumerationImpl || method.name != b"rebuild" {
+        return None;
+    }
+    let builder = match frame
+        .locals
+        .get(REBUILD_ENUMERATION_LOCAL)
+        .copied()
+        .flatten()?
+    {
+        Value::Object(id) => id,
+        _ => return None,
+    };
+    match heap_object(&machine.objects, builder).map(|object| &object.body) {
+        Some(ObjectBody::RecordEnumeration(State {
+            rebuild_target: Some(target),
+            build_revision,
+            index: Index::Building(_),
+            ..
+        })) => Some((*target, *build_revision)),
+        _ => None,
+    }
+}
+
+fn refresh_is_active(
+    machine: &IntMachine,
+    target: ObjectId,
+    revision: u64,
+    contexts: Option<&[SchedulerContext]>,
+    current: usize,
+) -> bool {
+    machine.frames.iter().enumerate().any(|(index, frame)| {
+        index != current && active_refresh_revision(machine, frame) == Some((target, revision))
+    }) || contexts.is_some_and(|contexts| {
+        contexts
+            .iter()
+            .flat_map(|context| &context.frames)
+            .any(|frame| active_refresh_revision(machine, frame) == Some((target, revision)))
+    })
+}
+
+fn continuation_store(machine: &IntMachine, current: usize) -> Option<ObjectId> {
+    let frame = machine.frames.get(current)?;
+    let method = machine.program.methods.get(frame.method)?;
+    let enumeration = match method.owner {
+        ClassId::RecordStore if method.name == FACTORY_NAME => {
+            match frame.locals.get(ENUMERATION_LOCAL).copied().flatten()? {
+                Value::Object(id) => id,
+                _ => return None,
+            }
+        }
+        ClassId::RecordEnumerationImpl => frame.invocation_receiver?,
+        _ => return None,
+    };
+    match heap_object(&machine.objects, enumeration).map(|object| &object.body) {
+        Some(ObjectBody::RecordEnumeration(state)) => Some(state.store),
+        _ => None,
     }
 }
 
@@ -1166,9 +1646,36 @@ fn destroyed_state() -> State {
         filter: None,
         comparator: None,
         rebuild_target: None,
+        keep_updated: false,
+        revision: 0,
+        indexed_revision: 0,
+        build_revision: 0,
+        preserve_cursor: false,
         index: Index::Destroyed,
         cursor: Cursor::Initial,
     }
+}
+
+fn preserve_cursor_after_refresh(old_ids: &[u32], new_ids: &[u32], cursor: Cursor) -> Cursor {
+    let Cursor::Between(position) = cursor else {
+        return Cursor::Initial;
+    };
+    if let Some(next) = old_ids.get(position..).and_then(|remaining| {
+        remaining
+            .iter()
+            .find_map(|id| new_ids.iter().position(|new| new == id))
+    }) {
+        return Cursor::Between(next);
+    }
+    if let Some(previous) = old_ids.get(..position).and_then(|previous| {
+        previous
+            .iter()
+            .rev()
+            .find_map(|id| new_ids.iter().position(|new| new == id))
+    }) {
+        return Cursor::Between(previous + 1);
+    }
+    Cursor::Between(new_ids.len())
 }
 
 fn advance(state: &mut State, call: Call) -> Result<u32, Fault> {
@@ -1200,9 +1707,6 @@ fn advance(state: &mut State, call: Call) -> Result<u32, Fault> {
 }
 
 fn copy_payload(machine: &mut IntMachine, data: &[u8]) -> Result<Value, Fault> {
-    if data.is_empty() {
-        return Ok(Value::Null);
-    }
     let mut copy = Vec::new();
     copy.try_reserve_exact(data.len())
         .map_err(|_| Fault::Host(ExecutionError::AllocationFailed))?;
@@ -1264,7 +1768,6 @@ pub(super) fn allocation_need(
                     ..
                 })) => rows
                     .get(usize::try_from(index).ok()?)
-                    .filter(|row| !row.data.is_empty())
                     .map(|row| gc::AllocationNeed::Array(row.data.len())),
                 _ => Some(gc::AllocationNeed::Object),
             }
@@ -1299,7 +1802,6 @@ pub(super) fn allocation_need(
             }
             records
                 .and_then(|records| records.get(name, ids[index]))
-                .filter(|data| !data.is_empty())
                 .map(|data| gc::AllocationNeed::Array(data.len()))
         }
         Call::Destroy
@@ -1317,6 +1819,7 @@ pub(super) fn allocation_need(
         | Call::CandidateCount
         | Call::RemoveCandidate
         | Call::SwapCandidates
+        | Call::ContinueRefresh
         | Call::Finish => None,
     }
 }
@@ -1356,6 +1859,11 @@ pub(super) fn encode(writer: &mut CheckpointWriter, state: &State) -> Result<(),
     encode_optional_object(writer, state.filter)?;
     encode_optional_object(writer, state.comparator)?;
     encode_optional_object(writer, state.rebuild_target)?;
+    writer.u8(u8::from(state.keep_updated))?;
+    writer.u64(state.revision)?;
+    writer.u64(state.indexed_revision)?;
+    writer.u64(state.build_revision)?;
+    writer.u8(u8::from(state.preserve_cursor))?;
     match state.cursor {
         Cursor::Initial => writer.u8(0)?,
         Cursor::Between(position) => {
@@ -1393,6 +1901,11 @@ pub(super) fn decode(
     let filter = decode_optional_object(reader)?;
     let comparator = decode_optional_object(reader)?;
     let rebuild_target = decode_optional_object(reader)?;
+    let keep_updated = decode_bool(reader)?;
+    let revision = reader.u64()?;
+    let indexed_revision = reader.u64()?;
+    let build_revision = reader.u64()?;
+    let preserve_cursor = decode_bool(reader)?;
     let cursor = match reader.u8()? {
         0 => Cursor::Initial,
         1 => Cursor::Between(bounded_count(reader.u16()?, MAX_RECORDS)?),
@@ -1456,6 +1969,11 @@ pub(super) fn decode(
         filter,
         comparator,
         rebuild_target,
+        keep_updated,
+        revision,
+        indexed_revision,
+        build_revision,
+        preserve_cursor,
         index,
         cursor,
     };
@@ -1465,6 +1983,14 @@ pub(super) fn decode(
         .filter(|total| *total <= MAX_CAPTURE_BYTES)
         .ok_or(CheckpointError::InputTooLarge)?;
     Ok(state)
+}
+
+fn decode_bool(reader: &mut CheckpointReader<'_>) -> Result<bool, CheckpointError> {
+    match reader.u8()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(CheckpointError::InvalidEncoding),
+    }
 }
 
 fn encode_optional_object(
@@ -1528,6 +2054,11 @@ pub(super) fn valid_body(
                 && state.filter.is_none()
                 && state.comparator.is_none()
                 && state.rebuild_target.is_none()
+                && !state.keep_updated
+                && state.revision == 0
+                && state.indexed_revision == 0
+                && state.build_revision == 0
+                && !state.preserve_cursor
                 && state.cursor == Cursor::Initial
         }
         Index::Building(rows) => {
@@ -1544,14 +2075,18 @@ pub(super) fn valid_body(
                 .try_fold(0usize, |sum, row| sum.checked_add(row.data.len()));
             let target_valid = state.rebuild_target.is_none_or(|target| {
                 target != object.id
-                    && matches!(
-                        heap_object(objects, target).map(|object| &object.body),
+                    && match heap_object(objects, target).map(|object| &object.body) {
                         Some(ObjectBody::RecordEnumeration(State {
                             store,
                             index: Index::Ready(_),
                             ..
-                        })) if *store == state.store
-                    )
+                        })) => *store == state.store,
+                        Some(ObjectBody::RecordEnumeration(State {
+                            index: Index::Destroyed,
+                            ..
+                        })) => true,
+                        _ => false,
+                    }
             });
             rows.len() <= MAX_RECORDS
                 && rows.iter().all(|row| {
@@ -1563,6 +2098,8 @@ pub(super) fn valid_body(
                     || state.comparator.is_some()
                     || rows.iter().all(|row| row.data.is_empty()))
                 && state.cursor == Cursor::Initial
+                && (state.keep_updated || state.revision == state.indexed_revision)
+                && (!state.preserve_cursor || state.rebuild_target.is_some() && state.keep_updated)
                 && target_valid
         }
         Index::Ready(ids) => {
@@ -1578,6 +2115,9 @@ pub(super) fn valid_body(
                 && ids.iter().all(|id| *id != 0 && *id <= i32::MAX as u32)
                 && unique_ids(ids)
                 && state.rebuild_target.is_none()
+                && state.build_revision == 0
+                && !state.preserve_cursor
+                && (state.keep_updated || state.revision == state.indexed_revision)
                 && match state.cursor {
                     Cursor::Initial => true,
                     Cursor::Between(position) => position <= ids.len(),

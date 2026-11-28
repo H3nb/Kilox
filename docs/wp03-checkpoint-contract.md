@@ -49,6 +49,20 @@ object, monitor, UI-reference, array-payload, and image-size bounds. Token 53
 keeps large-profile images distinct from both default and expanded images;
 resource-stream and Canvas-viewport checkpoint payloads remain composable.
 
+Core heap checkpoints use runtime token 36 for Sprite collision state alone
+and token 37 when RMS enumeration state is present. A combined RMS and Sprite
+image uses token 37 while retaining both feature-specific object payloads;
+other non-RMS core tokens remain unchanged.
+
+The RMS enumeration scheduler payload uses token 60 for the default non-MIDlet
+session and tokens 67, 68, and 69 for default, expanded, and large MIDlet
+profiles. Restore derives the expected token from the prepared program and
+heap profile, so RMS enumeration checkpoints retain the same exact-profile
+boundary as other scheduler features. When RMS enumeration shares an image
+with Sprite collision or HTTP state, these RMS tokens identify the combined
+feature set and the prepared program selects the additional payload fields;
+all existing non-RMS Sprite, HTTP, and heap-profile tokens remain unchanged.
+
 The container and checkpoint protocol below are project policy; the JVMS does
 not define this format. The fixture is a useful core-state case because its
 current execution has several suspended guest callers, aliased guest objects,

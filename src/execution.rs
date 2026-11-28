@@ -133,6 +133,7 @@ const WIDE_ARRAY_CHECKPOINT_RUNTIME_VERSION: u16 = 32;
 const FONT_CHECKPOINT_RUNTIME_VERSION: u16 = 33;
 const CLASS_INITIALIZATION_CHECKPOINT_RUNTIME_VERSION: u16 = 34;
 const RANDOM_CHECKPOINT_RUNTIME_VERSION: u16 = 35;
+const RMS_ENUMERATION_CHECKPOINT_RUNTIME_VERSION: u16 = 37;
 const SPRITE_COLLISION_CHECKPOINT_RUNTIME_VERSION: u16 = 36;
 pub(crate) const MAX_UI_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
 const ARITHMETIC_CHECKPOINT_RUNTIME_VERSION: u16 = 11;
@@ -174,6 +175,10 @@ const SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION: u16 = 63;
 const SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION: u16 = 64;
 const SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION: u16 = 65;
 const SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION: u16 = 66;
+const SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION: u16 = 60;
+const SCHEDULER_RMS_MIDLET_RUNTIME_VERSION: u16 = 67;
+const SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION: u16 = 68;
+const SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION: u16 = 69;
 const OBJECT_ARRAY_RUNTIME_VERSION: u16 = 17;
 const SCHEDULER_OBJECT_ARRAY_RUNTIME_VERSION: u16 = 28;
 const CHAR_ARRAY_RUNTIME_VERSION: u16 = 15;
@@ -12181,6 +12186,12 @@ impl IntMachine {
             wrapper.throwable_trace = Some(trace);
         }
         let keep = route.handler.map_or(0, |(frame, _)| frame + 1);
+        for frame_index in keep..self.frames.len() {
+            if let Some(target) = rms_enumeration::callback_failure(self, &self.frames[frame_index])
+            {
+                rms_enumeration::callback_failed(self, target);
+            }
+        }
         self.complete_unwound_guest_objects(keep);
         class_init::fail_frames(
             &self.program,
@@ -12992,21 +13003,23 @@ impl IntMachine {
             return checked_exception::step_trace(self, current, instruction.op);
         }
         if let Op::RmsCall(call) = instruction.op {
-            let services = scheduler
-                .as_mut()
-                .and_then(|context| context.session_services.take());
-            return self.step_rms(current, call, instruction.pc, owns_monitor, services);
+            return self.step_rms(
+                current,
+                call,
+                instruction.pc,
+                owns_monitor,
+                reserved_frames,
+                scheduler,
+            );
         }
         if let Op::RmsEnumeration(call) = instruction.op {
-            let services = scheduler
-                .as_mut()
-                .and_then(|context| context.session_services.take());
             return self.step_rms_enumeration(
                 current,
                 call,
                 instruction.pc,
                 owns_monitor,
-                services,
+                reserved_frames,
+                scheduler,
             );
         }
         if instruction.op == Op::CurrentTimeMillis {
@@ -18260,7 +18273,9 @@ impl HeapFeatures {
         }
     }
     fn runtime(self) -> u16 {
-        if self.sprite_collisions {
+        if self.rms_enumerations {
+            RMS_ENUMERATION_CHECKPOINT_RUNTIME_VERSION
+        } else if self.sprite_collisions {
             SPRITE_COLLISION_CHECKPOINT_RUNTIME_VERSION
         } else if self.random {
             RANDOM_CHECKPOINT_RUNTIME_VERSION
@@ -18456,6 +18471,13 @@ fn uses_typed_arrays(program: &IntProgram) -> bool {
 }
 
 fn scheduler_runtime_version(program: &IntProgram, identity: &ProgramIdentity) -> u16 {
+    if rms_enumeration::uses(program) {
+        return if program.class_environment.class(ClassId::Midlet).is_some() {
+            SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
+        } else {
+            SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
+        };
+    }
     if http_connection::uses(program) {
         return if layer_sprite::uses_sprite(program) {
             if program.class_environment.class(ClassId::Midlet).is_some() {
@@ -18502,6 +18524,10 @@ fn scheduler_checkpoint_has_canvas_viewport(program: &IntProgram, version: u16) 
             | SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
             | SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
             | SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
+            | SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION
     ) && ui::uses_canvas_viewport(program)
 }
 
@@ -18510,6 +18536,19 @@ fn scheduler_runtime_version_with_heap_limit(
     identity: &ProgramIdentity,
     object_record_limit: usize,
 ) -> u16 {
+    if rms_enumeration::uses(program) {
+        return if program.class_environment.class(ClassId::Midlet).is_some() {
+            match object_record_limit {
+                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS => {
+                    SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION
+                }
+                LARGE_MIDLET_HEAP_OBJECT_RECORDS => SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION,
+                _ => SCHEDULER_RMS_MIDLET_RUNTIME_VERSION,
+            }
+        } else {
+            SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
+        };
+    }
     if layer_sprite::uses_sprite(program) {
         return match (http_connection::uses(program), object_record_limit) {
             (true, EXPANDED_MIDLET_HEAP_OBJECT_RECORDS) => {
@@ -18641,6 +18680,9 @@ fn is_midlet_runtime_version(program: &IntProgram, version: u16) -> bool {
             | SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
             | SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION
     ) || (program.class_environment.class(ClassId::Midlet).is_some()
         && matches!(
             version,
@@ -18998,6 +19040,10 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
             | SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
             | SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
+            | SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION
     ) {
         return Err(CheckpointError::UnsupportedRuntimeVersion);
     }
@@ -19044,6 +19090,7 @@ fn decode_scheduler_checkpoint(
         || features.number_format_exceptions
         || features.string_buffers
         || features.rms
+        || features.rms_enumerations
         || features.fonts
         || features.class_initializers
         || features.boolean_arrays
@@ -19104,6 +19151,10 @@ fn decode_scheduler_checkpoint(
             | SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
             | SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
             | SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
+            | SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION
+            | SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION
     );
     if (fixed_profile && runtime_version != expected_runtime && !legacy_canvas)
         || (!fixed_profile && extended_runtime)
@@ -19120,6 +19171,7 @@ fn decode_scheduler_checkpoint(
         || features.number_format_exceptions
         || features.string_buffers
         || features.rms
+        || features.rms_enumerations
         || features.fonts
         || features.class_initializers
         || features.boolean_arrays
@@ -19452,6 +19504,7 @@ fn crc32_parts(first: &[u8], second: &[u8]) -> u32 {
 enum RequestedFact {
     Frame(usize),
     Caller(usize),
+    RmsRefreshCaller(usize),
     PendingHost,
 }
 
@@ -19701,14 +19754,17 @@ fn validate_checkpoint_state(
             .instructions
             .binary_search_by_key(&call_pc, |instruction| instruction.pc)
             .map_err(|_| CheckpointError::InvalidFrame)?;
+        let operation = &parent_method.instructions[call_position].op;
+        let rms_refresh = rms_enumeration::checkpoint_refresh_edge(
+            operation,
+            parent_method,
+            child,
+            program,
+            objects,
+        );
         if parent.position != call_position + 1
-            || !checkpoint_call_matches(
-                &program.methods[parent.method].instructions[call_position].op,
-                parent_method.owner,
-                child,
-                program,
-                objects,
-            )
+            || !(rms_refresh
+                || checkpoint_call_matches(operation, parent_method.owner, child, program, objects))
         {
             return Err(CheckpointError::InvalidFrame);
         }
@@ -19716,7 +19772,14 @@ fn validate_checkpoint_state(
         requests
             .try_reserve(1)
             .map_err(|_| CheckpointError::AllocationFailed)?;
-        requests.push((call_position, RequestedFact::Caller(child_index)));
+        requests.push((
+            call_position,
+            if rms_refresh {
+                RequestedFact::RmsRefreshCaller(child_index)
+            } else {
+                RequestedFact::Caller(child_index)
+            },
+        ));
     }
 
     if let Some(pending) = pending_host_call {
@@ -19825,6 +19888,47 @@ fn validate_checkpoint_state(
                         validate_value_against_fact(*actual, *expected, program, objects)?;
                     }
                 }
+                RequestedFact::RmsRefreshCaller(child_index) => {
+                    let parent = &frames[child_index - 1];
+                    let instruction = &program.methods[parent.method].instructions[*position];
+                    if !rms_enumeration::checkpoint_refresh_edge(
+                        &instruction.op,
+                        &program.methods[parent.method],
+                        &frames[child_index],
+                        program,
+                        objects,
+                    ) {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    let (operand_count, result) = match instruction.op {
+                        Op::RmsCall(call) => (
+                            call.parameters().len() + usize::from(!call.is_static()),
+                            call.result().map(verification_value_type),
+                        ),
+                        Op::RmsEnumeration(rms_enumeration::Call::ContinueRefresh) => (0, None),
+                        _ => return Err(CheckpointError::InvalidFrame),
+                    };
+                    let prefix_len = shape
+                        .stack
+                        .len()
+                        .checked_sub(operand_count)
+                        .ok_or(CheckpointError::InvalidFrame)?;
+                    let expected_len = prefix_len + usize::from(result.is_some());
+                    if parent.stack.len() != expected_len {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    for (actual, expected) in parent.stack.iter().zip(&shape.stack[..prefix_len]) {
+                        validate_value_against_fact(*actual, *expected, program, objects)?;
+                    }
+                    if let Some(result) = result {
+                        validate_value_against_fact(
+                            *parent.stack.last().ok_or(CheckpointError::InvalidFrame)?,
+                            result,
+                            program,
+                            objects,
+                        )?;
+                    }
+                }
                 RequestedFact::PendingHost => {
                     let pending = pending_host_call.ok_or(CheckpointError::InvalidFrame)?;
                     let frame = frames.last().ok_or(CheckpointError::InvalidFrame)?;
@@ -19862,6 +19966,10 @@ enum SchedulerRequestedFact {
         pending_result: bool,
     },
     Caller {
+        parent: usize,
+        child: usize,
+    },
+    RmsRefreshCaller {
         parent: usize,
         child: usize,
     },
@@ -20480,14 +20588,23 @@ fn validate_scheduler_checkpoint_state(
                 .instructions
                 .binary_search_by_key(&call_pc, |instruction| instruction.pc)
                 .map_err(|_| CheckpointError::InvalidFrame)?;
+            let operation = &parent_method.instructions[call_position].op;
+            let rms_refresh = rms_enumeration::checkpoint_refresh_edge(
+                operation,
+                parent_method,
+                child,
+                program,
+                objects,
+            );
             if parent.position != call_position + 1
-                || !checkpoint_call_matches(
-                    &parent_method.instructions[call_position].op,
-                    parent_method.owner,
-                    child,
-                    program,
-                    objects,
-                )
+                || !(rms_refresh
+                    || checkpoint_call_matches(
+                        operation,
+                        parent_method.owner,
+                        child,
+                        program,
+                        objects,
+                    ))
             {
                 return Err(CheckpointError::InvalidFrame);
             }
@@ -20497,9 +20614,16 @@ fn validate_scheduler_checkpoint_state(
                 .map_err(|_| CheckpointError::AllocationFailed)?;
             requests.push((
                 call_position,
-                SchedulerRequestedFact::Caller {
-                    parent: parent_flat,
-                    child: child_flat,
+                if rms_refresh {
+                    SchedulerRequestedFact::RmsRefreshCaller {
+                        parent: parent_flat,
+                        child: child_flat,
+                    }
+                } else {
+                    SchedulerRequestedFact::Caller {
+                        parent: parent_flat,
+                        child: child_flat,
+                    }
                 },
             ));
         }
@@ -20597,6 +20721,56 @@ fn validate_scheduler_checkpoint_state(
                     for (actual, expected) in caller.stack.iter().zip(&shape.stack[..prefix_len]) {
                         validate_scheduler_value_against_fact(
                             *actual, *expected, program, objects,
+                        )?;
+                    }
+                }
+                SchedulerRequestedFact::RmsRefreshCaller { parent, child } => {
+                    let caller = flat_frames[parent];
+                    let callee = flat_frames[child];
+                    if caller.position != *position + 1 {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    let instruction = method
+                        .instructions
+                        .get(*position)
+                        .ok_or(CheckpointError::InvalidFrame)?;
+                    if !rms_enumeration::checkpoint_refresh_edge(
+                        &instruction.op,
+                        method,
+                        callee,
+                        program,
+                        objects,
+                    ) {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    let (operand_count, result) = match &instruction.op {
+                        Op::RmsCall(call) => (
+                            call.parameters().len() + usize::from(!call.is_static()),
+                            call.result().map(verification_value_type),
+                        ),
+                        Op::RmsEnumeration(rms_enumeration::Call::ContinueRefresh) => (0, None),
+                        _ => return Err(CheckpointError::InvalidFrame),
+                    };
+                    let prefix_len = shape
+                        .stack
+                        .len()
+                        .checked_sub(operand_count)
+                        .ok_or(CheckpointError::InvalidFrame)?;
+                    let expected_len = prefix_len + usize::from(result.is_some());
+                    if caller.stack.len() != expected_len {
+                        return Err(CheckpointError::InvalidFrame);
+                    }
+                    for (actual, expected) in caller.stack.iter().zip(&shape.stack[..prefix_len]) {
+                        validate_scheduler_value_against_fact(
+                            *actual, *expected, program, objects,
+                        )?;
+                    }
+                    if let Some(result) = result {
+                        validate_scheduler_value_against_fact(
+                            *caller.stack.last().ok_or(CheckpointError::InvalidFrame)?,
+                            result,
+                            program,
+                            objects,
                         )?;
                     }
                 }
@@ -21736,6 +21910,379 @@ mod tests {
             string_literals: Vec::new(),
             checkpoint_identity: None,
         }
+    }
+
+    #[test]
+    fn rms_scheduler_tokens_preserve_midlet_heap_profile_and_runtime_kind() {
+        let identity = ProgramIdentity {
+            preparation_mode: CHECKPOINT_SCHEDULER_PREPARATION_MODE,
+            entry_class: Vec::new(),
+            entry_name: Vec::new(),
+            entry_descriptor: Vec::new(),
+            launch_entries: Vec::new(),
+            callback_entries: Vec::new(),
+            class_files: Vec::new(),
+        };
+        let with_rms = |mut program: IntProgram| {
+            if program.methods.is_empty() {
+                let template = large_field_program(0, true);
+                program.methods = template.methods;
+                program.entries = vec![0, 1];
+            }
+            program.methods[1].instructions = vec![
+                Instruction {
+                    pc: 0,
+                    op: Op::RmsCall(rms_binding::RmsCall::GetNumRecords),
+                },
+                Instruction {
+                    pc: 1,
+                    op: Op::RmsEnumeration(rms_enumeration::Call::ContinueRefresh),
+                },
+                Instruction {
+                    pc: 2,
+                    op: Op::Push(0),
+                },
+                Instruction {
+                    pc: 3,
+                    op: Op::ReturnInt,
+                },
+            ];
+            program.methods[1].code_len = 4;
+            program
+        };
+        let legacy_midlet = with_rms(large_field_program(0, true));
+        let non_midlet = with_rms(large_field_program(0, false));
+
+        assert_eq!(
+            scheduler_runtime_version_with_heap_limit(
+                &non_midlet,
+                &identity,
+                DEFAULT_HEAP_OBJECT_RECORDS,
+            ),
+            SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
+        );
+        assert!(!is_midlet_runtime_version(
+            &non_midlet,
+            SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
+        ));
+        assert_eq!(
+            scheduler_runtime_version_with_heap_limit(
+                &legacy_midlet,
+                &identity,
+                DEFAULT_HEAP_OBJECT_RECORDS,
+            ),
+            SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
+        );
+        assert_eq!(
+            scheduler_runtime_version_with_heap_limit(
+                &legacy_midlet,
+                &identity,
+                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
+            ),
+            SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION
+        );
+        assert_eq!(
+            scheduler_runtime_version_with_heap_limit(
+                &legacy_midlet,
+                &identity,
+                LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+            ),
+            SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION
+        );
+    }
+
+    #[test]
+    fn rms_scheduler_checkpoints_reject_other_midlet_heap_profiles() {
+        let program = rms_checkpoint_program(true);
+        let identity = ProgramIdentity {
+            preparation_mode: CHECKPOINT_MIDLET_PREPARATION_MODE,
+            entry_class: Vec::new(),
+            entry_name: Vec::new(),
+            entry_descriptor: Vec::new(),
+            launch_entries: Vec::new(),
+            callback_entries: Vec::new(),
+            class_files: Vec::new(),
+        };
+        let profiles = [
+            (
+                DEFAULT_HEAP_OBJECT_RECORDS,
+                SCHEDULER_RMS_MIDLET_RUNTIME_VERSION,
+            ),
+            (
+                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
+                SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION,
+            ),
+            (
+                LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+                SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION,
+            ),
+        ];
+
+        for (source_limit, runtime) in profiles {
+            let source =
+                SchedulerMachine::new_with_object_record_limit(program.clone(), source_limit)
+                    .unwrap();
+            let image = source.checkpoint().unwrap();
+            assert_eq!(
+                u16::from_be_bytes(image[10..12].try_into().unwrap()),
+                runtime
+            );
+
+            let mut same_profile =
+                SchedulerMachine::new_with_object_record_limit(program.clone(), source_limit)
+                    .unwrap();
+            same_profile.restore_checkpoint(&image).unwrap();
+            assert_eq!(same_profile.checkpoint().unwrap(), image);
+
+            for (target_limit, _) in profiles {
+                if target_limit == source_limit {
+                    continue;
+                }
+                let mut target =
+                    SchedulerMachine::new_with_object_record_limit(program.clone(), target_limit)
+                        .unwrap();
+                let before = target.checkpoint().unwrap();
+                assert_eq!(
+                    target.restore_checkpoint(&image),
+                    Err(CheckpointError::ProgramMismatch)
+                );
+                assert_eq!(target.checkpoint().unwrap(), before);
+            }
+        }
+
+        let mut combined_program = program.clone();
+        layer_sprite::register_classes(&mut combined_program.class_environment, true);
+        layer_sprite::install_fields(
+            &mut combined_program.class_environment,
+            &mut combined_program.fields,
+        )
+        .unwrap();
+        http_connection::register_classes(&mut combined_program.class_environment);
+        rms_binding::register_classes(&mut combined_program.class_environment);
+        rms_enumeration::register_classes(&mut combined_program.class_environment);
+        let combined_features = HeapFeatures::of(&combined_program);
+        assert!(combined_features.rms_enumerations);
+        assert!(combined_features.sprite_collisions);
+        assert!(combined_features.lcdui);
+        assert_eq!(
+            combined_features.runtime(),
+            RMS_ENUMERATION_CHECKPOINT_RUNTIME_VERSION
+        );
+        assert_eq!(
+            scheduler_runtime_version(&combined_program, &identity),
+            SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
+        );
+        for (object_record_limit, runtime) in profiles {
+            let mut source = SchedulerMachine::new_with_object_record_limit(
+                combined_program.clone(),
+                object_record_limit,
+            )
+            .unwrap();
+            seed_combined_checkpoint_objects(&mut source);
+            let image = source.checkpoint().unwrap();
+            assert_eq!(
+                u16::from_be_bytes(image[10..12].try_into().unwrap()),
+                runtime
+            );
+            assert_eq!(
+                scheduler_runtime_version_with_heap_limit(
+                    &combined_program,
+                    &identity,
+                    object_record_limit,
+                ),
+                runtime
+            );
+
+            let mut restored = SchedulerMachine::new_with_object_record_limit(
+                combined_program.clone(),
+                object_record_limit,
+            )
+            .unwrap();
+            restored.restore_checkpoint(&image).unwrap();
+            assert_eq!(restored.checkpoint().unwrap(), image);
+        }
+
+        let non_midlet_program = rms_checkpoint_program(false);
+        let non_midlet = SchedulerMachine::new(non_midlet_program.clone()).unwrap();
+        let image = non_midlet.checkpoint().unwrap();
+        assert_eq!(
+            u16::from_be_bytes(image[10..12].try_into().unwrap()),
+            SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
+        );
+        assert!(!is_midlet_runtime_version(
+            &non_midlet_program,
+            SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
+        ));
+    }
+
+    fn seed_combined_checkpoint_objects(machine: &mut SchedulerMachine) {
+        let image = push_checkpoint_object(
+            machine,
+            ClassId::Image,
+            ObjectBody::Image(crate::graphics::image::RasterImage::new_mutable(1, 1).unwrap()),
+        );
+        let store = push_checkpoint_object(
+            machine,
+            ClassId::RecordStore,
+            ObjectBody::RecordStore {
+                name: "checkpoint".to_owned(),
+                opens: 0,
+            },
+        );
+
+        let sprite = machine.engine.allocate_object(ClassId::Sprite).unwrap();
+        let program = &machine.engine.program;
+        let object = heap_object_mut(&mut machine.engine.objects, sprite).unwrap();
+        for (owner, name, value) in [
+            (ClassId::Layer, b"vm$layerWidth".as_slice(), Value::Int(1)),
+            (ClassId::Layer, b"vm$layerHeight", Value::Int(1)),
+            (ClassId::Layer, b"vm$layerVisible", Value::Int(1)),
+            (ClassId::Sprite, b"vm$spriteFrameWidth", Value::Int(1)),
+            (ClassId::Sprite, b"vm$spriteFrameHeight", Value::Int(1)),
+            (ClassId::Sprite, b"vm$spriteRawFrameCount", Value::Int(1)),
+            (ClassId::Sprite, b"vm$spriteFrame", Value::Int(0)),
+            (ClassId::Sprite, b"vm$spriteRefX", Value::Int(0)),
+            (ClassId::Sprite, b"vm$spriteRefY", Value::Int(0)),
+            (ClassId::Sprite, b"vm$spriteTransform", Value::Int(0)),
+            (ClassId::Sprite, b"vm$spriteCollisionX", Value::Int(0)),
+            (ClassId::Sprite, b"vm$spriteCollisionY", Value::Int(0)),
+            (ClassId::Sprite, b"vm$spriteCollisionWidth", Value::Int(1)),
+            (ClassId::Sprite, b"vm$spriteCollisionHeight", Value::Int(1)),
+            (ClassId::Sprite, b"vm$spriteImage", Value::Object(image)),
+            (ClassId::Sprite, b"vm$spriteSequence", Value::Null),
+        ] {
+            set_checkpoint_instance_field(program, object, owner, name, value);
+        }
+        object.construction_complete = true;
+
+        let enumeration = rms_enumeration::checkpoint_test_state(store);
+        push_checkpoint_object(
+            machine,
+            ClassId::RecordEnumerationImpl,
+            ObjectBody::RecordEnumeration(enumeration),
+        );
+    }
+
+    fn push_checkpoint_object(
+        machine: &mut SchedulerMachine,
+        class: ClassId,
+        body: ObjectBody,
+    ) -> ObjectId {
+        let id = machine.engine.available_object_id().unwrap();
+        machine.engine.objects.push(ObjectRecord {
+            id,
+            class,
+            construction_complete: true,
+            throwable_trace: None,
+            body,
+        });
+        machine.engine.consume_object_id(id);
+        id
+    }
+
+    fn set_checkpoint_instance_field(
+        program: &IntProgram,
+        object: &mut ObjectRecord,
+        owner: ClassId,
+        name: &[u8],
+        value: Value,
+    ) {
+        let id = program
+            .class_environment
+            .class(owner)
+            .unwrap()
+            .declared_fields
+            .iter()
+            .copied()
+            .find(|id| {
+                program
+                    .fields
+                    .get(*id)
+                    .is_some_and(|field| field.name == name && !field.is_static)
+            })
+            .unwrap();
+        let slot = program.fields[id].slot;
+        object.instance_fields_mut().unwrap()[slot] = value;
+    }
+
+    fn rms_checkpoint_program(with_midlet: bool) -> IntProgram {
+        let mut program = large_field_program(0, with_midlet);
+        if program.methods.is_empty() {
+            let template = large_field_program(0, true);
+            program.methods = template.methods;
+            program.entries = vec![0, 1];
+        }
+        program.methods.push(MethodProgram {
+            instructions: vec![
+                Instruction {
+                    pc: 0,
+                    op: Op::PushNull,
+                },
+                Instruction {
+                    pc: 1,
+                    op: Op::RmsCall(rms_binding::RmsCall::GetNumRecords),
+                },
+                Instruction { pc: 2, op: Op::Pop },
+                Instruction {
+                    pc: 3,
+                    op: Op::RmsEnumeration(rms_enumeration::Call::ContinueRefresh),
+                },
+                Instruction {
+                    pc: 4,
+                    op: Op::Push(0),
+                },
+                Instruction {
+                    pc: 5,
+                    op: Op::ReturnInt,
+                },
+            ],
+            code_len: 6,
+            max_stack: 1,
+            max_locals: 0,
+            parameters: Vec::new(),
+            return_type: ReturnType::Int,
+            owner: ClassId::User(0),
+            access_flags: 0x000a,
+            is_static: true,
+            constructor: false,
+            name: b"enumerationProbe".to_vec(),
+            descriptor: b"()I".to_vec(),
+            exception_handlers: Vec::new(),
+            native_hook: None,
+            switches: Vec::new(),
+        });
+
+        let launch_entries = program
+            .entries
+            .iter()
+            .map(|method_id| {
+                let method = &program.methods[*method_id];
+                (
+                    program
+                        .class_environment
+                        .class_name(method.owner)
+                        .unwrap()
+                        .to_vec(),
+                    method.name.clone(),
+                    method.descriptor.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let (entry_class, entry_name, entry_descriptor) = launch_entries[0].clone();
+        program.checkpoint_identity = Some(ProgramIdentity {
+            preparation_mode: if with_midlet {
+                CHECKPOINT_MIDLET_PREPARATION_MODE
+            } else {
+                CHECKPOINT_SCHEDULER_PREPARATION_MODE
+            },
+            entry_class,
+            entry_name,
+            entry_descriptor,
+            launch_entries,
+            callback_entries: Vec::new(),
+            class_files: vec![vec![0]],
+        });
+        program
     }
 
     #[test]

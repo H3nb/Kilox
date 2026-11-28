@@ -5921,11 +5921,11 @@
     {
       "path": "midp-rms-enumeration-45_3.jar",
       "license": "GPL-3.0-only",
-      "authoring": "Original project-authored MIDP 2.0 RecordEnumeration snapshot, callbacks and checkpoint proof. Compile-only API declarations are excluded from the JAR.",
+      "authoring": "Original project-authored MIDP 2.0 RecordEnumeration snapshot/live-update, callbacks and checkpoint proof. Compile-only API declarations are excluded from the JAR.",
       "sources": [
         {
           "path": "java/RmsEnumerationProof.java",
-          "sha256": "09628f3b3e72b229e16eda8d688637a6ddfd87e5e93e151f7f88ff10a753c221"
+          "sha256": "9254052f278daa64a4010648b09fd1dbd8a6039add64cbf112c78865d6bbd15c"
         },
         {
           "path": "api-rms-enumeration/javax/microedition/rms/RecordStore.java",
@@ -5977,13 +5977,13 @@
       "classes": [
         {
           "path": "RmsEnumerationProof.class",
-          "bytes": 3608,
-          "sha256": "b9b444dbcc73b0ab9b3503207ced73c4315711106516ee9bebe986d84c71e816"
+          "bytes": 6482,
+          "sha256": "4dbedaf080584d196bc90a7b60d7bb5f4bd8862850d501a8d11d56e7e3c88ec7"
         }
       ],
-      "bytes": 3756,
-      "sha256": "0e69badda1d1bca51eded62a684b7f33210b3351a982c83dbba2c47e581aa3b3",
-      "expected": "The original fixture returns 42 after filtered and sorted snapshot enumeration, stable equal-key ordering, bidirectional cursor operations, rebuild, destroy, current-data retrieval, callback-copy isolation, reentrant store mutation, callback exceptions, closed-store behavior and IllegalStateException after destruction. A separate process restores a checkpoint taken inside an active filter callback. enumerateRecords(..., true) and keepUpdated(true) are explicitly rejected as UnsupportedClassOperation.",
+      "bytes": 6630,
+      "sha256": "bfc9d856300d879d3c1adeded95d8bfd3dd3b2aed9fc521dade64509183f7c3f",
+      "expected": "The original fixture returns 42 after filtered and sorted snapshot/live-update enumeration, stable equal-key ordering, bidirectional cursor operations, rebuild, destroy, current-data retrieval, callback-copy isolation, reentrant store mutation during creation and refresh, add/set/delete refresh, update stop/resume, zero-length record callbacks/results, automatic and manual callback-exception behavior, closed-store behavior and IllegalStateException after destruction. Two scheduler roots race updates to one store and verify the current revision wins; a failed refresh in one store leaves an independent store's in-flight update enabled. Separate processes restore checkpoints taken inside snapshot and live refresh filter callbacks.",
       "specification": "MIDP 2.0 JSR 118 public RecordStore, RecordEnumeration, RecordFilter and RecordComparator API contracts. Specification documentation terms and any implementation-use grant remain unresolved; this is not a conformance claim."
     }
 ,

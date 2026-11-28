@@ -2743,22 +2743,33 @@ and [MIDP 2.0 HttpConnection API](https://docs.oracle.com/javame/config/cldc/ref
 `midp-rms-enumeration-45_3.jar` contains only the original
 `RmsEnumerationProof.class`. The declarations under `api-rms-enumeration/`
 and the checked-exception declarations under `api-rms/` are compile-only.
-The fixture exercises filtered and comparator-ordered snapshot enumeration,
-stable equal-key ordering, both cursor directions, rebuild, destroy, current
-record data, callback array isolation, reentrant store mutation, callback
-exceptions, behavior after closing and reopening the store, and
-`IllegalStateException` after destruction even when the store has closed. Its
-checkpoint case captures execution inside a live filter callback and resumes
-it in a separate process.
+The fixture exercises filtered and comparator-ordered enumeration, stable
+equal-key ordering, both cursor directions, rebuild, destroy, current record
+data, callback array isolation, reentrant store mutation, callback exceptions,
+behavior after closing and reopening the store, and `IllegalStateException`
+after destruction even when the store has closed. It also checks live refresh
+after add, set and delete; stopping and resuming updates; reentrant mutation
+during a refresh; zero-length records as empty callback/result arrays; and a
+fresh-process checkpoint inside a live filter callback.
 
-The snapshot path is bounded by the existing RMS quotas: 256 records, 64 KiB
-per record, and 256 KiB of captured index state. It implements
-`enumerateRecords(..., false)` and `keepUpdated(false)`. A true keep-updated
-request is explicitly rejected with `UnsupportedClassOperation` at both the
-factory and mutator; it does not report a successful no-op. Live maintenance is
-a separate unsupported dependency. `tests/rms_enumeration_guest_tests.rs`
-checks both rejection points and the fixture behavior; these results are
-project expectations, not a conformance claim.
+Snapshot capture and live refresh are bounded by the existing RMS quotas: 256
+records, 64 KiB per record, and 256 KiB of captured index state. Mutations
+refresh enabled enumerations after the store operation commits. Reentrant
+mutations during a filter/comparator callback are picked up after that build
+finishes. Scheduler contexts may build a newer store revision while an older
+callback is suspended; the older result is discarded if the store revision
+changed. Refresh and callback-failure handling are scoped to the affected
+store, so a failed callback does not disable an independent store's in-flight
+enumeration. The project preserves the next surviving record ID as its cursor
+anchor during automatic refresh, falling back to a surviving previous ID or
+the end; MIDP 2.0 does not specify cursor placement for this update case. An
+automatic-refresh callback exception propagates after any committed store
+mutation and disables live updates for stale enumerations. A failed manual
+rebuild leaves an already-current enumeration's live status unchanged. Closing
+the last store handle stops updates.
+`tests/rms_enumeration_guest_tests.rs` checks these behaviors, concurrent
+revision ownership, store-local callback failure, and checkpoint recovery;
+these are project expectations, not a conformance claim.
 
 The public contract references are the MIDP 2.0 JSR 118 APIs for
 [RecordEnumeration](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/rms/RecordEnumeration.html),

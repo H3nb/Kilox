@@ -71,13 +71,16 @@ impl IntMachine {
         call: RmsCall,
         pc: usize,
         owns_monitor: bool,
-        services: Option<&mut dyn SessionServiceHandler>,
+        reserved_frames: usize,
+        mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
     ) -> Step {
         let count = call.parameters().len() + usize::from(!call.is_static());
         let start = self.frames[current].stack.len() - count;
         let mut args = [Value::Null; 5];
         args[..count].copy_from_slice(&self.frames[current].stack[start..]);
-        let result = services
+        let result = scheduler
+            .as_mut()
+            .and_then(|context| context.session_services.take())
             .ok_or(RmsFault::Host(ExecutionError::SessionServiceUnavailable))
             .and_then(|services| self.call_rms(call, &args[..count], services));
         match result {
@@ -86,6 +89,31 @@ impl IntMachine {
                 frame.stack.truncate(start);
                 frame.stack.extend(value);
                 frame.position += 1;
+                let changed_store = if matches!(
+                    call,
+                    RmsCall::AddRecord | RmsCall::SetRecord | RmsCall::DeleteRecord
+                ) {
+                    match args[0] {
+                        Value::Object(store) => Some(store),
+                        _ => unreachable!("validated RMS receiver"),
+                    }
+                } else {
+                    None
+                };
+                if let Some(store) = changed_store {
+                    rms_enumeration::record_store_changed(self, store);
+                    if !rms_enumeration::has_active_builder_ancestor_for_store(self, current, store)
+                    {
+                        let scheduler_contexts = scheduler.as_ref().map(|context| context.contexts);
+                        return self.step_rms_refresh(
+                            current,
+                            store,
+                            pc,
+                            reserved_frames,
+                            scheduler_contexts,
+                        );
+                    }
+                }
                 Step::Advanced { next_pc: self.pc() }
             }
             Err(RmsFault::Guest(class)) => self.throw_implicit_exception(class, pc, owns_monitor),
@@ -147,12 +175,18 @@ impl IntMachine {
                 unreachable!("open store body");
             };
             *opens -= 1;
+            let closed = *opens == 0;
+            if closed {
+                rms_enumeration::close_store(self, receiver);
+            }
             return Ok(None);
         }
         let name = name.as_str();
         match call {
             RmsCall::AddRecord => {
                 let payload = payload(&self.objects, args[1], int(args[2]), int(args[3]))?;
+                rms_enumeration::preflight_record_mutation(self, receiver)
+                    .map_err(RmsFault::Guest)?;
                 let id = services
                     .rms_mutate(RmsMutation::Add(name, &payload))?
                     .ok_or(ExecutionError::InvalidHeapState)?;
@@ -204,11 +238,15 @@ impl IntMachine {
             RmsCall::SetRecord => {
                 read_record(services, name, args[1])?;
                 let payload = payload(&self.objects, args[2], int(args[3]), int(args[4]))?;
+                rms_enumeration::preflight_record_mutation(self, receiver)
+                    .map_err(RmsFault::Guest)?;
                 services.rms_mutate(RmsMutation::Set(name, int(args[1]) as u32, &payload))?;
                 Ok(None)
             }
             RmsCall::DeleteRecord => {
                 read_record(services, name, args[1])?;
+                rms_enumeration::preflight_record_mutation(self, receiver)
+                    .map_err(RmsFault::Guest)?;
                 services
                     .rms_mutate(RmsMutation::DeleteRecord(name, int(args[1]) as u32))
                     .map_err(|error| match error {

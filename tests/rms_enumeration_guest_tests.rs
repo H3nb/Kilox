@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{ExecutionError, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, Value},
+    execution::{SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, Value},
     session::HeadlessSession,
     surface::Surface,
 };
@@ -11,9 +11,13 @@ const CLASS: &[u8] = b"RmsEnumerationProof";
 const CHECKPOINT_PATH: &str = "KILOX_RMS_ENUMERATION_CHECKPOINT";
 
 fn session(entry: &[u8]) -> HeadlessSession<'static> {
+    session_with_entries(&[(CLASS, entry, b"()I"), (CLASS, b"idle", b"()I")])
+}
+
+fn session_with_entries(entries: &[(&[u8], &[u8], &[u8])]) -> HeadlessSession<'static> {
     HeadlessSession::new(
         include_bytes!("fixtures/midp-rms-enumeration-45_3.jar"),
-        &[(CLASS, entry, b"()I"), (CLASS, b"idle", b"()I")],
+        entries,
         Surface::new(1, 1, 0).unwrap(),
     )
     .unwrap()
@@ -35,6 +39,12 @@ fn enumeration_callbacks_and_cursor_contract() {
         b"basic".as_slice(),
         b"reentrantMutation",
         b"callbackThrows",
+        b"liveUpdates",
+        b"liveReentrantMutation",
+        b"emptyRecord",
+        b"manualRebuildCallbackThrowsKeepsUpdates",
+        b"keepUpdatedTrue",
+        b"enumerateKeepUpdatedTrue",
         b"closedStore",
         b"destroyedAfterClose",
     ] {
@@ -43,19 +53,31 @@ fn enumeration_callbacks_and_cursor_contract() {
 }
 
 #[test]
-fn keep_updated_true_is_explicitly_unsupported() {
-    for entry in [b"keepUpdatedTrue".as_slice(), b"enumerateKeepUpdatedTrue"] {
-        let mut vm = session(entry);
-        assert!(matches!(
-            vm.run(20_000),
-            SchedulerRunStop::ExecutionFailed(_)
-        ));
-        assert_eq!(
-            vm.scheduler().failure().map(|failure| failure.reason),
-            Some(ExecutionError::UnsupportedClassOperation),
-            "entry {}",
-            String::from_utf8_lossy(entry)
-        );
+fn live_refreshes_share_revision_ownership_and_isolate_store_failures() {
+    for roots in [
+        [
+            b"concurrentSameStoreRefresh".as_slice(),
+            b"concurrentSameStoreMutation".as_slice(),
+        ],
+        [
+            b"concurrentStoreFailureIsolation".as_slice(),
+            b"concurrentIndependentStoreMutation".as_slice(),
+        ],
+    ] {
+        let entries = [
+            (CLASS, roots[0], b"()I".as_slice()),
+            (CLASS, roots[1], b"()I".as_slice()),
+        ];
+        let mut vm = session_with_entries(&entries);
+        assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
+        for thread_id in [1, 2] {
+            assert_eq!(
+                vm.scheduler().thread_terminal_outcome(thread_id),
+                Some(SchedulerTerminalOutcome::Returned(42)),
+                "root {} / thread {thread_id}",
+                String::from_utf8_lossy(roots[usize::try_from(thread_id - 1).unwrap()])
+            );
+        }
     }
 }
 
@@ -67,6 +89,16 @@ fn enumeration_callback_checkpoint_worker() {
     let mut vm = session(b"checkpointInsideCallback");
     vm.restore_checkpoint(&fs::read(path).unwrap()).unwrap();
     assert_returned(&mut vm, b"checkpointInsideCallback", 2);
+}
+
+#[test]
+fn enumeration_live_update_checkpoint_worker() {
+    let Some(path) = std::env::var_os(CHECKPOINT_PATH).map(PathBuf::from) else {
+        return;
+    };
+    let mut vm = session(b"checkpointInsideLiveUpdate");
+    vm.restore_checkpoint(&fs::read(path).unwrap()).unwrap();
+    assert_returned(&mut vm, b"checkpointInsideLiveUpdate", 3);
 }
 
 #[test]
@@ -112,6 +144,66 @@ fn checkpoint_inside_filter_callback_restores_in_a_fresh_process() {
         .args([
             "--exact",
             "enumeration_callback_checkpoint_worker",
+            "--nocapture",
+        ])
+        .env(CHECKPOINT_PATH, &path)
+        .output()
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(
+        child.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+#[test]
+fn checkpoint_inside_live_update_callback_restores_in_a_fresh_process() {
+    if std::env::var_os(CHECKPOINT_PATH).is_some() {
+        return;
+    }
+    let mut vm = session(b"checkpointInsideLiveUpdate");
+    let mut entered = false;
+    for _ in 0..20_000 {
+        if vm.scheduler().static_field(b"callbackEntered", b"I") == Some(Value::Int(1)) {
+            entered = true;
+            break;
+        }
+        let step = vm.step();
+        assert!(
+            matches!(
+                step,
+                SchedulerStep::Advanced { .. }
+                    | SchedulerStep::GarbageCollected { .. }
+                    | SchedulerStep::Returned { thread_id: 2, .. }
+            ),
+            "unexpected scheduler step before live callback entry: {step:?}"
+        );
+    }
+    assert!(
+        entered,
+        "live refresh did not enter the guest filter callback"
+    );
+    assert_eq!(
+        vm.scheduler().static_field(b"callbackSpins", b"I"),
+        Some(Value::Int(0)),
+        "checkpoint seam is inside an automatic live index refresh"
+    );
+
+    let path = std::env::temp_dir().join(format!(
+        "kilox-rms-live-enumeration-{}-{}.image",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::write(&path, vm.checkpoint().unwrap()).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "enumeration_live_update_checkpoint_worker",
             "--nocapture",
         ])
         .env(CHECKPOINT_PATH, &path)
