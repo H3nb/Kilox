@@ -26223,6 +26223,22 @@ mod tests {
     }
 
     #[test]
+    fn areturn_requires_a_reference_descriptor_and_operand() {
+        let reference = ReturnType::Reference(ClassId::Object);
+        let null_return = [0x01, 0xb0]; // aconst_null; areturn
+        let integer_return = [0x03, 0xb0]; // iconst_0; areturn
+        assert_eq!(
+            verify_typed_test_code(&integer_return, 1, 0, vec![], ReturnType::Int),
+            Err(error(1, PrepareErrorKind::InvalidReturnStack))
+        );
+        assert_eq!(
+            verify_typed_test_code(&integer_return, 1, 0, vec![], reference),
+            Err(error(1, PrepareErrorKind::TypeMismatch))
+        );
+        verify_typed_test_code(&null_return, 1, 0, vec![], reference).unwrap();
+    }
+
+    #[test]
     fn wide_load_and_store_keep_each_typed_local_layout() {
         for (initial, store, load, discard, slots) in [
             (0x03, 0x36, 0x15, 0x57, 1), // int
