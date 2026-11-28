@@ -37,6 +37,7 @@ public final class GameCanvasProof extends GameCanvas {
     }
 
     protected void keyPressed(int code) {
+        super.keyPressed(code);
         keyPressedCalls++;
         if (code == 49) pollKeysAndFlush();
         else if (code == 35) repaint();

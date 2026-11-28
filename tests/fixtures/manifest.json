@@ -4451,7 +4451,7 @@
         },
         {
           "path": "java/GameCanvasProof.java",
-          "sha256": "f57e03be67b01d77e9b9b3cc3ca9ae7d8fc794c05d36619c9ebcce7d0b5d2d20"
+          "sha256": "8156eb5bc119fb4e2ffd637d84d0dc9c2e3bcbf0b41880f502872717b14b9572"
         },
         {
           "path": "api-game-canvas/javax/microedition/lcdui/game/GameCanvas.java",
@@ -4471,7 +4471,7 @@
         },
         {
           "path": "api-graphics-state/javax/microedition/lcdui/Graphics.java",
-          "sha256": "15c4867e976a8e9cbc6afb783b5c894664b7c529cca83acb86276b851cc03bd3"
+          "sha256": "96dc8598e51c12ef9dbf52b733a3e50c27ec674f6926234f11c7655e049c3fff"
         },
         {
           "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java",
@@ -4498,13 +4498,13 @@
         },
         {
           "path": "GameCanvasProof.class",
-          "bytes": 1147,
-          "sha256": "7a66aa5c78f82d753f5e42fb79a7c45d199b8d9156c95875789578269b3fbd21"
+          "bytes": 1162,
+          "sha256": "94d3e8c02b7b12d0a0ae38bdd00f6cc756e586a6857f7786ad66e7688626dfa4"
         }
       ],
-      "bytes": 2008,
-      "sha256": "4f78566ccc3668444ac356977c17f45edde7c0087028638df4833cba8ee2dccd",
-      "expected": "A 4x1 display begins white, red, black, white after the MIDlet selects its GameCanvas. A suppressed FIRE press/release followed by ordinary key code 49 records the latched FIRE bit on the first getKeyStates call and clears it on the second; offscreen blue at x=0 is not shown by the flush of only x=3 (requested width 20), which shows green. Ordinary key code 42 invokes flushGraphics() without repaint, so after the partial flush it shows the complete blue, red, black, green buffer without incrementing paint count. Ordinary key code 35 requests repaint separately. Public fields expose both Graphics objects, both key masks, paint count, and ordinary key callback count."
+      "bytes": 2023,
+      "sha256": "6ec02a2c59051b2e058a134be228c9de50647b90c20802533990bb302e834770",
+      "expected": "A 4x1 display begins white, red, black, white after the MIDlet selects its GameCanvas. A suppressed FIRE press/release followed by ordinary key code 49 records the latched FIRE bit on the first getKeyStates call and clears it on the second; offscreen blue at x=0 is not shown by the flush of only x=3 (requested width 20), which shows green. Ordinary key code 42 invokes flushGraphics() without repaint, so after the partial flush it shows the complete blue, red, black, green buffer without incrementing paint count. Ordinary key code 35 requests repaint separately. Each key callback invokes the inherited Canvas.keyPressed default through GameCanvas before mutating guest state. Public fields expose both Graphics objects, both key masks, paint count, and ordinary key callback count."
     },
     {
       "path": "compiled/FloatExecutionProof.class",

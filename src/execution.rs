@@ -1319,12 +1319,13 @@ fn check_guest_method_access(
     pc: usize,
 ) -> Result<bool, PrepareError> {
     let flags = declaration.access_flags;
-    let pointer_callback = declaring_owner == ClassId::Canvas
-        && ui::is_pointer_callback((&declaration.name, &declaration.descriptor));
+    let canvas_default = declaring_owner == ClassId::Canvas
+        && flags & 0x0400 == 0
+        && ui::is_canvas_callback((&declaration.name, &declaration.descriptor));
     if !matches!(
         declaring_owner,
         ClassId::User(_) | ClassId::PrintStream | ClassId::Hashtable
-    ) && !pointer_callback
+    ) && !canvas_default
     {
         reject_protected_guest_call(flags, pc)?;
     }

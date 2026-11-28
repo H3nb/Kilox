@@ -2488,14 +2488,15 @@ cover the exact compiled and packaged bytes.
 | Kind | Path | SHA-256 |
 | --- | --- | --- |
 | Source | `java/GameCanvasMidlet.java` | `ba764b0af3d92c774f993ebd9e1cf8502c6772093b184ae3b40a174fe4d9c8e0` |
-| Source | `java/GameCanvasProof.java` | `f57e03be67b01d77e9b9b3cc3ca9ae7d8fc794c05d36619c9ebcce7d0b5d2d20` |
+| Source | `java/GameCanvasProof.java` | `8156eb5bc119fb4e2ffd637d84d0dc9c2e3bcbf0b41880f502872717b14b9572` |
 | Class | `GameCanvasMidlet.class` | `002110ce33322c7b880b34a4d665cd1ffdce8b51ae871f4711f107e1d5e6c823` |
-| Class | `GameCanvasProof.class` | `7a66aa5c78f82d753f5e42fb79a7c45d199b8d9156c95875789578269b3fbd21` |
-| JAR | `lcdui-game-canvas-45_3.jar` (2,008 bytes) | `4f78566ccc3668444ac356977c17f45edde7c0087028638df4833cba8ee2dccd` |
+| Class | `GameCanvasProof.class` | `94d3e8c02b7b12d0a0ae38bdd00f6cc756e586a6857f7786ad66e7688626dfa4` |
+| JAR | `lcdui-game-canvas-45_3.jar` (2,023 bytes) | `6ec02a2c59051b2e058a134be228c9de50647b90c20802533990bb302e834770` |
 
 After the clipped flush, ordinary key code 42 (`*`) calls `flushGraphics()` to
 show the full buffer without requesting repaint. Ordinary key code 35 (`#`)
-requests repaint separately.
+requests repaint separately. Each key callback calls the inherited
+Canvas default before changing the fixture state.
 
 ## MIDP Layer and Sprite fixture
 

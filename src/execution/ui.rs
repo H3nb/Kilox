@@ -41,11 +41,7 @@ fn callback_signature(kind: u8) -> Option<(&'static [u8], &'static [u8])> {
 }
 
 pub(super) fn is_canvas_callback(signature: (&[u8], &[u8])) -> bool {
-    CALLBACKS.contains(&signature) || is_pointer_callback(signature)
-}
-
-pub(super) fn is_pointer_callback(signature: (&[u8], &[u8])) -> bool {
-    POINTER_CALLBACKS.contains(&signature)
+    CALLBACKS.contains(&signature) || POINTER_CALLBACKS.contains(&signature)
 }
 
 pub(super) fn prepare_pointer_callbacks(
