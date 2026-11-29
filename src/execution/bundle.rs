@@ -2,8 +2,25 @@
 
 use super::*;
 
+#[cfg(test)]
 pub(super) fn build_class_environment(
     class_files: &[ClassFile<'_>],
+    allow_session_services: bool,
+    midlet: bool,
+    string_literals: &mut Vec<JavaString>,
+) -> Result<(ClassEnvironment, Vec<FieldProgram>), PrepareError> {
+    build_class_environment_with_guest_count(
+        class_files,
+        class_files.len(),
+        allow_session_services,
+        midlet,
+        string_literals,
+    )
+}
+
+pub(super) fn build_class_environment_with_guest_count(
+    class_files: &[ClassFile<'_>],
+    guest_class_count: usize,
     allow_session_services: bool,
     midlet: bool,
     string_literals: &mut Vec<JavaString>,
@@ -21,7 +38,7 @@ pub(super) fn build_class_environment(
     const CLASS_FLAGS: u16 = ACC_PUBLIC | ACC_FINAL | 0x0020 | ACC_INTERFACE | ACC_ABSTRACT;
 
     let limits = BundleLimits::for_midlet(midlet);
-    if class_files.is_empty() || class_files.len() > limits.classes {
+    if guest_class_count == 0 || guest_class_count > limits.classes {
         return Err(error(
             0,
             PrepareErrorKind::UnsupportedMethod("class bundle count limit"),
@@ -29,6 +46,7 @@ pub(super) fn build_class_environment(
     }
 
     let mut environment = ClassEnvironment::bootstrap();
+    environment.guest_class_count = guest_class_count;
     vector::register(&mut environment, class_files);
     hashtable::register(&mut environment, class_files);
     if random::referenced(class_files) {
@@ -139,7 +157,10 @@ pub(super) fn build_class_environment(
         let name = class
             .class_name_bytes()
             .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
-        if midlet && (name.starts_with(b"java/") || name.starts_with(b"javax/")) {
+        if index < guest_class_count
+            && midlet
+            && (name.starts_with(b"java/") || name.starts_with(b"javax/"))
+        {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
         if !is_supported_version(class.major_version, class.minor_version) {
@@ -275,7 +296,9 @@ pub(super) fn build_class_environment(
     for (class_index, class) in class_files.iter().enumerate() {
         let owner = ClassId::User(class_index as u16);
         let class_fields_start = fields.len();
-        if class.fields.len() > limits.fields.saturating_sub(class_fields_start) {
+        if class_index < guest_class_count
+            && class.fields.len() > limits.fields.saturating_sub(class_fields_start)
+        {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("field count limit"),
@@ -350,13 +373,15 @@ pub(super) fn build_class_environment(
     for (class_index, class) in class_files.iter().enumerate() {
         let owner = ClassId::User(class_index as u16);
         let owner_is_interface = environment.class(owner).expect("known owner").is_interface;
-        if class.methods.len() > limits.methods.saturating_sub(declared_method_count) {
-            return Err(error(
-                0,
-                PrepareErrorKind::UnsupportedMethod("declared method count limit"),
-            ));
+        if class_index < guest_class_count {
+            if class.methods.len() > limits.methods.saturating_sub(declared_method_count) {
+                return Err(error(
+                    0,
+                    PrepareErrorKind::UnsupportedMethod("declared method count limit"),
+                ));
+            }
+            declared_method_count += class.methods.len();
         }
-        declared_method_count += class.methods.len();
         let mut declarations = Vec::new();
         declarations
             .try_reserve_exact(class.methods.len())
@@ -397,6 +422,20 @@ pub(super) fn build_class_environment(
                         0,
                         PrepareErrorKind::UnsupportedMethod(
                             "constructor outside supported void subset",
+                        ),
+                    ));
+                }
+            } else if class_index >= guest_class_count && member.access_flags & ACC_NATIVE != 0 {
+                let owner_name = environment.class_name(owner).expect("known bundle owner");
+                if owner_is_interface
+                    || member.code.is_some()
+                    || parse_reference_descriptor_in(descriptor, &environment).is_none()
+                    || natives::NativeId::resolve(owner_name, name, descriptor).is_none()
+                {
+                    return Err(error(
+                        0,
+                        PrepareErrorKind::UnsupportedNativeMethod(
+                            "unregistered classlib native method",
                         ),
                     ));
                 }
@@ -670,6 +709,38 @@ pub(super) fn prepare_bundle_program(
     callbacks: &[CallbackEntry<'_>],
     mode: BundleMode,
 ) -> Result<IntProgram, PrepareError> {
+    let classlib_buffers = classlib::collect_needed_classes(class_files)?;
+    if classlib_buffers.is_empty() {
+        return prepare_bundle_program_inner(
+            class_files,
+            class_files.len(),
+            roots,
+            callbacks,
+            mode,
+        );
+    }
+    let mut all_classes: Vec<ClassFile<'_>> =
+        Vec::with_capacity(class_files.len() + classlib_buffers.len());
+    all_classes.extend(class_files.iter().cloned());
+    for bytes in &classlib_buffers {
+        let parsed = parse_class(bytes).map_err(|_| {
+            error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("invalid classlib class"),
+            )
+        })?;
+        all_classes.push(parsed);
+    }
+    prepare_bundle_program_inner(&all_classes, class_files.len(), roots, callbacks, mode)
+}
+
+fn prepare_bundle_program_inner(
+    class_files: &[ClassFile<'_>],
+    guest_class_count: usize,
+    roots: &[(&[u8], &[u8], &[u8])],
+    callbacks: &[CallbackEntry<'_>],
+    mode: BundleMode,
+) -> Result<IntProgram, PrepareError> {
     const ACC_PUBLIC: u16 = 0x0001;
     const ACC_PRIVATE: u16 = 0x0002;
     const ACC_STATIC: u16 = 0x0008;
@@ -679,7 +750,7 @@ pub(super) fn prepare_bundle_program(
     const ACC_NATIVE: u16 = 0x0100;
     const ACC_ABSTRACT: u16 = 0x0400;
 
-    if roots.is_empty() || class_files.is_empty() {
+    if roots.is_empty() || guest_class_count == 0 {
         return Err(error(0, PrepareErrorKind::MethodNotFound));
     }
     let midlet = mode == BundleMode::MidletSession;
@@ -692,8 +763,9 @@ pub(super) fn prepare_bundle_program(
         BundleMode::Session | BundleMode::ConstructorSession | BundleMode::MidletSession
     );
     let mut string_literals = Vec::new();
-    let (mut environment, mut fields) = build_class_environment(
+    let (mut environment, mut fields) = build_class_environment_with_guest_count(
         class_files,
+        guest_class_count,
         allow_session_services,
         midlet,
         &mut string_literals,
@@ -992,6 +1064,34 @@ pub(super) fn prepare_bundle_program(
         let is_constructor = declaration.name == b"<init>";
         let is_static = declaration.access_flags & ACC_STATIC != 0;
         if declaration.access_flags & ACC_NATIVE != 0 {
+            if environment.is_bootstrap_class(owner) {
+                let owner_name = environment.class_name(owner).expect("known native owner");
+                let native_id = natives::NativeId::resolve(
+                    owner_name,
+                    &declaration.name,
+                    &declaration.descriptor,
+                )
+                .ok_or_else(|| {
+                    error(
+                        0,
+                        PrepareErrorKind::UnsupportedNativeMethod(
+                            "unregistered classlib native method",
+                        ),
+                    )
+                })?;
+                let (parameters, return_type) =
+                    parse_reference_descriptor_in(&declaration.descriptor, &environment)
+                        .ok_or_else(|| error(0, PrepareErrorKind::InvalidMethodReference))?;
+                methods[method_id] = Some(natives::build_method_program(
+                    native_id,
+                    owner,
+                    declaration,
+                    parameters,
+                    return_type,
+                    is_static,
+                ));
+                continue;
+            }
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("native methods are unsupported"),
@@ -1453,12 +1553,18 @@ pub(super) fn prepare_bundle_program(
                         let owner_name = environment
                             .class_name(declaring_owner)
                             .expect("known native owner");
-                        let service = SessionService::resolve(owner_name, name, descriptor)
-                            .ok_or_else(|| {
-                                error(instruction.pc, PrepareErrorKind::InvalidNativeMethod)
-                            })?;
-                        instruction.op = Op::SessionCall(service);
-                        continue;
+                        if environment.is_bootstrap_class(declaring_owner)
+                            && natives::NativeId::resolve(owner_name, name, descriptor).is_some()
+                        {
+                            // Fall through to enqueue and invoke the registered classlib native wrapper.
+                        } else {
+                            let service = SessionService::resolve(owner_name, name, descriptor)
+                                .ok_or_else(|| {
+                                    error(instruction.pc, PrepareErrorKind::InvalidNativeMethod)
+                                })?;
+                            instruction.op = Op::SessionCall(service);
+                            continue;
+                        }
                     }
                     let target_id = match target.program_method {
                         Some(id) => id,
@@ -1615,6 +1721,24 @@ pub(super) fn prepare_bundle_program(
                                     instruction.pc,
                                 )
                             }?
+                        } else if descriptor == b"()V"
+                            && superclass(symbolic_owner) == Some(ClassId::RuntimeException)
+                        {
+                            let mut queue = BundleMethodQueue {
+                                class_files,
+                                environment: &mut environment,
+                                methods: &mut methods,
+                                queued: &mut pending,
+                                method_ids: &mut method_ids,
+                                user_method_count: &mut user_method_count,
+                                fields: &mut fields,
+                                call_sites: &mut call_sites,
+                            };
+                            ensure_runtime_exception_constructor(
+                                &mut queue,
+                                symbolic_owner,
+                                instruction.pc,
+                            )?
                         } else {
                             return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
                         };
@@ -2464,7 +2588,8 @@ pub(super) fn enqueue_bundle_method(
     if let Some(id) = queue.method_ids.get(&(owner, member_index)) {
         return Ok(*id);
     }
-    if *queue.user_method_count >= queue.environment.bundle_limits().methods {
+    let is_guest = !queue.environment.is_bootstrap_class(owner);
+    if is_guest && *queue.user_method_count >= queue.environment.bundle_limits().methods {
         return Err(error(
             pc,
             PrepareErrorKind::UnsupportedMethod("reachable method count limit"),
@@ -2508,7 +2633,9 @@ pub(super) fn enqueue_bundle_method(
     } else {
         return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
     }
-    *queue.user_method_count += 1;
+    if is_guest {
+        *queue.user_method_count += 1;
+    }
     Ok(method_id)
 }
 

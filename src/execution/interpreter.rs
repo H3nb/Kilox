@@ -2107,6 +2107,22 @@ impl IntMachine {
             self.frames[current].position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
+        if let Op::NativeCall(id) = instruction.op {
+            match natives::invoke(id, self, current) {
+                Ok(result) => {
+                    let frame = &mut self.frames[current];
+                    if let Some(value) = result {
+                        frame.stack.push(value);
+                    }
+                    frame.position += 1;
+                    return Step::Advanced { next_pc: self.pc() };
+                }
+                Err(reason) => {
+                    self.outcome = MachineOutcome::Failed(reason);
+                    return Step::Failed(reason);
+                }
+            }
+        }
         if let Op::SessionCall(service) = instruction.op {
             let Some(context) = scheduler.as_mut() else {
                 self.outcome = MachineOutcome::Failed(ExecutionError::SessionServiceUnavailable);
@@ -3526,6 +3542,7 @@ impl IntMachine {
             | Op::SessionCall(_)
             | Op::CurrentTimeMillis
             | Op::SystemGc
+            | Op::NativeCall(_)
             | Op::SystemCall(_)
             | Op::MidletNotify(..)
             | Op::MidletAppProperty(..)

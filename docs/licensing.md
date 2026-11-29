@@ -2,6 +2,8 @@
 
 ## Project License
 
+Copyright (c) 2026 Hendra Bara'langi'.
+
 Original code and documentation in Kilox are published under **GNU General Public License version 3.0 only (`GPL-3.0-only`)**. See [LICENSE](../LICENSE).
 
 Third-party bundled assets (such as GNU Unifont under `assets/fonts/`) remain under their own upstream licenses and notices.

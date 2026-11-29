@@ -161,6 +161,7 @@ pub(super) enum Op {
     Math(MathCall),
     CurrentTimeMillis,
     SystemGc,
+    NativeCall(natives::NativeId),
     SystemCall(SystemCall),
     StringInit(StringConstructor),
     StringBufferInit(string_buffer::Constructor),
@@ -555,7 +556,7 @@ pub(super) fn same_runtime_package(
     left: ClassId,
     right: ClassId,
 ) -> bool {
-    if matches!(left, ClassId::User(_)) != matches!(right, ClassId::User(_)) {
+    if environment.is_bootstrap_class(left) != environment.is_bootstrap_class(right) {
         return false;
     }
     let package = |class| {

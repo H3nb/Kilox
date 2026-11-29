@@ -6,9 +6,9 @@ The goal is a clean, modular VM core that can power **desktop, mobile, and CLI h
 
 ## Project Status (on `dev`)
 
-- **Core VM & MIDP runtime (functional, currently undergoing modularization):** Parses JAR/JAD packages and `.class` files, verifies legacy CLDC `StackMap` frames, executes typed bytecode with GC and virtual threading, renders offscreen LCDUI/Canvas/Sprite/PNG/Unifont graphics, and supports bounded RMS, HTTP, and media primitives.
+- **Core VM & MIDP runtime (modular workspace + `classlib/`):** 5-crate Rust workspace (`kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox`, `kilox-desktop`) plus clean-room Java `classlib/` loaded on demand via `NativeRegistry` (`LayerManager`, `TiledLayer`, `Runtime`, `Date`, with legacy CLDC/MIDP modules cleanly separated).
 - **Desktop runner (`crates/kilox-desktop`):** Opens `.jar` (and optional `.jad`) MIDlets in a native desktop window with scaled nearest-neighbor output, keyboard/softkey/pointer controls, and headless `--smoke-ticks` testing.
-- **Next priority:** Split the legacy `src/execution.rs` monolith into a multi-crate Cargo workspace (`kilox-classfile`, `kilox-vm`, `kilox-midp`, `kilox-host`) and transition pure-Java standard libraries to clean-room `classlib/` Java sources.
+- **Next priority:** Expand real-game compatibility (Phase 5) using `classlib/` + `NativeRegistry` guided by real MIDlets (persistent RMS, MMAPI audio, missing CLDC/MIDP/Nokia APIs) and add mobile host adapters on top of `kilox-host`.
 
 ## Quick Commands
 
@@ -16,19 +16,20 @@ The goal is a clean, modular VM core that can power **desktop, mobile, and CLI h
 # Run a MIDlet JAR in the desktop window
 cargo run -p kilox-desktop -- path/to/game.jar
 
-# Try a bundled demo fixture immediately (Form + Command)
+# Try bundled demos immediately (Form + Command, or TiledLayer + LayerManager)
 cargo run -p kilox-desktop -- tests/fixtures/lcdui-form-command-48_0.jar
+cargo run -p kilox-desktop -- tests/fixtures/classlib-game-48_0.jar --width 4 --height 4 --scale 8
 
-# Run headless smoke test without opening a window
-cargo run -p kilox-desktop -- tests/fixtures/lcdui-form-command-48_0.jar --smoke-ticks 10
+# Rebuild or verify clean-room Java classlib JAR (only needed after editing classlib/src/)
+python tools/build_classlib.py --check
 
 # Format & lint check
 cargo fmt --all -- --check
-cargo clippy --locked -p kilox-desktop --all-targets -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 
 # Focused tests
 cargo test --locked -p kilox-desktop
-cargo test --locked --test surface_tests --test presentation_tests --test session_tests
+cargo test --locked --test classlib_runtime_tests --test surface_tests --test presentation_tests --test session_tests
 ```
 
 ## Documentation
@@ -41,4 +42,4 @@ See [docs/README.md](docs/README.md) for the short documentation index:
 
 ## License
 
-Original code and documentation in Kilox are licensed under **GPL-3.0-only** ([LICENSE](LICENSE)). Third-party font assets under `assets/fonts/` retain their upstream notices.
+Copyright (c) 2026 Hendra Bara'langi'. Original code and documentation in Kilox are licensed under **GPL-3.0-only** ([LICENSE](LICENSE)). Third-party font assets under `assets/fonts/` retain their upstream notices.

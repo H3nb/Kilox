@@ -9,7 +9,7 @@ This document describes **where the codebase is today** and the **target modular
 3. **Memory safety & hostile-input discipline:** Core crates forbid `unsafe` and validate guest bytecode, archives, bounds, and arithmetic explicitly.
 4. **Recoverable state by design (not by boilerplate):** Keep guest-visible state owned by the VM heap/scheduler rather than hidden host pointers, so a single generic snapshot format can be added cleanly later without per-class version explosions.
 
-## Current Workspace Layout (Phase 3 Complete)
+## Current Workspace Layout (Phase 4 Complete)
 
 ```text
 kilox/
@@ -22,9 +22,11 @@ kilox/
 ├── src/                   # Root `kilox` crate (VM core + session runtime, re-exporting sub-crates)
 │   ├── execution.rs       # Slim module hub (~160 lines) + core VM budget constants
 │   ├── execution/         # Modular VM internals:
+│   │   ├── classlib.rs    # On-demand loader for embedded `classlib/kilox-classlib.jar`
+│   │   ├── natives.rs     # Generic NativeRegistry dispatched via single `Op::NativeCall`
 │   │   ├── types.rs       # Error, callback, host, and session service types
-│   │   ├── bytecode.rs    # Op, ClassId, ArrayKind, access checks
-│   │   ├── class_env.rs   # ClassEnvironment, MethodProgram, IntProgram definitions
+│   │   ├── bytecode.rs    # Op, ClassId, ArrayKind, bootstrap/guest package access checks
+│   │   ├── class_env.rs   # ClassEnvironment (with bootstrap vs guest boundary), IntProgram
 │   │   ├── verify.rs      # Bytecode decoding and CLDC StackMap/type verification
 │   │   ├── prepare.rs     # Descriptor parsing, admission checks, IntProgram preparation
 │   │   ├── bundle.rs      # Closed-bundle class environment & method linker
@@ -33,9 +35,12 @@ kilox/
 │   │   ├── scheduler.rs   # Virtual thread preemption & host service dispatch
 │   │   ├── checkpoint/    # Isolated legacy 91-version checkpoint codec & validators (frozen)
 │   │   └── tests.rs       # Inline VM unit tests (separated from production modules)
-│   ├── class_library/     # Legacy pure-Rust CLDC helpers (to be superseded by classlib/)
+│   ├── class_library/     # Legacy pure-Rust CLDC helpers (superseded for new classes by classlib/)
 │   └── session/           # HeadlessSession, MidletRuntime, RMS records, virtual timeline
-├── classlib/              # (Phase 4) Clean-room CLDC & MIDP pure-Java libraries (.java -> .class)
+├── classlib/              # Clean-room CLDC & MIDP pure-Java libraries
+│   ├── src/               # Clean-room Java implementations (LayerManager, TiledLayer, Runtime, Date, ...)
+│   ├── stubs/             # Compile-time-only stubs matching built-in VM classes (zero JDK rt.jar)
+│   └── kilox-classlib.jar # Reproducible 48.0 JAR built by `python tools/build_classlib.py`
 ├── assets/fonts/          # Bundled GNU Unifont bitmap data & upstream licenses
 └── tests/                 # Original Java fixtures and integration tests
 ```
@@ -43,14 +48,14 @@ kilox/
 ## Key Architectural Transitions
 
 ### 1. Breaking Up the `src/execution.rs` Monolith (Completed in Phase 3)
-`src/execution.rs` was reduced from **28,242 lines (1.13 MB)** to a **~160-line module hub**, with core execution split into focused submodules (`types`, `bytecode`, `class_env`, `verify`, `prepare`, `bundle`, `state`, `interpreter`, `scheduler`, `tests`) and the legacy checkpoint stack isolated in `src/execution/checkpoint/`. Further splitting of `interpreter.rs`, `verify.rs`, and extracting `kilox-vm` / `kilox-midp` happens naturally alongside Phase 4.
+`src/execution.rs` was reduced from **28,242 lines (1.13 MB)** to a **~160-line module hub**, with core execution split into focused submodules and the legacy checkpoint stack isolated in `src/execution/checkpoint/`.
 
-### 2. From Hardcoded Rust Classes to `classlib/` + `NativeRegistry`
+### 2. From Hardcoded Rust Classes to `classlib/` + `NativeRegistry` (Established in Phase 4)
 - **Legacy pattern:** Standard library classes (`Vector`, `Hashtable`, `Sprite`, `StringBuffer`, `RecordEnumeration`, etc.) were hardcoded in Rust via `enum ClassId`, `enum Op`, and manually assembled opcodes.
-- **Target pattern:**
-  - `kilox-vm` treats all classes uniformly through a dynamic `ClassLoader` (`ClassDef`).
-  - Only genuinely low-level or host-facing methods register Rust implementations in a `NativeRegistry` keyed by `(class_name, method_name, descriptor)`.
-  - Pure-Java standard classes live in `classlib/` as clean-room `.java` source compiled to bytecode and loaded like ordinary classes.
+- **Active pattern (`src/execution/classlib.rs` + `src/execution/natives.rs`):**
+  - New pure-Java standard classes are written cleanly in `classlib/src/` and compiled reproducibly into `classlib/kilox-classlib.jar` via `python tools/build_classlib.py` (normal `cargo build`/`cargo test` do not require `javac`).
+  - `classlib::collect_needed_classes` loads only transitively referenced classes on demand with bootstrap defining-context privilege (`ClassEnvironment::is_bootstrap_class`), keeping guest apps sandboxed from `java/` and `javax/`.
+  - Low-level VM/host hooks declare `native` methods resolved through `natives::NativeId` and executed via one `Op::NativeCall` arm — zero new `ClassId`, `ObjectBody`, or checkpoint versions required.
 
 ### 3. Simplifying Checkpoints / Save-States
 The prototype accumulated 91 `*_RUNTIME_VERSION` checkpoint constants tied to feature combinations. Going forward:

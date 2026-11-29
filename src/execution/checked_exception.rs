@@ -21,6 +21,7 @@ pub(super) fn is_class(class: ClassId) -> bool {
             | ClassId::UtfDataFormatException
             | ClassId::NoSuchElementException
             | ClassId::EmptyStackException
+            | ClassId::SecurityException
             | ClassId::Error
             | ClassId::NoClassDefFoundError
     ) || is_reflection_class(class)
@@ -61,6 +62,13 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
         EMPTY_STACK,
         ClassId::RuntimeException,
     ));
+    let security = (environment.class(ClassId::SecurityException).is_none()
+        && form::references(classes, &[b"java/lang/SecurityException"]))
+    .then_some((
+        ClassId::SecurityException,
+        b"java/lang/SecurityException".as_slice(),
+        ClassId::RuntimeException,
+    ));
     for (id, name, parent) in [
         (
             ClassId::IoException,
@@ -91,6 +99,7 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
     .into_iter()
     .chain(no_such_element)
     .chain(empty_stack)
+    .chain(security)
     {
         environment.by_name.insert(name.to_vec(), id);
         environment.bootstrap.push(ClassInfo {
@@ -113,6 +122,11 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
             .expect("bootstrap error")
             .methods
             .extend(constructors(id));
+    }
+    if let Some(sec) = environment.class_mut(ClassId::SecurityException) {
+        if sec.methods.is_empty() {
+            sec.methods.extend(constructors(ClassId::SecurityException));
+        }
     }
     environment
         .class_mut(ClassId::Throwable)

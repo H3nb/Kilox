@@ -25,12 +25,18 @@ Development is organized around **concrete, observable milestones** rather than 
 - Isolated the frozen 91-version legacy checkpoint matrix, codec, and validators into `src/execution/checkpoint/` so normal VM development no longer touches checkpoint boilerplate.
 - Verified with `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, all library unit tests, core integration suites, and `kilox-desktop`.
 
-## Phase 4 — Scalable Runtime: Generic `ClassLoader` + `classlib/` + `NativeRegistry` (Next)
-- Replace hardcoded `ClassId`/`Op` class dispatch with dynamic `ClassDef` loading and a `(class, method, desc) -> NativeFn` registry.
-- Introduce `classlib/` for clean-room Java implementations of CLDC/MIDP classes.
-- Implement high-impact missing classes directly in `classlib/` (e.g. `TiledLayer`, `LayerManager`, `TextBox`, `Date`/`Calendar`), and progressively migrate heavy legacy Rust bindings (`Vector`, `Hashtable`, `Stack`, `Sprite`, etc.).
+## Phase 4 — Scalable Runtime: `classlib/` Java + `NativeRegistry` (Done)
+- Built reproducible clean-room Java build pipeline (`tools/build_classlib.py` + `classlib/stubs/` + `classlib/src/` -> `classlib/kilox-classlib.jar`, CLDC 1.1 version 48.0, zero JDK runtime dependency).
+- Added generic `NativeRegistry` (`src/execution/natives.rs`) dispatched via a single `Op::NativeCall` opcode and on-demand bootstrap loader (`src/execution/classlib.rs`) with proper bootstrap vs guest package isolation (`ClassEnvironment::is_bootstrap_class`).
+- Shipped 4 high-impact CLDC/MIDP classes directly in `classlib/` without adding any `ClassId`, `ObjectBody`, or checkpoint versions:
+  - `javax.microedition.lcdui.game.LayerManager` (100% pure Java)
+  - `javax.microedition.lcdui.game.TiledLayer` (Java + 1 `NativeRegistry` size hook)
+  - `java.lang.Runtime` (Java + `freeMemory`/`totalMemory` native hooks + MIDP `SecurityException` on `exit`)
+  - `java.util.Date` (100% pure Java)
+- Enabled explicit standard `RuntimeException` subclass constructors (`IllegalArgumentException`, `IndexOutOfBoundsException`, `SecurityException`, etc.) across guest & classlib code.
+- Verified end-to-end with `tests/classlib_runtime_tests.rs` (pixel-exact `TiledLayer` + `LayerManager` rendering & animated tile switching + `Runtime`/`Date`), `build_classlib.py --check`, strict workspace Clippy, and `kilox-desktop`.
 
-## Phase 5 — Game Compatibility & Mobile Hosts
+## Phase 5 — Game Compatibility & Mobile Hosts (Next)
 - Prioritize missing features based on real games tested in `kilox-desktop`:
   - Persistent disk-backed RMS storage
   - Audio output (MMAPI PCM/MIDI/tone hooks via `kilox-host`)

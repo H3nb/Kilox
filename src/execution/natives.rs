@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Generic native method registry for clean-room Java `classlib/` classes.
+//!
+//! Pure-Java standard library classes in `classlib/` declare `native` hooks for
+//! low-level VM or host operations. All such hooks resolve through this single
+//! registry and execute through `Op::NativeCall(NativeId)` instead of adding
+//! per-class `Op` or `ClassId` enum variants.
+
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NativeId {
+    TiledLayerSetSize,
+    RuntimeFreeMemory,
+    RuntimeTotalMemory,
+}
+
+impl NativeId {
+    pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        match (owner, name, descriptor) {
+            (
+                b"javax/microedition/lcdui/game/TiledLayer",
+                b"nativeSetLayerSize",
+                b"(Ljavax/microedition/lcdui/game/Layer;II)V",
+            ) => Some(Self::TiledLayerSetSize),
+            (b"java/lang/Runtime", b"freeMemory", b"()J") => Some(Self::RuntimeFreeMemory),
+            (b"java/lang/Runtime", b"totalMemory", b"()J") => Some(Self::RuntimeTotalMemory),
+            _ => None,
+        }
+    }
+
+    pub(super) fn result(self) -> Option<ValueType> {
+        match self {
+            Self::TiledLayerSetSize => None,
+            Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
+        }
+    }
+}
+
+pub(super) fn build_method_program(
+    id: NativeId,
+    owner: ClassId,
+    declaration: &MethodDeclaration,
+    parameters: Vec<ValueType>,
+    return_type: ReturnType,
+    is_static: bool,
+) -> MethodProgram {
+    let return_op = match return_type {
+        ReturnType::Void => Op::ReturnVoid,
+        ReturnType::Int => Op::ReturnInt,
+        ReturnType::Long => Op::ReturnLong,
+        ReturnType::Float => Op::ReturnFloat,
+        ReturnType::Double => Op::ReturnDouble,
+        ReturnType::Reference(_) => Op::ReturnReference,
+    };
+    let max_stack = match return_type {
+        ReturnType::Void => 0,
+        ReturnType::Long | ReturnType::Double => 2,
+        _ => 1,
+    };
+    let max_locals = parameter_local_slots(&parameters, !is_static);
+    MethodProgram {
+        instructions: vec![
+            Instruction {
+                pc: 0,
+                op: Op::NativeCall(id),
+            },
+            Instruction {
+                pc: 1,
+                op: return_op,
+            },
+        ],
+        code_len: 2,
+        max_stack,
+        max_locals,
+        parameters,
+        return_type,
+        owner,
+        access_flags: declaration.access_flags,
+        is_static,
+        constructor: false,
+        name: declaration.name.clone(),
+        descriptor: declaration.descriptor.clone(),
+        exception_handlers: Vec::new(),
+        native_hook: None,
+        switches: Vec::new(),
+    }
+}
+
+pub(super) fn invoke(
+    id: NativeId,
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, ExecutionError> {
+    match id {
+        NativeId::TiledLayerSetSize => invoke_tiled_layer_set_size(machine, frame_index),
+        NativeId::RuntimeTotalMemory => Ok(Some(Value::Long(total_memory_bytes(machine)))),
+        NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(free_memory_bytes(machine)))),
+    }
+}
+
+fn invoke_tiled_layer_set_size(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, ExecutionError> {
+    let locals = &machine.frames[frame_index].locals;
+    let Some(Value::Object(layer_id)) = locals.first().copied().flatten() else {
+        return Err(ExecutionError::InvalidHeapState);
+    };
+    let Some(Value::Int(width)) = locals.get(1).copied().flatten() else {
+        return Err(ExecutionError::InvalidHeapState);
+    };
+    let Some(Value::Int(height)) = locals.get(2).copied().flatten() else {
+        return Err(ExecutionError::InvalidHeapState);
+    };
+
+    let width_slot = field_slot(&machine.program, ClassId::Layer, b"vm$layerWidth")
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let height_slot = field_slot(&machine.program, ClassId::Layer, b"vm$layerHeight")
+        .ok_or(ExecutionError::InvalidHeapState)?;
+
+    let object =
+        heap_object_mut(&mut machine.objects, layer_id).ok_or(ExecutionError::InvalidHeapState)?;
+    let fields = object
+        .instance_fields_mut()
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    if width_slot >= fields.len() || height_slot >= fields.len() {
+        return Err(ExecutionError::InvalidHeapState);
+    }
+    fields[width_slot] = Value::Int(width);
+    fields[height_slot] = Value::Int(height);
+    Ok(None)
+}
+
+fn field_slot(program: &IntProgram, owner: ClassId, name: &[u8]) -> Option<usize> {
+    program
+        .fields
+        .iter()
+        .find(|field| !field.is_static && field.owner == owner && field.name == name)
+        .map(|field| field.slot)
+}
+
+fn total_memory_bytes(machine: &IntMachine) -> i64 {
+    if machine.object_record_limit >= LARGE_MIDLET_HEAP_OBJECT_RECORDS {
+        8 * 1024 * 1024
+    } else {
+        MAX_ARRAY_PAYLOAD_BYTES as i64
+    }
+}
+
+fn free_memory_bytes(machine: &IntMachine) -> i64 {
+    let total = total_memory_bytes(machine);
+    let mut used: i64 = 0;
+    for object in &machine.objects {
+        let array_bytes = object.array_bytes().unwrap_or(0) as i64;
+        let field_bytes = object
+            .instance_fields()
+            .map_or(0, |fields| (fields.len() * 8) as i64);
+        let image_bytes = match &object.body {
+            ObjectBody::Image(img) => (img.surface().pixels().len() * 4) as i64,
+            _ => 0,
+        };
+        used = used
+            .saturating_add(32)
+            .saturating_add(array_bytes)
+            .saturating_add(field_bytes)
+            .saturating_add(image_bytes);
+    }
+    (total - used).max(0)
+}

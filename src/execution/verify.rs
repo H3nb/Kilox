@@ -607,7 +607,7 @@ impl MethodProgram {
                                 | ClassId::NumberFormatException
                                 | ClassId::Timer
                         )
-                        && !(vector::generated(self) && method.owner == ClassId::IndexOutOfBoundsException)
+                        && superclass(method.owner) != Some(ClassId::RuntimeException)
                         && !checked_exception::is_class(method.owner)
                         && !byte_io::is_class(method.owner)
                         && !byte_input::is_class(method.owner)
@@ -1868,6 +1868,12 @@ impl MethodProgram {
                     vec![index + 1]
                 }
                 Op::SystemGc => vec![index + 1],
+                Op::NativeCall(id) => {
+                    if let Some(result) = id.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
+                    vec![index + 1]
+                }
                 Op::SystemCall(call) => {
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,
