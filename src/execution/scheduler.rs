@@ -968,7 +968,16 @@ impl SchedulerMachine {
 
     pub(crate) fn step_with_session(
         &mut self,
+        services: Option<&mut dyn SessionServiceHandler>,
+    ) -> SchedulerStep {
+        self.step_with_session_flags(services, true, true)
+    }
+
+    fn step_with_session_flags(
+        &mut self,
         mut services: Option<&mut dyn SessionServiceHandler>,
+        wake_timers: bool,
+        pump_media: bool,
     ) -> SchedulerStep {
         if let Some(failure) = self.failure {
             return SchedulerStep::AlreadyFailed(failure);
@@ -1020,8 +1029,10 @@ impl SchedulerMachine {
         }
         if let Some(handler) = services.as_deref_mut() {
             let now = handler.now_nanos();
-            self.wake_due_timers(now);
-            let media = if self.engine.uses_media {
+            if wake_timers {
+                self.wake_due_timers(now);
+            }
+            let media = if pump_media && self.engine.uses_media {
                 self.pump_media(now)
             } else {
                 Ok(())
@@ -1341,6 +1352,14 @@ impl SchedulerMachine {
         }
     }
 
+    /// Returns true while a `Canvas.paint(Graphics)` callback is actively executing.
+    pub fn is_painting(&self) -> bool {
+        self.engine
+            .ui
+            .as_ref()
+            .is_some_and(|ui| ui.active.is_some_and(|active| active.kind == 2))
+    }
+
     /// Run at most the requested number of guest instructions.
     pub fn run(&mut self, budget: usize) -> SchedulerRunStop {
         self.run_with(budget, Self::step)
@@ -1351,9 +1370,263 @@ impl SchedulerMachine {
         budget: usize,
         services: &mut dyn SessionServiceHandler,
     ) -> SchedulerRunStop {
-        let stop = self.run_with(budget, |machine| {
-            machine.step_with_session(Some(&mut *services))
-        });
+        let limit = budget.min(MAX_RUN_STEPS);
+        let mut steps = 0usize;
+        let mut need_timer_wake = true;
+        let mut need_media_pump = self.engine.uses_media;
+        let mut need_ui_pump = self.engine.ui.is_some();
+
+        while steps < limit {
+            if !need_timer_wake
+                && !need_media_pump
+                && !need_ui_pump
+                && self.failure.is_none()
+                && self.engine.incomplete_clean
+                && self.engine.objects.len() < self.engine.object_record_limit
+            {
+                if let Some(thread_id) = self.selected {
+                    let context_index = self
+                        .context_index(thread_id)
+                        .expect("selected scheduler ID resolves to one context");
+                    if !self.contexts[context_index].pending_sync_entry {
+                        let can_burst =
+                            self.contexts[context_index]
+                                .frames
+                                .last()
+                                .is_some_and(|frame| {
+                                    let op = self.engine.program.methods[frame.method].instructions
+                                        [frame.position]
+                                        .op;
+                                    is_fast_burst_op(
+                                        &self.engine,
+                                        op,
+                                        self.contexts[context_index].frames.len(),
+                                        frame.method,
+                                    )
+                                });
+                        if can_burst {
+                            let reserved_frames: usize = self
+                                .contexts
+                                .iter()
+                                .filter(|c| c.id != thread_id && c.terminal.is_none())
+                                .map(|c| c.frames.len())
+                                .sum();
+                            let owns_monitor = self.owns_explicit_monitor(
+                                thread_id,
+                                &self.contexts[context_index].frames,
+                            );
+                            let worker = timer::worker_receiver(
+                                &self.engine.program,
+                                &self.contexts[context_index],
+                            );
+                            let current_thread = self.contexts[context_index]
+                                .guest_thread
+                                .or(self.contexts[context_index].implicit_thread);
+
+                            self.engine.frames =
+                                std::mem::take(&mut self.contexts[context_index].frames);
+                            let mut uncaught: Option<(ObjectId, usize, usize)> = None;
+                            let mut failed: Option<(ExecutionError, usize, usize)> = None;
+
+                            while steps < limit
+                                && self.remaining_quantum > 0
+                                && self.engine.incomplete_clean
+                                && self.engine.objects.len() < self.engine.object_record_limit
+                            {
+                                let frame =
+                                    self.engine.frames.last().expect("live context has a frame");
+                                let method_id = frame.method;
+                                let instr = &self.engine.program.methods[method_id].instructions
+                                    [frame.position];
+                                if !is_fast_burst_op(
+                                    &self.engine,
+                                    instr.op,
+                                    self.engine.frames.len(),
+                                    method_id,
+                                ) {
+                                    break;
+                                }
+                                let pc = instr.pc;
+                                let mut scheduler_context = SchedulerInstructionContext {
+                                    thread_id,
+                                    current_thread,
+                                    contexts: &self.contexts,
+                                    owns_monitor,
+                                    monitors: &mut self.monitors,
+                                    active_monitors: &mut self.active_monitors,
+                                    next_timer_sequence: &mut self.next_timer_sequence,
+                                    session_services: Some(&mut *services),
+                                };
+                                match self.engine.step_with_scheduler_context(
+                                    reserved_frames,
+                                    Some(&mut scheduler_context),
+                                ) {
+                                    Step::Advanced { .. } => {
+                                        self.engine.outcome = MachineOutcome::Running;
+                                        steps += 1;
+                                        self.remaining_quantum -= 1;
+                                        if self.remaining_quantum == 0 && self.ready.is_empty() {
+                                            self.remaining_quantum = SCHEDULER_QUANTUM;
+                                        }
+                                        if !self.engine.exited_sync_receivers.is_empty() {
+                                            break;
+                                        }
+                                    }
+                                    Step::Uncaught(object) => {
+                                        self.engine.outcome = MachineOutcome::Running;
+                                        steps += 1;
+                                        uncaught = Some((object, method_id, pc));
+                                        break;
+                                    }
+                                    Step::Failed(reason) => {
+                                        self.engine.outcome = MachineOutcome::Running;
+                                        failed = Some((reason, method_id, pc));
+                                        break;
+                                    }
+                                    _ => {
+                                        self.engine.outcome = MachineOutcome::Running;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            self.contexts[context_index].frames =
+                                std::mem::take(&mut self.engine.frames);
+                            if !self.engine.exited_sync_receivers.is_empty()
+                                || !self.active_monitors.is_empty()
+                            {
+                                self.wake_released_monitors();
+                            }
+                            if let Some((reason, method_id, pc)) = failed {
+                                let failure = SchedulerFailure {
+                                    thread_id,
+                                    method_id,
+                                    pc,
+                                    reason,
+                                };
+                                self.failure = Some(failure);
+                                return SchedulerRunStop::ExecutionFailed(failure);
+                            }
+                            if let Some((object, _, _)) = uncaught {
+                                self.contexts[context_index].terminal =
+                                    Some(SchedulerTerminalOutcome::Uncaught(object));
+                                self.finish_selected(thread_id);
+                                if let Some(timer) = worker {
+                                    self.retire_timer_worker(context_index, timer, true);
+                                } else {
+                                    self.retire_java_thread(context_index);
+                                }
+                                need_ui_pump = self.engine.ui.is_some();
+                                need_media_pump = self.engine.uses_media;
+                            } else if self.remaining_quantum == 0 {
+                                self.remaining_quantum = 1;
+                                self.consume_quantum(thread_id);
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            let next_op = self
+                .selected
+                .and_then(|id| self.context(id))
+                .and_then(|ctx| ctx.frames.last())
+                .map(|frame| {
+                    self.engine.program.methods[frame.method].instructions[frame.position].op
+                });
+            let step = self.step_with_session_flags(
+                Some(&mut *services),
+                need_timer_wake,
+                need_media_pump,
+            );
+            need_timer_wake = matches!(
+                next_op,
+                Some(
+                    Op::JavaThread(_)
+                        | Op::ObjectMonitor(_)
+                        | Op::TimerCall(_)
+                        | Op::TimerPoll
+                        | Op::TimerFinish
+                )
+            );
+            need_media_pump = self.engine.uses_media
+                && (matches!(next_op, Some(Op::Media(_)))
+                    || matches!(
+                        step,
+                        SchedulerStep::Returned { .. }
+                            | SchedulerStep::ReturnedVoid { .. }
+                            | SchedulerStep::Uncaught { .. }
+                    ));
+            need_ui_pump = self.engine.ui.is_some()
+                && (matches!(
+                    step,
+                    SchedulerStep::Returned { .. }
+                        | SchedulerStep::ReturnedVoid { .. }
+                        | SchedulerStep::Uncaught { .. }
+                        | SchedulerStep::GarbageCollected { .. }
+                ) || matches!(
+                    next_op,
+                    Some(
+                        Op::Lcdui(_)
+                            | Op::Form(_)
+                            | Op::CommandCall(_)
+                            | Op::GameCanvas(_)
+                            | Op::MidletNotify(_, _)
+                            | Op::NativeCall(_)
+                            | Op::CallInstance(_)
+                            | Op::Call(_)
+                    )
+                ));
+
+            match step {
+                SchedulerStep::GarbageCollected { .. }
+                | SchedulerStep::Advanced { .. }
+                | SchedulerStep::Returned { .. }
+                | SchedulerStep::ReturnedVoid { .. }
+                | SchedulerStep::Uncaught { .. }
+                | SchedulerStep::HostRequested { .. }
+                | SchedulerStep::TimerBlocked { .. }
+                | SchedulerStep::MonitorBlocked { .. }
+                | SchedulerStep::ClassInitializationBlocked { .. } => {
+                    steps += 1;
+                }
+                SchedulerStep::ExecutionFailed(failure) | SchedulerStep::AlreadyFailed(failure) => {
+                    return SchedulerRunStop::ExecutionFailed(failure);
+                }
+                SchedulerStep::HostPrecondition(reason) => {
+                    return SchedulerRunStop::HostPrecondition(reason);
+                }
+                SchedulerStep::Paused => return SchedulerRunStop::Paused,
+                SchedulerStep::Quiescent => return SchedulerRunStop::Quiescent,
+                SchedulerStep::Complete => {
+                    return if self.engine.ui.is_some() && services.ui_input().is_some() {
+                        SchedulerRunStop::BudgetExhausted
+                    } else {
+                        SchedulerRunStop::Complete
+                    };
+                }
+            }
+        }
+
+        let stop = if let Some(failure) = self.failure {
+            SchedulerRunStop::ExecutionFailed(failure)
+        } else if self.selected.is_none() && self.ui_work_ready() {
+            SchedulerRunStop::BudgetExhausted
+        } else if self.selected.is_none() {
+            if self
+                .contexts
+                .iter()
+                .all(|context| context.terminal.is_some())
+                && !media::has_playing(&self.engine.objects, &self.engine.player_objects)
+            {
+                SchedulerRunStop::Complete
+            } else {
+                SchedulerRunStop::Quiescent
+            }
+        } else {
+            SchedulerRunStop::BudgetExhausted
+        };
         if stop == SchedulerRunStop::Complete
             && self.engine.ui.is_some()
             && services.ui_input().is_some()
@@ -1842,5 +2115,128 @@ impl SchedulerMachine {
             self.select_next();
         }
         Ok(())
+    }
+}
+
+#[inline]
+fn is_fast_burst_op(engine: &IntMachine, op: Op, frame_count: usize, method_id: usize) -> bool {
+    match op {
+        Op::Nop
+        | Op::Push(_)
+        | Op::PushLong(_)
+        | Op::PushFloat(_)
+        | Op::PushDouble(_)
+        | Op::PushNull
+        | Op::LoadInt(_)
+        | Op::LoadLong(_)
+        | Op::LoadFloat(_)
+        | Op::LoadDouble(_)
+        | Op::LoadReference(_)
+        | Op::StoreInt(_)
+        | Op::StoreLong(_)
+        | Op::StoreFloat(_)
+        | Op::StoreDouble(_)
+        | Op::StoreReference(_)
+        | Op::Pop
+        | Op::Pop2
+        | Op::Duplicate
+        | Op::Duplicate2
+        | Op::DuplicateUnder { .. }
+        | Op::Swap
+        | Op::Increment(_, _)
+        | Op::IntToByte
+        | Op::IntToChar
+        | Op::IntToShort
+        | Op::Negate
+        | Op::Add
+        | Op::Subtract
+        | Op::Multiply
+        | Op::Divide
+        | Op::Remainder
+        | Op::And
+        | Op::Or
+        | Op::Xor
+        | Op::ShiftLeft
+        | Op::ShiftRight
+        | Op::UnsignedShiftRight
+        | Op::AddLong
+        | Op::SubtractLong
+        | Op::MultiplyLong
+        | Op::DivideLong
+        | Op::RemainderLong
+        | Op::AndLong
+        | Op::OrLong
+        | Op::XorLong
+        | Op::ShiftLeftLong
+        | Op::ShiftRightLong
+        | Op::UnsignedShiftRightLong
+        | Op::NegateLong
+        | Op::IntToLong
+        | Op::LongToInt
+        | Op::CompareLong
+        | Op::AddFloat
+        | Op::SubtractFloat
+        | Op::MultiplyFloat
+        | Op::DivideFloat
+        | Op::RemainderFloat
+        | Op::NegateFloat
+        | Op::IntToFloat
+        | Op::LongToFloat
+        | Op::FloatToInt
+        | Op::FloatToLong
+        | Op::CompareFloat { .. }
+        | Op::AddDouble
+        | Op::SubtractDouble
+        | Op::MultiplyDouble
+        | Op::DivideDouble
+        | Op::RemainderDouble
+        | Op::NegateDouble
+        | Op::IntToDouble
+        | Op::LongToDouble
+        | Op::FloatToDouble
+        | Op::DoubleToInt
+        | Op::DoubleToLong
+        | Op::DoubleToFloat
+        | Op::CompareDouble { .. }
+        | Op::Math(_)
+        | Op::ScalarBits(_)
+        | Op::CompareBranch(_, _)
+        | Op::ZeroBranch(_, _)
+        | Op::ReferenceCompareBranch(_, _)
+        | Op::NullBranch(_, _)
+        | Op::Goto(_)
+        | Op::Switch(_)
+        | Op::ArrayLength
+        | Op::ArrayLoad(_)
+        | Op::ArrayStore(_)
+        | Op::ArrayCopy
+        | Op::GetField(_, _)
+        | Op::PutField(_, _)
+        | Op::CheckCast(_)
+        | Op::InstanceOf(_) => true,
+        Op::GetStatic(field) => {
+            !engine.has_pending_class_init
+                && !engine.has_erroneous_class_init
+                && http_connection::static_string(&engine.program.fields[field]).is_none()
+        }
+        Op::PutStatic(_) => !engine.has_pending_class_init && !engine.has_erroneous_class_init,
+        Op::Call(target) => {
+            let callee = &engine.program.methods[target];
+            !engine.has_pending_class_init
+                && !engine.has_erroneous_class_init
+                && callee.is_static
+                && callee.native_hook.is_none()
+                && !is_synchronized_instance(callee)
+                && ui::builtin_call(callee).is_none()
+        }
+        Op::ReturnInt
+        | Op::ReturnLong
+        | Op::ReturnFloat
+        | Op::ReturnDouble
+        | Op::ReturnReference
+        | Op::ReturnVoid => {
+            frame_count > 1 && !is_synchronized_instance(&engine.program.methods[method_id])
+        }
+        _ => false,
     }
 }

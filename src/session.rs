@@ -513,6 +513,11 @@ impl<'a> HeadlessSession<'a> {
             .unwrap_or_else(|| self.scheduler.ui_surface().expect("UI surface"))
     }
 
+    /// Returns true while a `Canvas.paint(Graphics)` callback is actively executing.
+    pub fn is_painting(&self) -> bool {
+        self.scheduler.is_painting()
+    }
+
     /// Returns the emulated display brightness requested by the suite, in 0–100.
     pub fn backlight_level(&self) -> Option<u8> {
         self.scheduler.backlight_level()

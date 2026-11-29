@@ -585,6 +585,10 @@ impl<'a> MidletRuntime<'a> {
         Ok(step)
     }
 
+    pub fn is_painting(&self) -> bool {
+        self.session.is_painting()
+    }
+
     pub fn run(&mut self, budget: usize) -> Result<SchedulerRunStop, MidletError> {
         self.check_fault()?;
         if self.session.is_paused() {

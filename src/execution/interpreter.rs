@@ -1029,12 +1029,12 @@ impl IntMachine {
             && (returning
                 .stack
                 .iter()
-                .any(|v| matches!(v, Value::UninitializedObject(_) | Value::Object(_)))
+                .any(|&v| is_incomplete_value(&self.objects, v))
                 || returning
                     .locals
                     .iter()
                     .flatten()
-                    .any(|v| matches!(v, Value::UninitializedObject(_) | Value::Object(_))))
+                    .any(|&v| is_incomplete_value(&self.objects, v)))
         {
             self.incomplete_clean = false;
         }
@@ -2614,13 +2614,14 @@ impl IntMachine {
                 let cell = &mut self.objects[object_idx]
                     .instance_fields_mut()
                     .expect("validated instance field")[slot];
+                let previous = *cell;
+                *cell = normalized;
                 if self.incomplete_clean
                     && self.incomplete_scan_from < self.next_object_id
-                    && matches!(*cell, Value::Object(_))
+                    && is_incomplete_value(&self.objects, previous)
                 {
                     self.incomplete_clean = false;
                 }
-                *cell = normalized;
                 let frame = &mut self.frames[current];
                 frame.stack.truncate(receiver_index);
                 frame.position += 1;
@@ -3392,13 +3393,16 @@ impl IntMachine {
                         else {
                             unreachable!("verified reference array")
                         };
+                        let previous = values[index];
+                        values[index] = value;
                         if self.incomplete_clean
                             && self.incomplete_scan_from < self.next_object_id
-                            && values[index].0 != 0
+                            && previous.0 != 0
+                            && heap_object(&self.objects, previous)
+                                .is_some_and(|object| !object.construction_complete)
                         {
                             self.incomplete_clean = false;
                         }
-                        values[index] = value;
                     } else {
                         let body = &mut heap_object_mut(&mut self.objects, id)
                             .expect("live object")
@@ -3495,6 +3499,7 @@ impl IntMachine {
 
         let check_incomplete =
             self.incomplete_clean && self.incomplete_scan_from < self.next_object_id;
+        let objects = &self.objects;
         let incomplete_clean = &mut self.incomplete_clean;
         let frame = &mut self.frames[current];
         frame.position += 1;
@@ -3539,10 +3544,7 @@ impl IntMachine {
             }
             Op::StoreInt(local) | Op::StoreFloat(local) | Op::StoreReference(local) => {
                 if check_incomplete
-                    && matches!(
-                        frame.locals[local],
-                        Some(Value::UninitializedObject(_) | Value::Object(_))
-                    )
+                    && frame.locals[local].is_some_and(|v| is_incomplete_value(objects, v))
                 {
                     *incomplete_clean = false;
                 }
@@ -3551,13 +3553,8 @@ impl IntMachine {
             }
             Op::StoreLong(local) | Op::StoreDouble(local) => {
                 if check_incomplete
-                    && (matches!(
-                        frame.locals[local],
-                        Some(Value::UninitializedObject(_) | Value::Object(_))
-                    ) || matches!(
-                        frame.locals[local + 1],
-                        Some(Value::UninitializedObject(_) | Value::Object(_))
-                    ))
+                    && (frame.locals[local].is_some_and(|v| is_incomplete_value(objects, v))
+                        || frame.locals[local + 1].is_some_and(|v| is_incomplete_value(objects, v)))
                 {
                     *incomplete_clean = false;
                 }
@@ -3577,23 +3574,22 @@ impl IntMachine {
             | Op::Swap => {
                 if check_incomplete
                     && ((instruction.op == Op::Pop
-                        && matches!(
-                            frame.stack.last(),
-                            Some(Value::UninitializedObject(_) | Value::Object(_))
-                        ))
+                        && frame
+                            .stack
+                            .last()
+                            .is_some_and(|&v| is_incomplete_value(objects, v)))
                         || (instruction.op == Op::Pop2
-                            && (matches!(
-                                frame.stack.last(),
-                                Some(Value::UninitializedObject(_) | Value::Object(_))
-                            ) || (frame.stack.last().is_some_and(|v| !v.is_wide())
-                                && matches!(
-                                    frame
+                            && (frame
+                                .stack
+                                .last()
+                                .is_some_and(|&v| is_incomplete_value(objects, v))
+                                || (frame.stack.last().is_some_and(|v| !v.is_wide())
+                                    && frame
                                         .stack
                                         .len()
                                         .checked_sub(2)
-                                        .and_then(|index| frame.stack.get(index)),
-                                    Some(Value::UninitializedObject(_) | Value::Object(_))
-                                )))))
+                                        .and_then(|index| frame.stack.get(index))
+                                        .is_some_and(|&v| is_incomplete_value(objects, v))))))
                 {
                     *incomplete_clean = false;
                 }
@@ -3853,7 +3849,8 @@ impl IntMachine {
             Op::PutStatic(field_id) => {
                 let field = &self.program.fields[field_id];
                 let value = frame.stack.pop().expect("verified field value");
-                if check_incomplete && matches!(self.static_fields[field.slot], Value::Object(_)) {
+                if check_incomplete && is_incomplete_value(objects, self.static_fields[field.slot])
+                {
                     *incomplete_clean = false;
                 }
                 self.static_fields[field.slot] = field.normalize_store_value(value);
@@ -4104,4 +4101,15 @@ pub(super) fn push_host_result(
         .map_err(|_| HostEventError::AllocationFailed)?;
     frame.stack.push(Value::Int(result));
     Ok(())
+}
+
+#[inline]
+fn is_incomplete_value(objects: &[ObjectRecord], value: Value) -> bool {
+    match value {
+        Value::UninitializedObject(_) => true,
+        Value::Object(id) => {
+            heap_object(objects, id).is_some_and(|object| !object.construction_complete)
+        }
+        _ => false,
+    }
 }

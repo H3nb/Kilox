@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kilox::archive::PackageArchive;
+use kilox::execution::SchedulerRunStop;
 use kilox::presentation::Presentation;
 use kilox::session::{
     KeyInput, MidletError, MidletRuntime, MidletState, PointerInput, TimedInput, TimelineError,
@@ -189,8 +190,11 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
     let mut pointer_down = false;
     let mut last_pointer: Option<Point> = None;
     let mut paused = false;
+    let mut has_presented_frame = false;
     let mut last_tick = Instant::now();
     let max_frame_dt = Duration::from_millis(100);
+    let frame_work_budget =
+        Duration::from_nanos((1_000_000_000u64 / u64::from(config.fps)) * 3 / 4);
     let mut last_commands = String::new();
 
     let audio = DesktopAudio::start(config)?;
@@ -237,8 +241,29 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
             let elapsed_nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(16_666_667);
 
             update_wall_clock(runtime);
-            if let Err(err) = runtime.drive(elapsed_nanos, config.step_budget) {
-                eprintln!("MIDlet stopped with fault: {err:?}");
+            let mut stop = match runtime.drive(elapsed_nanos, config.step_budget) {
+                Ok(stop) => stop,
+                Err(err) => {
+                    eprintln!("MIDlet stopped with fault: {err:?}");
+                    break;
+                }
+            };
+            let mut faulted = false;
+            while stop == SchedulerRunStop::BudgetExhausted && now.elapsed() < frame_work_budget {
+                stop = match runtime.run(config.step_budget) {
+                    Ok(stop) => stop,
+                    Err(err) => {
+                        eprintln!("MIDlet stopped with fault: {err:?}");
+                        faulted = true;
+                        break;
+                    }
+                };
+            }
+            if faulted {
+                break;
+            }
+            if runtime.state() == Some(MidletState::Destroyed) {
+                eprintln!("MIDlet notified exit (Destroyed).");
                 break;
             }
             if let Some(audio_sink) = &audio {
@@ -258,11 +283,14 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
             last_commands = cmd_summary;
         }
 
-        let presented = presentation
-            .present(runtime.session().surface())
-            .map_err(|err| format!("presentation error: {err}"))?;
-        for (dst, &src) in frame_buffer.iter_mut().zip(presented.pixels()) {
-            *dst = src & 0x00ff_ffff;
+        if !runtime.is_painting() || !has_presented_frame {
+            let presented = presentation
+                .present(runtime.session().surface())
+                .map_err(|err| format!("presentation error: {err}"))?;
+            for (dst, &src) in frame_buffer.iter_mut().zip(presented.pixels()) {
+                *dst = src & 0x00ff_ffff;
+            }
+            has_presented_frame = true;
         }
 
         window
