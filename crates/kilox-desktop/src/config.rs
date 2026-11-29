@@ -23,6 +23,10 @@ pub struct RunConfig {
     pub fps: u32,
     pub step_budget: usize,
     pub heap_profile: MidletHeapProfile,
+    pub save_dir: Option<PathBuf>,
+    pub no_save: bool,
+    pub soundfont: Option<PathBuf>,
+    pub no_audio: bool,
     pub smoke_ticks: Option<u32>,
     pub dump_ppm: Option<PathBuf>,
 }
@@ -40,6 +44,10 @@ pub fn usage() -> &'static str {
        --fps <hz>           Target frame rate 1..=120 (default: 60)\n\
        --budget <steps>     Max VM steps per frame (default: 50000)\n\
        --heap <profile>     Heap profile: legacy | expanded | large (default: large)\n\
+       --save-dir <path>    Directory for durable RMS RecordStore saves (records.bin)\n\
+       --no-save            Disable durable disk RMS persistence\n\
+       --soundfont <path>   SoundFont (.sf2) path for MIDI playback (or KILOX_SOUNDFONT)\n\
+       --no-audio           Disable audio output in desktop window mode\n\
        --smoke-ticks <N>    Run N ticks headless without opening a window\n\
        --dump-ppm <path>    Save the final screen frame as a binary PPM (P6) image\n\
        -h, --help           Show this help message\n\
@@ -72,6 +80,10 @@ impl RunConfig {
         let mut fps = DEFAULT_FPS;
         let mut step_budget = DEFAULT_STEP_BUDGET;
         let mut heap_profile = MidletHeapProfile::Large;
+        let mut save_dir: Option<PathBuf> = None;
+        let mut no_save = false;
+        let mut soundfont: Option<PathBuf> = None;
+        let mut no_audio = false;
         let mut smoke_ticks: Option<u32> = None;
         let mut dump_ppm: Option<PathBuf> = None;
 
@@ -123,6 +135,20 @@ impl RunConfig {
                         }
                     };
                 }
+                "--save-dir" => {
+                    let value = next_value(&mut iter, "--save-dir")?;
+                    save_dir = Some(PathBuf::from(value));
+                }
+                "--no-save" => {
+                    no_save = true;
+                }
+                "--soundfont" => {
+                    let value = next_value(&mut iter, "--soundfont")?;
+                    soundfont = Some(PathBuf::from(value));
+                }
+                "--no-audio" => {
+                    no_audio = true;
+                }
                 "--smoke-ticks" => {
                     let value = next_value(&mut iter, "--smoke-ticks")?;
                     smoke_ticks = Some(parse_range_u32(&value, "--smoke-ticks", 1, 100_000)?);
@@ -158,6 +184,10 @@ impl RunConfig {
             fps,
             step_budget,
             heap_profile,
+            save_dir,
+            no_save,
+            soundfont,
+            no_audio,
             smoke_ticks,
             dump_ppm,
         }))
@@ -217,6 +247,10 @@ mod tests {
             "com.example.DemoMidlet".into(),
             "--heap".into(),
             "expanded".into(),
+            "--save-dir".into(),
+            "saves/demo".into(),
+            "--soundfont".into(),
+            "gm.sf2".into(),
             "--smoke-ticks".into(),
             "10".into(),
         ])
@@ -229,6 +263,10 @@ mod tests {
         assert_eq!(cfg.scale, 3);
         assert_eq!(cfg.main_class.as_deref(), Some("com/example/DemoMidlet"));
         assert_eq!(cfg.heap_profile, MidletHeapProfile::Expanded);
+        assert_eq!(cfg.save_dir, Some(PathBuf::from("saves/demo")));
+        assert!(!cfg.no_save);
+        assert_eq!(cfg.soundfont, Some(PathBuf::from("gm.sf2")));
+        assert!(!cfg.no_audio);
         assert_eq!(cfg.smoke_ticks, Some(10));
     }
 

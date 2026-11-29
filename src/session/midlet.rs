@@ -388,6 +388,11 @@ impl<'a> MidletRuntime<'a> {
         self.session.attach_record_slot(slot)
     }
 
+    /// SHA-256 digest identifying this suite package for host-side save storage.
+    pub fn package_digest(&self) -> &[u8; 32] {
+        self.session.package_digest()
+    }
+
     /// Ordinary construction has no reported state. A constructor may notify
     /// destruction before returning.
     pub fn state(&self) -> Option<MidletState> {

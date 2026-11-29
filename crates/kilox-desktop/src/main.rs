@@ -3,9 +3,11 @@
 
 #![forbid(unsafe_code)]
 
+mod audio;
 mod config;
 mod keymap;
 mod runner;
+mod save;
 
 use std::process::ExitCode;
 

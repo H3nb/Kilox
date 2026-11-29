@@ -14,8 +14,10 @@ use kilox::session::{
 use kilox::surface::{Point, Surface};
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 
+use crate::audio::DesktopAudio;
 use crate::config::RunConfig;
 use crate::keymap::{map_key, softkey_slot};
+use crate::save;
 
 const STARTUP_TICKS_LIMIT: u32 = 240;
 
@@ -34,6 +36,7 @@ pub fn run(config: &RunConfig) -> Result<(), String> {
         .map_err(|err| format!("invalid logical screen dimensions: {err}"))?;
 
     let mut runtime = open_runtime(&jar_bytes, jad_bytes.as_deref(), config, logical_surface)?;
+    save::attach_record_slot(&mut runtime, config);
     boot_midlet(&mut runtime, config.step_budget)?;
 
     if let Some(ticks) = config.smoke_ticks {
@@ -178,6 +181,8 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
     let max_frame_dt = Duration::from_millis(100);
     let mut last_commands = String::new();
 
+    let audio = DesktopAudio::start(config)?;
+
     eprintln!(
         "Kilox desktop running '{}' ({}x{} @ {}x scale). Press P to pause, Esc to quit.",
         config.jar_path.display(),
@@ -221,6 +226,10 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
                 eprintln!("MIDlet stopped with fault: {err:?}");
                 break;
             }
+        }
+
+        if let Some(audio_sink) = &audio {
+            audio_sink.sync(runtime, paused);
         }
 
         let cmds = visible_command_labels(runtime);

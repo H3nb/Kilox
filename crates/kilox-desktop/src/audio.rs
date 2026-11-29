@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Desktop audio sink powered by `kilox-audio` (SF2 MIDI + WAV resampler) and `cpal`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{SampleFormat, Stream, StreamConfig};
+use kilox::session::MidletRuntime;
+use kilox_audio::{AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, SoundBank};
+
+use crate::config::RunConfig;
+use crate::save::data_root_dir;
+
+pub struct DesktopAudio {
+    _stream: Stream,
+    mixer: AudioMixer,
+}
+
+impl DesktopAudio {
+    pub fn start(config: &RunConfig) -> Result<Option<Self>, String> {
+        if config.no_audio {
+            return Ok(None);
+        }
+
+        let soundfont = resolve_soundfont(config)?;
+        let bank = soundfont.as_ref().map(|(_, bank)| bank.clone());
+
+        let host = cpal::default_host();
+        let Some(device) = host.default_output_device() else {
+            eprintln!("warning: no default audio output device found; continuing muted");
+            return Ok(None);
+        };
+        let supported = match device.default_output_config() {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                eprintln!("warning: audio device has no supported output config: {err}; muted");
+                return Ok(None);
+            }
+        };
+
+        let sample_rate = supported.sample_rate();
+        let channels = usize::from(supported.channels());
+        let format = supported.sample_format();
+        let stream_config: StreamConfig = supported.into();
+
+        let mixer = AudioMixer::new(sample_rate, bank);
+        let renderer = mixer.renderer();
+        let Some(stream) = build_stream(&device, stream_config, format, renderer, channels) else {
+            return Ok(None);
+        };
+        if let Err(err) = stream.play() {
+            eprintln!("warning: failed to start audio stream: {err}; continuing muted");
+            return Ok(None);
+        }
+
+        match &soundfont {
+            Some((path, loaded)) => eprintln!(
+                "Audio: {sample_rate} Hz, {channels} ch | SoundFont: {} ({})",
+                path.display(),
+                loaded.bank_name()
+            ),
+            None => eprintln!(
+                "Audio: {sample_rate} Hz, {channels} ch | No SoundFont (.sf2); WAV/tone active, MIDI muted (pass --soundfont <path>)"
+            ),
+        }
+
+        Ok(Some(Self {
+            _stream: stream,
+            mixer,
+        }))
+    }
+
+    pub fn sync(&self, runtime: &MidletRuntime<'_>, paused: bool) {
+        if paused {
+            self.mixer.clear();
+            return;
+        }
+        let pcm: Vec<PcmVoiceInput<'_>> = runtime
+            .session()
+            .playing_audio()
+            .map(|voice| PcmVoiceInput {
+                handle: voice.player.logical_id(),
+                sample_rate_hz: voice.sample_rate_hz,
+                channels: voice.channels,
+                samples: voice.samples,
+                frame: voice.frame,
+                remaining_passes: voice.remaining_passes,
+                volume: voice.volume,
+            })
+            .collect();
+        let midi: Vec<MidiVoiceInput<'_>> = runtime
+            .session()
+            .playing_midi()
+            .map(|voice| MidiVoiceInput {
+                handle: voice.player.logical_id(),
+                smf_bytes: voice.smf_bytes,
+                position_nanos: voice.position_nanos,
+                duration_nanos: voice.duration_nanos,
+                remaining_passes: voice.remaining_passes,
+                volume: voice.volume,
+            })
+            .collect();
+        self.mixer.sync_voices(&pcm, &midi);
+    }
+}
+
+impl Drop for DesktopAudio {
+    fn drop(&mut self) {
+        self.mixer.clear();
+    }
+}
+
+fn build_stream(
+    device: &cpal::Device,
+    config: StreamConfig,
+    format: SampleFormat,
+    renderer: AudioRenderer,
+    channels: usize,
+) -> Option<Stream> {
+    let err_fn = |err| eprintln!("audio stream error: {err}");
+    let built = match format {
+        SampleFormat::F32 => device.build_output_stream(
+            config,
+            move |data: &mut [f32], _| renderer.render_interleaved_f32(data, channels),
+            err_fn,
+            None,
+        ),
+        SampleFormat::I16 => device.build_output_stream(
+            config,
+            move |data: &mut [i16], _| renderer.render_interleaved_i16(data, channels),
+            err_fn,
+            None,
+        ),
+        SampleFormat::U16 => {
+            let mut scratch = Vec::new();
+            device.build_output_stream(
+                config,
+                move |data: &mut [u16], _| {
+                    scratch.resize(data.len(), 0);
+                    renderer.render_interleaved_i16(&mut scratch, channels);
+                    for (dst, &src) in data.iter_mut().zip(&scratch) {
+                        *dst = (i32::from(src) + 32_768) as u16;
+                    }
+                },
+                err_fn,
+                None,
+            )
+        }
+        other => {
+            eprintln!("warning: unsupported audio sample format {other:?}; continuing muted");
+            return None;
+        }
+    };
+    match built {
+        Ok(stream) => Some(stream),
+        Err(err) => {
+            eprintln!("warning: could not open audio output stream: {err}; continuing muted");
+            None
+        }
+    }
+}
+
+fn resolve_soundfont(config: &RunConfig) -> Result<Option<(PathBuf, SoundBank)>, String> {
+    if let Some(path) = &config.soundfont {
+        let bank = SoundBank::from_file(path)
+            .map_err(|err| format!("failed to load SoundFont '{}': {err}", path.display()))?;
+        return Ok(Some((path.clone(), bank)));
+    }
+
+    if let Some(env_path) = std::env::var_os("KILOX_SOUNDFONT").filter(|v| !v.is_empty()) {
+        let path = PathBuf::from(env_path);
+        match SoundBank::from_file(&path) {
+            Ok(bank) => return Ok(Some((path, bank))),
+            Err(err) => eprintln!(
+                "warning: failed to load KILOX_SOUNDFONT '{}': {err}",
+                path.display()
+            ),
+        }
+    }
+
+    let mut search_dirs: Vec<PathBuf> = vec![
+        PathBuf::from("assets/soundfonts"),
+        PathBuf::from("soundfonts"),
+    ];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            search_dirs.push(parent.join("soundfonts"));
+            search_dirs.push(parent.to_path_buf());
+        }
+    }
+    if let Some(root) = data_root_dir() {
+        search_dirs.push(root.join("soundfonts"));
+        search_dirs.push(root);
+    }
+
+    for dir in search_dirs {
+        if let Some(path) = first_sf2_in(&dir) {
+            match SoundBank::from_file(&path) {
+                Ok(bank) => return Ok(Some((path, bank))),
+                Err(err) => eprintln!(
+                    "warning: skipped unreadable SoundFont '{}': {err}",
+                    path.display()
+                ),
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn first_sf2_in(dir: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    let mut matches: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("sf2"))
+        })
+        .collect();
+    matches.sort();
+    matches.into_iter().next()
+}

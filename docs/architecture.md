@@ -18,7 +18,8 @@ kilox/
 │   ├── kilox-host/        # Zero-dependency host traits & types (Surface, Presentation,
 │   │                      # Key/Pointer input, HttpTransport, PlatformRequestPolicy)
 │   ├── kilox-graphics/    # Host-neutral 2D CPU rasterizer, PNG decode, Unifont, Nokia UI graphics
-│   └── kilox-desktop/     # Minimal desktop frontend (Windows/Linux/macOS via minifb)
+│   ├── kilox-audio/       # Host-neutral software PCM mixer & rustysynth SF2 MIDI synthesizer
+│   └── kilox-desktop/     # Desktop frontend (minifb windowing, cpal audio output, RecordSlot disk saves)
 ├── src/                   # Root `kilox` crate (VM core + session runtime, re-exporting sub-crates)
 │   ├── execution.rs       # Slim module hub (~160 lines) + core VM budget constants
 │   ├── execution/         # Modular VM internals:

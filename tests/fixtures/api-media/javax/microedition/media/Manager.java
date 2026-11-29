@@ -8,4 +8,5 @@ public final class Manager {
     public static native Player createPlayer(String locator) throws java.io.IOException, MediaException;
     public static native String[] getSupportedContentTypes(String protocol);
     public static native String[] getSupportedProtocols(String mime);
+    public static native void playTone(int note, int duration, int volume) throws MediaException;
 }

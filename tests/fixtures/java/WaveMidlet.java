@@ -55,8 +55,9 @@ public final class WaveMidlet extends MIDlet {
 
             Player direct = Manager.createPlayer("resource:/audio/wave.wav");
             if (direct.getDuration() != 10000L ||
-                Manager.getSupportedContentTypes("resource").length != 1 ||
+                Manager.getSupportedContentTypes("resource").length != 2 ||
                 Manager.getSupportedProtocols("audio/x-wav").length != 1 ||
+                Manager.getSupportedProtocols("audio/midi").length != 1 ||
                 Manager.getSupportedContentTypes("http").length != 0) return;
             direct.close();
 

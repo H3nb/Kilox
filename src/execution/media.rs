@@ -2,13 +2,14 @@
 //! MIDP audio Player bindings and guest-owned playback state.
 
 mod events;
+mod midi;
 mod player;
 mod wave;
 
 use super::{byte_io::integer, *};
 use events::Kind;
-use player::Phase;
 pub(super) use player::{decode, encode, Player};
+use player::{MediaClip, Phase};
 
 const MANAGER: ClassId = ClassId::MediaManager;
 const INPUT: ClassId = ClassId::InputStream;
@@ -24,6 +25,7 @@ const LISTENER_PARAMETER: &[u8] = b"(Ljavax/microedition/media/PlayerListener;)V
 const VOLUME: ClassId = ClassId::VolumeControl;
 const MEDIA_ERROR: ClassId = ClassId::MediaException;
 const WAV: &str = "audio/x-wav";
+const MIDI: &str = "audio/midi";
 const LOCATOR: &str = "resource";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +35,7 @@ pub(super) enum Call {
     CheckEnd,
     CreateStream,
     CreateLocator,
+    PlayTone,
     ContentTypes,
     Protocols,
     Realize,
@@ -60,6 +63,7 @@ pub(super) enum Call {
 const FACTORIES: &[Call] = &[
     Call::CreateStream,
     Call::CreateLocator,
+    Call::PlayTone,
     Call::ContentTypes,
     Call::Protocols,
 ];
@@ -91,6 +95,7 @@ impl Call {
                 b"createPlayer",
                 b"(Ljava/lang/String;)Ljavax/microedition/media/Player;",
             ),
+            Self::PlayTone => (b"playTone", b"(III)V"),
             Self::ContentTypes => (
                 b"getSupportedContentTypes",
                 b"(Ljava/lang/String;)[Ljava/lang/String;",
@@ -134,7 +139,13 @@ impl Call {
             Self::CheckStream => &[Reference(INPUT), Reference(ClassId::String)],
             Self::Accumulate => &[Int, Int],
             Self::CheckEnd => &[Int],
-            Self::CreateStream => &[Reference(INPUT), Reference(ClassId::ByteArray), Int],
+            Self::CreateStream => &[
+                Reference(INPUT),
+                Reference(ClassId::String),
+                Reference(ClassId::ByteArray),
+                Int,
+            ],
+            Self::PlayTone => &[Int, Int, Int],
             Self::CreateLocator | Self::ContentTypes | Self::Protocols => {
                 &[Reference(ClassId::String)]
             }
@@ -175,12 +186,20 @@ impl Call {
             }
             ClassId::IllegalArgumentException => matches!(
                 self,
-                Self::CheckStream | Self::CreateLocator | Self::SetLoops | Self::GetControl
+                Self::CheckStream
+                    | Self::CreateLocator
+                    | Self::PlayTone
+                    | Self::SetLoops
+                    | Self::GetControl
             ),
             ClassId::IoException => matches!(self, Self::Accumulate | Self::CreateLocator),
             MEDIA_ERROR => matches!(
                 self,
-                Self::CheckStream | Self::CheckEnd | Self::CreateStream | Self::CreateLocator
+                Self::CheckStream
+                    | Self::CheckEnd
+                    | Self::CreateStream
+                    | Self::CreateLocator
+                    | Self::PlayTone
             ),
             _ => false,
         }
@@ -518,11 +537,36 @@ fn stream_factory(
         Op::CallInstance(single),
         Op::Media(Call::CheckEnd),
         Op::LoadReference(0),
+        Op::LoadReference(1),
         Op::LoadReference(2),
         Op::LoadInt(3),
         Op::Media(Call::CreateStream),
         Op::ReturnReference,
     ])
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MediaFormat {
+    Wave,
+    Midi,
+}
+
+const TONE_SAMPLE_RATE: u32 = 16_000;
+const MAX_TONE_MS: i32 = 4_000;
+
+fn tone_sample_count(duration_ms: i32) -> usize {
+    if duration_ms <= 0 {
+        return 0;
+    }
+    let clamped = duration_ms.min(MAX_TONE_MS) as usize;
+    ((clamped * TONE_SAMPLE_RATE as usize) / 1_000).max(1)
+}
+
+fn midi_type(text: &JavaString) -> bool {
+    text_matches_ascii_case(text, MIDI)
+        || text_matches_ascii_case(text, "audio/x-midi")
+        || text_matches_ascii_case(text, "audio/sp-midi")
+        || text_matches_ascii_case(text, "audio/mid")
 }
 
 const INVALID: StringFault = StringFault::Guest(ClassId::IllegalArgumentException);
@@ -604,6 +648,18 @@ pub struct PlayingAudio<'a> {
     pub channels: u16,
     pub samples: &'a [i16],
     pub frame: usize,
+    /// Remaining passes, including the current one. -1 means looping indefinitely.
+    pub remaining_passes: i32,
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+}
+
+/// Active Standard MIDI File (SMF) stream and clock position on the session clock.
+pub struct PlayingMidi<'a> {
+    pub player: HostObjectHandle,
+    pub smf_bytes: &'a [u8],
+    pub position_nanos: u64,
+    pub duration_nanos: u64,
     /// Remaining passes, including the current one. -1 means looping indefinitely.
     pub remaining_passes: i32,
     /// Effective output gain, from 0 through 100.
@@ -749,13 +805,35 @@ impl SchedulerMachine {
                 return None;
             };
             let (position, remaining_passes, active) = player.project(now);
-            let clip = player.clip.as_ref().filter(|_| active)?;
+            let Some(MediaClip::Wave(clip)) = player.clip.as_ref().filter(|_| active) else {
+                return None;
+            };
             Some(PlayingAudio {
                 player: self.engine.host_handle(object.id),
                 sample_rate_hz: clip.rate,
                 channels: clip.channels,
                 samples: &clip.samples,
                 frame: clip.frame_at(position),
+                remaining_passes,
+                volume: if player.muted { 0 } else { player.volume },
+            })
+        })
+    }
+
+    pub(crate) fn playing_midi(&self, now: u64) -> impl Iterator<Item = PlayingMidi<'_>> {
+        self.engine.objects.iter().filter_map(move |object| {
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (position_nanos, remaining_passes, active) = player.project(now);
+            let Some(MediaClip::Midi(midi)) = player.clip.as_ref().filter(|_| active) else {
+                return None;
+            };
+            Some(PlayingMidi {
+                player: self.engine.host_handle(object.id),
+                smf_bytes: &midi.bytes,
+                position_nanos,
+                duration_nanos: midi.duration_nanos,
                 remaining_passes,
                 volume: if player.muted { 0 } else { player.volume },
             })
@@ -786,7 +864,7 @@ pub(super) fn audio_bytes(objects: &[ObjectRecord]) -> usize {
             let ObjectBody::Player(player) = &object.body else {
                 return None;
             };
-            Some(player.clip.as_ref()?.samples.len() * 2)
+            Some(player.clip.as_ref()?.audio_bytes())
         })
         .sum()
 }
@@ -802,6 +880,16 @@ pub(super) fn allocation_need(
             let len = frame.stack.last().copied().map_or(0, integer).max(0) as usize;
             gc::AllocationNeed::Audio(len.saturating_mul(2))
         }
+        Call::PlayTone => {
+            let duration = frame
+                .stack
+                .len()
+                .checked_sub(2)
+                .and_then(|idx| frame.stack.get(idx))
+                .copied()
+                .map_or(0, integer);
+            gc::AllocationNeed::Audio(tone_sample_count(duration).saturating_mul(2))
+        }
         Call::CreateLocator => {
             let size = frame
                 .stack
@@ -811,8 +899,12 @@ pub(super) fn allocation_need(
                 .unwrap_or(0);
             gc::AllocationNeed::Audio(size.saturating_mul(2))
         }
-        Call::ContentType => gc::AllocationNeed::String(WAV.len() * 2),
-        Call::ContentTypes | Call::Protocols => gc::AllocationNeed::ArrayBatch {
+        Call::ContentType => gc::AllocationNeed::String(WAV.len().max(MIDI.len()) * 2),
+        Call::ContentTypes => gc::AllocationNeed::ArrayBatch {
+            objects: 3,
+            bytes: ArrayKind::Reference.element_bytes() * 2,
+        },
+        Call::Protocols => gc::AllocationNeed::ArrayBatch {
             objects: 2,
             bytes: ArrayKind::Reference.element_bytes(),
         },
@@ -824,16 +916,45 @@ impl IntMachine {
     fn install_player(
         &mut self,
         bytes: &[u8],
+        expected: Option<MediaFormat>,
         source: Option<ObjectId>,
     ) -> Result<Value, StringFault> {
         if self.objects.len() >= self.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
-        let clip = wave::decode(bytes).map_err(|reason| match reason {
-            wave::WaveError::Invalid => UNSUPPORTED,
-            wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-        })?;
-        if audio_bytes(&self.objects) + clip.samples.len() * 2 > wave::MAX_PCM_BYTES {
+        let detected = match expected {
+            Some(format) => Some(format),
+            None if bytes.starts_with(b"RIFF") => Some(MediaFormat::Wave),
+            None if bytes.starts_with(b"MThd") => Some(MediaFormat::Midi),
+            None => None,
+        };
+        let clip = match detected {
+            Some(MediaFormat::Wave) => {
+                MediaClip::Wave(wave::decode(bytes).map_err(|reason| match reason {
+                    wave::WaveError::Invalid => UNSUPPORTED,
+                    wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+                })?)
+            }
+            Some(MediaFormat::Midi) => {
+                MediaClip::Midi(midi::decode(bytes).map_err(|reason| match reason {
+                    midi::MidiError::Invalid => UNSUPPORTED,
+                    midi::MidiError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+                })?)
+            }
+            None => {
+                if let Ok(clip) = wave::decode(bytes) {
+                    MediaClip::Wave(clip)
+                } else {
+                    MediaClip::Midi(midi::decode(bytes).map_err(|reason| match reason {
+                        midi::MidiError::Invalid => UNSUPPORTED,
+                        midi::MidiError::AllocationFailed => {
+                            ExecutionError::AllocationFailed.into()
+                        }
+                    })?)
+                }
+            }
+        };
+        if audio_bytes(&self.objects).saturating_add(clip.audio_bytes()) > wave::MAX_PCM_BYTES {
             return Err(UNSUPPORTED);
         }
         self.objects
@@ -849,7 +970,72 @@ impl IntMachine {
         });
         self.player_objects.push(id);
         self.consume_object_id(id);
+        self.record_non_user_heap_push();
         Ok(Value::Object(id))
+    }
+
+    fn play_tone(
+        &mut self,
+        note: i32,
+        duration_ms: i32,
+        volume: i32,
+        now: u64,
+    ) -> Result<(), StringFault> {
+        if !(0..=127).contains(&note) || duration_ms <= 0 {
+            return Err(INVALID);
+        }
+        let sample_count = tone_sample_count(duration_ms);
+        let freq_hz = 440.0 * 2.0_f64.powf((f64::from(note) - 69.0) / 12.0);
+        let fade_samples = (TONE_SAMPLE_RATE as usize / 200)
+            .max(1)
+            .min(sample_count / 2);
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(sample_count)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        for index in 0..sample_count {
+            let phase = (index as f64) * freq_hz / f64::from(TONE_SAMPLE_RATE);
+            let wave = (2.0 * std::f64::consts::PI * phase).sin();
+            let env = if fade_samples == 0 {
+                1.0
+            } else if index < fade_samples {
+                index as f64 / fade_samples as f64
+            } else if sample_count - 1 - index < fade_samples {
+                (sample_count - 1 - index) as f64 / fade_samples as f64
+            } else {
+                1.0
+            };
+            samples.push((wave * env * 19_000.0) as i16);
+        }
+        let clip = MediaClip::Wave(wave::Clip {
+            rate: TONE_SAMPLE_RATE,
+            channels: 1,
+            samples: samples.into_boxed_slice(),
+        });
+        if self.objects.len() >= self.object_record_limit {
+            return Err(ExecutionError::ObjectLimitExceeded.into());
+        }
+        if audio_bytes(&self.objects).saturating_add(clip.audio_bytes()) > wave::MAX_PCM_BYTES {
+            return Err(UNSUPPORTED);
+        }
+        self.objects
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        let id = self.available_object_id()?;
+        let mut player = Player::new(clip, None);
+        player.volume = volume.clamp(0, 100);
+        player.start(now);
+        self.objects.push(ObjectRecord {
+            id,
+            class: PCM,
+            construction_complete: true,
+            throwable_trace: None,
+            body: ObjectBody::Player(player),
+        });
+        self.player_objects.push(id);
+        self.consume_object_id(id);
+        self.record_non_user_heap_push();
+        Ok(())
     }
 
     fn locator_path(&self, value: Value) -> Result<String, StringFault> {
@@ -875,9 +1061,14 @@ impl IntMachine {
         } else {
             Some(self.string_value(value)?)
         };
-        let supported = match call {
-            Call::ContentTypes => argument.is_none_or(|arg| text_matches(arg, LOCATOR)),
-            Call::Protocols => argument.is_none_or(wav_type),
+        let results: &[&str] = match call {
+            Call::ContentTypes if argument.is_none_or(|arg| text_matches(arg, LOCATOR)) => {
+                &[WAV, MIDI]
+            }
+            Call::Protocols if argument.is_none_or(|arg| wav_type(arg) || midi_type(arg)) => {
+                &[LOCATOR]
+            }
+            Call::ContentTypes | Call::Protocols => &[],
             _ => unreachable!("capability query"),
         };
         let class = self
@@ -885,13 +1076,8 @@ impl IntMachine {
             .class_environment
             .reference_array_of(ClassId::String)
             .expect("String[]");
-        let id = self.allocate_array(class, usize::from(supported))?;
-        if supported {
-            let result = if call == Call::ContentTypes {
-                WAV
-            } else {
-                LOCATOR
-            };
+        let id = self.allocate_array(class, results.len())?;
+        for (slot, result) in results.iter().enumerate() {
             let text = self.media_string(result)?;
             let ObjectBody::ReferenceArray(values) = &mut heap_object_mut(&mut self.objects, id)
                 .expect("String[]")
@@ -899,7 +1085,7 @@ impl IntMachine {
             else {
                 unreachable!("reference array");
             };
-            values[0] = text;
+            values[slot] = text;
         }
         Ok(Value::Object(id))
     }
@@ -933,7 +1119,14 @@ impl IntMachine {
             return Err(WRONG_STATE);
         }
         match call {
-            Call::ContentType => return Ok(Some(Value::Object(self.media_string(WAV)?))),
+            Call::ContentType => {
+                let mime = state
+                    .clip
+                    .as_ref()
+                    .expect("realized player clip")
+                    .content_type();
+                return Ok(Some(Value::Object(self.media_string(mime)?)));
+            }
             Call::GetControl => {
                 if argument == Value::Null {
                     return Err(INVALID);
@@ -1078,10 +1271,24 @@ impl IntMachine {
         Ok(value)
     }
 
+    fn parse_media_mime(&self, value: Value) -> Result<Option<MediaFormat>, StringFault> {
+        if value == Value::Null {
+            return Ok(None);
+        }
+        let text = self.string_value(value)?;
+        if wav_type(text) {
+            Ok(Some(MediaFormat::Wave))
+        } else if midi_type(text) {
+            Ok(Some(MediaFormat::Midi))
+        } else {
+            Err(UNSUPPORTED)
+        }
+    }
+
     fn call_media(
         &mut self,
         call: Call,
-        args: [Value; 3],
+        args: [Value; 4],
         services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Option<Value>, StringFault> {
         let result = match call {
@@ -1089,9 +1296,7 @@ impl IntMachine {
                 if args[0] == Value::Null {
                     return Err(INVALID);
                 }
-                if args[1] != Value::Null && !wav_type(self.string_value(args[1])?) {
-                    return Err(UNSUPPORTED);
-                }
+                self.parse_media_mime(args[1])?;
                 None
             }
             Call::Accumulate => {
@@ -1110,11 +1315,12 @@ impl IntMachine {
                 None
             }
             Call::CreateStream => {
-                let (Value::Object(source), Value::Object(buffer), Value::Int(len)) =
-                    (args[0], args[1], args[2])
+                let (Value::Object(source), mime_value, Value::Object(buffer), Value::Int(len)) =
+                    (args[0], args[1], args[2], args[3])
                 else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
+                let expected = self.parse_media_mime(mime_value)?;
                 let bytes = self
                     .byte_array(buffer)
                     .and_then(|bytes| bytes.get(..usize::try_from(len).ok()?))
@@ -1124,7 +1330,7 @@ impl IntMachine {
                     .try_reserve_exact(bytes.len())
                     .map_err(|_| ExecutionError::AllocationFailed)?;
                 owned.extend(bytes.iter().map(|&byte| byte as u8));
-                Some(self.install_player(&owned, Some(source))?)
+                Some(self.install_player(&owned, expected, Some(source))?)
             }
             Call::CreateLocator => {
                 let path = self.locator_path(args[0])?;
@@ -1139,7 +1345,14 @@ impl IntMachine {
                         _ => error.into(),
                     })?
                     .ok_or(StringFault::Guest(ClassId::IoException))?;
-                Some(self.install_player(&bytes, None)?)
+                Some(self.install_player(&bytes, None, None)?)
+            }
+            Call::PlayTone => {
+                let now = services
+                    .ok_or(ExecutionError::SessionServiceUnavailable)?
+                    .now_nanos();
+                self.play_tone(integer(args[0]), integer(args[1]), integer(args[2]), now)?;
+                None
             }
             Call::ContentTypes | Call::Protocols => Some(self.query_media(call, args[0])?),
             _ => {
@@ -1165,7 +1378,7 @@ impl IntMachine {
     ) -> Step {
         let stack = &self.frames[current].stack;
         let start = stack.len() - call.operands().len();
-        let mut arguments = [Value::Null; 3];
+        let mut arguments = [Value::Null; 4];
         arguments[..call.operands().len()].copy_from_slice(&stack[start..]);
         match self.call_media(call, arguments, services) {
             Ok(result) => {

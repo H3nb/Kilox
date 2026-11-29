@@ -540,6 +540,18 @@ impl<'a> HeadlessSession<'a> {
             .filter(|_| !self.is_paused())
     }
 
+    /// Active Standard MIDI File streams at the current virtual clock instant.
+    pub fn playing_midi(&self) -> impl Iterator<Item = crate::execution::PlayingMidi<'_>> {
+        self.scheduler
+            .playing_midi(self.timeline.now_nanos())
+            .filter(|_| !self.is_paused())
+    }
+
+    /// SHA-256 package digest used to bind durable host storage (`RecordSlot`).
+    pub fn package_digest(&self) -> &[u8; 32] {
+        &self.package_digest
+    }
+
     fn stop_audio(&mut self) {
         self.scheduler.stop_audio(self.timeline.now_nanos());
     }

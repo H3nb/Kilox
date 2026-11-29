@@ -1,7 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP Player clock and recoverable PCM state.
 
-use super::{events::Events, wave::Clip, *};
+use super::{events::Events, midi::MidiClip, wave::Clip, *};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::execution) enum MediaClip {
+    Wave(Clip),
+    Midi(MidiClip),
+}
+
+impl MediaClip {
+    pub fn duration(&self) -> u64 {
+        match self {
+            Self::Wave(clip) => clip.duration(),
+            Self::Midi(clip) => clip.duration(),
+        }
+    }
+
+    pub fn audio_bytes(&self) -> usize {
+        match self {
+            Self::Wave(clip) => clip.samples.len() * 2,
+            Self::Midi(clip) => clip.bytes.len(),
+        }
+    }
+
+    pub fn content_type(&self) -> &'static str {
+        match self {
+            Self::Wave(_) => super::WAV,
+            Self::Midi(_) => super::MIDI,
+        }
+    }
+
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Wave(clip) => clip.valid(),
+            Self::Midi(clip) => clip.valid(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -29,7 +65,7 @@ impl Phase {
 pub(in crate::execution) struct Player {
     pub(super) phase: Phase,
     pub source: Option<ObjectId>,
-    pub(super) clip: Option<Clip>,
+    pub(super) clip: Option<MediaClip>,
     pub position: u64,
     pub anchor: u64,
     pub loops: i32,
@@ -40,7 +76,7 @@ pub(in crate::execution) struct Player {
 }
 
 impl Player {
-    pub(super) fn new(clip: Clip, source: Option<ObjectId>) -> Self {
+    pub(super) fn new(clip: MediaClip, source: Option<ObjectId>) -> Self {
         Self {
             phase: Phase::Unrealized,
             source,
@@ -56,7 +92,7 @@ impl Player {
     }
 
     pub fn duration(&self) -> u64 {
-        self.clip.as_ref().map_or(0, Clip::duration)
+        self.clip.as_ref().map_or(0, MediaClip::duration)
     }
 
     fn available_time(&self, duration: u64) -> Option<u128> {
@@ -219,10 +255,13 @@ pub(in crate::execution) fn encode(
     if player.phase == Phase::Closed {
         return Ok(());
     }
-    let clip = player
+    let MediaClip::Wave(clip) = player
         .clip
         .as_ref()
-        .ok_or(CheckpointError::InvalidObjectGraph)?;
+        .ok_or(CheckpointError::InvalidObjectGraph)?
+    else {
+        return Err(CheckpointError::InvalidObjectGraph);
+    };
     writer.object_id(player.source.unwrap_or(ObjectId(0)))?;
     writer.u64(player.position)?;
     writer.u64(player.anchor)?;
@@ -300,11 +339,11 @@ pub(in crate::execution) fn decode(
         volume,
         muted,
         events,
-        clip: Some(Clip {
+        clip: Some(MediaClip::Wave(Clip {
             rate,
             channels,
             samples: pcm.into_boxed_slice(),
-        }),
+        })),
     };
     if player.valid() {
         Ok(player)
@@ -335,11 +374,11 @@ mod tests {
     #[test]
     fn stopped_player_keeps_its_offset_and_remaining_passes() {
         let mut player = Player::new(
-            Clip {
+            MediaClip::Wave(Clip {
                 rate: 1_000,
                 channels: 1,
                 samples: Box::new([123, 456]),
-            },
+            }),
             None,
         );
         player.loops = 2;

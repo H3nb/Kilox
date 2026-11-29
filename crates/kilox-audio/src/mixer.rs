@@ -1,0 +1,503 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Real-time mixer state, linear PCM resampler, and SF2 MIDI voice management.
+
+use std::io::Cursor;
+use std::sync::{Arc, Mutex};
+
+use rustysynth::{MidiFile, MidiFileSequencer, Synthesizer, SynthesizerSettings};
+
+use crate::{MidiVoiceInput, PcmVoiceInput, SoundBank};
+
+const MAX_SEEK_CATCHUP_BLOCKS: usize = 4_096;
+const SYNTH_BLOCK_FRAMES: usize = 64;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PcmFingerprint {
+    sample_rate_hz: u32,
+    channels: u16,
+    len: usize,
+    edge_samples: [i16; 2],
+}
+
+impl PcmFingerprint {
+    fn of(voice: &PcmVoiceInput<'_>) -> Self {
+        let first = voice.samples.first().copied().unwrap_or(0);
+        let last = voice.samples.last().copied().unwrap_or(0);
+        Self {
+            sample_rate_hz: voice.sample_rate_hz,
+            channels: voice.channels,
+            len: voice.samples.len(),
+            edge_samples: [first, last],
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MidiFingerprint {
+    len: usize,
+    duration_nanos: u64,
+    fnv64: u64,
+}
+
+impl MidiFingerprint {
+    fn of(voice: &MidiVoiceInput<'_>) -> Self {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for &byte in voice.smf_bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        Self {
+            len: voice.smf_bytes.len(),
+            duration_nanos: voice.duration_nanos,
+            fnv64: hash,
+        }
+    }
+}
+
+struct ActivePcm {
+    handle: u64,
+    fingerprint: PcmFingerprint,
+    samples: Arc<[i16]>,
+    cursor_fp: f64,
+    last_vm_frame: usize,
+    last_vm_remaining: i32,
+    remaining_passes: i32,
+    volume: i32,
+    finished: bool,
+}
+
+impl ActivePcm {
+    fn frames(&self) -> usize {
+        self.samples.len() / usize::from(self.fingerprint.channels.max(1))
+    }
+
+    fn update_from(&mut self, voice: &PcmVoiceInput<'_>) {
+        self.volume = voice.volume.clamp(0, 100);
+        self.remaining_passes = voice.remaining_passes;
+        let frames = self.frames();
+        if frames == 0 {
+            self.finished = true;
+            return;
+        }
+        let drift = (self.cursor_fp as isize - voice.frame as isize).unsigned_abs();
+        let threshold = (self.fingerprint.sample_rate_hz as usize / 10).max(256);
+        let wrapped_new_pass =
+            voice.remaining_passes != self.last_vm_remaining && voice.frame < self.last_vm_frame;
+        if !wrapped_new_pass && drift > threshold {
+            self.cursor_fp = (voice.frame.min(frames - 1)) as f64;
+            self.finished = false;
+        }
+        self.last_vm_frame = voice.frame;
+        self.last_vm_remaining = voice.remaining_passes;
+    }
+
+    fn mix_into(&mut self, output_rate_hz: u32, left: &mut [f32], right: &mut [f32]) {
+        if self.finished || self.volume <= 0 || self.remaining_passes == 0 {
+            return;
+        }
+        let channels = usize::from(self.fingerprint.channels);
+        let frames = self.frames();
+        if !matches!(channels, 1 | 2) || frames == 0 {
+            self.finished = true;
+            return;
+        }
+        let step = f64::from(self.fingerprint.sample_rate_hz) / f64::from(output_rate_hz);
+        let gain = (self.volume as f32 / 100.0) * (1.0 / 32_768.0);
+        for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
+            let cur_idx = self.cursor_fp.floor() as usize;
+            if cur_idx >= frames {
+                if self.remaining_passes == -1 {
+                    self.cursor_fp %= frames as f64;
+                } else if self.remaining_passes > 1 {
+                    self.remaining_passes -= 1;
+                    self.cursor_fp %= frames as f64;
+                } else {
+                    self.finished = true;
+                    break;
+                }
+            }
+            let idx0 = (self.cursor_fp.floor() as usize).min(frames - 1);
+            let frac = (self.cursor_fp - idx0 as f64) as f32;
+            let idx1 = if idx0 + 1 < frames {
+                idx0 + 1
+            } else if self.remaining_passes == -1 || self.remaining_passes > 1 {
+                0
+            } else {
+                idx0
+            };
+            let (l, r) = if channels == 1 {
+                let s0 = f32::from(self.samples[idx0]);
+                let s1 = f32::from(self.samples[idx1]);
+                let sample = (s0 + (s1 - s0) * frac) * gain;
+                (sample, sample)
+            } else {
+                let l0 = f32::from(self.samples[idx0 * 2]);
+                let r0 = f32::from(self.samples[idx0 * 2 + 1]);
+                let l1 = f32::from(self.samples[idx1 * 2]);
+                let r1 = f32::from(self.samples[idx1 * 2 + 1]);
+                (
+                    (l0 + (l1 - l0) * frac) * gain,
+                    (r0 + (r1 - r0) * frac) * gain,
+                )
+            };
+            *l_slot += l;
+            *r_slot += r;
+            self.cursor_fp += step;
+            if self.cursor_fp >= frames as f64 {
+                if self.remaining_passes == -1 {
+                    self.cursor_fp %= frames as f64;
+                } else if self.remaining_passes > 1 {
+                    self.remaining_passes -= 1;
+                    self.cursor_fp %= frames as f64;
+                } else {
+                    self.finished = true;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+struct ActiveMidi {
+    handle: u64,
+    fingerprint: MidiFingerprint,
+    midi: Arc<MidiFile>,
+    sequencer: MidiFileSequencer,
+    remaining_passes: i32,
+    volume: i32,
+    last_position_nanos: u64,
+    synth_sample_rate: u32,
+    finished: bool,
+}
+
+impl ActiveMidi {
+    fn new(voice: &MidiVoiceInput<'_>, bank: &SoundBank, output_rate_hz: u32) -> Option<Self> {
+        let fingerprint = MidiFingerprint::of(voice);
+        let mut cursor = Cursor::new(voice.smf_bytes);
+        let midi = Arc::new(MidiFile::new(&mut cursor).ok()?);
+        let synth_rate = output_rate_hz.clamp(16_000, 192_000);
+        let settings = SynthesizerSettings::new(synth_rate as i32);
+        let synth = Synthesizer::new(&bank.font, &settings).ok()?;
+        let mut sequencer = MidiFileSequencer::new(synth);
+        let infinite = voice.remaining_passes == -1;
+        sequencer.play(&midi, infinite);
+        if voice.position_nanos > 20_000_000 {
+            advance_sequencer_silently(&mut sequencer, synth_rate, voice.position_nanos);
+        }
+        Some(Self {
+            handle: voice.handle,
+            fingerprint,
+            midi,
+            sequencer,
+            remaining_passes: voice.remaining_passes,
+            volume: voice.volume.clamp(0, 100),
+            last_position_nanos: voice.position_nanos,
+            synth_sample_rate: synth_rate,
+            finished: false,
+        })
+    }
+
+    fn update_from(&mut self, voice: &MidiVoiceInput<'_>) {
+        self.volume = voice.volume.clamp(0, 100);
+        let infinite = voice.remaining_passes == -1;
+        if !infinite && self.remaining_passes == -1 {
+            self.sequencer.play(&self.midi, false);
+        } else if infinite && self.remaining_passes != -1 {
+            self.sequencer.play(&self.midi, true);
+        }
+        self.remaining_passes = voice.remaining_passes;
+        // Detect explicit guest backward seek (not a natural loop wrap).
+        let seeked_backward = voice.position_nanos + 50_000_000 < self.last_position_nanos
+            && self.last_position_nanos + 50_000_000 < voice.duration_nanos;
+        if seeked_backward {
+            self.sequencer.play(&self.midi, infinite);
+            if voice.position_nanos > 20_000_000 {
+                advance_sequencer_silently(
+                    &mut self.sequencer,
+                    self.synth_sample_rate,
+                    voice.position_nanos,
+                );
+            }
+            self.finished = false;
+        }
+        self.last_position_nanos = voice.position_nanos;
+    }
+
+    fn mix_into(
+        &mut self,
+        scratch_left: &mut [f32],
+        scratch_right: &mut [f32],
+        out_left: &mut [f32],
+        out_right: &mut [f32],
+    ) {
+        if self.finished {
+            return;
+        }
+        let infinite = self.remaining_passes == -1;
+        if !infinite && self.sequencer.end_of_sequence() {
+            if self.remaining_passes > 1 {
+                self.remaining_passes -= 1;
+                self.sequencer.play(&self.midi, false);
+            } else {
+                self.finished = true;
+                return;
+            }
+        }
+        self.sequencer.render(scratch_left, scratch_right);
+        if self.volume > 0 {
+            let gain = self.volume as f32 / 100.0;
+            for ((dl, dr), (&sl, &sr)) in out_left
+                .iter_mut()
+                .zip(out_right.iter_mut())
+                .zip(scratch_left.iter().zip(scratch_right.iter()))
+            {
+                *dl += sl * gain;
+                *dr += sr * gain;
+            }
+        }
+    }
+}
+
+fn advance_sequencer_silently(sequencer: &mut MidiFileSequencer, rate: u32, nanos: u64) {
+    let target_frames = (u128::from(nanos) * u128::from(rate) / 1_000_000_000u128) as usize;
+    let blocks = (target_frames / SYNTH_BLOCK_FRAMES).min(MAX_SEEK_CATCHUP_BLOCKS);
+    let mut dummy_l = [0.0f32; SYNTH_BLOCK_FRAMES];
+    let mut dummy_r = [0.0f32; SYNTH_BLOCK_FRAMES];
+    for _ in 0..blocks {
+        sequencer.render(&mut dummy_l, &mut dummy_r);
+    }
+}
+
+pub(crate) struct MixerState {
+    output_sample_rate_hz: u32,
+    pcm: Vec<ActivePcm>,
+    midi: Vec<ActiveMidi>,
+    mix_left: Vec<f32>,
+    mix_right: Vec<f32>,
+    voice_left: Vec<f32>,
+    voice_right: Vec<f32>,
+}
+
+impl MixerState {
+    pub(crate) fn new(output_sample_rate_hz: u32) -> Self {
+        Self {
+            output_sample_rate_hz,
+            pcm: Vec::new(),
+            midi: Vec::new(),
+            mix_left: Vec::new(),
+            mix_right: Vec::new(),
+            voice_left: Vec::new(),
+            voice_right: Vec::new(),
+        }
+    }
+
+    fn render_stereo(&mut self, frames: usize) {
+        self.mix_left.clear();
+        self.mix_left.resize(frames, 0.0);
+        self.mix_right.clear();
+        self.mix_right.resize(frames, 0.0);
+        if self.voice_left.len() < frames {
+            self.voice_left.resize(frames, 0.0);
+            self.voice_right.resize(frames, 0.0);
+        }
+
+        let rate = self.output_sample_rate_hz;
+        for voice in &mut self.pcm {
+            voice.mix_into(
+                rate,
+                &mut self.mix_left[..frames],
+                &mut self.mix_right[..frames],
+            );
+        }
+        let vl = &mut self.voice_left[..frames];
+        let vr = &mut self.voice_right[..frames];
+        for voice in &mut self.midi {
+            voice.mix_into(
+                vl,
+                vr,
+                &mut self.mix_left[..frames],
+                &mut self.mix_right[..frames],
+            );
+        }
+    }
+}
+
+pub(crate) fn sync_voices(
+    state: &Arc<Mutex<MixerState>>,
+    output_rate_hz: u32,
+    bank: Option<&SoundBank>,
+    pcm_inputs: &[PcmVoiceInput<'_>],
+    midi_inputs: &[MidiVoiceInput<'_>],
+) {
+    if pcm_inputs.is_empty() && midi_inputs.is_empty() {
+        let mut guard = state.lock().expect("audio mixer lock");
+        guard.pcm.clear();
+        guard.midi.clear();
+        return;
+    }
+
+    // Identify which voices are already live to avoid rebuilding buffers or parsing MIDI under lock.
+    let (new_pcm_indices, new_midi_indices) = {
+        let guard = state.lock().expect("audio mixer lock");
+        let new_pcm: Vec<usize> = pcm_inputs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, v)| {
+                let fp = PcmFingerprint::of(v);
+                (!guard
+                    .pcm
+                    .iter()
+                    .any(|active| active.handle == v.handle && active.fingerprint == fp))
+                .then_some(idx)
+            })
+            .collect();
+        let new_midi: Vec<usize> = midi_inputs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, v)| {
+                let fp = MidiFingerprint::of(v);
+                (!guard
+                    .midi
+                    .iter()
+                    .any(|active| active.handle == v.handle && active.fingerprint == fp))
+                .then_some(idx)
+            })
+            .collect();
+        (new_pcm, new_midi)
+    };
+
+    let mut prepared_pcm = Vec::with_capacity(new_pcm_indices.len());
+    for idx in new_pcm_indices {
+        let voice = &pcm_inputs[idx];
+        prepared_pcm.push(ActivePcm {
+            handle: voice.handle,
+            fingerprint: PcmFingerprint::of(voice),
+            samples: Arc::from(voice.samples),
+            cursor_fp: voice.frame as f64,
+            last_vm_frame: voice.frame,
+            last_vm_remaining: voice.remaining_passes,
+            remaining_passes: voice.remaining_passes,
+            volume: voice.volume.clamp(0, 100),
+            finished: false,
+        });
+    }
+
+    let mut prepared_midi = Vec::with_capacity(new_midi_indices.len());
+    if let Some(bank) = bank {
+        for idx in new_midi_indices {
+            if let Some(active) = ActiveMidi::new(&midi_inputs[idx], bank, output_rate_hz) {
+                prepared_midi.push(active);
+            }
+        }
+    }
+
+    let mut guard = state.lock().expect("audio mixer lock");
+    guard.pcm.retain(|active| {
+        pcm_inputs
+            .iter()
+            .any(|v| v.handle == active.handle && PcmFingerprint::of(v) == active.fingerprint)
+    });
+    for active in &mut guard.pcm {
+        if let Some(v) = pcm_inputs.iter().find(|v| v.handle == active.handle) {
+            active.update_from(v);
+        }
+    }
+    for item in prepared_pcm {
+        if !guard.pcm.iter().any(|a| a.handle == item.handle) {
+            guard.pcm.push(item);
+        }
+    }
+
+    guard.midi.retain(|active| {
+        midi_inputs
+            .iter()
+            .any(|v| v.handle == active.handle && MidiFingerprint::of(v) == active.fingerprint)
+    });
+    for active in &mut guard.midi {
+        if let Some(v) = midi_inputs.iter().find(|v| v.handle == active.handle) {
+            active.update_from(v);
+        }
+    }
+    for item in prepared_midi {
+        if !guard.midi.iter().any(|a| a.handle == item.handle) {
+            guard.midi.push(item);
+        }
+    }
+}
+
+/// Thread-safe audio stream renderer consumed by host audio output callbacks.
+#[derive(Clone)]
+pub struct AudioRenderer {
+    state: Arc<Mutex<MixerState>>,
+}
+
+impl AudioRenderer {
+    pub(crate) fn new(state: Arc<Mutex<MixerState>>) -> Self {
+        Self { state }
+    }
+
+    /// Renders interleaved `f32` audio samples (`-1.0..=1.0`) across `channels` (1 or 2+).
+    pub fn render_interleaved_f32(&self, output: &mut [f32], channels: usize) {
+        if channels == 0 || output.is_empty() {
+            return;
+        }
+        let frames = output.len() / channels;
+        if frames == 0 {
+            output.fill(0.0);
+            return;
+        }
+        let mut guard = self.state.lock().expect("audio renderer lock");
+        guard.render_stereo(frames);
+        write_stereo_channels(
+            &guard.mix_left[..frames],
+            &guard.mix_right[..frames],
+            output,
+            channels,
+        );
+    }
+
+    /// Renders interleaved signed 16-bit PCM samples across `channels`.
+    pub fn render_interleaved_i16(&self, output: &mut [i16], channels: usize) {
+        if channels == 0 || output.is_empty() {
+            return;
+        }
+        let frames = output.len() / channels;
+        if frames == 0 {
+            output.fill(0);
+            return;
+        }
+        let mut guard = self.state.lock().expect("audio renderer lock");
+        guard.render_stereo(frames);
+        for frame in 0..frames {
+            let l = (guard.mix_left[frame].clamp(-1.0, 1.0) * 32_767.0) as i16;
+            let r = (guard.mix_right[frame].clamp(-1.0, 1.0) * 32_767.0) as i16;
+            let base = frame * channels;
+            if channels == 1 {
+                output[base] = ((i32::from(l) + i32::from(r)) / 2) as i16;
+            } else {
+                output[base] = l;
+                output[base + 1] = r;
+                for extra in &mut output[base + 2..base + channels] {
+                    *extra = 0;
+                }
+            }
+        }
+    }
+}
+
+fn write_stereo_channels(left: &[f32], right: &[f32], output: &mut [f32], channels: usize) {
+    for (frame, (&l, &r)) in left.iter().zip(right.iter()).enumerate() {
+        let base = frame * channels;
+        let cl = l.clamp(-1.0, 1.0);
+        let cr = r.clamp(-1.0, 1.0);
+        if channels == 1 {
+            output[base] = (cl + cr) * 0.5;
+        } else {
+            output[base] = cl;
+            output[base + 1] = cr;
+            for extra in &mut output[base + 2..base + channels] {
+                *extra = 0.0;
+            }
+        }
+    }
+}
