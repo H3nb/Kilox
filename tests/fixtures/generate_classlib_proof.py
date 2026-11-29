@@ -33,18 +33,50 @@ public abstract class Displayable {
     Displayable() {}
     public int getWidth() { return 0; }
     public int getHeight() { return 0; }
+    public boolean isShown() { return false; }
+    public String getTitle() { return null; }
+    public void setTitle(String s) {}
+    public Ticker getTicker() { return null; }
+    public void setTicker(Ticker ticker) {}
     public void addCommand(Command cmd) {}
+    public void removeCommand(Command cmd) {}
     public void setCommandListener(CommandListener l) {}
 }
 """,
     "javax/microedition/lcdui/Canvas.java": """// SPDX-License-Identifier: GPL-3.0-only
 package javax.microedition.lcdui;
 public abstract class Canvas extends Displayable {
+    public static final int UP = 1;
+    public static final int LEFT = 2;
+    public static final int RIGHT = 5;
+    public static final int DOWN = 6;
+    public static final int FIRE = 8;
     protected Canvas() {}
     public void setFullScreenMode(boolean mode) {}
+    public String getKeyName(int keyCode) { return ""; }
     protected abstract void paint(Graphics g);
     protected void keyPressed(int keyCode) {}
     public final void repaint() {}
+}
+""",
+    "javax/microedition/lcdui/Command.java": """// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.lcdui;
+public class Command {
+    public static final int SCREEN = 1;
+    public static final int BACK = 2;
+    public static final int CANCEL = 3;
+    public static final int OK = 4;
+    public Command(String label, int commandType, int priority) {}
+}
+""",
+    "javax/microedition/lcdui/Form.java": """// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.lcdui;
+public class Form extends Screen {
+    public Form(String title) {}
+    public int append(Item item) { return 0; }
+    public int append(String text) { return 0; }
+    public Item get(int itemNum) { return null; }
+    public int size() { return 0; }
 }
 """,
     "javax/microedition/lcdui/Display.java": """// SPDX-License-Identifier: GPL-3.0-only
@@ -120,10 +152,53 @@ public interface Runnable {
 package java.lang;
 public class Thread implements Runnable {
     public Thread() {}
+    public Thread(String name) {}
+    public Thread(Runnable target, String name) {}
     public void start() {}
     public void run() {}
     public final void join() throws InterruptedException {}
     public static int activeCount() { return 0; }
+}
+""",
+    "java/io/InputStream.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.io;
+public abstract class InputStream {
+    public abstract int read() throws IOException;
+    public int read(byte[] b) throws IOException { return 0; }
+    public int read(byte[] b, int off, int len) throws IOException { return 0; }
+    public void close() throws IOException {}
+}
+""",
+    "java/io/ByteArrayInputStream.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.io;
+public class ByteArrayInputStream extends InputStream {
+    public ByteArrayInputStream(byte[] buf) {}
+    public int read() { return -1; }
+}
+""",
+    "java/io/Reader.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.io;
+public abstract class Reader {
+    public int read() throws IOException { return -1; }
+    public abstract int read(char[] cbuf, int off, int len) throws IOException;
+    public abstract void close() throws IOException;
+}
+""",
+    "java/io/InputStreamReader.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.io;
+public class InputStreamReader extends Reader {
+    public InputStreamReader(InputStream in) {}
+    public InputStreamReader(InputStream in, String enc) throws UnsupportedEncodingException {}
+    public int read(char[] cbuf, int off, int len) throws IOException { return -1; }
+    public boolean ready() throws IOException { return false; }
+    public void close() throws IOException {}
+}
+""",
+    "javax/microedition/io/HttpConnection.java": """// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.io;
+import java.io.IOException;
+public interface HttpConnection {
+    void close() throws IOException;
 }
 """,
     "java/lang/IllegalMonitorStateException.java": """// SPDX-License-Identifier: GPL-3.0-only
@@ -192,10 +267,14 @@ package java.lang;
 import java.io.UnsupportedEncodingException;
 public final class String {
     public String() {}
+    public String(char[] value, int offset, int count) {}
     public String(byte[] bytes, String enc) throws UnsupportedEncodingException {}
     public String(byte[] bytes, int off, int len, String enc) throws UnsupportedEncodingException {}
     public int length() { return 0; }
     public char charAt(int index) { return 0; }
+    public void getChars(int srcBegin, int srcEnd, char[] dst, int dstBegin) {}
+    public String substring(int beginIndex) { return ""; }
+    public String substring(int beginIndex, int endIndex) { return ""; }
     public boolean startsWith(String prefix) { return false; }
     public byte[] getBytes(String enc) throws UnsupportedEncodingException { return null; }
 }
@@ -205,11 +284,13 @@ package java.lang;
 public final class StringBuffer {
     public StringBuffer() {}
     public StringBuffer(int capacity) {}
+    public StringBuffer(String str) {}
     public StringBuffer append(String s) { return this; }
     public StringBuffer append(char c) { return this; }
     public StringBuffer append(int i) { return this; }
     public StringBuffer append(float f) { return this; }
     public StringBuffer append(double d) { return this; }
+    public StringBuffer insert(int offset, int i) { return this; }
     public String toString() { return ""; }
 }
 """,
@@ -222,6 +303,7 @@ public final class System {
     public static long currentTimeMillis() { return 0L; }
     public static void arraycopy(Object src, int srcPos, Object dest, int destPos, int length) {}
     public static void gc() {}
+    public static void exit(int status) {}
 }
 """,
     "javax/microedition/lcdui/Image.java": """// SPDX-License-Identifier: GPL-3.0-only
@@ -229,10 +311,12 @@ package javax.microedition.lcdui;
 public class Image {
     Image() {}
     public static Image createImage(int width, int height) { return null; }
+    public static Image createImage(Image source) { return null; }
     public static Image createImage(byte[] data, int offset, int length) { return null; }
     public Graphics getGraphics() { return null; }
     public int getWidth() { return 0; }
     public int getHeight() { return 0; }
+    public boolean isMutable() { return false; }
 }
 """,
     "javax/microedition/lcdui/Graphics.java": """// SPDX-License-Identifier: GPL-3.0-only
@@ -242,7 +326,9 @@ public class Graphics {
     public static final int LEFT = 4;
     Graphics() {}
     public void setColor(int rgb) {}
+    public int getDisplayColor(int color) { return color; }
     public void fillRect(int x, int y, int width, int height) {}
+    public void drawImage(Image img, int x, int y, int anchor) {}
     public int getClipX() { return 0; }
     public int getClipY() { return 0; }
     public int getClipWidth() { return 0; }
@@ -294,6 +380,7 @@ def main() -> int:
             JAVA_DIR / "ClasslibGameMidlet.java",
             JAVA_DIR / "ClasslibNokiaMidlet.java",
             JAVA_DIR / "ClasslibCompatMidlet.java",
+            JAVA_DIR / "PaketA3CompatMidlet.java",
         ]
         cmd = [
             "javac",
@@ -410,7 +497,38 @@ def main() -> int:
                 info.create_system = 0
                 zf.writestr(info, payload, compress_type=ZIP_STORED)
 
-    print("Generated ClasslibCoreProof.class, classlib-game-48_0.jar, classlib-nokia-48_0.jar, and classlib-compat-48_0.jar")
+        # 5. Paket A3 compatibility proof MIDlet JAR
+        paket_a3_manifest = (
+            "Manifest-Version: 1.0\r\n"
+            "MIDlet-Name: PaketA3CompatDemo\r\n"
+            "MIDlet-Version: 1.0.0\r\n"
+            "MIDlet-Vendor: Kilox\r\n"
+            "MicroEdition-Configuration: CLDC-1.1\r\n"
+            "MicroEdition-Profile: MIDP-2.0\r\n"
+            "MIDlet-1: PaketA3Compat, , PaketA3CompatMidlet\r\n"
+            "\r\n"
+        ).encode("utf-8")
+        paket_a3_jar = FIXTURES_DIR / "paket-a3-compat-48_0.jar"
+        with ZipFile(paket_a3_jar, "w", allowZip64=False) as zf:
+            paket_a3_entries = [
+                ("META-INF/MANIFEST.MF", paket_a3_manifest),
+                *(
+                    (
+                        cls.name,
+                        build_classlib.normalize_classfile(cls.read_bytes(), cls.name),
+                    )
+                    for cls in sorted(out_dir.glob("PaketA3CompatMidlet*.class"))
+                ),
+            ]
+            for name, payload in paket_a3_entries:
+                info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.create_system = 0
+                zf.writestr(info, payload, compress_type=ZIP_STORED)
+
+    print(
+        "Generated ClasslibCoreProof.class, classlib-game-48_0.jar, classlib-nokia-48_0.jar, "
+        "classlib-compat-48_0.jar, and paket-a3-compat-48_0.jar"
+    )
     return 0
 
 

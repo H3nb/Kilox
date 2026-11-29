@@ -19,6 +19,10 @@ impl IntMachine {
         Self {
             ui: self.ui.clone(),
             program: self.program.clone(),
+            uses_media: self.uses_media,
+            uses_byte_io: self.uses_byte_io,
+            incomplete_cleanup_always: self.incomplete_cleanup_always,
+            call_site_flags: self.call_site_flags.clone(),
             frames: self.frames.clone(),
             frame_scratch: Vec::new(),
             has_synchronized_instance_methods: self.has_synchronized_instance_methods,
@@ -246,8 +250,51 @@ impl IntMachine {
             .collect();
         let has_pending_class_init = !class_initialization.is_empty();
         let literal_count = program.string_literals.len();
+        let uses_media = media::uses(&program);
+        let uses_http = http_connection::uses(&program);
+        let uses_byte_io = byte_io::uses(&program);
+        let incomplete_cleanup_always = uses_strings(&program)
+            || string_buffer::uses(&program)
+            || random::has_state_field(&program.fields)
+            || uses_http
+            || uses_byte_io
+            || byte_input::uses(&program);
+        let call_site_flags = program
+            .call_sites
+            .iter()
+            .map(|site| {
+                let mut flags = 0u8;
+                if uses_http
+                    && site.targets.iter().any(|&(_, target)| {
+                        program
+                            .methods
+                            .get(target)
+                            .and_then(http_connection::native_call)
+                            .is_some()
+                    })
+                {
+                    flags |= CALL_SITE_MAY_HTTP;
+                }
+                if uses_byte_io
+                    && site.targets.iter().any(|&(_, target)| {
+                        program
+                            .methods
+                            .get(target)
+                            .and_then(byte_io::native_call)
+                            .is_some()
+                    })
+                {
+                    flags |= CALL_SITE_MAY_BYTE_IO;
+                }
+                flags
+            })
+            .collect();
         Self {
             program,
+            uses_media,
+            uses_byte_io,
+            incomplete_cleanup_always,
+            call_site_flags,
             frames: Vec::new(),
             frame_scratch: Vec::new(),
             has_synchronized_instance_methods,
@@ -259,7 +306,7 @@ impl IntMachine {
             object_record_limit,
             next_object_id: 1,
             incomplete_scan_from: 1,
-            incomplete_clean: false,
+            incomplete_clean: true,
             ui: None,
             static_fields,
             class_initialization,
@@ -446,15 +493,13 @@ impl IntMachine {
     ) -> Result<ObjectId, ExecutionError> {
         self.array_allocation_budget(ArrayKind::Byte, values.len())?;
         let id = self.available_object_id()?;
-        self.objects.push(ObjectRecord {
+        self.push_non_user_object(ObjectRecord {
             id,
             class: ClassId::ByteArray,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::ByteArray(values.into_boxed_slice()),
         });
-        self.consume_object_id(id);
-        self.record_non_user_heap_push();
         Ok(id)
     }
 
@@ -467,15 +512,13 @@ impl IntMachine {
         self.array_allocation_budget(kind, length)?;
         let body = multi_array::zeroed_body(kind, length)?;
         let id = self.available_object_id()?;
-        self.objects.push(ObjectRecord {
+        self.push_non_user_object(ObjectRecord {
             id,
             class,
             construction_complete: true,
             throwable_trace: None,
             body,
         });
-        self.consume_object_id(id);
-        self.record_non_user_heap_push();
         Ok(id)
     }
 
@@ -933,6 +976,33 @@ impl IntMachine {
         }
     }
 
+    pub(super) fn push_non_user_object(&mut self, record: ObjectRecord) {
+        let id = record.id;
+        let complete = record.construction_complete;
+        debug_assert!(!matches!(record.class, ClassId::User(_)));
+        self.objects.push(record);
+        self.consume_object_id(id);
+        self.record_non_user_heap_push();
+        if complete && self.incomplete_scan_from == id.0 {
+            self.incomplete_scan_from = self.next_object_id;
+        }
+    }
+
+    pub(super) fn advance_incomplete_scan_after_complete(&mut self, id: ObjectId) {
+        if self.incomplete_scan_from != id.0 {
+            return;
+        }
+        let start = self.objects.partition_point(|record| record.id.0 <= id.0);
+        if let Some(next) = self.objects[start..]
+            .iter()
+            .find(|record| !record.construction_complete)
+        {
+            self.incomplete_scan_from = next.id.0;
+        } else {
+            self.incomplete_scan_from = self.next_object_id;
+        }
+    }
+
     pub(super) fn refresh_class_init_flags(&mut self) {
         self.has_pending_class_init = self.class_initialization.values().any(|status| {
             matches!(
@@ -959,12 +1029,12 @@ impl IntMachine {
             && (returning
                 .stack
                 .iter()
-                .any(|v| matches!(v, Value::UninitializedObject(_)))
+                .any(|v| matches!(v, Value::UninitializedObject(_) | Value::Object(_)))
                 || returning
                     .locals
                     .iter()
                     .flatten()
-                    .any(|v| matches!(v, Value::UninitializedObject(_))))
+                    .any(|v| matches!(v, Value::UninitializedObject(_) | Value::Object(_))))
         {
             self.incomplete_clean = false;
         }
@@ -2521,9 +2591,16 @@ impl IntMachine {
                 }
                 let slot = field.slot;
                 let normalized = field.normalize_store_value(value);
-                self.objects[object_idx]
+                let cell = &mut self.objects[object_idx]
                     .instance_fields_mut()
-                    .expect("validated instance field")[slot] = normalized;
+                    .expect("validated instance field")[slot];
+                if self.incomplete_clean
+                    && self.incomplete_scan_from < self.next_object_id
+                    && matches!(*cell, Value::Object(_))
+                {
+                    self.incomplete_clean = false;
+                }
+                *cell = normalized;
                 let frame = &mut self.frames[current];
                 frame.stack.truncate(receiver_index);
                 frame.position += 1;
@@ -2670,6 +2747,7 @@ impl IntMachine {
                     debug_assert_eq!(object.class, method.owner);
                     debug_assert!(!object.construction_complete);
                     object.construction_complete = true;
+                    self.advance_incomplete_scan_after_complete(id);
                     for frame in &mut self.frames {
                         promote_frame_reference(frame, id);
                     }
@@ -2839,12 +2917,15 @@ impl IntMachine {
             let mut arguments = [Value::Null; 2];
             arguments[..count].copy_from_slice(&stack[start..]);
             let result = match instruction.op {
-                Op::DoubleText(call) => self.call_double_text(call, arguments[0]),
-                Op::FloatText(_) => self.call_float_text(arguments[0]),
+                Op::DoubleText(call) => self.call_double_text(call, arguments[0]).map(Some),
+                Op::FloatText(_) => self.call_float_text(arguments[0]).map(Some),
                 Op::ScalarBits(call) => self
                     .call_scalar_bits(call, arguments[0])
+                    .map(Some)
                     .map_err(StringFault::Host),
-                Op::BoxedIntegral(call) => self.call_boxed_integral(call, &arguments[..count]),
+                Op::BoxedIntegral(call) => self
+                    .call_boxed_integral(call, &arguments[..count])
+                    .map(Some),
                 Op::SystemCall(call) => self.call_system(call, arguments[0]),
                 _ => unreachable!(),
             };
@@ -2860,7 +2941,9 @@ impl IntMachine {
             };
             let frame = &mut self.frames[current];
             frame.stack.truncate(start);
-            frame.stack.push(value);
+            if let Some(value) = value {
+                frame.stack.push(value);
+            }
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
@@ -2953,7 +3036,10 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidConstructorState);
                 return Step::Failed(ExecutionError::InvalidConstructorState);
             };
-            let target = if constructor == ThreadConstructor::Runnable {
+            let target = if matches!(
+                constructor,
+                ThreadConstructor::Runnable | ThreadConstructor::RunnableNamed
+            ) {
                 match self.frames[current].locals.get(1).copied().flatten() {
                     Some(target) => target,
                     None => {
@@ -3286,6 +3372,12 @@ impl IntMachine {
                         else {
                             unreachable!("verified reference array")
                         };
+                        if self.incomplete_clean
+                            && self.incomplete_scan_from < self.next_object_id
+                            && values[index].0 != 0
+                        {
+                            self.incomplete_clean = false;
+                        }
                         values[index] = value;
                     } else {
                         let body = &mut heap_object_mut(&mut self.objects, id)
@@ -3383,7 +3475,6 @@ impl IntMachine {
 
         let check_incomplete =
             self.incomplete_clean && self.incomplete_scan_from < self.next_object_id;
-        let is_constructor_frame = check_incomplete && self.program.methods[method_id].constructor;
         let incomplete_clean = &mut self.incomplete_clean;
         let frame = &mut self.frames[current];
         frame.position += 1;
@@ -3428,8 +3519,10 @@ impl IntMachine {
             }
             Op::StoreInt(local) | Op::StoreFloat(local) | Op::StoreReference(local) => {
                 if check_incomplete
-                    && ((is_constructor_frame && local == 0)
-                        || matches!(frame.locals[local], Some(Value::UninitializedObject(_))))
+                    && matches!(
+                        frame.locals[local],
+                        Some(Value::UninitializedObject(_) | Value::Object(_))
+                    )
                 {
                     *incomplete_clean = false;
                 }
@@ -3437,6 +3530,17 @@ impl IntMachine {
                 store_runtime_local(&mut frame.locals, local, value, 1);
             }
             Op::StoreLong(local) | Op::StoreDouble(local) => {
+                if check_incomplete
+                    && (matches!(
+                        frame.locals[local],
+                        Some(Value::UninitializedObject(_) | Value::Object(_))
+                    ) || matches!(
+                        frame.locals[local + 1],
+                        Some(Value::UninitializedObject(_) | Value::Object(_))
+                    ))
+                {
+                    *incomplete_clean = false;
+                }
                 let value = frame.stack.pop().expect("verified wide store");
                 debug_assert!(matches!(
                     (instruction.op, value),
@@ -3729,6 +3833,9 @@ impl IntMachine {
             Op::PutStatic(field_id) => {
                 let field = &self.program.fields[field_id];
                 let value = frame.stack.pop().expect("verified field value");
+                if check_incomplete && matches!(self.static_fields[field.slot], Value::Object(_)) {
+                    *incomplete_clean = false;
+                }
                 self.static_fields[field.slot] = field.normalize_store_value(value);
             }
             Op::Goto(target) => frame.position = target,

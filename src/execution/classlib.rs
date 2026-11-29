@@ -89,8 +89,15 @@ fn enqueue_references(
                 }
             }
             Constant::NameAndType {
-                descriptor_index, ..
+                name_index,
+                descriptor_index,
             } => {
+                if class.utf8_bytes(*name_index) == Some(b"<init>")
+                    && class.utf8_bytes(*descriptor_index)
+                        == Some(b"(Ljava/io/InputStream;Ljava/lang/String;)V")
+                {
+                    push(b"java/io/UnsupportedEncodingException");
+                }
                 if let Some(desc) = class.utf8_bytes(*descriptor_index) {
                     scan_descriptor_classes(desc, &mut push);
                 }

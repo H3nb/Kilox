@@ -41,7 +41,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<MidiClip, MidiError> {
         return Err(MidiError::Invalid);
     }
     let header_len = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
-    if header_len != 6 {
+    let header_end = 8usize.checked_add(header_len).ok_or(MidiError::Invalid)?;
+    if header_len < 6 || header_end > bytes.len() {
         return Err(MidiError::Invalid);
     }
     let format = u16::from_be_bytes([bytes[8], bytes[9]]);
@@ -65,30 +66,32 @@ pub(super) fn decode(bytes: &[u8]) -> Result<MidiClip, MidiError> {
         Division::Smpte { fps, subticks }
     };
 
-    let mut pos = 14usize;
+    let mut pos = header_end;
     let mut max_tick = 0u64;
     let mut tempos: Vec<(u64, u64)> = Vec::new();
-    for _ in 0..tracks {
+    let mut parsed_tracks = 0usize;
+    while parsed_tracks < tracks {
         let chunk_header = bytes.get(pos..pos + 8).ok_or(MidiError::Invalid)?;
-        if &chunk_header[..4] != b"MTrk" {
-            return Err(MidiError::Invalid);
-        }
-        let track_len = u32::from_be_bytes([
+        let chunk_len = u32::from_be_bytes([
             chunk_header[4],
             chunk_header[5],
             chunk_header[6],
             chunk_header[7],
         ]) as usize;
-        let track_start = pos + 8;
-        let track_end = track_start
-            .checked_add(track_len)
+        let chunk_start = pos + 8;
+        let chunk_end = chunk_start
+            .checked_add(chunk_len)
             .ok_or(MidiError::Invalid)?;
-        let track = bytes
-            .get(track_start..track_end)
+        let chunk = bytes
+            .get(chunk_start..chunk_end)
             .ok_or(MidiError::Invalid)?;
-        let track_ticks = parse_track(track, &mut tempos)?;
+        pos = chunk_end;
+        if &chunk_header[..4] != b"MTrk" {
+            continue;
+        }
+        let track_ticks = parse_track(chunk, &mut tempos)?;
         max_tick = max_tick.max(track_ticks);
-        pos = track_end;
+        parsed_tracks += 1;
     }
 
     let duration_nanos =
@@ -204,14 +207,16 @@ fn compute_duration_nanos(division: Division, max_tick: u64, tempos: &mut [(u64,
                 }
                 if tick > current_tick {
                     let delta = u128::from(tick - current_tick);
-                    total_nanos += delta * u128::from(current_tempo) * 1_000u128 / tpqn;
+                    total_nanos = total_nanos
+                        .saturating_add(delta * u128::from(current_tempo) * 1_000u128 / tpqn);
                     current_tick = tick;
                 }
                 current_tempo = micros;
             }
             if max_tick > current_tick {
                 let delta = u128::from(max_tick - current_tick);
-                total_nanos += delta * u128::from(current_tempo) * 1_000u128 / tpqn;
+                total_nanos = total_nanos
+                    .saturating_add(delta * u128::from(current_tempo) * 1_000u128 / tpqn);
             }
             u64::try_from(total_nanos).unwrap_or(u64::MAX / 2)
         }
@@ -267,6 +272,29 @@ mod tests {
 
         let clip = decode(&smf).unwrap();
         assert_eq!(clip.duration(), 1_500_000_000);
+    }
+
+    #[test]
+    fn skips_extended_header_and_unknown_chunks() {
+        let mut smf = Vec::new();
+        smf.extend_from_slice(b"MThd");
+        smf.extend_from_slice(&8u32.to_be_bytes());
+        smf.extend_from_slice(&0u16.to_be_bytes());
+        smf.extend_from_slice(&1u16.to_be_bytes());
+        smf.extend_from_slice(&480u16.to_be_bytes());
+        smf.extend_from_slice(&[0xAA, 0xBB]);
+        smf.extend_from_slice(b"XTRA");
+        smf.extend_from_slice(&2u32.to_be_bytes());
+        smf.extend_from_slice(&[0x01, 0x02]);
+        let track = [
+            0x00, 0x90, 0x3C, 0x40, 0x83, 0x60, 0x80, 0x3C, 0x00, 0x00, 0xFF, 0x2F, 0x00,
+        ];
+        smf.extend_from_slice(b"MTrk");
+        smf.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        smf.extend_from_slice(&track);
+
+        let clip = decode(&smf).unwrap();
+        assert_eq!(clip.duration(), 500_000_000);
     }
 
     #[test]

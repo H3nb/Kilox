@@ -2,7 +2,7 @@
 //! Real-time mixer state, linear PCM resampler, and SF2 MIDI voice management.
 
 use std::io::Cursor;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use rustysynth::{MidiFile, MidiFileSequencer, Synthesizer, SynthesizerSettings};
 
@@ -10,6 +10,12 @@ use crate::{MidiVoiceInput, PcmVoiceInput, SoundBank};
 
 const MAX_SEEK_CATCHUP_BLOCKS: usize = 4_096;
 const SYNTH_BLOCK_FRAMES: usize = 64;
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PcmFingerprint {
@@ -73,7 +79,10 @@ impl ActivePcm {
 
     fn update_from(&mut self, voice: &PcmVoiceInput<'_>) {
         self.volume = voice.volume.clamp(0, 100);
-        self.remaining_passes = voice.remaining_passes;
+        let remaining_changed = voice.remaining_passes != self.last_vm_remaining;
+        if remaining_changed {
+            self.remaining_passes = voice.remaining_passes;
+        }
         let frames = self.frames();
         if frames == 0 {
             self.finished = true;
@@ -81,10 +90,12 @@ impl ActivePcm {
         }
         let drift = (self.cursor_fp as isize - voice.frame as isize).unsigned_abs();
         let threshold = (self.fingerprint.sample_rate_hz as usize / 10).max(256);
-        let wrapped_new_pass =
-            voice.remaining_passes != self.last_vm_remaining && voice.frame < self.last_vm_frame;
-        if !wrapped_new_pass && drift > threshold {
+        let wrapped_new_pass = remaining_changed && voice.frame < self.last_vm_frame;
+        if (!wrapped_new_pass && drift > threshold)
+            || (self.finished && (voice.frame < self.last_vm_frame || remaining_changed))
+        {
             self.cursor_fp = (voice.frame.min(frames - 1)) as f64;
+            self.remaining_passes = voice.remaining_passes;
             self.finished = false;
         }
         self.last_vm_frame = voice.frame;
@@ -163,6 +174,7 @@ struct ActiveMidi {
     fingerprint: MidiFingerprint,
     midi: Arc<MidiFile>,
     sequencer: MidiFileSequencer,
+    last_vm_remaining: i32,
     remaining_passes: i32,
     volume: i32,
     last_position_nanos: u64,
@@ -171,8 +183,12 @@ struct ActiveMidi {
 }
 
 impl ActiveMidi {
-    fn new(voice: &MidiVoiceInput<'_>, bank: &SoundBank, output_rate_hz: u32) -> Option<Self> {
-        let fingerprint = MidiFingerprint::of(voice);
+    fn new(
+        voice: &MidiVoiceInput<'_>,
+        fingerprint: MidiFingerprint,
+        bank: &SoundBank,
+        output_rate_hz: u32,
+    ) -> Option<Self> {
         let mut cursor = Cursor::new(voice.smf_bytes);
         let midi = Arc::new(MidiFile::new(&mut cursor).ok()?);
         let synth_rate = output_rate_hz.clamp(16_000, 192_000);
@@ -189,6 +205,7 @@ impl ActiveMidi {
             fingerprint,
             midi,
             sequencer,
+            last_vm_remaining: voice.remaining_passes,
             remaining_passes: voice.remaining_passes,
             volume: voice.volume.clamp(0, 100),
             last_position_nanos: voice.position_nanos,
@@ -197,36 +214,30 @@ impl ActiveMidi {
         })
     }
 
-    fn update_from(&mut self, voice: &MidiVoiceInput<'_>) {
-        self.volume = voice.volume.clamp(0, 100);
-        let infinite = voice.remaining_passes == -1;
-        if !infinite && self.remaining_passes == -1 {
-            self.sequencer.play(&self.midi, false);
-        } else if infinite && self.remaining_passes != -1 {
-            self.sequencer.play(&self.midi, true);
-        }
-        self.remaining_passes = voice.remaining_passes;
-        // Detect explicit guest backward seek (not a natural loop wrap).
+    fn needs_rebuild(&self, voice: &MidiVoiceInput<'_>) -> bool {
+        let infinite_changed = (voice.remaining_passes == -1) != (self.last_vm_remaining == -1);
         let seeked_backward = voice.position_nanos + 50_000_000 < self.last_position_nanos
             && self.last_position_nanos + 50_000_000 < voice.duration_nanos;
-        if seeked_backward {
-            self.sequencer.play(&self.midi, infinite);
-            if voice.position_nanos > 20_000_000 {
-                advance_sequencer_silently(
-                    &mut self.sequencer,
-                    self.synth_sample_rate,
-                    voice.position_nanos,
-                );
-            }
-            self.finished = false;
+        let restarted_after_finish = self.finished
+            && (voice.position_nanos < self.last_position_nanos
+                || voice.remaining_passes != self.last_vm_remaining);
+        infinite_changed || seeked_backward || restarted_after_finish
+    }
+
+    fn update_metadata(&mut self, voice: &MidiVoiceInput<'_>) {
+        self.volume = voice.volume.clamp(0, 100);
+        if voice.remaining_passes != self.last_vm_remaining {
+            self.remaining_passes = voice.remaining_passes;
+            self.last_vm_remaining = voice.remaining_passes;
         }
         self.last_position_nanos = voice.position_nanos;
     }
 
     fn mix_into(
         &mut self,
-        scratch_left: &mut [f32],
-        scratch_right: &mut [f32],
+        output_rate_hz: u32,
+        scratch_left: &mut Vec<f32>,
+        scratch_right: &mut Vec<f32>,
         out_left: &mut [f32],
         out_right: &mut [f32],
     ) {
@@ -243,16 +254,48 @@ impl ActiveMidi {
                 return;
             }
         }
-        self.sequencer.render(scratch_left, scratch_right);
-        if self.volume > 0 {
-            let gain = self.volume as f32 / 100.0;
-            for ((dl, dr), (&sl, &sr)) in out_left
-                .iter_mut()
-                .zip(out_right.iter_mut())
-                .zip(scratch_left.iter().zip(scratch_right.iter()))
-            {
-                *dl += sl * gain;
-                *dr += sr * gain;
+        let out_frames = out_left.len();
+        if self.synth_sample_rate == output_rate_hz {
+            if scratch_left.len() < out_frames {
+                scratch_left.resize(out_frames, 0.0);
+                scratch_right.resize(out_frames, 0.0);
+            }
+            let sl = &mut scratch_left[..out_frames];
+            let sr = &mut scratch_right[..out_frames];
+            self.sequencer.render(sl, sr);
+            if self.volume > 0 {
+                let gain = self.volume as f32 / 100.0;
+                for ((dl, dr), (&l, &r)) in out_left
+                    .iter_mut()
+                    .zip(out_right.iter_mut())
+                    .zip(sl.iter().zip(sr.iter()))
+                {
+                    *dl += l * gain;
+                    *dr += r * gain;
+                }
+            }
+        } else {
+            let ratio = f64::from(self.synth_sample_rate) / f64::from(output_rate_hz);
+            let synth_frames = ((out_frames as f64) * ratio).ceil().max(1.0) as usize;
+            if scratch_left.len() < synth_frames {
+                scratch_left.resize(synth_frames, 0.0);
+                scratch_right.resize(synth_frames, 0.0);
+            }
+            let sl = &mut scratch_left[..synth_frames];
+            let sr = &mut scratch_right[..synth_frames];
+            self.sequencer.render(sl, sr);
+            if self.volume > 0 {
+                let gain = self.volume as f32 / 100.0;
+                for frame in 0..out_frames {
+                    let pos = (frame as f64) * ratio;
+                    let idx0 = (pos.floor() as usize).min(synth_frames - 1);
+                    let idx1 = (idx0 + 1).min(synth_frames - 1);
+                    let frac = (pos - idx0 as f64) as f32;
+                    let l = sl[idx0] + (sl[idx1] - sl[idx0]) * frac;
+                    let r = sr[idx0] + (sr[idx1] - sr[idx0]) * frac;
+                    out_left[frame] += l * gain;
+                    out_right[frame] += r * gain;
+                }
             }
         }
     }
@@ -309,12 +352,11 @@ impl MixerState {
                 &mut self.mix_right[..frames],
             );
         }
-        let vl = &mut self.voice_left[..frames];
-        let vr = &mut self.voice_right[..frames];
         for voice in &mut self.midi {
             voice.mix_into(
-                vl,
-                vr,
+                rate,
+                &mut self.voice_left,
+                &mut self.voice_right,
                 &mut self.mix_left[..frames],
                 &mut self.mix_right[..frames],
             );
@@ -330,20 +372,24 @@ pub(crate) fn sync_voices(
     midi_inputs: &[MidiVoiceInput<'_>],
 ) {
     if pcm_inputs.is_empty() && midi_inputs.is_empty() {
-        let mut guard = state.lock().expect("audio mixer lock");
+        let mut guard = lock_unpoisoned(state);
         guard.pcm.clear();
         guard.midi.clear();
         return;
     }
 
-    // Identify which voices are already live to avoid rebuilding buffers or parsing MIDI under lock.
-    let (new_pcm_indices, new_midi_indices) = {
-        let guard = state.lock().expect("audio mixer lock");
+    let pcm_fingerprints: Vec<PcmFingerprint> = pcm_inputs.iter().map(PcmFingerprint::of).collect();
+    let midi_fingerprints: Vec<MidiFingerprint> =
+        midi_inputs.iter().map(MidiFingerprint::of).collect();
+
+    // Identify new or seek-rebuilt voices so parsing and seek catch-up run off-lock.
+    let (new_pcm_indices, rebuild_midi_indices) = {
+        let guard = lock_unpoisoned(state);
         let new_pcm: Vec<usize> = pcm_inputs
             .iter()
+            .zip(&pcm_fingerprints)
             .enumerate()
-            .filter_map(|(idx, v)| {
-                let fp = PcmFingerprint::of(v);
+            .filter_map(|(idx, (v, &fp))| {
                 (!guard
                     .pcm
                     .iter()
@@ -351,19 +397,23 @@ pub(crate) fn sync_voices(
                 .then_some(idx)
             })
             .collect();
-        let new_midi: Vec<usize> = midi_inputs
+        let rebuild_midi: Vec<usize> = midi_inputs
             .iter()
+            .zip(&midi_fingerprints)
             .enumerate()
-            .filter_map(|(idx, v)| {
-                let fp = MidiFingerprint::of(v);
-                (!guard
+            .filter_map(|(idx, (v, &fp))| {
+                let existing = guard
                     .midi
                     .iter()
-                    .any(|active| active.handle == v.handle && active.fingerprint == fp))
-                .then_some(idx)
+                    .find(|active| active.handle == v.handle && active.fingerprint == fp);
+                match existing {
+                    None => Some(idx),
+                    Some(active) if active.needs_rebuild(v) => Some(idx),
+                    Some(_) => None,
+                }
             })
             .collect();
-        (new_pcm, new_midi)
+        (new_pcm, rebuild_midi)
     };
 
     let mut prepared_pcm = Vec::with_capacity(new_pcm_indices.len());
@@ -371,7 +421,7 @@ pub(crate) fn sync_voices(
         let voice = &pcm_inputs[idx];
         prepared_pcm.push(ActivePcm {
             handle: voice.handle,
-            fingerprint: PcmFingerprint::of(voice),
+            fingerprint: pcm_fingerprints[idx],
             samples: Arc::from(voice.samples),
             cursor_fp: voice.frame as f64,
             last_vm_frame: voice.frame,
@@ -382,20 +432,26 @@ pub(crate) fn sync_voices(
         });
     }
 
-    let mut prepared_midi = Vec::with_capacity(new_midi_indices.len());
+    let mut prepared_midi = Vec::with_capacity(rebuild_midi_indices.len());
     if let Some(bank) = bank {
-        for idx in new_midi_indices {
-            if let Some(active) = ActiveMidi::new(&midi_inputs[idx], bank, output_rate_hz) {
+        for idx in rebuild_midi_indices {
+            if let Some(active) = ActiveMidi::new(
+                &midi_inputs[idx],
+                midi_fingerprints[idx],
+                bank,
+                output_rate_hz,
+            ) {
                 prepared_midi.push(active);
             }
         }
     }
 
-    let mut guard = state.lock().expect("audio mixer lock");
+    let mut guard = lock_unpoisoned(state);
     guard.pcm.retain(|active| {
         pcm_inputs
             .iter()
-            .any(|v| v.handle == active.handle && PcmFingerprint::of(v) == active.fingerprint)
+            .zip(&pcm_fingerprints)
+            .any(|(v, &fp)| v.handle == active.handle && fp == active.fingerprint)
     });
     for active in &mut guard.pcm {
         if let Some(v) = pcm_inputs.iter().find(|v| v.handle == active.handle) {
@@ -411,16 +467,19 @@ pub(crate) fn sync_voices(
     guard.midi.retain(|active| {
         midi_inputs
             .iter()
-            .any(|v| v.handle == active.handle && MidiFingerprint::of(v) == active.fingerprint)
+            .zip(&midi_fingerprints)
+            .any(|(v, &fp)| v.handle == active.handle && fp == active.fingerprint)
     });
-    for active in &mut guard.midi {
-        if let Some(v) = midi_inputs.iter().find(|v| v.handle == active.handle) {
-            active.update_from(v);
+    for item in prepared_midi {
+        if let Some(slot) = guard.midi.iter_mut().find(|a| a.handle == item.handle) {
+            *slot = item;
+        } else {
+            guard.midi.push(item);
         }
     }
-    for item in prepared_midi {
-        if !guard.midi.iter().any(|a| a.handle == item.handle) {
-            guard.midi.push(item);
+    for active in &mut guard.midi {
+        if let Some(v) = midi_inputs.iter().find(|v| v.handle == active.handle) {
+            active.update_metadata(v);
         }
     }
 }
@@ -446,7 +505,7 @@ impl AudioRenderer {
             output.fill(0.0);
             return;
         }
-        let mut guard = self.state.lock().expect("audio renderer lock");
+        let mut guard = lock_unpoisoned(&self.state);
         guard.render_stereo(frames);
         write_stereo_channels(
             &guard.mix_left[..frames],
@@ -466,7 +525,7 @@ impl AudioRenderer {
             output.fill(0);
             return;
         }
-        let mut guard = self.state.lock().expect("audio renderer lock");
+        let mut guard = lock_unpoisoned(&self.state);
         guard.render_stereo(frames);
         for frame in 0..frames {
             let l = (guard.mix_left[frame].clamp(-1.0, 1.0) * 32_767.0) as i16;

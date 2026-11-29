@@ -205,8 +205,81 @@ mod tests {
     }
 
     #[test]
+    fn finite_pcm_loop_does_not_replay_extra_pass_on_sync() {
+        let mixer = AudioMixer::new(8_000, None);
+        let renderer = mixer.renderer();
+        let samples = [16_384i16, 16_384];
+        let input = PcmVoiceInput {
+            handle: 7,
+            sample_rate_hz: 8_000,
+            channels: 1,
+            samples: &samples,
+            frame: 0,
+            remaining_passes: 2,
+            volume: 100,
+        };
+        mixer.sync_voices(&[input], &[]);
+
+        // Render 2 frames (pass 1 finishes; remaining_passes decrements to 1).
+        let mut out = [0.0f32; 4];
+        renderer.render_interleaved_f32(&mut out, 2);
+        assert!(out.iter().all(|&s| (s - 0.5).abs() < 0.01));
+
+        // VM syncs before noticing the wrap (still reports remaining_passes=2, frame=1).
+        let lagged_vm = PcmVoiceInput { frame: 1, ..input };
+        mixer.sync_voices(&[lagged_vm], &[]);
+
+        // Pass 2 renders 2 frames then falls silent (no spurious 3rd pass).
+        let mut tail = [0.0f32; 8];
+        renderer.render_interleaved_f32(&mut tail, 2);
+        assert!(tail[..4].iter().all(|&s| (s - 0.5).abs() < 0.01));
+        assert!(tail[4..].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
     fn soundfont_errors_on_corrupt_bytes() {
         let err = SoundBank::from_bytes(b"NOT_SF2").unwrap_err();
         assert!(matches!(err, AudioError::SoundFont(_)));
+    }
+
+    #[test]
+    fn optional_sf2_synthesizes_midi_across_sample_rates() {
+        let Some(path) = std::env::var_os("KILOX_TEST_SOUNDFONT") else {
+            return;
+        };
+        let bank = SoundBank::from_file(Path::new(&path)).expect("load configured SF2");
+        assert!(!bank.bank_name().is_empty());
+
+        let mut smf = Vec::new();
+        smf.extend_from_slice(b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0");
+        let track = [
+            0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20, 0x00, 0xC0, 0x00, 0x00, 0x90, 0x3C, 0x64,
+            0x87, 0x40, 0x80, 0x3C, 0x00, 0x00, 0xFF, 0x2F, 0x00,
+        ];
+        smf.extend_from_slice(b"MTrk");
+        smf.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        smf.extend_from_slice(&track);
+
+        for rate in [44_100u32, 8_000u32] {
+            let mixer = AudioMixer::new(rate, Some(bank.clone()));
+            let renderer = mixer.renderer();
+            let input = MidiVoiceInput {
+                handle: 1,
+                smf_bytes: &smf,
+                position_nanos: 0,
+                duration_nanos: 1_000_000_000,
+                remaining_passes: 1,
+                volume: 100,
+            };
+            mixer.sync_voices(&[], &[input]);
+
+            let mut out = vec![0.0f32; (rate as usize / 10) * 2];
+            renderer.render_interleaved_f32(&mut out, 2);
+            let peak = out.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+            assert!(
+                peak > 0.001,
+                "expected audible SF2 synthesis at {rate} Hz, got peak {peak}"
+            );
+        }
     }
 }

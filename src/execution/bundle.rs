@@ -243,9 +243,10 @@ pub(super) fn build_class_environment_with_guest_count(
                 ));
                 return Err(error(0, PrepareErrorKind::InvalidClassReference));
             }
-            if is_lcdui_object_class(parent)
-                || matches!(parent, ClassId::Display | ClassId::Displayable)
-                || matches!(parent, ClassId::Screen | ClassId::Item)
+            if index < guest_class_count
+                && (is_lcdui_object_class(parent)
+                    || matches!(parent, ClassId::Display | ClassId::Displayable)
+                    || matches!(parent, ClassId::Screen | ClassId::Item))
             {
                 diagnostics::record_prepare_detail(format!(
                     "class '{}' cannot subclass platform class '{}'",
@@ -704,6 +705,8 @@ pub(super) fn build_class_environment_with_guest_count(
     if timer::referenced(class_files) {
         timer::enable_fields(&mut environment, &mut fields)?;
     }
+    ui::displayable::install_displayable_fields(&mut environment, &mut fields, class_files)?;
+    form_binding::install_item_fields(&mut environment, &mut fields)?;
     Ok((environment, fields))
 }
 
@@ -729,6 +732,26 @@ pub(super) fn rebuild_instance_layouts(
         class.instance_layout = layout;
     }
     Ok(())
+}
+
+pub(super) fn inherit_bootstrap_fields(
+    environment: &mut ClassEnvironment,
+    base: ClassId,
+    subclasses: &[ClassId],
+) {
+    let Some(layout) = environment
+        .class(base)
+        .map(|info| info.instance_layout.clone())
+    else {
+        return;
+    };
+    for &subclass in subclasses {
+        if let Some(info) = environment.class_mut(subclass) {
+            debug_assert!(info.declared_fields.is_empty());
+            info.instance_field_count = layout.len();
+            info.instance_layout.clone_from(&layout);
+        }
+    }
 }
 
 pub(super) fn prepare_bundle_program(
@@ -2636,14 +2659,7 @@ pub(super) fn enqueue_bundle_method(
     if layer_sprite::is_class(owner) {
         return layer_sprite::enqueue_builtin(owner, member_index, queue, pc);
     }
-    if form_binding::is_class(owner)
-        || owner == ClassId::Displayable
-            && queue
-                .environment
-                .class(owner)
-                .and_then(|class| class.methods.get(member_index))
-                .is_some_and(|method| method.name == b"getTitle")
-    {
+    if form_binding::is_class(owner) {
         return form_binding::enqueue_builtin(owner, member_index, queue, pc);
     }
     if ui::is_ui_class(owner) {

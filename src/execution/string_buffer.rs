@@ -105,6 +105,7 @@ pub(super) enum Call {
     SetLength,
     InsertString,
     InsertChar,
+    InsertInt,
     InsertCharArray,
     GetChars,
     CharAt,
@@ -134,6 +135,7 @@ const CALLS: &[Call] = &[
     Call::SetLength,
     Call::InsertString,
     Call::InsertChar,
+    Call::InsertInt,
     Call::InsertCharArray,
     Call::GetChars,
     Call::CharAt,
@@ -179,6 +181,7 @@ impl Call {
             Self::SetLength => (b"setLength", b"(I)V"),
             Self::InsertString => (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;"),
             Self::InsertChar => (b"insert", b"(IC)Ljava/lang/StringBuffer;"),
+            Self::InsertInt => (b"insert", b"(II)Ljava/lang/StringBuffer;"),
             Self::InsertCharArray => (b"insert", b"(I[C)Ljava/lang/StringBuffer;"),
             Self::GetChars => (b"getChars", b"(II[CI)V"),
             Self::CharAt => (b"charAt", b"(I)C"),
@@ -203,7 +206,9 @@ impl Call {
                 ValueType::Int,
             ],
             Self::InsertString => &[ValueType::Int, ValueType::Reference(ClassId::String)],
-            Self::InsertChar | Self::SetCharAt | Self::Delete => &[ValueType::Int, ValueType::Int],
+            Self::InsertChar | Self::InsertInt | Self::SetCharAt | Self::Delete => {
+                &[ValueType::Int, ValueType::Int]
+            }
             Self::InsertLong => &[ValueType::Int, ValueType::Long],
             Self::InsertFloat => &[ValueType::Int, ValueType::Float],
             Self::InsertDouble => &[ValueType::Int, ValueType::Double],
@@ -254,6 +259,7 @@ impl Call {
                 self,
                 Self::InsertString
                     | Self::InsertChar
+                    | Self::InsertInt
                     | Self::InsertCharArray
                     | Self::InsertLong
                     | Self::InsertFloat
@@ -624,7 +630,9 @@ fn primitive_units(call: Call, value: Value, scratch: &mut [u16; 65]) -> &[u16] 
                 FALSE_UNITS
             }
         }
-        (Call::AppendInt, Value::Int(value)) => integral::decimal_units(scratch, i64::from(value)),
+        (Call::AppendInt | Call::InsertInt, Value::Int(value)) => {
+            integral::decimal_units(scratch, i64::from(value))
+        }
         (Call::AppendLong | Call::InsertLong, Value::Long(value)) => {
             integral::decimal_units(scratch, value)
         }
@@ -851,6 +859,7 @@ pub(super) fn allocation_need(
                     return Some(buffer_growth(state, state.capacity_for_length(minimum)));
                 }
                 primitive @ (Call::InsertChar
+                | Call::InsertInt
                 | Call::InsertLong
                 | Call::InsertFloat
                 | Call::InsertDouble) => {
@@ -1267,6 +1276,7 @@ impl IntMachine {
             }
             primitive @ (Call::AppendChar
             | Call::InsertChar
+            | Call::InsertInt
             | Call::InsertLong
             | Call::InsertFloat
             | Call::InsertDouble
@@ -1277,7 +1287,11 @@ impl IntMachine {
             | Call::AppendDouble) => {
                 let (offset, value) = if matches!(
                     primitive,
-                    Call::InsertChar | Call::InsertLong | Call::InsertFloat | Call::InsertDouble
+                    Call::InsertChar
+                        | Call::InsertInt
+                        | Call::InsertLong
+                        | Call::InsertFloat
+                        | Call::InsertDouble
                 ) {
                     (state.insertion_offset(args[1])?, args[2])
                 } else {

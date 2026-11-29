@@ -196,6 +196,9 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
             paused = !paused;
             if paused {
                 runtime.pause();
+                if let Some(audio_sink) = &audio {
+                    audio_sink.sync(runtime, true);
+                }
             } else {
                 runtime.resume();
                 last_tick = Instant::now();
@@ -226,10 +229,9 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
                 eprintln!("MIDlet stopped with fault: {err:?}");
                 break;
             }
-        }
-
-        if let Some(audio_sink) = &audio {
-            audio_sink.sync(runtime, paused);
+            if let Some(audio_sink) = &audio {
+                audio_sink.sync(runtime, false);
+            }
         }
 
         let cmds = visible_command_labels(runtime);

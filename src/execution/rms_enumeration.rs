@@ -1465,7 +1465,7 @@ impl IntMachine {
                 .map(|(id, data)| SnapshotRecord { id, data }),
         );
         let id = self.available_object_id()?;
-        self.objects.push(ObjectRecord {
+        self.push_non_user_object(ObjectRecord {
             id,
             class: ClassId::RecordEnumerationImpl,
             construction_complete: true,
@@ -1484,7 +1484,6 @@ impl IntMachine {
                 cursor: Cursor::Initial,
             }),
         });
-        self.consume_object_id(id);
         Ok(id)
     }
 

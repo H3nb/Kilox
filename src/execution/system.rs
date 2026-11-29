@@ -7,6 +7,7 @@ use super::*;
 pub(super) enum SystemCall {
     GetProperty,
     IdentityHashCode,
+    Exit,
 }
 
 impl SystemCall {
@@ -17,31 +18,52 @@ impl SystemCall {
         match (name, descriptor) {
             (b"getProperty", b"(Ljava/lang/String;)Ljava/lang/String;") => Some(Self::GetProperty),
             (b"identityHashCode", b"(Ljava/lang/Object;)I") => Some(Self::IdentityHashCode),
+            (b"exit", b"(I)V") => Some(Self::Exit),
             _ => None,
         }
     }
 
     pub(super) fn argument(self) -> ValueType {
-        ValueType::Reference(match self {
-            Self::GetProperty => ClassId::String,
-            Self::IdentityHashCode => ClassId::Object,
-        })
-    }
-
-    pub(super) fn result(self) -> ValueType {
         match self {
             Self::GetProperty => ValueType::Reference(ClassId::String),
-            Self::IdentityHashCode => ValueType::Int,
+            Self::IdentityHashCode => ValueType::Reference(ClassId::Object),
+            Self::Exit => ValueType::Int,
+        }
+    }
+
+    pub(super) fn result(self) -> Option<ValueType> {
+        match self {
+            Self::GetProperty => Some(ValueType::Reference(ClassId::String)),
+            Self::IdentityHashCode => Some(ValueType::Int),
+            Self::Exit => None,
         }
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
-        self == Self::GetProperty
-            && matches!(
+        match self {
+            Self::GetProperty => matches!(
                 class,
                 ClassId::NullPointerException | ClassId::IllegalArgumentException
-            )
+            ),
+            Self::Exit => class == ClassId::SecurityException,
+            Self::IdentityHashCode => false,
+        }
     }
+}
+
+pub(super) fn exit_referenced(classes: &[ClassFile<'_>]) -> bool {
+    classes.iter().any(|class| {
+        class
+            .constant_pool
+            .iter()
+            .enumerate()
+            .any(|(index, entry)| {
+                matches!(entry, Constant::Methodref { .. })
+                    && method_reference(class, index as u16, 0).is_ok_and(|reference| {
+                        reference == (SYSTEM_CLASS_NAME, b"exit".as_slice(), b"(I)V".as_slice())
+                    })
+            })
+    })
 }
 
 fn property(environment: &ClassEnvironment, key: &[u16]) -> Option<&'static [u8]> {
@@ -77,7 +99,7 @@ impl IntMachine {
         &mut self,
         call: SystemCall,
         argument: Value,
-    ) -> Result<Value, StringFault> {
+    ) -> Result<Option<Value>, StringFault> {
         match call {
             SystemCall::GetProperty => {
                 let key = self.string_value(argument)?.as_units();
@@ -85,20 +107,39 @@ impl IntMachine {
                     return Err(StringFault::Guest(ClassId::IllegalArgumentException));
                 }
                 let Some(text) = property(&self.program.class_environment, key) else {
-                    return Ok(Value::Null);
+                    return Ok(Some(Value::Null));
                 };
                 self.string_budget(text.len() * 2)?;
                 let value = JavaString::from_modified_utf8(text)?;
-                self.allocate_string(value, false).map(Value::Object)
+                self.allocate_string(value, false)
+                    .map(|id| Some(Value::Object(id)))
             }
             SystemCall::IdentityHashCode => match argument {
-                Value::Null => Ok(Value::Int(0)),
+                Value::Null => Ok(Some(Value::Int(0))),
                 Value::Object(id) if heap_object(&self.objects, id).is_some() => {
                     // Heap compaction and fresh-process restore preserve guest ObjectId.
-                    Ok(Value::Int(id.0 as i32))
+                    Ok(Some(Value::Int(id.0 as i32)))
                 }
                 _ => Err(ExecutionError::InvalidHeapState.into()),
             },
+            SystemCall::Exit => Err(StringFault::Guest(ClassId::SecurityException)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_exit_maps_to_security_exception() {
+        assert_eq!(
+            SystemCall::resolve(b"java/lang/System", b"exit", b"(I)V"),
+            Some(SystemCall::Exit)
+        );
+        assert_eq!(SystemCall::Exit.argument(), ValueType::Int);
+        assert_eq!(SystemCall::Exit.result(), None);
+        assert!(SystemCall::Exit.can_throw(ClassId::SecurityException));
+        assert!(!SystemCall::Exit.can_throw(ClassId::NullPointerException));
     }
 }

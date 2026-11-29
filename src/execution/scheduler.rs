@@ -811,7 +811,10 @@ impl SchedulerMachine {
                 _ => None,
             })
             .chain(self.alert_deadline())
-            .chain(media::player_deadlines(&self.engine.objects))
+            .chain(media::player_deadlines(
+                &self.engine.objects,
+                &self.engine.player_objects,
+            ))
             .min()
     }
 
@@ -1006,7 +1009,7 @@ impl SchedulerMachine {
         if let Some(handler) = services.as_deref_mut() {
             let now = handler.now_nanos();
             self.wake_due_timers(now);
-            let media = if media::uses(&self.engine.program) {
+            let media = if self.engine.uses_media {
                 self.pump_media(now)
             } else {
                 Ok(())

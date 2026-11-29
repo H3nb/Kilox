@@ -550,15 +550,13 @@ impl IntMachine {
             .try_reserve(1)
             .map_err(|_| ExecutionError::AllocationFailed)?;
         let id = self.available_object_id()?;
-        self.objects.push(ObjectRecord {
+        self.push_non_user_object(ObjectRecord {
             id,
             class: ClassId::String,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::String { value, interned },
         });
-        self.consume_object_id(id);
-        self.record_non_user_heap_push();
         Ok(id)
     }
     pub(super) fn initialize_string(

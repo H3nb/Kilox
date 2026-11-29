@@ -5,6 +5,9 @@ use super::*;
 use crate::session::{InputEvent, KeyInput, PointerInput};
 use crate::surface::{Point, Rect, Surface};
 
+#[path = "ui_displayable.rs"]
+pub(super) mod displayable;
+
 pub(super) const CALLBACKS: &[(&[u8], &[u8])] = &[
     (b"sizeChanged", b"(II)V"),
     (b"showNotify", b"()V"),
@@ -163,6 +166,10 @@ pub(super) enum UiCall {
     Width,
     Height,
     IsShown,
+    GetTitle,
+    SetTitle,
+    GetTicker,
+    SetTicker,
     Repaint,
     RepaintRegion,
     ServiceRepaints,
@@ -173,6 +180,7 @@ pub(super) enum UiCall {
     IsDoubleBuffered,
     GetGameAction,
     GetKeyCode,
+    GetKeyName,
     AddCommand,
     RemoveCommand,
     SetCommandListener,
@@ -194,6 +202,10 @@ impl UiCall {
             Self::Width
             | Self::Height
             | Self::IsShown
+            | Self::GetTitle
+            | Self::SetTitle
+            | Self::GetTicker
+            | Self::SetTicker
             | Self::AddCommand
             | Self::RemoveCommand
             | Self::SetCommandListener => ClassId::Displayable,
@@ -206,7 +218,8 @@ impl UiCall {
             | Self::HasRepeatEvents
             | Self::IsDoubleBuffered
             | Self::GetGameAction
-            | Self::GetKeyCode => ClassId::Canvas,
+            | Self::GetKeyCode
+            | Self::GetKeyName => ClassId::Canvas,
         }
     }
 
@@ -222,17 +235,31 @@ impl UiCall {
             | Self::FlashBacklight
             | Self::SetFullScreenMode
             | Self::GetGameAction
-            | Self::GetKeyCode => &[Int],
+            | Self::GetKeyCode
+            | Self::GetKeyName => &[Int],
+            Self::SetTitle => &[Reference(ClassId::String)],
+            Self::SetTicker => &[Reference(ClassId::Object)],
             Self::AddCommand | Self::RemoveCommand => &[Reference(ClassId::Command)],
             Self::SetCommandListener => &[Reference(ClassId::CommandListener)],
             _ => &[],
         }
     }
 
+    pub(super) fn parameters_in(self, environment: &ClassEnvironment) -> Vec<ValueType> {
+        if self == Self::SetTicker {
+            if let Some(ticker) = displayable::ticker_class(environment) {
+                return vec![ValueType::Reference(ticker)];
+            }
+        }
+        self.parameters().to_vec()
+    }
+
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::GetDisplay => Some(ValueType::Reference(ClassId::Display)),
             Self::GetCurrent => Some(ValueType::Reference(ClassId::Displayable)),
+            Self::GetTitle | Self::GetKeyName => Some(ValueType::Reference(ClassId::String)),
+            Self::GetTicker => Some(ValueType::Reference(ClassId::Object)),
             Self::Vibrate
             | Self::FlashBacklight
             | Self::IsColor
@@ -249,6 +276,15 @@ impl UiCall {
             | Self::IsDoubleBuffered => Some(ValueType::Int),
             _ => None,
         }
+    }
+
+    pub(super) fn result_in(self, environment: &ClassEnvironment) -> Option<ValueType> {
+        if self == Self::GetTicker {
+            if let Some(ticker) = displayable::ticker_class(environment) {
+                return Some(ValueType::Reference(ticker));
+            }
+        }
+        self.result()
     }
 
     fn signature(self) -> (&'static [u8], &'static [u8]) {
@@ -272,6 +308,10 @@ impl UiCall {
             Self::Width => (b"getWidth", b"()I"),
             Self::Height => (b"getHeight", b"()I"),
             Self::IsShown => (b"isShown", b"()Z"),
+            Self::GetTitle => (b"getTitle", b"()Ljava/lang/String;"),
+            Self::SetTitle => (b"setTitle", b"(Ljava/lang/String;)V"),
+            Self::GetTicker => (b"getTicker", b"()Ljavax/microedition/lcdui/Ticker;"),
+            Self::SetTicker => (b"setTicker", b"(Ljavax/microedition/lcdui/Ticker;)V"),
             Self::Repaint => (b"repaint", b"()V"),
             Self::RepaintRegion => (b"repaint", b"(IIII)V"),
             Self::ServiceRepaints => (b"serviceRepaints", b"()V"),
@@ -282,6 +322,7 @@ impl UiCall {
             Self::IsDoubleBuffered => (b"isDoubleBuffered", b"()Z"),
             Self::GetGameAction => (b"getGameAction", b"(I)I"),
             Self::GetKeyCode => (b"getKeyCode", b"(I)I"),
+            Self::GetKeyName => (b"getKeyName", b"(I)Ljava/lang/String;"),
             Self::AddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::RemoveCommand => (b"removeCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::SetCommandListener => (
@@ -347,6 +388,10 @@ const CALLS: &[UiCall] = &[
     UiCall::Width,
     UiCall::Height,
     UiCall::IsShown,
+    UiCall::GetTitle,
+    UiCall::SetTitle,
+    UiCall::GetTicker,
+    UiCall::SetTicker,
     UiCall::Repaint,
     UiCall::RepaintRegion,
     UiCall::ServiceRepaints,
@@ -357,6 +402,7 @@ const CALLS: &[UiCall] = &[
     UiCall::IsDoubleBuffered,
     UiCall::GetGameAction,
     UiCall::GetKeyCode,
+    UiCall::GetKeyName,
     UiCall::AddCommand,
     UiCall::RemoveCommand,
     UiCall::SetCommandListener,
@@ -372,6 +418,7 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     }
     let has_commands = environment.class(ClassId::Command).is_some();
     let has_alerts = environment.class(ClassId::Alert).is_some();
+    let has_ticker = displayable::ticker_class(environment).is_some();
     let mut declare = |owner, name: &[u8], descriptor: &[u8], access_flags| {
         environment
             .class_mut(owner)
@@ -388,6 +435,9 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     declare(ClassId::Canvas, b"<init>", b"()V", 4);
     for &call in CALLS {
         if call == UiCall::SetAlert && !has_alerts {
+            continue;
+        }
+        if matches!(call, UiCall::GetTicker | UiCall::SetTicker) && !has_ticker {
             continue;
         }
         if !has_commands
@@ -469,7 +519,7 @@ pub(super) fn enqueue_builtin(
                     declaration.descriptor.as_slice(),
                 )
     }) {
-        native_method(call, declaration.access_flags)
+        native_method(call, declaration.access_flags, queue.environment)
     } else if owner == ClassId::Canvas
         && is_canvas_callback((
             declaration.name.as_slice(),
@@ -521,10 +571,10 @@ pub(super) fn enqueue_builtin(
     Ok(id)
 }
 
-fn native_method(call: UiCall, access_flags: u16) -> MethodProgram {
+fn native_method(call: UiCall, access_flags: u16, environment: &ClassEnvironment) -> MethodProgram {
     let (name, descriptor) = call.signature();
     let is_static = call == UiCall::GetDisplay;
-    let parameters = call.parameters().to_vec();
+    let parameters = call.parameters_in(environment);
     let mut instructions = Vec::new();
     let mut local = 0;
     if !is_static {
@@ -551,7 +601,7 @@ fn native_method(call: UiCall, access_flags: u16) -> MethodProgram {
         pc: instructions.len(),
         op: Op::Lcdui(LcduiCall::Ui(call)),
     });
-    let result = call.result();
+    let result = call.result_in(environment);
     instructions.push(Instruction {
         pc: instructions.len(),
         op: match result {
@@ -651,6 +701,14 @@ fn normal_height(display_height: u32) -> u32 {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ScreenState {
+    pub id: ObjectId,
+    pub commands: Vec<ObjectId>,
+    pub listener: Option<ObjectId>,
+    pub painted_key: Option<(Option<ObjectId>, Option<ObjectId>)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct UiState {
     pub screen: Surface,
     pub display: Option<ObjectId>,
@@ -660,6 +718,7 @@ pub(super) struct UiState {
     pub desired_foreground: bool,
     pub started: bool,
     pub canvases: Vec<CanvasState>,
+    pub screens: Vec<ScreenState>,
     pub active: Option<UiActivation>,
     pub(super) service_waiters: Vec<UiServiceWaiter>,
     pub(super) service_batches: Vec<UiServiceBatch>,
@@ -721,6 +780,7 @@ impl UiState {
             desired_foreground: false,
             started: false,
             canvases: Vec::new(),
+            screens: Vec::new(),
             active: None,
             service_waiters: Vec::new(),
             service_batches: Vec::new(),
@@ -751,11 +811,17 @@ impl UiState {
         }
     }
 
-    fn knows_displayable(&self, objects: &[ObjectRecord], id: ObjectId) -> bool {
+    fn knows_displayable(
+        &self,
+        environment: &ClassEnvironment,
+        objects: &[ObjectRecord],
+        id: ObjectId,
+    ) -> bool {
         self.canvas(id).is_some()
             || form::get(objects, id).is_some()
             || alert::get(objects, id).is_some()
             || list::get(objects, id).is_some()
+            || displayable::is_screen_object(environment, objects, id)
     }
 
     fn can_show(&self, objects: &[ObjectRecord], target: ObjectId) -> bool {
@@ -775,6 +841,23 @@ impl UiState {
 
     pub(super) fn canvas_mut(&mut self, id: ObjectId) -> Option<&mut CanvasState> {
         self.canvases.iter_mut().find(|canvas| canvas.id == id)
+    }
+
+    pub(super) fn screen_state(&self, id: ObjectId) -> Option<&ScreenState> {
+        self.screens.iter().find(|screen| screen.id == id)
+    }
+
+    pub(super) fn screen_state_mut(&mut self, id: ObjectId) -> &mut ScreenState {
+        if let Some(index) = self.screens.iter().position(|screen| screen.id == id) {
+            return &mut self.screens[index];
+        }
+        self.screens.push(ScreenState {
+            id,
+            commands: Vec::new(),
+            listener: None,
+            painted_key: None,
+        });
+        self.screens.last_mut().expect("pushed screen state")
     }
 }
 
@@ -833,14 +916,13 @@ impl IntMachine {
                     .try_reserve(1)
                     .map_err(|_| ExecutionError::AllocationFailed)?;
                 let id = self.available_object_id()?;
-                self.objects.push(ObjectRecord {
+                self.push_non_user_object(ObjectRecord {
                     id,
                     class: ClassId::Display,
                     construction_complete: true,
                     body: ObjectBody::Display { midlet: receiver },
                     throwable_trace: None,
                 });
-                self.consume_object_id(id);
                 self.ui.as_mut().expect("UI").display = Some(id);
                 Ok(Some(Value::Object(id)))
             }
@@ -853,7 +935,9 @@ impl IntMachine {
                 } else {
                     Some(self.ui_object(arguments[1], ClassId::Displayable)?)
                 };
-                if next.is_some_and(|id| !ui.knows_displayable(&self.objects, id)) {
+                if next.is_some_and(|id| {
+                    !ui.knows_displayable(&self.program.class_environment, &self.objects, id)
+                }) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 let return_to = if call == UiCall::SetAlert {
@@ -866,7 +950,7 @@ impl IntMachine {
                     if alert::get(&self.objects, id).is_some() {
                         return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
                     }
-                    if !ui.knows_displayable(&self.objects, id) {
+                    if !ui.knows_displayable(&self.program.class_environment, &self.objects, id) {
                         return Err(ExecutionError::UnsupportedClassOperation.into());
                     }
                 }
@@ -879,7 +963,7 @@ impl IntMachine {
             UiCall::Width | UiCall::Height => {
                 let form = form::get(&self.objects, receiver);
                 let alert = alert::get(&self.objects, receiver);
-                if !ui.knows_displayable(&self.objects, receiver) {
+                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
                 let (width, height) = ui.screen.dimensions();
@@ -898,6 +982,13 @@ impl IntMachine {
                             &ui.screen,
                             form::string(&self.objects, list.title),
                         )
+                    } else if displayable::is_screen_object(
+                        &self.program.class_environment,
+                        &self.objects,
+                        receiver,
+                    ) {
+                        let title = displayable::get_title(&self.program, &self.objects, receiver);
+                        form_render::content_height(&ui.screen, form::string(&self.objects, title))
                     } else {
                         ui.canvas(receiver)
                             .map_or(height, |canvas| canvas.dimensions((width, height)).1)
@@ -911,8 +1002,58 @@ impl IntMachine {
                         && ui.current == Some(receiver)
                         && (form::get(&self.objects, receiver).is_some()
                             || alert::get(&self.objects, receiver).is_some()
-                            || list::get(&self.objects, receiver).is_some()),
+                            || list::get(&self.objects, receiver).is_some()
+                            || displayable::is_screen_instance(
+                                &self.program.class_environment,
+                                &self.objects,
+                                receiver,
+                            )),
             )))),
+            UiCall::GetTitle => {
+                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                }
+                Ok(Some(
+                    displayable::get_title(&self.program, &self.objects, receiver)
+                        .map_or(Value::Null, Value::Object),
+                ))
+            }
+            UiCall::SetTitle => {
+                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                }
+                let title = if arguments[1] == Value::Null {
+                    None
+                } else {
+                    Some(self.ui_object(arguments[1], ClassId::String)?)
+                };
+                displayable::set_title(&self.program, &mut self.objects, receiver, title);
+                Ok(None)
+            }
+            UiCall::GetTicker => {
+                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                }
+                Ok(Some(displayable::get_ticker(
+                    &self.program,
+                    &self.objects,
+                    receiver,
+                )))
+            }
+            UiCall::SetTicker => {
+                if !ui.knows_displayable(&self.program.class_environment, &self.objects, receiver) {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                }
+                let ticker = if arguments[1] == Value::Null {
+                    Value::Null
+                } else {
+                    let ticker_class = displayable::ticker_class(&self.program.class_environment)
+                        .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                    Value::Object(self.ui_object(arguments[1], ticker_class)?)
+                };
+                displayable::set_ticker(&self.program, &mut self.objects, receiver, ticker);
+                Ok(None)
+            }
             UiCall::AddCommand | UiCall::RemoveCommand | UiCall::SetCommandListener => {
                 let argument = if arguments[1] == Value::Null && call != UiCall::AddCommand {
                     None
@@ -944,6 +1085,13 @@ impl IntMachine {
                         &mut form.commands,
                         &mut form.command_listener,
                     )?;
+                } else if displayable::is_screen_object(
+                    &self.program.class_environment,
+                    &self.objects,
+                    receiver,
+                ) {
+                    let screen = self.ui.as_mut().expect("UI").screen_state_mut(receiver);
+                    register_command(call, argument, &mut screen.commands, &mut screen.listener)?;
                 } else {
                     let display = ui.screen.dimensions();
                     let canvas = self
@@ -976,6 +1124,20 @@ impl IntMachine {
                 result
                     .map(|value| Some(Value::Int(value)))
                     .ok_or(LcduiFault::Guest(ClassId::IllegalArgumentException))
+            }
+            UiCall::GetKeyName => {
+                let Value::Int(code) = arguments[1] else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                let name = displayable::key_name(code)
+                    .ok_or(LcduiFault::Guest(ClassId::IllegalArgumentException))?;
+                let text = JavaString::from_modified_utf8(name.as_bytes())
+                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+                let id = self.allocate_string(text, false).map_err(|err| match err {
+                    strings::StringFault::Guest(c) => LcduiFault::Guest(c),
+                    strings::StringFault::Host(h) => LcduiFault::Host(h),
+                })?;
+                Ok(Some(Value::Object(id)))
             }
             UiCall::SetFullScreenMode => {
                 let Value::Int(enabled) = arguments[1] else {
@@ -1266,12 +1428,11 @@ impl SchedulerMachine {
         if let Some(list) = list::get(&self.engine.objects, id) {
             return Some((id, &list.commands, list.listener));
         }
-        let canvas = self
-            .engine
-            .ui
-            .as_ref()?
-            .canvas(id)
-            .filter(|canvas| canvas.shown)?;
+        let ui = self.engine.ui.as_ref()?;
+        if let Some(screen) = ui.screen_state(id) {
+            return Some((id, &screen.commands, screen.listener));
+        }
+        let canvas = ui.canvas(id).filter(|canvas| canvas.shown)?;
         Some((id, &canvas.commands, canvas.listener))
     }
 
@@ -1819,6 +1980,27 @@ impl SchedulerMachine {
                 {
                     return Ok(());
                 }
+            } else if ui.service_waiters.is_empty()
+                && ui.pending.is_none()
+                && ui.serial_runnables.is_empty()
+                && ui.alert.is_none()
+                && handler.ui_input().is_none()
+            {
+                let allowed = self.ui_foreground_override.unwrap_or(ui.started);
+                if ui.foreground && ui.desired_foreground && allowed {
+                    if let Some(current) = ui.current {
+                        if let Some(canvas) = ui.canvas(current) {
+                            let dimensions = canvas.dimensions(ui.screen.dimensions());
+                            if canvas.shown
+                                && canvas.dirty.is_none()
+                                && canvas.reported_height == Some(dimensions.1)
+                                && !ui.canvases.iter().any(|c| c.shown && c.id != current)
+                            {
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
             }
         } else {
             return Ok(());
@@ -2078,6 +2260,28 @@ impl SchedulerMachine {
             }
             return Ok(());
         }
+        if displayable::is_screen_instance(
+            &self.engine.program.class_environment,
+            &self.engine.objects,
+            current,
+        ) {
+            let key =
+                displayable::screen_paint_key(&self.engine.program, &self.engine.objects, current);
+            let painted_key = ui.screen_state(current).and_then(|s| s.painted_key);
+            if previous_visible != Some(current) || painted_key != Some(key) {
+                let painted = displayable::paint_screen_instance(
+                    &self.engine.program,
+                    &self.engine.objects,
+                    current,
+                    &mut ui.screen,
+                )?;
+                ui.screen_state_mut(current).painted_key = Some(painted);
+            }
+            while handler.ui_input().is_some() {
+                handler.consume_ui_input();
+            }
+            return Ok(());
+        }
         let canvas = ui
             .canvas(current)
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
@@ -2253,6 +2457,10 @@ impl SchedulerMachine {
             return Err(error);
         }
         self.engine.consume_object_id(graphics);
+        self.engine.record_non_user_heap_push();
+        if self.engine.incomplete_scan_from == graphics.0 {
+            self.engine.incomplete_scan_from = self.engine.next_object_id;
+        }
         ui.canvas_mut(current)
             .ok_or(ExecutionError::InvalidHeapState)?
             .dirty = None;
@@ -2703,6 +2911,7 @@ pub(super) fn decode(
         foreground,
         desired_foreground,
         canvases,
+        screens: Vec::new(),
         active,
         service_waiters,
         service_batches,

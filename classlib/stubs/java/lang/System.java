@@ -7,4 +7,5 @@ public final class System {
     public static native long currentTimeMillis();
     public static native void gc();
     public static native void arraycopy(Object src, int srcPos, Object dst, int dstPos, int length);
+    public static void exit(int status) {}
 }

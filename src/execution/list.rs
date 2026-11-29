@@ -163,8 +163,7 @@ pub(super) fn install_constant(engine: &mut IntMachine) -> Result<(), PrepareErr
         .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
     for record in select_records(environment) {
         debug_assert_eq!(engine.next_object_id, record.id.0);
-        engine.next_object_id += 1;
-        engine.objects.push(record);
+        engine.push_non_user_object(record);
     }
     Ok(())
 }

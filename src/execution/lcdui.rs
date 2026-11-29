@@ -2,8 +2,8 @@
 //! Synchronous LCDUI image bindings on the VM-owned heap.
 
 use super::{
-    heap_object, object_index, ClassId, ExecutionError, GraphicsTarget, HeapDecodeBudget,
-    IntMachine, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
+    heap_object, object_index, ClassEnvironment, ClassId, ExecutionError, GraphicsTarget,
+    HeapDecodeBudget, IntMachine, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
     LARGE_MIDLET_HEAP_OBJECT_RECORDS,
 };
 use crate::graphics::{
@@ -55,6 +55,7 @@ pub(super) enum LcduiCall {
     Text(super::font::TextCall),
     StreamImage(super::image_stream::Call),
     CreateImage,
+    CreateImageCopy,
     CreateNamedImage,
     CreateImageRegion,
     CreateEncodedImage,
@@ -82,6 +83,7 @@ pub(super) enum LcduiCall {
     SetStrokeStyle,
     GetStrokeStyle,
     GetColor,
+    GetDisplayColor,
     GetRedComponent,
     GetGreenComponent,
     GetBlueComponent,
@@ -110,6 +112,12 @@ impl LcduiCall {
                 b"(II)Ljavax/microedition/lcdui/Image;",
                 true,
             ) => Some(Self::CreateImage),
+            (
+                b"javax/microedition/lcdui/Image",
+                b"createImage",
+                b"(Ljavax/microedition/lcdui/Image;)Ljavax/microedition/lcdui/Image;",
+                true,
+            ) => Some(Self::CreateImageCopy),
             (
                 b"javax/microedition/lcdui/Image",
                 b"createImage",
@@ -208,6 +216,9 @@ impl LcduiCall {
             (b"javax/microedition/lcdui/Graphics", b"getColor", b"()I", false) => {
                 Some(Self::GetColor)
             }
+            (b"javax/microedition/lcdui/Graphics", b"getDisplayColor", b"(I)I", false) => {
+                Some(Self::GetDisplayColor)
+            }
             (b"javax/microedition/lcdui/Graphics", b"getRedComponent", b"()I", false) => {
                 Some(Self::GetRedComponent)
             }
@@ -256,6 +267,7 @@ impl LcduiCall {
             self,
             Self::StreamImage(_)
                 | Self::CreateImage
+                | Self::CreateImageCopy
                 | Self::CreateNamedImage
                 | Self::CreateImageRegion
                 | Self::CreateEncodedImage
@@ -270,6 +282,7 @@ impl LcduiCall {
             Self::Text(call) => call.owner(),
             Self::StreamImage(_)
             | Self::CreateImage
+            | Self::CreateImageCopy
             | Self::CreateNamedImage
             | Self::CreateImageRegion
             | Self::CreateEncodedImage
@@ -290,6 +303,7 @@ impl LcduiCall {
             Self::Text(call) => call.parameters(),
             Self::StreamImage(call) => call.parameters(),
             Self::CreateImage | Self::Translate => &[Int, Int],
+            Self::CreateImageCopy => &[Reference(ClassId::Image)],
             Self::CreateNamedImage => &[Reference(ClassId::String)],
             Self::CreateImageRegion => &[Reference(ClassId::Image), Int, Int, Int, Int, Int],
             Self::CreateEncodedImage => &[Reference(ClassId::ByteArray), Int, Int],
@@ -326,10 +340,26 @@ impl LcduiCall {
                 Int,
                 Int,
             ],
-            Self::SetColor | Self::SetGrayScale | Self::SetStrokeStyle => &[Int],
+            Self::SetColor | Self::SetGrayScale | Self::SetStrokeStyle | Self::GetDisplayColor => {
+                &[Int]
+            }
             Self::SetRgbColor => &[Int, Int, Int],
             _ => &[],
         }
+    }
+
+    pub(super) fn parameters_in(self, environment: &ClassEnvironment) -> Vec<ValueType> {
+        if let Self::Ui(call) = self {
+            return call.parameters_in(environment);
+        }
+        self.parameters().to_vec()
+    }
+
+    pub(super) fn result_in(self, environment: &ClassEnvironment) -> Option<ValueType> {
+        if let Self::Ui(call) = self {
+            return call.result_in(environment);
+        }
+        self.result()
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
@@ -349,6 +379,7 @@ impl LcduiCall {
                         | super::ui::UiCall::FlashBacklight
                         | super::ui::UiCall::GetGameAction
                         | super::ui::UiCall::GetKeyCode
+                        | super::ui::UiCall::GetKeyName
                 ) && class == ClassId::IllegalArgumentException;
         }
         match class {
@@ -356,7 +387,8 @@ impl LcduiCall {
                 !self.is_static()
                     || matches!(
                         self,
-                        Self::CreateImageRegion
+                        Self::CreateImageCopy
+                            | Self::CreateImageRegion
                             | Self::CreateNamedImage
                             | Self::CreateEncodedImage
                             | Self::CreateRgbImage
@@ -394,6 +426,7 @@ impl LcduiCall {
             Self::Text(call) => call.result(),
             Self::StreamImage(call) => call.result(),
             Self::CreateImage
+            | Self::CreateImageCopy
             | Self::CreateNamedImage
             | Self::CreateImageRegion
             | Self::CreateEncodedImage
@@ -403,6 +436,7 @@ impl LcduiCall {
             | Self::Height
             | Self::IsMutable
             | Self::GetColor
+            | Self::GetDisplayColor
             | Self::GetStrokeStyle
             | Self::GetRedComponent
             | Self::GetGreenComponent
@@ -574,6 +608,26 @@ fn region_image_request(
         width,
         height,
     })
+}
+
+pub(super) fn copy_image_allocation(
+    arguments: &[Value],
+    objects: &[ObjectRecord],
+) -> super::gc::AllocationNeed {
+    let Some(Value::Object(id)) = arguments.first().copied() else {
+        return super::gc::AllocationNeed::Object;
+    };
+    let Some(object) = heap_object(objects, id) else {
+        return super::gc::AllocationNeed::Object;
+    };
+    let ObjectBody::Image(source) = &object.body else {
+        return super::gc::AllocationNeed::Object;
+    };
+    if !source.is_mutable() {
+        return super::gc::AllocationNeed::Object;
+    }
+    let (width, height) = source.surface().dimensions();
+    super::gc::AllocationNeed::Image(width as usize * height as usize * 4)
 }
 
 pub(super) fn region_image_allocation(
@@ -773,14 +827,13 @@ impl IntMachine {
         let id = self
             .available_object_id()
             .expect("reserved object identity");
-        self.objects.push(ObjectRecord {
+        self.push_non_user_object(ObjectRecord {
             id,
             class,
             construction_complete: true,
             throwable_trace: None,
             body,
         });
-        self.consume_object_id(id);
         Value::Object(id)
     }
 
@@ -888,6 +941,25 @@ impl IntMachine {
                 self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
             ));
         }
+        if call == LcduiCall::CreateImageCopy {
+            let source_index = self.lcdui_index(arguments[0], ClassId::Image)?;
+            let ObjectBody::Image(source) = &self.objects[source_index].body else {
+                unreachable!("validated image copy source")
+            };
+            if !source.is_mutable() {
+                return Ok(Some(arguments[0]));
+            }
+            let (width, height) = source.surface().dimensions();
+            self.check_image_budget(width as i32, height as i32)?;
+            self.reserve_lcdui_object()?;
+            let ObjectBody::Image(source) = &self.objects[source_index].body else {
+                unreachable!("validated image copy source")
+            };
+            let image = source.immutable_copy().map_err(surface_error)?;
+            return Ok(Some(
+                self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
+            ));
+        }
         if call == LcduiCall::CreateImageRegion {
             let request = region_image_request(arguments, &self.objects)?;
             self.check_image_budget(request.width as i32, request.height as i32)?;
@@ -956,6 +1028,10 @@ impl IntMachine {
         let receiver = self.lcdui_index(arguments[0], call.owner())?;
         if call.owner() == ClassId::Graphics {
             self.validate_screen_graphics(receiver, context_id)?;
+        }
+        if call == LcduiCall::GetDisplayColor {
+            let _ = receiver;
+            return Ok(Some(Value::Int(int(arguments[1]) & 0x00ff_ffff)));
         }
         match call {
             LcduiCall::GetGraphics => {

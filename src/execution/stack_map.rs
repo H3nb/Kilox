@@ -94,15 +94,17 @@ pub(super) fn check(
     environment: &ClassEnvironment,
 ) -> Result<(), PrepareError> {
     for (declared, inferred) in declared.iter().zip(inferred) {
-        let locals_match =
-            inferred
-                .locals
-                .iter()
-                .zip(&declared.locals)
-                .all(|(&actual, &expected)| match (actual, expected) {
-                    (Some(actual), Some(expected)) => matches_type(actual, expected, environment),
-                    _ => actual == expected,
-                });
+        let locals_match = inferred
+            .locals
+            .iter()
+            .zip(&declared.locals)
+            .enumerate()
+            .all(|(slot, (&actual, &expected))| match (actual, expected) {
+                (Some(actual), Some(expected)) => matches_type(actual, expected, environment),
+                (Some(_), None) => !is_local_live_from(method, declared.position, slot),
+                (None, None) => true,
+                (None, Some(_)) => false,
+            });
         let stack_matches = inferred.stack.len() == declared.stack.len()
             && inferred
                 .stack
@@ -117,6 +119,74 @@ pub(super) fn check(
         }
     }
     Ok(())
+}
+
+/// Returns whether `slot` may be read on any reachable path from `start`
+/// before being overwritten or returning.
+fn is_local_live_from(method: &MethodProgram, start: usize, slot: usize) -> bool {
+    let len = method.instructions.len();
+    let mut visited = vec![false; len];
+    let mut worklist = vec![start];
+    while let Some(pos) = worklist.pop() {
+        if pos >= len || visited[pos] {
+            continue;
+        }
+        visited[pos] = true;
+        let instruction = &method.instructions[pos];
+        // Any exception raised at `pos` transfers control before a local write completes.
+        for handler in &method.exception_handlers {
+            if instruction.pc >= handler.start_pc
+                && instruction.pc < handler.end_pc
+                && !visited[handler.handler_index]
+            {
+                worklist.push(handler.handler_index);
+            }
+        }
+        match instruction.op {
+            Op::LoadInt(local)
+            | Op::LoadFloat(local)
+            | Op::LoadReference(local)
+            | Op::Increment(local, _)
+                if local == slot =>
+            {
+                return true;
+            }
+            Op::LoadLong(local) | Op::LoadDouble(local) if local == slot || local + 1 == slot => {
+                return true;
+            }
+            Op::StoreInt(local) | Op::StoreFloat(local) | Op::StoreReference(local)
+                if local == slot =>
+            {
+                continue;
+            }
+            Op::StoreLong(local) | Op::StoreDouble(local) if local == slot || local + 1 == slot => {
+                continue;
+            }
+            _ => {}
+        }
+        match instruction.op {
+            Op::ReturnInt
+            | Op::ReturnLong
+            | Op::ReturnFloat
+            | Op::ReturnDouble
+            | Op::ReturnReference
+            | Op::ReturnVoid
+            | Op::Throw => {}
+            Op::Goto(target) => worklist.push(target),
+            Op::CompareBranch(_, target)
+            | Op::ZeroBranch(_, target)
+            | Op::ReferenceCompareBranch(_, target)
+            | Op::NullBranch(_, target) => {
+                worklist.push(target);
+                worklist.push(pos + 1);
+            }
+            Op::Switch(id) => {
+                worklist.extend(method.switches[id].targets());
+            }
+            _ => worklist.push(pos + 1),
+        }
+    }
+    false
 }
 
 fn matches_type(
@@ -326,5 +396,60 @@ mod tests {
         assert_eq!(attribute(&class, &code), Ok(Some([0, 0].as_slice())));
         code.attributes.push(map);
         assert_eq!(attribute(&class, &code), Err(invalid(0)));
+    }
+
+    #[test]
+    fn legacy_stack_map_accepts_dead_trailing_locals_and_rejects_live_top() {
+        let mut class = parse_class(include_bytes!(
+            "../../tests/fixtures/compiled/FloatExecutionProof.class"
+        ))
+        .unwrap();
+        let environment = ClassEnvironment::test_environment();
+        let code = Code {
+            max_stack: 1,
+            max_locals: 2,
+            // 0: iload_1; 1: ifeq +3 (offset 4); 4: aload_0; 5: areturn
+            instructions: &[0x1b, 0x99, 0x00, 0x03, 0x2a, 0xb0],
+            exceptions: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let method = MethodProgram::decode_typed(
+            &code,
+            vec![ValueType::Reference(ClassId::Object), ValueType::Int],
+            ReturnType::Reference(ClassId::Object),
+            ClassId::User(0),
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+
+        let name_index = u16::try_from(class.constant_pool.len()).unwrap();
+        class
+            .constant_pool
+            .push(Constant::Utf8(b"java/lang/Object"));
+        class.constant_pool.push(Constant::Class { name_index });
+        let [high, low] = (name_index + 1).to_be_bytes();
+
+        // Frame at pc 4 declares live local 0 (Object) and omits dead trailing local 1.
+        let valid_info = [0, 1, 0, 4, 0, 1, 7, high, low, 0, 0];
+        let valid_frames = decode(&valid_info, &method, &class, &environment).unwrap();
+        assert_eq!(
+            valid_frames[0].locals,
+            vec![Some(VerificationValue::Reference(ClassId::Object)), None]
+        );
+        assert!(method
+            .validate_with_environment(&[], &[], &environment, &[], &valid_frames)
+            .is_ok());
+
+        // Frame at pc 4 with 0 declared locals marks live local 0 as Top -> must reject.
+        let invalid_info = [0, 1, 0, 4, 0, 0, 0, 0];
+        let invalid_frames = decode(&invalid_info, &method, &class, &environment).unwrap();
+        assert_eq!(
+            method
+                .validate_with_environment(&[], &[], &environment, &[], &invalid_frames)
+                .map_err(|err| err.kind),
+            Err(PrepareErrorKind::StackMapTypeMismatch)
+        );
     }
 }

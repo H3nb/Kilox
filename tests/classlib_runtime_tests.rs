@@ -15,6 +15,7 @@ const CORE_PROOF_CLASS: &[u8] = include_bytes!("fixtures/compiled/ClasslibCorePr
 const GAME_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-game-48_0.jar");
 const NOKIA_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-nokia-48_0.jar");
 const COMPAT_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-compat-48_0.jar");
+const PAKET_A3_COMPAT_MIDLET_JAR: &[u8] = include_bytes!("fixtures/paket-a3-compat-48_0.jar");
 
 const BLACK: u32 = 0xff00_0000;
 const RED: u32 = 0xffff_0000;
@@ -359,5 +360,93 @@ fn paket_a2_compat_apis_execute_end_to_end() {
             .iter()
             .all(|&px| px == GREEN),
         "CompatCanvas should have painted all pixels green"
+    );
+}
+
+#[test]
+fn paket_a3_compat_apis_execute_end_to_end() {
+    let mut vm = MidletRuntime::new_from_package_with_heap_profile(
+        PAKET_A3_COMPAT_MIDLET_JAR,
+        None,
+        1,
+        Surface::new(4, 4, BLACK).unwrap(),
+        MidletHeapProfile::Large,
+    )
+    .expect("open Paket A3 compatibility proof MIDlet");
+
+    vm.run(10_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+
+    vm.request_start().unwrap();
+    for _ in 0..8 {
+        vm.drive(16_666_667, 50_000).unwrap();
+    }
+    assert_eq!(vm.state(), Some(MidletState::Active));
+
+    let receiver = vm.session().scheduler().launch_receiver().unwrap();
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .instance_field(receiver, b"checksPassed", b"I"),
+        Some(Value::Int(1)),
+        "all Paket A3 checks (InputStream.read([B) alongside HttpConnection, StringBuffer.insert(II), System.exit, Thread(String)/Thread(Runnable,String), InputStreamReader, Image.createImage(Image), Graphics.getDisplayColor, Canvas.getKeyName, Displayable title/ticker, Gauge, ImageItem, ItemCommandListener, TextBox) must pass"
+    );
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .instance_field(receiver, b"workerRan", b"I"),
+        Some(Value::Int(1)),
+        "Thread(Runnable, String) must execute Runnable"
+    );
+    assert!(
+        vm.session()
+            .surface()
+            .pixels()
+            .iter()
+            .all(|&px| px == GREEN),
+        "Canvas should render the immutable Image.createImage(Image) green copy"
+    );
+
+    let now = vm.session().timeline().now_nanos();
+    vm.enqueue_input(TimedInput {
+        at_nanos: now,
+        key: KeyInput::Pressed(i32::from(b'1')),
+    })
+    .unwrap();
+    for _ in 0..4 {
+        vm.drive(16_666_667, 50_000).unwrap();
+    }
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert!(
+        vm.session()
+            .surface()
+            .pixels()
+            .iter()
+            .any(|&px| px != GREEN),
+        "Switching Display to TextBox should render its Screen surface instead of stale Canvas pixels"
+    );
+
+    let (displayable, save_cmd) = {
+        let scheduler = vm.session().scheduler();
+        let displayable = scheduler.current_displayable().expect("active TextBox");
+        let commands: Vec<_> = scheduler.visible_commands().collect();
+        assert_eq!(
+            commands.len(),
+            1,
+            "TextBox must expose its retained Command"
+        );
+        assert_eq!(String::from_utf16_lossy(commands[0].short_label), "Save");
+        (displayable, commands[0].handle)
+    };
+    vm.activate_command(displayable, save_cmd).unwrap();
+    for _ in 0..4 {
+        vm.drive(16_666_667, 50_000).unwrap();
+    }
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .instance_field(receiver, b"boxCommandCalls", b"I"),
+        Some(Value::Int(1)),
+        "Activating a TextBox command must deliver CommandListener.commandAction"
     );
 }

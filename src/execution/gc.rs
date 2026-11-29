@@ -42,22 +42,18 @@ pub(super) fn incomplete_cleanup(engine: &mut IntMachine) -> bool {
         .filter(|object| !object.construction_complete);
     let Some(first) = incomplete.next() else {
         engine.incomplete_scan_from = engine.next_object_id;
+        engine.incomplete_clean = true;
         return false;
     };
     engine.incomplete_scan_from = first.id.0;
-    matches!(first.class, ClassId::User(_))
+    engine.incomplete_cleanup_always
+        || matches!(first.class, ClassId::User(_))
         || vector::is_class(first.class)
         || first.class == hashtable::CLASS
         || incomplete.any(|object| {
             matches!(object.class, ClassId::User(_) | ClassId::Hashtable)
                 || vector::is_class(object.class)
         })
-        || uses_strings(&engine.program)
-        || string_buffer::uses(&engine.program)
-        || random::has_state_field(&engine.program.fields)
-        || http_connection::uses(&engine.program)
-        || byte_io::uses(&engine.program)
-        || byte_input::uses(&engine.program)
 }
 
 pub(super) fn allocation_need(
@@ -82,47 +78,34 @@ pub(super) fn allocation_need(
         Op::GetStatic(field) => http_connection::static_string(&program.fields[field])
             .map(|text| AllocationNeed::String(text.len() * 2)),
         Op::CallInstance(site_id) => {
-            if let Some(site) = program.call_sites.get(site_id) {
-                let maybe_http = http_connection::uses(program)
-                    && site.targets.iter().any(|&(_, target)| {
-                        program
-                            .methods
-                            .get(target)
+            let flags = machine.call_site_flags.get(site_id).copied().unwrap_or(0);
+            if flags != 0 {
+                if let Some(site) = program.call_sites.get(site_id) {
+                    if flags & CALL_SITE_MAY_HTTP != 0 {
+                        let Some(start) = frame.stack.len().checked_sub(site.parameters.len() + 1)
+                        else {
+                            return Some(AllocationNeed::Object);
+                        };
+                        let target = match frame.stack.get(start) {
+                            Some(Value::Object(id)) => heap_object(objects, *id)
+                                .and_then(|object| site.target_for(object.class)),
+                            _ => None,
+                        };
+                        if let Some(call) = target
+                            .and_then(|target| program.methods.get(target))
                             .and_then(http_connection::native_call)
-                            .is_some()
-                    });
-                let maybe_byte_io = byte_io::uses(program)
-                    && site.targets.iter().any(|&(_, target)| {
-                        program
-                            .methods
-                            .get(target)
-                            .and_then(byte_io::native_call)
-                            .is_some()
-                    });
-                if maybe_http {
-                    let Some(start) = frame.stack.len().checked_sub(site.parameters.len() + 1)
-                    else {
-                        return Some(AllocationNeed::Object);
-                    };
-                    let target = match frame.stack.get(start) {
-                        Some(Value::Object(id)) => heap_object(objects, *id)
-                            .and_then(|object| site.target_for(object.class)),
-                        _ => None,
-                    };
-                    if let Some(call) = target
-                        .and_then(|target| program.methods.get(target))
-                        .and_then(http_connection::native_call)
-                    {
-                        return http_connection::allocation_need(machine, frame, call);
+                        {
+                            return http_connection::allocation_need(machine, frame, call);
+                        }
                     }
-                }
-                if maybe_byte_io {
-                    return Some(byte_io::allocation_need(program, frame, objects));
+                    if flags & CALL_SITE_MAY_BYTE_IO != 0 {
+                        return Some(byte_io::allocation_need(program, frame, objects));
+                    }
                 }
             }
             Some(AllocationNeed::Object)
         }
-        Op::ByteIo(_) | Op::ByteIoInit(_) if byte_io::uses(program) => {
+        Op::ByteIo(_) | Op::ByteIoInit(_) if machine.uses_byte_io => {
             Some(byte_io::allocation_need(program, frame, objects))
         }
         Op::ByteIo(IoCall::Input(_)) | Op::ByteInputInit(_) => Some(AllocationNeed::Object),
@@ -293,10 +276,18 @@ pub(super) fn allocation_need(
                     machine, caller, args, services,
                 ));
             }
+            if call == LcduiCall::CreateImageCopy {
+                let count = call.parameters().len();
+                let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
+                return Some(lcdui::copy_image_allocation(args, objects));
+            }
             if call == LcduiCall::CreateImageRegion {
                 let count = call.parameters().len();
                 let args = frame.stack.get(frame.stack.len().checked_sub(count)?..)?;
                 return Some(lcdui::region_image_allocation(args, objects));
+            }
+            if call == LcduiCall::Ui(super::ui::UiCall::GetKeyName) {
+                return Some(AllocationNeed::String(32));
             }
             if matches!(call, LcduiCall::CreateImage | LcduiCall::CreateRgbImage) {
                 let count = call.parameters().len();
@@ -393,7 +384,9 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
                     .is_none_or(|total| total > limit)
             })
         }
-        AllocationNeed::Audio(bytes) => media::audio_under_pressure(&engine.objects, bytes),
+        AllocationNeed::Audio(bytes) => {
+            media::audio_under_pressure_for_players(&engine.objects, &engine.player_objects, bytes)
+        }
         AllocationNeed::String(requested) => string_under_pressure(engine, requested),
         AllocationNeed::ArrayStringBatch {
             array_bytes,
@@ -513,6 +506,10 @@ impl<'a> Marker<'a> {
                 }
                 if let Some(game) = &canvas.game {
                     self.object(game.buffer)?;
+                }
+            } else if let Some(screen) = ui.and_then(|ui| ui.screen_state(objects[index].id)) {
+                for id in screen.commands.iter().copied().chain(screen.listener) {
+                    self.object(id)?;
                 }
             }
             if let Some(fields) = objects[index].instance_fields() {
@@ -838,10 +835,12 @@ impl IntMachine {
             self.player_objects
                 .retain(|&id| heap_object(&self.objects, id).is_some());
         }
-        // Canvas registry entries are weak; current/pending/active selections are roots.
+        // Canvas and pure-Java Screen registry entries are weak; current/pending/active selections are roots.
         if let Some(ui) = &mut self.ui {
             ui.canvases
                 .retain(|canvas| heap_object(&self.objects, canvas.id).is_some());
+            ui.screens
+                .retain(|screen| heap_object(&self.objects, screen.id).is_some());
         }
         self.user_instance_field_slots_total = None;
         self.incomplete_clean = true;

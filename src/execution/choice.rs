@@ -383,14 +383,13 @@ impl IntMachine {
 
         for (index, snapshot) in snapshots {
             let id = self.available_object_id().expect("reserved image ID");
-            self.objects.push(ObjectRecord {
+            self.push_non_user_object(ObjectRecord {
                 id,
                 class: ClassId::Image,
                 construction_complete: true,
                 throwable_trace: None,
                 body: ObjectBody::Image(snapshot),
             });
-            self.consume_object_id(id);
             elements[index].snapshot = Some(id);
         }
         Ok(())

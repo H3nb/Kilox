@@ -28,6 +28,7 @@ pub(super) enum NativeId {
     NokiaDeviceStartVibra,
     NokiaDeviceStopVibra,
     NokiaDeviceFlashLights,
+    ResolveInputStreamEncoding,
 }
 
 impl NativeId {
@@ -107,7 +108,7 @@ impl NativeId {
             | Self::NokiaDeviceFlashLights => None,
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
-            Self::NokiaGetAlphaComponent => Some(ValueType::Int),
+            Self::NokiaGetAlphaComponent | Self::ResolveInputStreamEncoding => Some(ValueType::Int),
         }
     }
 }
@@ -243,6 +244,24 @@ pub(super) fn invoke(
                 return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
             }
             Ok(None)
+        }
+        NativeId::ResolveInputStreamEncoding => {
+            let enc = machine.frames[frame_index]
+                .locals
+                .first()
+                .copied()
+                .flatten()
+                .unwrap_or(Value::Null);
+            if enc == Value::Null {
+                return Err(LcduiFault::Guest(ClassId::NullPointerException));
+            }
+            let text = machine.string_value(enc).map_err(|error| match error {
+                strings::StringFault::Guest(class) => LcduiFault::Guest(class),
+                strings::StringFault::Host(reason) => LcduiFault::Host(reason),
+            })?;
+            Ok(Some(Value::Int(input_stream_reader::encoding_code(
+                text.as_units(),
+            ))))
         }
     }
 }

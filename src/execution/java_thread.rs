@@ -16,7 +16,7 @@ const PRIORITY_NAME: &[u8] = b"priority";
 const MIN_PRIORITY: i32 = 1;
 pub(super) const NORM_PRIORITY: i32 = 5;
 const MAX_PRIORITY: i32 = 10;
-pub(super) const METHOD_ALLOWANCE: usize = 13;
+pub(super) const METHOD_ALLOWANCE: usize = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadCall {
@@ -111,6 +111,8 @@ impl ThreadCall {
 pub(super) enum ThreadConstructor {
     Default,
     Runnable,
+    Named,
+    RunnableNamed,
 }
 
 impl ThreadConstructor {
@@ -118,6 +120,8 @@ impl ThreadConstructor {
         match self {
             Self::Default => (b"<init>", b"()V"),
             Self::Runnable => (b"<init>", b"(Ljava/lang/Runnable;)V"),
+            Self::Named => (b"<init>", b"(Ljava/lang/String;)V"),
+            Self::RunnableNamed => (b"<init>", b"(Ljava/lang/Runnable;Ljava/lang/String;)V"),
         }
     }
 
@@ -125,6 +129,8 @@ impl ThreadConstructor {
         match (name, descriptor) {
             (b"<init>", b"()V") => Some(Self::Default),
             (b"<init>", b"(Ljava/lang/Runnable;)V") => Some(Self::Runnable),
+            (b"<init>", b"(Ljava/lang/String;)V") => Some(Self::Named),
+            (b"<init>", b"(Ljava/lang/Runnable;Ljava/lang/String;)V") => Some(Self::RunnableNamed),
             _ => None,
         }
     }
@@ -148,6 +154,12 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
         methods: [
             (b"<init>".as_slice(), b"()V".as_slice(), 0x0001),
             (b"<init>", b"(Ljava/lang/Runnable;)V", 0x0001),
+            (b"<init>", b"(Ljava/lang/String;)V", 0x0001),
+            (
+                b"<init>",
+                b"(Ljava/lang/Runnable;Ljava/lang/String;)V",
+                0x0001,
+            ),
             (b"run", b"()V", 0x0001),
             (b"start", b"()V", 0x0001),
             (b"currentThread", b"()Ljava/lang/Thread;", 0x0009),
@@ -529,7 +541,10 @@ pub(super) fn initialize(
     let target_value = fields
         .get_mut(target_field.slot)
         .ok_or(ExecutionError::InvalidHeapState)?;
-    *target_value = if constructor == ThreadConstructor::Default {
+    *target_value = if matches!(
+        constructor,
+        ThreadConstructor::Default | ThreadConstructor::Named
+    ) {
         Value::Null
     } else {
         target
@@ -652,15 +667,19 @@ fn build_method(
             instructions,
             code_len: 6,
             max_stack: 2,
-            max_locals: if constructor == ThreadConstructor::Default {
-                1
-            } else {
-                2
+            max_locals: match constructor {
+                ThreadConstructor::Default => 1,
+                ThreadConstructor::Runnable | ThreadConstructor::Named => 2,
+                ThreadConstructor::RunnableNamed => 3,
             },
-            parameters: if constructor == ThreadConstructor::Default {
-                Vec::new()
-            } else {
-                vec![ValueType::Reference(ClassId::Runnable)]
+            parameters: match constructor {
+                ThreadConstructor::Default => Vec::new(),
+                ThreadConstructor::Runnable => vec![ValueType::Reference(ClassId::Runnable)],
+                ThreadConstructor::Named => vec![ValueType::Reference(ClassId::String)],
+                ThreadConstructor::RunnableNamed => vec![
+                    ValueType::Reference(ClassId::Runnable),
+                    ValueType::Reference(ClassId::String),
+                ],
             },
             return_type: ReturnType::Void,
             owner: ClassId::Thread,

@@ -599,13 +599,15 @@ fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&Player> {
     }
 }
 
-pub(super) fn player_deadlines(objects: &[ObjectRecord]) -> impl Iterator<Item = u64> + '_ {
-    objects.iter().filter_map(|object| {
-        if let ObjectBody::Player(player) = &object.body {
-            player.deadline()
-        } else {
-            None
-        }
+pub(super) fn player_deadlines<'a>(
+    objects: &'a [ObjectRecord],
+    player_objects: &'a [ObjectId],
+) -> impl Iterator<Item = u64> + 'a {
+    player_objects.iter().filter_map(move |&id| {
+        let ObjectBody::Player(player) = &heap_object(objects, id)?.body else {
+            return None;
+        };
+        player.deadline()
     })
 }
 
@@ -800,7 +802,8 @@ impl SchedulerMachine {
     }
 
     pub(crate) fn playing_audio(&self, now: u64) -> impl Iterator<Item = PlayingAudio<'_>> {
-        self.engine.objects.iter().filter_map(move |object| {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
             let ObjectBody::Player(player) = &object.body else {
                 return None;
             };
@@ -809,7 +812,7 @@ impl SchedulerMachine {
                 return None;
             };
             Some(PlayingAudio {
-                player: self.engine.host_handle(object.id),
+                player: self.engine.host_handle(id),
                 sample_rate_hz: clip.rate,
                 channels: clip.channels,
                 samples: &clip.samples,
@@ -821,7 +824,8 @@ impl SchedulerMachine {
     }
 
     pub(crate) fn playing_midi(&self, now: u64) -> impl Iterator<Item = PlayingMidi<'_>> {
-        self.engine.objects.iter().filter_map(move |object| {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
             let ObjectBody::Player(player) = &object.body else {
                 return None;
             };
@@ -830,7 +834,7 @@ impl SchedulerMachine {
                 return None;
             };
             Some(PlayingMidi {
-                player: self.engine.host_handle(object.id),
+                player: self.engine.host_handle(id),
                 smf_bytes: &midi.bytes,
                 position_nanos,
                 duration_nanos: midi.duration_nanos,
@@ -841,8 +845,12 @@ impl SchedulerMachine {
     }
 
     pub(crate) fn stop_audio(&mut self, now: u64) {
-        for object in &mut self.engine.objects {
-            if let ObjectBody::Player(player) = &mut object.body {
+        for &id in &self.engine.player_objects {
+            if let Some(ObjectRecord {
+                body: ObjectBody::Player(player),
+                ..
+            }) = heap_object_mut(&mut self.engine.objects, id)
+            {
                 player.stop(now);
             }
         }
@@ -855,6 +863,21 @@ fn player_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut Player {
         unreachable!("Player record")
     };
     player
+}
+
+pub(super) fn audio_bytes_for_players(
+    objects: &[ObjectRecord],
+    player_objects: &[ObjectId],
+) -> usize {
+    player_objects
+        .iter()
+        .filter_map(|&id| {
+            let ObjectBody::Player(player) = &heap_object(objects, id)?.body else {
+                return None;
+            };
+            Some(player.clip.as_ref()?.audio_bytes())
+        })
+        .sum()
 }
 
 pub(super) fn audio_bytes(objects: &[ObjectRecord]) -> usize {
@@ -954,14 +977,17 @@ impl IntMachine {
                 }
             }
         };
-        if audio_bytes(&self.objects).saturating_add(clip.audio_bytes()) > wave::MAX_PCM_BYTES {
+        if audio_bytes_for_players(&self.objects, &self.player_objects)
+            .saturating_add(clip.audio_bytes())
+            > wave::MAX_PCM_BYTES
+        {
             return Err(UNSUPPORTED);
         }
         self.objects
             .try_reserve(1)
             .map_err(|_| ExecutionError::AllocationFailed)?;
         let id = self.available_object_id()?;
-        self.objects.push(ObjectRecord {
+        self.push_non_user_object(ObjectRecord {
             id,
             class: PCM,
             construction_complete: true,
@@ -969,8 +995,6 @@ impl IntMachine {
             body: ObjectBody::Player(Player::new(clip, source)),
         });
         self.player_objects.push(id);
-        self.consume_object_id(id);
-        self.record_non_user_heap_push();
         Ok(Value::Object(id))
     }
 
@@ -984,7 +1008,23 @@ impl IntMachine {
         if !(0..=127).contains(&note) || duration_ms <= 0 {
             return Err(INVALID);
         }
+        let clamped_volume = volume.clamp(0, 100);
+        if clamped_volume == 0 {
+            return Ok(());
+        }
         let sample_count = tone_sample_count(duration_ms);
+        let needed_bytes = sample_count.saturating_mul(2);
+        if self.objects.len() >= self.object_record_limit {
+            return Err(ExecutionError::ObjectLimitExceeded.into());
+        }
+        if audio_bytes_for_players(&self.objects, &self.player_objects).saturating_add(needed_bytes)
+            > wave::MAX_PCM_BYTES
+        {
+            return Err(UNSUPPORTED);
+        }
+        self.objects
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
         let freq_hz = 440.0 * 2.0_f64.powf((f64::from(note) - 69.0) / 12.0);
         let fade_samples = (TONE_SAMPLE_RATE as usize / 200)
             .max(1)
@@ -1012,20 +1052,11 @@ impl IntMachine {
             channels: 1,
             samples: samples.into_boxed_slice(),
         });
-        if self.objects.len() >= self.object_record_limit {
-            return Err(ExecutionError::ObjectLimitExceeded.into());
-        }
-        if audio_bytes(&self.objects).saturating_add(clip.audio_bytes()) > wave::MAX_PCM_BYTES {
-            return Err(UNSUPPORTED);
-        }
-        self.objects
-            .try_reserve(1)
-            .map_err(|_| ExecutionError::AllocationFailed)?;
         let id = self.available_object_id()?;
         let mut player = Player::new(clip, None);
-        player.volume = volume.clamp(0, 100);
+        player.volume = clamped_volume;
         player.start(now);
-        self.objects.push(ObjectRecord {
+        self.push_non_user_object(ObjectRecord {
             id,
             class: PCM,
             construction_complete: true,
@@ -1033,8 +1064,6 @@ impl IntMachine {
             body: ObjectBody::Player(player),
         });
         self.player_objects.push(id);
-        self.consume_object_id(id);
-        self.record_non_user_heap_push();
         Ok(())
     }
 
@@ -1424,12 +1453,16 @@ pub(super) fn player_references(player: &Player) -> impl Iterator<Item = ObjectI
         )
 }
 
-pub(super) fn audio_under_pressure(objects: &[ObjectRecord], requested: usize) -> bool {
-    audio_bytes(objects).saturating_add(requested) > wave::MAX_PCM_BYTES
+pub(super) fn audio_under_pressure_for_players(
+    objects: &[ObjectRecord],
+    player_objects: &[ObjectId],
+    requested: usize,
+) -> bool {
+    audio_bytes_for_players(objects, player_objects).saturating_add(requested) > wave::MAX_PCM_BYTES
 }
 
 pub(super) fn within_budget(objects: &[ObjectRecord]) -> bool {
-    !audio_under_pressure(objects, 0)
+    audio_bytes(objects) <= wave::MAX_PCM_BYTES
 }
 
 pub(super) fn valid_player(

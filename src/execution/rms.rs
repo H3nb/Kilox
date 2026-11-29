@@ -182,14 +182,13 @@ impl IntMachine {
                     .try_reserve(1)
                     .map_err(|_| ExecutionError::AllocationFailed)?;
                 let array_id = self.available_object_id()?;
-                self.objects.push(ObjectRecord {
+                self.push_non_user_object(ObjectRecord {
                     id: array_id,
                     class: array_class,
                     construction_complete: true,
                     throwable_trace: None,
                     body: ObjectBody::ReferenceArray(elements.into_boxed_slice()),
                 });
-                self.consume_object_id(array_id);
                 return Ok(Some(Value::Object(array_id)));
             }
             _ => {}
@@ -404,14 +403,13 @@ impl IntMachine {
         if !exists {
             services.rms_mutate(RmsMutation::Create(&name))?;
         }
-        self.objects.push(ObjectRecord {
+        self.push_non_user_object(ObjectRecord {
             id,
             class: ClassId::RecordStore,
             construction_complete: true,
             throwable_trace: None,
             body: ObjectBody::RecordStore { name, opens: 1 },
         });
-        self.consume_object_id(id);
         Ok(id)
     }
 }

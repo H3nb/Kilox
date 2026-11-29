@@ -62,7 +62,10 @@ const CALLS: &[Call] = &[
     Call::SetLabel,
     Call::GetText,
     Call::SetText,
-    Call::GetTitle,
+    Call::ItemAddCommand,
+    Call::ItemRemoveCommand,
+    Call::ItemSetDefaultCommand,
+    Call::SetItemCommandListener,
     Call::TextFieldInit,
     Call::GetString,
     Call::SetString,
@@ -133,7 +136,10 @@ pub(super) enum Call {
     SetLabel,
     GetText,
     SetText,
-    GetTitle,
+    ItemAddCommand,
+    ItemRemoveCommand,
+    ItemSetDefaultCommand,
+    SetItemCommandListener,
     TextFieldInit,
     GetString,
     SetString,
@@ -232,8 +238,12 @@ impl Call {
             | Self::AlertSetImage
             | Self::AlertGetType
             | Self::AlertSetType => ClassId::Alert,
-            Self::GetLabel | Self::SetLabel => ClassId::Item,
-            Self::GetTitle => ClassId::Displayable,
+            Self::GetLabel
+            | Self::SetLabel
+            | Self::ItemAddCommand
+            | Self::ItemRemoveCommand
+            | Self::ItemSetDefaultCommand
+            | Self::SetItemCommandListener => ClassId::Item,
         }
     }
 
@@ -257,7 +267,15 @@ impl Call {
             Self::SetLabel => (b"setLabel", b"(Ljava/lang/String;)V"),
             Self::GetText => (b"getText", b"()Ljava/lang/String;"),
             Self::SetText => (b"setText", b"(Ljava/lang/String;)V"),
-            Self::GetTitle => (b"getTitle", b"()Ljava/lang/String;"),
+            Self::ItemAddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
+            Self::ItemRemoveCommand => (b"removeCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
+            Self::ItemSetDefaultCommand => {
+                (b"setDefaultCommand", b"(Ljavax/microedition/lcdui/Command;)V")
+            }
+            Self::SetItemCommandListener => (
+                b"setItemCommandListener",
+                b"(Ljavax/microedition/lcdui/ItemCommandListener;)V",
+            ),
             Self::TextFieldInit => TEXT_FIELD_INIT,
             Self::GetString => (b"getString", b"()Ljava/lang/String;"),
             Self::SetString => (b"setString", b"(Ljava/lang/String;)V"),
@@ -337,11 +355,9 @@ impl Call {
             Self::ChoiceGetImage => Some(ValueType::Reference(ClassId::Image)),
             Self::ChoiceIsSelected => Some(ValueType::Int),
             Self::Get => Some(ValueType::Reference(ClassId::Item)),
-            Self::GetLabel
-            | Self::GetText
-            | Self::GetTitle
-            | Self::GetString
-            | Self::ChoiceGetString => Some(ValueType::Reference(ClassId::String)),
+            Self::GetLabel | Self::GetText | Self::GetString | Self::ChoiceGetString => {
+                Some(ValueType::Reference(ClassId::String))
+            }
             Self::AlertGetString => Some(ValueType::Reference(ClassId::String)),
             Self::GetMaxSize | Self::SetMaxSize | Self::TextSize | Self::GetConstraints => {
                 Some(ValueType::Int)
@@ -356,6 +372,10 @@ impl Call {
             | Self::DeleteAll
             | Self::SetLabel
             | Self::SetText
+            | Self::ItemAddCommand
+            | Self::ItemRemoveCommand
+            | Self::ItemSetDefaultCommand
+            | Self::SetItemCommandListener
             | Self::SetString
             | Self::SetConstraints
             | Self::SetItemStateListener
@@ -443,6 +463,7 @@ impl Call {
             ),
             Self::ChoiceSetFitPolicy => class == ClassId::IllegalArgumentException,
             Self::AlertSetTimeout => class == ClassId::IllegalArgumentException,
+            Self::ItemAddCommand => class == ClassId::NullPointerException,
             Self::FormInit
             | Self::StringItemInit
             | Self::Size
@@ -451,7 +472,9 @@ impl Call {
             | Self::SetLabel
             | Self::GetText
             | Self::SetText
-            | Self::GetTitle
+            | Self::ItemRemoveCommand
+            | Self::ItemSetDefaultCommand
+            | Self::SetItemCommandListener
             | Self::GetString
             | Self::GetMaxSize
             | Self::TextSize
@@ -628,6 +651,14 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
         if environment.class(call.owner()).is_none()
             || call == Call::SetItemStateListener
                 && environment.class(ClassId::ItemStateListener).is_none()
+            || matches!(
+                call,
+                Call::ItemAddCommand | Call::ItemRemoveCommand | Call::ItemSetDefaultCommand
+            ) && environment.class(ClassId::Command).is_none()
+            || call == Call::SetItemCommandListener
+                && environment
+                    .id_for_name(b"javax/microedition/lcdui/ItemCommandListener")
+                    .is_none()
         {
             continue;
         }
@@ -637,6 +668,72 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
             declare(environment, ClassId::List, name, descriptor, 0x0001);
         }
     }
+}
+
+pub(super) fn install_item_fields(
+    environment: &mut ClassEnvironment,
+    fields: &mut Vec<FieldProgram>,
+) -> Result<(), PrepareError> {
+    if environment.class(ClassId::Item).is_none()
+        || !environment
+            .users
+            .iter()
+            .any(|class| environment.is_class_assignable(class.id, ClassId::Item))
+    {
+        return Ok(());
+    }
+    let specs: &[(&[u8], &[u8], ValueType)] = &[
+        (
+            b"vm$owner",
+            b"Ljavax/microedition/lcdui/Form;",
+            ValueType::Reference(ClassId::Form),
+        ),
+        (
+            b"vm$label",
+            b"Ljava/lang/String;",
+            ValueType::Reference(ClassId::String),
+        ),
+    ];
+    if fields.len() + specs.len() > environment.bundle_limits().fields {
+        return Err(error(
+            0,
+            PrepareErrorKind::UnsupportedMethod("field count limit"),
+        ));
+    }
+    fields
+        .try_reserve(specs.len())
+        .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+    for &(name, descriptor, value_type) in specs {
+        let slot = environment
+            .class(ClassId::Item)
+            .expect("Item class")
+            .instance_field_count;
+        let id = fields.len();
+        fields.push(FieldProgram {
+            owner: ClassId::Item,
+            name: name.to_vec(),
+            descriptor: descriptor.to_vec(),
+            value_type,
+            constant_value: None,
+            access_flags: 0x0002,
+            is_static: false,
+            slot,
+        });
+        let item = environment.class_mut(ClassId::Item).unwrap();
+        item.declared_fields.push(id);
+        item.instance_layout.push(id);
+        item.instance_field_count += 1;
+    }
+    inherit_bootstrap_fields(
+        environment,
+        ClassId::Item,
+        &[
+            ClassId::StringItem,
+            ClassId::TextField,
+            ClassId::ChoiceGroup,
+        ],
+    );
+    rebuild_instance_layouts(environment, fields)
 }
 
 fn declare(

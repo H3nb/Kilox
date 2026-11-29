@@ -161,6 +161,70 @@ fn item_mut(objects: &mut [ObjectRecord], id: ObjectId) -> &mut ItemState {
     }
 }
 
+fn is_item_object(environment: &ClassEnvironment, objects: &[ObjectRecord], id: ObjectId) -> bool {
+    item(objects, id).is_some()
+        || heap_object(objects, id).is_some_and(|obj| {
+            environment.is_assignable(obj.class, ClassId::Item)
+                && matches!(&obj.body, ObjectBody::Instance(fields) if fields.len() >= 2)
+        })
+}
+
+fn item_owner(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
+    if let Some(state) = item(objects, id) {
+        return state.owner;
+    }
+    match heap_object(objects, id)?.body {
+        ObjectBody::Instance(ref fields) => match fields.first().copied() {
+            Some(Value::Object(owner)) => Some(owner),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn set_item_owner(objects: &mut [ObjectRecord], id: ObjectId, owner: Option<ObjectId>) {
+    let record = heap_object_mut(objects, id).expect("live item");
+    match &mut record.body {
+        ObjectBody::StringItem(state) => state.owner = owner,
+        ObjectBody::TextField(state) => state.item.owner = owner,
+        ObjectBody::ChoiceGroup(state) => state.item.owner = owner,
+        ObjectBody::Instance(fields) => {
+            if let Some(slot) = fields.first_mut() {
+                *slot = owner.map_or(Value::Null, Value::Object);
+            }
+        }
+        _ => unreachable!("verified Item"),
+    }
+}
+
+fn item_label(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
+    if let Some(state) = item(objects, id) {
+        return state.label;
+    }
+    match heap_object(objects, id)?.body {
+        ObjectBody::Instance(ref fields) => match fields.get(1).copied() {
+            Some(Value::Object(label)) => Some(label),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn set_item_label(objects: &mut [ObjectRecord], id: ObjectId, label: Option<ObjectId>) {
+    let record = heap_object_mut(objects, id).expect("live item");
+    match &mut record.body {
+        ObjectBody::StringItem(state) => state.label = label,
+        ObjectBody::TextField(state) => state.item.label = label,
+        ObjectBody::ChoiceGroup(state) => state.item.label = label,
+        ObjectBody::Instance(fields) => {
+            if let Some(slot) = fields.get_mut(1) {
+                *slot = label.map_or(Value::Null, Value::Object);
+            }
+        }
+        _ => unreachable!("verified Item"),
+    }
+}
+
 pub(super) fn field(objects: &[ObjectRecord], id: ObjectId) -> Option<&TextFieldState> {
     match &heap_object(objects, id)?.body {
         ObjectBody::TextField(state) => Some(state),
@@ -196,19 +260,21 @@ pub(super) fn paint(
     let form = get(objects_for_draw, id).ok_or(ExecutionError::UnsupportedClassOperation)?;
     let rows = form.items.iter().flat_map(|&id| {
         let objects = objects_for_draw;
-        let item = item(objects, id).expect("live Form item");
+        let item_state = item(objects, id);
         let constraints = field(objects, id).map_or(0, |field| field.constraints);
-        let text = string(objects, item.text).map(|units| {
-            if constraints & text_field::PASSWORD != 0 {
-                &text_field::PASSWORD_MASK[..units.len()]
-            } else {
-                units
-            }
+        let text = item_state.and_then(|s| {
+            string(objects, s.text).map(|units| {
+                if constraints & text_field::PASSWORD != 0 {
+                    &text_field::PASSWORD_MASK[..units.len()]
+                } else {
+                    units
+                }
+            })
         });
         let item_row = form_render::ItemRow {
-            label: string(objects, item.label),
+            label: string(objects, item_label(objects, id)),
             text,
-            read_only: constraints & text_field::UNEDITABLE != 0,
+            read_only: constraints & text_field::UNEDITABLE != 0 || item_state.is_none(),
             choice: None,
         };
         let choice_rows = choice::get(objects, id).into_iter().flat_map(move |group| {
@@ -333,13 +399,6 @@ impl IntMachine {
         let receiver =
             nullable_object(args[0]).ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
         match call {
-            Call::GetTitle => Ok(Some(
-                get(&self.objects, receiver)
-                    .and_then(|form| form.title)
-                    .or_else(|| alert::get(&self.objects, receiver).and_then(|alert| alert.title))
-                    .or_else(|| list::get(&self.objects, receiver).and_then(|list| list.title))
-                    .map_or(Value::Null, Value::Object),
-            )),
             Call::ListInit
             | Call::ListInitElements
             | Call::ListSetTitle
@@ -351,7 +410,7 @@ impl IntMachine {
                     Vec::new()
                 };
                 for &id in &items {
-                    item_mut(&mut self.objects, id).owner = Some(receiver);
+                    set_item_owner(&mut self.objects, id, Some(receiver));
                 }
                 let form = get_mut(&mut self.objects, receiver).expect("allocated Form");
                 form.title = nullable_object(args[1]);
@@ -379,28 +438,39 @@ impl IntMachine {
             | Call::TextSize
             | Call::GetConstraints
             | Call::SetConstraints => self.call_text_field(call, receiver, args),
-            Call::GetLabel | Call::GetText => {
+            Call::GetLabel => Ok(Some(
+                item_label(&self.objects, receiver).map_or(Value::Null, Value::Object),
+            )),
+            Call::GetText => {
                 let item = item(&self.objects, receiver).expect("live item");
-                let value = if call == Call::GetLabel {
-                    item.label
-                } else {
-                    item.text
-                };
-                Ok(Some(value.map_or(Value::Null, Value::Object)))
+                Ok(Some(item.text.map_or(Value::Null, Value::Object)))
             }
-            Call::SetLabel | Call::SetText => {
+            Call::SetLabel => {
+                let value = nullable_object(args[1]);
+                set_item_label(&mut self.objects, receiver, value);
+                if let Some(owner) = item_owner(&self.objects, receiver) {
+                    get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
+                }
+                Ok(None)
+            }
+            Call::SetText => {
                 let item = item_mut(&mut self.objects, receiver);
                 let value = nullable_object(args[1]);
-                if call == Call::SetLabel {
-                    item.label = value;
-                } else {
-                    item.text = value;
-                }
+                item.text = value;
                 if let Some(owner) = item.owner {
                     get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
                 }
                 Ok(None)
             }
+            Call::ItemAddCommand => {
+                if nullable_object(args[1]).is_none() {
+                    return Err(LcduiFault::Guest(ClassId::NullPointerException));
+                }
+                Ok(None)
+            }
+            Call::ItemRemoveCommand
+            | Call::ItemSetDefaultCommand
+            | Call::SetItemCommandListener => Ok(None),
             Call::AlertInit
             | Call::AlertInitContents
             | Call::AlertGetDefaultTimeout
@@ -449,7 +519,7 @@ impl IntMachine {
                 }
                 let deleted = form.items.remove(index);
                 form.dirty = true;
-                item_mut(&mut self.objects, deleted).owner = None;
+                set_item_owner(&mut self.objects, deleted, None);
                 Ok(None)
             }
             Call::DeleteAll => {
@@ -458,7 +528,7 @@ impl IntMachine {
                     let removed = std::mem::take(&mut form.items);
                     form.dirty = true;
                     for id in removed {
-                        item_mut(&mut self.objects, id).owner = None;
+                        set_item_owner(&mut self.objects, id, None);
                     }
                 }
                 Ok(None)
@@ -603,8 +673,10 @@ impl IntMachine {
             if id.0 == 0 {
                 return Err(LcduiFault::Guest(ClassId::NullPointerException));
             }
-            let state = item(&self.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-            if state.owner.is_some() || items.contains(&id) {
+            if !is_item_object(&self.program.class_environment, &self.objects, id) {
+                return Err(ExecutionError::InvalidHeapState.into());
+            }
+            if item_owner(&self.objects, id).is_some() || items.contains(&id) {
                 return Err(LcduiFault::Guest(ClassId::IllegalStateException));
             }
             items.push(id);
@@ -627,12 +699,7 @@ impl IntMachine {
         };
         let value = nullable_object(args[if append { 1 } else { 2 }])
             .ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
-        if call != Call::AppendString
-            && item(&self.objects, value)
-                .expect("live item")
-                .owner
-                .is_some()
-        {
+        if call != Call::AppendString && item_owner(&self.objects, value).is_some() {
             return Err(LcduiFault::Guest(ClassId::IllegalStateException));
         }
         if call != Call::Set {
@@ -660,9 +727,9 @@ impl IntMachine {
         };
         form.dirty = true;
         if let Some(id) = replaced {
-            item_mut(&mut self.objects, id).owner = None;
+            set_item_owner(&mut self.objects, id, None);
         }
-        item_mut(&mut self.objects, new_item).owner = Some(receiver);
+        set_item_owner(&mut self.objects, new_item, Some(receiver));
         Ok(append.then_some(Value::Int(index as i32)))
     }
 }
@@ -871,8 +938,14 @@ pub(super) fn valid(
                     !form.items[..i].contains(&id)
                         && heap_object(objects, id).is_some_and(|object| {
                             object.construction_complete
-                                && item(objects, id)
+                                && (item(objects, id)
                                     .is_some_and(|item| item.owner == Some(record.id))
+                                    || matches!(
+                                        &object.body,
+                                        ObjectBody::Instance(fields)
+                                            if environment.is_assignable(object.class, ClassId::Item)
+                                                && fields.first() == Some(&Value::Object(record.id))
+                                    ))
                         })
                 })
         }

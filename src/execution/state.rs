@@ -604,9 +604,16 @@ impl HostBindingState {
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<IntMachine>();
 /// ```
+pub(super) const CALL_SITE_MAY_HTTP: u8 = 1 << 0;
+pub(super) const CALL_SITE_MAY_BYTE_IO: u8 = 1 << 1;
+
 #[derive(Debug)]
 pub struct IntMachine {
     pub(super) program: IntProgram,
+    pub(super) uses_media: bool,
+    pub(super) uses_byte_io: bool,
+    pub(super) incomplete_cleanup_always: bool,
+    pub(super) call_site_flags: Vec<u8>,
     pub(super) frames: Vec<IntFrame>,
     pub(super) frame_scratch: Vec<(Vec<Value>, Vec<Option<Value>>)>,
     pub(super) has_synchronized_instance_methods: bool,

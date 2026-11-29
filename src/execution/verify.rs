@@ -1392,7 +1392,7 @@ impl MethodProgram {
                     vec![index + 1]
                 }
                 Op::Lcdui(call) => {
-                    for parameter in call.parameters().iter().rev() {
+                    for parameter in call.parameters_in(environment).iter().rev() {
                         let value = pop_type(&mut out.stack, instruction.pc)?;
                         if !assignable_to(value, *parameter, environment) {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
@@ -1405,7 +1405,7 @@ impl MethodProgram {
                             return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                         }
                     }
-                    if let Some(result) = call.result() {
+                    if let Some(result) = call.result_in(environment) {
                         out.stack.push(verification_value_type(result));
                     }
                     vec![index + 1]
@@ -1858,7 +1858,9 @@ impl MethodProgram {
                     ) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    out.stack.push(verification_value_type(call.result()));
+                    if let Some(result) = call.result() {
+                        out.stack.push(verification_value_type(result));
+                    }
                     vec![index + 1]
                 }
                 Op::Call(target) => {
@@ -2088,16 +2090,18 @@ impl MethodProgram {
                     )
                 })
                 .collect();
+            // Reject exception-covered constructor calls that promote an uninitialized
+            // local alias, since catching a mid-construction failure leaves the alias
+            // uninitialized in locals after the constructor may already have run.
             if !covered_handlers.is_empty()
+                && matches!(instruction.op, Op::Call(_))
                 && states[index]
                     .as_ref()
                     .expect("queued state")
                     .locals
                     .iter()
-                    .flatten()
-                    .chain(out.locals.iter().flatten())
-                    .copied()
-                    .any(is_uninitialized)
+                    .zip(&out.locals)
+                    .any(|(before, after)| before.is_some_and(is_uninitialized) && before != after)
             {
                 return Err(error(
                     instruction.pc,
@@ -2128,6 +2132,7 @@ impl MethodProgram {
             for (successor, catch_class) in covered_handlers {
                 let handler_state = exception_state.as_mut().expect("handler entry state");
                 handler_state.stack[0] = VerificationValue::Reference(catch_class);
+                check_uninitialized_back_edge(handler_state, index, successor, instruction.pc)?;
                 merge_successor_state(
                     instructions,
                     &mut states,
@@ -3033,4 +3038,85 @@ pub(super) fn is_return(op: Op) -> bool {
             | Op::ReturnReference
             | Op::ReturnVoid
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object_init_program() -> MethodProgram {
+        MethodProgram {
+            owner: ClassId::Object,
+            name: b"<init>".to_vec(),
+            descriptor: b"()V".to_vec(),
+            access_flags: 0x0001,
+            is_static: false,
+            constructor: true,
+            parameters: Vec::new(),
+            return_type: ReturnType::Void,
+            max_stack: 1,
+            max_locals: 1,
+            code_len: 1,
+            instructions: vec![Instruction {
+                pc: 0,
+                op: Op::ReturnVoid,
+            }],
+            switches: Vec::new(),
+            exception_handlers: Vec::new(),
+            native_hook: None,
+        }
+    }
+
+    fn method_with_uninit_handler(handler_index: usize) -> MethodProgram {
+        MethodProgram {
+            owner: ClassId::User(0),
+            name: b"run".to_vec(),
+            descriptor: b"()I".to_vec(),
+            access_flags: 0x0009,
+            is_static: true,
+            constructor: false,
+            parameters: Vec::new(),
+            return_type: ReturnType::Int,
+            max_stack: 2,
+            max_locals: 1,
+            code_len: 10,
+            instructions: [
+                Op::AllocateObject(ClassId::Object),
+                Op::StoreReference(0),
+                Op::Push(1),
+                Op::Pop,
+                Op::Goto(6),
+                Op::Pop,
+                Op::LoadReference(0),
+                Op::Call(0),
+                Op::Push(42),
+                Op::ReturnInt,
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(pc, op)| Instruction { pc, op })
+            .collect(),
+            switches: Vec::new(),
+            exception_handlers: vec![ExceptionHandlerProgram {
+                start_pc: 2,
+                end_pc: 5,
+                handler_index,
+                catch_class: Some(ClassId::NullPointerException),
+            }],
+            native_hook: None,
+        }
+    }
+
+    #[test]
+    fn forward_exception_handler_allows_uninitialized_local_when_not_mutated() {
+        let methods = [object_init_program()];
+        let valid = method_with_uninit_handler(5);
+        assert!(valid.validate(&methods, &[]).is_ok());
+
+        let backward = method_with_uninit_handler(2);
+        assert_eq!(
+            backward.validate(&methods, &[]).unwrap_err().kind,
+            PrepareErrorKind::InvalidConstructor
+        );
+    }
 }

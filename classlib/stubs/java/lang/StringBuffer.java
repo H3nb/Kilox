@@ -9,5 +9,6 @@ public final class StringBuffer {
     public StringBuffer append(char c) { return this; }
     public StringBuffer append(int i) { return this; }
     public StringBuffer append(long l) { return this; }
+    public StringBuffer insert(int offset, int i) { return this; }
     public String toString() { return ""; }
 }

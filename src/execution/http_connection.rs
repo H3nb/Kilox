@@ -637,7 +637,6 @@ fn http_implementation_methods() -> Vec<MethodDeclaration> {
 fn input_methods() -> Vec<MethodDeclaration> {
     [
         (b"read".as_slice(), b"()I".as_slice()),
-        (b"read", b"([B)I"),
         (b"read", b"([BII)I"),
         (b"skip", b"(J)J"),
         (b"available", b"()I"),

@@ -63,7 +63,8 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
         ClassId::RuntimeException,
     ));
     let security = (environment.class(ClassId::SecurityException).is_none()
-        && form::references(classes, &[b"java/lang/SecurityException"]))
+        && (form::references(classes, &[b"java/lang/SecurityException"])
+            || system::exit_referenced(classes)))
     .then_some((
         ClassId::SecurityException,
         b"java/lang/SecurityException".as_slice(),
