@@ -5,18 +5,15 @@ package com.mitsubishielectric.carnavi;
  * Clean-room Mitsubishi MIDP Sound extension stub.
  */
 public class Sound {
-    public Sound(byte[] data) {
+    private Sound() {
     }
 
-    public Sound(String resource) {
+    public static void play(int soundId) {
     }
 
-    public void play(int loop) {
+    public static void stop() {
     }
 
-    public void stop() {
-    }
-
-    public void setVolume(int volume) {
+    public static void setVolume(int volume) {
     }
 }

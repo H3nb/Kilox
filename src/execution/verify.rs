@@ -1280,7 +1280,7 @@ impl MethodProgram {
                             PrepareErrorKind::InvalidMethodReference,
                         ));
                     }
-                    for &parameter in call.operands().iter().rev() {
+                    for parameter in call.operands_in(environment).into_iter().rev() {
                         if !assignable_to(
                             pop_type(&mut out.stack, instruction.pc)?,
                             parameter,

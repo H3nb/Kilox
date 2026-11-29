@@ -164,6 +164,7 @@ pub(super) enum UiCall {
     IsColor,
     NumColors,
     NumAlphaLevels,
+    GetColor,
     Width,
     Height,
     IsShown,
@@ -200,7 +201,8 @@ impl UiCall {
             | Self::CallSerially
             | Self::IsColor
             | Self::NumColors
-            | Self::NumAlphaLevels => ClassId::Display,
+            | Self::NumAlphaLevels
+            | Self::GetColor => ClassId::Display,
             Self::Width
             | Self::Height
             | Self::IsShown
@@ -236,6 +238,7 @@ impl UiCall {
             Self::RepaintRegion => &[Int, Int, Int, Int],
             Self::Vibrate
             | Self::FlashBacklight
+            | Self::GetColor
             | Self::SetFullScreenMode
             | Self::GetGameAction
             | Self::GetKeyCode
@@ -268,6 +271,7 @@ impl UiCall {
             | Self::IsColor
             | Self::NumColors
             | Self::NumAlphaLevels
+            | Self::GetColor
             | Self::Width
             | Self::Height
             | Self::IsShown
@@ -309,6 +313,7 @@ impl UiCall {
             Self::IsColor => (b"isColor", b"()Z"),
             Self::NumColors => (b"numColors", b"()I"),
             Self::NumAlphaLevels => (b"numAlphaLevels", b"()I"),
+            Self::GetColor => (b"getColor", b"(I)I"),
             Self::Width => (b"getWidth", b"()I"),
             Self::Height => (b"getHeight", b"()I"),
             Self::IsShown => (b"isShown", b"()Z"),
@@ -390,6 +395,7 @@ const CALLS: &[UiCall] = &[
     UiCall::IsColor,
     UiCall::NumColors,
     UiCall::NumAlphaLevels,
+    UiCall::GetColor,
     UiCall::Width,
     UiCall::Height,
     UiCall::IsShown,
@@ -1209,6 +1215,21 @@ impl IntMachine {
             UiCall::IsColor => Ok(Some(Value::Int(1))),
             UiCall::NumColors => Ok(Some(Value::Int(16_777_216))),
             UiCall::NumAlphaLevels => Ok(Some(Value::Int(256))),
+            UiCall::GetColor => {
+                let Value::Int(specifier) = arguments[1] else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                let color = match specifier {
+                    0 => 0x00ff_ffff,
+                    1 => 0x0000_0000,
+                    2 => 0x0000_0080,
+                    3 => 0x00ff_ffff,
+                    4 => 0x0080_8080,
+                    5 => 0x0000_0080,
+                    _ => return Err(LcduiFault::Guest(ClassId::IllegalArgumentException)),
+                };
+                Ok(Some(Value::Int(color)))
+            }
             UiCall::HasPointerEvents
             | UiCall::HasPointerMotionEvents
             | UiCall::IsDoubleBuffered => Ok(Some(Value::Int(1))),

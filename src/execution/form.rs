@@ -485,6 +485,7 @@ impl IntMachine {
             | Call::SetMaxSize
             | Call::TextSize
             | Call::GetCaretPosition
+            | Call::GetChars
             | Call::SetChars
             | Call::GetConstraints
             | Call::SetConstraints => self.call_text_field(call, receiver, args),
@@ -654,6 +655,25 @@ impl IntMachine {
             ))),
             Call::TextSize => Ok(Some(Value::Int(units.len() as i32))),
             Call::GetCaretPosition => Ok(Some(Value::Int(units.len() as i32))),
+            Call::GetChars => {
+                if args[1] == Value::Null {
+                    return Err(LcduiFault::Guest(ClassId::NullPointerException));
+                }
+                let Value::Object(array_id) = args[1] else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                let copied = units.to_vec();
+                let Some(ObjectBody::CharArray(chars)) =
+                    heap_object_mut(&mut self.objects, array_id).map(|o| &mut o.body)
+                else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                if chars.len() < copied.len() {
+                    return Err(LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException));
+                }
+                chars[..copied.len()].copy_from_slice(&copied);
+                Ok(Some(Value::Int(copied.len() as i32)))
+            }
             Call::SetChars => {
                 if args[1] == Value::Null {
                     let id = self.nonnull_text(None)?;

@@ -9,6 +9,7 @@ const RECORD_STORE_NAME: &[u8] = b"javax/microedition/rms/RecordStore";
 pub(super) enum RmsCall {
     OpenRecordStore,
     OpenRecordStoreAuth,
+    OpenRecordStoreShared,
     CloseRecordStore,
     AddRecord,
     GetRecord,
@@ -49,6 +50,11 @@ impl RmsCall {
                 b"(Ljava/lang/String;ZIZ)Ljavax/microedition/rms/RecordStore;",
                 true,
             ) => Self::OpenRecordStoreAuth,
+            (
+                b"openRecordStore",
+                b"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljavax/microedition/rms/RecordStore;",
+                true,
+            ) => Self::OpenRecordStoreShared,
             (b"closeRecordStore", b"()V", false) => Self::CloseRecordStore,
             (b"addRecord", b"([BII)I", false) => Self::AddRecord,
             (b"getRecord", b"(I)[B", false) => Self::GetRecord,
@@ -84,6 +90,10 @@ impl RmsCall {
                 b"openRecordStore",
                 b"(Ljava/lang/String;ZIZ)Ljavax/microedition/rms/RecordStore;",
             ),
+            Self::OpenRecordStoreShared => (
+                b"openRecordStore",
+                b"(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljavax/microedition/rms/RecordStore;",
+            ),
             Self::CloseRecordStore => (b"closeRecordStore", b"()V"),
             Self::AddRecord => (b"addRecord", b"([BII)I"),
             Self::GetRecord => (b"getRecord", b"(I)[B"),
@@ -112,6 +122,7 @@ impl RmsCall {
             self,
             Self::OpenRecordStore
                 | Self::OpenRecordStoreAuth
+                | Self::OpenRecordStoreShared
                 | Self::DeleteRecordStore
                 | Self::ListRecordStores
         )
@@ -122,6 +133,11 @@ impl RmsCall {
         match self {
             Self::OpenRecordStore => &[Reference(ClassId::String), Int],
             Self::OpenRecordStoreAuth => &[Reference(ClassId::String), Int, Int, Int],
+            Self::OpenRecordStoreShared => &[
+                Reference(ClassId::String),
+                Reference(ClassId::String),
+                Reference(ClassId::String),
+            ],
             Self::CloseRecordStore
             | Self::GetNumRecords
             | Self::ListRecordStores
@@ -146,7 +162,7 @@ impl RmsCall {
 
     pub(super) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
         match self {
-            Self::OpenRecordStore | Self::OpenRecordStoreAuth => {
+            Self::OpenRecordStore | Self::OpenRecordStoreAuth | Self::OpenRecordStoreShared => {
                 Some(ValueType::Reference(ClassId::RecordStore))
             }
             Self::AddRecord
@@ -185,14 +201,20 @@ impl RmsCall {
             ClassId::IllegalArgumentException => {
                 matches!(
                     self,
-                    Self::OpenRecordStore | Self::OpenRecordStoreAuth | Self::DeleteRecordStore
+                    Self::OpenRecordStore
+                        | Self::OpenRecordStoreAuth
+                        | Self::OpenRecordStoreShared
+                        | Self::DeleteRecordStore
                 )
             }
             ClassId::RecordStoreException => !matches!(self, Self::ListRecordStores),
             ClassId::RecordStoreNotFoundException => {
                 matches!(
                     self,
-                    Self::OpenRecordStore | Self::OpenRecordStoreAuth | Self::DeleteRecordStore
+                    Self::OpenRecordStore
+                        | Self::OpenRecordStoreAuth
+                        | Self::OpenRecordStoreShared
+                        | Self::DeleteRecordStore
                 )
             }
             ClassId::RecordStoreNotOpenException => matches!(

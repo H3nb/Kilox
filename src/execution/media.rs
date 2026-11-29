@@ -58,6 +58,8 @@ pub(super) enum Call {
     SetMute,
     IsMuted,
     SetLoops,
+    SetTimeBase,
+    GetTimeBase,
     AddListener,
     RemoveListener,
 }
@@ -82,6 +84,8 @@ const OPERATIONS: &[Call] = &[
     Call::Duration,
     Call::ContentType,
     Call::SetLoops,
+    Call::SetTimeBase,
+    Call::GetTimeBase,
 ];
 const CONTROLS: &[Call] = &[Call::GetControl, Call::GetControls];
 const VOLUME_OPS: &[Call] = &[Call::SetLevel, Call::GetLevel, Call::SetMute, Call::IsMuted];
@@ -127,6 +131,8 @@ impl Call {
             Self::SetMute => (b"setMute", b"(Z)V"),
             Self::IsMuted => (b"isMuted", b"()Z"),
             Self::SetLoops => (b"setLoopCount", b"(I)V"),
+            Self::SetTimeBase => (b"setTimeBase", b"(Ljavax/microedition/media/TimeBase;)V"),
+            Self::GetTimeBase => (b"getTimeBase", b"()Ljavax/microedition/media/TimeBase;"),
             Self::AddListener => (b"addPlayerListener", LISTENER_PARAMETER),
             Self::RemoveListener => (b"removePlayerListener", LISTENER_PARAMETER),
             Self::CheckStream | Self::GrowStreamBuffer | Self::Accumulate | Self::CheckEnd => {
@@ -155,9 +161,20 @@ impl Call {
             Self::GetControl => &[Reference(PCM), Reference(ClassId::String)],
             Self::Seek => &[Reference(PCM), Long],
             Self::SetLevel | Self::SetMute | Self::SetLoops => &[Reference(PCM), Int],
+            Self::SetTimeBase => &[Reference(PCM), Reference(ClassId::Object)],
             Self::AddListener | Self::RemoveListener => &[Reference(PCM), Reference(LISTENER)],
             _ => &[Reference(PCM)],
         }
+    }
+
+    pub(super) fn operands_in(self, env: &ClassEnvironment) -> Vec<ValueType> {
+        if self == Self::SetTimeBase {
+            let tb = env
+                .id_for_name(b"javax/microedition/media/TimeBase")
+                .unwrap_or(ClassId::Object);
+            return vec![ValueType::Reference(PCM), ValueType::Reference(tb)];
+        }
+        self.operands().to_vec()
     }
 
     pub(super) fn result(self, env: &ClassEnvironment) -> Option<ValueType> {
@@ -168,6 +185,10 @@ impl Call {
             Self::Close => Some(Reference(INPUT)),
             Self::ContentType => Some(Reference(ClassId::String)),
             Self::GetControl => Some(Reference(CONTROL)),
+            Self::GetTimeBase => Some(Reference(
+                env.id_for_name(b"javax/microedition/media/TimeBase")
+                    .unwrap_or(ClassId::Object),
+            )),
             Self::GetControls => env.reference_array_of(CONTROL).map(Reference),
             Self::ContentTypes | Self::Protocols => {
                 env.reference_array_of(ClassId::String).map(Reference)
@@ -1243,6 +1264,13 @@ impl IntMachine {
                 state.remaining = loops;
                 None
             }
+            Call::SetTimeBase => {
+                if state.phase == Phase::Started || state.phase == Phase::Unrealized {
+                    return Err(WRONG_STATE);
+                }
+                None
+            }
+            Call::GetTimeBase => Some(Value::Null),
             Call::SetLevel => {
                 let volume = integer(argument).clamp(0, 100);
                 if state.volume != volume {

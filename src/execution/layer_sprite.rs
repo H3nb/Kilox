@@ -86,6 +86,7 @@ const SPRITE_CALLS: &[Call] = &[
     Call::SpriteDefineCollisionRectangle,
     Call::SpriteCollidesWith,
     Call::SpriteCollidesWithTiledLayer,
+    Call::SpriteCollidesWithImage,
     Call::SpriteSetImage,
 ];
 
@@ -120,6 +121,7 @@ pub(super) enum Call {
     SpriteDefineCollisionRectangle,
     SpriteCollidesWith,
     SpriteCollidesWithTiledLayer,
+    SpriteCollidesWithImage,
     SpriteSetImage,
 }
 
@@ -175,6 +177,9 @@ impl Call {
                 b"collidesWith",
                 b"(Ljavax/microedition/lcdui/game/TiledLayer;Z)Z",
             ),
+            Self::SpriteCollidesWithImage => {
+                (b"collidesWith", b"(Ljavax/microedition/lcdui/Image;IIZ)Z")
+            }
             Self::SpriteSetImage => (b"setImage", b"(Ljavax/microedition/lcdui/Image;II)V"),
         }
     }
@@ -189,6 +194,7 @@ impl Call {
             Self::SpriteDefineCollisionRectangle => &[Int, Int, Int, Int],
             Self::SpriteCollidesWith => &[Reference(ClassId::Sprite), Int],
             Self::SpriteCollidesWithTiledLayer => &[Reference(ClassId::Layer), Int],
+            Self::SpriteCollidesWithImage => &[Reference(ClassId::Image), Int, Int, Int],
             Self::LayerSetVisible | Self::SpriteSetTransform | Self::SpriteSetFrame => &[Int],
             Self::SpriteImageConstructor => &[Reference(ClassId::Image)],
             Self::SpriteFramesConstructor | Self::SpriteSetImage => {
@@ -224,7 +230,8 @@ impl Call {
             | Self::SpriteGetRefPixelX
             | Self::SpriteGetRefPixelY
             | Self::SpriteCollidesWith
-            | Self::SpriteCollidesWithTiledLayer => Some(ValueType::Int),
+            | Self::SpriteCollidesWithTiledLayer
+            | Self::SpriteCollidesWithImage => Some(ValueType::Int),
             _ => None,
         }
     }
@@ -248,6 +255,7 @@ impl Call {
                     | Self::SpritePaint
                     | Self::SpriteCollidesWith
                     | Self::SpriteCollidesWithTiledLayer
+                    | Self::SpriteCollidesWithImage
                     | Self::SpriteSetImage
             ),
             ClassId::IllegalArgumentException => {
@@ -404,6 +412,11 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, sprite: bool)
             (
                 b"collidesWith",
                 b"(Ljavax/microedition/lcdui/game/TiledLayer;Z)Z",
+                PUBLIC | FINAL,
+            ),
+            (
+                b"collidesWith",
+                b"(Ljavax/microedition/lcdui/Image;IIZ)Z",
                 PUBLIC | FINAL,
             ),
             (
@@ -2580,6 +2593,62 @@ pub(super) fn execute_call(
                         }
                     }
                     result = Some(Value::Int(i32::from(hit)));
+                }
+            }
+        }
+        Call::SpriteCollidesWithImage => {
+            if args[1] == Value::Null {
+                exception = Some(ClassId::NullPointerException);
+            } else {
+                let Some(image_id) = object_id(args[1]) else {
+                    return internal_error!();
+                };
+                let Some(this_visible) = get_int!(ClassId::Layer, b"vm$layerVisible") else {
+                    return internal_error!();
+                };
+                if this_visible == 0 {
+                    result = Some(Value::Int(0));
+                } else {
+                    let Some(left) = collision_sprite(
+                        &machine.program,
+                        &machine.objects[receiver_index],
+                        &machine.objects,
+                    ) else {
+                        return internal_error!();
+                    };
+                    let Some(left_image) = heap_object(&machine.objects, left.image) else {
+                        return internal_error!();
+                    };
+                    let ObjectBody::Image(left_image) = &left_image.body else {
+                        return internal_error!();
+                    };
+                    let Some(right_image) = heap_object(&machine.objects, image_id) else {
+                        return internal_error!();
+                    };
+                    let ObjectBody::Image(right_image) = &right_image.body else {
+                        return internal_error!();
+                    };
+                    let (rw, rh) = right_image.surface().dimensions();
+                    let right = CollisionSprite {
+                        image: image_id,
+                        frame_width: rw as i32,
+                        frame_height: rh as i32,
+                        raw_frame: 0,
+                        transform: 0,
+                        x: int(args[2]),
+                        y: int(args[3]),
+                        collision_x: 0,
+                        collision_y: 0,
+                        collision_width: rw as i32,
+                        collision_height: rh as i32,
+                    };
+                    result = Some(Value::Int(i32::from(sprites_collide(
+                        left,
+                        left_image,
+                        right,
+                        right_image,
+                        int(args[4]) != 0,
+                    ))));
                 }
             }
         }

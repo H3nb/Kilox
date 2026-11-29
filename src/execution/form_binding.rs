@@ -82,6 +82,7 @@ const CALLS: &[Call] = &[
     Call::SetMaxSize,
     Call::TextSize,
     Call::GetCaretPosition,
+    Call::GetChars,
     Call::SetChars,
     Call::GetConstraints,
     Call::SetConstraints,
@@ -166,6 +167,7 @@ pub(super) enum Call {
     SetMaxSize,
     TextSize,
     GetCaretPosition,
+    GetChars,
     SetChars,
     GetConstraints,
     SetConstraints,
@@ -234,6 +236,7 @@ impl Call {
             | Self::SetMaxSize
             | Self::TextSize
             | Self::GetCaretPosition
+            | Self::GetChars
             | Self::SetChars
             | Self::GetConstraints
             | Self::SetConstraints => ClassId::TextField,
@@ -324,6 +327,7 @@ impl Call {
             Self::SetMaxSize => (b"setMaxSize", b"(I)I"),
             Self::TextSize => (b"size", b"()I"),
             Self::GetCaretPosition => (b"getCaretPosition", b"()I"),
+            Self::GetChars => (b"getChars", b"([C)I"),
             Self::SetChars => (b"setChars", b"([CII)V"),
             Self::GetConstraints => (b"getConstraints", b"()I"),
             Self::SetConstraints => (b"setConstraints", b"(I)V"),
@@ -414,6 +418,7 @@ impl Call {
             | Self::SetMaxSize
             | Self::TextSize
             | Self::GetCaretPosition
+            | Self::GetChars
             | Self::GetConstraints => Some(ValueType::Int),
             Self::FormInit
             | Self::FormInitItems
@@ -505,6 +510,10 @@ impl Call {
             Self::TextFieldInit | Self::SetString | Self::SetMaxSize | Self::SetConstraints => {
                 class == ClassId::IllegalArgumentException
             }
+            Self::GetChars => matches!(
+                class,
+                ClassId::NullPointerException | ClassId::ArrayIndexOutOfBoundsException
+            ),
             Self::SetChars => matches!(
                 class,
                 ClassId::IllegalArgumentException | ClassId::ArrayIndexOutOfBoundsException

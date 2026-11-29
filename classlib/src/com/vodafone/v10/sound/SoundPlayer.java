@@ -25,6 +25,13 @@ public class SoundPlayer {
         return tracks[track >= 0 && track < tracks.length ? track : 0];
     }
 
+    public void disposeTrack(SoundTrack track) {
+        if (track != null) {
+            track.stop();
+            track.removeSound();
+        }
+    }
+
     public int getTrackCount() {
         return tracks.length;
     }
