@@ -16,12 +16,16 @@ Development is organized around **concrete, observable milestones** rather than 
 - Supports manifest-based `.jar`/`.jad` launch (`--midlet`, `--jad`) and direct `--class` launch, scaled desktop window output, MIDP keyboard/softkey/pointer input, pause (`P`), and headless `--smoke-ticks` / `--dump-ppm` diagnostics.
 - Verified on bundled Form, Canvas, GameCanvas, and GraphicsDrawing MIDlet fixtures.
 
-## Phase 3 — Modular Refactor & Cargo Workspace (Next)
-- Split `src/execution.rs` (28k+ lines) into cohesive submodules (< 800 lines each) with existing tests green.
-- Decouple and retire the 91-version checkpoint matrix so new features do not carry serialization boilerplate.
-- Reorganize into multi-crate workspace: `kilox-classfile`, `kilox-vm`, `kilox-midp`, `kilox-host`, `kilox-desktop`.
+## Phase 3 — Modular Refactor & Cargo Workspace (Done)
+- Extracted independent workspace crates with one-way dependencies and `#![forbid(unsafe_code)]`:
+  - `crates/kilox-classfile` (`.class`, ZIP/JAR, manifest, JAD)
+  - `crates/kilox-host` (zero-dependency `Surface`, `Presentation`, input, HTTP, platform-request traits)
+  - `crates/kilox-graphics` (2D CPU rasterizer, PNG decode, Unifont text, Nokia UI graphics)
+- Split the 28,242-line `src/execution.rs` monolith into a ~160-line module hub + focused submodules (`types`, `bytecode`, `class_env`, `verify`, `prepare`, `bundle`, `state`, `interpreter`, `scheduler`, `tests`).
+- Isolated the frozen 91-version legacy checkpoint matrix, codec, and validators into `src/execution/checkpoint/` so normal VM development no longer touches checkpoint boilerplate.
+- Verified with `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, all library unit tests, core integration suites, and `kilox-desktop`.
 
-## Phase 4 — Scalable Runtime: Generic `ClassLoader` + `classlib/` + `NativeRegistry`
+## Phase 4 — Scalable Runtime: Generic `ClassLoader` + `classlib/` + `NativeRegistry` (Next)
 - Replace hardcoded `ClassId`/`Op` class dispatch with dynamic `ClassDef` loading and a `(class, method, desc) -> NativeFn` registry.
 - Introduce `classlib/` for clean-room Java implementations of CLDC/MIDP classes.
 - Implement high-impact missing classes directly in `classlib/` (e.g. `TiledLayer`, `LayerManager`, `TextBox`, `Date`/`Calendar`), and progressively migrate heavy legacy Rust bindings (`Vector`, `Hashtable`, `Stack`, `Sprite`, etc.).

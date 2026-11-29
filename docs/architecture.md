@@ -9,28 +9,41 @@ This document describes **where the codebase is today** and the **target modular
 3. **Memory safety & hostile-input discipline:** Core crates forbid `unsafe` and validate guest bytecode, archives, bounds, and arithmetic explicitly.
 4. **Recoverable state by design (not by boilerplate):** Keep guest-visible state owned by the VM heap/scheduler rather than hidden host pointers, so a single generic snapshot format can be added cleanly later without per-class version explosions.
 
-## Target Workspace Layout
+## Current Workspace Layout (Phase 3 Complete)
 
 ```text
 kilox/
 ├── crates/
 │   ├── kilox-classfile/   # .class parser, ZIP/JAR reader, JAD/Manifest parser
-│   ├── kilox-vm/          # Generic ClassLoader, CLDC StackMap verifier, interpreter,
-│   │                      # heap/GC, virtual threads/monitors, NativeRegistry
-│   ├── kilox-midp/        # Native hooks & state for CLDC/MIDP (LCDUI, Graphics,
-│   │                      # PNG, Unifont, RMS, Media, GCF, Nokia UI)
-│   ├── kilox-host/        # Host traits (framebuffer, input, audio, storage, net, clock)
-│   │                      # and future C/FFI boundary for Android/iOS
-│   └── kilox-desktop/     # Minimal desktop frontend (Windows/Linux/macOS)
-├── classlib/              # Clean-room CLDC & MIDP pure-Java libraries (.java -> .class)
+│   ├── kilox-host/        # Zero-dependency host traits & types (Surface, Presentation,
+│   │                      # Key/Pointer input, HttpTransport, PlatformRequestPolicy)
+│   ├── kilox-graphics/    # Host-neutral 2D CPU rasterizer, PNG decode, Unifont, Nokia UI graphics
+│   └── kilox-desktop/     # Minimal desktop frontend (Windows/Linux/macOS via minifb)
+├── src/                   # Root `kilox` crate (VM core + session runtime, re-exporting sub-crates)
+│   ├── execution.rs       # Slim module hub (~160 lines) + core VM budget constants
+│   ├── execution/         # Modular VM internals:
+│   │   ├── types.rs       # Error, callback, host, and session service types
+│   │   ├── bytecode.rs    # Op, ClassId, ArrayKind, access checks
+│   │   ├── class_env.rs   # ClassEnvironment, MethodProgram, IntProgram definitions
+│   │   ├── verify.rs      # Bytecode decoding and CLDC StackMap/type verification
+│   │   ├── prepare.rs     # Descriptor parsing, admission checks, IntProgram preparation
+│   │   ├── bundle.rs      # Closed-bundle class environment & method linker
+│   │   ├── state.rs       # Heap records, frames, monitors, IntMachine, SchedulerMachine
+│   │   ├── interpreter.rs # Bytecode execution loop & exception unwinding
+│   │   ├── scheduler.rs   # Virtual thread preemption & host service dispatch
+│   │   ├── checkpoint/    # Isolated legacy 91-version checkpoint codec & validators (frozen)
+│   │   └── tests.rs       # Inline VM unit tests (separated from production modules)
+│   ├── class_library/     # Legacy pure-Rust CLDC helpers (to be superseded by classlib/)
+│   └── session/           # HeadlessSession, MidletRuntime, RMS records, virtual timeline
+├── classlib/              # (Phase 4) Clean-room CLDC & MIDP pure-Java libraries (.java -> .class)
 ├── assets/fonts/          # Bundled GNU Unifont bitmap data & upstream licenses
 └── tests/                 # Original Java fixtures and integration tests
 ```
 
-## Key Architectural Transitions from Legacy Prototype
+## Key Architectural Transitions
 
-### 1. Breaking Up the `src/execution.rs` Monolith
-The initial prototype grew into a single crate where `src/execution.rs` exceeded 28,000 lines. During Phase 3, `src/execution.rs` is split mechanically (keeping tests green at each step) into small, cohesive modules (`loader`, `verifier`, `interpreter`, `heap`, `scheduler`, `checkpoint`) before extracting workspace crates.
+### 1. Breaking Up the `src/execution.rs` Monolith (Completed in Phase 3)
+`src/execution.rs` was reduced from **28,242 lines (1.13 MB)** to a **~160-line module hub**, with core execution split into focused submodules (`types`, `bytecode`, `class_env`, `verify`, `prepare`, `bundle`, `state`, `interpreter`, `scheduler`, `tests`) and the legacy checkpoint stack isolated in `src/execution/checkpoint/`. Further splitting of `interpreter.rs`, `verify.rs`, and extracting `kilox-vm` / `kilox-midp` happens naturally alongside Phase 4.
 
 ### 2. From Hardcoded Rust Classes to `classlib/` + `NativeRegistry`
 - **Legacy pattern:** Standard library classes (`Vector`, `Hashtable`, `Sprite`, `StringBuffer`, `RecordEnumeration`, etc.) were hardcoded in Rust via `enum ClassId`, `enum Op`, and manually assembled opcodes.

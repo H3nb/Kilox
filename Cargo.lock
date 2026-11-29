@@ -287,6 +287,7 @@ dependencies = [
  "kilox-classfile",
  "kilox-graphics",
  "kilox-host",
+ "png",
  "rawzip",
  "sha2",
 ]
