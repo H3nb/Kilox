@@ -9,8 +9,8 @@ use super::{
 use super::{MidletHeapLimits, MidletHeapProfile};
 use crate::archive::ArchiveLimits;
 use crate::descriptor::{
-    open_suite_archive_with_limits, ApplicationDescriptor, DescriptorError, PackageMatchError,
-    SUITE_IDENTITY,
+    open_standalone_suite_archive_with_limits, ApplicationDescriptor, DescriptorError,
+    PackageMatchError, SUITE_IDENTITY,
 };
 use crate::execution::{
     HostObjectHandle, MidletNotification, ObjectId, SchedulerActivationError, SchedulerFailure,
@@ -244,16 +244,18 @@ impl<'a> MidletRuntime<'a> {
             .map_err(|error| MidletError::Package(PackageError::Descriptor(error)))?;
         let (archive, manifest) = match &descriptor {
             Some(descriptor) => descriptor.open_matching_suite_with_limits(jar, limits.archive),
-            None => open_suite_archive_with_limits(jar, limits.archive),
+            None => open_standalone_suite_archive_with_limits(jar, limits.archive),
         }
         .map_err(|error| MidletError::Package(PackageError::Match(error)))?;
-        for name in SUITE_IDENTITY {
-            if manifest
-                .get(name)
-                .map(trim_attribute)
-                .is_none_or(str::is_empty)
-            {
-                return Err(MidletError::Package(PackageError::MissingAttribute(name)));
+        if descriptor.is_some() {
+            for name in SUITE_IDENTITY {
+                if manifest
+                    .get(name)
+                    .map(trim_attribute)
+                    .is_none_or(str::is_empty)
+                {
+                    return Err(MidletError::Package(PackageError::MissingAttribute(name)));
+                }
             }
         }
 
@@ -264,18 +266,39 @@ impl<'a> MidletRuntime<'a> {
                 .or_else(|| manifest.get(name))
                 .map(trim_attribute)
         };
-        let required = |name: &'static str| {
-            attribute(name)
-                .filter(|value| !value.is_empty())
-                .ok_or(MidletError::Package(PackageError::MissingAttribute(name)))
-        };
-        match required("MicroEdition-Configuration")? {
-            "CLDC-1.0" | "CLDC-1.1" => {}
-            _ => return Err(MidletError::Package(PackageError::UnsupportedConfiguration)),
+        let config = attribute("MicroEdition-Configuration").filter(|value| !value.is_empty());
+        match config {
+            None if descriptor.is_none() => {}
+            None => {
+                return Err(MidletError::Package(PackageError::MissingAttribute(
+                    "MicroEdition-Configuration",
+                )));
+            }
+            Some(value)
+                if value.eq_ignore_ascii_case("CLDC-1.0")
+                    || value.eq_ignore_ascii_case("CLDC-1.1")
+                    || value.eq_ignore_ascii_case("CLDC-1.1.1")
+                    || value.eq_ignore_ascii_case("CLDC 1.0")
+                    || value.eq_ignore_ascii_case("CLDC 1.1") => {}
+            Some(_) => return Err(MidletError::Package(PackageError::UnsupportedConfiguration)),
         }
-        match required("MicroEdition-Profile")? {
-            "MIDP-1.0" | "MIDP-2.0" => {}
-            "MIDP-2.1" => {
+        let profile = attribute("MicroEdition-Profile").filter(|value| !value.is_empty());
+        match profile {
+            None if descriptor.is_none() => {}
+            None => {
+                return Err(MidletError::Package(PackageError::MissingAttribute(
+                    "MicroEdition-Profile",
+                )));
+            }
+            Some(value)
+                if value.eq_ignore_ascii_case("MIDP-1.0")
+                    || value.eq_ignore_ascii_case("MIDP-2.0")
+                    || value.eq_ignore_ascii_case("MIDP 1.0")
+                    || value.eq_ignore_ascii_case("MIDP 2.0") => {}
+            Some(value)
+                if value.eq_ignore_ascii_case("MIDP-2.1")
+                    || value.eq_ignore_ascii_case("MIDP 2.1") =>
+            {
                 // JSR 118 MR2 change 22 defines MIDP.CLDC as the implicit environment.
                 if attribute("Runtime-Execution-Environment").unwrap_or("MIDP.CLDC") != "MIDP.CLDC"
                 {
@@ -284,7 +307,7 @@ impl<'a> MidletRuntime<'a> {
                     ));
                 }
             }
-            _ => return Err(MidletError::Package(PackageError::UnsupportedProfile)),
+            Some(_) => return Err(MidletError::Package(PackageError::UnsupportedProfile)),
         }
         if number == 0 {
             return Err(MidletError::Package(PackageError::InvalidEntryNumber));

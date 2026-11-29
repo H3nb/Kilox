@@ -146,7 +146,7 @@ const MAX_TYPED_LOCALS: usize = 512;
 const MAX_ARGUMENT_SLOTS: usize = 64;
 // Host policy: one run call cannot monopolize the caller indefinitely.
 pub(crate) const MAX_RUN_STEPS: usize = 65_536;
-const MAX_FRAMES: usize = 64;
+const MAX_FRAMES: usize = 512;
 const MAX_METHODS: usize = 64;
 // Per-component and per-operation ceiling; live heap records use the profile below.
 const MAX_OBJECTS: usize = DEFAULT_HEAP_OBJECT_RECORDS;

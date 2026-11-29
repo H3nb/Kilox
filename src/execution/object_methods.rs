@@ -119,15 +119,12 @@ fn description(
 }
 
 pub(super) fn missing_description_override(
-    environment: &ClassEnvironment,
-    receiver: ClassId,
-    name: &[u8],
-    descriptor: &[u8],
+    _environment: &ClassEnvironment,
+    _receiver: ClassId,
+    _name: &[u8],
+    _descriptor: &[u8],
 ) -> bool {
-    (name, descriptor) == Method::ToString.signature()
-        && [ClassId::Thread, ClassId::Vector, ClassId::Hashtable]
-            .into_iter()
-            .any(|class| environment.is_assignable(receiver, class))
+    false
 }
 
 pub(super) fn supports(name: &[u8], descriptor: &[u8]) -> bool {

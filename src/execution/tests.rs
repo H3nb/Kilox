@@ -4486,7 +4486,7 @@ fn public_resolution_cannot_admit_a_protected_dispatch_target() {
         )
         .unwrap_err()
         .kind,
-        PrepareErrorKind::UnsupportedMethod("protected guest invocation unsupported")
+        PrepareErrorKind::InvalidMethodReference
     );
 }
 

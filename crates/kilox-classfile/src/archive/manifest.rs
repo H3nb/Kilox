@@ -61,6 +61,74 @@ impl ManifestMain {
         Self::parse_with_unterminated_final_line(bytes, true)
     }
 
+    /// Lenient parser for standalone JARs (without a JAD): strips optional UTF-8 BOM,
+    /// tolerates missing spaces after `:`, duplicate keys (first wins), non-UTF-8
+    /// metadata bytes (lossy decode), and malformed non-header lines.
+    pub(super) fn parse_suite_lenient(bytes: &[u8]) -> Result<Self, ManifestError> {
+        let mut bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let mut headers = BTreeMap::new();
+        let mut current: Option<&mut Vec<u8>> = None;
+        while !bytes.is_empty() {
+            let line = match take_line(&mut bytes) {
+                Some(line) => line,
+                None => {
+                    let line = bytes;
+                    bytes = &[];
+                    line
+                }
+            };
+            if line.is_empty() {
+                current = None;
+                if !headers.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            if let Some(part) = line.strip_prefix(b" ") {
+                if let Some(buf) = current.as_deref_mut() {
+                    buf.extend_from_slice(part);
+                }
+                continue;
+            }
+            let Some(colon) = line.iter().position(|&byte| byte == b':') else {
+                current = None;
+                continue;
+            };
+            let (name, suffix) = line.split_at(colon);
+            let name = name.trim_ascii();
+            if !name.first().is_some_and(u8::is_ascii_alphanumeric)
+                || !name
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            {
+                current = None;
+                continue;
+            }
+            let value = suffix
+                .strip_prefix(b": ")
+                .or_else(|| suffix.strip_prefix(b":"))
+                .unwrap_or(b"");
+            let name: String = name
+                .iter()
+                .map(|byte| char::from(byte.to_ascii_lowercase()))
+                .collect();
+            current = match headers.entry(name) {
+                Entry::Vacant(entry) => Some(entry.insert(value.to_vec())),
+                Entry::Occupied(_) => None,
+            };
+        }
+
+        let attributes = headers
+            .into_iter()
+            .map(|(name, value)| {
+                let value: Vec<u8> = value.into_iter().filter(|&b| b != 0).collect();
+                let value = String::from_utf8_lossy(&value).into_owned();
+                (name, value)
+            })
+            .collect();
+        Ok(Self { attributes })
+    }
+
     fn parse_with_unterminated_final_line(
         bytes: &[u8],
         allow_unterminated_final_line: bool,

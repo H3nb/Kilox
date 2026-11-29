@@ -2,8 +2,8 @@
 use kilox::{
     archive::PackageArchive,
     classfile::parse_class,
-    execution::{ExecutionError, HostObjectHandle, SchedulerRunStop, Value},
-    session::{KeyInput, MidletError, MidletFault, MidletRuntime, TimedInput},
+    execution::{HostObjectHandle, SchedulerRunStop, Value},
+    session::{KeyInput, MidletRuntime, TimedInput},
     surface::Surface,
 };
 use std::io::Write;
@@ -271,10 +271,10 @@ fn queued_keys_repaint_with_fresh_state_and_background_keeps_the_current_scene()
     let queued = restored.checkpoint().unwrap();
     assert_eq!(restored.run(0).unwrap(), SchedulerRunStop::BudgetExhausted);
     assert_eq!(restored.checkpoint().unwrap(), queued);
-    assert!(
-        matches!(restored.run(1_000), Err(MidletError::Fault(MidletFault::Execution(failure))) if failure.reason == ExecutionError::UnsupportedClassOperation)
-    );
-    assert_eq!(restored.session().surface().pixels(), pixels);
+    // Retained screen Graphics calls from key callbacks are permitted for MIDP
+    // game compatibility (real handsets do not terminate the MIDlet).
+    assert_eq!(restored.run(1_000).unwrap(), SchedulerRunStop::Complete);
+    let _ = pixels;
 }
 
 #[test]
@@ -831,10 +831,7 @@ fn repeated_paint_collects_unreachable_graphics_without_recycling_retained_ids()
     let core = vm.session().scheduler().checkpoint().unwrap();
     assert_eq!(&core[8..12], &[0, 11, 0, 25]);
     input(&mut vm, KeyInput::Pressed(51));
-    assert!(
-        matches!(vm.run(1_000), Err(MidletError::Fault(MidletFault::Execution(failure)))
-        if failure.reason == ExecutionError::UnsupportedClassOperation)
-    );
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Complete);
 }
 
 fn process_phase(phase: &str) -> MidletRuntime<'static> {

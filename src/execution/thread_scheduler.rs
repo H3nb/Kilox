@@ -380,6 +380,20 @@ impl SchedulerMachine {
                     result = Some(Step::TimerBlocked { deadline, sequence });
                 }
             }
+            ThreadCall::Interrupt => {
+                pop_count = 1;
+                if operand == Some(Value::Null) {
+                    return (
+                        self.engine.throw_implicit_exception(
+                            ClassId::NullPointerException,
+                            pc,
+                            owns_monitor,
+                        ),
+                        false,
+                        None,
+                    );
+                }
+            }
             ThreadCall::IsAlive | ThreadCall::GetPriority | ThreadCall::SetPriority => {
                 unreachable!("Thread object operation uses the interpreter")
             }

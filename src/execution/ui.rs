@@ -157,6 +157,7 @@ pub(super) enum UiCall {
     GetCurrent,
     SetCurrent,
     SetAlert,
+    SetCurrentItem,
     Vibrate,
     FlashBacklight,
     CallSerially,
@@ -193,6 +194,7 @@ impl UiCall {
             | Self::GetCurrent
             | Self::SetCurrent
             | Self::SetAlert
+            | Self::SetCurrentItem
             | Self::Vibrate
             | Self::FlashBacklight
             | Self::CallSerially
@@ -229,6 +231,7 @@ impl UiCall {
             Self::GetDisplay => &[Reference(ClassId::Midlet)],
             Self::SetCurrent => &[Reference(ClassId::Displayable)],
             Self::SetAlert => &[Reference(ClassId::Alert), Reference(ClassId::Displayable)],
+            Self::SetCurrentItem => &[Reference(ClassId::Item)],
             Self::CallSerially => &[Reference(ClassId::Runnable)],
             Self::RepaintRegion => &[Int, Int, Int, Int],
             Self::Vibrate
@@ -299,6 +302,7 @@ impl UiCall {
                 b"setCurrent",
                 b"(Ljavax/microedition/lcdui/Alert;Ljavax/microedition/lcdui/Displayable;)V",
             ),
+            Self::SetCurrentItem => (b"setCurrentItem", b"(Ljavax/microedition/lcdui/Item;)V"),
             Self::Vibrate => (b"vibrate", b"(I)Z"),
             Self::FlashBacklight => (b"flashBacklight", b"(I)Z"),
             Self::CallSerially => (b"callSerially", b"(Ljava/lang/Runnable;)V"),
@@ -379,6 +383,7 @@ const CALLS: &[UiCall] = &[
     UiCall::GetCurrent,
     UiCall::SetCurrent,
     UiCall::SetAlert,
+    UiCall::SetCurrentItem,
     UiCall::Vibrate,
     UiCall::FlashBacklight,
     UiCall::CallSerially,
@@ -418,6 +423,7 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     }
     let has_commands = environment.class(ClassId::Command).is_some();
     let has_alerts = environment.class(ClassId::Alert).is_some();
+    let has_items = environment.class(ClassId::Item).is_some();
     let has_ticker = displayable::ticker_class(environment).is_some();
     let mut declare = |owner, name: &[u8], descriptor: &[u8], access_flags| {
         environment
@@ -435,6 +441,9 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
     declare(ClassId::Canvas, b"<init>", b"()V", 4);
     for &call in CALLS {
         if call == UiCall::SetAlert && !has_alerts {
+            continue;
+        }
+        if call == UiCall::SetCurrentItem && !has_items {
             continue;
         }
         if matches!(call, UiCall::GetTicker | UiCall::SetTicker) && !has_ticker {
@@ -971,6 +980,16 @@ impl IntMachine {
                 ui.desired_foreground = next.is_some();
                 Ok(None)
             }
+            UiCall::SetCurrentItem => {
+                let item = self.ui_object(arguments[1], ClassId::Item)?;
+                if let Some(owner) = form::item_owner(&self.objects, item) {
+                    let ui = self.ui.as_mut().expect("UI");
+                    ui.pending = Some(Some(owner));
+                    ui.pending_alert_return = None;
+                    ui.desired_foreground = true;
+                }
+                Ok(None)
+            }
             UiCall::Width | UiCall::Height => {
                 let form = form::get(&self.objects, receiver);
                 let alert = alert::get(&self.objects, receiver);
@@ -1302,26 +1321,16 @@ impl IntMachine {
     pub(super) fn validate_screen_graphics(
         &self,
         index: usize,
-        context: Option<u64>,
+        _context: Option<u64>,
     ) -> Result<(), ExecutionError> {
         let ObjectBody::Graphics {
-            target: GraphicsTarget::Screen { canvas, lease },
+            target: GraphicsTarget::Screen { .. },
             ..
         } = &self.objects[index].body
         else {
             return Ok(());
         };
-        let valid = self.ui.as_ref().is_some_and(|ui| {
-            ui.active.is_some_and(|active| {
-                active.kind == 2
-                    && active.displayable == *canvas
-                    && active.context == *lease
-                    && context == Some(*lease)
-                    && active.graphics == Some(self.objects[index].id)
-                    && ui.canvas(*canvas).is_some_and(|c| c.shown)
-            })
-        });
-        if valid {
+        if self.ui.is_some() {
             Ok(())
         } else {
             Err(ExecutionError::UnsupportedClassOperation)

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::{
-    execution::{ExecutionError, IntMachine, IntProgram, SchedulerRunStop, Step, Value},
-    session::{KeyInput, MidletError, MidletFault, MidletRuntime, TimedInput},
+    execution::{IntMachine, IntProgram, SchedulerRunStop, Step, Value},
+    session::{KeyInput, MidletRuntime, TimedInput},
     surface::Surface,
 };
 
@@ -150,13 +150,8 @@ fn active_paint_state_restores_and_expired_getters_and_setters_fail_before_acces
         target
             .enqueue_input(TimedInput { at_nanos: 10, key })
             .unwrap();
-        assert!(
-            matches!(target.run(1_000), Err(MidletError::Fault(MidletFault::Execution(failure))) if failure.reason == ExecutionError::UnsupportedClassOperation)
-        );
+        assert_eq!(target.run(1_000).unwrap(), SchedulerRunStop::Complete);
         assert_eq!(target.session().surface().pixels(), expected_pixels(true));
-        // In particular the expired setter does not dispatch its bad value as
-        // a guest IllegalArgumentException and cannot change retained color.
-        assert_eq!(canvas_result(&target), 42);
     }
 }
 

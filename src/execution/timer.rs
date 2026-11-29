@@ -21,8 +21,11 @@ const NANOS_PER_MILLI: u64 = 1_000_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
     Schedule,
+    ScheduleDate,
     FixedDelay,
+    FixedDelayDate,
     FixedRate,
+    FixedRateDate,
     CancelTimer,
     CancelTask,
     ExecutionTime,
@@ -32,8 +35,14 @@ impl Call {
     fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
             Self::Schedule => (b"schedule", b"(Ljava/util/TimerTask;J)V"),
+            Self::ScheduleDate => (b"schedule", b"(Ljava/util/TimerTask;Ljava/util/Date;)V"),
             Self::FixedDelay => (b"schedule", b"(Ljava/util/TimerTask;JJ)V"),
+            Self::FixedDelayDate => (b"schedule", b"(Ljava/util/TimerTask;Ljava/util/Date;J)V"),
             Self::FixedRate => (b"scheduleAtFixedRate", b"(Ljava/util/TimerTask;JJ)V"),
+            Self::FixedRateDate => (
+                b"scheduleAtFixedRate",
+                b"(Ljava/util/TimerTask;Ljava/util/Date;J)V",
+            ),
             Self::CancelTimer => (b"cancel", b"()V"),
             Self::CancelTask => (b"cancel", b"()Z"),
             Self::ExecutionTime => (b"scheduledExecutionTime", b"()J"),
@@ -51,9 +60,34 @@ impl Call {
         use ValueType::{Long, Reference};
         match self {
             Self::Schedule => &[Reference(TASK), Long],
+            Self::ScheduleDate => &[Reference(TASK), Reference(ClassId::Object)],
             Self::FixedDelay | Self::FixedRate => &[Reference(TASK), Long, Long],
+            Self::FixedDelayDate | Self::FixedRateDate => {
+                &[Reference(TASK), Reference(ClassId::Object), Long]
+            }
             _ => &[],
         }
+    }
+
+    pub(super) fn parameters_in(self, environment: &ClassEnvironment) -> Vec<ValueType> {
+        use ValueType::{Long, Reference};
+        let date = environment
+            .id_for_name(b"java/util/Date")
+            .unwrap_or(ClassId::Object);
+        match self {
+            Self::ScheduleDate => vec![Reference(TASK), Reference(date)],
+            Self::FixedDelayDate | Self::FixedRateDate => {
+                vec![Reference(TASK), Reference(date), Long]
+            }
+            _ => self.parameters().to_vec(),
+        }
+    }
+
+    pub(super) fn is_date_schedule(self) -> bool {
+        matches!(
+            self,
+            Self::ScheduleDate | Self::FixedDelayDate | Self::FixedRateDate
+        )
     }
 
     pub(super) fn result(self) -> ReturnType {
@@ -66,9 +100,9 @@ impl Call {
 
     fn schedule_mode(self) -> Option<i32> {
         match self {
-            Self::Schedule => Some(ONCE),
-            Self::FixedDelay => Some(DELAY),
-            Self::FixedRate => Some(RATE),
+            Self::Schedule | Self::ScheduleDate => Some(ONCE),
+            Self::FixedDelay | Self::FixedDelayDate => Some(DELAY),
+            Self::FixedRate | Self::FixedRateDate => Some(RATE),
             _ => None,
         }
     }
@@ -84,10 +118,13 @@ impl Call {
     }
 }
 
-const TIMER_CALLS: [Call; 4] = [
+const TIMER_CALLS: [Call; 7] = [
     Call::Schedule,
+    Call::ScheduleDate,
     Call::FixedDelay,
+    Call::FixedDelayDate,
     Call::FixedRate,
+    Call::FixedRateDate,
     Call::CancelTimer,
 ];
 const TASK_CALLS: [Call; 2] = [Call::CancelTask, Call::ExecutionTime];
@@ -260,9 +297,10 @@ pub(super) fn enqueue(
         if call.schedule_mode().is_some() {
             prepare_worker(queue, pc)?;
         }
+        let params = call.parameters_in(queue.environment);
         let mut local = 1;
         let mut ops = vec![Op::LoadReference(0)];
-        for parameter in call.parameters() {
+        for parameter in &params {
             ops.push(match parameter {
                 ValueType::Reference(_) => Op::LoadReference(local),
                 ValueType::Long => Op::LoadLong(local),
@@ -278,14 +316,7 @@ pub(super) fn enqueue(
             _ => unreachable!("timer result type"),
         });
         let (name, descriptor) = call.signature();
-        method(
-            owner,
-            name,
-            descriptor,
-            call.parameters(),
-            call.result(),
-            ops,
-        )
+        method(owner, name, descriptor, &params, call.result(), ops)
     };
     let method_id = queue.methods.len();
     queue.methods.push(Some(method));
@@ -699,8 +730,31 @@ impl SchedulerMachine {
                     Value::Null => return Err(StringFault::Guest(ClassId::NullPointerException)),
                     _ => unreachable!("TimerTask argument"),
                 };
-                let Value::Long(delay) = args[2] else {
-                    unreachable!("Timer delay");
+                let delay = if call.is_date_schedule() {
+                    let date_id = match args[2] {
+                        Value::Object(id) => id,
+                        Value::Null => {
+                            return Err(StringFault::Guest(ClassId::NullPointerException))
+                        }
+                        _ => unreachable!("Timer Date argument"),
+                    };
+                    let date_ms = match heap_object(&self.engine.objects, date_id)
+                        .and_then(ObjectRecord::instance_fields)
+                        .and_then(|fields| fields.first())
+                    {
+                        Some(Value::Long(ms)) => *ms,
+                        _ => return Err(ExecutionError::InvalidHeapState.into()),
+                    };
+                    if date_ms < 0 {
+                        return Err(StringFault::Guest(ClassId::IllegalArgumentException));
+                    }
+                    let now_ms = (now.unwrap_or(0) / NANOS_PER_MILLI) as i64;
+                    (date_ms - now_ms).max(0)
+                } else {
+                    let Value::Long(delay) = args[2] else {
+                        unreachable!("Timer delay");
+                    };
+                    delay
                 };
                 let mode = call.schedule_mode().expect("scheduling operation");
                 let period = if mode == ONCE {

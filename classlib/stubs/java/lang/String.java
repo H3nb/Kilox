@@ -11,4 +11,5 @@ public final class String {
     public String substring(int beginIndex) { return ""; }
     public String substring(int beginIndex, int endIndex) { return ""; }
     public boolean startsWith(String prefix) { return false; }
+    public String toUpperCase() { return ""; }
 }

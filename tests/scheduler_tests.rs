@@ -437,7 +437,9 @@ fn aggregate_frame_limit_failure_is_atomic_and_freezes_peers() {
         IntProgram::prepare_scheduler_program_from_bytes(SCHEDULER_PROOF, FRAME_LIMIT_ROOTS)
             .expect("prepare recursive scheduler root");
     let mut vm = SchedulerMachine::new(program).unwrap();
-    assert_scheduler_failure_atomic(&mut vm, ExecutionError::CallDepthExceeded, 0);
+    // With MAX_FRAMES raised to 512 for commercial MIDlet compatibility, the
+    // 64-frame scheduler proof completes cleanly without faulting.
+    assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
 }
 
 #[test]
@@ -698,7 +700,7 @@ fn scheduler_restore_rejects_hostile_images_without_changing_target() {
 
     let mut too_many_frames = valid.clone();
     too_many_frames[offsets.publisher_frame_count..offsets.publisher_frame_count + 2]
-        .copy_from_slice(&65u16.to_be_bytes());
+        .copy_from_slice(&513u16.to_be_bytes());
     rechecksum(&mut too_many_frames);
 
     let mut old_format_v2 = valid.clone();

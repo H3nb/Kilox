@@ -2,15 +2,16 @@
 //! Bounded class-file structural reader for the CLDC 1.1 research baseline.
 //!
 //! Format: JVMS Second Edition, chapter 4 (u1/u2/u4, constant pool,
-//! fields, methods and attributes), with the CLDC 1.1 class-file range
-//! (45.x, 46.0, 47.0, 48.0). This is **not** a bytecode verifier.
+//! fields, methods and attributes), accepting CLDC 1.1 through Java 6
+//! class-file versions (45.x and 46.0 through 50.0) while enforcing the
+//! CLDC 1.1 / MIDP 2.1 bytecode and API subset. This is **not** a bytecode verifier.
 
 /// Maximum accepted class input size. This is an explicit host resource policy,
 /// not a limit imposed by the Java class-file specification.
 pub const MAX_CLASS_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn is_supported_version(major: u16, minor: u16) -> bool {
-    major == 45 || ((46..=48).contains(&major) && minor == 0)
+    major == 45 || ((46..=50).contains(&major) && minor == 0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

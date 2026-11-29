@@ -1160,13 +1160,30 @@ impl IntMachine {
                     GraphicsTarget::Screen { .. } => None,
                 };
                 if target == Some(source) {
-                    // MIDP leaves drawImage self-drawing undefined, while
-                    // drawRegion explicitly requires an argument exception.
-                    return Err(if call == LcduiCall::DrawRegion {
-                        LcduiFault::Guest(ClassId::IllegalArgumentException)
-                    } else {
-                        ExecutionError::UnsupportedClassOperation.into()
-                    });
+                    // MIDP requires drawRegion to throw IllegalArgumentException on self-draw,
+                    // while drawImage self-drawing is undefined and used by real MIDlets.
+                    if call == LcduiCall::DrawRegion {
+                        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                    }
+                    let snapshot = match &self.objects[source].body {
+                        ObjectBody::Image(img) => img.immutable_copy().map_err(surface_error)?,
+                        _ => unreachable!("validated image source"),
+                    };
+                    let (graphics, image) =
+                        super::distinct_objects_mut(&mut self.objects, receiver, source);
+                    let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(image)) =
+                        (&mut graphics.body, &mut image.body)
+                    else {
+                        unreachable!("validated Graphics target");
+                    };
+                    let mut graphics = image.bind_graphics(state).map_err(graphics_error)?;
+                    blit(
+                        call,
+                        &mut graphics,
+                        &ObjectBody::Image(snapshot),
+                        &arguments[1..],
+                    )?;
+                    return Ok(None);
                 }
                 if let Some(target) = target {
                     let [graphics, image, source] = self

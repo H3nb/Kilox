@@ -1296,10 +1296,9 @@ impl MethodProgram {
                 }
                 Op::TimerCall(call) => {
                     for parameter in call
-                        .parameters()
-                        .iter()
+                        .parameters_in(environment)
+                        .into_iter()
                         .rev()
-                        .copied()
                         .chain([ValueType::Reference(call.owner())])
                     {
                         if !assignable_to(

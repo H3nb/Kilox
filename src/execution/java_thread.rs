@@ -30,6 +30,7 @@ pub(super) enum ThreadCall {
     Join,
     JoinTimeout,
     ActiveCount,
+    Interrupt,
 }
 
 impl ThreadCall {
@@ -45,6 +46,7 @@ impl ThreadCall {
             (b"join", b"()V") => Some(Self::Join),
             (b"join", b"(J)V") => Some(Self::JoinTimeout),
             (b"activeCount", b"()I") => Some(Self::ActiveCount),
+            (b"interrupt", b"()V") => Some(Self::Interrupt),
             _ => None,
         }
     }
@@ -61,6 +63,7 @@ impl ThreadCall {
             Self::Join => (b"join", b"()V"),
             Self::JoinTimeout => (b"join", b"(J)V"),
             Self::ActiveCount => (b"activeCount", b"()I"),
+            Self::Interrupt => (b"interrupt", b"()V"),
         }
     }
 
@@ -102,7 +105,8 @@ impl ThreadCall {
             | Self::IsAlive
             | Self::GetPriority
             | Self::Yield
-            | Self::ActiveCount => false,
+            | Self::ActiveCount
+            | Self::Interrupt => false,
         }
     }
 }
@@ -171,6 +175,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             (b"join", b"()V", 0x0011),
             (b"join", b"(J)V", 0x0011),
             (b"activeCount", b"()I", 0x0009),
+            (b"interrupt", b"()V", 0x0001),
         ]
         .into_iter()
         .map(|(name, descriptor, access_flags)| MethodDeclaration {
@@ -751,7 +756,7 @@ fn build_method(
                 | ThreadCall::Yield
                 | ThreadCall::Sleep
                 | ThreadCall::ActiveCount => 0x0009,
-                ThreadCall::Start => 0x0001,
+                ThreadCall::Start | ThreadCall::Interrupt => 0x0001,
             },
             is_static: call.is_static(),
             constructor: false,

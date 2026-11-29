@@ -21,7 +21,7 @@ use crate::config::RunConfig;
 use crate::keymap::{key_transition, map_key, softkey_slot, KeyEvents};
 use crate::save;
 
-const STARTUP_TICKS_LIMIT: u32 = 240;
+const STARTUP_TICKS_LIMIT: u32 = 2_000;
 
 pub fn run(config: &RunConfig) -> Result<(), String> {
     let limit = config.limits.archive.archive_bytes;
@@ -91,12 +91,24 @@ fn boot_midlet(runtime: &mut MidletRuntime<'_>, budget: usize) -> Result<(), Str
         if runtime.state().is_some() {
             break;
         }
-        if let Err(err) = runtime.run(budget) {
-            return Err(format_runtime_error(
-                "MIDlet constructor failed",
-                &err,
-                runtime,
-            ));
+        let stop = match runtime.run(budget) {
+            Ok(stop) => stop,
+            Err(err) => {
+                return Err(format_runtime_error(
+                    "MIDlet constructor failed",
+                    &err,
+                    runtime,
+                ));
+            }
+        };
+        if stop == SchedulerRunStop::Quiescent && runtime.state().is_none() {
+            if let Err(err) = runtime.drive(16_666_667, budget) {
+                return Err(format_runtime_error(
+                    "MIDlet constructor failed",
+                    &err,
+                    runtime,
+                ));
+            }
         }
     }
 

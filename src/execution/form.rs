@@ -171,7 +171,7 @@ fn is_item_object(environment: &ClassEnvironment, objects: &[ObjectRecord], id: 
         })
 }
 
-fn item_owner(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
+pub(super) fn item_owner(objects: &[ObjectRecord], id: ObjectId) -> Option<ObjectId> {
     if let Some(state) = item(objects, id) {
         return state.owner;
     }
@@ -484,6 +484,8 @@ impl IntMachine {
             | Call::GetMaxSize
             | Call::SetMaxSize
             | Call::TextSize
+            | Call::GetCaretPosition
+            | Call::SetChars
             | Call::GetConstraints
             | Call::SetConstraints => self.call_text_field(call, receiver, args),
             Call::GetLabel => Ok(Some(
@@ -522,6 +524,13 @@ impl IntMachine {
                 }
                 Ok(None)
             }
+            Call::StringItemSetFont => {
+                if let Some(owner) = item_owner(&self.objects, receiver) {
+                    get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
+                }
+                Ok(None)
+            }
+            Call::StringItemGetFont => Ok(Some(Value::Null)),
             Call::ItemAddCommand => {
                 if nullable_object(args[1]).is_none() {
                     return Err(LcduiFault::Guest(ClassId::NullPointerException));
@@ -644,6 +653,43 @@ impl IntMachine {
                 current.ok_or(ExecutionError::InvalidHeapState)?,
             ))),
             Call::TextSize => Ok(Some(Value::Int(units.len() as i32))),
+            Call::GetCaretPosition => Ok(Some(Value::Int(units.len() as i32))),
+            Call::SetChars => {
+                if args[1] == Value::Null {
+                    let id = self.nonnull_text(None)?;
+                    self.update_text_field(receiver, id);
+                    return Ok(None);
+                }
+                let Value::Object(array_id) = args[1] else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                let offset = int(args[2]);
+                let length = int(args[3]);
+                let slice: Vec<u16> = {
+                    let Some(ObjectBody::CharArray(chars)) =
+                        heap_object(&self.objects, array_id).map(|o| &o.body)
+                    else {
+                        return Err(ExecutionError::UnsupportedClassOperation.into());
+                    };
+                    if offset < 0
+                        || length < 0
+                        || (offset as usize)
+                            .checked_add(length as usize)
+                            .is_none_or(|end| end > chars.len())
+                    {
+                        return Err(LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException));
+                    }
+                    chars[offset as usize..offset as usize + length as usize].to_vec()
+                };
+                if slice.len() > max_size || !text_field::valid_text(constraints, &slice) {
+                    return Err(INVALID_TEXT);
+                }
+                let value =
+                    JavaString::from_units(&slice).map_err(|error| string_fault(error.into()))?;
+                let id = self.allocate_string(value, false).map_err(string_fault)?;
+                self.update_text_field(receiver, id);
+                Ok(None)
+            }
             Call::GetConstraints => Ok(Some(Value::Int(constraints))),
             Call::GetMaxSize => Ok(Some(Value::Int(max_size as i32))),
             Call::SetString => {

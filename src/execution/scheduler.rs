@@ -442,7 +442,13 @@ impl SchedulerMachine {
         if self.contexts.len() == MAX_THREADS {
             return Err(SchedulerActivationError::ContextLimit);
         }
-        let method = self.callback_method(receiver, name, descriptor)?;
+        let object = heap_object(&self.engine.objects, receiver)
+            .filter(|object| {
+                object.construction_complete || matches!(object.class, ClassId::User(_))
+            })
+            .ok_or(SchedulerActivationError::InvalidReceiver)?;
+        let method = prepared_callback(&self.engine.program, object.class, name, descriptor)
+            .ok_or(SchedulerActivationError::UnpreparedCallback)?;
         let context = self.prepare_activation(method, Some(Value::Object(receiver)), arguments)?;
         let id = context.id;
         self.contexts.push(context);
@@ -1319,6 +1325,7 @@ impl SchedulerMachine {
                 }
             }
             Step::Failed(reason) => {
+                diagnostics::record_runtime_detail(format!("step_failed op={op:?}"));
                 self.engine.outcome = MachineOutcome::Running;
                 let failure = SchedulerFailure {
                     thread_id,

@@ -53,9 +53,12 @@ pub(super) enum Action {
     Size,
     IsEmpty,
     CheckValue,
+    CheckTarget,
     Generation,
     Find,
+    NextValue,
     Candidate,
+    CandidateValue,
     Found(Lookup),
     Missing(Lookup),
     NeedsGrowth,
@@ -67,10 +70,13 @@ pub(super) enum Action {
 impl Action {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
-            Self::Size | Self::IsEmpty | Self::Generation | Self::Find | Self::NeedsGrowth => {
-                Some(ValueType::Int)
-            }
-            Self::Candidate => Some(ValueType::Reference(ClassId::Object)),
+            Self::Size
+            | Self::IsEmpty
+            | Self::Generation
+            | Self::Find
+            | Self::NextValue
+            | Self::NeedsGrowth => Some(ValueType::Int),
+            Self::Candidate | Self::CandidateValue => Some(ValueType::Reference(ClassId::Object)),
             Self::Keys | Self::Elements => Some(ValueType::Reference(ClassId::Enumeration)),
             Self::Found(lookup) | Self::Missing(lookup) => Some(lookup.result()),
             _ => None,
@@ -81,7 +87,10 @@ impl Action {
         matches!(
             (self, class),
             (Self::Init, ClassId::IllegalArgumentException)
-                | (Self::CheckValue, ClassId::NullPointerException)
+                | (
+                    Self::CheckValue | Self::CheckTarget,
+                    ClassId::NullPointerException
+                )
         )
     }
 }
@@ -118,6 +127,7 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
         (b"isEmpty", b"()Z", 1),
         (b"clear", b"()V", 1),
         (b"rehash", b"()V", 4),
+        (b"contains", b"(Ljava/lang/Object;)Z", 1),
     ];
     if with_enum {
         methods.push((b"keys", b"()Ljava/util/Enumeration;", 1));
@@ -246,6 +256,9 @@ pub(super) fn enqueue(
         }) {
             build_lookup(lookup, &mut ops, queue, pc)?;
             REHASHED + 1
+        } else if declaration.name == b"contains" {
+            build_contains(&mut ops, queue, pc)?;
+            REHASHED + 1
         } else {
             let action = match declaration.name.as_slice() {
                 b"size" => Action::Size,
@@ -353,6 +366,54 @@ fn build_lookup(
         ]);
     }
     ops.push(Op::Hashtable(Action::Missing(lookup)));
+    ops[done] = Op::Goto(ops.len());
+    Ok(())
+}
+
+fn build_contains(
+    ops: &mut Vec<Op>,
+    queue: &mut BundleMethodQueue<'_, '_>,
+    pc: usize,
+) -> Result<(), PrepareError> {
+    let equals = byte_io::virtual_site(
+        queue,
+        ClassId::Object,
+        b"equals",
+        b"(Ljava/lang/Object;)Z",
+        pc,
+    )?;
+    ops.push(Op::Hashtable(Action::CheckTarget));
+    let restart = ops.len();
+    ops.extend([
+        Op::Hashtable(Action::Generation),
+        Op::StoreInt(GENERATION),
+        Op::Push(-1),
+        Op::StoreInt(ENTRY),
+    ]);
+    let find = ops.len();
+    ops.extend([
+        Op::Hashtable(Action::NextValue),
+        Op::StoreInt(ENTRY),
+        Op::LoadInt(ENTRY),
+    ]);
+    let miss = ops.len();
+    ops.push(Op::ZeroBranch(Comparison::Less, 0));
+    ops.extend([
+        Op::Hashtable(Action::CandidateValue),
+        Op::LoadReference(KEY),
+        Op::CallInstance(equals),
+        Op::StoreInt(EQUAL),
+        Op::LoadInt(GENERATION),
+        Op::Hashtable(Action::Generation),
+        Op::CompareBranch(Comparison::NotEqual, restart),
+        Op::LoadInt(EQUAL),
+    ]);
+    ops.push(Op::ZeroBranch(Comparison::Equal, find));
+    ops.push(Op::Push(1));
+    let done = ops.len();
+    ops.push(Op::Goto(0));
+    ops[miss] = Op::ZeroBranch(Comparison::Less, ops.len());
+    ops.push(Op::Push(0));
     ops[done] = Op::Goto(ops.len());
     Ok(())
 }
@@ -710,9 +771,38 @@ impl IntMachine {
                 }
                 Ok(None)
             }
+            Action::CheckTarget => {
+                if local(KEY)? == Value::Null {
+                    return Err(StringFault::Guest(ClassId::NullPointerException));
+                }
+                Ok(None)
+            }
             Action::Find => {
                 let found = table.find(&self.objects, number(HASH)?, number(ENTRY)?)?;
                 Ok(Some(Value::Int(found)))
+            }
+            Action::NextValue => {
+                let next = number(ENTRY)?
+                    .checked_add(1)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let found = if usize::try_from(next).is_ok_and(|slot| slot < table.size) {
+                    next
+                } else {
+                    -1
+                };
+                Ok(Some(Value::Int(found)))
+            }
+            Action::CandidateValue => {
+                let slot = usize::try_from(number(ENTRY)?)
+                    .ok()
+                    .filter(|&slot| slot < table.size)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let (entries, _) = table.arrays(&self.objects);
+                let value = entries[2 * slot + 1];
+                if value == ObjectId(0) {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                }
+                Ok(Some(Value::Object(value)))
             }
             Action::Candidate | Action::Found(_) => {
                 let hash = number(HASH)?;

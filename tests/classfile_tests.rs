@@ -55,10 +55,19 @@ fn original_compiler_fixture_contains_method_and_instructions() {
 
 #[test]
 fn versions_are_explicit_and_reject_unsupported_binaries() {
-    for (major, minor) in [(45, 0), (45, 3), (45, 65535), (46, 0), (47, 0), (48, 0)] {
+    for (major, minor) in [
+        (45, 0),
+        (45, 3),
+        (45, 65535),
+        (46, 0),
+        (47, 0),
+        (48, 0),
+        (49, 0),
+        (50, 0),
+    ] {
         assert!(parse_class(&minimal(major, minor)).is_ok());
     }
-    for (major, minor) in [(44, 0), (46, 1), (48, 1), (49, 0), (52, 0)] {
+    for (major, minor) in [(44, 0), (46, 1), (48, 1), (50, 1), (51, 0), (52, 0)] {
         assert!(matches!(
             parse_class(&minimal(major, minor)).unwrap_err().kind,
             ParseErrorKind::UnsupportedVersion { .. }

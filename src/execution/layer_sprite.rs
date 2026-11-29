@@ -85,6 +85,7 @@ const SPRITE_CALLS: &[Call] = &[
     Call::SpriteSetRefPixelPosition,
     Call::SpriteDefineCollisionRectangle,
     Call::SpriteCollidesWith,
+    Call::SpriteCollidesWithTiledLayer,
     Call::SpriteSetImage,
 ];
 
@@ -118,6 +119,7 @@ pub(super) enum Call {
     SpriteSetRefPixelPosition,
     SpriteDefineCollisionRectangle,
     SpriteCollidesWith,
+    SpriteCollidesWithTiledLayer,
     SpriteSetImage,
 }
 
@@ -169,6 +171,10 @@ impl Call {
                 b"collidesWith",
                 b"(Ljavax/microedition/lcdui/game/Sprite;Z)Z",
             ),
+            Self::SpriteCollidesWithTiledLayer => (
+                b"collidesWith",
+                b"(Ljavax/microedition/lcdui/game/TiledLayer;Z)Z",
+            ),
             Self::SpriteSetImage => (b"setImage", b"(Ljavax/microedition/lcdui/Image;II)V"),
         }
     }
@@ -182,6 +188,7 @@ impl Call {
             | Self::SpriteSetRefPixelPosition => &[Int, Int],
             Self::SpriteDefineCollisionRectangle => &[Int, Int, Int, Int],
             Self::SpriteCollidesWith => &[Reference(ClassId::Sprite), Int],
+            Self::SpriteCollidesWithTiledLayer => &[Reference(ClassId::Layer), Int],
             Self::LayerSetVisible | Self::SpriteSetTransform | Self::SpriteSetFrame => &[Int],
             Self::SpriteImageConstructor => &[Reference(ClassId::Image)],
             Self::SpriteFramesConstructor | Self::SpriteSetImage => {
@@ -192,6 +199,16 @@ impl Call {
             Self::SpriteSetFrameSequence => &[Reference(ClassId::IntArray)],
             _ => &[],
         }
+    }
+
+    fn parameters_in(self, environment: &ClassEnvironment) -> Vec<ValueType> {
+        if self == Self::SpriteCollidesWithTiledLayer {
+            let tiled = environment
+                .id_for_name(b"javax/microedition/lcdui/game/TiledLayer")
+                .unwrap_or(ClassId::Layer);
+            return vec![ValueType::Reference(tiled), ValueType::Int];
+        }
+        self.parameters().to_vec()
     }
 
     fn result(self) -> Option<ValueType> {
@@ -206,7 +223,8 @@ impl Call {
             | Self::SpriteGetRawFrameCount
             | Self::SpriteGetRefPixelX
             | Self::SpriteGetRefPixelY
-            | Self::SpriteCollidesWith => Some(ValueType::Int),
+            | Self::SpriteCollidesWith
+            | Self::SpriteCollidesWithTiledLayer => Some(ValueType::Int),
             _ => None,
         }
     }
@@ -229,6 +247,7 @@ impl Call {
                     | Self::SpriteCopyConstructor
                     | Self::SpritePaint
                     | Self::SpriteCollidesWith
+                    | Self::SpriteCollidesWithTiledLayer
                     | Self::SpriteSetImage
             ),
             ClassId::IllegalArgumentException => {
@@ -380,6 +399,11 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, sprite: bool)
             (
                 b"collidesWith",
                 b"(Ljavax/microedition/lcdui/game/Sprite;Z)Z",
+                PUBLIC | FINAL,
+            ),
+            (
+                b"collidesWith",
+                b"(Ljavax/microedition/lcdui/game/TiledLayer;Z)Z",
                 PUBLIC | FINAL,
             ),
             (
@@ -711,7 +735,7 @@ fn build_method(
         instructions,
         max_stack: local.max(3),
         max_locals: local,
-        parameters: call.parameters().to_vec(),
+        parameters: call.parameters_in(queue.environment),
         return_type: match call.result() {
             None => ReturnType::Void,
             Some(ValueType::Int) => ReturnType::Int,
@@ -736,7 +760,7 @@ fn instruction(pc: usize, op: Op) -> Instruction {
     Instruction { pc, op }
 }
 
-fn frame_shape_matches(call: Call, method: &MethodProgram) -> bool {
+fn frame_shape_matches(call: Call, method: &MethodProgram, environment: &ClassEnvironment) -> bool {
     let result = match call.result() {
         None => ReturnType::Void,
         Some(ValueType::Int) => ReturnType::Int,
@@ -747,7 +771,7 @@ fn frame_shape_matches(call: Call, method: &MethodProgram) -> bool {
         && !method.constructor
         && method.name == call.signature().0
         && method.descriptor == call.signature().1
-        && method.parameters == call.parameters()
+        && method.parameters == call.parameters_in(environment)
         && method.return_type == result
 }
 
@@ -758,11 +782,11 @@ pub(super) fn verify_op(
     pc: usize,
     environment: &ClassEnvironment,
 ) -> Result<(), PrepareError> {
-    if !frame_shape_matches(call, method) {
+    if !frame_shape_matches(call, method, environment) {
         return Err(error(pc, PrepareErrorKind::InvalidMethodReference));
     }
-    for parameter in call.parameters().iter().rev() {
-        if !assignable_to(pop_type(&mut out.stack, pc)?, *parameter, environment) {
+    for parameter in call.parameters_in(environment).into_iter().rev() {
+        if !assignable_to(pop_type(&mut out.stack, pc)?, parameter, environment) {
             return Err(error(pc, PrepareErrorKind::TypeMismatch));
         }
     }
@@ -2449,6 +2473,113 @@ pub(super) fn execute_call(
                         right_image,
                         int(args[2]) != 0,
                     ))));
+                }
+            }
+        }
+        Call::SpriteCollidesWithTiledLayer => {
+            if args[1] == Value::Null {
+                exception = Some(ClassId::NullPointerException);
+            } else {
+                let Some(other_id) = object_id(args[1]) else {
+                    return internal_error!();
+                };
+                let Some(other_index) = object_index(&machine.objects, other_id) else {
+                    return internal_error!();
+                };
+                let other = &machine.objects[other_index];
+                let Some(other_visible) =
+                    int_field(&machine.program, other, ClassId::Layer, b"vm$layerVisible")
+                else {
+                    return internal_error!();
+                };
+                let Some(this_visible) = get_int!(ClassId::Layer, b"vm$layerVisible") else {
+                    return internal_error!();
+                };
+                if this_visible == 0 || other_visible == 0 {
+                    result = Some(Value::Int(0));
+                } else {
+                    let Some(left) = collision_sprite(
+                        &machine.program,
+                        &machine.objects[receiver_index],
+                        &machine.objects,
+                    ) else {
+                        return internal_error!();
+                    };
+                    let tiled_class = other.class;
+                    let tx = int_field(&machine.program, other, ClassId::Layer, b"vm$layerX")
+                        .unwrap_or(0);
+                    let ty = int_field(&machine.program, other, ClassId::Layer, b"vm$layerY")
+                        .unwrap_or(0);
+                    let cols =
+                        int_field(&machine.program, other, tiled_class, b"columns").unwrap_or(0);
+                    let rows =
+                        int_field(&machine.program, other, tiled_class, b"rows").unwrap_or(0);
+                    let tw =
+                        int_field(&machine.program, other, tiled_class, b"tileWidth").unwrap_or(0);
+                    let th =
+                        int_field(&machine.program, other, tiled_class, b"tileHeight").unwrap_or(0);
+                    let mut hit = false;
+                    if cols > 0 && rows > 0 && tw > 0 && th > 0 {
+                        let sx1 = i64::from(left.x) + i64::from(left.collision_x);
+                        let sy1 = i64::from(left.y) + i64::from(left.collision_y);
+                        let sx2 = sx1 + i64::from(left.collision_width);
+                        let sy2 = sy1 + i64::from(left.collision_height);
+                        let tx1 = i64::from(tx);
+                        let ty1 = i64::from(ty);
+                        let tx2 = tx1 + i64::from(cols) * i64::from(tw);
+                        let ty2 = ty1 + i64::from(rows) * i64::from(th);
+                        let ox1 = sx1.max(tx1);
+                        let oy1 = sy1.max(ty1);
+                        let ox2 = sx2.min(tx2);
+                        let oy2 = sy2.min(ty2);
+                        if ox1 < ox2 && oy1 < oy2 {
+                            let cells_id =
+                                field_value(&machine.program, other, tiled_class, b"cells")
+                                    .and_then(object_id);
+                            let anim_id =
+                                field_value(&machine.program, other, tiled_class, b"animatedTiles")
+                                    .and_then(object_id);
+                            let cells = cells_id
+                                .and_then(|id| heap_object(&machine.objects, id))
+                                .and_then(|obj| match &obj.body {
+                                    ObjectBody::IntArray(arr) => Some(&arr[..]),
+                                    _ => None,
+                                });
+                            let anim = anim_id
+                                .and_then(|id| heap_object(&machine.objects, id))
+                                .and_then(|obj| match &obj.body {
+                                    ObjectBody::IntArray(arr) => Some(&arr[..]),
+                                    _ => None,
+                                });
+                            if let Some(cells) = cells {
+                                let c0 = ((ox1 - tx1) / i64::from(tw)).max(0) as usize;
+                                let c1 = (((ox2 - 1) - tx1) / i64::from(tw))
+                                    .min(i64::from(cols - 1))
+                                    as usize;
+                                let r0 = ((oy1 - ty1) / i64::from(th)).max(0) as usize;
+                                let r1 = (((oy2 - 1) - ty1) / i64::from(th))
+                                    .min(i64::from(rows - 1))
+                                    as usize;
+                                'outer: for r in r0..=r1 {
+                                    for c in c0..=c1 {
+                                        if let Some(&tile) = cells.get(r * cols as usize + c) {
+                                            let static_tile = if tile < 0 {
+                                                let idx = (-tile - 1) as usize;
+                                                anim.and_then(|a| a.get(idx).copied()).unwrap_or(0)
+                                            } else {
+                                                tile
+                                            };
+                                            if static_tile > 0 {
+                                                hit = true;
+                                                break 'outer;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    result = Some(Value::Int(i32::from(hit)));
                 }
             }
         }

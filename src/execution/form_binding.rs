@@ -69,6 +69,8 @@ const CALLS: &[Call] = &[
     Call::ItemSetLayout,
     Call::GetText,
     Call::SetText,
+    Call::StringItemSetFont,
+    Call::StringItemGetFont,
     Call::ItemAddCommand,
     Call::ItemRemoveCommand,
     Call::ItemSetDefaultCommand,
@@ -79,6 +81,8 @@ const CALLS: &[Call] = &[
     Call::GetMaxSize,
     Call::SetMaxSize,
     Call::TextSize,
+    Call::GetCaretPosition,
+    Call::SetChars,
     Call::GetConstraints,
     Call::SetConstraints,
     Call::SetItemStateListener,
@@ -149,6 +153,8 @@ pub(super) enum Call {
     ItemSetLayout,
     GetText,
     SetText,
+    StringItemSetFont,
+    StringItemGetFont,
     ItemAddCommand,
     ItemRemoveCommand,
     ItemSetDefaultCommand,
@@ -159,6 +165,8 @@ pub(super) enum Call {
     GetMaxSize,
     SetMaxSize,
     TextSize,
+    GetCaretPosition,
+    SetChars,
     GetConstraints,
     SetConstraints,
     SetItemStateListener,
@@ -216,13 +224,17 @@ impl Call {
             | Self::StringItemInitAppearance
             | Self::StringItemGetAppearanceMode
             | Self::GetText
-            | Self::SetText => ClassId::StringItem,
+            | Self::SetText
+            | Self::StringItemSetFont
+            | Self::StringItemGetFont => ClassId::StringItem,
             Self::TextFieldInit
             | Self::GetString
             | Self::SetString
             | Self::GetMaxSize
             | Self::SetMaxSize
             | Self::TextSize
+            | Self::GetCaretPosition
+            | Self::SetChars
             | Self::GetConstraints
             | Self::SetConstraints => ClassId::TextField,
             Self::ListInit
@@ -294,6 +306,8 @@ impl Call {
             Self::ItemSetLayout => (b"setLayout", b"(I)V"),
             Self::GetText => (b"getText", b"()Ljava/lang/String;"),
             Self::SetText => (b"setText", b"(Ljava/lang/String;)V"),
+            Self::StringItemSetFont => (b"setFont", b"(Ljavax/microedition/lcdui/Font;)V"),
+            Self::StringItemGetFont => (b"getFont", b"()Ljavax/microedition/lcdui/Font;"),
             Self::ItemAddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::ItemRemoveCommand => (b"removeCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
             Self::ItemSetDefaultCommand => {
@@ -309,6 +323,8 @@ impl Call {
             Self::GetMaxSize => (b"getMaxSize", b"()I"),
             Self::SetMaxSize => (b"setMaxSize", b"(I)I"),
             Self::TextSize => (b"size", b"()I"),
+            Self::GetCaretPosition => (b"getCaretPosition", b"()I"),
+            Self::SetChars => (b"setChars", b"([CII)V"),
             Self::GetConstraints => (b"getConstraints", b"()I"),
             Self::SetConstraints => (b"setConstraints", b"(I)V"),
             Self::SetItemStateListener => (
@@ -393,9 +409,12 @@ impl Call {
                 Some(ValueType::Reference(ClassId::String))
             }
             Self::AlertGetString => Some(ValueType::Reference(ClassId::String)),
-            Self::GetMaxSize | Self::SetMaxSize | Self::TextSize | Self::GetConstraints => {
-                Some(ValueType::Int)
-            }
+            Self::StringItemGetFont => Some(ValueType::Reference(ClassId::Font)),
+            Self::GetMaxSize
+            | Self::SetMaxSize
+            | Self::TextSize
+            | Self::GetCaretPosition
+            | Self::GetConstraints => Some(ValueType::Int),
             Self::FormInit
             | Self::FormInitItems
             | Self::StringItemInit
@@ -408,11 +427,13 @@ impl Call {
             | Self::SetLabel
             | Self::ItemSetLayout
             | Self::SetText
+            | Self::StringItemSetFont
             | Self::ItemAddCommand
             | Self::ItemRemoveCommand
             | Self::ItemSetDefaultCommand
             | Self::SetItemCommandListener
             | Self::SetString
+            | Self::SetChars
             | Self::SetConstraints
             | Self::SetItemStateListener
             | Self::ChoiceGroupInit
@@ -484,6 +505,10 @@ impl Call {
             Self::TextFieldInit | Self::SetString | Self::SetMaxSize | Self::SetConstraints => {
                 class == ClassId::IllegalArgumentException
             }
+            Self::SetChars => matches!(
+                class,
+                ClassId::IllegalArgumentException | ClassId::ArrayIndexOutOfBoundsException
+            ),
             Self::ChoiceGroupInit | Self::ListInit => class == ClassId::IllegalArgumentException,
             Self::ChoiceGroupInitElements | Self::ListInitElements => matches!(
                 class,
@@ -516,12 +541,15 @@ impl Call {
             | Self::ItemGetLayout
             | Self::GetText
             | Self::SetText
+            | Self::StringItemSetFont
+            | Self::StringItemGetFont
             | Self::ItemRemoveCommand
             | Self::ItemSetDefaultCommand
             | Self::SetItemCommandListener
             | Self::GetString
             | Self::GetMaxSize
             | Self::TextSize
+            | Self::GetCaretPosition
             | Self::GetConstraints
             | Self::SetItemStateListener
             | Self::ChoiceDeleteAll

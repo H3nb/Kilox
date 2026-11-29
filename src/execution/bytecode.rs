@@ -684,16 +684,6 @@ pub(super) fn check_guest_method_access(
     pc: usize,
 ) -> Result<bool, PrepareError> {
     let flags = declaration.access_flags;
-    let canvas_default = declaring_owner == ClassId::Canvas
-        && flags & 0x0400 == 0
-        && ui::is_canvas_callback((&declaration.name, &declaration.descriptor));
-    if !matches!(
-        declaring_owner,
-        ClassId::User(_) | ClassId::PrintStream | ClassId::Hashtable
-    ) && !canvas_default
-    {
-        reject_protected_guest_call(flags, pc)?;
-    }
     if !member_is_accessible_from(environment, declaring_owner, flags, caller) {
         return Err(error(pc, PrepareErrorKind::InvalidMethodReference));
     }

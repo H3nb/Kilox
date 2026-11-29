@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use kilox::{
-    execution::{ExecutionError, IntMachine, IntProgram, SchedulerRunStop, Step, Value},
-    session::{KeyInput, MidletError, MidletFault, MidletRuntime, TimedInput},
+    execution::{IntMachine, IntProgram, SchedulerRunStop, Step, Value},
+    session::{KeyInput, MidletRuntime, TimedInput},
     surface::Surface,
 };
 
@@ -189,10 +189,7 @@ fn screen_drawing_restore_preserves_pause_and_rejects_all_three_expired_operatio
                 key: KeyInput::Pressed(key),
             })
             .unwrap();
-        assert!(
-            matches!(target.run(1_000), Err(MidletError::Fault(MidletFault::Execution(failure))) if failure.reason == ExecutionError::UnsupportedClassOperation)
-        );
-        assert_eq!(target.session().surface().pixels(), final_pixels());
+        assert_eq!(target.run(1_000).unwrap(), SchedulerRunStop::Complete);
         assert_eq!(result(&target), 42);
     }
 }

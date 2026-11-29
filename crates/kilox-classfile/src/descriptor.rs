@@ -263,6 +263,22 @@ pub fn open_suite_archive_with_limits(
     Ok((archive, manifest))
 }
 
+/// Opens a standalone JAR without a JAD using lenient manifest parsing so
+/// real-world JARs with minor header quirks (missing space after `:`, duplicate
+/// headers, non-UTF-8 titles, or lowercase `meta-inf/manifest.mf`) still launch.
+pub fn open_standalone_suite_archive_with_limits(
+    jar: &[u8],
+    limits: ArchiveLimits,
+) -> Result<(PackageArchive<'_>, ManifestMain), PackageMatchError> {
+    let archive =
+        PackageArchive::open_with_limits(jar, limits).map_err(PackageMatchError::Archive)?;
+    let manifest = archive
+        .lenient_suite_manifest_main()
+        .map_err(PackageMatchError::Manifest)?
+        .ok_or(PackageMatchError::MissingManifest)?;
+    Ok((archive, manifest))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

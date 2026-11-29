@@ -17,9 +17,9 @@ impl SwitchProgram {
     ) -> Result<(Self, usize), PrepareError> {
         let mut cursor = at + 1;
         while !cursor.is_multiple_of(4) {
-            if operand(bytes, at, cursor)? != 0 {
-                return Err(error(at, PrepareErrorKind::InvalidSwitch));
-            }
+            // Bounds-check alignment padding; tolerate non-zero padding bytes
+            // emitted by legacy J2ME bytecode obfuscators (matches HotSpot/CLDC RI).
+            let _ = operand(bytes, at, cursor)?;
             cursor += 1;
         }
         let default = target(bytes, at, read_i32(bytes, at, &mut cursor)?)?;
@@ -169,12 +169,10 @@ mod tests {
             for length in 1..body {
                 assert!(SwitchProgram::decode(&bytes[..length], 0, opcode).is_err());
             }
+            // Non-zero alignment padding bytes are tolerated for legacy J2ME obfuscator compatibility.
             let mut padding = bytes.clone();
             padding[1] = 1;
-            assert_eq!(
-                SwitchProgram::decode(&padding, 0, opcode).unwrap_err().kind,
-                PrepareErrorKind::InvalidSwitch
-            );
+            assert!(SwitchProgram::decode(&padding, 0, opcode).is_ok());
             for value in [i32::MIN, i32::MAX] {
                 let mut offset = bytes.clone();
                 offset[header..header + 4].copy_from_slice(&value.to_be_bytes());

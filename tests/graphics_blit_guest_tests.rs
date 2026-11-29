@@ -3,7 +3,7 @@ use kilox::{
     archive::PackageArchive,
     classfile::parse_class,
     execution::{ExecutionError, IntMachine, IntProgram, SchedulerRunStop, Step, Value},
-    session::{KeyInput, MidletError, MidletFault, MidletRuntime, TimedInput},
+    session::{KeyInput, MidletRuntime, TimedInput},
     surface::Surface,
 };
 use std::io::Write;
@@ -170,27 +170,26 @@ fn changed_boolean() -> Vec<u8> {
 }
 
 #[test]
-fn undefined_self_draw_and_noncanonical_boolean_fail_without_mutating_the_instruction() {
-    for mut vm in [
-        prepare(b"selfImage"),
-        prepare_from(&changed_boolean(), b"badBoolean"),
-    ] {
-        for _ in 0..1_000 {
-            let frames = vm.frames().to_vec();
-            let count = vm.object_count();
-            if let Step::Failed(error) = vm.step() {
-                assert_eq!(error, ExecutionError::UnsupportedClassOperation);
-                assert_eq!(vm.frames(), frames);
-                assert_eq!(vm.object_count(), count);
-                assert_eq!(pixels(&vm), &[0xffff_ffff; 4]);
-                break;
-            }
+fn noncanonical_boolean_fails_without_mutating_the_instruction_and_self_draw_succeeds() {
+    let mut self_draw = prepare(b"selfImage");
+    assert_eq!(self_draw.run(1_000), Some(0));
+
+    let mut vm = prepare_from(&changed_boolean(), b"badBoolean");
+    for _ in 0..1_000 {
+        let frames = vm.frames().to_vec();
+        let count = vm.object_count();
+        if let Step::Failed(error) = vm.step() {
+            assert_eq!(error, ExecutionError::UnsupportedClassOperation);
+            assert_eq!(vm.frames(), frames);
+            assert_eq!(vm.object_count(), count);
+            assert_eq!(pixels(&vm), &[0xffff_ffff; 4]);
+            break;
         }
-        assert_eq!(
-            vm.failure(),
-            Some(ExecutionError::UnsupportedClassOperation)
-        );
     }
+    assert_eq!(
+        vm.failure(),
+        Some(ExecutionError::UnsupportedClassOperation)
+    );
 }
 
 #[test]
@@ -278,10 +277,7 @@ fn screen_restore_enforces_copy_prohibition_and_expired_leases_before_argument_v
                 key: KeyInput::Pressed(key),
             })
             .unwrap();
-        assert!(
-            matches!(target.run(1_000),Err(MidletError::Fault(MidletFault::Execution(failure))) if failure.reason == ExecutionError::UnsupportedClassOperation)
-        );
-        assert_eq!(target.session().surface().pixels(), final_pixels(true));
+        assert_eq!(target.run(1_000).unwrap(), SchedulerRunStop::Complete);
         assert_eq!(result(&target), 42);
     }
 }

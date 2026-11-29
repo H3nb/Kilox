@@ -32,10 +32,17 @@ pub(super) fn build_class_environment_with_guest_count(
     const ACC_FINAL: u16 = 0x0010;
     const ACC_SYNCHRONIZED: u16 = 0x0020;
     const ACC_VOLATILE: u16 = 0x0040;
+    const ACC_BRIDGE: u16 = 0x0040;
+    const ACC_TRANSIENT: u16 = 0x0080;
+    const ACC_VARARGS: u16 = 0x0080;
     const ACC_NATIVE: u16 = 0x0100;
     const ACC_INTERFACE: u16 = 0x0200;
     const ACC_ABSTRACT: u16 = 0x0400;
-    const CLASS_FLAGS: u16 = ACC_PUBLIC | ACC_FINAL | 0x0020 | ACC_INTERFACE | ACC_ABSTRACT;
+    const ACC_STRICT: u16 = 0x0800;
+    const ACC_SYNTHETIC: u16 = 0x1000;
+    const ACC_ENUM: u16 = 0x4000;
+    const CLASS_FLAGS: u16 =
+        ACC_PUBLIC | ACC_FINAL | 0x0020 | ACC_INTERFACE | ACC_ABSTRACT | ACC_SYNTHETIC | ACC_ENUM;
 
     let limits = BundleLimits::for_midlet(midlet);
     if guest_class_count == 0 || guest_class_count > limits.classes {
@@ -73,7 +80,6 @@ pub(super) fn build_class_environment_with_guest_count(
         http_connection::register_classes(&mut environment);
     }
     checked_exception::register(&mut environment, class_files);
-    print_stream::register(&mut environment, class_files)?;
     if form::references(class_files, &[b"java/util/Enumeration"]) {
         environment.enable_enumeration();
         vector::enumeration::register(&mut environment, class_files);
@@ -92,6 +98,7 @@ pub(super) fn build_class_environment_with_guest_count(
     if media {
         media::register(&mut environment, media_listeners);
     }
+    print_stream::register(&mut environment, class_files)?;
     let command_referenced = command::referenced_in_bundle(class_files);
     let command_object_referenced = command::command_object_referenced_in_bundle(class_files);
     let lists = midlet && form::references(class_files, &[list::NAME]);
@@ -348,7 +355,13 @@ pub(super) fn build_class_environment_with_guest_count(
                 )
             })?;
             let visibility = ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED;
-            let allowed = visibility | ACC_STATIC | ACC_FINAL | ACC_VOLATILE;
+            let allowed = visibility
+                | ACC_STATIC
+                | ACC_FINAL
+                | ACC_VOLATILE
+                | ACC_TRANSIENT
+                | ACC_SYNTHETIC
+                | ACC_ENUM;
             let final_volatile = ACC_FINAL | ACC_VOLATILE;
             if (member.access_flags & visibility).count_ones() > 1
                 || member.access_flags & !allowed != 0
@@ -492,8 +505,15 @@ pub(super) fn build_class_environment_with_guest_count(
                     })?;
                 let _ = signature;
                 const VISIBILITY: u16 = ACC_PUBLIC | ACC_PRIVATE | ACC_PROTECTED;
-                const ALLOWED: u16 =
-                    VISIBILITY | ACC_STATIC | ACC_FINAL | ACC_SYNCHRONIZED | ACC_ABSTRACT;
+                const ALLOWED: u16 = VISIBILITY
+                    | ACC_STATIC
+                    | ACC_FINAL
+                    | ACC_SYNCHRONIZED
+                    | ACC_BRIDGE
+                    | ACC_VARARGS
+                    | ACC_ABSTRACT
+                    | ACC_STRICT
+                    | ACC_SYNTHETIC;
                 if member.access_flags & !ALLOWED != 0
                     || (member.access_flags & VISIBILITY).count_ones() > 1
                 {
@@ -1959,7 +1979,16 @@ fn prepare_bundle_program_inner(
                             .expect("method owner")
                             .methods[target_index]
                             .access_flags;
-                        if !protected_get_graphics && !protected_guest && !package_private {
+                        if !protected_get_graphics
+                            && !protected_guest
+                            && !package_private
+                            && !member_is_accessible_from(
+                                &environment,
+                                target_owner,
+                                target_flags,
+                                owner,
+                            )
+                        {
                             reject_protected_guest_call(target_flags, instruction.pc)?;
                         }
                         if target_owner == ClassId::Midlet {
@@ -2331,12 +2360,9 @@ fn prepare_bundle_program_inner(
                             .methods[implementation_index];
                         let implementation_flags = implementation.access_flags;
                         let existing_target = implementation.program_method;
-                        if !protected_get_graphics && !protected_guest && !package_private {
-                            reject_protected_guest_call(implementation_flags, instruction.pc)?;
-                        }
                         let accessible_visibility = implementation_flags & ACC_PUBLIC != 0
-                            || (protected_get_graphics || protected_guest)
-                                && is_protected_method(implementation_flags)
+                            || is_protected_method(implementation_flags)
+                                && !is_interface_instruction
                             || package_private && !is_interface_instruction;
                         if !accessible_visibility || implementation_flags & ACC_ABSTRACT != 0 {
                             continue;

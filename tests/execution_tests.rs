@@ -1264,9 +1264,9 @@ fn recursive_frames_budget_and_call_depth_are_vm_owned() {
         assert_eq!(vm.run(0), None);
         assert_eq!(vm.run(500), Some(expected));
     }
-    let mut exact = IntMachine::with_int_arg(program.clone(), 63);
-    assert_eq!(exact.run(1000), Some(63)); // maximum 64 simultaneous frames
-    let mut too_deep = IntMachine::with_int_arg(program, 64);
+    let mut exact = IntMachine::with_int_arg(program.clone(), 511);
+    assert_eq!(exact.run(10_000), Some(511)); // maximum 512 simultaneous frames
+    let mut too_deep = IntMachine::with_int_arg(program, 512);
     loop {
         let frames_before_call = too_deep.frames().to_vec();
         match too_deep.step() {
@@ -1281,7 +1281,7 @@ fn recursive_frames_budget_and_call_depth_are_vm_owned() {
     }
     assert_eq!(too_deep.run(1000), None);
     assert_eq!(too_deep.failure(), Some(ExecutionError::CallDepthExceeded));
-    assert_eq!(too_deep.frames().len(), 64);
+    assert_eq!(too_deep.frames().len(), 512);
     let pcs: Vec<_> = (0..too_deep.frames().len())
         .map(|i| too_deep.frame_pc(i))
         .collect();

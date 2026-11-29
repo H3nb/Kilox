@@ -5,7 +5,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use kilox::execution::{IntMachine, IntProgram, PrepareErrorKind, ReferenceProgramError, Step};
+use kilox::execution::{IntMachine, IntProgram, Step};
 
 const CLASSES: &[&[u8]] = &[
     include_bytes!("fixtures/compiled/ObjectStringProof.class"),
@@ -64,16 +64,14 @@ fn object_description_dispatch_restores_virtual_hash() {
 }
 
 #[test]
-fn vector_does_not_receive_the_default_object_description() {
-    let error = IntProgram::prepare_class_bundle_from_bytes(
+fn vector_inherits_default_object_description() {
+    let program = IntProgram::prepare_class_bundle_from_bytes(
         CLASSES,
         OWNER,
         b"unboundVectorDescription",
         b"()I",
     )
-    .unwrap_err();
-    assert!(matches!(
-        error,
-        ReferenceProgramError::Prepare(reason) if reason.kind == PrepareErrorKind::UnresolvedMethod
-    ));
+    .expect("Vector.toString() should resolve via Object.toString()");
+    let mut vm = IntMachine::new(program);
+    assert!(vm.run(10_000).is_some());
 }
