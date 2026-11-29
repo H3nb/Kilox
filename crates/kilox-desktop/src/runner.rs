@@ -250,6 +250,7 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
             };
             let mut faulted = false;
             while stop == SchedulerRunStop::BudgetExhausted && now.elapsed() < frame_work_budget {
+                update_wall_clock(runtime);
                 stop = match runtime.run(config.step_budget) {
                     Ok(stop) => stop,
                     Err(err) => {

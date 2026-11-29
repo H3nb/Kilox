@@ -1433,20 +1433,24 @@ impl SchedulerMachine {
                                 && self.engine.incomplete_clean
                                 && self.engine.objects.len() < self.engine.object_record_limit
                             {
-                                let frame =
-                                    self.engine.frames.last().expect("live context has a frame");
+                                let current = self.engine.frames.len() - 1;
+                                let frame = &self.engine.frames[current];
                                 let method_id = frame.method;
                                 let instr = &self.engine.program.methods[method_id].instructions
                                     [frame.position];
-                                if !is_fast_burst_op(
-                                    &self.engine,
-                                    instr.op,
-                                    self.engine.frames.len(),
-                                    method_id,
-                                ) {
+                                let op = instr.op;
+                                if !is_fast_burst_op(&self.engine, op, current + 1, method_id) {
                                     break;
                                 }
                                 let pc = instr.pc;
+                                if self.engine.try_step_hot_op(current, op) {
+                                    steps += 1;
+                                    self.remaining_quantum -= 1;
+                                    if self.remaining_quantum == 0 && self.ready.is_empty() {
+                                        self.remaining_quantum = SCHEDULER_QUANTUM;
+                                    }
+                                    continue;
+                                }
                                 let mut scheduler_context = SchedulerInstructionContext {
                                     thread_id,
                                     current_thread,
@@ -2215,19 +2219,18 @@ fn is_fast_burst_op(engine: &IntMachine, op: Op, frame_count: usize, method_id: 
         | Op::CheckCast(_)
         | Op::InstanceOf(_) => true,
         Op::GetStatic(field) => {
-            !engine.has_pending_class_init
-                && !engine.has_erroneous_class_init
-                && http_connection::static_string(&engine.program.fields[field]).is_none()
+            let info = &engine.program.fields[field];
+            class_is_initialized(engine, info.owner)
+                && http_connection::static_string(info).is_none()
         }
-        Op::PutStatic(_) => !engine.has_pending_class_init && !engine.has_erroneous_class_init,
+        Op::PutStatic(field) => class_is_initialized(engine, engine.program.fields[field].owner),
         Op::Call(target) => {
             let callee = &engine.program.methods[target];
-            !engine.has_pending_class_init
-                && !engine.has_erroneous_class_init
-                && callee.is_static
+            callee.is_static
                 && callee.native_hook.is_none()
                 && !is_synchronized_instance(callee)
                 && ui::builtin_call(callee).is_none()
+                && class_is_initialized(engine, callee.owner)
         }
         Op::ReturnInt
         | Op::ReturnLong
@@ -2239,4 +2242,15 @@ fn is_fast_burst_op(engine: &IntMachine, op: Op, frame_count: usize, method_id: 
         }
         _ => false,
     }
+}
+
+#[inline]
+fn class_is_initialized(engine: &IntMachine, class: ClassId) -> bool {
+    if !engine.has_pending_class_init && !engine.has_erroneous_class_init {
+        return true;
+    }
+    engine
+        .class_initialization
+        .get(&class)
+        .is_none_or(|status| *status == class_init::Status::Initialized)
 }

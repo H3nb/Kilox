@@ -1792,6 +1792,12 @@ impl IntMachine {
         let method_id = self.frames[current].method;
         let instruction =
             self.program.methods[method_id].instructions[self.frames[current].position].clone();
+        if !self.has_pending_class_init
+            && !self.has_erroneous_class_init
+            && self.try_step_hot_op(current, instruction.op)
+        {
+            return Step::Advanced { next_pc: self.pc() };
+        }
         if matches!(instruction.op, Op::ObjectMonitor(_)) {
             return self.throw_implicit_exception(
                 ClassId::IllegalMonitorStateException,
@@ -3497,6 +3503,15 @@ impl IntMachine {
             }
         }
 
+        if self.try_step_hot_op(current, instruction.op) {
+            return Step::Advanced { next_pc: self.pc() };
+        }
+        unreachable!("handled or rejected before execution")
+    }
+
+    #[inline]
+    pub(super) fn try_step_hot_op(&mut self, current: usize, op: Op) -> bool {
+        let instruction = Instruction { pc: 0, op };
         let check_incomplete =
             self.incomplete_clean && self.incomplete_scan_from < self.next_object_id;
         let objects = &self.objects;
@@ -3613,6 +3628,12 @@ impl IntMachine {
             | Op::ShiftLeft
             | Op::ShiftRight
             | Op::UnsignedShiftRight => {
+                if matches!(instruction.op, Op::Divide | Op::Remainder)
+                    && frame.stack.last() == Some(&Value::Int(0))
+                {
+                    frame.position -= 1;
+                    return false;
+                }
                 let Some(Value::Int(rhs)) = frame.stack.pop() else {
                     unreachable!("validated RHS")
                 };
@@ -3738,6 +3759,12 @@ impl IntMachine {
             | Op::AndLong
             | Op::OrLong
             | Op::XorLong => {
+                if matches!(instruction.op, Op::DivideLong | Op::RemainderLong)
+                    && frame.stack.last() == Some(&Value::Long(0))
+                {
+                    frame.position -= 1;
+                    return false;
+                }
                 let Some(Value::Long(rhs)) = frame.stack.pop() else {
                     unreachable!("validated long RHS")
                 };
@@ -3844,10 +3871,24 @@ impl IntMachine {
             }
             Op::GetStatic(field_id) => {
                 let field = &self.program.fields[field_id];
+                if http_connection::static_string(field).is_some() {
+                    frame.position -= 1;
+                    return false;
+                }
                 frame.stack.push(self.static_fields[field.slot]);
             }
             Op::PutStatic(field_id) => {
                 let field = &self.program.fields[field_id];
+                let value = *frame.stack.last().expect("verified field value");
+                if !runtime_value_assignable(
+                    value,
+                    field.value_type,
+                    &self.program.class_environment,
+                    objects,
+                ) {
+                    frame.position -= 1;
+                    return false;
+                }
                 let value = frame.stack.pop().expect("verified field value");
                 if check_incomplete && is_incomplete_value(objects, self.static_fields[field.slot])
                 {
@@ -3862,97 +3903,15 @@ impl IntMachine {
                 };
                 frame.position = self.program.methods[frame.method].switches[id].destination(key);
             }
-            Op::ReturnInt
-            | Op::ReturnLong
-            | Op::ReturnFloat
-            | Op::ReturnDouble
-            | Op::ReturnReference
-            | Op::ReturnVoid
-            | Op::Call(_)
-            | Op::SessionCall(_)
-            | Op::CurrentTimeMillis
-            | Op::SystemGc
-            | Op::NativeCall(_)
-            | Op::SystemCall(_)
-            | Op::MidletNotify(..)
-            | Op::MidletAppProperty(..)
-            | Op::SetBacklight(..)
-            | Op::MidletPlatformRequest(..)
-            | Op::CallInstance(_)
-            | Op::InitializeClass(_)
-            | Op::InitializeConstants(_)
-            | Op::Invoke(_)
-            | Op::InvokeSpecial(_)
-            | Op::InvokeVirtual(_)
-            | Op::InvokeInterface { .. }
-            | Op::New(_)
-            | Op::NewReferenceArrayConstant(_)
-            | Op::NewMultiArrayConstant { .. }
-            | Op::CheckCastConstant(_)
-            | Op::InstanceOfConstant(_)
-            | Op::CheckCast(_)
-            | Op::InstanceOf(_)
-            | Op::MonitorEnter
-            | Op::MonitorExit
-            | Op::ObjectMonitor(_)
-            | Op::Throw
-            | Op::AllocateObject(_)
-            | Op::NewArray(_)
-            | Op::NewTypedArray(_)
-            | Op::NewMultiArray { .. }
-            | Op::ArrayLength
-            | Op::ArrayLoad(_)
-            | Op::ArrayStore(_)
-            | Op::ArrayCopy
-            | Op::StringLiteral(_)
-            | Op::StringCall(_)
-            | Op::StringBuffer(_)
-            | Op::Random(_)
-            | Op::RandomBoundCheck
-            | Op::DoubleText(_)
-            | Op::FloatText(_)
-            | Op::ScalarBits(_)
-            | Op::BoxedIntegral(_)
-            | Op::StringInit(_)
-            | Op::StringBufferInit(_)
-            | Op::VectorInit
-            | Op::Hashtable(_)
-            | Op::Vector(_)
-            | Op::CommandCall(_)
-            | Op::CommandInit(_)
-            | Op::RmsCall(_)
-            | Op::RmsEnumeration(_)
-            | Op::ClassCall(_)
-            | Op::Media(_)
-            | Op::TimerCall(_)
-            | Op::TimerPoll
-            | Op::TimerFinish
-            | Op::ByteIo(_)
-            | Op::HttpCall(_)
-            | Op::ByteIoInit(_)
-            | Op::ByteInputInit(_)
-            | Op::DataInputDecode(_)
-            | Op::DataOutputEncode(_)
-            | Op::PrintEncode(_)
-            | Op::ThrowableTraceLength
-            | Op::ThrowableTraceFrame
-            | Op::JavaThread(_)
-            | Op::ThreadInit(_)
-            | Op::GameCanvas(_)
-            | Op::GameCanvasInit
-            | Op::LayerSprite(_)
-            | Op::LayerSpriteInit(_)
-            | Op::Form(_)
-            | Op::Lcdui(_)
-            | Op::GetField(..)
-            | Op::PutField(..) => {
-                unreachable!("handled or rejected before execution")
+            _ => {
+                frame.position -= 1;
+                return false;
             }
         }
         debug_assert!(
             runtime_stack_words(&frame.stack) <= self.program.methods[frame.method].max_stack
         );
-        Step::Advanced { next_pc: self.pc() }
+        true
     }
 
     /// Guest instruction budget spans every nested call. Failure is terminal
