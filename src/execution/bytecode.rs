@@ -143,6 +143,7 @@ impl Comparison {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Op {
+    Nop,
     Push(i32),
     PushLong(i64),
     PushFloat(u32),

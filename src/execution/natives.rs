@@ -6,6 +6,9 @@
 //! registry and execute through `Op::NativeCall(NativeId)` instead of adding
 //! per-class `Op` or `ClassId` enum variants.
 
+mod nokia;
+
+use super::lcdui::LcduiFault;
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,10 +16,20 @@ pub(super) enum NativeId {
     TiledLayerSetSize,
     RuntimeFreeMemory,
     RuntimeTotalMemory,
+    NokiaCreateImage,
+    NokiaSetArgbColor,
+    NokiaGetAlphaComponent,
+    NokiaDrawImage,
+    NokiaDrawTriangle,
+    NokiaDrawIntPixels,
+    NokiaDrawShortPixels,
+    NokiaGetIntPixels,
+    NokiaGetShortPixels,
 }
 
 impl NativeId {
     pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        const DIRECT_IMPL: &[u8] = b"com/nokia/mid/ui/DirectGraphicsImpl";
         match (owner, name, descriptor) {
             (
                 b"javax/microedition/lcdui/game/TiledLayer",
@@ -25,14 +38,66 @@ impl NativeId {
             ) => Some(Self::TiledLayerSetSize),
             (b"java/lang/Runtime", b"freeMemory", b"()J") => Some(Self::RuntimeFreeMemory),
             (b"java/lang/Runtime", b"totalMemory", b"()J") => Some(Self::RuntimeTotalMemory),
+            (
+                b"com/nokia/mid/ui/DirectUtils",
+                b"nativeCreateImage",
+                b"(III)Ljavax/microedition/lcdui/Image;",
+            ) => Some(Self::NokiaCreateImage),
+            (DIRECT_IMPL, b"nativeSetARGBColor", b"(Ljavax/microedition/lcdui/Graphics;I)V") => {
+                Some(Self::NokiaSetArgbColor)
+            }
+            (
+                DIRECT_IMPL,
+                b"nativeGetAlphaComponent",
+                b"(Ljavax/microedition/lcdui/Graphics;)I",
+            ) => Some(Self::NokiaGetAlphaComponent),
+            (
+                DIRECT_IMPL,
+                b"nativeDrawImage",
+                b"(Ljavax/microedition/lcdui/Graphics;Ljavax/microedition/lcdui/Image;IIII)V",
+            ) => Some(Self::NokiaDrawImage),
+            (
+                DIRECT_IMPL,
+                b"nativeDrawTriangle",
+                b"(Ljavax/microedition/lcdui/Graphics;IIIIIIIZ)V",
+            ) => Some(Self::NokiaDrawTriangle),
+            (
+                DIRECT_IMPL,
+                b"nativeDrawIntPixels",
+                b"(Ljavax/microedition/lcdui/Graphics;[IZIIIIIIII)V",
+            ) => Some(Self::NokiaDrawIntPixels),
+            (
+                DIRECT_IMPL,
+                b"nativeDrawShortPixels",
+                b"(Ljavax/microedition/lcdui/Graphics;[SZIIIIIIII)V",
+            ) => Some(Self::NokiaDrawShortPixels),
+            (
+                DIRECT_IMPL,
+                b"nativeGetIntPixels",
+                b"(Ljavax/microedition/lcdui/Graphics;[IIIIIIII)V",
+            ) => Some(Self::NokiaGetIntPixels),
+            (
+                DIRECT_IMPL,
+                b"nativeGetShortPixels",
+                b"(Ljavax/microedition/lcdui/Graphics;[SIIIIIII)V",
+            ) => Some(Self::NokiaGetShortPixels),
             _ => None,
         }
     }
 
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
-            Self::TiledLayerSetSize => None,
+            Self::TiledLayerSetSize
+            | Self::NokiaSetArgbColor
+            | Self::NokiaDrawImage
+            | Self::NokiaDrawTriangle
+            | Self::NokiaDrawIntPixels
+            | Self::NokiaDrawShortPixels
+            | Self::NokiaGetIntPixels
+            | Self::NokiaGetShortPixels => None,
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
+            Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::NokiaGetAlphaComponent => Some(ValueType::Int),
         }
     }
 }
@@ -91,27 +156,36 @@ pub(super) fn invoke(
     id: NativeId,
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, ExecutionError> {
+) -> Result<Option<Value>, LcduiFault> {
     match id {
         NativeId::TiledLayerSetSize => invoke_tiled_layer_set_size(machine, frame_index),
         NativeId::RuntimeTotalMemory => Ok(Some(Value::Long(total_memory_bytes(machine)))),
         NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(free_memory_bytes(machine)))),
+        NativeId::NokiaCreateImage => nokia::create_image(machine, frame_index),
+        NativeId::NokiaSetArgbColor => nokia::set_argb_color(machine, frame_index),
+        NativeId::NokiaGetAlphaComponent => nokia::get_alpha_component(machine, frame_index),
+        NativeId::NokiaDrawImage => nokia::draw_image(machine, frame_index),
+        NativeId::NokiaDrawTriangle => nokia::draw_triangle(machine, frame_index),
+        NativeId::NokiaDrawIntPixels => nokia::draw_int_pixels(machine, frame_index),
+        NativeId::NokiaDrawShortPixels => nokia::draw_short_pixels(machine, frame_index),
+        NativeId::NokiaGetIntPixels => nokia::get_int_pixels(machine, frame_index),
+        NativeId::NokiaGetShortPixels => nokia::get_short_pixels(machine, frame_index),
     }
 }
 
 fn invoke_tiled_layer_set_size(
     machine: &mut IntMachine,
     frame_index: usize,
-) -> Result<Option<Value>, ExecutionError> {
+) -> Result<Option<Value>, LcduiFault> {
     let locals = &machine.frames[frame_index].locals;
     let Some(Value::Object(layer_id)) = locals.first().copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState);
+        return Err(ExecutionError::InvalidHeapState.into());
     };
     let Some(Value::Int(width)) = locals.get(1).copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState);
+        return Err(ExecutionError::InvalidHeapState.into());
     };
     let Some(Value::Int(height)) = locals.get(2).copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState);
+        return Err(ExecutionError::InvalidHeapState.into());
     };
 
     let width_slot = field_slot(&machine.program, ClassId::Layer, b"vm$layerWidth")
@@ -125,7 +199,7 @@ fn invoke_tiled_layer_set_size(
         .instance_fields_mut()
         .ok_or(ExecutionError::InvalidHeapState)?;
     if width_slot >= fields.len() || height_slot >= fields.len() {
-        return Err(ExecutionError::InvalidHeapState);
+        return Err(ExecutionError::InvalidHeapState.into());
     }
     fields[width_slot] = Value::Int(width);
     fields[height_slot] = Value::Int(height);

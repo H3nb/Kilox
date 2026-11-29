@@ -3,13 +3,17 @@
 //! and execute through Kilox's bytecode interpreter and generic NativeRegistry.
 
 use kilox::{
-    execution::{IntMachine, IntProgram, Step, Value},
+    execution::{
+        last_prepare_error_detail, IntMachine, IntProgram, PrepareError, PrepareErrorKind,
+        ReferenceProgramError, Step, Value,
+    },
     session::{KeyInput, MidletHeapProfile, MidletRuntime, MidletState, TimedInput},
     surface::Surface,
 };
 
 const CORE_PROOF_CLASS: &[u8] = include_bytes!("fixtures/compiled/ClasslibCoreProof.class");
 const GAME_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-game-48_0.jar");
+const NOKIA_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-nokia-48_0.jar");
 
 const BLACK: u32 = 0xff00_0000;
 const RED: u32 = 0xffff_0000;
@@ -99,4 +103,206 @@ fn classlib_tiled_layer_and_layer_manager_render_and_animate_pixels() {
         BLACK, BLACK, BLUE, BLUE,
     ];
     assert_eq!(vm.session().surface().pixels(), &expected_after_anim);
+}
+
+#[test]
+fn classlib_nokia_ui_sound_and_cldc_wrappers_work_on_cldc10_midp10_suite() {
+    let mut vm = MidletRuntime::new_from_package_with_heap_profile(
+        NOKIA_MIDLET_JAR,
+        None,
+        1,
+        Surface::new(4, 4, BLACK).unwrap(),
+        MidletHeapProfile::Large,
+    )
+    .expect("open CLDC-1.0 / MIDP-1.0 Nokia UI MIDlet using classlib");
+
+    vm.run(10_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+
+    vm.request_start().unwrap();
+    vm.run(20_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+
+    let receiver = vm.session().scheduler().launch_receiver().unwrap();
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .instance_field(receiver, b"checksPassed", b"I"),
+        Some(Value::Int(1))
+    );
+
+    #[rustfmt::skip]
+    let expected = [
+        RED,   RED,   GREEN, GREEN,
+        RED,   RED,   GREEN, GREEN,
+        BLACK, BLACK, BLUE,  BLUE,
+        BLACK, BLACK, BLUE,  BLUE,
+    ];
+    assert_eq!(vm.session().surface().pixels(), &expected);
+}
+
+fn build_probe_class(
+    this_name: &str,
+    super_name: &str,
+    methods: &[(&str, &str, u16, &[u8])],
+    extra_methodref: Option<(&str, &str, &str)>,
+) -> Vec<u8> {
+    let mut cp: Vec<Vec<u8>> = Vec::new();
+    fn add_utf8(cp: &mut Vec<Vec<u8>>, s: &str) -> u16 {
+        let mut entry = vec![1u8];
+        entry.extend_from_slice(&(s.len() as u16).to_be_bytes());
+        entry.extend_from_slice(s.as_bytes());
+        cp.push(entry);
+        cp.len() as u16
+    }
+    fn add_class(cp: &mut Vec<Vec<u8>>, name_idx: u16) -> u16 {
+        let mut entry = vec![7u8];
+        entry.extend_from_slice(&name_idx.to_be_bytes());
+        cp.push(entry);
+        cp.len() as u16
+    }
+
+    let this_utf8 = add_utf8(&mut cp, this_name);
+    let this_class = add_class(&mut cp, this_utf8);
+    let super_utf8 = add_utf8(&mut cp, super_name);
+    let super_class = add_class(&mut cp, super_utf8);
+    let code_attr = add_utf8(&mut cp, "Code");
+
+    if let Some((owner, name, desc)) = extra_methodref {
+        let owner_utf8 = add_utf8(&mut cp, owner);
+        let owner_class = add_class(&mut cp, owner_utf8);
+        let target_name = add_utf8(&mut cp, name);
+        let target_desc = add_utf8(&mut cp, desc);
+        let mut nat = vec![12u8];
+        nat.extend_from_slice(&target_name.to_be_bytes());
+        nat.extend_from_slice(&target_desc.to_be_bytes());
+        cp.push(nat);
+        let nat_idx = cp.len() as u16;
+        let mut mref = vec![10u8];
+        mref.extend_from_slice(&owner_class.to_be_bytes());
+        mref.extend_from_slice(&nat_idx.to_be_bytes());
+        cp.push(mref);
+    }
+
+    let encoded_methods: Vec<(u16, u16, u16, &[u8])> = methods
+        .iter()
+        .map(|&(name, desc, flags, code)| {
+            let name_idx = add_utf8(&mut cp, name);
+            let desc_idx = add_utf8(&mut cp, desc);
+            (flags, name_idx, desc_idx, code)
+        })
+        .collect();
+
+    let mut out = Vec::new();
+    out.extend_from_slice(&0xCAFE_BABEu32.to_be_bytes());
+    out.extend_from_slice(&0u16.to_be_bytes());
+    out.extend_from_slice(&48u16.to_be_bytes());
+    out.extend_from_slice(&((cp.len() + 1) as u16).to_be_bytes());
+    for entry in cp {
+        out.extend_from_slice(&entry);
+    }
+    out.extend_from_slice(&0x0021u16.to_be_bytes()); // ACC_PUBLIC | ACC_SUPER
+    out.extend_from_slice(&this_class.to_be_bytes());
+    out.extend_from_slice(&super_class.to_be_bytes());
+    out.extend_from_slice(&0u16.to_be_bytes()); // interfaces
+    out.extend_from_slice(&0u16.to_be_bytes()); // fields
+    out.extend_from_slice(&(encoded_methods.len() as u16).to_be_bytes());
+    for (flags, name_idx, desc_idx, code) in encoded_methods {
+        out.extend_from_slice(&flags.to_be_bytes());
+        out.extend_from_slice(&name_idx.to_be_bytes());
+        out.extend_from_slice(&desc_idx.to_be_bytes());
+        out.extend_from_slice(&1u16.to_be_bytes()); // Code attribute
+        out.extend_from_slice(&code_attr.to_be_bytes());
+        let attr_len = (12 + code.len()) as u32;
+        out.extend_from_slice(&attr_len.to_be_bytes());
+        out.extend_from_slice(&2u16.to_be_bytes()); // max_stack
+        out.extend_from_slice(&1u16.to_be_bytes()); // max_locals
+        out.extend_from_slice(&(code.len() as u32).to_be_bytes());
+        out.extend_from_slice(code);
+        out.extend_from_slice(&0u16.to_be_bytes()); // exception_table
+        out.extend_from_slice(&0u16.to_be_bytes()); // code attributes
+    }
+    out.extend_from_slice(&0u16.to_be_bytes()); // class attributes
+    out
+}
+
+#[test]
+fn nop_and_static_synchronized_method_execute_cleanly() {
+    // Extra methodref is CP index 11:
+    // 1..5 base (this_utf8, this_class, super_utf8, super_class, Code)
+    // 6 owner_utf8, 7 owner_class, 8 name, 9 desc, 10 nat, 11 methodref
+    let class = build_probe_class(
+        "NopSyncProbe",
+        "java/lang/Object",
+        &[
+            ("run", "()I", 0x0009, &[0xb8, 0x00, 11, 0xac]), // invokestatic helper()I, ireturn
+            ("helper", "()I", 0x0029, &[0x00, 0x10, 42, 0xac]), // ACC_PUBLIC|STATIC|SYNCHRONIZED: nop, bipush 42, ireturn
+        ],
+        Some(("NopSyncProbe", "helper", "()I")),
+    );
+    let program =
+        IntProgram::prepare_class_bundle_from_bytes(&[&class], b"NopSyncProbe", b"run", b"()I")
+            .expect("nop and static synchronized should be admitted");
+    let mut machine = IntMachine::new(program);
+    let mut returned = None;
+    for _ in 0..64 {
+        match machine.step() {
+            Step::Returned(val) => {
+                returned = Some(val);
+                break;
+            }
+            Step::Advanced { .. } => {}
+            other => panic!("unexpected step: {other:?}"),
+        }
+    }
+    assert_eq!(returned, Some(42));
+}
+
+#[test]
+fn prepare_error_detail_identifies_missing_superclass_and_unresolved_method() {
+    let missing_super = build_probe_class(
+        "BadSuper",
+        "com/example/MissingBase",
+        &[("run", "()I", 0x0009, &[0x03, 0xac])],
+        None,
+    );
+    let err =
+        IntProgram::prepare_class_bundle_from_bytes(&[&missing_super], b"BadSuper", b"run", b"()I")
+            .expect_err("missing superclass must fail");
+    assert!(matches!(
+        err,
+        ReferenceProgramError::Prepare(PrepareError {
+            kind: PrepareErrorKind::InvalidClassReference,
+            ..
+        })
+    ));
+    let detail = last_prepare_error_detail().expect("missing superclass detail");
+    assert!(
+        detail.contains("com/example/MissingBase"),
+        "expected missing superclass in detail, got: {detail}"
+    );
+
+    // Extra methodref is CP index 11:
+    // 1..5 base, 6 owner_utf8, 7 owner_class, 8 name, 9 desc, 10 nat, 11 methodref
+    let missing_call = build_probe_class(
+        "BadCall",
+        "java/lang/Object",
+        &[("run", "()I", 0x0009, &[0xb8, 0x00, 11, 0xac])],
+        Some(("java/lang/Math", "noSuchMethod", "()I")),
+    );
+    let err =
+        IntProgram::prepare_class_bundle_from_bytes(&[&missing_call], b"BadCall", b"run", b"()I")
+            .expect_err("unresolved method must fail");
+    assert!(matches!(
+        err,
+        ReferenceProgramError::Prepare(PrepareError {
+            kind: PrepareErrorKind::UnresolvedMethod,
+            ..
+        })
+    ));
+    let detail = last_prepare_error_detail().expect("unresolved method detail");
+    assert!(
+        detail.contains("java/lang/Math.noSuchMethod()I"),
+        "expected unresolved method signature in detail, got: {detail}"
+    );
 }

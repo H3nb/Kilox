@@ -67,22 +67,28 @@ impl MethodProgram {
         } else {
             MAX_LEGACY_LOCALS
         };
+        let stack_limit = if large_methods {
+            MAX_MIDLET_STACK
+        } else {
+            MAX_STACK
+        };
         let code_limit = if large_methods {
-            // Verification keeps one abstract frame per instruction. Use byte count
-            // as an upper bound on instructions and retain the old worst-case slot budget.
-            let frame_slots = 1 + max_stack + max_locals;
-            let slot_budget = MAX_CODE * (1 + MAX_STACK + MAX_TYPED_LOCALS);
-            MAX_MIDLET_CODE.min(slot_budget / frame_slots)
+            MAX_MIDLET_CODE
         } else {
             MAX_CODE
         };
-        if bytes.len() > code_limit || max_stack > MAX_STACK || max_locals > local_limit {
+        if bytes.len() > code_limit || max_stack > stack_limit || max_locals > local_limit {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedMethod("resource budget exceeded"),
             ));
         }
-        if code.exceptions.len() > MAX_EXCEPTION_HANDLERS {
+        let handler_limit = if large_methods {
+            MAX_MIDLET_EXCEPTION_HANDLERS
+        } else {
+            MAX_EXCEPTION_HANDLERS
+        };
+        if code.exceptions.len() > handler_limit {
             return Err(error(
                 0,
                 PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
@@ -105,6 +111,7 @@ impl MethodProgram {
             let opcode = bytes[pc];
             pc += 1;
             let op = match opcode {
+                0x00 => Op::Nop,
                 0x02..=0x08 => Op::Push(opcode as i32 - 3),
                 0x09..=0x0a if allow_reference_ops => Op::PushLong(i64::from(opcode - 0x09)),
                 0x0b..=0x0d if allow_reference_ops => {
@@ -645,6 +652,7 @@ impl MethodProgram {
             let instruction = &instructions[index];
             let mut out = states[index].as_ref().expect("queued state").clone();
             let successors = match instruction.op {
+                Op::Nop => vec![index + 1],
                 Op::Push(_) => {
                     out.stack.push(VerificationValue::Int);
                     vec![index + 1]

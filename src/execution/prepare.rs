@@ -150,6 +150,7 @@ impl IntProgram {
         callbacks: &[CallbackEntry<'_>],
         mode: BundleMode,
     ) -> Result<Self, ReferenceProgramError> {
+        diagnostics::clear_prepare_detail();
         let scheduler = mode != BundleMode::Singleton;
         let limits = BundleLimits::for_midlet(mode == BundleMode::MidletSession);
         let root_count = match mode {

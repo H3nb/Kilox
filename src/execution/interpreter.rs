@@ -2117,7 +2117,11 @@ impl IntMachine {
                     frame.position += 1;
                     return Step::Advanced { next_pc: self.pc() };
                 }
-                Err(reason) => {
+                Err(LcduiFault::Guest(class)) => {
+                    let owns_monitor = scheduler.is_some();
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
+                }
+                Err(LcduiFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
                     return Step::Failed(reason);
                 }
@@ -3206,6 +3210,7 @@ impl IntMachine {
                     _ => unreachable!("integer unary instruction"),
                 };
             }
+            Op::Nop => {}
             Op::Push(value) => frame.stack.push(Value::Int(value)),
             Op::PushLong(value) => frame.stack.push(Value::Long(value)),
             Op::PushFloat(bits) => frame.stack.push(Value::Float(bits)),

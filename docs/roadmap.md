@@ -36,10 +36,14 @@ Development is organized around **concrete, observable milestones** rather than 
 - Enabled explicit standard `RuntimeException` subclass constructors (`IllegalArgumentException`, `IndexOutOfBoundsException`, `SecurityException`, etc.) across guest & classlib code.
 - Verified end-to-end with `tests/classlib_runtime_tests.rs` (pixel-exact `TiledLayer` + `LayerManager` rendering & animated tile switching + `Runtime`/`Date`), `build_classlib.py --check`, strict workspace Clippy, and `kilox-desktop`.
 
-## Phase 5 — Game Compatibility & Mobile Hosts (Next)
-- Prioritize missing features based on real games tested in `kilox-desktop`:
-  - Persistent disk-backed RMS storage
-  - Audio output (MMAPI PCM/MIDI/tone hooks via `kilox-host`)
-  - High-impact vendor extensions (Nokia UI, etc.) behind clean optional modules
-- Build a clean C/FFI or Rust binding layer in `kilox-host` and bring up Android/iOS host frontends sharing the exact same `kilox-vm` and `kilox-midp` crates.
-- Revisit generic single-format save-state/rewind once gameplay is stable.
+## Phase 5 — Real-World Game Compatibility & Mobile Hosts (In Progress)
+- **Completed:**
+  - CLDC 1.0 / MIDP 1.0 suite admission, JVMS §4.2.2 obfuscator identifier support, generic verifier constructor handling, `nop` opcode, `static synchronized` methods, and raised MIDlet code/stack/exception-handler limits.
+  - Clean-room Nokia UI & Sound extension in `classlib/` (`com.nokia.mid.ui.FullCanvas`, `DirectGraphics`, `DirectUtils`, `com.nokia.mid.sound.Sound`, `SoundListener`) wired via `NativeRegistry` to `kilox-graphics::nokia`.
+  - Additional CLDC wrappers & exceptions in `classlib/` (`Character`, `Boolean`, `Short`, `OutOfMemoryError`, `UnsupportedEncodingException`, `InterruptedIOException`).
+  - Allocation-free preparation diagnostics (`kilox::execution::last_prepare_error_detail`) surfaced in `kilox-desktop` so missing classes, methods, and fields are reported explicitly.
+- **Next:**
+  - High-impact missing CLDC/MIDP methods identified by diagnostics (`Object.wait`/`notify`, `Display.vibrate`/`flashBacklight`/`callSerially`, `RecordStore` metadata helpers, exception `(String)` constructors, `String` charset constructors, `PrintStream.println(Object)`).
+  - Persistent disk-backed RMS storage in `kilox-desktop` and audio output (MMAPI PCM/MIDI/tone hooks via `kilox-host`).
+  - Build a clean C/FFI or Rust binding layer in `kilox-host` and bring up Android/iOS host frontends sharing the same core crates.
+  - Revisit generic single-format save-state/rewind once gameplay is stable.

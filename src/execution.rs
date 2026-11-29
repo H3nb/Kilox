@@ -90,6 +90,7 @@ mod bytecode;
 mod checkpoint;
 mod class_env;
 mod classlib;
+mod diagnostics;
 mod interpreter;
 mod natives;
 mod prepare;
@@ -112,6 +113,7 @@ use verify::*;
 
 pub(crate) use checkpoint::MAX_UI_CHECKPOINT_BYTES;
 pub use class_env::IntProgram;
+pub use diagnostics::last_prepare_error_detail;
 pub use state::{
     ExecutionError, HostObjectHandle, IntFrame, IntMachine, ObjectId, SchedulerActivationError,
     SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine, SchedulerRunStop, SchedulerStep,
@@ -129,8 +131,9 @@ pub(crate) use types::{
 };
 
 const MAX_CODE: usize = 4096;
-const MAX_MIDLET_CODE: usize = 16 * 1024;
+const MAX_MIDLET_CODE: usize = 65_535;
 const MAX_STACK: usize = 64;
+const MAX_MIDLET_STACK: usize = 256;
 const MAX_LEGACY_LOCALS: usize = 64;
 const MAX_TYPED_LOCALS: usize = 512;
 const MAX_ARGUMENT_SLOTS: usize = 64;
@@ -153,6 +156,7 @@ const MAX_CALLBACK_ENTRIES: usize = 64;
 const MAX_CLASSES: usize = 64;
 const MAX_FIELDS: usize = 64;
 const MAX_EXCEPTION_HANDLERS: usize = 32;
+const MAX_MIDLET_EXCEPTION_HANDLERS: usize = 256;
 const DOUBLE_CLASS_NAME: &[u8] = b"java/lang/Double";
 const FLOAT_CLASS_NAME: &[u8] = b"java/lang/Float";
 const MIDLET_STATE_CHANGE_EXCEPTION: &[u8] =

@@ -1968,6 +1968,11 @@ fn method_name_admission_uses_the_historical_ascii_identifier_subset() {
         method_name_kind(b"<clinit>", 3),
         Ok(MethodNameKind::ClassInitializer)
     );
+    for name in [b"class".as_slice(), b"return", b"true", b"false", b"null"] {
+        // JVMS §4.2.2 allows Java source keywords/literals as bytecode identifiers
+        // (commonly emitted by J2ME obfuscators such as ProGuard/RetroGuard).
+        assert_eq!(method_name_kind(name, 3), Ok(MethodNameKind::Ordinary));
+    }
     for name in [
         b"".as_slice(),
         b"1value",
@@ -1976,11 +1981,6 @@ fn method_name_admission_uses_the_historical_ascii_identifier_subset() {
         b"bad;name",
         b"bad[name",
         b"bad-name",
-        b"class",
-        b"return",
-        b"true",
-        b"false",
-        b"null",
     ] {
         assert_eq!(
             method_name_kind(name, 3),

@@ -221,21 +221,37 @@ pub(super) fn build_class_environment_with_guest_count(
 
     for (index, class) in class_files.iter().enumerate() {
         let id = ClassId::User(index as u16);
+        let this_name = class.class_name_bytes().unwrap_or(b"<unknown>");
         let is_interface = environment.class(id).expect("inserted class").is_interface;
         let superclass = if class.super_class == 0 {
             None
         } else {
             let name = referenced_class_name(class, class.super_class, 0)?;
-            let parent = environment
-                .id_for_name(name)
-                .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+            let parent = environment.id_for_name(name).ok_or_else(|| {
+                diagnostics::record_prepare_detail(format!(
+                    "class '{}' extends missing class '{}'",
+                    diagnostics::fmt_name(this_name),
+                    diagnostics::fmt_name(name)
+                ));
+                error(0, PrepareErrorKind::InvalidClassReference)
+            })?;
             if parent == ClassId::Reference || !class_is_accessible_from(&environment, parent, id) {
+                diagnostics::record_prepare_detail(format!(
+                    "class '{}' cannot access superclass '{}'",
+                    diagnostics::fmt_name(this_name),
+                    diagnostics::fmt_name(name)
+                ));
                 return Err(error(0, PrepareErrorKind::InvalidClassReference));
             }
             if is_lcdui_object_class(parent)
                 || matches!(parent, ClassId::Display | ClassId::Displayable)
                 || matches!(parent, ClassId::Screen | ClassId::Item)
             {
+                diagnostics::record_prepare_detail(format!(
+                    "class '{}' cannot subclass platform class '{}'",
+                    diagnostics::fmt_name(this_name),
+                    diagnostics::fmt_name(name)
+                ));
                 return Err(error(
                     0,
                     PrepareErrorKind::UnsupportedMethod("LCDUI platform subclassing unsupported"),
@@ -264,9 +280,14 @@ pub(super) fn build_class_environment_with_guest_count(
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         for interface_index in &class.interfaces {
             let name = referenced_class_name(class, *interface_index, 0)?;
-            let interface = environment
-                .id_for_name(name)
-                .ok_or_else(|| error(0, PrepareErrorKind::InvalidClassReference))?;
+            let interface = environment.id_for_name(name).ok_or_else(|| {
+                diagnostics::record_prepare_detail(format!(
+                    "class '{}' implements missing interface '{}'",
+                    diagnostics::fmt_name(this_name),
+                    diagnostics::fmt_name(name)
+                ));
+                error(0, PrepareErrorKind::InvalidClassReference)
+            })?;
             if !class_is_accessible_from(&environment, interface, id) {
                 return Err(error(0, PrepareErrorKind::InvalidClassReference));
             }
@@ -295,6 +316,7 @@ pub(super) fn build_class_environment_with_guest_count(
     };
     for (class_index, class) in class_files.iter().enumerate() {
         let owner = ClassId::User(class_index as u16);
+        let owner_name = class.class_name_bytes().unwrap_or(b"<unknown>");
         let class_fields_start = fields.len();
         if class_index < guest_class_count
             && class.fields.len() > limits.fields.saturating_sub(class_fields_start)
@@ -313,6 +335,12 @@ pub(super) fn build_class_environment_with_guest_count(
                 .utf8_bytes(member.descriptor_index)
                 .ok_or_else(|| error(0, PrepareErrorKind::InvalidFieldReference))?;
             let value_type = parse_field_descriptor(descriptor, &environment).ok_or_else(|| {
+                diagnostics::record_prepare_detail(format!(
+                    "field '{}.{}:{}' uses unsupported or missing type",
+                    diagnostics::fmt_name(owner_name),
+                    diagnostics::fmt_name(name),
+                    diagnostics::fmt_name(descriptor)
+                ));
                 error(
                     0,
                     PrepareErrorKind::UnsupportedMethod("field descriptor outside bundle subset"),
@@ -753,6 +781,7 @@ fn prepare_bundle_program_inner(
     if roots.is_empty() || guest_class_count == 0 {
         return Err(error(0, PrepareErrorKind::MethodNotFound));
     }
+    diagnostics::clear_prepare_detail();
     let midlet = mode == BundleMode::MidletSession;
     let constructor_launch = matches!(
         mode,
@@ -1060,6 +1089,13 @@ fn prepare_bundle_program_inner(
         };
         let class = &class_files[class_index];
         let member = &class.methods[member_index];
+        let mut method_diag = diagnostics::MethodContextGuard::new(
+            class,
+            class.utf8_bytes(member.name_index).unwrap_or(b"<unknown>"),
+            class
+                .utf8_bytes(member.descriptor_index)
+                .unwrap_or(b"<unknown>"),
+        );
         let declaration = &environment.class(owner).expect("known owner").methods[member_index];
         let is_constructor = declaration.name == b"<init>";
         let is_static = declaration.access_flags & ACC_STATIC != 0;
@@ -1090,6 +1126,7 @@ fn prepare_bundle_program_inner(
                     return_type,
                     is_static,
                 ));
+                method_diag.finish();
                 continue;
             }
             return Err(error(
@@ -1097,13 +1134,11 @@ fn prepare_bundle_program_inner(
                 PrepareErrorKind::UnsupportedMethod("native methods are unsupported"),
             ));
         }
-        if declaration.access_flags & ACC_SYNCHRONIZED != 0 && (is_static || is_constructor) {
-            let reason = if is_static {
-                "static synchronized methods are unsupported"
-            } else {
-                "synchronized constructors are unsupported"
-            };
-            return Err(error(0, PrepareErrorKind::UnsupportedMethod(reason)));
+        if declaration.access_flags & ACC_SYNCHRONIZED != 0 && is_constructor {
+            return Err(error(
+                0,
+                PrepareErrorKind::UnsupportedMethod("synchronized constructors are unsupported"),
+            ));
         }
         let (parameters, return_type, catch_classes) = bundle_method_shape(
             class,
@@ -1142,6 +1177,7 @@ fn prepare_bundle_program_inner(
         }
 
         for instruction in &mut method.instructions {
+            method_diag.set_instruction(instruction.pc, instruction.op);
             match instruction.op {
                 Op::LoadConstant(cp) => {
                     instruction.op = match class.constant_pool.get(cp as usize) {
@@ -2280,6 +2316,7 @@ fn prepare_bundle_program_inner(
                 _ => {}
             }
         }
+        method_diag.clear_instruction();
         if let Some(info) = stack_map {
             let frames = stack_map::decode(info, &method, class, &environment)?;
             stack_maps.insert(method_id, frames);
@@ -2298,6 +2335,7 @@ fn prepare_bundle_program_inner(
         for class in active_classes {
             class_init::enqueue(class, &mut queue)?;
         }
+        method_diag.finish();
     }
 
     let methods = methods
@@ -2306,13 +2344,25 @@ fn prepare_bundle_program_inner(
         .collect::<Result<Vec<_>, _>>()?;
     for (id, method) in methods.iter().enumerate() {
         let stack_map = stack_maps.get(&id).map_or(&[][..], Vec::as_slice);
-        method.validate_with_environment(
+        if let Err(err) = method.validate_with_environment(
             &methods,
             &fields,
             &environment,
             &call_sites,
             stack_map,
-        )?;
+        ) {
+            let owner_name = environment
+                .class_name(method.owner)
+                .map(diagnostics::fmt_name)
+                .unwrap_or_else(|| "<unknown>".to_string());
+            diagnostics::record_prepare_detail(format!(
+                "verification failed in {owner_name}.{}{} (pc={})",
+                diagnostics::fmt_name(&method.name),
+                diagnostics::fmt_name(&method.descriptor),
+                err.pc
+            ));
+            return Err(err);
+        }
     }
     Ok(IntProgram {
         methods,
@@ -2433,7 +2483,12 @@ pub(super) fn bundle_method_shape(
         .code
         .as_ref()
         .ok_or_else(|| error(0, PrepareErrorKind::UnsupportedMethod("missing Code")))?;
-    if code.exceptions.len() > MAX_EXCEPTION_HANDLERS {
+    let max_handlers = if environment.class(ClassId::Midlet).is_some() {
+        MAX_MIDLET_EXCEPTION_HANDLERS
+    } else {
+        MAX_EXCEPTION_HANDLERS
+    };
+    if code.exceptions.len() > max_handlers {
         return Err(error(
             0,
             PrepareErrorKind::UnsupportedExceptionHandler("handler count limit"),
@@ -2450,6 +2505,15 @@ pub(super) fn bundle_method_shape(
         }
         let name = referenced_class_name(class, handler.catch_type, handler.start_pc as usize)?;
         let catch = environment.id_for_name(name).ok_or_else(|| {
+            let owner_name = class.class_name_bytes().unwrap_or(b"<unknown>");
+            let method_name = class.utf8_bytes(member.name_index).unwrap_or(b"<unknown>");
+            diagnostics::record_prepare_detail(format!(
+                "catch block in '{}.{}{}' references missing class '{}'",
+                diagnostics::fmt_name(owner_name),
+                diagnostics::fmt_name(method_name),
+                diagnostics::fmt_name(descriptor),
+                diagnostics::fmt_name(name)
+            ));
             error(
                 handler.start_pc as usize,
                 PrepareErrorKind::UnsupportedExceptionHandler(

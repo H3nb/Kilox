@@ -33,12 +33,15 @@ public abstract class Displayable {
     Displayable() {}
     public int getWidth() { return 0; }
     public int getHeight() { return 0; }
+    public void addCommand(Command cmd) {}
+    public void setCommandListener(CommandListener l) {}
 }
 """,
     "javax/microedition/lcdui/Canvas.java": """// SPDX-License-Identifier: GPL-3.0-only
 package javax.microedition.lcdui;
 public abstract class Canvas extends Displayable {
     protected Canvas() {}
+    public void setFullScreenMode(boolean mode) {}
     protected abstract void paint(Graphics g);
     protected void keyPressed(int keyCode) {}
     public final void repaint() {}
@@ -58,6 +61,7 @@ package javax.microedition.lcdui;
 public class Image {
     Image() {}
     public static Image createImage(int width, int height) { return null; }
+    public static Image createImage(byte[] data, int offset, int length) { return null; }
     public Graphics getGraphics() { return null; }
     public int getWidth() { return 0; }
     public int getHeight() { return 0; }
@@ -120,6 +124,7 @@ def main() -> int:
             *sorted(CLASSLIB_SRC.rglob("*.java")),
             JAVA_DIR / "ClasslibCoreProof.java",
             JAVA_DIR / "ClasslibGameMidlet.java",
+            JAVA_DIR / "ClasslibNokiaMidlet.java",
         ]
         cmd = [
             "javac",
@@ -173,7 +178,42 @@ def main() -> int:
                 info.create_system = 0
                 zf.writestr(info, payload, compress_type=ZIP_STORED)
 
-    print("Generated ClasslibCoreProof.class and classlib-game-48_0.jar")
+        # 3. Nokia UI + CLDC MIDlet JAR
+        nokia_manifest = (
+            "Manifest-Version: 1.0\r\n"
+            "MIDlet-Name: ClasslibNokiaDemo\r\n"
+            "MIDlet-Version: 1.0.0\r\n"
+            "MIDlet-Vendor: Kilox\r\n"
+            "MicroEdition-Configuration: CLDC-1.0\r\n"
+            "MicroEdition-Profile: MIDP-1.0\r\n"
+            "MIDlet-1: ClasslibNokia, , ClasslibNokiaMidlet\r\n"
+            "\r\n"
+        ).encode("utf-8")
+        nokia_jar = FIXTURES_DIR / "classlib-nokia-48_0.jar"
+        with ZipFile(nokia_jar, "w", allowZip64=False) as zf:
+            nokia_entries = [
+                ("META-INF/MANIFEST.MF", nokia_manifest),
+                (
+                    "ClasslibNokiaMidlet.class",
+                    build_classlib.normalize_classfile(
+                        (out_dir / "ClasslibNokiaMidlet.class").read_bytes(),
+                        "ClasslibNokiaMidlet.class",
+                    ),
+                ),
+                (
+                    "ClasslibNokiaMidlet$NokiaScene.class",
+                    build_classlib.normalize_classfile(
+                        (out_dir / "ClasslibNokiaMidlet$NokiaScene.class").read_bytes(),
+                        "ClasslibNokiaMidlet$NokiaScene.class",
+                    ),
+                ),
+            ]
+            for name, payload in nokia_entries:
+                info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.create_system = 0
+                zf.writestr(info, payload, compress_type=ZIP_STORED)
+
+    print("Generated ClasslibCoreProof.class, classlib-game-48_0.jar, and classlib-nokia-48_0.jar")
     return 0
 
 

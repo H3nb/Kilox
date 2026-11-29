@@ -385,7 +385,10 @@ fn write_ppm(path: &Path, surface: &Surface) -> Result<(), String> {
 
 fn format_load_error(err: &MidletError, jar_bytes: &[u8], config: &RunConfig) -> String {
     let mut msg = format!("Could not load '{}': {err:?}", config.jar_path.display());
-    if config.main_class.is_none() {
+    if let Some(detail) = kilox::execution::last_prepare_error_detail() {
+        msg.push_str(&format!("\nDetail: {detail}"));
+    }
+    if config.main_class.is_none() && matches!(err, MidletError::Package(_)) {
         if let Ok(archive) = PackageArchive::open(jar_bytes) {
             let classes: Vec<&str> = archive
                 .names()
