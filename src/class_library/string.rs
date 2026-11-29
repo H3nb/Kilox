@@ -2,7 +2,7 @@
 //! Immutable UTF-16 storage and value operations for the CLDC 1.1
 //! `java.lang.String` API. Authority: Oracle-hosted CLDC 1.1 String member
 //! contracts, and JVMS Second Edition §4.4.7 for modified UTF-8.
-//! See `docs/cldc-library-coverage.md` for source and rights limitations.
+//! See `docs/archive/cldc-library-coverage.md` for source and rights limitations.
 //!
 //! Guest null/type checks, exception construction, identities, interning and
 //! heap/checkpoint integration belong to the VM caller. No Rust Unicode case

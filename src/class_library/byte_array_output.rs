@@ -7,7 +7,7 @@
 //! On growth, install the returned buffer under a new array identity together
 //! with its count; the original array and its aliases remain unchanged. A
 //! to_byte_array result needs a fresh guest identity even when it is empty.
-//! See docs/cldc-library-coverage.md for authority and remaining boundaries.
+//! See docs/archive/cldc-library-coverage.md for authority and remaining boundaries.
 
 use std::ops::Range;
 
