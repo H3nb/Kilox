@@ -262,11 +262,12 @@ impl<'a> MidletRuntime<'a> {
                 .filter(|value| !value.is_empty())
                 .ok_or(MidletError::Package(PackageError::MissingAttribute(name)))
         };
-        if required("MicroEdition-Configuration")? != "CLDC-1.1" {
-            return Err(MidletError::Package(PackageError::UnsupportedConfiguration));
+        match required("MicroEdition-Configuration")? {
+            "CLDC-1.0" | "CLDC-1.1" => {}
+            _ => return Err(MidletError::Package(PackageError::UnsupportedConfiguration)),
         }
         match required("MicroEdition-Profile")? {
-            "MIDP-2.0" => {}
+            "MIDP-1.0" | "MIDP-2.0" => {}
             "MIDP-2.1" => {
                 // JSR 118 MR2 change 22 defines MIDP.CLDC as the implicit environment.
                 if attribute("Runtime-Execution-Environment").unwrap_or("MIDP.CLDC") != "MIDP.CLDC"

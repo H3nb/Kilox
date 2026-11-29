@@ -119,7 +119,7 @@ fn package_launch_rejects_invalid_metadata_before_execution() {
         ),
         (
             jar.len(),
-            "MicroEdition-Configuration: CLDC-1.0\n",
+            "MicroEdition-Configuration: CDC-1.1\n",
             MidletPackageError::UnsupportedConfiguration,
         ),
         (

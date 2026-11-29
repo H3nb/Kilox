@@ -1101,17 +1101,12 @@ fn exception_table_rejects_invalid_boundaries_types_and_excess_entries() {
         }
     ));
 
+    // A handler covering an incomplete constructor whose uninitialized local is
+    // live at handler entry is rejected by data-flow verification.
     let protected_constructor = replace_handler_field(EXCEPTION_IDENTITY, b"evaluate", 0, 0, 4);
     let protected_constructor = replace_handler_field(&protected_constructor, b"evaluate", 0, 1, 7);
     let class = parse_class(&protected_constructor).unwrap();
-    assert_eq!(
-        IntProgram::prepare_reference_program(&class, b"evaluate", b"()I")
-            .unwrap_err()
-            .kind,
-        PrepareErrorKind::UnsupportedExceptionHandler(
-            "protected constructor invocation unsupported"
-        )
-    );
+    assert!(IntProgram::prepare_reference_program(&class, b"evaluate", b"()I").is_err());
 
     let mut class = parse_class(EXCEPTION_IDENTITY).unwrap();
     let entry_index = class

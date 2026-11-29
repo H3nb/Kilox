@@ -574,56 +574,6 @@ impl MethodProgram {
         call_sites: &[CallSiteProgram],
         stack_map: &[stack_map::Frame],
     ) -> Result<(), PrepareError> {
-        for handler in &self.exception_handlers {
-            let start = self
-                .instructions
-                .partition_point(|instruction| instruction.pc < handler.start_pc);
-            let end = self
-                .instructions
-                .partition_point(|instruction| instruction.pc < handler.end_pc);
-            // Guest constructors and the supported bootstrap constructors can
-            // unwind into these ranges. Uninitialized local aliases are still
-            // rejected by the data-flow pass.
-            if self.instructions[start..end].iter().any(|instruction| {
-                matches!(instruction.op, Op::Call(id) if methods.get(id).is_some_and(|method| {
-                    method.constructor
-                        && !matches!(
-                            method.owner,
-                            ClassId::User(_)
-                                | ClassId::String
-                                | ClassId::StringBuffer
-                                | ClassId::BoxedLong
-                                | ClassId::BoxedInteger
-                                | ClassId::BoxedByte
-                                | ClassId::InputStreamReader
-                                | ClassId::Vector
-                                | ClassId::Stack
-                                | ClassId::Hashtable
-                                | ClassId::Writer
-                                | ClassId::Form
-                                | ClassId::Sprite
-                                | ClassId::TextField
-                                | ClassId::ChoiceGroup
-                                | ClassId::NumberFormatException
-                                | ClassId::Timer
-                        )
-                        && superclass(method.owner) != Some(ClassId::RuntimeException)
-                        && !checked_exception::is_class(method.owner)
-                        && !byte_io::is_class(method.owner)
-                        && !byte_input::is_class(method.owner)
-                        && method.owner != ClassId::DataInputStream
-                        && method.owner != ClassId::DataOutputStream
-                        && method.owner != ClassId::PrintStream
-                }))
-            }) {
-                return Err(error(
-                    handler.start_pc,
-                    PrepareErrorKind::UnsupportedExceptionHandler(
-                        "protected constructor invocation unsupported",
-                    ),
-                ));
-            }
-        }
         let positions: Vec<_> = stack_map.iter().map(|frame| frame.position).collect();
         let inferred = self.validate_at_positions_with_environment(
             methods,

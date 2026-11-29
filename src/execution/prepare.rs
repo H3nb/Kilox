@@ -1931,71 +1931,15 @@ pub(super) fn method_name_kind(name: &[u8], pc: usize) -> Result<MethodNameKind,
             ),
         ));
     }
-    if is_java2_keyword_or_literal(name) {
-        return Err(error(pc, PrepareErrorKind::InvalidMethodName));
-    }
+    // JVMS §4.2.2 allows Java source keywords (e.g. `do`, `if`, `for`, `int`)
+    // as bytecode field/method identifiers, which commercial J2ME obfuscators
+    // use heavily. Only structural delimiters and malformed `<...>` names are
+    // rejected above.
     Ok(MethodNameKind::Ordinary)
 }
 
 pub(super) fn is_identifier_ignorable_ascii(byte: u8) -> bool {
     matches!(byte, 0x01..=0x08 | 0x0e..=0x1b | 0x7f)
-}
-
-pub(super) fn is_java2_keyword_or_literal(name: &[u8]) -> bool {
-    const KEYWORDS_AND_LITERALS: &[&[u8]] = &[
-        b"abstract",
-        b"boolean",
-        b"break",
-        b"byte",
-        b"case",
-        b"catch",
-        b"char",
-        b"class",
-        b"const",
-        b"continue",
-        b"default",
-        b"do",
-        b"double",
-        b"else",
-        b"extends",
-        b"final",
-        b"finally",
-        b"float",
-        b"for",
-        b"goto",
-        b"if",
-        b"implements",
-        b"import",
-        b"instanceof",
-        b"int",
-        b"interface",
-        b"long",
-        b"native",
-        b"new",
-        b"null",
-        b"package",
-        b"private",
-        b"protected",
-        b"public",
-        b"return",
-        b"short",
-        b"static",
-        b"strictfp",
-        b"super",
-        b"switch",
-        b"synchronized",
-        b"this",
-        b"throw",
-        b"throws",
-        b"transient",
-        b"try",
-        b"true",
-        b"false",
-        b"void",
-        b"volatile",
-        b"while",
-    ];
-    KEYWORDS_AND_LITERALS.contains(&name)
 }
 
 pub(super) fn require_ordinary_method_name(name: &[u8], pc: usize) -> Result<(), PrepareError> {
