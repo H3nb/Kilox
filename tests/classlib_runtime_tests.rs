@@ -15,7 +15,7 @@ const CORE_PROOF_CLASS: &[u8] = include_bytes!("fixtures/compiled/ClasslibCorePr
 const GAME_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-game-48_0.jar");
 const NOKIA_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-nokia-48_0.jar");
 const COMPAT_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-compat-48_0.jar");
-const PAKET_A3_COMPAT_MIDLET_JAR: &[u8] = include_bytes!("fixtures/paket-a3-compat-48_0.jar");
+const LCDUI_IO_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-lcdui-io-48_0.jar");
 
 const BLACK: u32 = 0xff00_0000;
 const RED: u32 = 0xffff_0000;
@@ -310,7 +310,7 @@ fn prepare_error_detail_identifies_missing_superclass_and_unresolved_method() {
 }
 
 #[test]
-fn paket_a2_compat_apis_execute_end_to_end() {
+fn cldc_midp_compat_apis_execute_end_to_end() {
     let mut vm = MidletRuntime::new_from_package_with_heap_profile(
         COMPAT_MIDLET_JAR,
         None,
@@ -318,7 +318,7 @@ fn paket_a2_compat_apis_execute_end_to_end() {
         Surface::new(4, 4, BLACK).unwrap(),
         MidletHeapProfile::Large,
     )
-    .expect("open Paket A2 compatibility proof MIDlet");
+    .expect("open CLDC/MIDP compatibility proof MIDlet");
 
     vm.run(10_000).unwrap();
     assert_eq!(vm.state(), Some(MidletState::Paused));
@@ -337,7 +337,7 @@ fn paket_a2_compat_apis_execute_end_to_end() {
             .scheduler()
             .instance_field(receiver, b"checksPassed", b"I"),
         Some(Value::Int(1)),
-        "all Paket A2 in-Java checks (Display, Exceptions, String charsets, StringBuffer float/double, PrintStream(Object), RecordStore metadata, Hashtable keys/elements, Calendar, Ticker, wait/notify, join/activeCount, DeviceControl) must pass"
+        "all CLDC/MIDP compatibility checks (Display, Exceptions, String charsets, StringBuffer float/double, PrintStream(Object), RecordStore metadata, Hashtable keys/elements, Calendar, Ticker, wait/notify, join/activeCount, DeviceControl) must pass"
     );
     assert_eq!(
         vm.session()
@@ -364,15 +364,15 @@ fn paket_a2_compat_apis_execute_end_to_end() {
 }
 
 #[test]
-fn paket_a3_compat_apis_execute_end_to_end() {
+fn lcdui_screens_and_charset_io_apis_execute_end_to_end() {
     let mut vm = MidletRuntime::new_from_package_with_heap_profile(
-        PAKET_A3_COMPAT_MIDLET_JAR,
+        LCDUI_IO_MIDLET_JAR,
         None,
         1,
         Surface::new(4, 4, BLACK).unwrap(),
         MidletHeapProfile::Large,
     )
-    .expect("open Paket A3 compatibility proof MIDlet");
+    .expect("open LCDUI and charset I/O proof MIDlet");
 
     vm.run(10_000).unwrap();
     assert_eq!(vm.state(), Some(MidletState::Paused));
@@ -389,7 +389,7 @@ fn paket_a3_compat_apis_execute_end_to_end() {
             .scheduler()
             .instance_field(receiver, b"checksPassed", b"I"),
         Some(Value::Int(1)),
-        "all Paket A3 checks (InputStream.read([B) alongside HttpConnection, StringBuffer.insert(II), System.exit, Thread(String)/Thread(Runnable,String), InputStreamReader, Image.createImage(Image), Graphics.getDisplayColor, Canvas.getKeyName, Displayable title/ticker, Gauge, ImageItem, ItemCommandListener, TextBox) must pass"
+        "all LCDUI Screen/Item and charset I/O checks (InputStream.read([B) alongside HttpConnection, StringBuffer.insert(II), System.exit, Thread(String)/Thread(Runnable,String), InputStreamReader, Image.createImage(Image), Graphics.getDisplayColor, Canvas.getKeyName, Displayable title/ticker, Gauge, ImageItem, ItemCommandListener, TextBox) must pass"
     );
     assert_eq!(
         vm.session()

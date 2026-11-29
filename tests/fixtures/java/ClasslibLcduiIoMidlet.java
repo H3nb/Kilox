@@ -22,8 +22,8 @@ import javax.microedition.lcdui.TextField;
 import javax.microedition.lcdui.Ticker;
 import javax.microedition.midlet.MIDlet;
 
-/** End-to-end clean-room proof for Paket A3 compatibility APIs. */
-public class PaketA3CompatMidlet extends MIDlet {
+/** End-to-end clean-room proof for LCDUI Screen/Item, charset I/O, and CLDC runtime APIs. */
+public class ClasslibLcduiIoMidlet extends MIDlet {
     public int checksPassed;
     public int workerRan;
     public int itemCommandCalls;
@@ -31,7 +31,7 @@ public class PaketA3CompatMidlet extends MIDlet {
     private Image copiedImage;
     TextBox activeBox;
 
-    public PaketA3CompatMidlet() {
+    public ClasslibLcduiIoMidlet() {
         this.checksPassed = 0;
         this.workerRan = 0;
         this.itemCommandCalls = 0;
@@ -298,9 +298,9 @@ public class PaketA3CompatMidlet extends MIDlet {
     protected void destroyApp(boolean unconditional) {}
 
     static final class WorkerTask implements Runnable {
-        private final PaketA3CompatMidlet owner;
+        private final ClasslibLcduiIoMidlet owner;
 
-        WorkerTask(PaketA3CompatMidlet owner) {
+        WorkerTask(ClasslibLcduiIoMidlet owner) {
             this.owner = owner;
         }
 
@@ -310,9 +310,9 @@ public class PaketA3CompatMidlet extends MIDlet {
     }
 
     static final class TestItemCommandListener implements ItemCommandListener {
-        private final PaketA3CompatMidlet owner;
+        private final ClasslibLcduiIoMidlet owner;
 
-        TestItemCommandListener(PaketA3CompatMidlet owner) {
+        TestItemCommandListener(ClasslibLcduiIoMidlet owner) {
             this.owner = owner;
         }
 
@@ -322,9 +322,9 @@ public class PaketA3CompatMidlet extends MIDlet {
     }
 
     static final class TestCommandListener implements CommandListener {
-        private final PaketA3CompatMidlet owner;
+        private final ClasslibLcduiIoMidlet owner;
 
-        TestCommandListener(PaketA3CompatMidlet owner) {
+        TestCommandListener(ClasslibLcduiIoMidlet owner) {
             this.owner = owner;
         }
 
@@ -334,11 +334,11 @@ public class PaketA3CompatMidlet extends MIDlet {
     }
 
     static final class CompatCanvas extends Canvas {
-        private final PaketA3CompatMidlet owner;
+        private final ClasslibLcduiIoMidlet owner;
         private final Display display;
         private final Image image;
 
-        CompatCanvas(PaketA3CompatMidlet owner, Display display, Image image) {
+        CompatCanvas(ClasslibLcduiIoMidlet owner, Display display, Image image) {
             this.owner = owner;
             this.display = display;
             this.image = image;

@@ -380,7 +380,7 @@ def main() -> int:
             JAVA_DIR / "ClasslibGameMidlet.java",
             JAVA_DIR / "ClasslibNokiaMidlet.java",
             JAVA_DIR / "ClasslibCompatMidlet.java",
-            JAVA_DIR / "PaketA3CompatMidlet.java",
+            JAVA_DIR / "ClasslibLcduiIoMidlet.java",
         ]
         cmd = [
             "javac",
@@ -469,7 +469,7 @@ def main() -> int:
                 info.create_system = 0
                 zf.writestr(info, payload, compress_type=ZIP_STORED)
 
-        # 4. Paket A2 compatibility proof MIDlet JAR
+        # 4. Extended CLDC/MIDP compatibility proof MIDlet JAR
         compat_manifest = (
             "Manifest-Version: 1.0\r\n"
             "MIDlet-Name: ClasslibCompatDemo\r\n"
@@ -497,37 +497,37 @@ def main() -> int:
                 info.create_system = 0
                 zf.writestr(info, payload, compress_type=ZIP_STORED)
 
-        # 5. Paket A3 compatibility proof MIDlet JAR
-        paket_a3_manifest = (
+        # 5. LCDUI Screen/Item & charset I/O compatibility proof MIDlet JAR
+        lcdui_io_manifest = (
             "Manifest-Version: 1.0\r\n"
-            "MIDlet-Name: PaketA3CompatDemo\r\n"
+            "MIDlet-Name: ClasslibLcduiIoDemo\r\n"
             "MIDlet-Version: 1.0.0\r\n"
             "MIDlet-Vendor: Kilox\r\n"
             "MicroEdition-Configuration: CLDC-1.1\r\n"
             "MicroEdition-Profile: MIDP-2.0\r\n"
-            "MIDlet-1: PaketA3Compat, , PaketA3CompatMidlet\r\n"
+            "MIDlet-1: ClasslibLcduiIo, , ClasslibLcduiIoMidlet\r\n"
             "\r\n"
         ).encode("utf-8")
-        paket_a3_jar = FIXTURES_DIR / "paket-a3-compat-48_0.jar"
-        with ZipFile(paket_a3_jar, "w", allowZip64=False) as zf:
-            paket_a3_entries = [
-                ("META-INF/MANIFEST.MF", paket_a3_manifest),
+        lcdui_io_jar = FIXTURES_DIR / "classlib-lcdui-io-48_0.jar"
+        with ZipFile(lcdui_io_jar, "w", allowZip64=False) as zf:
+            lcdui_io_entries = [
+                ("META-INF/MANIFEST.MF", lcdui_io_manifest),
                 *(
                     (
                         cls.name,
                         build_classlib.normalize_classfile(cls.read_bytes(), cls.name),
                     )
-                    for cls in sorted(out_dir.glob("PaketA3CompatMidlet*.class"))
+                    for cls in sorted(out_dir.glob("ClasslibLcduiIoMidlet*.class"))
                 ),
             ]
-            for name, payload in paket_a3_entries:
+            for name, payload in lcdui_io_entries:
                 info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
                 info.create_system = 0
                 zf.writestr(info, payload, compress_type=ZIP_STORED)
 
     print(
         "Generated ClasslibCoreProof.class, classlib-game-48_0.jar, classlib-nokia-48_0.jar, "
-        "classlib-compat-48_0.jar, and paket-a3-compat-48_0.jar"
+        "classlib-compat-48_0.jar, and classlib-lcdui-io-48_0.jar"
     )
     return 0
 

@@ -13,7 +13,7 @@ import javax.microedition.lcdui.Ticker;
 import javax.microedition.midlet.MIDlet;
 import javax.microedition.rms.RecordStore;
 
-/** End-to-end clean-room proof for Paket A2 compatibility APIs. */
+/** End-to-end clean-room proof for extended CLDC/MIDP compatibility APIs. */
 public class ClasslibCompatMidlet extends MIDlet {
     public int checksPassed;
     public int serialRan;
