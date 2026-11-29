@@ -2,7 +2,7 @@
 
 use kilox::{
     archive::ArchiveError,
-    classfile::parse_class,
+    classfile::{parse_class, ParseErrorKind},
     execution::{
         PackageProgramError, PrepareErrorKind, ReferenceProgramError, SchedulerRunStop, Value,
     },
@@ -230,21 +230,33 @@ fn larger_midlet_method_resumes_beyond_the_legacy_code_limit() {
 
 #[test]
 fn expanded_method_length_and_frame_cost_remain_bounded() {
-    for jar in [
-        suite_with_long_start(16_384, 1),
-        suite_with_long_start(LONG_METHOD_PADDING, 512),
-    ] {
-        let Err(MidletError::Session(SessionError::Program(PackageProgramError::Program(
-            ReferenceProgramError::Prepare(error),
-        )))) = launch(&jar)
-        else {
-            panic!("expected a method resource limit");
-        };
-        assert_eq!(
-            error.kind,
-            PrepareErrorKind::UnsupportedMethod("resource budget exceeded")
-        );
-    }
+    // The class-file reader rejects code beyond the JVMS 65,535-byte ceiling.
+    let oversized_code = suite_with_long_start(65_536, 1);
+    let result = launch(&oversized_code);
+    assert!(
+        matches!(
+            &result,
+            Err(MidletError::Session(SessionError::Program(
+                PackageProgramError::Program(ReferenceProgramError::ClassFile(error))
+            ))) if error.kind == ParseErrorKind::InvalidCodeLength
+        ),
+        "expected an invalid code length, got {:?}",
+        result.err()
+    );
+
+    // One slot beyond the 512 typed-local admission limit.
+    let oversized_locals = suite_with_long_start(LONG_METHOD_PADDING, 513);
+    let result = launch(&oversized_locals);
+    let Err(MidletError::Session(SessionError::Program(PackageProgramError::Program(
+        ReferenceProgramError::Prepare(error),
+    )))) = result
+    else {
+        panic!("expected a method resource limit, got {:?}", result.err());
+    };
+    assert_eq!(
+        error.kind,
+        PrepareErrorKind::UnsupportedMethod("resource budget exceeded")
+    );
 }
 
 #[test]

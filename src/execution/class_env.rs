@@ -619,6 +619,16 @@ impl ClassEnvironment {
         if !self.class(expected).is_some_and(|info| info.is_interface) {
             return self.is_class_assignable(actual, expected);
         }
+        let mut direct = Some(actual);
+        while let Some(class) = direct {
+            let Some(info) = self.class(class) else {
+                break;
+            };
+            if info.interfaces.contains(&expected) {
+                return true;
+            }
+            direct = info.superclass;
+        }
         let mut pending = vec![actual];
         let mut visited = Vec::new();
         while let Some(class) = pending.pop() {

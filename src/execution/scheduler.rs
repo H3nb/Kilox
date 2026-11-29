@@ -116,6 +116,8 @@ impl SchedulerMachine {
             engine,
             contexts,
             monitors,
+            active_monitors: Vec::new(),
+            has_class_init_waiters: false,
             ready,
             selected: Some(1),
             remaining_quantum: SCHEDULER_QUANTUM,
@@ -240,16 +242,25 @@ impl SchedulerMachine {
         Ok(())
     }
 
+    pub(super) fn rebuild_active_monitors(&mut self) {
+        self.active_monitors.clear();
+        for (index, slot) in self.monitors.iter().enumerate() {
+            if slot.is_some() {
+                self.active_monitors.push(index);
+            }
+        }
+    }
+
     pub(super) fn owns_monitor(&self, thread_id: u64) -> bool {
-        self.monitors
+        self.active_monitors
             .iter()
-            .flatten()
+            .filter_map(|&index| self.monitors[index].as_ref())
             .any(|monitor| monitor.owner_thread == Some(thread_id) && monitor.reentry_count > 0)
     }
 
     pub(super) fn owns_explicit_monitor(&self, thread_id: u64, frames: &[IntFrame]) -> bool {
-        self.monitors.iter().enumerate().any(|(index, slot)| {
-            let Some(monitor) = slot.as_ref() else {
+        self.active_monitors.iter().any(|&index| {
+            let Some(monitor) = self.monitors[index].as_ref() else {
                 return false;
             };
             if monitor.owner_thread != Some(thread_id) || monitor.reentry_count == 0 {
@@ -954,16 +965,24 @@ impl SchedulerMachine {
             .and_then(|frame| gc::allocation_need(&self.engine, frame, services.as_deref()));
         let pressure = need.is_some_and(|need| gc::under_pressure(&self.engine, need))
             || services.is_some()
-                && self.ui_work_ready()
-                && gc::under_pressure(&self.engine, gc::AllocationNeed::Object);
-        if pressure || gc::incomplete_cleanup(&mut self.engine) {
+                && gc::under_pressure(&self.engine, gc::AllocationNeed::Object)
+                && self.ui_work_ready();
+        if pressure || (!self.engine.incomplete_clean && gc::incomplete_cleanup(&mut self.engine)) {
             match self.engine.plan_collection(&self.contexts, &self.monitors) {
                 Ok(plan) if plan.reclaimed > 0 && (pressure || plan.reclaims_incomplete) => {
                     let objects = plan.reclaimed;
-                    self.engine.apply_collection(plan, &mut self.monitors);
+                    self.engine.apply_collection(
+                        plan,
+                        &mut self.monitors,
+                        Some(&mut self.active_monitors),
+                    );
                     return SchedulerStep::GarbageCollected { objects };
                 }
-                Ok(_) => {}
+                Ok(plan) => {
+                    if !plan.reclaims_incomplete {
+                        self.engine.incomplete_clean = true;
+                    }
+                }
                 Err(reason) => {
                     let thread_id = self.selected.unwrap_or(1);
                     let frame = self
@@ -1008,7 +1027,7 @@ impl SchedulerMachine {
                 .contexts
                 .iter()
                 .all(|context| context.terminal.is_some())
-                && !media::has_playing(&self.engine.objects)
+                && !media::has_playing(&self.engine.objects, &self.engine.player_objects)
             {
                 SchedulerStep::Complete
             } else {
@@ -1026,13 +1045,17 @@ impl SchedulerMachine {
         let method_id = frame.method;
         let method = &self.engine.program.methods[method_id];
         let instruction = &method.instructions[frame.position];
-        let op = class_init::entry_class(&self.engine.program, frame)
-            .filter(|class| {
-                let status = self.engine.class_initialization[class];
-                status != class_init::Status::Initialized
-                    && status != class_init::Status::Initializing(thread_id)
-            })
-            .map_or(instruction.op, Op::InitializeClass);
+        let op = if self.engine.has_pending_class_init || self.engine.has_erroneous_class_init {
+            class_init::entry_class(&self.engine.program, frame)
+                .filter(|class| {
+                    let status = self.engine.class_initialization[class];
+                    status != class_init::Status::Initialized
+                        && status != class_init::Status::Initializing(thread_id)
+                })
+                .map_or(instruction.op, Op::InitializeClass)
+        } else {
+            instruction.op
+        };
         let pc = instruction.pc;
         let reserved_frames = self
             .contexts
@@ -1079,6 +1102,7 @@ impl SchedulerMachine {
                 contexts: &self.contexts,
                 owns_monitor,
                 monitors: &mut self.monitors,
+                active_monitors: &mut self.active_monitors,
                 next_timer_sequence: &mut self.next_timer_sequence,
                 session_services: services,
             };
@@ -1177,6 +1201,7 @@ impl SchedulerMachine {
                 self.engine.outcome = MachineOutcome::Running;
                 self.contexts[context_index].blocked =
                     Some(SchedulerBlock::ClassInitialization(class_index));
+                self.has_class_init_waiters = true;
                 self.finish_selected(thread_id);
                 SchedulerStep::ClassInitializationBlocked {
                     thread_id,
@@ -1327,7 +1352,7 @@ impl SchedulerMachine {
                 .contexts
                 .iter()
                 .all(|context| context.terminal.is_some())
-                && !media::has_playing(&self.engine.objects)
+                && !media::has_playing(&self.engine.objects, &self.engine.player_objects)
             {
                 SchedulerRunStop::Complete
             } else {
@@ -1468,11 +1493,25 @@ impl SchedulerMachine {
         self.engine.ui = candidate.ui;
         self.engine.static_fields = candidate.static_fields;
         self.engine.class_initialization = candidate.class_initialization;
+        self.engine.refresh_class_init_flags();
+        self.engine.literal_string_ids.fill(None);
+        self.engine.user_instance_field_slots_total = None;
+        self.engine.frame_scratch.clear();
+        self.engine.exited_sync_receivers.clear();
         self.engine.objects = candidate.objects;
+        self.engine.rebuild_player_objects();
         self.engine.next_object_id = candidate.next_object_id;
         self.engine.incomplete_scan_from = candidate.next_object_id;
+        self.engine.incomplete_clean = false;
         self.monitors = candidate.monitors;
+        self.rebuild_active_monitors();
         self.contexts = candidate.contexts;
+        self.has_class_init_waiters = self.contexts.iter().any(|context| {
+            matches!(
+                context.blocked,
+                Some(SchedulerBlock::ClassInitialization(_))
+            )
+        });
         self.ready = candidate.ready;
         self.selected = candidate.selected;
         self.remaining_quantum = candidate.remaining_quantum;
@@ -1545,16 +1584,21 @@ impl SchedulerMachine {
     }
 
     pub(super) fn wake_released_monitors(&mut self) {
-        for index in 0..self.monitors.len() {
+        // `active_monitors` is kept sorted, so wake order matches a full
+        // ascending scan of the monitor table.
+        let mut position = 0;
+        while position < self.active_monitors.len() {
+            let index = self.active_monitors[position];
             let released = self.monitors[index]
                 .as_ref()
-                .is_some_and(|monitor| monitor.owner_thread.is_none());
+                .is_none_or(|monitor| monitor.owner_thread.is_none());
             if !released {
+                position += 1;
                 continue;
             }
-
+            self.active_monitors.remove(position);
             let Some(mut monitor) = self.monitors[index].take() else {
-                unreachable!("released monitor was present")
+                continue;
             };
             debug_assert_eq!(monitor.reentry_count, 0);
             let object = self.engine.objects[index].id;
@@ -1588,6 +1632,9 @@ impl SchedulerMachine {
                         reentry_count: saved_reentry,
                         entry_queue: VecDeque::new(),
                     });
+                    if let Err(pos) = self.active_monitors.binary_search(&obj_idx) {
+                        self.active_monitors.insert(pos, obj_idx);
+                    }
                     ctx.blocked = None;
                     self.ready.push_back(ctx.id);
                     woke_waiter = true;
@@ -1600,6 +1647,16 @@ impl SchedulerMachine {
     }
 
     pub(super) fn wake_due_timers(&mut self, now: u64) {
+        if self
+            .contexts
+            .iter()
+            .all(|context| context.blocked.is_none())
+        {
+            if self.selected.is_none() && !self.ready.is_empty() {
+                self.select_next();
+            }
+            return;
+        }
         while let Some((_, _, index)) = self
             .contexts
             .iter()

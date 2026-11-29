@@ -393,15 +393,17 @@ impl IntMachine {
                 .class_initialization
                 .get_mut(&method.owner)
                 .expect("active initializer") = Status::Initialized;
+            self.refresh_class_init_flags();
         }
     }
 }
 
 impl SchedulerMachine {
     pub(super) fn wake_class_initialization_waiters(&mut self) {
-        if self.engine.class_initialization.is_empty() {
+        if !self.has_class_init_waiters {
             return;
         }
+        let mut any_remaining = false;
         for context in &mut self.contexts {
             if let Some(SchedulerBlock::ClassInitialization(index)) = context.blocked {
                 if !matches!(
@@ -410,10 +412,13 @@ impl SchedulerMachine {
                 ) {
                     context.blocked = None;
                     self.ready.push_back(context.id);
+                } else {
+                    any_remaining = true;
                 }
             }
         }
-        if self.selected.is_none() {
+        self.has_class_init_waiters = any_remaining;
+        if self.selected.is_none() && !self.ready.is_empty() {
             self.select_next();
         }
     }

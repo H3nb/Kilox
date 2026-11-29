@@ -20,14 +20,21 @@ impl IntMachine {
             ui: self.ui.clone(),
             program: self.program.clone(),
             frames: self.frames.clone(),
+            frame_scratch: Vec::new(),
             has_synchronized_instance_methods: self.has_synchronized_instance_methods,
-            synchronized_frame_scratch: Vec::new(),
+            exited_sync_receivers: Vec::new(),
             objects: self.objects.clone(),
+            player_objects: self.player_objects.clone(),
+            literal_string_ids: self.literal_string_ids.clone(),
+            user_instance_field_slots_total: self.user_instance_field_slots_total,
             object_record_limit: self.object_record_limit,
             next_object_id: self.next_object_id,
             incomplete_scan_from: self.incomplete_scan_from,
+            incomplete_clean: self.incomplete_clean,
             static_fields: self.static_fields.clone(),
             class_initialization: self.class_initialization.clone(),
+            has_pending_class_init: self.has_pending_class_init,
+            has_erroneous_class_init: self.has_erroneous_class_init,
             outcome: self.outcome,
             pending_host_call: self.pending_host_call,
             next_request_sequence: self.next_request_sequence,
@@ -237,18 +244,27 @@ impl IntMachine {
                 }
             })
             .collect();
+        let has_pending_class_init = !class_initialization.is_empty();
+        let literal_count = program.string_literals.len();
         Self {
             program,
             frames: Vec::new(),
+            frame_scratch: Vec::new(),
             has_synchronized_instance_methods,
-            synchronized_frame_scratch: Vec::new(),
+            exited_sync_receivers: Vec::new(),
             objects: Vec::new(),
+            player_objects: Vec::new(),
+            literal_string_ids: vec![None; literal_count],
+            user_instance_field_slots_total: Some((0, 0)),
             object_record_limit,
             next_object_id: 1,
             incomplete_scan_from: 1,
+            incomplete_clean: false,
             ui: None,
             static_fields,
             class_initialization,
+            has_pending_class_init,
+            has_erroneous_class_init: false,
             outcome: MachineOutcome::Running,
             pending_host_call: None,
             next_request_sequence: 1,
@@ -438,6 +454,7 @@ impl IntMachine {
             body: ObjectBody::ByteArray(values.into_boxed_slice()),
         });
         self.consume_object_id(id);
+        self.record_non_user_heap_push();
         Ok(id)
     }
 
@@ -458,6 +475,7 @@ impl IntMachine {
             body,
         });
         self.consume_object_id(id);
+        self.record_non_user_heap_push();
         Ok(id)
     }
 
@@ -493,17 +511,26 @@ impl IntMachine {
             .class_environment
             .class(class)
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
+        let is_user_class = matches!(class, ClassId::User(_));
+        let mut next_user_slots = self
+            .user_instance_field_slots_total
+            .and_then(|(len, total)| (len == self.objects.len()).then_some(total));
         if let Some(limit) = user_instance_field_slot_limit(self.object_record_limit) {
-            if matches!(class, ClassId::User(_)) {
-                let used = user_instance_field_slots(&self.objects)
-                    .ok_or(ExecutionError::InvalidHeapState)?;
-                if used
+            if is_user_class {
+                let used = match next_user_slots {
+                    Some(total) => total,
+                    None => user_instance_field_slots(&self.objects)
+                        .ok_or(ExecutionError::InvalidHeapState)?,
+                };
+                let updated = used
                     .checked_add(info.instance_layout.len())
-                    .is_none_or(|total| total > limit)
-                {
-                    return Err(ExecutionError::UserInstanceFieldLimitExceeded);
-                }
+                    .filter(|&total| total <= limit)
+                    .ok_or(ExecutionError::UserInstanceFieldLimitExceeded)?;
+                next_user_slots = Some(updated);
             }
+        } else if is_user_class {
+            next_user_slots =
+                next_user_slots.and_then(|used| used.checked_add(info.instance_layout.len()));
         }
         let mut fields = Vec::with_capacity(info.instance_layout.len());
         for field_id in &info.instance_layout {
@@ -564,6 +591,9 @@ impl IntMachine {
             body,
         });
         self.consume_object_id(id);
+        self.user_instance_field_slots_total =
+            next_user_slots.map(|total| (self.objects.len(), total));
+        self.incomplete_clean = false;
         Ok(id)
     }
 
@@ -864,9 +894,16 @@ impl IntMachine {
 
         self.static_fields = candidate.static_fields;
         self.class_initialization = candidate.class_initialization;
+        self.refresh_class_init_flags();
+        self.literal_string_ids.fill(None);
+        self.user_instance_field_slots_total = None;
+        self.frame_scratch.clear();
+        self.exited_sync_receivers.clear();
         self.objects = candidate.objects;
+        self.rebuild_player_objects();
         self.next_object_id = candidate.next_object_id;
         self.incomplete_scan_from = candidate.next_object_id;
+        self.incomplete_clean = false;
         self.frames = candidate.frames;
         self.pending_host_call = candidate.pending_host_call;
         self.next_request_sequence = candidate.next_request_sequence;
@@ -874,6 +911,82 @@ impl IntMachine {
         self.host_binding = new_binding;
         self.host_object_scope = next_host_object_scope();
         Ok(self.pending_host_request())
+    }
+
+    pub(super) fn tracked_user_instance_field_slots(&self) -> Option<usize> {
+        if let Some((len, total)) = self.user_instance_field_slots_total {
+            if len == self.objects.len() {
+                debug_assert_eq!(Some(total), user_instance_field_slots(&self.objects));
+                return Some(total);
+            }
+        }
+        user_instance_field_slots(&self.objects)
+    }
+
+    pub(super) fn record_non_user_heap_push(&mut self) {
+        if let Some((len, _)) = &mut self.user_instance_field_slots_total {
+            if *len + 1 == self.objects.len() {
+                *len += 1;
+            } else {
+                self.user_instance_field_slots_total = None;
+            }
+        }
+    }
+
+    pub(super) fn refresh_class_init_flags(&mut self) {
+        self.has_pending_class_init = self.class_initialization.values().any(|status| {
+            matches!(
+                status,
+                class_init::Status::Uninitialized | class_init::Status::Initializing(_)
+            )
+        });
+        self.has_erroneous_class_init = self
+            .class_initialization
+            .values()
+            .any(|status| *status == class_init::Status::Erroneous);
+    }
+
+    pub(super) fn finish_exited_frame(&mut self, returning: IntFrame) {
+        if self.has_synchronized_instance_methods
+            && is_synchronized_instance(&self.program.methods[returning.method])
+        {
+            if let Some(receiver) = returning.invocation_receiver {
+                self.exited_sync_receivers.push(receiver);
+            }
+        }
+        if self.incomplete_clean
+            && self.incomplete_scan_from < self.next_object_id
+            && (returning
+                .stack
+                .iter()
+                .any(|v| matches!(v, Value::UninitializedObject(_)))
+                || returning
+                    .locals
+                    .iter()
+                    .flatten()
+                    .any(|v| matches!(v, Value::UninitializedObject(_))))
+        {
+            self.incomplete_clean = false;
+        }
+        if self.frame_scratch.len() < 64
+            && returning.stack.capacity() <= 256
+            && returning.locals.capacity() <= 512
+        {
+            let mut stack = returning.stack;
+            let mut locals = returning.locals;
+            stack.clear();
+            locals.clear();
+            self.frame_scratch.push((stack, locals));
+        }
+    }
+
+    pub(super) fn rebuild_player_objects(&mut self) {
+        self.player_objects.clear();
+        for object in &self.objects {
+            if matches!(object.body, ObjectBody::Player(_)) {
+                self.player_objects.push(object.id);
+            }
+        }
     }
 
     /// Return the immutable logical creation trace for a completed Throwable.
@@ -1248,15 +1361,27 @@ impl IntMachine {
             &mut self.class_initialization,
             &self.frames[keep..],
         );
+        self.refresh_class_init_flags();
+        if self.has_synchronized_instance_methods {
+            for frame in &self.frames[keep..] {
+                if is_synchronized_instance(&self.program.methods[frame.method]) {
+                    if let Some(receiver) = frame.invocation_receiver {
+                        self.exited_sync_receivers.push(receiver);
+                    }
+                }
+            }
+        }
         if let Some((frame_index, handler_index)) = route.handler {
             self.frames.truncate(frame_index + 1);
             let frame = self.frames.last_mut().expect("handler frame exists");
             frame.stack.clear();
             frame.stack.push(Value::Object(id));
             frame.position = handler_index;
+            self.incomplete_clean = false;
             Step::Advanced { next_pc: self.pc() }
         } else {
             self.frames.clear();
+            self.incomplete_clean = false;
             self.outcome = MachineOutcome::Uncaught(id);
             Step::Uncaught(id)
         }
@@ -1329,6 +1454,9 @@ impl IntMachine {
                     reentry_count: 1,
                     entry_queue: VecDeque::new(),
                 });
+                if let Err(pos) = context.active_monitors.binary_search(&object_index) {
+                    context.active_monitors.insert(pos, object_index);
+                }
             }
             Some(monitor) if monitor.owner_thread == Some(context.thread_id) => {
                 monitor.reentry_count = monitor
@@ -1460,14 +1588,20 @@ impl IntMachine {
             .last()
             .and_then(|frame| gc::allocation_need(self, frame, None))
             .is_some_and(|need| gc::under_pressure(self, need));
-        if self.outcome == MachineOutcome::Running && (pressure || gc::incomplete_cleanup(self)) {
+        if self.outcome == MachineOutcome::Running
+            && (pressure || (!self.incomplete_clean && gc::incomplete_cleanup(self)))
+        {
             match self.plan_collection(&[], &[]) {
                 Ok(plan) if plan.reclaimed > 0 && (pressure || plan.reclaims_incomplete) => {
                     let objects = plan.reclaimed;
-                    self.apply_collection(plan, &mut []);
+                    self.apply_collection(plan, &mut [], None);
                     return Step::GarbageCollected { objects };
                 }
-                Ok(_) => {}
+                Ok(plan) => {
+                    if !plan.reclaims_incomplete {
+                        self.incomplete_clean = true;
+                    }
+                }
                 Err(reason) => {
                     self.outcome = MachineOutcome::Failed(reason);
                     return Step::Failed(reason);
@@ -1483,78 +1617,60 @@ impl IntMachine {
         mut scheduler: Option<&mut SchedulerInstructionContext<'_, '_>>,
     ) -> Step {
         if !self.has_synchronized_instance_methods || scheduler.is_none() {
+            if self.has_synchronized_instance_methods {
+                self.exited_sync_receivers.clear();
+            }
             return self.step_with_scheduler_context_inner(reserved_frames, scheduler);
         }
-        let mut synchronized_receivers = std::mem::take(&mut self.synchronized_frame_scratch);
-        synchronized_receivers.clear();
-        if synchronized_receivers
-            .try_reserve(self.frames.len())
-            .is_err()
-        {
-            self.synchronized_frame_scratch = synchronized_receivers;
-            self.outcome = MachineOutcome::Failed(ExecutionError::AllocationFailed);
-            return Step::Failed(ExecutionError::AllocationFailed);
-        }
-        synchronized_receivers.extend(self.frames.iter().enumerate().filter_map(
-            |(index, frame)| {
-                let method = &self.program.methods[frame.method];
-                is_synchronized_instance(method).then(|| {
-                    frame
-                        .invocation_receiver
-                        .map(|receiver| (index, frame.method, receiver, frame.call_site_pc))
-                })?
-            },
-        ));
-
+        self.exited_sync_receivers.clear();
         let result =
             self.step_with_scheduler_context_inner(reserved_frames, scheduler.as_deref_mut());
+        if self.exited_sync_receivers.is_empty() {
+            return result;
+        }
         let context = scheduler.expect("synchronized-frame tracking requires scheduler context");
-        for (frame_index, method_id, receiver, call_site_pc) in &synchronized_receivers {
-            let same_activation = self.frames.get(*frame_index).is_some_and(|frame| {
-                frame.method == *method_id
-                    && frame.invocation_receiver == Some(*receiver)
-                    && frame.call_site_pc == *call_site_pc
-            });
-            if same_activation {
-                continue;
-            }
-            let Some(object_index) = object_index(&self.objects, *receiver) else {
+        let exited = std::mem::take(&mut self.exited_sync_receivers);
+        for &receiver in &exited {
+            let Some(object_index) = object_index(&self.objects, receiver) else {
+                self.exited_sync_receivers = exited;
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                 return Step::Failed(ExecutionError::InvalidMonitorState);
             };
             let Some(Some(monitor)) = context.monitors.get(object_index) else {
+                self.exited_sync_receivers = exited;
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                 return Step::Failed(ExecutionError::InvalidMonitorState);
             };
-            let implicit_count = synchronized_receivers
+            let retained = self
+                .frames
                 .iter()
-                .filter(|(_, _, active_receiver, _)| active_receiver == receiver)
+                .filter(|frame| {
+                    frame.invocation_receiver == Some(receiver)
+                        && is_synchronized_instance(&self.program.methods[frame.method])
+                })
                 .count();
+            let exited_count = exited.iter().filter(|&&id| id == receiver).count();
             if monitor.owner_thread != Some(context.thread_id)
-                || (monitor.reentry_count as usize) < implicit_count
+                || (monitor.reentry_count as usize) < retained + exited_count
             {
+                self.exited_sync_receivers = exited;
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                 return Step::Failed(ExecutionError::InvalidMonitorState);
             }
         }
-        for (frame_index, method_id, receiver, call_site_pc) in &synchronized_receivers {
-            let same_activation = self.frames.get(*frame_index).is_some_and(|frame| {
-                frame.method == *method_id
-                    && frame.invocation_receiver == Some(*receiver)
-                    && frame.call_site_pc == *call_site_pc
-            });
-            if same_activation {
-                continue;
-            }
-            let Some(object_index) = object_index(&self.objects, *receiver) else {
+        for &receiver in &exited {
+            let Some(object_index) = object_index(&self.objects, receiver) else {
+                self.exited_sync_receivers = exited;
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                 return Step::Failed(ExecutionError::InvalidMonitorState);
             };
             let Some(Some(monitor)) = context.monitors.get_mut(object_index) else {
+                self.exited_sync_receivers = exited;
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                 return Step::Failed(ExecutionError::InvalidMonitorState);
             };
             if monitor.owner_thread != Some(context.thread_id) || monitor.reentry_count == 0 {
+                self.exited_sync_receivers = exited;
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                 return Step::Failed(ExecutionError::InvalidMonitorState);
             }
@@ -1565,7 +1681,7 @@ impl IntMachine {
                 monitor.reentry_count -= 1;
             }
         }
-        self.synchronized_frame_scratch = synchronized_receivers;
+        self.exited_sync_receivers = exited;
         result
     }
 
@@ -1637,7 +1753,7 @@ impl IntMachine {
         let owns_monitor = scheduler
             .as_ref()
             .is_some_and(|context| context.owns_monitor);
-        if !self.class_initialization.is_empty() {
+        if self.has_pending_class_init || self.has_erroneous_class_init {
             let thread = scheduler.as_ref().map_or(0, |context| context.thread_id);
             let entry = class_init::entry_class(&self.program, &self.frames[current]);
             let active = class_init::operation_class(&self.program, instruction.op)
@@ -1733,8 +1849,7 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
             let arguments_start = start + receiver_count;
-            let arguments = self.frames[current].stack[arguments_start..].to_vec();
-            if arguments
+            if self.frames[current].stack[arguments_start..]
                 .iter()
                 .zip(&callee.parameters)
                 .any(|(value, expected)| {
@@ -1749,15 +1864,16 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
-            let trace_capture = if callee.constructor
-                && self.program.class_environment.is_throwable(callee.owner)
-            {
+            let need_trace =
+                callee.constructor && self.program.class_environment.is_throwable(callee.owner);
+            let callee_owner = callee.owner;
+            let trace_capture = if need_trace {
                 let Some(Value::UninitializedObject(id)) = receiver else {
                     unreachable!("verified exception constructor receiver")
                 };
                 let object = heap_object(&self.objects, id)
                     .expect("exception constructor allocation exists");
-                if object.class == callee.owner && object.throwable_trace.is_none() {
+                if object.class == callee_owner && object.throwable_trace.is_none() {
                     debug_assert!(!object.construction_complete);
                     Some((id, self.creation_trace(instruction.pc)))
                 } else {
@@ -1766,8 +1882,15 @@ impl IntMachine {
             } else {
                 None
             };
-            let callee_frame =
-                IntFrame::new(target, callee, receiver, &arguments, Some(instruction.pc));
+            let scratch = self.frame_scratch.pop();
+            let callee_frame = IntFrame::new_with_scratch(
+                target,
+                &self.program.methods[target],
+                receiver,
+                &self.frames[current].stack[arguments_start..],
+                Some(instruction.pc),
+                scratch,
+            );
             // No caller state changes until the depth/argument/frame preflight
             // and callee frame construction have succeeded.
             if let Some((id, trace)) = trace_capture {
@@ -2098,9 +2221,14 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
         if instruction.op == Op::SystemGc {
-            let (contexts, monitors) = scheduler.map_or((&[][..], &mut [][..]), |context| {
-                (context.contexts, &mut *context.monitors)
-            });
+            let (contexts, monitors, active_monitors) =
+                scheduler.map_or((&[][..], &mut [][..], None), |context| {
+                    (
+                        context.contexts,
+                        &mut *context.monitors,
+                        Some(&mut *context.active_monitors),
+                    )
+                });
             let plan = match self.plan_collection(contexts, monitors) {
                 Ok(plan) => plan,
                 Err(reason) => {
@@ -2109,7 +2237,7 @@ impl IntMachine {
                 }
             };
             if plan.reclaimed > 0 {
-                self.apply_collection(plan, monitors);
+                self.apply_collection(plan, monitors, active_monitors);
             }
             self.frames[current].position += 1;
             return Step::Advanced { next_pc: self.pc() };
@@ -2178,68 +2306,77 @@ impl IntMachine {
             return blocked.unwrap_or_else(|| Step::Advanced { next_pc: self.pc() });
         }
         if let Op::CallInstance(site_id) = instruction.op {
-            let Some(site) = self.program.call_sites.get(site_id).cloned() else {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Step::Failed(ExecutionError::UnsupportedClassOperation);
-            };
-            let needed = site.parameters.len() + 1;
-            let start = self.frames[current]
-                .stack
-                .len()
-                .checked_sub(needed)
-                .expect("verified instance call stack");
-            let receiver = self.frames[current].stack[start];
-            let Value::Object(receiver_id) = receiver else {
-                if receiver == Value::Null {
-                    return self.throw_implicit_exception(
-                        ClassId::NullPointerException,
-                        instruction.pc,
-                        owns_monitor,
-                    );
+            let (start, receiver, receiver_id, target) = {
+                let Some(site) = self.program.call_sites.get(site_id) else {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                };
+                let needed = site.parameters.len() + 1;
+                let start = self.frames[current]
+                    .stack
+                    .len()
+                    .checked_sub(needed)
+                    .expect("verified instance call stack");
+                let receiver = self.frames[current].stack[start];
+                let Value::Object(receiver_id) = receiver else {
+                    if receiver == Value::Null {
+                        return self.throw_implicit_exception(
+                            ClassId::NullPointerException,
+                            instruction.pc,
+                            owns_monitor,
+                        );
+                    }
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                };
+                let Some(object) = heap_object(&self.objects, receiver_id) else {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                };
+                if !self
+                    .program
+                    .class_environment
+                    .is_assignable(object.class, site.owner)
+                {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
                 }
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                let Some(target) = resolve_instance_target(&self.program, site, object.class)
+                else {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                };
+                let callee = &self.program.methods[target];
+                let arguments = &self.frames[current].stack[start + 1..];
+                if callee.is_static
+                    || callee.constructor
+                    || callee.name != site.name
+                    || callee.descriptor != site.descriptor
+                    || arguments.len() != callee.parameters.len()
+                    || arguments
+                        .iter()
+                        .zip(&callee.parameters)
+                        .any(|(value, expected)| {
+                            !runtime_value_assignable(
+                                *value,
+                                *expected,
+                                &self.program.class_environment,
+                                &self.objects,
+                            )
+                        })
+                {
+                    self.outcome =
+                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
+                }
+                (start, receiver, receiver_id, target)
             };
-            let Some(object) = heap_object(&self.objects, receiver_id) else {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Step::Failed(ExecutionError::UnsupportedClassOperation);
-            };
-            if !self
-                .program
-                .class_environment
-                .is_assignable(object.class, site.owner)
-            {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Step::Failed(ExecutionError::UnsupportedClassOperation);
-            }
-            let target = resolve_instance_target(&self.program, &site, object.class);
-            let Some(target) = target else {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Step::Failed(ExecutionError::UnsupportedClassOperation);
-            };
-            let callee = &self.program.methods[target];
-            let arguments = &self.frames[current].stack[start + 1..];
-            if callee.is_static
-                || callee.constructor
-                || callee.name != site.name
-                || callee.descriptor != site.descriptor
-                || arguments.len() != callee.parameters.len()
-                || arguments
-                    .iter()
-                    .zip(&callee.parameters)
-                    .any(|(value, expected)| {
-                        !runtime_value_assignable(
-                            *value,
-                            *expected,
-                            &self.program.class_environment,
-                            &self.objects,
-                        )
-                    })
-            {
-                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                return Step::Failed(ExecutionError::UnsupportedClassOperation);
-            }
-            if let Some(call) = ui::builtin_call(callee) {
+            if let Some(call) = ui::builtin_call(&self.program.methods[target]) {
                 let context_id = scheduler.as_ref().map(|context| context.thread_id);
                 let services = scheduler.and_then(|context| context.session_services.as_deref());
                 return self.step_lcdui(
@@ -2251,10 +2388,10 @@ impl IntMachine {
                     services,
                 );
             }
-            if let Some(call) = byte_io::native_call(callee) {
+            if let Some(call) = byte_io::native_call(&self.program.methods[target]) {
                 return self.step_byte_io(current, call, instruction.pc, owns_monitor);
             }
-            if let Some(call) = http_connection::native_call(callee) {
+            if let Some(call) = http_connection::native_call(&self.program.methods[target]) {
                 let services = scheduler
                     .as_mut()
                     .and_then(|context| context.reborrowed_session_services());
@@ -2271,19 +2408,11 @@ impl IntMachine {
                 self.outcome = MachineOutcome::Failed(ExecutionError::CallDepthExceeded);
                 return Step::Failed(ExecutionError::CallDepthExceeded);
             }
-            let argument_values = arguments.to_vec();
             if self.frames.try_reserve(1).is_err() {
                 self.outcome = MachineOutcome::Failed(ExecutionError::AllocationFailed);
                 return Step::Failed(ExecutionError::AllocationFailed);
             }
-            let callee_frame = IntFrame::new(
-                target,
-                callee,
-                Some(receiver),
-                &argument_values,
-                Some(instruction.pc),
-            );
-            if is_synchronized_instance(callee) {
+            if is_synchronized_instance(&self.program.methods[target]) {
                 if let Some(context) = scheduler.as_deref_mut() {
                     match self.acquire_monitor(current, receiver_id, context) {
                         Ok(true) => {}
@@ -2295,6 +2424,15 @@ impl IntMachine {
                     }
                 }
             }
+            let scratch = self.frame_scratch.pop();
+            let callee_frame = IntFrame::new_with_scratch(
+                target,
+                &self.program.methods[target],
+                Some(receiver),
+                &self.frames[current].stack[start + 1..],
+                Some(instruction.pc),
+                scratch,
+            );
             self.frames[current].position += 1;
             self.frames[current].stack.truncate(start);
             self.frames.push(callee_frame);
@@ -2327,9 +2465,11 @@ impl IntMachine {
         if let Op::GetField(field_id, symbolic_owner) | Op::PutField(field_id, symbolic_owner) =
             instruction.op
         {
-            let receiver_offset = 1 + usize::from(matches!(instruction.op, Op::PutField(..)));
+            let is_put = matches!(instruction.op, Op::PutField(..));
+            let receiver_offset = 1 + usize::from(is_put);
             let receiver_index = self.frames[current].stack.len() - receiver_offset;
-            if self.frames[current].stack[receiver_index] == Value::Null {
+            let receiver_value = self.frames[current].stack[receiver_index];
+            if receiver_value == Value::Null {
                 return self.throw_implicit_exception(
                     ClassId::NullPointerException,
                     instruction.pc,
@@ -2337,7 +2477,7 @@ impl IntMachine {
                 );
             }
             let field = &self.program.fields[field_id];
-            let receiver_id = match self.frames[current].stack[receiver_index] {
+            let receiver_id = match receiver_value {
                 Value::Object(id) => id,
                 _ => {
                     self.outcome =
@@ -2345,22 +2485,26 @@ impl IntMachine {
                     return Step::Failed(ExecutionError::UnsupportedClassOperation);
                 }
             };
-            let valid_receiver = heap_object(&self.objects, receiver_id).is_some_and(|object| {
-                self.program
-                    .class_environment
-                    .is_assignable(object.class, symbolic_owner)
-                    && protected_field_receiver(
-                        &self.program.class_environment,
-                        field,
-                        self.program.methods[method_id].owner,
-                        object.class,
-                    )
-            });
+            let Some(object_idx) = object_index(&self.objects, receiver_id) else {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            };
+            let object_class = self.objects[object_idx].class;
+            let valid_receiver = self
+                .program
+                .class_environment
+                .is_assignable(object_class, symbolic_owner)
+                && protected_field_receiver(
+                    &self.program.class_environment,
+                    field,
+                    self.program.methods[method_id].owner,
+                    object_class,
+                );
             if !valid_receiver {
                 self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             }
-            if matches!(instruction.op, Op::PutField(..)) {
+            if is_put {
                 let value = *self.frames[current]
                     .stack
                     .last()
@@ -2375,7 +2519,24 @@ impl IntMachine {
                         MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                     return Step::Failed(ExecutionError::UnsupportedClassOperation);
                 }
+                let slot = field.slot;
+                let normalized = field.normalize_store_value(value);
+                self.objects[object_idx]
+                    .instance_fields_mut()
+                    .expect("validated instance field")[slot] = normalized;
+                let frame = &mut self.frames[current];
+                frame.stack.truncate(receiver_index);
+                frame.position += 1;
+            } else {
+                let slot = field.slot;
+                let value = self.objects[object_idx]
+                    .instance_fields()
+                    .expect("validated instance field")[slot];
+                let frame = &mut self.frames[current];
+                frame.stack[receiver_index] = value;
+                frame.position += 1;
             }
+            return Step::Advanced { next_pc: self.pc() };
         }
         if let Op::PutStatic(field_id) = instruction.op {
             let field = &self.program.fields[field_id];
@@ -2430,7 +2591,8 @@ impl IntMachine {
                 .stack
                 .pop()
                 .expect("validated return value");
-            self.frames.pop();
+            let returning = self.frames.pop().expect("returned frame");
+            self.finish_exited_frame(returning);
             if let Some(caller) = self.frames.last_mut() {
                 caller.stack.push(value);
                 return Step::Advanced { next_pc: self.pc() };
@@ -2479,10 +2641,12 @@ impl IntMachine {
             }
             let returning = self.frames.pop().expect("active frame");
             self.finish_class_initialization(&returning);
-            let method = &self.program.methods[returning.method];
+            let returning_method = returning.method;
+            let returning_receiver = returning.invocation_receiver;
+            self.finish_exited_frame(returning);
+            let method = &self.program.methods[returning_method];
             if method.constructor {
-                let id = returning
-                    .invocation_receiver
+                let id = returning_receiver
                     .expect("constructor frame retains original receiver identity");
                 let returns_to_delegating_constructor = self.frames.last().is_some_and(|caller| {
                     let caller_method = &self.program.methods[caller.method];
@@ -2520,16 +2684,35 @@ impl IntMachine {
         ) {
             let result: Result<Option<Value>, StringFault> = match instruction.op {
                 Op::StringLiteral(index) => {
-                    let value = &self.program.string_literals[index];
-                    if let Some(id) = self.canonical_string(value.as_units()) {
+                    let cached = self
+                        .literal_string_ids
+                        .get(index)
+                        .and_then(|cached| *cached)
+                        .filter(|&id| {
+                            heap_object(&self.objects, id).is_some_and(|object| {
+                                matches!(object.body, ObjectBody::String { interned: true, .. })
+                            })
+                        });
+                    if let Some(id) = cached {
                         Ok(Some(Value::Object(id)))
                     } else {
-                        self.string_budget(value.as_units().len() * 2)
-                            .and_then(|()| {
-                                JavaString::from_units(value.as_units()).map_err(StringFault::from)
-                            })
-                            .and_then(|v| self.allocate_string(v, true))
-                            .map(|id| Some(Value::Object(id)))
+                        let value = &self.program.string_literals[index];
+                        let resolved = if let Some(id) = self.canonical_string(value.as_units()) {
+                            Ok(id)
+                        } else {
+                            self.string_budget(value.as_units().len() * 2)
+                                .and_then(|()| {
+                                    JavaString::from_units(value.as_units())
+                                        .map_err(StringFault::from)
+                                })
+                                .and_then(|v| self.allocate_string(v, true))
+                        };
+                        resolved.map(|id| {
+                            if let Some(slot) = self.literal_string_ids.get_mut(index) {
+                                *slot = Some(id);
+                            }
+                            Some(Value::Object(id))
+                        })
                     }
                 }
                 Op::StringCall(call) => {
@@ -3161,6 +3344,7 @@ impl IntMachine {
         }
 
         if let Op::AllocateObject(class) = instruction.op {
+            let was_clean = self.incomplete_clean;
             let id = match self.allocate_object(class) {
                 Ok(id) => id,
                 Err(reason) => {
@@ -3171,6 +3355,7 @@ impl IntMachine {
             let frame = &mut self.frames[current];
             frame.stack.push(Value::UninitializedObject(id));
             frame.position += 1;
+            self.incomplete_clean = was_clean;
             debug_assert!(
                 runtime_stack_words(&frame.stack) <= self.program.methods[frame.method].max_stack
             );
@@ -3196,6 +3381,10 @@ impl IntMachine {
             }
         }
 
+        let check_incomplete =
+            self.incomplete_clean && self.incomplete_scan_from < self.next_object_id;
+        let is_constructor_frame = check_incomplete && self.program.methods[method_id].constructor;
+        let incomplete_clean = &mut self.incomplete_clean;
         let frame = &mut self.frames[current];
         frame.position += 1;
         match instruction.op {
@@ -3238,6 +3427,12 @@ impl IntMachine {
                 frame.stack.push(value);
             }
             Op::StoreInt(local) | Op::StoreFloat(local) | Op::StoreReference(local) => {
+                if check_incomplete
+                    && ((is_constructor_frame && local == 0)
+                        || matches!(frame.locals[local], Some(Value::UninitializedObject(_))))
+                {
+                    *incomplete_clean = false;
+                }
                 let value = frame.stack.pop().expect("validated store");
                 store_runtime_local(&mut frame.locals, local, value, 1);
             }
@@ -3256,6 +3451,28 @@ impl IntMachine {
             | Op::Duplicate2
             | Op::DuplicateUnder { .. }
             | Op::Swap => {
+                if check_incomplete
+                    && ((instruction.op == Op::Pop
+                        && matches!(
+                            frame.stack.last(),
+                            Some(Value::UninitializedObject(_) | Value::Object(_))
+                        ))
+                        || (instruction.op == Op::Pop2
+                            && (matches!(
+                                frame.stack.last(),
+                                Some(Value::UninitializedObject(_) | Value::Object(_))
+                            ) || (frame.stack.last().is_some_and(|v| !v.is_wide())
+                                && matches!(
+                                    frame
+                                        .stack
+                                        .len()
+                                        .checked_sub(2)
+                                        .and_then(|index| frame.stack.get(index)),
+                                    Some(Value::UninitializedObject(_) | Value::Object(_))
+                                )))))
+                {
+                    *incomplete_clean = false;
+                }
                 apply_stack_operation(instruction.op, &mut frame.stack, |value| value.is_wide())
                     .expect("verified stack operand layout");
             }
@@ -3514,29 +3731,6 @@ impl IntMachine {
                 let value = frame.stack.pop().expect("verified field value");
                 self.static_fields[field.slot] = field.normalize_store_value(value);
             }
-            Op::GetField(field_id, _) => {
-                let Some(Value::Object(id)) = frame.stack.pop() else {
-                    unreachable!("verified non-null field receiver")
-                };
-                let field = &self.program.fields[field_id];
-                let value = heap_object(&self.objects, id)
-                    .expect("live object")
-                    .instance_fields()
-                    .expect("validated instance field")[field.slot];
-                frame.stack.push(value);
-            }
-            Op::PutField(field_id, _) => {
-                let value = frame.stack.pop().expect("verified field value");
-                let Some(Value::Object(id)) = frame.stack.pop() else {
-                    unreachable!("verified non-null field receiver")
-                };
-                let field = &self.program.fields[field_id];
-                heap_object_mut(&mut self.objects, id)
-                    .expect("live object")
-                    .instance_fields_mut()
-                    .expect("validated instance field")[field.slot] =
-                    field.normalize_store_value(value);
-            }
             Op::Goto(target) => frame.position = target,
             Op::Switch(id) => {
                 let Some(Value::Int(key)) = frame.stack.pop() else {
@@ -3625,7 +3819,9 @@ impl IntMachine {
             | Op::LayerSprite(_)
             | Op::LayerSpriteInit(_)
             | Op::Form(_)
-            | Op::Lcdui(_) => {
+            | Op::Lcdui(_)
+            | Op::GetField(..)
+            | Op::PutField(..) => {
                 unreachable!("handled or rejected before execution")
             }
         }

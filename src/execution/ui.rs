@@ -1503,7 +1503,8 @@ impl SchedulerMachine {
                 .engine
                 .plan_collection(&self.contexts, &self.monitors)
                 .map_err(|_| Error::AllocationFailed)?;
-            self.engine.apply_collection(plan, &mut self.monitors);
+            self.engine
+                .apply_collection(plan, &mut self.monitors, Some(&mut self.active_monitors));
         }
         let value = self
             .engine
@@ -1809,6 +1810,19 @@ impl SchedulerMachine {
         &mut self,
         handler: &mut dyn SessionServiceHandler,
     ) -> Result<(), ExecutionError> {
+        if let Some(ui) = &self.engine.ui {
+            // Fast path: when a UI callback (e.g. Canvas.paint) is actively executing
+            // and no serviceRepaints waiter is attached, pumping UI is a no-op.
+            if let Some(active) = ui.active {
+                if ui.service_waiters.is_empty()
+                    && self.thread_terminal_outcome(active.context).is_none()
+                {
+                    return Ok(());
+                }
+            }
+        } else {
+            return Ok(());
+        }
         let Some(mut ui) = self.engine.ui.take() else {
             return Ok(());
         };

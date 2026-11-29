@@ -558,6 +558,7 @@ impl IntMachine {
             body: ObjectBody::String { value, interned },
         });
         self.consume_object_id(id);
+        self.record_non_user_heap_push();
         Ok(id)
     }
     pub(super) fn initialize_string(
@@ -1128,7 +1129,7 @@ mod tests {
         let next = vm.next_object_id;
         let plan = vm.plan_collection(&[], &[]).unwrap();
         assert_eq!(plan.reclaimed, 1);
-        vm.apply_collection(plan, &mut []);
+        vm.apply_collection(plan, &mut [], None);
         assert!(heap_object(&vm.objects, dead).is_none());
         assert_eq!(
             vm.canonical_string(&[0, 0xd800, 65, 0xdc00]),
@@ -1311,7 +1312,7 @@ mod tests {
         assert!(gc::incomplete_cleanup(&mut vm));
         assert_eq!(vm.incomplete_scan_from, first.0);
         let plan = vm.plan_collection(&[], &[]).unwrap();
-        vm.apply_collection(plan, &mut []);
+        vm.apply_collection(plan, &mut [], None);
         assert!(!gc::incomplete_cleanup(&mut vm));
 
         let second = vm.allocate_object(ClassId::String).unwrap();

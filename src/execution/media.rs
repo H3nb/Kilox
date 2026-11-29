@@ -565,9 +565,17 @@ pub(super) fn player_deadlines(objects: &[ObjectRecord]) -> impl Iterator<Item =
     })
 }
 
-fn finish_due(objects: &mut [ObjectRecord], now: u64) -> Result<(), ExecutionError> {
-    for object in objects {
-        if let ObjectBody::Player(player) = &mut object.body {
+fn finish_due(
+    objects: &mut [ObjectRecord],
+    player_objects: &[ObjectId],
+    now: u64,
+) -> Result<(), ExecutionError> {
+    for &id in player_objects {
+        if let Some(ObjectRecord {
+            body: ObjectBody::Player(player),
+            ..
+        }) = heap_object_mut(objects, id)
+        {
             if player.deadline().is_some_and(|deadline| deadline <= now) {
                 player.sync_due(now)?;
             }
@@ -576,8 +584,11 @@ fn finish_due(objects: &mut [ObjectRecord], now: u64) -> Result<(), ExecutionErr
     Ok(())
 }
 
-pub(super) fn has_playing(objects: &[ObjectRecord]) -> bool {
-    objects.iter().any(|object| matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started))
+pub(super) fn has_playing(objects: &[ObjectRecord], player_objects: &[ObjectId]) -> bool {
+    player_objects.iter().any(|&id| {
+        heap_object(objects, id)
+            .is_some_and(|object| matches!(&object.body, ObjectBody::Player(player) if player.phase == Phase::Started))
+    })
 }
 
 pub(super) fn valid_clock(objects: &[ObjectRecord], now: u64) -> bool {
@@ -634,16 +645,20 @@ impl PlayingAudio<'_> {
 
 impl SchedulerMachine {
     pub(super) fn pump_media(&mut self, now: u64) -> Result<(), ExecutionError> {
-        if !uses_listeners(&self.engine.program.class_environment) {
-            return finish_due(&mut self.engine.objects, now);
+        if self.engine.player_objects.is_empty() {
+            return Ok(());
         }
-        while let Some((player, context)) = self.engine.objects.iter().find_map(|object| {
+        if !uses_listeners(&self.engine.program.class_environment) {
+            return finish_due(&mut self.engine.objects, &self.engine.player_objects, now);
+        }
+        while let Some((player, context)) = self.engine.player_objects.iter().find_map(|&id| {
+            let object = heap_object(&self.engine.objects, id)?;
             let ObjectBody::Player(player) = &object.body else {
                 return None;
             };
             let active = player.events.active?;
             self.context(active)?.terminal.as_ref()?;
-            Some((object.id, active))
+            Some((id, active))
         }) {
             self.retire_callback(context)
                 .map_err(|_| ExecutionError::InvalidHeapState)?;
@@ -651,11 +666,12 @@ impl SchedulerMachine {
             state.events.pending.pop_front();
             state.events.active = None;
         }
-        finish_due(&mut self.engine.objects, now)?;
+        finish_due(&mut self.engine.objects, &self.engine.player_objects, now)?;
         if self.contexts.len() >= MAX_THREADS {
             return Ok(());
         }
-        let Some((player, delivery)) = self.engine.objects.iter().find_map(|object| {
+        let Some((player, delivery)) = self.engine.player_objects.iter().find_map(|&id| {
+            let object = heap_object(&self.engine.objects, id)?;
             let ObjectBody::Player(player) = &object.body else {
                 return None;
             };
@@ -666,7 +682,7 @@ impl SchedulerMachine {
                 .events
                 .pending
                 .front()
-                .map(|&delivery| (object.id, delivery))
+                .map(|&delivery| (id, delivery))
         }) else {
             return Ok(());
         };
@@ -685,7 +701,8 @@ impl SchedulerMachine {
             let plan = self
                 .engine
                 .plan_collection(&self.contexts, &self.monitors)?;
-            self.engine.apply_collection(plan, &mut self.monitors);
+            self.engine
+                .apply_collection(plan, &mut self.monitors, Some(&mut self.active_monitors));
         }
         if self.engine.objects.len() + needed > self.engine.object_record_limit {
             return Err(ExecutionError::ObjectLimitExceeded);
@@ -830,6 +847,7 @@ impl IntMachine {
             throwable_trace: None,
             body: ObjectBody::Player(Player::new(clip, source)),
         });
+        self.player_objects.push(id);
         self.consume_object_id(id);
         Ok(Value::Object(id))
     }

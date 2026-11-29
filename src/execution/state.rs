@@ -86,12 +86,13 @@ pub struct IntFrame {
 }
 
 impl IntFrame {
-    pub(super) fn new(
+    pub(super) fn new_with_scratch(
         method: usize,
         program: &MethodProgram,
         receiver: Option<Value>,
         arguments: &[Value],
         call_site_pc: Option<usize>,
+        scratch: Option<(Vec<Value>, Vec<Option<Value>>)>,
     ) -> Self {
         let invocation_receiver = receiver.map(|receiver| match receiver {
             Value::Object(id) | Value::UninitializedObject(id) => id,
@@ -100,7 +101,10 @@ impl IntFrame {
             }
         });
         let constructor_super_initialized = program.constructor && program.owner == ClassId::Object;
-        let mut locals = vec![None; program.max_locals];
+        let (mut stack, mut locals) = scratch.unwrap_or_default();
+        stack.clear();
+        locals.clear();
+        locals.resize(program.max_locals, None);
         let mut next = 0;
         if let Some(receiver) = receiver {
             locals[0] = Some(receiver);
@@ -119,9 +123,19 @@ impl IntFrame {
             call_site_pc,
             invocation_receiver,
             constructor_super_initialized,
-            stack: Vec::new(),
+            stack,
             locals,
         }
+    }
+
+    pub(super) fn new(
+        method: usize,
+        program: &MethodProgram,
+        receiver: Option<Value>,
+        arguments: &[Value],
+        call_site_pc: Option<usize>,
+    ) -> Self {
+        Self::new_with_scratch(method, program, receiver, arguments, call_site_pc, None)
     }
 
     pub fn method_id(&self) -> usize {
@@ -343,6 +357,11 @@ pub(super) fn object_index(objects: &[ObjectRecord], id: ObjectId) -> Option<usi
     if id.0 == 0 {
         return None;
     }
+    if let Ok(direct) = usize::try_from(id.0 - 1) {
+        if objects.get(direct).is_some_and(|object| object.id == id) {
+            return Some(direct);
+        }
+    }
     objects
         .binary_search_by_key(&id.0, |object| object.id.0)
         .ok()
@@ -484,6 +503,7 @@ pub(super) struct SchedulerInstructionContext<'a, 'services> {
     /// synchronized-method frames for this context.
     pub(super) owns_monitor: bool,
     pub(super) monitors: &'a mut [Option<MonitorRecord>],
+    pub(super) active_monitors: &'a mut Vec<usize>,
     pub(super) next_timer_sequence: &'a mut u64,
     pub(super) session_services: Option<&'services mut dyn SessionServiceHandler>,
 }
@@ -588,16 +608,25 @@ impl HostBindingState {
 pub struct IntMachine {
     pub(super) program: IntProgram,
     pub(super) frames: Vec<IntFrame>,
+    pub(super) frame_scratch: Vec<(Vec<Value>, Vec<Option<Value>>)>,
     pub(super) has_synchronized_instance_methods: bool,
-    pub(super) synchronized_frame_scratch: Vec<(usize, usize, ObjectId, Option<usize>)>,
+    pub(super) exited_sync_receivers: Vec<ObjectId>,
     pub(super) objects: Vec<ObjectRecord>,
+    pub(super) player_objects: Vec<ObjectId>,
+    pub(super) literal_string_ids: Vec<Option<ObjectId>>,
+    pub(super) user_instance_field_slots_total: Option<(usize, usize)>,
     pub(super) object_record_limit: usize,
     pub(super) next_object_id: u64,
     // Lower bound on the ID of any incomplete construction. IDs only become
     // incomplete when allocated, and compaction preserves their order.
     pub(super) incomplete_scan_from: u64,
+    // True after collection planning proved no incomplete objects are orphaned,
+    // cleared whenever VM state drops references or allocates outside `Op::AllocateObject`.
+    pub(super) incomplete_clean: bool,
     pub(super) static_fields: Vec<Value>,
     pub(super) class_initialization: class_init::States,
+    pub(super) has_pending_class_init: bool,
+    pub(super) has_erroneous_class_init: bool,
     pub(super) outcome: MachineOutcome,
     pub(super) pending_host_call: Option<PendingHostCall>,
     pub(super) next_request_sequence: u64,
@@ -821,11 +850,13 @@ pub(super) enum SchedulerBlock {
 }
 
 /// Deterministic equal-priority scheduler for a single shared program and heap.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct SchedulerMachine {
     pub(super) engine: IntMachine,
     pub(super) contexts: Vec<SchedulerContext>,
     pub(super) monitors: Vec<Option<MonitorRecord>>,
+    pub(super) active_monitors: Vec<usize>,
+    pub(super) has_class_init_waiters: bool,
     pub(super) ready: VecDeque<u64>,
     pub(super) selected: Option<u64>,
     pub(super) remaining_quantum: u8,
@@ -834,6 +865,23 @@ pub struct SchedulerMachine {
     pub(super) ui_foreground_override: Option<bool>,
     pub(super) failure: Option<SchedulerFailure>,
 }
+
+impl PartialEq for SchedulerMachine {
+    fn eq(&self, other: &Self) -> bool {
+        self.engine == other.engine
+            && self.contexts == other.contexts
+            && self.monitors == other.monitors
+            && self.ready == other.ready
+            && self.selected == other.selected
+            && self.remaining_quantum == other.remaining_quantum
+            && self.next_thread_id == other.next_thread_id
+            && self.next_timer_sequence == other.next_timer_sequence
+            && self.ui_foreground_override == other.ui_foreground_override
+            && self.failure == other.failure
+    }
+}
+
+impl Eq for SchedulerMachine {}
 
 pub(super) fn reference_identity(value: Value) -> Option<ObjectId> {
     match value {

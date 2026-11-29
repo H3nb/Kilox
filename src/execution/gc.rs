@@ -72,38 +72,57 @@ pub(super) fn allocation_need(
         .get(frame.method)?
         .instructions
         .get(frame.position)?;
-    if class_init::will_throw_error(machine, frame, instruction.op) {
+    if machine.has_erroneous_class_init
+        && class_init::will_throw_error(machine, frame, instruction.op)
+    {
         return Some(AllocationNeed::Object);
     }
     match instruction.op {
         Op::HttpCall(call) => http_connection::allocation_need(machine, frame, call),
         Op::GetStatic(field) => http_connection::static_string(&program.fields[field])
             .map(|text| AllocationNeed::String(text.len() * 2)),
-        Op::CallInstance(site_id) if http_connection::uses(program) => {
-            let Some(site) = program.call_sites.get(site_id) else {
-                return Some(AllocationNeed::Object);
-            };
-            let Some(start) = frame.stack.len().checked_sub(site.parameters.len() + 1) else {
-                return Some(AllocationNeed::Object);
-            };
-            let target = match frame.stack.get(start) {
-                Some(Value::Object(id)) => {
-                    heap_object(objects, *id).and_then(|object| site.target_for(object.class))
+        Op::CallInstance(site_id) => {
+            if let Some(site) = program.call_sites.get(site_id) {
+                let maybe_http = http_connection::uses(program)
+                    && site.targets.iter().any(|&(_, target)| {
+                        program
+                            .methods
+                            .get(target)
+                            .and_then(http_connection::native_call)
+                            .is_some()
+                    });
+                let maybe_byte_io = byte_io::uses(program)
+                    && site.targets.iter().any(|&(_, target)| {
+                        program
+                            .methods
+                            .get(target)
+                            .and_then(byte_io::native_call)
+                            .is_some()
+                    });
+                if maybe_http {
+                    let Some(start) = frame.stack.len().checked_sub(site.parameters.len() + 1)
+                    else {
+                        return Some(AllocationNeed::Object);
+                    };
+                    let target = match frame.stack.get(start) {
+                        Some(Value::Object(id)) => heap_object(objects, *id)
+                            .and_then(|object| site.target_for(object.class)),
+                        _ => None,
+                    };
+                    if let Some(call) = target
+                        .and_then(|target| program.methods.get(target))
+                        .and_then(http_connection::native_call)
+                    {
+                        return http_connection::allocation_need(machine, frame, call);
+                    }
                 }
-                _ => None,
-            };
-            if let Some(call) = target
-                .and_then(|target| program.methods.get(target))
-                .and_then(http_connection::native_call)
-            {
-                http_connection::allocation_need(machine, frame, call)
-            } else if byte_io::uses(program) {
-                Some(byte_io::allocation_need(program, frame, objects))
-            } else {
-                Some(AllocationNeed::Object)
+                if maybe_byte_io {
+                    return Some(byte_io::allocation_need(program, frame, objects));
+                }
             }
+            Some(AllocationNeed::Object)
         }
-        Op::ByteIo(_) | Op::ByteIoInit(_) | Op::CallInstance(_) if byte_io::uses(program) => {
+        Op::ByteIo(_) | Op::ByteIoInit(_) if byte_io::uses(program) => {
             Some(byte_io::allocation_need(program, frame, objects))
         }
         Op::ByteIo(IoCall::Input(_)) | Op::ByteInputInit(_) => Some(AllocationNeed::Object),
@@ -140,9 +159,24 @@ pub(super) fn allocation_need(
             *frame.stack.last()?,
         )),
         Op::ThrowableTraceFrame => checked_exception::trace_frame_allocation_need(machine, frame),
-        Op::StringLiteral(index) => Some(AllocationNeed::String(
-            program.string_literals.get(index)?.as_units().len() * 2,
-        )),
+        Op::StringLiteral(index) => {
+            if machine
+                .literal_string_ids
+                .get(index)
+                .and_then(|cached| *cached)
+                .is_some_and(|id| {
+                    heap_object(objects, id).is_some_and(|object| {
+                        matches!(object.body, ObjectBody::String { interned: true, .. })
+                    })
+                })
+            {
+                None
+            } else {
+                Some(AllocationNeed::String(
+                    program.string_literals.get(index)?.as_units().len() * 2,
+                ))
+            }
+        }
         Op::StringCall(_) | Op::StringInit(_) => {
             Some(super::strings::allocation_need(program, frame, objects))
         }
@@ -303,7 +337,6 @@ pub(super) fn allocation_need(
         | Op::ArrayStore(_)
         | Op::ArrayCopy
         | Op::Call(_)
-        | Op::CallInstance(_)
         | Op::GetField(_, _)
         | Op::PutField(_, _)
         | Op::MonitorEnter
@@ -354,7 +387,8 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
         AllocationNeed::Object => false,
         AllocationNeed::ObjectFields(requested) => {
             user_instance_field_slot_limit(engine.object_record_limit).is_some_and(|limit| {
-                user_instance_field_slots(&engine.objects)
+                engine
+                    .tracked_user_instance_field_slots()
                     .and_then(|used| used.checked_add(requested))
                     .is_none_or(|total| total > limit)
             })
@@ -694,7 +728,7 @@ impl IntMachine {
                 _ => {}
             }
         }
-        for (index, monitor) in monitors.iter().enumerate() {
+        for (index, monitor) in monitors.iter().enumerate().take(self.objects.len()) {
             if monitor.as_ref().is_some_and(|monitor| {
                 monitor.owner_thread.is_some() || !monitor.entry_queue.is_empty()
             }) {
@@ -756,6 +790,7 @@ impl IntMachine {
         &mut self,
         plan: CollectionPlan,
         monitors: &mut [Option<MonitorRecord>],
+        active_monitors: Option<&mut Vec<usize>>,
     ) {
         debug_assert_eq!(plan.marked.len(), self.objects.len());
         if !monitors.is_empty() {
@@ -772,6 +807,14 @@ impl IntMachine {
             }
             for monitor in &mut monitors[destination..] {
                 *monitor = None;
+            }
+            if let Some(active) = active_monitors {
+                active.clear();
+                for (i, slot) in monitors.iter().enumerate().take(destination) {
+                    if slot.is_some() {
+                        active.push(i);
+                    }
+                }
             }
         }
         for (object_index, referent_slot) in plan.weak_references_to_clear {
@@ -791,17 +834,24 @@ impl IntMachine {
             index += 1;
             keep
         });
+        if !self.player_objects.is_empty() {
+            self.player_objects
+                .retain(|&id| heap_object(&self.objects, id).is_some());
+        }
         // Canvas registry entries are weak; current/pending/active selections are roots.
         if let Some(ui) = &mut self.ui {
             ui.canvases
                 .retain(|canvas| heap_object(&self.objects, canvas.id).is_some());
         }
+        self.user_instance_field_slots_total = None;
+        self.incomplete_clean = true;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::archive::PackageArchive;
     use crate::surface::Surface;
 
@@ -1394,7 +1444,11 @@ mod tests {
             .plan_collection(&machine.contexts, &machine.monitors)
             .unwrap();
         assert_eq!(plan.reclaimed, MAX_OBJECTS - 2);
-        machine.engine.apply_collection(plan, &mut machine.monitors);
+        machine.engine.apply_collection(
+            plan,
+            &mut machine.monitors,
+            Some(&mut machine.active_monitors),
+        );
 
         assert_eq!(
             machine
@@ -1448,7 +1502,11 @@ mod tests {
             .plan_collection(&source.contexts, &source.monitors)
             .unwrap();
         assert_eq!(plan.reclaimed, 1);
-        source.engine.apply_collection(plan, &mut source.monitors);
+        source.engine.apply_collection(
+            plan,
+            &mut source.monitors,
+            Some(&mut source.active_monitors),
+        );
         let image = source.checkpoint().unwrap();
         assert_eq!(&image[8..12], &[0, 11, 0, 25]);
         let mut restored = SchedulerMachine::new(program).unwrap();

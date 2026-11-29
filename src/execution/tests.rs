@@ -6229,6 +6229,7 @@ fn owned_monitor_machine(roots: &[(&[u8], &[u8])], reentry_count: u32) -> Schedu
         reentry_count,
         entry_queue: VecDeque::new(),
     });
+    machine.rebuild_active_monitors();
     machine
 }
 

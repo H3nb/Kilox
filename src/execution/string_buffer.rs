@@ -1350,9 +1350,9 @@ impl IntMachine {
                         monitor.reentry_count = 0;
                     }
                     fault_owns_monitor = context
-                        .monitors
+                        .active_monitors
                         .iter()
-                        .flatten()
+                        .filter_map(|&index| context.monitors[index].as_ref())
                         .any(|monitor| monitor.owner_thread == Some(context.thread_id));
                 }
                 match fault {
