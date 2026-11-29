@@ -520,6 +520,18 @@ reaches the static synchronized method check, where preparation still stops.
 Rustfmt, strict all-target Clippy and 28 focused Rust tests passed on this
 revision.
 
+Local revision `1ebf5bb` adds recoverable live RecordEnumeration updates
+for store mutations, including serialized guest filter and comparator callbacks.
+An original suite restores a suspended update in a fresh process. The three
+MIDlet heap profiles also round-trip checkpoint images containing live RMS
+enumeration and Sprite state in a program with HTTP enabled. Rustfmt, strict
+all-target Clippy and 215 unit and focused integration tests passed.
+
+Of the eight archives whose first failure is a declared field type, four
+refer to `TiledLayer`, two to `LayerManager`, one to `TextBox`, and one
+to `java.lang.Runtime`. These counts describe preparation and do not measure
+which methods or interactions the applications reach.
+
 The [CLDC milestone](https://github.com/H3nb/Kilox/issues/44) tracks the
 shared verification and library work.
 
