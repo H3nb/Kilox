@@ -1,0 +1,12 @@
+[package]
+name = "kilox-graphics"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Host-neutral 2D CPU graphics, PNG decoding, bitmap fonts, and Nokia graphics for Kilox"
+publish = false
+
+[dependencies]
+kilox-host = { path = "../kilox-host" }
+png = { version = "=0.18.1", default-features = false }
+rawzip = { version = "0.5.2", default-features = false }

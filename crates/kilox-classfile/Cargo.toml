@@ -1,0 +1,14 @@
+[package]
+name = "kilox-classfile"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Clean-room Java ME classfile, ZIP/JAR archive, manifest, and JAD parser for Kilox"
+publish = false
+
+[dependencies]
+miniz_oxide = { version = "0.9.1", default-features = false }
+rawzip = { version = "0.5.2", default-features = false }
+
+[dev-dependencies]
+rawzip = { version = "0.5.2", default-features = false, features = ["std"] }

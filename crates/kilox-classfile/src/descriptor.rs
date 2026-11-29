@@ -5,19 +5,16 @@ use std::collections::{btree_map::Entry, BTreeMap};
 
 use crate::archive::{ArchiveError, ManifestError, ManifestMain, PackageArchive};
 
-pub(crate) const SUITE_IDENTITY: [&str; 3] = ["MIDlet-Name", "MIDlet-Version", "MIDlet-Vendor"];
+pub const SUITE_IDENTITY: [&str; 3] = ["MIDlet-Name", "MIDlet-Version", "MIDlet-Vendor"];
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct AppProperties {
+pub struct AppProperties {
     manifest: BTreeMap<String, String>,
     descriptor: BTreeMap<Vec<u16>, String>,
 }
 
 impl AppProperties {
-    pub(crate) fn new(
-        manifest: &ManifestMain,
-        descriptor: Option<&ApplicationDescriptor<'_>>,
-    ) -> Self {
+    pub fn new(manifest: &ManifestMain, descriptor: Option<&ApplicationDescriptor<'_>>) -> Self {
         let manifest = manifest
             .entries()
             .map(|(name, value)| (name.to_ascii_lowercase(), value.to_owned()))
@@ -33,7 +30,7 @@ impl AppProperties {
         }
     }
 
-    pub(crate) fn get_units(&self, key: &[u16]) -> Option<&str> {
+    pub fn get_units(&self, key: &[u16]) -> Option<&str> {
         self.descriptor.get(key).map(String::as_str).or_else(|| {
             self.manifest
                 .iter()
@@ -42,22 +39,20 @@ impl AppProperties {
         })
     }
 
-    pub(crate) fn has_descriptor_properties(&self) -> bool {
+    pub fn has_descriptor_properties(&self) -> bool {
         !self.descriptor.is_empty()
     }
 
-    pub(crate) fn update_descriptor_fingerprint(&self, digest: &mut sha2::Sha256) {
-        use sha2::Digest;
-
-        digest.update(b"kilox-midp-app-properties-v1\0");
-        digest.update((self.descriptor.len() as u32).to_be_bytes());
+    pub fn feed_descriptor_fingerprint(&self, mut update: impl FnMut(&[u8])) {
+        update(b"kilox-midp-app-properties-v1\0");
+        update(&(self.descriptor.len() as u32).to_be_bytes());
         for (name, value) in &self.descriptor {
-            digest.update((name.len() as u32).to_be_bytes());
+            update(&(name.len() as u32).to_be_bytes());
             for unit in name {
-                digest.update(unit.to_be_bytes());
+                update(&unit.to_be_bytes());
             }
-            digest.update((value.len() as u32).to_be_bytes());
-            digest.update(value.as_bytes());
+            update(&(value.len() as u32).to_be_bytes());
+            update(value.as_bytes());
         }
     }
 }
@@ -192,7 +187,7 @@ impl<'a> ApplicationDescriptor<'a> {
         self.attributes.get(name).copied()
     }
 
-    pub(crate) fn entries(&self) -> impl Iterator<Item = (&'a str, &'a str)> + '_ {
+    pub fn entries(&self) -> impl Iterator<Item = (&'a str, &'a str)> + '_ {
         self.attributes.iter().map(|(&name, &value)| (name, value))
     }
 
@@ -209,7 +204,7 @@ impl<'a> ApplicationDescriptor<'a> {
         self.open_matching_suite(jar).map(|(archive, _)| archive)
     }
 
-    pub(crate) fn open_matching_suite<'jar>(
+    pub fn open_matching_suite<'jar>(
         &self,
         jar: &'jar [u8],
     ) -> Result<(PackageArchive<'jar>, ManifestMain), PackageMatchError> {
@@ -241,7 +236,7 @@ impl<'a> ApplicationDescriptor<'a> {
     }
 }
 
-pub(crate) fn open_suite_archive(
+pub fn open_suite_archive(
     jar: &[u8],
 ) -> Result<(PackageArchive<'_>, ManifestMain), PackageMatchError> {
     let archive = PackageArchive::open(jar).map_err(PackageMatchError::Archive)?;

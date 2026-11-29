@@ -68,7 +68,7 @@ impl ImageTransform {
         }
     }
 
-    pub(crate) fn source_pixel(self, x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
+    pub fn source_pixel(self, x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
         match self {
             Self::None => (x, y),
             Self::Mirror => (width - 1 - x, y),
@@ -221,17 +221,17 @@ impl GraphicsState {
         self.stroke_style = stroke_style;
     }
 
-    pub(crate) fn target_dimensions(&self) -> (u32, u32) {
+    pub fn target_dimensions(&self) -> (u32, u32) {
         self.dimensions
     }
 
-    pub(crate) fn physical_clip(&self) -> Rect {
+    pub fn physical_clip(&self) -> Rect {
         self.clip
     }
 
     /// Reconstructs drawing state only after validating its local invariants.
     /// The caller validates target identity and the selected guest profile.
-    pub(crate) fn from_parts(
+    pub fn from_parts(
         dimensions: (u32, u32),
         translation: Point,
         clip: Rect,
@@ -344,7 +344,7 @@ impl<'a> Graphics<'a> {
     }
 
     /// A Canvas viewport starts at the screen origin and may reserve bottom rows.
-    pub(crate) fn bind_screen(
+    pub fn bind_screen(
         target: &'a mut Surface,
         state: &'a mut GraphicsState,
     ) -> Result<Self, GraphicsError> {
@@ -622,7 +622,7 @@ impl<'a> Graphics<'a> {
         self.draw_rgb_with(data, layout, region, process_alpha, |pixel| pixel)
     }
 
-    pub(crate) fn draw_rgb_int(
+    pub fn draw_rgb_int(
         &mut self,
         data: &[i32],
         layout: RgbLayout,

@@ -11,7 +11,10 @@ pub const MAX_TEXT_UNITS: usize = 1_048_576;
 const RECORD_BYTES: usize = 33;
 const HEADER_BYTES: usize = 16;
 const DATA_BYTES: usize = HEADER_BYTES + 65536 * RECORD_BYTES;
-const UNIFONT: &[u8; DATA_BYTES] = include_bytes!("../../assets/fonts/unifont-17.0.05/bitmap.bin");
+const UNIFONT: &[u8; DATA_BYTES] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/unifont-17.0.05/bitmap.bin"
+));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextError {
@@ -57,7 +60,7 @@ impl BitmapFont {
         }
     }
 
-    pub(crate) fn with_appearance(height: u8, monospace: bool, style: u8) -> Self {
+    pub fn with_appearance(height: u8, monospace: bool, style: u8) -> Self {
         debug_assert!(matches!(height, 12 | 16 | 24));
         Self {
             height,

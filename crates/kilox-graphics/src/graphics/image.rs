@@ -18,7 +18,7 @@ pub struct RasterImage {
 }
 
 #[derive(Debug)]
-pub(crate) enum ImageRegionCopyError {
+pub enum ImageRegionCopyError {
     InvalidRegion,
     Surface(SurfaceError),
 }
@@ -48,7 +48,7 @@ impl RasterImage {
         Self::from_rgb_words(width, height, data, process_alpha, |word| word)
     }
 
-    pub(crate) fn from_rgb_int(
+    pub fn from_rgb_int(
         width: u32,
         height: u32,
         data: &[i32],
@@ -84,7 +84,7 @@ impl RasterImage {
     }
 
     /// Adopts validated pixels; guest-profile policy is checked by the codec.
-    pub(crate) fn from_surface(surface: Surface, mutable: bool) -> Self {
+    pub fn from_surface(surface: Surface, mutable: bool) -> Self {
         Self { surface, mutable }
     }
 
@@ -122,7 +122,7 @@ impl RasterImage {
         })
     }
 
-    pub(crate) fn region_dimensions(
+    pub fn region_dimensions(
         &self,
         region: Region,
         transform: ImageTransform,
@@ -134,7 +134,7 @@ impl RasterImage {
         Ok(transform.dimensions(region.width as u32, region.height as u32))
     }
 
-    pub(crate) fn immutable_region_copy(
+    pub fn immutable_region_copy(
         &self,
         region: Region,
         transform: ImageTransform,
@@ -172,7 +172,7 @@ impl RasterImage {
         read_rgb(&self.surface, data, layout, region)
     }
 
-    pub(crate) fn read_rgb_int(
+    pub fn read_rgb_int(
         &self,
         data: &mut [i32],
         layout: RgbLayout,

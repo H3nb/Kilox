@@ -17,10 +17,10 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 const MAX_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
-pub(crate) const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_EXPANDED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
-pub(crate) const MAX_NAME_BYTES: usize = 1024;
+pub const MAX_NAME_BYTES: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveError {
@@ -220,7 +220,7 @@ impl<'a> PackageArchive<'a> {
     }
 
     /// Applies the bounded MIDlet-suite compatibility rule for the final line.
-    pub(crate) fn suite_manifest_main(&self) -> Result<Option<ManifestMain>, ManifestError> {
+    pub fn suite_manifest_main(&self) -> Result<Option<ManifestMain>, ManifestError> {
         self.manifest_main_with(manifest::ManifestMain::parse_suite)
     }
 
@@ -235,14 +235,14 @@ impl<'a> PackageArchive<'a> {
             .transpose()
     }
 
-    pub(crate) fn entry_size(&self, name: &str) -> Option<usize> {
+    pub fn entry_size(&self, name: &str) -> Option<usize> {
         self.entries
             .get(name)
             .filter(|_| !name.ends_with('/'))
             .map(|entry| entry.expanded_size)
     }
 
-    pub(crate) fn read_bounded(
+    pub fn read_bounded(
         &self,
         name: &str,
         limit: usize,

@@ -7,12 +7,9 @@
 
 #![forbid(unsafe_code)]
 
-pub mod archive;
+pub use kilox_classfile::{archive, classfile, descriptor};
+pub use kilox_graphics::graphics;
+pub use kilox_host::{presentation, surface};
 pub mod class_library;
-pub mod classfile;
-pub mod descriptor;
 pub mod execution;
-pub mod graphics;
-pub mod presentation;
 pub mod session;
-pub mod surface;

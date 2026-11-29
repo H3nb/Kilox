@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Explicit host-provided HTTP transport contracts (no ambient networking in VM core).
+
+use std::time::Instant;
+
+/// Bounded HTTP request issued by the VM to an explicitly attached host adapter.
+///
+/// The host adapter must enforce both `deadline` and `max_response_bytes` while
+/// using its own transport, must release all native resources before returning,
+/// and must not re-enter the VM.
+#[derive(Debug)]
+pub struct HttpRequest {
+    pub method: &'static str,
+    pub url: String,
+    pub max_response_bytes: usize,
+    pub deadline: Instant,
+}
+
+/// Fully buffered, native-resource-free HTTP response returned to the VM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    /// `None` represents a response whose status line could not be parsed.
+    pub status_code: Option<u16>,
+    pub status_message: Option<String>,
+    pub body: Vec<u8>,
+}
+
+/// Failure reported by an explicitly attached HTTP transport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpTransportError {
+    /// The host policy denied this request.
+    Denied,
+    /// The host transport reached its configured deadline.
+    TimedOut,
+    /// A transport or protocol error occurred.
+    Failed,
+}
+
+/// Explicit host-provided HTTP transport. There is no ambient network fallback.
+pub trait HttpTransport {
+    /// Perform the bounded request and return the complete response.
+    fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError>;
+}

@@ -3,31 +3,12 @@ use std::collections::VecDeque;
 
 use crate::execution::MAX_VIRTUAL_NANOS;
 use crate::surface::Point;
+pub use kilox_host::{KeyInput, PointerInput, TimedInput};
 const MAX_PENDING: usize = 128;
 const HEADER_BYTES: usize = 8 + 2;
 const KEY_BYTES: usize = 8 + 1 + 4;
 const POINTER_BYTES: usize = KEY_BYTES + 4;
 pub(super) const MAX_WIRE_BYTES: usize = HEADER_BYTES + MAX_PENDING * POINTER_BYTES;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyInput {
-    Pressed(i32),
-    Released(i32),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TimedInput {
-    pub at_nanos: u64,
-    pub key: KeyInput,
-}
-
-/// A host pointer transition in logical Canvas coordinates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PointerInput {
-    Pressed(Point),
-    Dragged(Point),
-    Released(Point),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InputEvent {

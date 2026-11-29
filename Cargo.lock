@@ -284,10 +284,19 @@ dependencies = [
 name = "kilox"
 version = "0.1.0"
 dependencies = [
- "miniz_oxide 0.9.1",
- "png",
+ "kilox-classfile",
+ "kilox-graphics",
+ "kilox-host",
  "rawzip",
  "sha2",
+]
+
+[[package]]
+name = "kilox-classfile"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "rawzip",
 ]
 
 [[package]]
@@ -297,6 +306,19 @@ dependencies = [
  "kilox",
  "minifb",
 ]
+
+[[package]]
+name = "kilox-graphics"
+version = "0.1.0"
+dependencies = [
+ "kilox-host",
+ "png",
+ "rawzip",
+]
+
+[[package]]
+name = "kilox-host"
+version = "0.1.0"
 
 [[package]]
 name = "lazy_static"

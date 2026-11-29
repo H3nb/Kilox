@@ -1,5 +1,11 @@
 [workspace]
-members = [".", "crates/kilox-desktop"]
+members = [
+    ".",
+    "crates/kilox-classfile",
+    "crates/kilox-host",
+    "crates/kilox-graphics",
+    "crates/kilox-desktop",
+]
 resolver = "2"
 
 [package]
@@ -11,10 +17,11 @@ description = "Kilox: experimental, host-independent Java ME VM research core"
 publish = false
 
 [dependencies]
-miniz_oxide = { version = "0.9.1", default-features = false }
+kilox-classfile = { path = "crates/kilox-classfile" }
+kilox-host = { path = "crates/kilox-host" }
+kilox-graphics = { path = "crates/kilox-graphics" }
 rawzip = { version = "0.5.2", default-features = false }
 sha2 = { version = "0.11.1", default-features = false }
-png = { version = "=0.18.1", default-features = false }
 
 [dev-dependencies]
 rawzip = { version = "0.5.2", default-features = false, features = ["std"] }

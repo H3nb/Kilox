@@ -1,0 +1,9 @@
+[package]
+name = "kilox-host"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Host-neutral surface, presentation, input, network, and platform contracts for Kilox"
+publish = false
+
+[dependencies]

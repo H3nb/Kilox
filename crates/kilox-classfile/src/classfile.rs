@@ -9,7 +9,7 @@
 /// not a limit imposed by the Java class-file specification.
 pub const MAX_CLASS_BYTES: usize = 16 * 1024 * 1024;
 
-pub(crate) fn is_supported_version(major: u16, minor: u16) -> bool {
+pub fn is_supported_version(major: u16, minor: u16) -> bool {
     major == 45 || ((46..=48).contains(&major) && minor == 0)
 }
 

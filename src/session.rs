@@ -9,6 +9,10 @@ mod resource_streams;
 mod timeline;
 mod wall_clock;
 pub use crate::execution::{CallbackArgument, CallbackEntry};
+pub use kilox_host::{
+    HttpRequest, HttpResponse, HttpTransport, HttpTransportError, PlatformRequest,
+    PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,
+};
 pub use midlet::{
     MidletError, MidletFault, MidletHeapProfile, MidletOperation, MidletPackageError,
     MidletRuntime, MidletState,
@@ -22,7 +26,6 @@ pub(crate) use timeline::InputEvent;
 pub use timeline::{KeyInput, PointerInput, SessionTimeline, TimedInput, TimelineError};
 
 use std::borrow::Cow;
-use std::time::Instant;
 
 use sha2::{Digest, Sha256};
 
@@ -87,95 +90,6 @@ pub enum SessionError {
 
 /// One bounded HTTP request issued by a guest `HttpConnection`.
 ///
-/// The host adapter must enforce both `deadline` and `max_response_bytes` while
-/// using its own transport, must release all native resources before returning,
-/// and must not re-enter the VM. This value is transient and is never
-/// checkpointed. A restored checkpoint taken before the response was committed
-/// can repeat the GET if the process stopped after the server received it.
-#[derive(Debug)]
-pub struct HttpRequest {
-    pub method: &'static str,
-    pub url: String,
-    pub max_response_bytes: usize,
-    pub deadline: Instant,
-}
-
-/// Fully buffered, native-resource-free HTTP response returned to the VM.
-/// Response header fields are not exposed by this experimental bridge.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HttpResponse {
-    /// `None` represents a response whose status line could not be parsed.
-    pub status_code: Option<u16>,
-    pub status_message: Option<String>,
-    pub body: Vec<u8>,
-}
-
-/// Failure reported by an explicitly attached HTTP transport.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HttpTransportError {
-    /// The host policy denied this request.
-    Denied,
-    /// The host transport reached its configured deadline.
-    TimedOut,
-    /// A transport or protocol error occurred.
-    Failed,
-}
-
-/// Explicit host-provided HTTP transport. There is no ambient network fallback.
-/// The VM records a completed response in guest state, so restoring a checkpoint
-/// taken after that point does not repeat the request. Exactly-once server-side
-/// effects are not guaranteed if an earlier checkpoint is restored.
-pub trait HttpTransport {
-    /// Perform the bounded request and return the complete response.
-    fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError>;
-}
-
-/// Whether the platform may handle a request while the MIDlet suite remains active.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlatformRequestDisposition {
-    Concurrent,
-    AfterMidletExit,
-}
-
-/// A guest request awaiting an explicit host decision.
-///
-/// `url` contains the exact Java UTF-16 code units. A host adapter can convert
-/// well-formed values to its native URL representation after authorization.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlatformRequest {
-    pub sequence: u64,
-    pub url: Box<[u16]>,
-    pub disposition: PlatformRequestDisposition,
-}
-
-/// A nonblocking host ingress for guest platform requests.
-///
-/// Classification must be side-effect-free. Classification, concurrent
-/// handoff and cancellation must return promptly and must not re-enter the VM.
-/// Handoff delivers a request to host-owned permission handling; it must not
-/// perform the requested external action. The adapter must require explicit
-/// user acknowledgment before acting. Concurrent requests are handed off one
-/// by one and are not retained in a VM-owned queue.
-pub trait PlatformRequestPolicy {
-    /// Return `None` when no attached platform adapter can handle these URL units.
-    fn classify(&self, url: &[u16]) -> Option<PlatformRequestDisposition>;
-
-    /// Delivers one supported concurrent request to host-owned permission handling.
-    /// This confirms ingress, not user consent. Return false only when the
-    /// adapter could not accept the handoff.
-    fn submit_concurrent_request(&self, request: &PlatformRequest) -> bool;
-
-    /// Cancels outstanding host-side permission prompts that have not been accepted.
-    fn cancel_pending_requests(&self);
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlatformRequestError {
-    NoPendingRequest,
-    StaleRequest,
-    MidletNotExited,
-}
-
 /// An isolated scheduler, raster, records and input timeline backed by one JAR.
 ///
 /// Package reads and raster operations are available to the embedding host.
@@ -376,7 +290,7 @@ impl<'a> HeadlessSession<'a> {
                 let mut identity = Sha256::new();
                 identity.update(b"kilox-midlet-checkpoint-identity-v1\0");
                 identity.update(package_digest);
-                app_properties.update_descriptor_fingerprint(&mut identity);
+                app_properties.feed_descriptor_fingerprint(|bytes| identity.update(bytes));
                 identity.finalize().into()
             } else {
                 package_digest
