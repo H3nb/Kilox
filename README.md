@@ -7,20 +7,28 @@ The goal is a clean, modular VM core that can power **desktop, mobile, and CLI h
 ## Project Status (on `dev`)
 
 - **Core VM & MIDP runtime (functional, currently undergoing modularization):** Parses JAR/JAD packages and `.class` files, verifies legacy CLDC `StackMap` frames, executes typed bytecode with GC and virtual threading, renders offscreen LCDUI/Canvas/Sprite/PNG/Unifont graphics, and supports bounded RMS, HTTP, and media primitives.
-- **Current priority:** Ship a minimal Windows desktop runner (`kilox-desktop`) so MIDlets can be opened and played visually, then split the legacy `src/execution.rs` monolith into a multi-crate Cargo workspace and transition pure-Java standard libraries to clean-room `classlib/` Java sources.
+- **Desktop runner (`crates/kilox-desktop`):** Opens `.jar` (and optional `.jad`) MIDlets in a native desktop window with scaled nearest-neighbor output, keyboard/softkey/pointer controls, and headless `--smoke-ticks` testing.
+- **Next priority:** Split the legacy `src/execution.rs` monolith into a multi-crate Cargo workspace (`kilox-classfile`, `kilox-vm`, `kilox-midp`, `kilox-host`) and transition pure-Java standard libraries to clean-room `classlib/` Java sources.
 
 ## Quick Commands
 
 ```sh
-# Format check
+# Run a MIDlet JAR in the desktop window
+cargo run -p kilox-desktop -- path/to/game.jar
+
+# Try a bundled demo fixture immediately (Form + Command)
+cargo run -p kilox-desktop -- tests/fixtures/lcdui-form-command-48_0.jar
+
+# Run headless smoke test without opening a window
+cargo run -p kilox-desktop -- tests/fixtures/lcdui-form-command-48_0.jar --smoke-ticks 10
+
+# Format & lint check
 cargo fmt --all -- --check
+cargo clippy --locked -p kilox-desktop --all-targets -- -D warnings
 
 # Focused tests
+cargo test --locked -p kilox-desktop
 cargo test --locked --test surface_tests --test presentation_tests --test session_tests
-
-# Full validation
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
 ```
 
 ## Documentation

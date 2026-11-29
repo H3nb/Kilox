@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Command-line configuration for the Kilox desktop runner.
+
+use std::path::PathBuf;
+
+use kilox::session::MidletHeapProfile;
+
+pub const DEFAULT_WIDTH: u32 = 240;
+pub const DEFAULT_HEIGHT: u32 = 320;
+pub const DEFAULT_SCALE: u32 = 2;
+pub const DEFAULT_FPS: u32 = 60;
+pub const DEFAULT_STEP_BUDGET: usize = 50_000;
+
+#[derive(Debug, Clone)]
+pub struct RunConfig {
+    pub jar_path: PathBuf,
+    pub jad_path: Option<PathBuf>,
+    pub midlet_number: u16,
+    pub main_class: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub scale: u32,
+    pub fps: u32,
+    pub step_budget: usize,
+    pub heap_profile: MidletHeapProfile,
+    pub smoke_ticks: Option<u32>,
+    pub dump_ppm: Option<PathBuf>,
+}
+
+pub fn usage() -> &'static str {
+    "Usage: kilox-desktop <path/to/app.jar> [options]\n\
+     \n\
+     Options:\n\
+       --jad <path>         Optional JAD descriptor file\n\
+       --midlet <N>         1-based MIDlet-N entry from manifest/JAD (default: 1)\n\
+       --class <Name>       Launch a MIDlet class directly without manifest MIDlet-N\n\
+       --width <px>         Logical screen width (default: 240)\n\
+       --height <px>        Logical screen height (default: 320)\n\
+       --scale <factor>     Integer window scale 1..=8 (default: 2)\n\
+       --fps <hz>           Target frame rate 1..=120 (default: 60)\n\
+       --budget <steps>     Max VM steps per frame (default: 50000)\n\
+       --heap <profile>     Heap profile: legacy | expanded | large (default: large)\n\
+       --smoke-ticks <N>    Run N ticks headless without opening a window\n\
+       --dump-ppm <path>    Save the final screen frame as a binary PPM (P6) image\n\
+       -h, --help           Show this help message\n\
+     \n\
+     Controls (Window Mode):\n\
+       Arrows / WASD        D-pad (Up / Down / Left / Right)\n\
+       Enter / Space / Z    Fire / Select\n\
+       0-9, *, #            Numeric keypad ([ / - for *, ] / = for #)\n\
+       Q / F1               Left softkey (activates first visible MIDP command)\n\
+       E / F2               Right softkey (activates second visible MIDP command)\n\
+       X / C                Game C / Game D\n\
+       Mouse Left           Pointer press / drag / release on Canvas\n\
+       P                    Pause / Resume VM execution\n\
+       Esc                  Quit"
+}
+
+impl RunConfig {
+    pub fn parse<I>(args: I) -> Result<Option<Self>, String>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        let mut iter = args.into_iter();
+        let mut jar_path: Option<PathBuf> = None;
+        let mut jad_path: Option<PathBuf> = None;
+        let mut midlet_number = 1u16;
+        let mut main_class: Option<String> = None;
+        let mut width = DEFAULT_WIDTH;
+        let mut height = DEFAULT_HEIGHT;
+        let mut scale = DEFAULT_SCALE;
+        let mut fps = DEFAULT_FPS;
+        let mut step_budget = DEFAULT_STEP_BUDGET;
+        let mut heap_profile = MidletHeapProfile::Large;
+        let mut smoke_ticks: Option<u32> = None;
+        let mut dump_ppm: Option<PathBuf> = None;
+
+        while let Some(arg) = iter.next() {
+            match arg.as_str() {
+                "-h" | "--help" => return Ok(None),
+                "--jad" => {
+                    let value = next_value(&mut iter, "--jad")?;
+                    jad_path = Some(PathBuf::from(value));
+                }
+                "--midlet" => {
+                    let value = next_value(&mut iter, "--midlet")?;
+                    midlet_number = parse_positive_u16(&value, "--midlet")?;
+                }
+                "--class" => {
+                    let value = next_value(&mut iter, "--class")?;
+                    main_class = Some(value.replace('.', "/"));
+                }
+                "--width" => {
+                    let value = next_value(&mut iter, "--width")?;
+                    width = parse_range_u32(&value, "--width", 1, 1024)?;
+                }
+                "--height" => {
+                    let value = next_value(&mut iter, "--height")?;
+                    height = parse_range_u32(&value, "--height", 1, 1024)?;
+                }
+                "--scale" => {
+                    let value = next_value(&mut iter, "--scale")?;
+                    scale = parse_range_u32(&value, "--scale", 1, 8)?;
+                }
+                "--fps" => {
+                    let value = next_value(&mut iter, "--fps")?;
+                    fps = parse_range_u32(&value, "--fps", 1, 120)?;
+                }
+                "--budget" => {
+                    let value = next_value(&mut iter, "--budget")?;
+                    step_budget = parse_range_usize(&value, "--budget", 100, 65_536)?;
+                }
+                "--heap" => {
+                    let value = next_value(&mut iter, "--heap")?;
+                    heap_profile = match value.to_ascii_lowercase().as_str() {
+                        "legacy" => MidletHeapProfile::Legacy,
+                        "expanded" => MidletHeapProfile::Expanded,
+                        "large" => MidletHeapProfile::Large,
+                        _ => {
+                            return Err(format!(
+                                "invalid --heap '{value}': expected legacy, expanded, or large"
+                            ));
+                        }
+                    };
+                }
+                "--smoke-ticks" => {
+                    let value = next_value(&mut iter, "--smoke-ticks")?;
+                    smoke_ticks = Some(parse_range_u32(&value, "--smoke-ticks", 1, 100_000)?);
+                }
+                "--dump-ppm" => {
+                    let value = next_value(&mut iter, "--dump-ppm")?;
+                    dump_ppm = Some(PathBuf::from(value));
+                }
+                flag if flag.starts_with('-') => {
+                    return Err(format!("unknown option '{flag}'\n\n{}", usage()));
+                }
+                positional => {
+                    if jar_path.is_some() {
+                        return Err(format!("unexpected extra argument '{positional}'"));
+                    }
+                    jar_path = Some(PathBuf::from(positional));
+                }
+            }
+        }
+
+        let Some(jar_path) = jar_path else {
+            return Err(format!("missing path to .jar file\n\n{}", usage()));
+        };
+
+        Ok(Some(Self {
+            jar_path,
+            jad_path,
+            midlet_number,
+            main_class,
+            width,
+            height,
+            scale,
+            fps,
+            step_budget,
+            heap_profile,
+            smoke_ticks,
+            dump_ppm,
+        }))
+    }
+}
+
+fn next_value<I: Iterator<Item = String>>(iter: &mut I, flag: &str) -> Result<String, String> {
+    iter.next()
+        .ok_or_else(|| format!("missing value for {flag}"))
+}
+
+fn parse_positive_u16(raw: &str, flag: &str) -> Result<u16, String> {
+    let parsed: u16 = raw
+        .parse()
+        .map_err(|_| format!("invalid integer for {flag}: '{raw}'"))?;
+    if parsed == 0 {
+        return Err(format!("{flag} must be >= 1"));
+    }
+    Ok(parsed)
+}
+
+fn parse_range_u32(raw: &str, flag: &str, min: u32, max: u32) -> Result<u32, String> {
+    let parsed: u32 = raw
+        .parse()
+        .map_err(|_| format!("invalid integer for {flag}: '{raw}'"))?;
+    if !(min..=max).contains(&parsed) {
+        return Err(format!("{flag} must be between {min} and {max}"));
+    }
+    Ok(parsed)
+}
+
+fn parse_range_usize(raw: &str, flag: &str, min: usize, max: usize) -> Result<usize, String> {
+    let parsed: usize = raw
+        .parse()
+        .map_err(|_| format!("invalid integer for {flag}: '{raw}'"))?;
+    if !(min..=max).contains(&parsed) {
+        return Err(format!("{flag} must be between {min} and {max}"));
+    }
+    Ok(parsed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_defaults_and_overrides() {
+        let cfg = RunConfig::parse([
+            "demo.jar".into(),
+            "--width".into(),
+            "176".into(),
+            "--height".into(),
+            "208".into(),
+            "--scale".into(),
+            "3".into(),
+            "--class".into(),
+            "com.example.DemoMidlet".into(),
+            "--heap".into(),
+            "expanded".into(),
+            "--smoke-ticks".into(),
+            "10".into(),
+        ])
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(cfg.jar_path, PathBuf::from("demo.jar"));
+        assert_eq!(cfg.width, 176);
+        assert_eq!(cfg.height, 208);
+        assert_eq!(cfg.scale, 3);
+        assert_eq!(cfg.main_class.as_deref(), Some("com/example/DemoMidlet"));
+        assert_eq!(cfg.heap_profile, MidletHeapProfile::Expanded);
+        assert_eq!(cfg.smoke_ticks, Some(10));
+    }
+
+    #[test]
+    fn help_returns_none() {
+        assert!(RunConfig::parse(["--help".into()]).unwrap().is_none());
+    }
+}

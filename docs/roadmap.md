@@ -11,16 +11,12 @@ Development is organized around **concrete, observable milestones** rather than 
 - Archive historical prototyping logs and specs into `docs/archive/`.
 - Establish lean, clear living docs and updated [AGENTS.md](../AGENTS.md) rules.
 
-## Phase 2 — Minimal Desktop Runner (`kilox-desktop`) (Current)
-- Build a lightweight Windows desktop executable on top of the existing `MidletRuntime`.
-- Capabilities:
-  - Open a `.jar` (and optional `.jad`) from command-line arguments.
-  - Display the emulated logical screen scaled cleanly in a native window.
-  - Map desktop keyboard keys (arrows, Enter/Space, `0`–`9`, `*`/`#`, softkeys `Q`/`E`, pause `P`) and mouse clicks to MIDP key/pointer/command events.
-  - Print clear diagnostics in the console when a MIDlet requests an unimplemented API or hits a fault.
-- Acceptance: Launch and visually interact with bundled Canvas/Form/Sprite MIDlet fixtures on Windows.
+## Phase 2 — Minimal Desktop Runner (`kilox-desktop`) (Done)
+- Built `crates/kilox-desktop` as a separate workspace crate on top of `MidletRuntime` and `Presentation`.
+- Supports manifest-based `.jar`/`.jad` launch (`--midlet`, `--jad`) and direct `--class` launch, scaled desktop window output, MIDP keyboard/softkey/pointer input, pause (`P`), and headless `--smoke-ticks` / `--dump-ppm` diagnostics.
+- Verified on bundled Form, Canvas, GameCanvas, and GraphicsDrawing MIDlet fixtures.
 
-## Phase 3 — Modular Refactor & Cargo Workspace
+## Phase 3 — Modular Refactor & Cargo Workspace (Next)
 - Split `src/execution.rs` (28k+ lines) into cohesive submodules (< 800 lines each) with existing tests green.
 - Decouple and retire the 91-version checkpoint matrix so new features do not carry serialization boilerplate.
 - Reorganize into multi-crate workspace: `kilox-classfile`, `kilox-vm`, `kilox-midp`, `kilox-host`, `kilox-desktop`.

@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/kilox-desktop"]
+resolver = "2"
+
 [package]
 name = "kilox"
 version = "0.1.0"

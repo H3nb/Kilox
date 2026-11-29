@@ -1,0 +1,11 @@
+[package]
+name = "kilox-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Minimal desktop runner for the Kilox Java ME VM"
+publish = false
+
+[dependencies]
+kilox = { path = "../.." }
+minifb = "0.29.0"
