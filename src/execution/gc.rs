@@ -686,8 +686,11 @@ impl IntMachine {
                 marker.object(id)?;
             }
             match context.blocked {
-                Some(SchedulerBlock::Monitor(id)) => marker.object(id)?,
-                Some(SchedulerBlock::ServiceRepaints(id)) => marker.object(id)?,
+                Some(SchedulerBlock::Monitor(id))
+                | Some(SchedulerBlock::ObjectWait { object: id, .. })
+                | Some(SchedulerBlock::ObjectWaitReacquire { object: id, .. })
+                | Some(SchedulerBlock::ThreadJoin { thread: id, .. })
+                | Some(SchedulerBlock::ServiceRepaints(id)) => marker.object(id)?,
                 _ => {}
             }
         }
@@ -713,6 +716,7 @@ impl IntMachine {
             ]
             .into_iter()
             .flatten()
+            .chain(ui.serial_runnables.iter().copied())
             {
                 marker.object(id)?;
             }

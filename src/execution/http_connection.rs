@@ -116,8 +116,22 @@ pub(super) enum Call {
     GetPort,
     GetRequestMethod,
     SetRequestMethod,
+    GetRequestProperty,
+    SetRequestProperty,
     GetResponseCode,
     GetResponseMessage,
+    GetType,
+    GetEncoding,
+    GetHeaderFieldName,
+    GetHeaderFieldIndex,
+    GetHeaderFieldInt,
+    GetHeaderFieldDate,
+    GetHeaderFieldKey,
+    GetExpiration,
+    GetDate,
+    GetLastModified,
+    OpenOutputStream,
+    OpenDataOutputStream,
     StreamRead,
     StreamReadRange,
     StreamAvailable,
@@ -165,8 +179,30 @@ impl Call {
                 (b"getPort", b"()I") => Self::GetPort,
                 (b"getRequestMethod", b"()Ljava/lang/String;") => Self::GetRequestMethod,
                 (b"setRequestMethod", b"(Ljava/lang/String;)V") => Self::SetRequestMethod,
+                (b"getRequestProperty", b"(Ljava/lang/String;)Ljava/lang/String;") => {
+                    Self::GetRequestProperty
+                }
+                (b"setRequestProperty", b"(Ljava/lang/String;Ljava/lang/String;)V") => {
+                    Self::SetRequestProperty
+                }
                 (b"getResponseCode", b"()I") => Self::GetResponseCode,
                 (b"getResponseMessage", b"()Ljava/lang/String;") => Self::GetResponseMessage,
+                (b"getType", b"()Ljava/lang/String;") => Self::GetType,
+                (b"getEncoding", b"()Ljava/lang/String;") => Self::GetEncoding,
+                (b"getHeaderField", b"(Ljava/lang/String;)Ljava/lang/String;") => {
+                    Self::GetHeaderFieldName
+                }
+                (b"getHeaderField", b"(I)Ljava/lang/String;") => Self::GetHeaderFieldIndex,
+                (b"getHeaderFieldInt", b"(Ljava/lang/String;I)I") => Self::GetHeaderFieldInt,
+                (b"getHeaderFieldDate", b"(Ljava/lang/String;J)J") => Self::GetHeaderFieldDate,
+                (b"getHeaderFieldKey", b"(I)Ljava/lang/String;") => Self::GetHeaderFieldKey,
+                (b"getExpiration", b"()J") => Self::GetExpiration,
+                (b"getDate", b"()J") => Self::GetDate,
+                (b"getLastModified", b"()J") => Self::GetLastModified,
+                (b"openOutputStream", b"()Ljava/io/OutputStream;") => Self::OpenOutputStream,
+                (b"openDataOutputStream", b"()Ljava/io/DataOutputStream;") => {
+                    Self::OpenDataOutputStream
+                }
                 _ => return None,
             });
         }
@@ -219,7 +255,13 @@ impl Call {
             Self::OpenDefault => &[Ref(ClassId::String)],
             Self::OpenMode => &[Ref(ClassId::String), Int],
             Self::OpenModeTimeout => &[Ref(ClassId::String), Int, Int],
-            Self::SetRequestMethod => &[Ref(ClassId::String)],
+            Self::SetRequestMethod | Self::GetRequestProperty | Self::GetHeaderFieldName => {
+                &[Ref(ClassId::String)]
+            }
+            Self::SetRequestProperty => &[Ref(ClassId::String), Ref(ClassId::String)],
+            Self::GetHeaderFieldIndex | Self::GetHeaderFieldKey => &[Int],
+            Self::GetHeaderFieldInt => &[Ref(ClassId::String), Int],
+            Self::GetHeaderFieldDate => &[Ref(ClassId::String), Long],
             Self::StreamReadRange => &[Ref(ClassId::ByteArray), Int, Int],
             Self::StreamSkip => &[Long],
             Self::StreamMark => &[Int],
@@ -233,7 +275,13 @@ impl Call {
             Self::OpenDefault | Self::OpenMode | Self::OpenModeTimeout => Ref(CONNECTION),
             Self::OpenInputStream => Ref(ClassId::InputStream),
             Self::OpenDataInputStream => Ref(ClassId::DataInputStream),
-            Self::GetLength => Long,
+            Self::OpenOutputStream => Ref(ClassId::OutputStream),
+            Self::OpenDataOutputStream => Ref(ClassId::DataOutputStream),
+            Self::GetLength
+            | Self::GetHeaderFieldDate
+            | Self::GetExpiration
+            | Self::GetDate
+            | Self::GetLastModified => Long,
             Self::GetUrl
             | Self::GetProtocol
             | Self::GetHost
@@ -241,9 +289,16 @@ impl Call {
             | Self::GetRef
             | Self::GetQuery
             | Self::GetRequestMethod
-            | Self::GetResponseMessage => Ref(ClassId::String),
+            | Self::GetRequestProperty
+            | Self::GetResponseMessage
+            | Self::GetType
+            | Self::GetEncoding
+            | Self::GetHeaderFieldName
+            | Self::GetHeaderFieldIndex
+            | Self::GetHeaderFieldKey => Ref(ClassId::String),
             Self::GetPort
             | Self::GetResponseCode
+            | Self::GetHeaderFieldInt
             | Self::StreamRead
             | Self::StreamReadRange
             | Self::StreamAvailable
@@ -251,6 +306,7 @@ impl Call {
             Self::StreamSkip => Long,
             Self::Close
             | Self::SetRequestMethod
+            | Self::SetRequestProperty
             | Self::StreamMark
             | Self::StreamReset
             | Self::StreamClose => return None,
@@ -266,12 +322,23 @@ impl Call {
                 | Self::OpenDataInputStream
                 | Self::GetResponseCode
                 | Self::GetResponseMessage
+                | Self::GetHeaderFieldName
+                | Self::GetHeaderFieldIndex
+                | Self::GetHeaderFieldInt
+                | Self::GetHeaderFieldDate
+                | Self::GetHeaderFieldKey
+                | Self::GetExpiration
+                | Self::GetDate
+                | Self::GetLastModified
         );
         if io
             && (connect
                 || matches!(
                     self,
                     Self::SetRequestMethod
+                        | Self::SetRequestProperty
+                        | Self::OpenOutputStream
+                        | Self::OpenDataOutputStream
                         | Self::StreamRead
                         | Self::StreamReadRange
                         | Self::StreamAvailable
@@ -296,7 +363,9 @@ impl Call {
             | Self::GetQuery
             | Self::GetProtocol
             | Self::GetPort => class == ClassId::NullPointerException,
-            Self::SetRequestMethod => class == ClassId::NullPointerException,
+            Self::SetRequestMethod | Self::SetRequestProperty => {
+                class == ClassId::NullPointerException
+            }
             Self::StreamReadRange => {
                 class == ClassId::NullPointerException
                     || class == ClassId::IndexOutOfBoundsException
@@ -537,8 +606,28 @@ fn http_implementation_methods() -> Vec<MethodDeclaration> {
         (b"getPort", b"()I"),
         (b"getRequestMethod", b"()Ljava/lang/String;"),
         (b"setRequestMethod", b"(Ljava/lang/String;)V"),
+        (
+            b"getRequestProperty",
+            b"(Ljava/lang/String;)Ljava/lang/String;",
+        ),
+        (
+            b"setRequestProperty",
+            b"(Ljava/lang/String;Ljava/lang/String;)V",
+        ),
         (b"getResponseCode", b"()I"),
         (b"getResponseMessage", b"()Ljava/lang/String;"),
+        (b"getType", b"()Ljava/lang/String;"),
+        (b"getEncoding", b"()Ljava/lang/String;"),
+        (b"getHeaderField", b"(Ljava/lang/String;)Ljava/lang/String;"),
+        (b"getHeaderField", b"(I)Ljava/lang/String;"),
+        (b"getHeaderFieldInt", b"(Ljava/lang/String;I)I"),
+        (b"getHeaderFieldDate", b"(Ljava/lang/String;J)J"),
+        (b"getHeaderFieldKey", b"(I)Ljava/lang/String;"),
+        (b"getExpiration", b"()J"),
+        (b"getDate", b"()J"),
+        (b"getLastModified", b"()J"),
+        (b"openOutputStream", b"()Ljava/io/OutputStream;"),
+        (b"openDataOutputStream", b"()Ljava/io/DataOutputStream;"),
     ]
     .into_iter()
     .map(|(name, descriptor)| method(name, descriptor, 0x0001))
@@ -801,62 +890,10 @@ pub(super) fn open_call(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<
 }
 
 pub(super) fn unsupported_member(
-    owner: &[u8],
-    name: &[u8],
-    descriptor: &[u8],
+    _owner: &[u8],
+    _name: &[u8],
+    _descriptor: &[u8],
 ) -> Option<&'static str> {
-    let content_connection = owner == CONTENT_CONNECTION_NAME || owner == HTTP_CONNECTION_NAME;
-    let http_connection = owner == HTTP_CONNECTION_NAME;
-    let output_connection = owner == OUTPUT_CONNECTION_NAME
-        || owner == STREAM_CONNECTION_NAME
-        || owner == HTTP_CONNECTION_NAME;
-
-    if content_connection
-        && matches!(
-            (name, descriptor),
-            (b"getType", b"()Ljava/lang/String;") | (b"getEncoding", b"()Ljava/lang/String;")
-        )
-    {
-        return Some("HTTP response content metadata is unsupported");
-    }
-    if http_connection
-        && matches!(
-            (name, descriptor),
-            (
-                b"getRequestProperty",
-                b"(Ljava/lang/String;)Ljava/lang/String;"
-            ) | (
-                b"setRequestProperty",
-                b"(Ljava/lang/String;Ljava/lang/String;)V"
-            )
-        )
-    {
-        return Some("HTTP request properties are unsupported");
-    }
-    if http_connection
-        && matches!(
-            (name, descriptor),
-            (b"getHeaderField", b"(Ljava/lang/String;)Ljava/lang/String;")
-                | (b"getHeaderField", b"(I)Ljava/lang/String;")
-                | (b"getHeaderFieldInt", b"(Ljava/lang/String;I)I")
-                | (b"getHeaderFieldDate", b"(Ljava/lang/String;J)J")
-                | (b"getHeaderFieldKey", b"(I)Ljava/lang/String;")
-                | (b"getExpiration", b"()J")
-                | (b"getDate", b"()J")
-                | (b"getLastModified", b"()J")
-        )
-    {
-        return Some("HTTP response headers are unsupported");
-    }
-    if output_connection
-        && matches!(
-            (name, descriptor),
-            (b"openOutputStream", b"()Ljava/io/OutputStream;")
-                | (b"openDataOutputStream", b"()Ljava/io/DataOutputStream;")
-        )
-    {
-        return Some("HTTP output streams are unsupported");
-    }
     None
 }
 
@@ -1171,7 +1208,7 @@ mod tests {
     };
 
     #[test]
-    fn unsupported_http_metadata_is_rejected_during_preparation() {
+    fn http_metadata_methods_are_admitted_during_preparation() {
         let archive = crate::archive::PackageArchive::open(include_bytes!(
             "../../tests/fixtures/midp-http-get-45_3.jar"
         ))
@@ -1198,52 +1235,41 @@ mod tests {
             ),
             (b"HttpGetProof", b"observer", b"()I"),
         ];
-        let error = super::IntProgram::prepare_class_bundle_inner(
+        assert!(super::IntProgram::prepare_class_bundle_inner(
             [(class.as_slice(), None)].into_iter(),
             &roots,
             &[],
             super::BundleMode::Session,
         )
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            super::ReferenceProgramError::Prepare(super::PrepareError {
-                kind: super::PrepareErrorKind::UnsupportedMethod(
-                    "HTTP response content metadata is unsupported"
-                ),
-                ..
-            })
-        ));
+        .is_ok());
     }
 
     #[test]
-    fn unsupported_member_classifier_keeps_the_get_subset_explicit() {
-        for (owner, name, descriptor, reason) in [
+    fn http_metadata_and_property_members_are_accepted() {
+        for (owner, name, descriptor) in [
             (
                 CONTENT_CONNECTION_NAME,
                 b"getType".as_slice(),
                 b"()Ljava/lang/String;".as_slice(),
-                "HTTP response content metadata is unsupported",
             ),
             (
                 HTTP_CONNECTION_NAME,
                 b"getHeaderField".as_slice(),
                 b"(Ljava/lang/String;)Ljava/lang/String;".as_slice(),
-                "HTTP response headers are unsupported",
             ),
             (
                 HTTP_CONNECTION_NAME,
                 b"getRequestProperty".as_slice(),
                 b"(Ljava/lang/String;)Ljava/lang/String;".as_slice(),
-                "HTTP request properties are unsupported",
+            ),
+            (
+                HTTP_CONNECTION_NAME,
+                b"getResponseCode".as_slice(),
+                b"()I".as_slice(),
             ),
         ] {
-            assert_eq!(unsupported_member(owner, name, descriptor), Some(reason));
+            assert_eq!(unsupported_member(owner, name, descriptor), None);
         }
-        assert_eq!(
-            unsupported_member(HTTP_CONNECTION_NAME, b"getResponseCode", b"()I"),
-            None
-        );
     }
 
     #[test]
@@ -1521,6 +1547,29 @@ fn step_connection(
         }
         return finish_call(machine, current, start, None);
     }
+    if call == Call::SetRequestProperty {
+        let key = machine.frames[current].stack[start + 1];
+        if key == Value::Null {
+            return machine.throw_implicit_exception(
+                ClassId::NullPointerException,
+                pc,
+                owns_monitor,
+            );
+        }
+        if state != STATE_SETUP {
+            return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
+        }
+        return finish_call(machine, current, start, None);
+    }
+    if matches!(
+        call,
+        Call::GetRequestProperty | Call::GetType | Call::GetEncoding
+    ) {
+        return finish_call(machine, current, start, Some(Value::Null));
+    }
+    if matches!(call, Call::OpenOutputStream | Call::OpenDataOutputStream) {
+        return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
+    }
     let connection_closed = state == STATE_CLOSED;
     if matches!(
         call,
@@ -1529,6 +1578,14 @@ fn step_connection(
             | Call::OpenDataInputStream
             | Call::GetResponseCode
             | Call::GetResponseMessage
+            | Call::GetHeaderFieldName
+            | Call::GetHeaderFieldIndex
+            | Call::GetHeaderFieldInt
+            | Call::GetHeaderFieldDate
+            | Call::GetHeaderFieldKey
+            | Call::GetExpiration
+            | Call::GetDate
+            | Call::GetLastModified
     ) {
         if connection_closed {
             return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
@@ -1557,6 +1614,20 @@ fn step_connection(
                 .copied()
                 .unwrap_or(Value::Null);
             finish_call(machine, current, start, Some(value))
+        }
+        Call::GetHeaderFieldName | Call::GetHeaderFieldIndex | Call::GetHeaderFieldKey => {
+            finish_call(machine, current, start, Some(Value::Null))
+        }
+        Call::GetHeaderFieldInt => {
+            let default_value = machine.frames[current].stack[start + 2];
+            finish_call(machine, current, start, Some(default_value))
+        }
+        Call::GetHeaderFieldDate => {
+            let default_value = machine.frames[current].stack[start + 2];
+            finish_call(machine, current, start, Some(default_value))
+        }
+        Call::GetExpiration | Call::GetDate | Call::GetLastModified => {
+            finish_call(machine, current, start, Some(Value::Long(0)))
         }
         Call::OpenInputStream | Call::OpenDataInputStream => {
             let fields = match heap_object(&machine.objects, receiver)

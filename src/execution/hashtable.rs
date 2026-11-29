@@ -60,6 +60,8 @@ pub(super) enum Action {
     Missing(Lookup),
     NeedsGrowth,
     Rehash,
+    Keys,
+    Elements,
 }
 
 impl Action {
@@ -69,6 +71,7 @@ impl Action {
                 Some(ValueType::Int)
             }
             Self::Candidate => Some(ValueType::Reference(ClassId::Object)),
+            Self::Keys | Self::Elements => Some(ValueType::Reference(ClassId::Enumeration)),
             Self::Found(lookup) | Self::Missing(lookup) => Some(lookup.result()),
             _ => None,
         }
@@ -83,24 +86,47 @@ impl Action {
     }
 }
 
+pub(super) fn references_enumeration(classes: &[ClassFile<'_>]) -> bool {
+    form::references(classes, &[NAME])
+        && classes.iter().any(|class| {
+            class.constant_pool.iter().any(|entry| {
+                let Constant::NameAndType {
+                    name_index,
+                    descriptor_index,
+                } = entry
+                else {
+                    return false;
+                };
+                matches!(
+                    class.utf8_bytes(*name_index),
+                    Some(b"keys") | Some(b"elements")
+                ) && class.utf8_bytes(*descriptor_index) == Some(b"()Ljava/util/Enumeration;")
+            })
+        })
+}
+
 pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
     if !form::references(classes, &[NAME]) {
         return;
     }
+    let with_enum = references_enumeration(classes);
     environment.by_name.insert(NAME.to_vec(), CLASS);
-    let methods = [
-        (b"<init>".as_slice(), b"()V".as_slice(), 1),
+    let mut methods: Vec<(&[u8], &[u8], u16)> = vec![
+        (b"<init>", b"()V", 1),
         (b"<init>", b"(I)V", 1),
         (b"size", b"()I", 1),
         (b"isEmpty", b"()Z", 1),
         (b"clear", b"()V", 1),
         (b"rehash", b"()V", 4),
-    ]
-    .into_iter()
-    .chain(Lookup::ALL.into_iter().map(|lookup| {
+    ];
+    if with_enum {
+        methods.push((b"keys", b"()Ljava/util/Enumeration;", 1));
+        methods.push((b"elements", b"()Ljava/util/Enumeration;", 1));
+    }
+    for lookup in Lookup::ALL {
         let (name, descriptor) = lookup.signature();
-        (name, descriptor, 1)
-    }));
+        methods.push((name, descriptor, 1));
+    }
     environment.bootstrap.push(ClassInfo {
         id: CLASS,
         name: NAME.to_vec(),
@@ -113,6 +139,7 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
         instance_layout: Vec::new(),
         declared_fields: Vec::new(),
         methods: methods
+            .into_iter()
             .map(|(name, descriptor, access_flags)| MethodDeclaration {
                 name: name.to_vec(),
                 descriptor: descriptor.to_vec(),
@@ -225,6 +252,8 @@ pub(super) fn enqueue(
                 b"isEmpty" => Action::IsEmpty,
                 b"clear" => Action::Clear,
                 b"rehash" => Action::Rehash,
+                b"keys" => Action::Keys,
+                b"elements" => Action::Elements,
                 _ => return Err(error(pc, PrepareErrorKind::UnresolvedMethod)),
             };
             ops.push(Op::Hashtable(action));
@@ -483,6 +512,13 @@ pub(super) fn allocation_need(
             table.capacity * 2 + 1
         }
         Action::CheckValue => return Some(AllocationNeed::Object),
+        Action::Keys | Action::Elements => {
+            let size = Table::get(objects, receiver(frame)?)?.size;
+            return Some(AllocationNeed::ArrayBatch {
+                objects: 3,
+                bytes: size.saturating_mul(ArrayKind::Reference.element_bytes()),
+            });
+        }
         _ => return None,
     };
     Some(AllocationNeed::ArrayBatch {
@@ -742,6 +778,40 @@ impl IntMachine {
                 let table = self.grow_table(table)?;
                 self.install_table(receiver, table);
                 Ok(None)
+            }
+            Action::Keys | Action::Elements => {
+                let offset = usize::from(action == Action::Elements);
+                let items: Vec<ObjectId> = {
+                    let (entries, _) = table.arrays(&self.objects);
+                    (0..table.size)
+                        .map(|slot| entries[slot * 2 + offset])
+                        .collect()
+                };
+                if self.objects.len().saturating_add(3) > self.object_record_limit {
+                    return Err(ExecutionError::ObjectLimitExceeded.into());
+                }
+                let array_id = self.allocate_array(ClassId::ObjectArray, items.len())?;
+                if let ObjectBody::ReferenceArray(dst) =
+                    &mut heap_object_mut(&mut self.objects, array_id).unwrap().body
+                {
+                    dst.copy_from_slice(&items);
+                }
+                let vector_id = self.allocate_object(ClassId::Vector)?;
+                let vector_obj = heap_object_mut(&mut self.objects, vector_id).unwrap();
+                vector_obj.construction_complete = true;
+                if let Some(fields) = vector_obj.instance_fields_mut() {
+                    fields[0] = Value::Object(array_id);
+                    fields[1] = Value::Int(items.len() as i32);
+                    fields[2] = Value::Int(0);
+                }
+                let enum_id = self.allocate_object(ClassId::VectorEnumeration)?;
+                let enum_obj = heap_object_mut(&mut self.objects, enum_id).unwrap();
+                enum_obj.construction_complete = true;
+                if let Some(fields) = enum_obj.instance_fields_mut() {
+                    fields[0] = Value::Object(vector_id);
+                    fields[1] = Value::Int(0);
+                }
+                Ok(Some(Value::Object(enum_id)))
             }
         }
     }

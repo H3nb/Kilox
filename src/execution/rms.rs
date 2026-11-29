@@ -2,6 +2,7 @@
 
 use super::rms_binding::RmsCall;
 use super::*;
+use crate::class_library::string::JavaString;
 use crate::session::{RecordError, SessionRecords};
 
 pub(crate) enum RmsMutation<'a> {
@@ -148,6 +149,49 @@ impl IntMachine {
                 services.rms_mutate(RmsMutation::DeleteStore(&name))?;
                 return Ok(None);
             }
+            RmsCall::ListRecordStores => {
+                let names: Vec<String> = records(services)?
+                    .store_names()
+                    .map(str::to_owned)
+                    .collect();
+                if names.is_empty() {
+                    return Ok(Some(Value::Null));
+                }
+                let array_class = self
+                    .program
+                    .class_environment
+                    .id_for_name(b"[Ljava/lang/String;")
+                    .ok_or(ExecutionError::UnsupportedClassOperation)?;
+                let mut elements = Vec::with_capacity(names.len());
+                for store_name in names {
+                    let units: Vec<u16> = store_name.encode_utf16().collect();
+                    let java_str = JavaString::from_owned_units(units)
+                        .map_err(|_| ExecutionError::AllocationFailed)?;
+                    let id = self
+                        .allocate_string(java_str, false)
+                        .map_err(|err| match err {
+                            StringFault::Guest(class) => RmsFault::Guest(class),
+                            StringFault::Host(reason) => RmsFault::Host(reason),
+                        })?;
+                    elements.push(id);
+                }
+                if self.objects.len() >= self.object_record_limit {
+                    return Err(ExecutionError::ObjectLimitExceeded.into());
+                }
+                self.objects
+                    .try_reserve(1)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                let array_id = self.available_object_id()?;
+                self.objects.push(ObjectRecord {
+                    id: array_id,
+                    class: array_class,
+                    construction_complete: true,
+                    throwable_trace: None,
+                    body: ObjectBody::ReferenceArray(elements.into_boxed_slice()),
+                });
+                self.consume_object_id(array_id);
+                return Ok(Some(Value::Object(array_id)));
+            }
             _ => {}
         }
 
@@ -262,6 +306,43 @@ impl IntMachine {
                     .record_count(name)
                     .map_err(RmsServiceError::Record)?;
                 Ok(Some(Value::Int(count as i32)))
+            }
+            RmsCall::GetSizeAvailable => {
+                let available = records(services)?.size_available();
+                Ok(Some(Value::Int(
+                    i32::try_from(available).unwrap_or(i32::MAX),
+                )))
+            }
+            RmsCall::GetNextRecordId => {
+                let next = records(services)?
+                    .next_record_id(name)
+                    .map_err(RmsServiceError::Record)?;
+                Ok(Some(Value::Int(next as i32)))
+            }
+            RmsCall::GetSize => {
+                let size = records(services)?
+                    .store_size(name)
+                    .map_err(RmsServiceError::Record)?;
+                Ok(Some(Value::Int(i32::try_from(size).unwrap_or(i32::MAX))))
+            }
+            RmsCall::GetVersion => {
+                let version = records(services)?
+                    .store_version(name)
+                    .map_err(RmsServiceError::Record)?;
+                Ok(Some(Value::Int(version as i32)))
+            }
+            RmsCall::GetLastModified => Ok(Some(Value::Long(0))),
+            RmsCall::GetName => {
+                let units: Vec<u16> = name.encode_utf16().collect();
+                let java_str = JavaString::from_owned_units(units)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                let id = self
+                    .allocate_string(java_str, false)
+                    .map_err(|err| match err {
+                        StringFault::Guest(class) => RmsFault::Guest(class),
+                        StringFault::Host(reason) => RmsFault::Host(reason),
+                    })?;
+                Ok(Some(Value::Object(id)))
             }
             _ => unreachable!("static and close operations handled above"),
         }

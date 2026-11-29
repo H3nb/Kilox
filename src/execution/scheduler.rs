@@ -561,8 +561,27 @@ impl SchedulerMachine {
             Some(SchedulerThreadState::Running)
         } else {
             Some(match context.blocked {
-                Some(SchedulerBlock::Monitor(object)) => {
+                Some(SchedulerBlock::Monitor(object))
+                | Some(SchedulerBlock::ObjectWaitReacquire { object, .. }) => {
                     SchedulerThreadState::BlockedOnMonitor(object)
+                }
+                Some(SchedulerBlock::ObjectWait {
+                    object,
+                    deadline: Some(deadline),
+                    ..
+                }) => {
+                    let _ = object;
+                    SchedulerThreadState::WaitingForTimer { deadline }
+                }
+                Some(SchedulerBlock::ObjectWait { object, .. }) => {
+                    SchedulerThreadState::BlockedOnMonitor(object)
+                }
+                Some(SchedulerBlock::ThreadJoin {
+                    deadline: Some(deadline),
+                    ..
+                }) => SchedulerThreadState::WaitingForTimer { deadline },
+                Some(SchedulerBlock::ThreadJoin { thread, .. }) => {
+                    SchedulerThreadState::BlockedOnMonitor(thread)
                 }
                 Some(SchedulerBlock::ServiceRepaints(canvas)) => {
                     SchedulerThreadState::WaitingForRepaints(canvas)
@@ -770,6 +789,14 @@ impl SchedulerMachine {
             .iter()
             .filter_map(|context| match context.blocked {
                 Some(SchedulerBlock::Timer { deadline, .. }) => Some(deadline),
+                Some(SchedulerBlock::ObjectWait {
+                    deadline: Some(deadline),
+                    ..
+                }) => Some(deadline),
+                Some(SchedulerBlock::ThreadJoin {
+                    deadline: Some(deadline),
+                    ..
+                }) => Some(deadline),
                 _ => None,
             })
             .chain(self.alert_deadline())
@@ -1019,43 +1046,65 @@ impl SchedulerMachine {
 
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
-        use java_thread::ThreadCall::{CurrentThread, Sleep, Start, Yield};
-        let (result, yielded) =
-            if let Op::JavaThread(call @ (CurrentThread | Start | Yield | Sleep)) = op {
-                let now = services.as_deref().map(SessionServiceHandler::now_nanos);
-                self.step_java_thread(call, pc, owns_monitor, now)
-            } else if matches!(op, Op::TimerCall(_) | Op::TimerPoll | Op::TimerFinish) {
-                let now = services.as_deref().map(SessionServiceHandler::now_nanos);
-                (self.step_timer(op, pc, owns_monitor, now), false)
-            } else if op == Op::ReturnVoid
-                && self.engine.frames.len() == 1
-                && worker.is_some_and(|timer| self.rearm_timer_worker(timer))
-            {
-                (
-                    Step::Advanced {
-                        next_pc: self.engine.pc(),
-                    },
-                    false,
-                )
-            } else {
-                let mut scheduler_context = SchedulerInstructionContext {
-                    thread_id,
-                    current_thread,
-                    contexts: &self.contexts,
-                    owns_monitor,
-                    monitors: &mut self.monitors,
-                    next_timer_sequence: &mut self.next_timer_sequence,
-                    session_services: services,
-                };
-                (
-                    self.engine
-                        .step_with_scheduler_context(reserved_frames, Some(&mut scheduler_context)),
-                    false,
-                )
+        use java_thread::ThreadCall::{
+            ActiveCount, CurrentThread, Join, JoinTimeout, Sleep, Start, Yield,
+        };
+        let (result, yielded, explicit_block) = if let Op::ObjectMonitor(call) = op {
+            let now = services.as_deref().map(SessionServiceHandler::now_nanos);
+            self.step_object_monitor(call, pc, owns_monitor, now)
+        } else if let Op::JavaThread(
+            call @ (CurrentThread | Start | Yield | Sleep | Join | JoinTimeout | ActiveCount),
+        ) = op
+        {
+            let now = services.as_deref().map(SessionServiceHandler::now_nanos);
+            self.step_java_thread(call, pc, owns_monitor, now)
+        } else if matches!(op, Op::TimerCall(_) | Op::TimerPoll | Op::TimerFinish) {
+            let now = services.as_deref().map(SessionServiceHandler::now_nanos);
+            (self.step_timer(op, pc, owns_monitor, now), false, None)
+        } else if op == Op::ReturnVoid
+            && self.engine.frames.len() == 1
+            && worker.is_some_and(|timer| self.rearm_timer_worker(timer))
+        {
+            (
+                Step::Advanced {
+                    next_pc: self.engine.pc(),
+                },
+                false,
+                None,
+            )
+        } else {
+            let mut scheduler_context = SchedulerInstructionContext {
+                thread_id,
+                current_thread,
+                contexts: &self.contexts,
+                owns_monitor,
+                monitors: &mut self.monitors,
+                next_timer_sequence: &mut self.next_timer_sequence,
+                session_services: services,
             };
+            (
+                self.engine
+                    .step_with_scheduler_context(reserved_frames, Some(&mut scheduler_context)),
+                false,
+                None,
+            )
+        };
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
+        if let Some(block) = explicit_block {
+            self.contexts[context_index].blocked = Some(block);
+        }
         self.wake_class_initialization_waiters();
         self.wake_released_monitors();
+
+        if explicit_block.is_some() {
+            self.engine.outcome = MachineOutcome::Running;
+            self.finish_selected(thread_id);
+            return SchedulerStep::Advanced {
+                thread_id,
+                method_id,
+                pc,
+            };
+        }
 
         match result {
             // A void activation completes when its root frame returns.
@@ -1519,6 +1568,35 @@ impl SchedulerMachine {
                 self.ready.push_back(thread_id);
             }
         }
+        // Grant unowned monitors to notified / timed-out Object.wait() waiters.
+        let mut woke_waiter = false;
+        for ctx in &mut self.contexts {
+            let Some(SchedulerBlock::ObjectWaitReacquire {
+                object,
+                saved_reentry,
+            }) = ctx.blocked
+            else {
+                continue;
+            };
+            let Some(obj_idx) = object_index(&self.engine.objects, object) else {
+                continue;
+            };
+            if let Some(slot) = self.monitors.get_mut(obj_idx) {
+                if slot.is_none() {
+                    *slot = Some(MonitorRecord {
+                        owner_thread: Some(ctx.id),
+                        reentry_count: saved_reentry,
+                        entry_queue: VecDeque::new(),
+                    });
+                    ctx.blocked = None;
+                    self.ready.push_back(ctx.id);
+                    woke_waiter = true;
+                }
+            }
+        }
+        if woke_waiter && self.selected.is_none() && !self.ready.is_empty() {
+            self.select_next();
+        }
     }
 
     pub(super) fn wake_due_timers(&mut self, now: u64) {
@@ -1537,6 +1615,34 @@ impl SchedulerMachine {
             let context = &mut self.contexts[index];
             context.blocked = None;
             self.ready.push_back(context.id);
+        }
+        let mut transitioned_wait = false;
+        for ctx in &mut self.contexts {
+            match ctx.blocked {
+                Some(SchedulerBlock::ThreadJoin {
+                    deadline: Some(deadline),
+                    ..
+                }) if deadline <= now => {
+                    ctx.blocked = None;
+                    self.ready.push_back(ctx.id);
+                }
+                Some(SchedulerBlock::ObjectWait {
+                    object,
+                    saved_reentry,
+                    deadline: Some(deadline),
+                    ..
+                }) if deadline <= now => {
+                    ctx.blocked = Some(SchedulerBlock::ObjectWaitReacquire {
+                        object,
+                        saved_reentry,
+                    });
+                    transitioned_wait = true;
+                }
+                _ => {}
+            }
+        }
+        if transitioned_wait {
+            self.wake_released_monitors();
         }
         if self.selected.is_none() && !self.ready.is_empty() {
             self.select_next();

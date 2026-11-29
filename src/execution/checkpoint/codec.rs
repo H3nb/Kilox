@@ -1832,6 +1832,11 @@ pub(in crate::execution) fn encode_scheduler_checkpoint(
                 payload.u16(pending.call_site_pc)?;
                 payload.u16(pending.continuation_pc)?;
             }
+            Some(
+                SchedulerBlock::ObjectWait { .. }
+                | SchedulerBlock::ObjectWaitReacquire { .. }
+                | SchedulerBlock::ThreadJoin { .. },
+            ) => return Err(CheckpointError::UnsupportedState),
         }
         payload.u16(context.frames.len())?;
         for frame in &context.frames {

@@ -7,7 +7,7 @@ use crate::class_library::string::{CaseConversion, JavaString, StringChange, Str
 // Independent host payload budget, charged in UTF-16 bytes, including intern roots.
 pub(super) const MAX_STRING_BYTES: usize = 1024 * 1024;
 // Each supported constructor descriptor can add one deduplicated wrapper.
-pub(super) const MAX_CONSTRUCTOR_METHODS: usize = 6;
+pub(super) const MAX_CONSTRUCTOR_METHODS: usize = 9;
 const OBJECT_VALUE_DESCRIPTOR: &[u8] = b"(Ljava/lang/Object;)Ljava/lang/String;";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +22,7 @@ pub(super) enum StringCall {
     HashCode,
     GetChars,
     GetBytes,
+    GetBytesCharset,
     IndexOfChar,
     IndexOfCharFrom,
     IndexOfString,
@@ -64,6 +65,7 @@ impl StringCall {
             (b"hashCode", b"()I") => Self::HashCode,
             (b"getChars", b"(II[CI)V") => Self::GetChars,
             (b"getBytes", b"()[B") => Self::GetBytes,
+            (b"getBytes", b"(Ljava/lang/String;)[B") => Self::GetBytesCharset,
             (b"indexOf", b"(I)I") => Self::IndexOfChar,
             (b"indexOf", b"(II)I") => Self::IndexOfCharFrom,
             (b"indexOf", b"(Ljava/lang/String;)I") => Self::IndexOfString,
@@ -140,7 +142,8 @@ impl StringCall {
             | Self::Concat
             | Self::StartsWith
             | Self::EndsWith
-            | Self::IndexOfString => &[Reference(ClassId::String)],
+            | Self::IndexOfString
+            | Self::GetBytesCharset => &[Reference(ClassId::String)],
             Self::StartsWithOffset | Self::IndexOfStringFrom => &[Reference(ClassId::String), Int],
             Self::GetChars => &[Int, Int, Reference(ClassId::CharArray), Int],
             _ => &[],
@@ -164,7 +167,7 @@ impl StringCall {
             | Self::IntValue
             | Self::LongValue => ValueType::Reference(ClassId::String),
             Self::ToCharArray => ValueType::Reference(ClassId::CharArray),
-            Self::GetBytes => ValueType::Reference(ClassId::ByteArray),
+            Self::GetBytes | Self::GetBytesCharset => ValueType::Reference(ClassId::ByteArray),
             _ => ValueType::Int,
         })
     }
@@ -190,6 +193,8 @@ pub(super) enum StringConstructor {
     CharsRange,
     Bytes,
     BytesRange,
+    BytesCharset,
+    BytesRangeCharset,
     Buffer,
 }
 
@@ -197,10 +202,10 @@ impl StringConstructor {
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match self {
             Self::Empty => false,
-            Self::Copy | Self::Chars | Self::Bytes | Self::Buffer => {
+            Self::Copy | Self::Chars | Self::Bytes | Self::BytesCharset | Self::Buffer => {
                 class == ClassId::NullPointerException
             }
-            Self::CharsRange | Self::BytesRange => matches!(
+            Self::CharsRange | Self::BytesRange | Self::BytesRangeCharset => matches!(
                 class,
                 ClassId::NullPointerException | ClassId::IndexOutOfBoundsException
             ),
@@ -215,6 +220,8 @@ impl StringConstructor {
             b"([CII)V" => Some(Self::CharsRange),
             b"([B)V" => Some(Self::Bytes),
             b"([BII)V" => Some(Self::BytesRange),
+            b"([BLjava/lang/String;)V" => Some(Self::BytesCharset),
+            b"([BIILjava/lang/String;)V" => Some(Self::BytesRangeCharset),
             b"(Ljava/lang/StringBuffer;)V" => Some(Self::Buffer),
             _ => None,
         }
@@ -226,6 +233,10 @@ impl StringConstructor {
             Self::Buffer => vec![ValueType::Reference(ClassId::StringBuffer)],
             Self::Chars => vec![ValueType::Reference(ClassId::CharArray)],
             Self::Bytes => vec![ValueType::Reference(ClassId::ByteArray)],
+            Self::BytesCharset => vec![
+                ValueType::Reference(ClassId::ByteArray),
+                ValueType::Reference(ClassId::String),
+            ],
             Self::CharsRange => vec![
                 ValueType::Reference(ClassId::CharArray),
                 ValueType::Int,
@@ -235,6 +246,12 @@ impl StringConstructor {
                 ValueType::Reference(ClassId::ByteArray),
                 ValueType::Int,
                 ValueType::Int,
+            ],
+            Self::BytesRangeCharset => vec![
+                ValueType::Reference(ClassId::ByteArray),
+                ValueType::Int,
+                ValueType::Int,
+                ValueType::Reference(ClassId::String),
             ],
         }
     }
@@ -440,13 +457,14 @@ pub(super) fn allocation_need(
             StringConstructor::Copy
             | StringConstructor::Chars
             | StringConstructor::Bytes
+            | StringConstructor::BytesCharset
             | StringConstructor::Buffer => frame.locals[1].and_then(units).unwrap_or(0),
-            StringConstructor::CharsRange | StringConstructor::BytesRange => {
-                match frame.locals[3] {
-                    Some(Value::Int(n)) => usize::try_from(n).unwrap_or(0),
-                    _ => 0,
-                }
-            }
+            StringConstructor::CharsRange
+            | StringConstructor::BytesRange
+            | StringConstructor::BytesRangeCharset => match frame.locals[3] {
+                Some(Value::Int(n)) => usize::try_from(n).unwrap_or(0),
+                _ => 0,
+            },
         },
         Op::StringCall(call) => {
             let start = frame.stack.len() - call.argument_count();
@@ -456,6 +474,7 @@ pub(super) fn allocation_need(
                 StringCall::ToCharArray => return gc::AllocationNeed::Array(length * 2),
                 // UTF-16 pairs may reduce the actual byte count by one.
                 StringCall::GetBytes => return gc::AllocationNeed::Array(length),
+                StringCall::GetBytesCharset => return gc::AllocationNeed::Array(length * 3),
                 StringCall::Substring => length.saturating_sub(integer(args[1]).max(0) as usize),
                 StringCall::SubstringRange => {
                     integer(args[2]).saturating_sub(integer(args[1])).max(0) as usize
@@ -576,7 +595,10 @@ impl IntMachine {
                 });
                 self.copy_string_chars(arg, range)?
             }
-            StringConstructor::Bytes | StringConstructor::BytesRange => {
+            StringConstructor::Bytes
+            | StringConstructor::BytesRange
+            | StringConstructor::BytesCharset
+            | StringConstructor::BytesRangeCharset => {
                 let arg = frame.locals[1].expect("byte[] argument");
                 if arg == Value::Null {
                     return Err(StringFault::Guest(ClassId::NullPointerException));
@@ -584,10 +606,33 @@ impl IntMachine {
                 let Value::Object(id) = arg else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
+                let charset_arg = match constructor {
+                    StringConstructor::BytesCharset => Some(frame.locals[2].expect("encoding arg")),
+                    StringConstructor::BytesRangeCharset => {
+                        Some(frame.locals[4].expect("encoding arg"))
+                    }
+                    _ => None,
+                };
+                let charset = if let Some(enc_val) = charset_arg {
+                    let enc_str = self.string_value(enc_val)?;
+                    Some(parse_charset(enc_str.as_units()).ok_or_else(|| {
+                        let ex = self
+                            .program
+                            .class_environment
+                            .id_for_name(b"java/io/UnsupportedEncodingException")
+                            .unwrap_or(ClassId::IoException);
+                        StringFault::Guest(ex)
+                    })?)
+                } else {
+                    None
+                };
                 let bytes = self
                     .byte_array(id)
                     .ok_or(ExecutionError::InvalidHeapState)?;
-                let bytes = if constructor == StringConstructor::BytesRange {
+                let bytes = if matches!(
+                    constructor,
+                    StringConstructor::BytesRange | StringConstructor::BytesRangeCharset
+                ) {
                     let offset = usize::try_from(integer(frame.locals[2].unwrap()))
                         .map_err(|_| StringError::IndexOutOfBounds)?;
                     let count = usize::try_from(integer(frame.locals[3].unwrap()))
@@ -599,9 +644,18 @@ impl IntMachine {
                 } else {
                     bytes
                 };
-                // CLDC 1.1 String uses the platform default. Kilox uses ISO-8859-1.
-                self.string_budget(bytes.len() * 2)?;
-                JavaString::from_latin1(bytes)?
+                match charset {
+                    None | Some(Charset::Iso88591) => {
+                        // CLDC 1.1 default encoding. Kilox uses ISO-8859-1.
+                        self.string_budget(bytes.len() * 2)?;
+                        JavaString::from_latin1(bytes)?
+                    }
+                    Some(enc) => {
+                        let units = decode_bytes_with_charset(bytes, enc);
+                        self.string_budget(units.len() * 2)?;
+                        JavaString::from_owned_units(units)?
+                    }
+                }
             }
         };
         self.string_budget(value.as_units().len() * 2)?;
@@ -817,6 +871,29 @@ impl IntMachine {
                 units.copy_from_slice(value.as_units());
                 return Ok(Some(Value::Object(id)));
             }
+            StringCall::GetBytesCharset => {
+                let enc_str = self.string_value(args[1])?;
+                let charset = parse_charset(enc_str.as_units()).ok_or_else(|| {
+                    let ex = self
+                        .program
+                        .class_environment
+                        .id_for_name(b"java/io/UnsupportedEncodingException")
+                        .unwrap_or(ClassId::IoException);
+                    StringFault::Guest(ex)
+                })?;
+                let encoded =
+                    encode_units_with_charset(self.string_value(receiver)?.as_units(), charset);
+                let id = self.allocate_array(ClassId::ByteArray, encoded.len())?;
+                let ObjectBody::ByteArray(bytes) =
+                    &mut heap_object_mut(&mut self.objects, id).unwrap().body
+                else {
+                    unreachable!()
+                };
+                for (dst, src) in bytes.iter_mut().zip(encoded) {
+                    *dst = src as i8;
+                }
+                return Ok(Some(Value::Object(id)));
+            }
             StringCall::GetBytes => {
                 let length = source.latin1_bytes().count();
                 let id = self.allocate_array(ClassId::ByteArray, length)?;
@@ -897,6 +974,122 @@ impl IntMachine {
             StringChange::Unchanged => receiver,
             StringChange::New(value) => Value::Object(self.allocate_string(value, false)?),
         }))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Charset {
+    Utf8,
+    Iso88591,
+    Ascii,
+    Utf16,
+    Utf16Be,
+    Utf16Le,
+}
+
+fn parse_charset(units: &[u16]) -> Option<Charset> {
+    let mut normalized = Vec::with_capacity(units.len());
+    for &unit in units {
+        if unit > 0x7f {
+            return None;
+        }
+        let b = (unit as u8).to_ascii_uppercase();
+        if !b.is_ascii_whitespace() {
+            normalized.push(b);
+        }
+    }
+    match normalized.as_slice() {
+        b"UTF-8" | b"UTF8" => Some(Charset::Utf8),
+        b"ISO-8859-1" | b"ISO8859_1" | b"ISO8859-1" | b"ISO_8859-1" | b"8859_1" | b"LATIN1"
+        | b"CP1252" | b"WINDOWS-1252" => Some(Charset::Iso88591),
+        b"US-ASCII" | b"ASCII" => Some(Charset::Ascii),
+        b"UTF-16" | b"UTF16" | b"UNICODE" => Some(Charset::Utf16),
+        b"UTF-16BE" | b"UTF16BE" | b"UNICODEBIGUNMARKED" | b"UNICODEBIG" => Some(Charset::Utf16Be),
+        b"UTF-16LE" | b"UTF16LE" | b"UNICODELITTLEUNMARKED" | b"UNICODELITTLE" => {
+            Some(Charset::Utf16Le)
+        }
+        _ => None,
+    }
+}
+
+fn decode_bytes_with_charset(bytes: &[i8], charset: Charset) -> Vec<u16> {
+    let raw: Vec<u8> = bytes.iter().map(|&b| b as u8).collect();
+    match charset {
+        Charset::Utf8 => String::from_utf8_lossy(&raw).encode_utf16().collect(),
+        Charset::Iso88591 => raw.into_iter().map(u16::from).collect(),
+        Charset::Ascii => raw
+            .into_iter()
+            .map(|b| if b <= 0x7f { u16::from(b) } else { 0xfffd })
+            .collect(),
+        Charset::Utf16Be => raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair))
+            .collect(),
+        Charset::Utf16Le => raw
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
+            .collect(),
+        Charset::Utf16 => {
+            let (le, slice) = if raw.starts_with(&[0xff, 0xfe]) {
+                (true, &raw[2..])
+            } else if raw.starts_with(&[0xfe, 0xff]) {
+                (false, &raw[2..])
+            } else {
+                (false, raw.as_slice())
+            };
+            slice
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| {
+                    if le {
+                        u16::from_le_bytes(pair)
+                    } else {
+                        u16::from_be_bytes(pair)
+                    }
+                })
+                .collect()
+        }
+    }
+}
+
+fn encode_units_with_charset(units: &[u16], charset: Charset) -> Vec<u8> {
+    match charset {
+        Charset::Utf8 => String::from_utf16_lossy(units).into_bytes(),
+        Charset::Iso88591 => units
+            .iter()
+            .map(|&u| if u <= 0xff { u as u8 } else { b'?' })
+            .collect(),
+        Charset::Ascii => units
+            .iter()
+            .map(|&u| if u <= 0x7f { u as u8 } else { b'?' })
+            .collect(),
+        Charset::Utf16Be => {
+            let mut out = Vec::with_capacity(units.len() * 2);
+            for &u in units {
+                out.extend_from_slice(&u.to_be_bytes());
+            }
+            out
+        }
+        Charset::Utf16Le => {
+            let mut out = Vec::with_capacity(units.len() * 2);
+            for &u in units {
+                out.extend_from_slice(&u.to_le_bytes());
+            }
+            out
+        }
+        Charset::Utf16 => {
+            let mut out = Vec::with_capacity(2 + units.len() * 2);
+            out.extend_from_slice(&[0xfe, 0xff]);
+            for &u in units {
+                out.extend_from_slice(&u.to_be_bytes());
+            }
+            out
+        }
     }
 }
 

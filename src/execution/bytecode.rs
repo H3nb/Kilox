@@ -142,6 +142,62 @@ impl Comparison {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ObjectMonitorCall {
+    Wait,
+    WaitTimeout,
+    WaitTimeoutNanos,
+    Notify,
+    NotifyAll,
+}
+
+impl ObjectMonitorCall {
+    pub(super) fn resolve(name: &[u8], descriptor: &[u8]) -> Option<Self> {
+        match (name, descriptor) {
+            (b"wait", b"()V") => Some(Self::Wait),
+            (b"wait", b"(J)V") => Some(Self::WaitTimeout),
+            (b"wait", b"(JI)V") => Some(Self::WaitTimeoutNanos),
+            (b"notify", b"()V") => Some(Self::Notify),
+            (b"notifyAll", b"()V") => Some(Self::NotifyAll),
+            _ => None,
+        }
+    }
+
+    pub(super) fn signature(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Self::Wait => (b"wait", b"()V"),
+            Self::WaitTimeout => (b"wait", b"(J)V"),
+            Self::WaitTimeoutNanos => (b"wait", b"(JI)V"),
+            Self::Notify => (b"notify", b"()V"),
+            Self::NotifyAll => (b"notifyAll", b"()V"),
+        }
+    }
+
+    pub(super) fn parameters(self) -> &'static [ValueType] {
+        match self {
+            Self::Wait | Self::Notify | Self::NotifyAll => &[],
+            Self::WaitTimeout => &[ValueType::Long],
+            Self::WaitTimeoutNanos => &[ValueType::Long, ValueType::Int],
+        }
+    }
+
+    pub(super) fn can_throw(self, class: ClassId) -> bool {
+        match class {
+            ClassId::NullPointerException | ClassId::IllegalMonitorStateException => true,
+            ClassId::InterruptedException => {
+                matches!(
+                    self,
+                    Self::Wait | Self::WaitTimeout | Self::WaitTimeoutNanos
+                )
+            }
+            ClassId::IllegalArgumentException => {
+                matches!(self, Self::WaitTimeout | Self::WaitTimeoutNanos)
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Op {
     Nop,
     Push(i32),
@@ -292,6 +348,7 @@ pub(super) enum Op {
     PutStatic(usize),
     MonitorEnter,
     MonitorExit,
+    ObjectMonitor(ObjectMonitorCall),
     Throw,
     AllocateObject(ClassId),
     Pop,

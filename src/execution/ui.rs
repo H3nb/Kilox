@@ -25,6 +25,23 @@ const ITEM_STATE_EVENT: u8 = 7;
 const POINTER_PRESSED: u8 = 8;
 const POINTER_DRAGGED: u8 = 9;
 const POINTER_RELEASED: u8 = 10;
+const SERIAL_RUNNABLE_EVENT: u8 = 11;
+
+pub(super) fn references_call_serially(classes: &[ClassFile<'_>]) -> bool {
+    classes.iter().any(|class| {
+        class.constant_pool.iter().any(|constant| {
+            let Constant::NameAndType {
+                name_index,
+                descriptor_index,
+            } = constant
+            else {
+                return false;
+            };
+            class.utf8_bytes(*name_index) == Some(b"callSerially")
+                && class.utf8_bytes(*descriptor_index) == Some(b"(Ljava/lang/Runnable;)V")
+        })
+    })
+}
 
 fn is_pointer(kind: u8) -> bool {
     matches!(kind, POINTER_PRESSED..=POINTER_RELEASED)
@@ -137,6 +154,12 @@ pub(super) enum UiCall {
     GetCurrent,
     SetCurrent,
     SetAlert,
+    Vibrate,
+    FlashBacklight,
+    CallSerially,
+    IsColor,
+    NumColors,
+    NumAlphaLevels,
     Width,
     Height,
     IsShown,
@@ -146,6 +169,8 @@ pub(super) enum UiCall {
     SetFullScreenMode,
     HasPointerEvents,
     HasPointerMotionEvents,
+    HasRepeatEvents,
+    IsDoubleBuffered,
     GetGameAction,
     GetKeyCode,
     AddCommand,
@@ -156,9 +181,16 @@ pub(super) enum UiCall {
 impl UiCall {
     pub(super) fn owner(self) -> ClassId {
         match self {
-            Self::GetDisplay | Self::GetCurrent | Self::SetCurrent | Self::SetAlert => {
-                ClassId::Display
-            }
+            Self::GetDisplay
+            | Self::GetCurrent
+            | Self::SetCurrent
+            | Self::SetAlert
+            | Self::Vibrate
+            | Self::FlashBacklight
+            | Self::CallSerially
+            | Self::IsColor
+            | Self::NumColors
+            | Self::NumAlphaLevels => ClassId::Display,
             Self::Width
             | Self::Height
             | Self::IsShown
@@ -171,6 +203,8 @@ impl UiCall {
             | Self::SetFullScreenMode
             | Self::HasPointerEvents
             | Self::HasPointerMotionEvents
+            | Self::HasRepeatEvents
+            | Self::IsDoubleBuffered
             | Self::GetGameAction
             | Self::GetKeyCode => ClassId::Canvas,
         }
@@ -182,8 +216,13 @@ impl UiCall {
             Self::GetDisplay => &[Reference(ClassId::Midlet)],
             Self::SetCurrent => &[Reference(ClassId::Displayable)],
             Self::SetAlert => &[Reference(ClassId::Alert), Reference(ClassId::Displayable)],
+            Self::CallSerially => &[Reference(ClassId::Runnable)],
             Self::RepaintRegion => &[Int, Int, Int, Int],
-            Self::SetFullScreenMode | Self::GetGameAction | Self::GetKeyCode => &[Int],
+            Self::Vibrate
+            | Self::FlashBacklight
+            | Self::SetFullScreenMode
+            | Self::GetGameAction
+            | Self::GetKeyCode => &[Int],
             Self::AddCommand | Self::RemoveCommand => &[Reference(ClassId::Command)],
             Self::SetCommandListener => &[Reference(ClassId::CommandListener)],
             _ => &[],
@@ -194,13 +233,20 @@ impl UiCall {
         match self {
             Self::GetDisplay => Some(ValueType::Reference(ClassId::Display)),
             Self::GetCurrent => Some(ValueType::Reference(ClassId::Displayable)),
-            Self::Width
+            Self::Vibrate
+            | Self::FlashBacklight
+            | Self::IsColor
+            | Self::NumColors
+            | Self::NumAlphaLevels
+            | Self::Width
             | Self::Height
             | Self::IsShown
             | Self::GetGameAction
             | Self::GetKeyCode
             | Self::HasPointerEvents
-            | Self::HasPointerMotionEvents => Some(ValueType::Int),
+            | Self::HasPointerMotionEvents
+            | Self::HasRepeatEvents
+            | Self::IsDoubleBuffered => Some(ValueType::Int),
             _ => None,
         }
     }
@@ -217,6 +263,12 @@ impl UiCall {
                 b"setCurrent",
                 b"(Ljavax/microedition/lcdui/Alert;Ljavax/microedition/lcdui/Displayable;)V",
             ),
+            Self::Vibrate => (b"vibrate", b"(I)Z"),
+            Self::FlashBacklight => (b"flashBacklight", b"(I)Z"),
+            Self::CallSerially => (b"callSerially", b"(Ljava/lang/Runnable;)V"),
+            Self::IsColor => (b"isColor", b"()Z"),
+            Self::NumColors => (b"numColors", b"()I"),
+            Self::NumAlphaLevels => (b"numAlphaLevels", b"()I"),
             Self::Width => (b"getWidth", b"()I"),
             Self::Height => (b"getHeight", b"()I"),
             Self::IsShown => (b"isShown", b"()Z"),
@@ -226,6 +278,8 @@ impl UiCall {
             Self::SetFullScreenMode => (b"setFullScreenMode", b"(Z)V"),
             Self::HasPointerEvents => (b"hasPointerEvents", b"()Z"),
             Self::HasPointerMotionEvents => (b"hasPointerMotionEvents", b"()Z"),
+            Self::HasRepeatEvents => (b"hasRepeatEvents", b"()Z"),
+            Self::IsDoubleBuffered => (b"isDoubleBuffered", b"()Z"),
             Self::GetGameAction => (b"getGameAction", b"(I)I"),
             Self::GetKeyCode => (b"getKeyCode", b"(I)I"),
             Self::AddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
@@ -284,6 +338,12 @@ const CALLS: &[UiCall] = &[
     UiCall::GetCurrent,
     UiCall::SetCurrent,
     UiCall::SetAlert,
+    UiCall::Vibrate,
+    UiCall::FlashBacklight,
+    UiCall::CallSerially,
+    UiCall::IsColor,
+    UiCall::NumColors,
+    UiCall::NumAlphaLevels,
     UiCall::Width,
     UiCall::Height,
     UiCall::IsShown,
@@ -293,6 +353,8 @@ const CALLS: &[UiCall] = &[
     UiCall::SetFullScreenMode,
     UiCall::HasPointerEvents,
     UiCall::HasPointerMotionEvents,
+    UiCall::HasRepeatEvents,
+    UiCall::IsDoubleBuffered,
     UiCall::GetGameAction,
     UiCall::GetKeyCode,
     UiCall::AddCommand,
@@ -603,6 +665,7 @@ pub(super) struct UiState {
     pub(super) service_batches: Vec<UiServiceBatch>,
     pub pending_alert_return: Option<ObjectId>,
     pub alert: Option<AlertPresentation>,
+    pub serial_runnables: VecDeque<ObjectId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -663,6 +726,7 @@ impl UiState {
             service_batches: Vec::new(),
             pending_alert_return: None,
             alert: None,
+            serial_runnables: VecDeque::new(),
         }
     }
 
@@ -929,7 +993,34 @@ impl IntMachine {
                 }
                 Ok(None)
             }
-            UiCall::HasPointerEvents | UiCall::HasPointerMotionEvents => Ok(Some(Value::Int(1))),
+            UiCall::Vibrate | UiCall::FlashBacklight => {
+                let Value::Int(duration) = arguments[1] else {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                };
+                if duration < 0 {
+                    return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                }
+                Ok(Some(Value::Int(0)))
+            }
+            UiCall::CallSerially => {
+                if arguments[1] == Value::Null {
+                    return Ok(None);
+                }
+                let runnable = self.ui_object(arguments[1], ClassId::Runnable)?;
+                let ui = self.ui.as_mut().expect("UI");
+                if ui.serial_runnables.len() >= 256 {
+                    return Err(ExecutionError::AllocationFailed.into());
+                }
+                ui.serial_runnables.push_back(runnable);
+                Ok(None)
+            }
+            UiCall::IsColor => Ok(Some(Value::Int(1))),
+            UiCall::NumColors => Ok(Some(Value::Int(16_777_216))),
+            UiCall::NumAlphaLevels => Ok(Some(Value::Int(256))),
+            UiCall::HasPointerEvents
+            | UiCall::HasPointerMotionEvents
+            | UiCall::IsDoubleBuffered => Ok(Some(Value::Int(1))),
+            UiCall::HasRepeatEvents => Ok(Some(Value::Int(0))),
             UiCall::ServiceRepaints => Ok(None),
             UiCall::Repaint | UiCall::RepaintRegion => {
                 let canvas = ui
@@ -1721,9 +1812,35 @@ impl SchedulerMachine {
         let Some(mut ui) = self.engine.ui.take() else {
             return Ok(());
         };
-        let result = self.pump_ui_inner(&mut ui, handler);
+        let mut result = self.pump_ui_inner(&mut ui, handler);
+        if result.is_ok() && ui.active.is_none() {
+            if let Some(runnable) = ui.serial_runnables.pop_front() {
+                result = self.start_serial_runnable(&mut ui, runnable);
+            }
+        }
         self.engine.ui = Some(ui);
         result
+    }
+
+    fn start_serial_runnable(
+        &mut self,
+        ui: &mut UiState,
+        runnable: ObjectId,
+    ) -> Result<(), ExecutionError> {
+        let context = self
+            .spawn_callback_owned(runnable, b"run", OwnedCallbackArgument::None)
+            .map_err(|error| match error {
+                SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
+                _ => ExecutionError::UnsupportedClassOperation,
+            })?;
+        ui.active = Some(UiActivation {
+            context,
+            displayable: runnable,
+            kind: SERIAL_RUNNABLE_EVENT,
+            graphics: None,
+            delivery: None,
+        });
+        Ok(())
     }
 
     fn pump_alert_timer(&mut self, ui: &mut UiState, now: u64) -> Result<(), ExecutionError> {
@@ -2577,6 +2694,7 @@ pub(super) fn decode(
         service_batches,
         pending_alert_return,
         alert,
+        serial_runnables: VecDeque::new(),
     })
 }
 

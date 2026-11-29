@@ -1055,6 +1055,9 @@ fn prepare_bundle_program_inner(
         ClassId::ItemStateListener,
         form_binding::ITEM_STATE_CHANGED,
     )?;
+    if ui::references_call_serially(class_files) {
+        ui::prepare_listeners(&mut queue, ClassId::Runnable, (b"run", b"()V"))?;
+    }
     let mut pointer_canvases = allow_session_services.then_some(canvas_classes);
     let mut media_listeners = media::uses_listeners(&environment);
     loop {
@@ -1545,6 +1548,25 @@ fn prepare_bundle_program_inner(
                         )?);
                         continue;
                     }
+                    if midlet
+                        && target_owner == b"com/nokia/mid/ui/DeviceControl"
+                        && environment.id_for_name(target_owner).is_none()
+                    {
+                        if let Some(native_id) =
+                            natives::NativeId::resolve(target_owner, name, descriptor)
+                        {
+                            let target_id = natives::inline_static_target(
+                                native_id,
+                                name,
+                                descriptor,
+                                &environment,
+                                &mut methods,
+                                instruction.pc,
+                            )?;
+                            instruction.op = Op::Call(target_id);
+                            continue;
+                        }
+                    }
                     let symbolic_owner =
                         environment.id_for_name(target_owner).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidMethodReference)
@@ -1680,10 +1702,10 @@ fn prepare_bundle_program_inner(
                         )?);
                         continue;
                     }
-                    if symbolic_owner == ClassId::NumberFormatException && name == b"<init>" {
-                        if descriptor != b"()V" {
-                            return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
-                        }
+                    if symbolic_owner == ClassId::NumberFormatException
+                        && name == b"<init>"
+                        && descriptor == b"()V"
+                    {
                         instruction.op = Op::Call(number_format_exception_constructor_target(
                             &mut environment,
                             &mut methods,
@@ -1775,6 +1797,26 @@ fn prepare_bundle_program_inner(
                                 symbolic_owner,
                                 instruction.pc,
                             )?
+                        } else if !matches!(symbolic_owner, ClassId::User(_))
+                            && environment.is_throwable(symbolic_owner)
+                            && (descriptor == b"()V" || descriptor == b"(Ljava/lang/String;)V")
+                        {
+                            let mut queue = BundleMethodQueue {
+                                class_files,
+                                environment: &mut environment,
+                                methods: &mut methods,
+                                queued: &mut pending,
+                                method_ids: &mut method_ids,
+                                user_method_count: &mut user_method_count,
+                                fields: &mut fields,
+                                call_sites: &mut call_sites,
+                            };
+                            checked_exception::ensure_bootstrap_throwable_constructor(
+                                &mut queue,
+                                symbolic_owner,
+                                descriptor,
+                                instruction.pc,
+                            )?
                         } else {
                             return Err(error(instruction.pc, PrepareErrorKind::UnresolvedMethod));
                         };
@@ -1801,6 +1843,12 @@ fn prepare_bundle_program_inner(
                         {
                             instruction.op = Op::MidletPlatformRequest(symbolic_owner);
                             continue;
+                        }
+                        if resolved_owner == ClassId::Object {
+                            if let Some(call) = ObjectMonitorCall::resolve(name, descriptor) {
+                                instruction.op = Op::ObjectMonitor(call);
+                                continue;
+                            }
                         }
                         if let Some(call @ ClassCall::GetClass(_)) =
                             ClassCall::resolve_virtual(resolved_owner, owner, name, descriptor)
@@ -2030,6 +2078,12 @@ fn prepare_bundle_program_inner(
                             .ok_or_else(|| {
                                 error(instruction.pc, PrepareErrorKind::UnresolvedMethod)
                             })?;
+                    if resolved.0 == ClassId::Object {
+                        if let Some(call) = ObjectMonitorCall::resolve(name, descriptor) {
+                            instruction.op = Op::ObjectMonitor(call);
+                            continue;
+                        }
+                    }
                     if let Some(call) =
                         ClassCall::resolve_virtual(resolved.0, symbolic_owner, name, descriptor)
                     {

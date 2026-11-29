@@ -14,6 +14,7 @@ use kilox::{
 const CORE_PROOF_CLASS: &[u8] = include_bytes!("fixtures/compiled/ClasslibCoreProof.class");
 const GAME_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-game-48_0.jar");
 const NOKIA_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-nokia-48_0.jar");
+const COMPAT_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-compat-48_0.jar");
 
 const BLACK: u32 = 0xff00_0000;
 const RED: u32 = 0xffff_0000;
@@ -304,5 +305,59 @@ fn prepare_error_detail_identifies_missing_superclass_and_unresolved_method() {
     assert!(
         detail.contains("java/lang/Math.noSuchMethod()I"),
         "expected unresolved method signature in detail, got: {detail}"
+    );
+}
+
+#[test]
+fn paket_a2_compat_apis_execute_end_to_end() {
+    let mut vm = MidletRuntime::new_from_package_with_heap_profile(
+        COMPAT_MIDLET_JAR,
+        None,
+        1,
+        Surface::new(4, 4, BLACK).unwrap(),
+        MidletHeapProfile::Large,
+    )
+    .expect("open Paket A2 compatibility proof MIDlet");
+
+    vm.run(10_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+
+    vm.request_start().unwrap();
+    // Drive multiple frames so startApp(), worker wait/notify/join, Canvas paint,
+    // and Display.callSerially(Runnable) all run to completion.
+    for _ in 0..8 {
+        vm.drive(16_666_667, 50_000).unwrap();
+    }
+    assert_eq!(vm.state(), Some(MidletState::Active));
+
+    let receiver = vm.session().scheduler().launch_receiver().unwrap();
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .instance_field(receiver, b"checksPassed", b"I"),
+        Some(Value::Int(1)),
+        "all Paket A2 in-Java checks (Display, Exceptions, String charsets, StringBuffer float/double, PrintStream(Object), RecordStore metadata, Hashtable keys/elements, Calendar, Ticker, wait/notify, join/activeCount, DeviceControl) must pass"
+    );
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .instance_field(receiver, b"workerNotified", b"I"),
+        Some(Value::Int(1)),
+        "worker thread must notify waiting thread before join() completes"
+    );
+    assert_eq!(
+        vm.session()
+            .scheduler()
+            .instance_field(receiver, b"serialRan", b"I"),
+        Some(Value::Int(1)),
+        "Display.callSerially(Runnable) must execute on the UI loop"
+    );
+    assert!(
+        vm.session()
+            .surface()
+            .pixels()
+            .iter()
+            .all(|&px| px == GREEN),
+        "CompatCanvas should have painted all pixels green"
     );
 }

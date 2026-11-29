@@ -212,7 +212,9 @@ pub(in crate::execution) fn program_references_class(
                         }
                         Op::RmsCall(call) => {
                             call.parameters().iter().copied().any(matches_type)
-                                || call.result().is_some_and(matches_type)
+                                || call
+                                    .result(&program.class_environment)
+                                    .is_some_and(matches_type)
                         }
                         Op::RmsEnumeration(call) => {
                             call.parameters().iter().copied().any(matches_type)

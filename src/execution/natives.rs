@@ -25,11 +25,15 @@ pub(super) enum NativeId {
     NokiaDrawShortPixels,
     NokiaGetIntPixels,
     NokiaGetShortPixels,
+    NokiaDeviceStartVibra,
+    NokiaDeviceStopVibra,
+    NokiaDeviceFlashLights,
 }
 
 impl NativeId {
     pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         const DIRECT_IMPL: &[u8] = b"com/nokia/mid/ui/DirectGraphicsImpl";
+        const DEVICE_CONTROL: &[u8] = b"com/nokia/mid/ui/DeviceControl";
         match (owner, name, descriptor) {
             (
                 b"javax/microedition/lcdui/game/TiledLayer",
@@ -81,6 +85,9 @@ impl NativeId {
                 b"nativeGetShortPixels",
                 b"(Ljavax/microedition/lcdui/Graphics;[SIIIIIII)V",
             ) => Some(Self::NokiaGetShortPixels),
+            (DEVICE_CONTROL, b"startVibra", b"(IJ)V") => Some(Self::NokiaDeviceStartVibra),
+            (DEVICE_CONTROL, b"stopVibra", b"()V") => Some(Self::NokiaDeviceStopVibra),
+            (DEVICE_CONTROL, b"flashLights", b"(J)V") => Some(Self::NokiaDeviceFlashLights),
             _ => None,
         }
     }
@@ -94,12 +101,55 @@ impl NativeId {
             | Self::NokiaDrawIntPixels
             | Self::NokiaDrawShortPixels
             | Self::NokiaGetIntPixels
-            | Self::NokiaGetShortPixels => None,
+            | Self::NokiaGetShortPixels
+            | Self::NokiaDeviceStartVibra
+            | Self::NokiaDeviceStopVibra
+            | Self::NokiaDeviceFlashLights => None,
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
             Self::NokiaGetAlphaComponent => Some(ValueType::Int),
         }
     }
+}
+
+pub(super) fn inline_static_target(
+    id: NativeId,
+    name: &[u8],
+    descriptor: &[u8],
+    environment: &ClassEnvironment,
+    methods: &mut Vec<Option<MethodProgram>>,
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    if let Some(existing) = methods.iter().position(|method| {
+        method.as_ref().is_some_and(|m| {
+            m.instructions
+                .first()
+                .is_some_and(|i| i.op == Op::NativeCall(id))
+        })
+    }) {
+        return Ok(existing);
+    }
+    let (parameters, return_type) = parse_reference_descriptor_in(descriptor, environment)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidMethodReference))?;
+    let decl = MethodDeclaration {
+        name: name.to_vec(),
+        descriptor: descriptor.to_vec(),
+        access_flags: 0x0009,
+        program_method: None,
+    };
+    methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    let method_id = methods.len();
+    methods.push(Some(build_method_program(
+        id,
+        ClassId::Midlet,
+        &decl,
+        parameters,
+        return_type,
+        true,
+    )));
+    Ok(method_id)
 }
 
 pub(super) fn build_method_program(
@@ -170,6 +220,30 @@ pub(super) fn invoke(
         NativeId::NokiaDrawShortPixels => nokia::draw_short_pixels(machine, frame_index),
         NativeId::NokiaGetIntPixels => nokia::get_int_pixels(machine, frame_index),
         NativeId::NokiaGetShortPixels => nokia::get_short_pixels(machine, frame_index),
+        NativeId::NokiaDeviceStartVibra => {
+            let locals = &machine.frames[frame_index].locals;
+            let Some(Value::Int(freq)) = locals.first().copied().flatten() else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let Some(Value::Long(duration)) = locals.get(1).copied().flatten() else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            if !(0..=100).contains(&freq) || duration < 0 {
+                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+            }
+            Ok(None)
+        }
+        NativeId::NokiaDeviceStopVibra => Ok(None),
+        NativeId::NokiaDeviceFlashLights => {
+            let locals = &machine.frames[frame_index].locals;
+            let Some(Value::Long(duration)) = locals.first().copied().flatten() else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            if duration < 0 {
+                return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+            }
+            Ok(None)
+        }
     }
 }
 

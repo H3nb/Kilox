@@ -165,6 +165,23 @@ pub(super) fn register(environment: &mut ClassEnvironment) {
                     program_method: None,
                 });
             }
+            if owner == ClassId::Object {
+                for call in [
+                    ObjectMonitorCall::Wait,
+                    ObjectMonitorCall::WaitTimeout,
+                    ObjectMonitorCall::WaitTimeoutNanos,
+                    ObjectMonitorCall::Notify,
+                    ObjectMonitorCall::NotifyAll,
+                ] {
+                    let (name, descriptor) = call.signature();
+                    class.methods.push(MethodDeclaration {
+                        name: name.to_vec(),
+                        descriptor: descriptor.to_vec(),
+                        access_flags: 0x0011,
+                        program_method: None,
+                    });
+                }
+            }
         }
     }
 }

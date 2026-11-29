@@ -136,6 +136,29 @@ impl SessionRecords {
             .ok_or(RecordError::InvalidKey)
     }
 
+    /// Returns the total payload bytes currently stored in a named store.
+    pub fn store_size(&self, name: &str) -> Result<usize, RecordError> {
+        validate_guest_name(name)?;
+        self.stores
+            .get(
+                self.store_position(name)
+                    .map_err(|_| RecordError::InvalidKey)?,
+            )
+            .map(|store| {
+                store
+                    .records
+                    .iter()
+                    .map(|record| record.payload.len())
+                    .sum()
+            })
+            .ok_or(RecordError::InvalidKey)
+    }
+
+    /// Returns remaining payload bytes available under the session RMS quota.
+    pub fn size_available(&self) -> usize {
+        MAX_PAYLOAD_BYTES.saturating_sub(self.payload_bytes)
+    }
+
     pub fn get(&self, store: &str, id: u32) -> Option<&[u8]> {
         let store = self.stores.get(self.store_position(store).ok()?)?;
         let record = store.records.get(record_position(store, id).ok()?)?;

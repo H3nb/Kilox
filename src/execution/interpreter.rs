@@ -1586,6 +1586,13 @@ impl IntMachine {
         let method_id = self.frames[current].method;
         let instruction =
             self.program.methods[method_id].instructions[self.frames[current].position].clone();
+        if matches!(instruction.op, Op::ObjectMonitor(_)) {
+            return self.throw_implicit_exception(
+                ClassId::IllegalMonitorStateException,
+                instruction.pc,
+                false,
+            );
+        }
         if matches!(instruction.op, Op::MonitorEnter | Op::MonitorExit) {
             let Some(context) = scheduler.as_deref_mut() else {
                 let method = &self.program.methods[method_id];
@@ -3569,6 +3576,7 @@ impl IntMachine {
             | Op::InstanceOf(_)
             | Op::MonitorEnter
             | Op::MonitorExit
+            | Op::ObjectMonitor(_)
             | Op::Throw
             | Op::AllocateObject(_)
             | Op::NewArray(_)

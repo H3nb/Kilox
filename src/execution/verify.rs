@@ -1362,7 +1362,7 @@ impl MethodProgram {
                     {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    if let Some(result) = call.result() {
+                    if let Some(result) = call.result(environment) {
                         out.stack.push(verification_value_type(result));
                     }
                     vec![index + 1]
@@ -1740,6 +1740,24 @@ impl MethodProgram {
                     vec![index + 1]
                 }
                 Op::MonitorEnter | Op::MonitorExit => {
+                    if !matches!(
+                        pop_type(&mut out.stack, instruction.pc)?,
+                        VerificationValue::Reference(_) | VerificationValue::Null
+                    ) {
+                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                    }
+                    vec![index + 1]
+                }
+                Op::ObjectMonitor(call) => {
+                    for parameter in call.parameters().iter().rev() {
+                        if !assignable_to(
+                            pop_type(&mut out.stack, instruction.pc)?,
+                            *parameter,
+                            environment,
+                        ) {
+                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
+                        }
+                    }
                     if !matches!(
                         pop_type(&mut out.stack, instruction.pc)?,
                         VerificationValue::Reference(_) | VerificationValue::Null

@@ -796,9 +796,27 @@ pub(super) struct SchedulerContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SchedulerBlock {
     Monitor(ObjectId),
+    ObjectWait {
+        object: ObjectId,
+        saved_reentry: u32,
+        deadline: Option<u64>,
+        sequence: u64,
+    },
+    ObjectWaitReacquire {
+        object: ObjectId,
+        saved_reentry: u32,
+    },
+    ThreadJoin {
+        thread: ObjectId,
+        deadline: Option<u64>,
+        sequence: u64,
+    },
     ServiceRepaints(ObjectId),
     ClassInitialization(u16),
-    Timer { deadline: u64, sequence: u64 },
+    Timer {
+        deadline: u64,
+        sequence: u64,
+    },
     Host(PendingHostCall),
 }
 

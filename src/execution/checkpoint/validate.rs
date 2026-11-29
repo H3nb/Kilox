@@ -406,7 +406,8 @@ pub(in crate::execution) fn validate_checkpoint_state(
                     let (operand_count, result) = match instruction.op {
                         Op::RmsCall(call) => (
                             call.parameters().len() + usize::from(!call.is_static()),
-                            call.result().map(verification_value_type),
+                            call.result(&program.class_environment)
+                                .map(verification_value_type),
                         ),
                         Op::RmsEnumeration(rms_enumeration::Call::ContinueRefresh) => (0, None),
                         _ => return Err(CheckpointError::InvalidFrame),
@@ -1038,6 +1039,9 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
                     return Err(CheckpointError::InvalidFrame);
                 }
             }
+            SchedulerBlock::ObjectWait { .. }
+            | SchedulerBlock::ObjectWaitReacquire { .. }
+            | SchedulerBlock::ThreadJoin { .. } => return Err(CheckpointError::UnsupportedState),
         }
     }
 
@@ -1249,7 +1253,8 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
                     let (operand_count, result) = match &instruction.op {
                         Op::RmsCall(call) => (
                             call.parameters().len() + usize::from(!call.is_static()),
-                            call.result().map(verification_value_type),
+                            call.result(&program.class_environment)
+                                .map(verification_value_type),
                         ),
                         Op::RmsEnumeration(rms_enumeration::Call::ContinueRefresh) => (0, None),
                         _ => return Err(CheckpointError::InvalidFrame),
@@ -1450,6 +1455,7 @@ pub(in crate::execution) fn validate_throwable_trace(
             };
             let implicit_thread_fault = match instruction.op {
                 Op::JavaThread(call) => call.can_throw(object_class),
+                Op::ObjectMonitor(call) => call.can_throw(object_class),
                 _ => false,
             };
             let implicit_library_fault = match instruction.op {

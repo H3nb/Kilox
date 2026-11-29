@@ -234,6 +234,8 @@ pub(super) fn register(
         methods.push(declaration(b"print", descriptor, 1));
         methods.push(declaration(b"println", descriptor, 1));
     }
+    methods.push(declaration(b"print", b"(Ljava/lang/Object;)V", 1));
+    methods.push(declaration(b"println", b"(Ljava/lang/Object;)V", 1));
     register_class(environment, STREAM, STREAM_NAME, OUTPUT, 1, methods);
 
     let standard = stack_trace
@@ -493,6 +495,27 @@ fn build(
                 Op::CallInstance(print),
                 Op::LoadReference(0),
                 Op::CallInstance(newline),
+            ]);
+        }
+        (b"print", b"(Ljava/lang/Object;)V") => {
+            let to_string = byte_io::virtual_site(
+                queue,
+                ClassId::Object,
+                b"toString",
+                b"()Ljava/lang/String;",
+                pc,
+            )?;
+            let print_string =
+                byte_io::virtual_site(queue, STREAM, b"print", b"(Ljava/lang/String;)V", pc)?;
+            ops.extend([
+                Op::LoadReference(0),
+                Op::LoadReference(1),
+                Op::NullBranch(true, 6),
+                Op::LoadReference(1),
+                Op::CallInstance(to_string),
+                Op::Goto(7),
+                Op::PushNull,
+                Op::CallInstance(print_string),
             ]);
         }
         (b"print", _) => {

@@ -345,6 +345,8 @@ impl LcduiCall {
                     call,
                     super::ui::UiCall::SetCurrent
                         | super::ui::UiCall::SetAlert
+                        | super::ui::UiCall::Vibrate
+                        | super::ui::UiCall::FlashBacklight
                         | super::ui::UiCall::GetGameAction
                         | super::ui::UiCall::GetKeyCode
                 ) && class == ClassId::IllegalArgumentException;

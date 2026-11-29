@@ -54,6 +54,174 @@ public class Display {
     Display() {}
     public static Display getDisplay(MIDlet m) { return null; }
     public void setCurrent(Displayable next) {}
+    public boolean vibrate(int duration) { return false; }
+    public boolean flashBacklight(int duration) { return false; }
+    public void callSerially(Runnable r) {}
+    public boolean isColor() { return true; }
+    public int numColors() { return 0; }
+    public int numAlphaLevels() { return 0; }
+}
+""",
+    "javax/microedition/rms/RecordStore.java": """// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.rms;
+public class RecordStore {
+    RecordStore() {}
+    public static RecordStore openRecordStore(String name, boolean createIfNecessary) throws Exception { return null; }
+    public static String[] listRecordStores() { return null; }
+    public void closeRecordStore() throws Exception {}
+    public int addRecord(byte[] data, int offset, int numBytes) throws Exception { return 0; }
+    public int getNextRecordID() throws Exception { return 0; }
+    public int getSizeAvailable() throws Exception { return 0; }
+    public int getSize() throws Exception { return 0; }
+    public int getVersion() throws Exception { return 0; }
+    public long getLastModified() throws Exception { return 0L; }
+    public String getName() throws Exception { return null; }
+}
+""",
+    "com/nokia/mid/ui/DeviceControl.java": """// SPDX-License-Identifier: GPL-3.0-only
+package com.nokia.mid.ui;
+public class DeviceControl {
+    public static void setLights(int num, int level) {}
+    public static void flashLights(long duration) {}
+    public static void startVibra(int freq, long duration) {}
+    public static void stopVibra() {}
+}
+""",
+    "java/util/Enumeration.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.util;
+public interface Enumeration {
+    boolean hasMoreElements();
+    Object nextElement();
+}
+""",
+    "java/util/Hashtable.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.util;
+public class Hashtable {
+    public Hashtable() {}
+    public synchronized Object put(Object key, Object value) { return null; }
+    public synchronized Enumeration keys() { return null; }
+    public synchronized Enumeration elements() { return null; }
+}
+""",
+    "java/io/PrintStream.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.io;
+public class PrintStream {
+    public void println(Object x) {}
+    public void println(String x) {}
+}
+""",
+    "java/lang/Runnable.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public interface Runnable {
+    void run();
+}
+""",
+    "java/lang/Thread.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class Thread implements Runnable {
+    public Thread() {}
+    public void start() {}
+    public void run() {}
+    public final void join() throws InterruptedException {}
+    public static int activeCount() { return 0; }
+}
+""",
+    "java/lang/IllegalMonitorStateException.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class IllegalMonitorStateException extends RuntimeException {
+    public IllegalMonitorStateException() {}
+}
+""",
+    "java/lang/InterruptedException.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class InterruptedException extends Exception {
+    public InterruptedException() {}
+}
+""",
+    "java/lang/Object.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class Object {
+    public Object() {}
+    public boolean equals(Object obj) { return this == obj; }
+    public int hashCode() { return 0; }
+    public String toString() { return ""; }
+    public final void wait() throws InterruptedException {}
+    public final void wait(long timeout) throws InterruptedException {}
+    public final void notify() {}
+    public final void notifyAll() {}
+}
+""",
+    "java/lang/Throwable.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class Throwable {
+    public Throwable() {}
+    public Throwable(String message) {}
+    public String getMessage() { return null; }
+}
+""",
+    "java/lang/Exception.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class Exception extends Throwable {
+    public Exception() {}
+    public Exception(String message) {}
+}
+""",
+    "java/lang/RuntimeException.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class RuntimeException extends Exception {
+    public RuntimeException() {}
+    public RuntimeException(String message) {}
+}
+""",
+    "java/lang/NullPointerException.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class NullPointerException extends RuntimeException {
+    public NullPointerException() {}
+    public NullPointerException(String message) {}
+}
+""",
+    "java/lang/NumberFormatException.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class NumberFormatException extends IllegalArgumentException {
+    public NumberFormatException() {}
+    public NumberFormatException(String message) {}
+}
+""",
+    "java/lang/String.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+import java.io.UnsupportedEncodingException;
+public final class String {
+    public String() {}
+    public String(byte[] bytes, String enc) throws UnsupportedEncodingException {}
+    public String(byte[] bytes, int off, int len, String enc) throws UnsupportedEncodingException {}
+    public int length() { return 0; }
+    public char charAt(int index) { return 0; }
+    public boolean startsWith(String prefix) { return false; }
+    public byte[] getBytes(String enc) throws UnsupportedEncodingException { return null; }
+}
+""",
+    "java/lang/StringBuffer.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public final class StringBuffer {
+    public StringBuffer() {}
+    public StringBuffer(int capacity) {}
+    public StringBuffer append(String s) { return this; }
+    public StringBuffer append(char c) { return this; }
+    public StringBuffer append(int i) { return this; }
+    public StringBuffer append(float f) { return this; }
+    public StringBuffer append(double d) { return this; }
+    public String toString() { return ""; }
+}
+""",
+    "java/lang/System.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+import java.io.PrintStream;
+public final class System {
+    public static final PrintStream out = null;
+    public static final PrintStream err = null;
+    public static long currentTimeMillis() { return 0L; }
+    public static void arraycopy(Object src, int srcPos, Object dest, int destPos, int length) {}
+    public static void gc() {}
 }
 """,
     "javax/microedition/lcdui/Image.java": """// SPDX-License-Identifier: GPL-3.0-only
@@ -125,6 +293,7 @@ def main() -> int:
             JAVA_DIR / "ClasslibCoreProof.java",
             JAVA_DIR / "ClasslibGameMidlet.java",
             JAVA_DIR / "ClasslibNokiaMidlet.java",
+            JAVA_DIR / "ClasslibCompatMidlet.java",
         ]
         cmd = [
             "javac",
@@ -213,7 +382,35 @@ def main() -> int:
                 info.create_system = 0
                 zf.writestr(info, payload, compress_type=ZIP_STORED)
 
-    print("Generated ClasslibCoreProof.class, classlib-game-48_0.jar, and classlib-nokia-48_0.jar")
+        # 4. Paket A2 compatibility proof MIDlet JAR
+        compat_manifest = (
+            "Manifest-Version: 1.0\r\n"
+            "MIDlet-Name: ClasslibCompatDemo\r\n"
+            "MIDlet-Version: 1.0.0\r\n"
+            "MIDlet-Vendor: Kilox\r\n"
+            "MicroEdition-Configuration: CLDC-1.1\r\n"
+            "MicroEdition-Profile: MIDP-2.0\r\n"
+            "MIDlet-1: ClasslibCompat, , ClasslibCompatMidlet\r\n"
+            "\r\n"
+        ).encode("utf-8")
+        compat_jar = FIXTURES_DIR / "classlib-compat-48_0.jar"
+        with ZipFile(compat_jar, "w", allowZip64=False) as zf:
+            compat_entries = [
+                ("META-INF/MANIFEST.MF", compat_manifest),
+                *(
+                    (
+                        cls.name,
+                        build_classlib.normalize_classfile(cls.read_bytes(), cls.name),
+                    )
+                    for cls in sorted(out_dir.glob("ClasslibCompatMidlet*.class"))
+                ),
+            ]
+            for name, payload in compat_entries:
+                info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.create_system = 0
+                zf.writestr(info, payload, compress_type=ZIP_STORED)
+
+    print("Generated ClasslibCoreProof.class, classlib-game-48_0.jar, classlib-nokia-48_0.jar, and classlib-compat-48_0.jar")
     return 0
 
 

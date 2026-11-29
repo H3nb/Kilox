@@ -97,6 +97,8 @@ pub(super) enum Call {
     AppendBoolean,
     AppendInt,
     AppendLong,
+    AppendFloat,
+    AppendDouble,
     Length,
     Capacity,
     EnsureCapacity,
@@ -110,6 +112,8 @@ pub(super) enum Call {
     Delete,
     DeleteCharAt,
     InsertLong,
+    InsertFloat,
+    InsertDouble,
 }
 
 const CALLS: &[Call] = &[
@@ -122,6 +126,8 @@ const CALLS: &[Call] = &[
     Call::AppendBoolean,
     Call::AppendInt,
     Call::AppendLong,
+    Call::AppendFloat,
+    Call::AppendDouble,
     Call::Length,
     Call::Capacity,
     Call::EnsureCapacity,
@@ -135,6 +141,8 @@ const CALLS: &[Call] = &[
     Call::Delete,
     Call::DeleteCharAt,
     Call::InsertLong,
+    Call::InsertFloat,
+    Call::InsertDouble,
 ];
 
 impl Call {
@@ -163,6 +171,8 @@ impl Call {
             Self::AppendBoolean => (b"append", b"(Z)Ljava/lang/StringBuffer;"),
             Self::AppendInt => (b"append", b"(I)Ljava/lang/StringBuffer;"),
             Self::AppendLong => (b"append", b"(J)Ljava/lang/StringBuffer;"),
+            Self::AppendFloat => (b"append", b"(F)Ljava/lang/StringBuffer;"),
+            Self::AppendDouble => (b"append", b"(D)Ljava/lang/StringBuffer;"),
             Self::Length => (b"length", b"()I"),
             Self::Capacity => (b"capacity", b"()I"),
             Self::EnsureCapacity => (b"ensureCapacity", b"(I)V"),
@@ -176,6 +186,8 @@ impl Call {
             Self::Delete => (b"delete", b"(II)Ljava/lang/StringBuffer;"),
             Self::DeleteCharAt => (b"deleteCharAt", b"(I)Ljava/lang/StringBuffer;"),
             Self::InsertLong => (b"insert", b"(IJ)Ljava/lang/StringBuffer;"),
+            Self::InsertFloat => (b"insert", b"(IF)Ljava/lang/StringBuffer;"),
+            Self::InsertDouble => (b"insert", b"(ID)Ljava/lang/StringBuffer;"),
         }
     }
 
@@ -193,6 +205,8 @@ impl Call {
             Self::InsertString => &[ValueType::Int, ValueType::Reference(ClassId::String)],
             Self::InsertChar | Self::SetCharAt | Self::Delete => &[ValueType::Int, ValueType::Int],
             Self::InsertLong => &[ValueType::Int, ValueType::Long],
+            Self::InsertFloat => &[ValueType::Int, ValueType::Float],
+            Self::InsertDouble => &[ValueType::Int, ValueType::Double],
             Self::InsertCharArray => &[ValueType::Int, ValueType::Reference(ClassId::CharArray)],
             Self::GetChars => &[
                 ValueType::Int,
@@ -208,6 +222,8 @@ impl Call {
             | Self::CharAt
             | Self::DeleteCharAt => &[ValueType::Int],
             Self::AppendLong => &[ValueType::Long],
+            Self::AppendFloat => &[ValueType::Float],
+            Self::AppendDouble => &[ValueType::Double],
             Self::ToString | Self::Length | Self::Capacity => &[],
         }
     }
@@ -240,6 +256,8 @@ impl Call {
                     | Self::InsertChar
                     | Self::InsertCharArray
                     | Self::InsertLong
+                    | Self::InsertFloat
+                    | Self::InsertDouble
                     | Self::CharAt
                     | Self::SetCharAt
                     | Self::Delete
@@ -489,7 +507,8 @@ fn build_method(call: Call) -> MethodProgram {
             ValueType::Reference(_) => Op::LoadReference(local_slots),
             ValueType::Int => Op::LoadInt(local_slots),
             ValueType::Long => Op::LoadLong(local_slots),
-            _ => unreachable!("StringBuffer wrapper parameter type"),
+            ValueType::Float => Op::LoadFloat(local_slots),
+            ValueType::Double => Op::LoadDouble(local_slots),
         });
         local_slots += parameter.local_slots();
     }
@@ -608,6 +627,24 @@ fn primitive_units(call: Call, value: Value, scratch: &mut [u16; 65]) -> &[u16] 
         (Call::AppendInt, Value::Int(value)) => integral::decimal_units(scratch, i64::from(value)),
         (Call::AppendLong | Call::InsertLong, Value::Long(value)) => {
             integral::decimal_units(scratch, value)
+        }
+        (Call::AppendFloat | Call::InsertFloat, Value::Float(bits)) => {
+            if let Ok(formatted) = double_text::format_float(bits) {
+                let len = formatted.len().min(scratch.len());
+                scratch[..len].copy_from_slice(&formatted[..len]);
+                &scratch[..len]
+            } else {
+                &[]
+            }
+        }
+        (Call::AppendDouble | Call::InsertDouble, Value::Double(bits)) => {
+            if let Ok(formatted) = double_text::format(bits) {
+                let len = formatted.len().min(scratch.len());
+                scratch[..len].copy_from_slice(&formatted[..len]);
+                &scratch[..len]
+            } else {
+                &[]
+            }
         }
         _ => unreachable!("verified primitive StringBuffer argument"),
     }
@@ -813,7 +850,10 @@ pub(super) fn allocation_need(
                     }
                     return Some(buffer_growth(state, state.capacity_for_length(minimum)));
                 }
-                primitive @ (Call::InsertChar | Call::InsertLong) => {
+                primitive @ (Call::InsertChar
+                | Call::InsertLong
+                | Call::InsertFloat
+                | Call::InsertDouble) => {
                     if state
                         .insertion_offset(frame.stack[receiver_position + 1])
                         .is_err()
@@ -826,7 +866,9 @@ pub(super) fn allocation_need(
                 primitive @ (Call::AppendChar
                 | Call::AppendBoolean
                 | Call::AppendInt
-                | Call::AppendLong) => {
+                | Call::AppendLong
+                | Call::AppendFloat
+                | Call::AppendDouble) => {
                     primitive_units(primitive, frame.stack[receiver_position + 1], &mut [0; 65])
                         .len()
                 }
@@ -1226,10 +1268,17 @@ impl IntMachine {
             primitive @ (Call::AppendChar
             | Call::InsertChar
             | Call::InsertLong
+            | Call::InsertFloat
+            | Call::InsertDouble
             | Call::AppendBoolean
             | Call::AppendInt
-            | Call::AppendLong) => {
-                let (offset, value) = if matches!(primitive, Call::InsertChar | Call::InsertLong) {
+            | Call::AppendLong
+            | Call::AppendFloat
+            | Call::AppendDouble) => {
+                let (offset, value) = if matches!(
+                    primitive,
+                    Call::InsertChar | Call::InsertLong | Call::InsertFloat | Call::InsertDouble
+                ) {
                     (state.insertion_offset(args[1])?, args[2])
                 } else {
                     (state.units.len(), args[1])

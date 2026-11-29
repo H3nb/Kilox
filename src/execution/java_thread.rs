@@ -16,7 +16,7 @@ const PRIORITY_NAME: &[u8] = b"priority";
 const MIN_PRIORITY: i32 = 1;
 pub(super) const NORM_PRIORITY: i32 = 5;
 const MAX_PRIORITY: i32 = 10;
-pub(super) const METHOD_ALLOWANCE: usize = 10;
+pub(super) const METHOD_ALLOWANCE: usize = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadCall {
@@ -27,6 +27,9 @@ pub(super) enum ThreadCall {
     SetPriority,
     Yield,
     Sleep,
+    Join,
+    JoinTimeout,
+    ActiveCount,
 }
 
 impl ThreadCall {
@@ -39,6 +42,9 @@ impl ThreadCall {
             (b"setPriority", b"(I)V") => Some(Self::SetPriority),
             (b"yield", b"()V") => Some(Self::Yield),
             (b"sleep", b"(J)V") => Some(Self::Sleep),
+            (b"join", b"()V") => Some(Self::Join),
+            (b"join", b"(J)V") => Some(Self::JoinTimeout),
+            (b"activeCount", b"()I") => Some(Self::ActiveCount),
             _ => None,
         }
     }
@@ -52,12 +58,15 @@ impl ThreadCall {
             Self::SetPriority => (b"setPriority", b"(I)V"),
             Self::Yield => (b"yield", b"()V"),
             Self::Sleep => (b"sleep", b"(J)V"),
+            Self::Join => (b"join", b"()V"),
+            Self::JoinTimeout => (b"join", b"(J)V"),
+            Self::ActiveCount => (b"activeCount", b"()I"),
         }
     }
 
     pub(super) fn parameters(self) -> &'static [ValueType] {
         match self {
-            Self::Sleep => &[ValueType::Long],
+            Self::Sleep | Self::JoinTimeout => &[ValueType::Long],
             Self::SetPriority => &[ValueType::Int],
             _ => &[],
         }
@@ -66,20 +75,34 @@ impl ThreadCall {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::CurrentThread => Some(ValueType::Reference(ClassId::Thread)),
-            Self::IsAlive | Self::GetPriority => Some(ValueType::Int),
+            Self::IsAlive | Self::GetPriority | Self::ActiveCount => Some(ValueType::Int),
             _ => None,
         }
     }
 
     pub(super) fn is_static(self) -> bool {
-        matches!(self, Self::CurrentThread | Self::Yield | Self::Sleep)
+        matches!(
+            self,
+            Self::CurrentThread | Self::Yield | Self::Sleep | Self::ActiveCount
+        )
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match self {
             Self::Start => class == ClassId::IllegalThreadStateException,
             Self::Sleep | Self::SetPriority => class == ClassId::IllegalArgumentException,
-            Self::CurrentThread | Self::IsAlive | Self::GetPriority | Self::Yield => false,
+            Self::Join => class == ClassId::InterruptedException,
+            Self::JoinTimeout => {
+                matches!(
+                    class,
+                    ClassId::IllegalArgumentException | ClassId::InterruptedException
+                )
+            }
+            Self::CurrentThread
+            | Self::IsAlive
+            | Self::GetPriority
+            | Self::Yield
+            | Self::ActiveCount => false,
         }
     }
 }
@@ -133,6 +156,9 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             (b"setPriority", b"(I)V", 0x0011),
             (b"yield", b"()V", 0x0009),
             (b"sleep", b"(J)V", 0x0009),
+            (b"join", b"()V", 0x0011),
+            (b"join", b"(J)V", 0x0011),
+            (b"activeCount", b"()I", 0x0009),
         ]
         .into_iter()
         .map(|(name, descriptor, access_flags)| MethodDeclaration {
@@ -654,6 +680,8 @@ fn build_method(
             operations.push(Op::LoadReference(0));
             if call == ThreadCall::SetPriority {
                 operations.push(Op::LoadInt(1));
+            } else if call == ThreadCall::JoinTimeout {
+                operations.push(Op::LoadLong(1));
             }
         } else if call == ThreadCall::Sleep {
             operations.push(Op::LoadLong(0));
@@ -672,10 +700,10 @@ fn build_method(
                 .enumerate()
                 .map(|(pc, op)| Instruction { pc, op })
                 .collect(),
-            max_stack: if matches!(call, ThreadCall::Sleep | ThreadCall::SetPriority) {
-                2
-            } else {
-                1
+            max_stack: match call {
+                ThreadCall::JoinTimeout => 3,
+                ThreadCall::Sleep | ThreadCall::SetPriority => 2,
+                _ => 1,
             },
             max_locals: call
                 .parameters()
@@ -695,8 +723,15 @@ fn build_method(
                 }),
             owner: ClassId::Thread,
             access_flags: match call {
-                ThreadCall::IsAlive | ThreadCall::GetPriority | ThreadCall::SetPriority => 0x0011,
-                ThreadCall::CurrentThread | ThreadCall::Yield | ThreadCall::Sleep => 0x0009,
+                ThreadCall::IsAlive
+                | ThreadCall::GetPriority
+                | ThreadCall::SetPriority
+                | ThreadCall::Join
+                | ThreadCall::JoinTimeout => 0x0011,
+                ThreadCall::CurrentThread
+                | ThreadCall::Yield
+                | ThreadCall::Sleep
+                | ThreadCall::ActiveCount => 0x0009,
                 ThreadCall::Start => 0x0001,
             },
             is_static: call.is_static(),

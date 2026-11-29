@@ -18,6 +18,13 @@ pub(super) enum RmsCall {
     GetNumRecords,
     DeleteRecordStore,
     EnumerateRecords,
+    ListRecordStores,
+    GetSizeAvailable,
+    GetNextRecordId,
+    GetSize,
+    GetVersion,
+    GetLastModified,
+    GetName,
 }
 
 impl RmsCall {
@@ -45,6 +52,13 @@ impl RmsCall {
             (b"deleteRecord", b"(I)V", false) => Self::DeleteRecord,
             (b"getNumRecords", b"()I", false) => Self::GetNumRecords,
             (b"deleteRecordStore", b"(Ljava/lang/String;)V", true) => Self::DeleteRecordStore,
+            (b"listRecordStores", b"()[Ljava/lang/String;", true) => Self::ListRecordStores,
+            (b"getSizeAvailable", b"()I", false) => Self::GetSizeAvailable,
+            (b"getNextRecordID", b"()I", false) => Self::GetNextRecordId,
+            (b"getSize", b"()I", false) => Self::GetSize,
+            (b"getVersion", b"()I", false) => Self::GetVersion,
+            (b"getLastModified", b"()J", false) => Self::GetLastModified,
+            (b"getName", b"()Ljava/lang/String;", false) => Self::GetName,
             (
                 b"enumerateRecords",
                 b"(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
@@ -69,6 +83,13 @@ impl RmsCall {
             Self::DeleteRecord => (b"deleteRecord", b"(I)V"),
             Self::GetNumRecords => (b"getNumRecords", b"()I"),
             Self::DeleteRecordStore => (b"deleteRecordStore", b"(Ljava/lang/String;)V"),
+            Self::ListRecordStores => (b"listRecordStores", b"()[Ljava/lang/String;"),
+            Self::GetSizeAvailable => (b"getSizeAvailable", b"()I"),
+            Self::GetNextRecordId => (b"getNextRecordID", b"()I"),
+            Self::GetSize => (b"getSize", b"()I"),
+            Self::GetVersion => (b"getVersion", b"()I"),
+            Self::GetLastModified => (b"getLastModified", b"()J"),
+            Self::GetName => (b"getName", b"()Ljava/lang/String;"),
             Self::EnumerateRecords => (
                 b"enumerateRecords",
                 b"(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
@@ -77,14 +98,25 @@ impl RmsCall {
     }
 
     pub(super) fn is_static(self) -> bool {
-        matches!(self, Self::OpenRecordStore | Self::DeleteRecordStore)
+        matches!(
+            self,
+            Self::OpenRecordStore | Self::DeleteRecordStore | Self::ListRecordStores
+        )
     }
 
     pub(super) fn parameters(self) -> &'static [ValueType] {
         use ValueType::{Int, Reference};
         match self {
             Self::OpenRecordStore => &[Reference(ClassId::String), Int],
-            Self::CloseRecordStore | Self::GetNumRecords => &[],
+            Self::CloseRecordStore
+            | Self::GetNumRecords
+            | Self::ListRecordStores
+            | Self::GetSizeAvailable
+            | Self::GetNextRecordId
+            | Self::GetSize
+            | Self::GetVersion
+            | Self::GetLastModified
+            | Self::GetName => &[],
             Self::AddRecord => &[Reference(ClassId::ByteArray), Int, Int],
             Self::GetRecord | Self::GetRecordSize | Self::DeleteRecord => &[Int],
             Self::ReadRecordInto => &[Int, Reference(ClassId::ByteArray), Int],
@@ -98,12 +130,22 @@ impl RmsCall {
         }
     }
 
-    pub(super) fn result(self) -> Option<ValueType> {
+    pub(super) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
         match self {
             Self::OpenRecordStore => Some(ValueType::Reference(ClassId::RecordStore)),
-            Self::AddRecord | Self::ReadRecordInto | Self::GetRecordSize | Self::GetNumRecords => {
-                Some(ValueType::Int)
-            }
+            Self::AddRecord
+            | Self::ReadRecordInto
+            | Self::GetRecordSize
+            | Self::GetNumRecords
+            | Self::GetSizeAvailable
+            | Self::GetNextRecordId
+            | Self::GetSize
+            | Self::GetVersion => Some(ValueType::Int),
+            Self::GetLastModified => Some(ValueType::Long),
+            Self::GetName => Some(ValueType::Reference(ClassId::String)),
+            Self::ListRecordStores => environment
+                .id_for_name(b"[Ljava/lang/String;")
+                .map(ValueType::Reference),
             Self::GetRecord => Some(ValueType::Reference(ClassId::ByteArray)),
             Self::EnumerateRecords => Some(ValueType::Reference(ClassId::RecordEnumeration)),
             Self::CloseRecordStore
@@ -127,7 +169,7 @@ impl RmsCall {
             ClassId::IllegalArgumentException => {
                 matches!(self, Self::OpenRecordStore | Self::DeleteRecordStore)
             }
-            ClassId::RecordStoreException => true,
+            ClassId::RecordStoreException => !matches!(self, Self::ListRecordStores),
             ClassId::RecordStoreNotFoundException => {
                 matches!(self, Self::OpenRecordStore | Self::DeleteRecordStore)
             }
@@ -141,6 +183,12 @@ impl RmsCall {
                     | Self::SetRecord
                     | Self::DeleteRecord
                     | Self::GetNumRecords
+                    | Self::GetSizeAvailable
+                    | Self::GetNextRecordId
+                    | Self::GetSize
+                    | Self::GetVersion
+                    | Self::GetLastModified
+                    | Self::GetName
                     | Self::EnumerateRecords
             ),
             ClassId::RecordStoreFullException => {
@@ -227,6 +275,13 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
         (RmsCall::DeleteRecord, 0x0001),
         (RmsCall::GetNumRecords, 0x0001),
         (RmsCall::DeleteRecordStore, 0x0009),
+        (RmsCall::ListRecordStores, 0x0009),
+        (RmsCall::GetSizeAvailable, 0x0001),
+        (RmsCall::GetNextRecordId, 0x0001),
+        (RmsCall::GetSize, 0x0001),
+        (RmsCall::GetVersion, 0x0001),
+        (RmsCall::GetLastModified, 0x0001),
+        (RmsCall::GetName, 0x0001),
         (RmsCall::EnumerateRecords, 0x0001),
     ]
     .into_iter()

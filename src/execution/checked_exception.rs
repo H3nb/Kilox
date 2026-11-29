@@ -327,6 +327,119 @@ pub(super) fn enqueue(
     Ok(id)
 }
 
+pub(super) fn ensure_bootstrap_throwable_constructor(
+    queue: &mut BundleMethodQueue<'_, '_>,
+    owner: ClassId,
+    descriptor: &[u8],
+    pc: usize,
+) -> Result<usize, PrepareError> {
+    if matches!(owner, ClassId::User(_))
+        || !queue.environment.is_throwable(owner)
+        || (descriptor != VOID_DESCRIPTOR && descriptor != MESSAGE_CONSTRUCTOR)
+        || (owner == ClassId::EmptyStackException && descriptor == MESSAGE_CONSTRUCTOR)
+    {
+        return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
+    }
+
+    let existing = queue.environment.class(owner).and_then(|class| {
+        class
+            .methods
+            .iter()
+            .position(|method| method.name == b"<init>" && method.descriptor == descriptor)
+    });
+    if let Some(index) = existing {
+        if let Some(id) = queue
+            .environment
+            .class(owner)
+            .and_then(|class| class.methods[index].program_method)
+        {
+            return Ok(id);
+        }
+        if is_class(owner) {
+            return enqueue(owner, index, queue, pc);
+        }
+    }
+
+    let parent = queue
+        .environment
+        .class(owner)
+        .and_then(|class| class.superclass)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
+    let parent_init = if let Some(id) = queue
+        .environment
+        .declared_method(parent, b"<init>", VOID_DESCRIPTOR)
+        .and_then(|method| method.program_method)
+    {
+        id
+    } else if is_class(parent) {
+        enqueue(parent, 0, queue, pc)?
+    } else {
+        ensure_bootstrap_throwable_constructor(queue, parent, VOID_DESCRIPTOR, pc)?
+    };
+
+    let mut method = bootstrap_super_constructor(owner, parent_init);
+    if descriptor == MESSAGE_CONSTRUCTOR {
+        let field = ensure_message_field(queue, pc)?;
+        method.instructions.pop();
+        method.instructions.extend([
+            Instruction {
+                pc: 4,
+                op: Op::LoadReference(0),
+            },
+            Instruction {
+                pc: 5,
+                op: Op::LoadReference(1),
+            },
+            Instruction {
+                pc: 6,
+                op: Op::PutField(field, ClassId::Throwable),
+            },
+            Instruction {
+                pc: 9,
+                op: Op::ReturnVoid,
+            },
+        ]);
+        method.code_len = 10;
+        method.max_stack = 2;
+        method.max_locals = 2;
+        method
+            .parameters
+            .push(ValueType::Reference(ClassId::String));
+        method.descriptor = MESSAGE_CONSTRUCTOR.to_vec();
+    }
+
+    queue
+        .methods
+        .try_reserve(1)
+        .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    if existing.is_none() {
+        queue
+            .environment
+            .class_mut(owner)
+            .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?
+            .methods
+            .try_reserve(1)
+            .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
+    }
+    let id = queue.methods.len();
+    queue.methods.push(Some(method));
+    let class = queue
+        .environment
+        .class_mut(owner)
+        .ok_or_else(|| error(pc, PrepareErrorKind::InvalidClassReference))?;
+    if let Some(index) = existing {
+        class.methods[index].program_method = Some(id);
+    } else {
+        class.methods.push(MethodDeclaration {
+            name: b"<init>".to_vec(),
+            descriptor: descriptor.to_vec(),
+            access_flags: 0x0001,
+            program_method: Some(id),
+        });
+    }
+    Ok(id)
+}
+
 fn message_call_site(
     queue: &mut BundleMethodQueue<'_, '_>,
     pc: usize,
