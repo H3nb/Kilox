@@ -28,7 +28,7 @@ fn fills_a_translucent_polygon_in_one_pass_and_keeps_its_concavity() {
     graphics
         .fill_nokia_polygon(&points.map(|(x, y)| Point { x, y }), 0x80ff_ffff)
         .unwrap();
-    for (y, row) in surface.pixels().chunks_exact(5).enumerate() {
+    for (y, row) in surface.pixels().as_chunks::<5>().0.iter().enumerate() {
         for (x, &pixel) in row.iter().enumerate() {
             let expected = if x <= 2 || y <= 2 {
                 0xff80_8080

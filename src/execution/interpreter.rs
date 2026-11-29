@@ -19,6 +19,7 @@ impl IntMachine {
         Self {
             ui: self.ui.clone(),
             program: self.program.clone(),
+            hot_methods: std::sync::Arc::clone(&self.hot_methods),
             uses_media: self.uses_media,
             uses_byte_io: self.uses_byte_io,
             incomplete_cleanup_always: self.incomplete_cleanup_always,
@@ -29,6 +30,8 @@ impl IntMachine {
             exited_sync_receivers: Vec::new(),
             objects: self.objects.clone(),
             string_bytes: self.string_bytes,
+            string_buffer_bytes: self.string_buffer_bytes,
+            image_bytes: self.image_bytes,
             fixed_array_bytes: self.fixed_array_bytes,
             record_enumeration_count: self.record_enumeration_count,
             player_objects: self.player_objects.clone(),
@@ -40,6 +43,7 @@ impl IntMachine {
             incomplete_clean: self.incomplete_clean,
             static_fields: self.static_fields.clone(),
             class_initialization: self.class_initialization.clone(),
+            user_class_initialized: self.user_class_initialized.clone(),
             has_pending_class_init: self.has_pending_class_init,
             has_erroneous_class_init: self.has_erroneous_class_init,
             outcome: self.outcome,
@@ -247,6 +251,13 @@ impl IntMachine {
         let has_synchronized_instance_methods =
             program.methods.iter().any(is_synchronized_instance);
         let class_initialization = class_init::initial_states(&program);
+        let mut user_class_initialized = vec![true; program.class_environment.users.len()];
+        for (&class, &status) in &class_initialization {
+            if let ClassId::User(index) = class {
+                user_class_initialized[usize::from(index)] =
+                    status == class_init::Status::Initialized;
+            }
+        }
         let static_fields = program
             .fields
             .iter()
@@ -300,8 +311,10 @@ impl IntMachine {
                 flags
             })
             .collect();
+        let hot_methods = hot_ops::compile_program(&program);
         Self {
             program,
+            hot_methods,
             uses_media,
             uses_byte_io,
             incomplete_cleanup_always,
@@ -312,6 +325,8 @@ impl IntMachine {
             exited_sync_receivers: Vec::new(),
             objects: Vec::new(),
             string_bytes: 0,
+            string_buffer_bytes: 0,
+            image_bytes: 0,
             fixed_array_bytes: 0,
             record_enumeration_count: 0,
             player_objects: Vec::new(),
@@ -324,6 +339,7 @@ impl IntMachine {
             ui: None,
             static_fields,
             class_initialization,
+            user_class_initialized,
             has_pending_class_init,
             has_erroneous_class_init: false,
             outcome: MachineOutcome::Running,
@@ -986,6 +1002,8 @@ impl IntMachine {
         let complete = record.construction_complete;
         debug_assert!(!matches!(record.class, ClassId::User(_)));
         self.string_bytes += record.string_bytes();
+        self.string_buffer_bytes += record.string_buffer_bytes();
+        self.image_bytes += record.image_bytes();
         self.fixed_array_bytes += record.fixed_array_bytes();
         self.record_enumeration_count +=
             usize::from(matches!(record.body, ObjectBody::RecordEnumeration(_)));
@@ -1014,16 +1032,28 @@ impl IntMachine {
     }
 
     pub(super) fn refresh_class_init_flags(&mut self) {
-        self.has_pending_class_init = self.class_initialization.values().any(|status| {
-            matches!(
-                status,
-                class_init::Status::Uninitialized | class_init::Status::Initializing(_)
-            )
-        });
-        self.has_erroneous_class_init = self
-            .class_initialization
-            .values()
-            .any(|status| *status == class_init::Status::Erroneous);
+        self.user_class_initialized
+            .resize(self.program.class_environment.users.len(), true);
+        self.user_class_initialized.fill(true);
+        let mut pending = false;
+        let mut erroneous = false;
+        for (&class, &status) in &self.class_initialization {
+            match status {
+                class_init::Status::Uninitialized | class_init::Status::Initializing(_) => {
+                    pending = true;
+                }
+                class_init::Status::Erroneous => {
+                    erroneous = true;
+                }
+                class_init::Status::Initialized => {}
+            }
+            if let ClassId::User(index) = class {
+                self.user_class_initialized[usize::from(index)] =
+                    status == class_init::Status::Initialized;
+            }
+        }
+        self.has_pending_class_init = pending;
+        self.has_erroneous_class_init = erroneous;
     }
 
     pub(super) fn finish_exited_frame(&mut self, returning: IntFrame) {
@@ -1065,11 +1095,15 @@ impl IntMachine {
 
     pub(super) fn rebuild_heap_accounting(&mut self) {
         self.string_bytes = 0;
+        self.string_buffer_bytes = 0;
+        self.image_bytes = 0;
         self.fixed_array_bytes = 0;
         self.record_enumeration_count = 0;
         self.player_objects.clear();
         for object in &self.objects {
             self.string_bytes += object.string_bytes();
+            self.string_buffer_bytes += object.string_buffer_bytes();
+            self.image_bytes += object.image_bytes();
             self.fixed_array_bytes += object.fixed_array_bytes();
             match object.body {
                 ObjectBody::Player(_) => self.player_objects.push(object.id),

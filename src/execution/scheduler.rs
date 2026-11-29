@@ -1396,144 +1396,47 @@ impl SchedulerMachine {
                     let context_index = self
                         .context_index(thread_id)
                         .expect("selected scheduler ID resolves to one context");
-                    if !self.contexts[context_index].pending_sync_entry {
-                        let can_burst =
-                            self.contexts[context_index]
-                                .frames
-                                .last()
-                                .is_some_and(|frame| {
-                                    let op = self.engine.program.methods[frame.method].instructions
-                                        [frame.position]
-                                        .op;
-                                    is_fast_burst_op(
-                                        &self.engine,
-                                        op,
-                                        self.contexts[context_index].frames.len(),
-                                        frame.method,
-                                    )
-                                });
-                        if can_burst {
-                            let reserved_frames: usize = self
-                                .contexts
-                                .iter()
-                                .filter(|c| c.id != thread_id && c.terminal.is_none())
-                                .map(|c| c.frames.len())
-                                .sum();
-                            let owns_monitor = self.owns_explicit_monitor(
-                                thread_id,
-                                &self.contexts[context_index].frames,
-                            );
-                            let worker = timer::worker_receiver(
-                                &self.engine.program,
-                                &self.contexts[context_index],
-                            );
-                            let current_thread = self.contexts[context_index]
-                                .guest_thread
-                                .or(self.contexts[context_index].implicit_thread);
+                    if !self.contexts[context_index].pending_sync_entry
+                        && self.contexts[context_index]
+                            .frames
+                            .last()
+                            .is_some_and(|frame| self.engine.can_enter_hot_burst(frame))
+                    {
+                        let reserved_frames: usize = self
+                            .contexts
+                            .iter()
+                            .filter(|c| c.id != thread_id && c.terminal.is_none())
+                            .map(|c| c.frames.len())
+                            .sum();
+                        let single_thread = self.ready.is_empty();
+                        let burst_limit = if single_thread {
+                            limit - steps
+                        } else {
+                            (limit - steps).min(usize::from(self.remaining_quantum))
+                        };
 
-                            self.engine.frames =
-                                std::mem::take(&mut self.contexts[context_index].frames);
-                            let mut uncaught: Option<(ObjectId, usize, usize)> = None;
-                            let mut failed: Option<(ExecutionError, usize, usize)> = None;
+                        self.engine.frames =
+                            std::mem::take(&mut self.contexts[context_index].frames);
+                        let ran = self.engine.run_hot_burst(burst_limit, reserved_frames);
+                        self.contexts[context_index].frames =
+                            std::mem::take(&mut self.engine.frames);
 
-                            while steps < limit
-                                && self.remaining_quantum > 0
-                                && self.engine.incomplete_clean
-                                && self.engine.objects.len()
-                                    < self.engine.heap_limits.object_records
-                            {
-                                let current = self.engine.frames.len() - 1;
-                                let frame = &self.engine.frames[current];
-                                let method_id = frame.method;
-                                let instr = &self.engine.program.methods[method_id].instructions
-                                    [frame.position];
-                                let op = instr.op;
-                                if !is_fast_burst_op(&self.engine, op, current + 1, method_id) {
-                                    break;
-                                }
-                                let pc = instr.pc;
-                                if self.engine.try_step_hot_op(current, op) {
-                                    steps += 1;
-                                    self.remaining_quantum -= 1;
-                                    if self.remaining_quantum == 0 && self.ready.is_empty() {
-                                        self.remaining_quantum = SCHEDULER_QUANTUM;
-                                    }
-                                    continue;
-                                }
-                                let mut scheduler_context = SchedulerInstructionContext {
-                                    thread_id,
-                                    current_thread,
-                                    contexts: &self.contexts,
-                                    owns_monitor,
-                                    monitors: &mut self.monitors,
-                                    active_monitors: &mut self.active_monitors,
-                                    next_timer_sequence: &mut self.next_timer_sequence,
-                                    session_services: Some(&mut *services),
-                                };
-                                match self.engine.step_with_scheduler_context(
-                                    reserved_frames,
-                                    Some(&mut scheduler_context),
-                                ) {
-                                    Step::Advanced { .. } => {
-                                        self.engine.outcome = MachineOutcome::Running;
-                                        steps += 1;
-                                        self.remaining_quantum -= 1;
-                                        if self.remaining_quantum == 0 && self.ready.is_empty() {
-                                            self.remaining_quantum = SCHEDULER_QUANTUM;
-                                        }
-                                        if !self.engine.exited_sync_receivers.is_empty() {
-                                            break;
-                                        }
-                                    }
-                                    Step::Uncaught(object) => {
-                                        self.engine.outcome = MachineOutcome::Running;
-                                        steps += 1;
-                                        uncaught = Some((object, method_id, pc));
-                                        break;
-                                    }
-                                    Step::Failed(reason) => {
-                                        self.engine.outcome = MachineOutcome::Running;
-                                        failed = Some((reason, method_id, pc));
-                                        break;
-                                    }
-                                    _ => {
-                                        self.engine.outcome = MachineOutcome::Running;
-                                        break;
-                                    }
-                                }
-                            }
-
-                            self.contexts[context_index].frames =
-                                std::mem::take(&mut self.engine.frames);
-                            if !self.engine.exited_sync_receivers.is_empty()
-                                || !self.active_monitors.is_empty()
-                            {
-                                self.wake_released_monitors();
-                            }
-                            if let Some((reason, method_id, pc)) = failed {
-                                let failure = SchedulerFailure {
-                                    thread_id,
-                                    method_id,
-                                    pc,
-                                    reason,
-                                };
-                                self.failure = Some(failure);
-                                return SchedulerRunStop::ExecutionFailed(failure);
-                            }
-                            if let Some((object, _, _)) = uncaught {
-                                self.contexts[context_index].terminal =
-                                    Some(SchedulerTerminalOutcome::Uncaught(object));
-                                self.finish_selected(thread_id);
-                                if let Some(timer) = worker {
-                                    self.retire_timer_worker(context_index, timer, true);
+                        if ran > 0 {
+                            steps += ran;
+                            if single_thread {
+                                let q = usize::from(SCHEDULER_QUANTUM);
+                                let rem = (usize::from(self.remaining_quantum) + q - (ran % q)) % q;
+                                self.remaining_quantum = if rem == 0 {
+                                    SCHEDULER_QUANTUM
                                 } else {
-                                    self.retire_java_thread(context_index);
+                                    rem as u8
+                                };
+                            } else {
+                                self.remaining_quantum -= ran as u8;
+                                if self.remaining_quantum == 0 {
+                                    self.remaining_quantum = 1;
+                                    self.consume_quantum(thread_id);
                                 }
-                                need_ui_pump = self.engine.ui.is_some();
-                                need_media_pump = self.engine.uses_media;
-                            } else if self.remaining_quantum == 0 {
-                                self.remaining_quantum = 1;
-                                self.consume_quantum(thread_id);
                             }
                             continue;
                         }
@@ -1581,7 +1484,7 @@ impl SchedulerMachine {
                 ) || matches!(
                     next_op,
                     Some(
-                        Op::Lcdui(_)
+                        Op::Lcdui(LcduiCall::Ui(_))
                             | Op::Form(_)
                             | Op::CommandCall(_)
                             | Op::GameCanvas(_)
@@ -2129,137 +2032,4 @@ impl SchedulerMachine {
         }
         Ok(())
     }
-}
-
-#[inline]
-fn is_fast_burst_op(engine: &IntMachine, op: Op, frame_count: usize, method_id: usize) -> bool {
-    match op {
-        Op::Nop
-        | Op::Push(_)
-        | Op::PushLong(_)
-        | Op::PushFloat(_)
-        | Op::PushDouble(_)
-        | Op::PushNull
-        | Op::LoadInt(_)
-        | Op::LoadLong(_)
-        | Op::LoadFloat(_)
-        | Op::LoadDouble(_)
-        | Op::LoadReference(_)
-        | Op::StoreInt(_)
-        | Op::StoreLong(_)
-        | Op::StoreFloat(_)
-        | Op::StoreDouble(_)
-        | Op::StoreReference(_)
-        | Op::Pop
-        | Op::Pop2
-        | Op::Duplicate
-        | Op::Duplicate2
-        | Op::DuplicateUnder { .. }
-        | Op::Swap
-        | Op::Increment(_, _)
-        | Op::IntToByte
-        | Op::IntToChar
-        | Op::IntToShort
-        | Op::Negate
-        | Op::Add
-        | Op::Subtract
-        | Op::Multiply
-        | Op::Divide
-        | Op::Remainder
-        | Op::And
-        | Op::Or
-        | Op::Xor
-        | Op::ShiftLeft
-        | Op::ShiftRight
-        | Op::UnsignedShiftRight
-        | Op::AddLong
-        | Op::SubtractLong
-        | Op::MultiplyLong
-        | Op::DivideLong
-        | Op::RemainderLong
-        | Op::AndLong
-        | Op::OrLong
-        | Op::XorLong
-        | Op::ShiftLeftLong
-        | Op::ShiftRightLong
-        | Op::UnsignedShiftRightLong
-        | Op::NegateLong
-        | Op::IntToLong
-        | Op::LongToInt
-        | Op::CompareLong
-        | Op::AddFloat
-        | Op::SubtractFloat
-        | Op::MultiplyFloat
-        | Op::DivideFloat
-        | Op::RemainderFloat
-        | Op::NegateFloat
-        | Op::IntToFloat
-        | Op::LongToFloat
-        | Op::FloatToInt
-        | Op::FloatToLong
-        | Op::CompareFloat { .. }
-        | Op::AddDouble
-        | Op::SubtractDouble
-        | Op::MultiplyDouble
-        | Op::DivideDouble
-        | Op::RemainderDouble
-        | Op::NegateDouble
-        | Op::IntToDouble
-        | Op::LongToDouble
-        | Op::FloatToDouble
-        | Op::DoubleToInt
-        | Op::DoubleToLong
-        | Op::DoubleToFloat
-        | Op::CompareDouble { .. }
-        | Op::Math(_)
-        | Op::ScalarBits(_)
-        | Op::CompareBranch(_, _)
-        | Op::ZeroBranch(_, _)
-        | Op::ReferenceCompareBranch(_, _)
-        | Op::NullBranch(_, _)
-        | Op::Goto(_)
-        | Op::Switch(_)
-        | Op::ArrayLength
-        | Op::ArrayLoad(_)
-        | Op::ArrayStore(_)
-        | Op::ArrayCopy
-        | Op::GetField(_, _)
-        | Op::PutField(_, _)
-        | Op::CheckCast(_)
-        | Op::InstanceOf(_) => true,
-        Op::GetStatic(field) => {
-            let info = &engine.program.fields[field];
-            class_is_initialized(engine, info.owner)
-                && http_connection::static_string(info).is_none()
-        }
-        Op::PutStatic(field) => class_is_initialized(engine, engine.program.fields[field].owner),
-        Op::Call(target) => {
-            let callee = &engine.program.methods[target];
-            callee.is_static
-                && callee.native_hook.is_none()
-                && !is_synchronized_instance(callee)
-                && ui::builtin_call(callee).is_none()
-                && class_is_initialized(engine, callee.owner)
-        }
-        Op::ReturnInt
-        | Op::ReturnLong
-        | Op::ReturnFloat
-        | Op::ReturnDouble
-        | Op::ReturnReference
-        | Op::ReturnVoid => {
-            frame_count > 1 && !is_synchronized_instance(&engine.program.methods[method_id])
-        }
-        _ => false,
-    }
-}
-
-#[inline]
-fn class_is_initialized(engine: &IntMachine, class: ClassId) -> bool {
-    if !engine.has_pending_class_init && !engine.has_erroneous_class_init {
-        return true;
-    }
-    engine
-        .class_initialization
-        .get(&class)
-        .is_none_or(|status| *status == class_init::Status::Initialized)
 }

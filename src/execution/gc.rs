@@ -425,16 +425,8 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
             array_under_pressure(engine, array_bytes) || string_under_pressure(engine, string_bytes)
         }
         AllocationNeed::StringBuffer(requested) => engine
-            .objects
-            .iter()
-            .try_fold(0usize, |sum, object| {
-                let bytes = match &object.body {
-                    ObjectBody::StringBuffer(state) => state.capacity.checked_mul(2)?,
-                    _ => 0,
-                };
-                sum.checked_add(bytes)
-            })
-            .and_then(|used| used.checked_add(requested))
+            .string_buffer_bytes
+            .checked_add(requested)
             .is_none_or(|total| total > super::string_buffer::MAX_BUFFER_BYTES),
         AllocationNeed::Array(requested) => array_under_pressure(engine, requested),
         AllocationNeed::ArrayBatch { bytes, .. } => array_under_pressure(engine, bytes),
@@ -442,16 +434,8 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
         | AllocationNeed::ImageBatch {
             bytes: requested, ..
         } => engine
-            .objects
-            .iter()
-            .try_fold(0usize, |sum, object| {
-                let bytes = match &object.body {
-                    ObjectBody::Image(image) => image.surface().pixels().len().checked_mul(4)?,
-                    _ => 0,
-                };
-                sum.checked_add(bytes)
-            })
-            .and_then(|used| used.checked_add(requested))
+            .image_bytes
+            .checked_add(requested)
             .is_none_or(|total| total > engine.heap_limits.image_bytes),
     }
 }
@@ -860,6 +844,8 @@ impl IntMachine {
             index += 1;
             if !keep {
                 self.string_bytes -= object.string_bytes();
+                self.string_buffer_bytes -= object.string_buffer_bytes();
+                self.image_bytes -= object.image_bytes();
                 self.fixed_array_bytes -= object.fixed_array_bytes();
                 self.record_enumeration_count -=
                     usize::from(matches!(object.body, ObjectBody::RecordEnumeration(_)));

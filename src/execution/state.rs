@@ -382,6 +382,20 @@ impl ObjectRecord {
         }
     }
 
+    pub(super) fn string_buffer_bytes(&self) -> usize {
+        match &self.body {
+            ObjectBody::StringBuffer(state) => state.capacity * 2,
+            _ => 0,
+        }
+    }
+
+    pub(super) fn image_bytes(&self) -> usize {
+        match &self.body {
+            ObjectBody::Image(image) => image.surface().pixels().len() * 4,
+            _ => 0,
+        }
+    }
+
     pub(super) fn instance_fields(&self) -> Option<&[Value]> {
         match &self.body {
             ObjectBody::Instance(fields) => Some(fields),
@@ -619,6 +633,7 @@ pub(super) const CALL_SITE_MAY_BYTE_IO: u8 = 1 << 1;
 #[derive(Debug)]
 pub struct IntMachine {
     pub(super) program: IntProgram,
+    pub(super) hot_methods: std::sync::Arc<[hot_ops::HotMethod]>,
     pub(super) uses_media: bool,
     pub(super) uses_byte_io: bool,
     pub(super) incomplete_cleanup_always: bool,
@@ -629,6 +644,8 @@ pub struct IntMachine {
     pub(super) exited_sync_receivers: Vec<ObjectId>,
     pub(super) objects: Vec<ObjectRecord>,
     pub(super) string_bytes: usize,
+    pub(super) string_buffer_bytes: usize,
+    pub(super) image_bytes: usize,
     pub(super) fixed_array_bytes: usize,
     pub(super) record_enumeration_count: usize,
     pub(super) player_objects: Vec<ObjectId>,
@@ -644,6 +661,7 @@ pub struct IntMachine {
     pub(super) incomplete_clean: bool,
     pub(super) static_fields: Vec<Value>,
     pub(super) class_initialization: class_init::States,
+    pub(super) user_class_initialized: Vec<bool>,
     pub(super) has_pending_class_init: bool,
     pub(super) has_erroneous_class_init: bool,
     pub(super) outcome: MachineOutcome,

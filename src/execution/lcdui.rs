@@ -837,18 +837,8 @@ impl IntMachine {
             .checked_mul(height as u64)
             .filter(|count| *count <= MAX_PIXELS as u64)
             .ok_or(ExecutionError::ImageLimitExceeded)?;
-        let used = self
-            .objects
-            .iter()
-            .try_fold(0usize, |total, object| {
-                let bytes = match &object.body {
-                    ObjectBody::Image(image) => image.surface().pixels().len().checked_mul(4)?,
-                    _ => 0,
-                };
-                total.checked_add(bytes)
-            })
-            .ok_or(ExecutionError::ImageLimitExceeded)?;
-        if used
+        if self
+            .image_bytes
             .checked_add(pixels as usize * 4)
             .is_none_or(|total| total > self.heap_limits.image_bytes)
         {

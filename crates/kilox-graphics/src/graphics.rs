@@ -587,24 +587,70 @@ impl<'a> Graphics<'a> {
             return Ok(());
         }
         let source_stride = image.dimensions().0 as usize;
+        let source_pixels = image.pixels();
         let target_stride = self.target.dimensions().0 as usize;
         let target = self.target.pixels_mut();
-        for y in 0..area.height {
-            let transformed_y = (i64::from(area.origin.y) + i64::from(y) - origin.1) as u32;
-            let to = (area.origin.y as usize + y as usize) * target_stride + area.origin.x as usize;
-            for x in 0..area.width {
-                let transformed_x = (i64::from(area.origin.x) + i64::from(x) - origin.0) as u32;
-                let (source_x, source_y) = transform.source_pixel(
-                    transformed_x,
-                    transformed_y,
-                    region.width as u32,
-                    region.height as u32,
-                );
-                let from = (region.y as usize + source_y as usize) * source_stride
-                    + region.x as usize
-                    + source_x as usize;
-                target[to + x as usize] =
-                    source_over(image.pixels()[from], target[to + x as usize]);
+        let copy_w = area.width as usize;
+        match transform {
+            ImageTransform::None => {
+                let src_x0 = region.x as usize + (i64::from(area.origin.x) - origin.0) as usize;
+                let src_y0 = region.y as usize + (i64::from(area.origin.y) - origin.1) as usize;
+                for y in 0..area.height as usize {
+                    let from = (src_y0 + y) * source_stride + src_x0;
+                    let to = (area.origin.y as usize + y) * target_stride + area.origin.x as usize;
+                    let src_row = &source_pixels[from..from + copy_w];
+                    let dst_row = &mut target[to..to + copy_w];
+                    for (dst, &src) in dst_row.iter_mut().zip(src_row.iter()) {
+                        let a = src >> 24;
+                        if a == 255 {
+                            *dst = src;
+                        } else if a != 0 {
+                            *dst = source_over(src, *dst);
+                        }
+                    }
+                }
+            }
+            ImageTransform::Mirror => {
+                let transformed_x0 = (i64::from(area.origin.x) - origin.0) as usize;
+                let src_x_right = region.x as usize + region.width as usize - 1 - transformed_x0;
+                let src_y0 = region.y as usize + (i64::from(area.origin.y) - origin.1) as usize;
+                for y in 0..area.height as usize {
+                    let row_start = (src_y0 + y) * source_stride;
+                    let to = (area.origin.y as usize + y) * target_stride + area.origin.x as usize;
+                    let src_slice = &source_pixels
+                        [row_start + src_x_right + 1 - copy_w..=row_start + src_x_right];
+                    let dst_row = &mut target[to..to + copy_w];
+                    for (dst, &src) in dst_row.iter_mut().zip(src_slice.iter().rev()) {
+                        let a = src >> 24;
+                        if a == 255 {
+                            *dst = src;
+                        } else if a != 0 {
+                            *dst = source_over(src, *dst);
+                        }
+                    }
+                }
+            }
+            _ => {
+                for y in 0..area.height {
+                    let transformed_y = (i64::from(area.origin.y) + i64::from(y) - origin.1) as u32;
+                    let to = (area.origin.y as usize + y as usize) * target_stride
+                        + area.origin.x as usize;
+                    for x in 0..area.width {
+                        let transformed_x =
+                            (i64::from(area.origin.x) + i64::from(x) - origin.0) as u32;
+                        let (source_x, source_y) = transform.source_pixel(
+                            transformed_x,
+                            transformed_y,
+                            region.width as u32,
+                            region.height as u32,
+                        );
+                        let from = (region.y as usize + source_y as usize) * source_stride
+                            + region.x as usize
+                            + source_x as usize;
+                        target[to + x as usize] =
+                            source_over(source_pixels[from], target[to + x as usize]);
+                    }
+                }
             }
         }
         Ok(())
@@ -655,18 +701,38 @@ impl<'a> Graphics<'a> {
             i64::from(area.origin.y) - i64::from(region.y) - i64::from(self.state.translation.y);
         let stride = self.target.dimensions().0 as usize;
         let target = self.target.pixels_mut();
-        for y in 0..area.height {
-            let from = i64::from(layout.offset)
-                + source_x
-                + (source_y + i64::from(y)) * i64::from(layout.scanlength);
-            let to = (area.origin.y as usize + y as usize) * stride + area.origin.x as usize;
-            for x in 0..area.width as usize {
-                let source = decode(data[from as usize + x]);
-                target[to + x] = if process_alpha {
-                    source_over(source, target[to + x])
-                } else {
-                    source | 0xff00_0000
-                };
+        let copy_w = area.width as usize;
+        if process_alpha {
+            for y in 0..area.height {
+                let from = (i64::from(layout.offset)
+                    + source_x
+                    + (source_y + i64::from(y)) * i64::from(layout.scanlength))
+                    as usize;
+                let to = (area.origin.y as usize + y as usize) * stride + area.origin.x as usize;
+                let src_row = &data[from..from + copy_w];
+                let dst_row = &mut target[to..to + copy_w];
+                for (dst, &raw) in dst_row.iter_mut().zip(src_row.iter()) {
+                    let src = decode(raw);
+                    let a = src >> 24;
+                    if a == 255 {
+                        *dst = src;
+                    } else if a != 0 {
+                        *dst = source_over(src, *dst);
+                    }
+                }
+            }
+        } else {
+            for y in 0..area.height {
+                let from = (i64::from(layout.offset)
+                    + source_x
+                    + (source_y + i64::from(y)) * i64::from(layout.scanlength))
+                    as usize;
+                let to = (area.origin.y as usize + y as usize) * stride + area.origin.x as usize;
+                let src_row = &data[from..from + copy_w];
+                let dst_row = &mut target[to..to + copy_w];
+                for (dst, &raw) in dst_row.iter_mut().zip(src_row.iter()) {
+                    *dst = decode(raw) | 0xff00_0000;
+                }
             }
         }
         Ok(())

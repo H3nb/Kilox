@@ -1100,6 +1100,7 @@ impl IntMachine {
             return Err(ExecutionError::InvalidConstructorState.into());
         }
         object.body = ObjectBody::StringBuffer(initial);
+        self.string_buffer_bytes += capacity * 2;
         Ok(())
     }
 
@@ -1120,27 +1121,17 @@ impl IntMachine {
         receiver: ObjectId,
         capacity: usize,
     ) -> Result<(), ExecutionError> {
-        let mut used = 0usize;
-        for object in &self.objects {
-            let ObjectBody::StringBuffer(state) = &object.body else {
-                continue;
-            };
-            let bytes = state
-                .capacity
-                .checked_mul(2)
-                .ok_or(ExecutionError::StringLimitExceeded)?;
-            used = used
-                .checked_add(if object.id == receiver { 0 } else { bytes })
-                .ok_or(ExecutionError::StringLimitExceeded)?;
-        }
-        used.checked_add(
-            capacity
-                .checked_mul(2)
-                .ok_or(ExecutionError::StringLimitExceeded)?,
-        )
-        .filter(|total| *total <= MAX_BUFFER_BYTES)
-        .map(|_| ())
-        .ok_or(ExecutionError::StringLimitExceeded)
+        let existing =
+            heap_object(&self.objects, receiver).map_or(0, ObjectRecord::string_buffer_bytes);
+        let requested = capacity
+            .checked_mul(2)
+            .ok_or(ExecutionError::StringLimitExceeded)?;
+        self.string_buffer_bytes
+            .saturating_sub(existing)
+            .checked_add(requested)
+            .filter(|total| *total <= MAX_BUFFER_BYTES)
+            .map(|_| ())
+            .ok_or(ExecutionError::StringLimitExceeded)
     }
 
     fn call_string_buffer(
@@ -1195,8 +1186,9 @@ impl IntMachine {
                 } else {
                     0..source_units.len()
                 };
+                let old_capacity = state.capacity;
                 let capacity = state.capacity_after_addition(source_range.len())?;
-                if capacity > state.capacity {
+                if capacity > old_capacity {
                     self.string_buffer_budget(receiver, capacity)?;
                 }
                 let receiver_index = object_index(&self.objects, receiver)
@@ -1215,6 +1207,7 @@ impl IntMachine {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
                 state.insert_with_capacity(offset, &units[source_range], capacity)?;
+                self.string_buffer_bytes += (capacity - old_capacity) * 2;
                 Ok(Some(Value::Object(receiver)))
             }
             Call::GetChars => {
@@ -1265,8 +1258,9 @@ impl IntMachine {
                     Value::Object(id) => self.string_value(Value::Object(id))?.as_units().len(),
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
+                let old_capacity = state.capacity;
                 let capacity = state.capacity_after_addition(added_length)?;
-                if capacity > state.capacity {
+                if capacity > old_capacity {
                     self.string_buffer_budget(receiver, capacity)?;
                 }
                 if let Value::Object(source_id) = source {
@@ -1294,6 +1288,7 @@ impl IntMachine {
                     };
                     state.insert_with_capacity(offset, &NULL_UNITS, capacity)?;
                 }
+                self.string_buffer_bytes += (capacity - old_capacity) * 2;
                 Ok(Some(Value::Object(receiver)))
             }
             Call::ToString => {
@@ -1325,9 +1320,10 @@ impl IntMachine {
                     return Err(StringFault::Guest(ClassId::IndexOutOfBoundsException));
                 }
                 let minimum = minimum.max(0) as usize;
+                let old_capacity = state.capacity;
                 let capacity = state.capacity_for_length(minimum)?;
-                if capacity != state.capacity || call == Call::SetLength {
-                    if capacity > state.capacity {
+                if capacity != old_capacity || call == Call::SetLength {
+                    if capacity > old_capacity {
                         self.string_buffer_budget(receiver, capacity)?;
                     }
                     let ObjectBody::StringBuffer(state) =
@@ -1341,6 +1337,7 @@ impl IntMachine {
                     if call == Call::SetLength {
                         state.units.resize(minimum, 0);
                     }
+                    self.string_buffer_bytes += (capacity - old_capacity) * 2;
                 }
                 Ok(None)
             }
@@ -1371,8 +1368,9 @@ impl IntMachine {
                 };
                 let mut scratch = [0; 65];
                 let units = primitive_units(primitive, value, &mut scratch);
+                let old_capacity = state.capacity;
                 let capacity = state.capacity_after_addition(units.len())?;
-                if capacity > state.capacity {
+                if capacity > old_capacity {
                     self.string_buffer_budget(receiver, capacity)?;
                 }
                 let object = heap_object_mut(&mut self.objects, receiver)
@@ -1381,6 +1379,7 @@ impl IntMachine {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
                 state.insert_with_capacity(offset, units, capacity)?;
+                self.string_buffer_bytes += (capacity - old_capacity) * 2;
                 Ok(Some(Value::Object(receiver)))
             }
         }

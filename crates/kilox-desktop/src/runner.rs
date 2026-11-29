@@ -207,7 +207,7 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
     let mut last_pointer: Option<Point> = None;
     let mut paused = false;
     let frame_work_budget =
-        Duration::from_nanos((1_000_000_000u64 / u64::from(config.fps)) * 3 / 4);
+        Duration::from_nanos((1_000_000_000u64 / u64::from(config.fps)) * 5 / 6);
     let mut last_commands = String::new();
 
     let audio = DesktopAudio::start(config)?;
@@ -289,12 +289,9 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
         }
 
         if let Some(surface) = runtime.session().presented_surface() {
-            let presented = presentation
-                .present(surface)
+            presentation
+                .present_into_rgb(surface, &mut frame_buffer)
                 .map_err(|err| format!("presentation error: {err}"))?;
-            for (dst, &src) in frame_buffer.iter_mut().zip(presented.pixels()) {
-                *dst = src & 0x00ff_ffff;
-            }
         }
 
         window

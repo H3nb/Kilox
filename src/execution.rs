@@ -28,6 +28,8 @@ mod game_canvas;
 mod game_canvas_binding;
 mod gc;
 mod hashtable;
+mod hot_loop;
+mod hot_ops;
 mod http_connection;
 mod image_stream;
 mod input_stream_reader;
