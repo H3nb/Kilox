@@ -2392,6 +2392,7 @@ pub(in crate::execution) fn decode_scheduler_checkpoint(
             frames,
             blocked,
             terminal,
+            pending_sync_entry: false,
         });
     }
     reader.finish()?;

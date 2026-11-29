@@ -1406,6 +1406,7 @@ mod tests {
                 sequence: 1,
             }),
             terminal: None,
+            pending_sync_entry: false,
         });
 
         // Remove alternate references so the active monitor state itself keeps

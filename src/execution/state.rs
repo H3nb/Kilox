@@ -827,6 +827,7 @@ pub(super) struct SchedulerContext {
     pub(super) frames: Vec<IntFrame>,
     pub(super) blocked: Option<SchedulerBlock>,
     pub(super) terminal: Option<SchedulerTerminalOutcome>,
+    pub(super) pending_sync_entry: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

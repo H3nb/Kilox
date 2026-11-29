@@ -103,6 +103,10 @@ pub(super) enum Call {
     OpenDefault,
     OpenMode,
     OpenModeTimeout,
+    ConnectorOpenInputStream,
+    ConnectorOpenDataInputStream,
+    ConnectorOpenOutputStream,
+    ConnectorOpenDataOutputStream,
     Close,
     OpenInputStream,
     OpenDataInputStream,
@@ -144,14 +148,30 @@ pub(super) enum Call {
 
 impl Call {
     pub(super) fn resolve_static(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
-        if owner != CONNECTOR_NAME || name != b"open" {
+        if owner != CONNECTOR_NAME {
             return None;
         }
-        match descriptor {
-            b"(Ljava/lang/String;)Ljavax/microedition/io/Connection;" => Some(Self::OpenDefault),
-            b"(Ljava/lang/String;I)Ljavax/microedition/io/Connection;" => Some(Self::OpenMode),
-            b"(Ljava/lang/String;IZ)Ljavax/microedition/io/Connection;" => {
+        match (name, descriptor) {
+            (b"open", b"(Ljava/lang/String;)Ljavax/microedition/io/Connection;") => {
+                Some(Self::OpenDefault)
+            }
+            (b"open", b"(Ljava/lang/String;I)Ljavax/microedition/io/Connection;") => {
+                Some(Self::OpenMode)
+            }
+            (b"open", b"(Ljava/lang/String;IZ)Ljavax/microedition/io/Connection;") => {
                 Some(Self::OpenModeTimeout)
+            }
+            (b"openInputStream", b"(Ljava/lang/String;)Ljava/io/InputStream;") => {
+                Some(Self::ConnectorOpenInputStream)
+            }
+            (b"openDataInputStream", b"(Ljava/lang/String;)Ljava/io/DataInputStream;") => {
+                Some(Self::ConnectorOpenDataInputStream)
+            }
+            (b"openOutputStream", b"(Ljava/lang/String;)Ljava/io/OutputStream;") => {
+                Some(Self::ConnectorOpenOutputStream)
+            }
+            (b"openDataOutputStream", b"(Ljava/lang/String;)Ljava/io/DataOutputStream;") => {
+                Some(Self::ConnectorOpenDataOutputStream)
             }
             _ => None,
         }
@@ -225,7 +245,13 @@ impl Call {
     pub(super) fn is_static(self) -> bool {
         matches!(
             self,
-            Self::OpenDefault | Self::OpenMode | Self::OpenModeTimeout
+            Self::OpenDefault
+                | Self::OpenMode
+                | Self::OpenModeTimeout
+                | Self::ConnectorOpenInputStream
+                | Self::ConnectorOpenDataInputStream
+                | Self::ConnectorOpenOutputStream
+                | Self::ConnectorOpenDataOutputStream
         )
     }
 
@@ -252,7 +278,11 @@ impl Call {
     pub(super) fn parameters(self) -> &'static [ValueType] {
         use ValueType::{Int, Long, Reference as Ref};
         match self {
-            Self::OpenDefault => &[Ref(ClassId::String)],
+            Self::OpenDefault
+            | Self::ConnectorOpenInputStream
+            | Self::ConnectorOpenDataInputStream
+            | Self::ConnectorOpenOutputStream
+            | Self::ConnectorOpenDataOutputStream => &[Ref(ClassId::String)],
             Self::OpenMode => &[Ref(ClassId::String), Int],
             Self::OpenModeTimeout => &[Ref(ClassId::String), Int, Int],
             Self::SetRequestMethod | Self::GetRequestProperty | Self::GetHeaderFieldName => {
@@ -273,10 +303,14 @@ impl Call {
         use ValueType::{Int, Long, Reference as Ref};
         Some(match self {
             Self::OpenDefault | Self::OpenMode | Self::OpenModeTimeout => Ref(CONNECTION),
-            Self::OpenInputStream => Ref(ClassId::InputStream),
-            Self::OpenDataInputStream => Ref(ClassId::DataInputStream),
-            Self::OpenOutputStream => Ref(ClassId::OutputStream),
-            Self::OpenDataOutputStream => Ref(ClassId::DataOutputStream),
+            Self::OpenInputStream | Self::ConnectorOpenInputStream => Ref(ClassId::InputStream),
+            Self::OpenDataInputStream | Self::ConnectorOpenDataInputStream => {
+                Ref(ClassId::DataInputStream)
+            }
+            Self::OpenOutputStream | Self::ConnectorOpenOutputStream => Ref(ClassId::OutputStream),
+            Self::OpenDataOutputStream | Self::ConnectorOpenDataOutputStream => {
+                Ref(ClassId::DataOutputStream)
+            }
             Self::GetLength
             | Self::GetHeaderFieldDate
             | Self::GetExpiration
@@ -356,6 +390,16 @@ impl Call {
                 class == ClassId::NullPointerException
                     || class == ClassId::IllegalArgumentException
                     || class == NOT_FOUND
+            }
+            Self::ConnectorOpenInputStream
+            | Self::ConnectorOpenDataInputStream
+            | Self::ConnectorOpenOutputStream
+            | Self::ConnectorOpenDataOutputStream => {
+                class == ClassId::NullPointerException
+                    || class == ClassId::IllegalArgumentException
+                    || class == NOT_FOUND
+                    || class == ClassId::IoException
+                    || class == SECURITY
             }
             Self::GetHost
             | Self::GetFile
@@ -513,6 +557,26 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
                 method(
                     b"open",
                     b"(Ljava/lang/String;IZ)Ljavax/microedition/io/Connection;",
+                    0x0009,
+                ),
+                method(
+                    b"openInputStream",
+                    b"(Ljava/lang/String;)Ljava/io/InputStream;",
+                    0x0009,
+                ),
+                method(
+                    b"openDataInputStream",
+                    b"(Ljava/lang/String;)Ljava/io/DataInputStream;",
+                    0x0009,
+                ),
+                method(
+                    b"openOutputStream",
+                    b"(Ljava/lang/String;)Ljava/io/OutputStream;",
+                    0x0009,
+                ),
+                method(
+                    b"openDataOutputStream",
+                    b"(Ljava/lang/String;)Ljava/io/DataOutputStream;",
                     0x0009,
                 ),
             ],
@@ -914,7 +978,7 @@ pub(super) fn step(
         None => return fail_machine(machine, ExecutionError::InvalidHeapState),
     };
     if call.is_static() {
-        return step_open(machine, call, current, start, pc, owns_monitor);
+        return step_open(machine, call, current, start, pc, owns_monitor, services);
     }
     let receiver = match machine.frames[current].stack[start] {
         Value::Object(id) => id,
@@ -962,6 +1026,7 @@ fn step_open(
     start: usize,
     pc: usize,
     owns_monitor: bool,
+    services: Option<&mut dyn SessionServiceHandler>,
 ) -> Step {
     let url_value = machine.frames[current].stack[start];
     let Value::Object(url_id) = url_value else {
@@ -1014,8 +1079,15 @@ fn step_open(
             )
         }
     };
+    if matches!(
+        call,
+        Call::ConnectorOpenOutputStream | Call::ConnectorOpenDataOutputStream
+    ) {
+        return machine.throw_implicit_exception(ClassId::IoException, pc, owns_monitor);
+    }
     let mode = match call {
         Call::OpenDefault => 3,
+        Call::ConnectorOpenInputStream | Call::ConnectorOpenDataInputStream => 1,
         Call::OpenMode => match machine.frames[current].stack[start + 1] {
             Value::Int(mode) => mode,
             _ => return fail_machine(machine, ExecutionError::InvalidHeapState),
@@ -1051,11 +1123,33 @@ fn step_open(
     fields[5] = Value::Null;
     fields[6] = Value::Int(0);
     object.construction_complete = true;
+    let _ = parsed;
+    if matches!(
+        call,
+        Call::ConnectorOpenInputStream | Call::ConnectorOpenDataInputStream
+    ) {
+        let stream_call = if call == Call::ConnectorOpenDataInputStream {
+            Call::OpenDataInputStream
+        } else {
+            Call::OpenInputStream
+        };
+        return step_connection(
+            machine,
+            stream_call,
+            CallSite {
+                current,
+                start,
+                pc,
+                owns_monitor,
+            },
+            id,
+            services,
+        );
+    }
     let frame = &mut machine.frames[current];
     frame.stack.truncate(start);
     frame.stack.push(Value::Object(id));
     frame.position += 1;
-    let _ = parsed;
     Step::Advanced {
         next_pc: machine.pc(),
     }
@@ -2017,6 +2111,20 @@ pub(super) fn allocation_need(
     frame: &IntFrame,
     call: Call,
 ) -> Option<gc::AllocationNeed> {
+    if matches!(
+        call,
+        Call::ConnectorOpenInputStream | Call::ConnectorOpenDataInputStream
+    ) {
+        return Some(gc::AllocationNeed::ArrayStringBatch {
+            objects: if call == Call::ConnectorOpenDataInputStream {
+                5
+            } else {
+                4
+            },
+            array_bytes: MAX_RESPONSE_BYTES,
+            string_bytes: MAX_RESPONSE_MESSAGE_BYTES,
+        });
+    }
     if call.is_static() {
         return Some(gc::AllocationNeed::ObjectFields(CONNECTION_FIELDS.len()));
     }

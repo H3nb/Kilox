@@ -80,6 +80,7 @@ pub(super) enum LcduiCall {
     SetColor,
     SetRgbColor,
     SetGrayScale,
+    GetGrayScale,
     SetStrokeStyle,
     GetStrokeStyle,
     GetColor,
@@ -206,6 +207,9 @@ impl LcduiCall {
             }
             (b"javax/microedition/lcdui/Graphics", b"setGrayScale", b"(I)V", false) => {
                 Some(Self::SetGrayScale)
+            }
+            (b"javax/microedition/lcdui/Graphics", b"getGrayScale", b"()I", false) => {
+                Some(Self::GetGrayScale)
             }
             (b"javax/microedition/lcdui/Graphics", b"setStrokeStyle", b"(I)V", false) => {
                 Some(Self::SetStrokeStyle)
@@ -437,6 +441,7 @@ impl LcduiCall {
             | Self::IsMutable
             | Self::GetColor
             | Self::GetDisplayColor
+            | Self::GetGrayScale
             | Self::GetStrokeStyle
             | Self::GetRedComponent
             | Self::GetGreenComponent
@@ -1086,6 +1091,7 @@ impl IntMachine {
                 Ok(None)
             }
             LcduiCall::GetColor
+            | LcduiCall::GetGrayScale
             | LcduiCall::GetStrokeStyle
             | LcduiCall::GetRedComponent
             | LcduiCall::GetGreenComponent
@@ -1101,6 +1107,13 @@ impl IntMachine {
                 };
                 Ok(Some(Value::Int(match call {
                     LcduiCall::GetColor => state.color() as i32,
+                    LcduiCall::GetGrayScale => {
+                        let color = state.color();
+                        let r = (color >> 16) & 0xff;
+                        let g = (color >> 8) & 0xff;
+                        let b = color & 0xff;
+                        ((r * 77 + g * 150 + b * 29) >> 8) as i32
+                    }
                     LcduiCall::GetStrokeStyle => state.stroke_style() as i32,
                     LcduiCall::GetRedComponent => (state.color() >> 16) as i32,
                     LcduiCall::GetGreenComponent => ((state.color() >> 8) & 255) as i32,

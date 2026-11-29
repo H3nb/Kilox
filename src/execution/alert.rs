@@ -310,6 +310,19 @@ impl IntMachine {
                 alert.dirty = true;
                 Ok(None)
             }
+            Call::AlertTypePlaySound => {
+                let display = nullable_object(args[1])
+                    .ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
+                if !live_class(
+                    &self.objects,
+                    &self.program.class_environment,
+                    display,
+                    ClassId::Display,
+                ) {
+                    return Err(ExecutionError::UnsupportedClassOperation.into());
+                }
+                Ok(Some(Value::Int(1)))
+            }
             _ => unreachable!("non-Alert form binding"),
         }
     }

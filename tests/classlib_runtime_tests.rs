@@ -16,6 +16,7 @@ const GAME_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-game-48_0.jar")
 const NOKIA_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-nokia-48_0.jar");
 const COMPAT_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-compat-48_0.jar");
 const LCDUI_IO_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-lcdui-io-48_0.jar");
+const RUNTIME_FIXES_MIDLET_JAR: &[u8] = include_bytes!("fixtures/classlib-runtime-fixes-48_0.jar");
 
 const BLACK: u32 = 0xff00_0000;
 const RED: u32 = 0xffff_0000;
@@ -448,5 +449,75 @@ fn lcdui_screens_and_charset_io_apis_execute_end_to_end() {
             .instance_field(receiver, b"boxCommandCalls", b"I"),
         Some(Value::Int(1)),
         "Activating a TextBox command must deliver CommandListener.commandAction"
+    );
+}
+
+#[test]
+fn runtime_fixes_and_extended_apis_execute_end_to_end() {
+    let mut vm = MidletRuntime::new_from_package_with_heap_profile(
+        RUNTIME_FIXES_MIDLET_JAR,
+        None,
+        1,
+        Surface::new(8, 8, BLACK).unwrap(),
+        MidletHeapProfile::Large,
+    )
+    .unwrap_or_else(|err| {
+        panic!(
+            "open runtime fixes proof MIDlet failed: {err:?} (detail: {:?})",
+            last_prepare_error_detail()
+        )
+    });
+
+    vm.run(20_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+
+    vm.request_start().unwrap();
+    for _ in 0..12 {
+        vm.drive(16_666_667, 50_000).unwrap();
+    }
+    assert_eq!(vm.state(), Some(MidletState::Active));
+
+    let scheduler = vm.session().scheduler();
+    let receiver = scheduler.launch_receiver().unwrap();
+    assert_eq!(
+        scheduler.instance_field(receiver, b"ctorSyncRan", b"I"),
+        Some(Value::Int(1)),
+        "synchronized block inside constructor must succeed after super()"
+    );
+    assert_eq!(
+        scheduler.instance_field(receiver, b"selfStartThreadRan", b"I"),
+        Some(Value::Int(1)),
+        "Thread subclass starting itself in constructor with synchronized run() must execute"
+    );
+    assert_eq!(
+        scheduler.instance_field(receiver, b"timerTaskRan", b"I"),
+        Some(Value::Int(1)),
+        "TimerTask subclass scheduling itself in constructor with synchronized run() must execute"
+    );
+    assert_eq!(
+        scheduler.instance_field(receiver, b"checksPassed", b"I"),
+        Some(Value::Int(1)),
+        "all extended CLDC/MIDP/WMA/MMAPI compatibility checks must pass"
+    );
+    assert_eq!(
+        scheduler.instance_field(receiver, b"serialRepaintRan", b"I"),
+        Some(Value::Int(1)),
+        "Display.callSerially(Runnable) invoking canvas.serviceRepaints() must complete cleanly"
+    );
+    let Some(Value::Int(paint_count)) = scheduler.instance_field(receiver, b"syncPaintCount", b"I")
+    else {
+        panic!("missing syncPaintCount field");
+    };
+    assert!(
+        paint_count >= 2,
+        "synchronized Canvas.paint must recover from initial uncaught NPE and repaint (got {paint_count})"
+    );
+    assert!(
+        vm.session()
+            .surface()
+            .pixels()
+            .iter()
+            .all(|&px| px == GREEN),
+        "second synchronized paint after uncaught NPE recovery must render full green surface"
     );
 }

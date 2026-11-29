@@ -2025,9 +2025,12 @@ impl SchedulerMachine {
     ) -> Result<(), ExecutionError> {
         let context = self
             .spawn_callback_owned(runnable, b"run", OwnedCallbackArgument::None)
-            .map_err(|error| match error {
-                SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
-                _ => ExecutionError::UnsupportedClassOperation,
+            .map_err(|error| {
+                diagnostics::record_runtime_detail(format!("start_serial_runnable: {error:?}"));
+                match error {
+                    SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
+                    _ => ExecutionError::UnsupportedClassOperation,
+                }
             })?;
         ui.active = Some(UiActivation {
             context,
@@ -2115,11 +2118,20 @@ impl SchedulerMachine {
                 || is_pointer(active.kind);
             // Terminal contexts cannot reuse a lease, even on unsupported exits.
             ui.active = None;
-            if terminal != SchedulerTerminalOutcome::ReturnedVoid {
+            if !matches!(
+                terminal,
+                SchedulerTerminalOutcome::ReturnedVoid | SchedulerTerminalOutcome::Uncaught(_)
+            ) {
+                diagnostics::record_runtime_detail(format!(
+                    "pump_ui active kind={} terminal={terminal:?}",
+                    active.kind
+                ));
                 return Err(ExecutionError::UnsupportedClassOperation);
             }
-            self.retire_callback(active.context)
-                .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+            self.retire_callback(active.context).map_err(|e| {
+                diagnostics::record_runtime_detail(format!("pump_ui retire_callback: {e:?}"));
+                ExecutionError::UnsupportedClassOperation
+            })?;
             if let Some(batch) = ui
                 .service_batches
                 .pop_if(|batch| batch.paint_context == active.context)
@@ -2370,31 +2382,31 @@ impl SchedulerMachine {
         if ui.service_waiters.is_empty() {
             return Ok(false);
         }
-        let parent = match ui.active {
-            Some(active)
-                if ui
-                    .service_waiters
-                    .iter()
-                    .any(|waiter| waiter.context == active.context) =>
+        let (parent, canvas) = match ui.active {
+            Some(active) => match ui
+                .service_waiters
+                .iter()
+                .find(|waiter| waiter.context == active.context)
             {
-                Some(active)
-            }
-            Some(_) => return Ok(false),
-            None => None,
+                Some(waiter) => (Some(active), waiter.canvas),
+                None => return Ok(false),
+            },
+            None => (None, ui.service_waiters[0].canvas),
         };
-        let canvas = parent.map_or(ui.service_waiters[0].canvas, |active| active.displayable);
-        if ui
-            .service_waiters
-            .iter()
-            .any(|waiter| waiter.canvas != canvas)
-        {
-            return Err(ExecutionError::InvalidHeapState);
+        let mut waiters = Vec::new();
+        let mut remaining = Vec::new();
+        for waiter in std::mem::take(&mut ui.service_waiters) {
+            if waiter.canvas == canvas {
+                waiters.push(waiter);
+            } else {
+                remaining.push(waiter);
+            }
         }
+        ui.service_waiters = remaining;
         let pending = ui
             .canvas(canvas)
             .is_some_and(|canvas| canvas.shown && canvas.dirty.is_some());
         if !pending {
-            let waiters = std::mem::take(&mut ui.service_waiters);
             self.wake_service_repaints(&waiters)?;
             return Ok(true);
         }
@@ -2405,7 +2417,6 @@ impl SchedulerMachine {
             .canvas(canvas)
             .and_then(|canvas| canvas.dirty)
             .ok_or(ExecutionError::InvalidHeapState)?;
-        let waiters = std::mem::take(&mut ui.service_waiters);
         let paint_context = self.start_canvas_paint(ui, canvas, dirty)?;
         ui.service_batches.push(UiServiceBatch {
             paint_context,
@@ -2475,7 +2486,10 @@ impl SchedulerMachine {
                 .iter()
                 .filter_map(|&id| self.engine.command_data(id))
                 .min_by_key(|data| data.priority)
-                .ok_or(ExecutionError::InvalidHeapState)?
+                .ok_or_else(|| {
+                    diagnostics::record_runtime_detail("start_canvas_paint: missing command_data");
+                    ExecutionError::InvalidHeapState
+                })?
                 .short_label;
             form_render::paint_canvas_command_row(&mut ui.screen, dimensions.1, label)?;
         }
@@ -2490,12 +2504,18 @@ impl SchedulerMachine {
         argument: OwnedCallbackArgument,
     ) -> Result<(), ExecutionError> {
         let (name, _) = callback_signature(kind).expect("Canvas callback kind");
-        let context =
-            self.spawn_callback_owned(canvas, name, argument)
-                .map_err(|error| match error {
+        let context = self
+            .spawn_callback_owned(canvas, name, argument)
+            .map_err(|error| {
+                diagnostics::record_runtime_detail(format!(
+                    "start_ui_callback kind={kind} name={} err={error:?}",
+                    diagnostics::fmt_name(name)
+                ));
+                match error {
                     SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
                     _ => ExecutionError::UnsupportedClassOperation,
-                })?;
+                }
+            })?;
         ui.active = Some(UiActivation {
             context,
             displayable: canvas,
@@ -3129,16 +3149,20 @@ pub(super) fn validate(
             .iter()
             .find(|context| context.id == batch.paint_context)
             .ok_or(invalid)?;
-        if paint_context
-            .terminal
-            .is_some_and(|terminal| terminal != SchedulerTerminalOutcome::ReturnedVoid)
-        {
+        if paint_context.terminal.is_some_and(|terminal| {
+            !matches!(
+                terminal,
+                SchedulerTerminalOutcome::ReturnedVoid | SchedulerTerminalOutcome::Uncaught(_)
+            )
+        }) {
             return Err(invalid);
         }
         if let Some(parent) = batch.parent {
-            if !batch.waiters.iter().any(|waiter| {
-                waiter.context == parent.context && waiter.canvas == parent.displayable
-            }) {
+            if !batch
+                .waiters
+                .iter()
+                .any(|waiter| waiter.context == parent.context)
+            {
                 return Err(invalid);
             }
         }

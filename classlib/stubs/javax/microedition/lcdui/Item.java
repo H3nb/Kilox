@@ -25,6 +25,8 @@ public abstract class Item {
     protected Item() {}
     public void setLabel(String label) {}
     public String getLabel() { return null; }
+    public int getLayout() { return 0; }
+    public void setLayout(int layout) {}
     public void addCommand(Command cmd) {}
     public void removeCommand(Command cmd) {}
     public void setDefaultCommand(Command cmd) {}

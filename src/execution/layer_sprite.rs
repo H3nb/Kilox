@@ -85,6 +85,7 @@ const SPRITE_CALLS: &[Call] = &[
     Call::SpriteSetRefPixelPosition,
     Call::SpriteDefineCollisionRectangle,
     Call::SpriteCollidesWith,
+    Call::SpriteSetImage,
 ];
 
 pub(super) const METHOD_ALLOWANCE: usize = 1 + LAYER_CALLS.len() + SPRITE_CALLS.len();
@@ -117,6 +118,7 @@ pub(super) enum Call {
     SpriteSetRefPixelPosition,
     SpriteDefineCollisionRectangle,
     SpriteCollidesWith,
+    SpriteSetImage,
 }
 
 impl Call {
@@ -167,6 +169,7 @@ impl Call {
                 b"collidesWith",
                 b"(Ljavax/microedition/lcdui/game/Sprite;Z)Z",
             ),
+            Self::SpriteSetImage => (b"setImage", b"(Ljavax/microedition/lcdui/Image;II)V"),
         }
     }
 
@@ -181,7 +184,9 @@ impl Call {
             Self::SpriteCollidesWith => &[Reference(ClassId::Sprite), Int],
             Self::LayerSetVisible | Self::SpriteSetTransform | Self::SpriteSetFrame => &[Int],
             Self::SpriteImageConstructor => &[Reference(ClassId::Image)],
-            Self::SpriteFramesConstructor => &[Reference(ClassId::Image), Int, Int],
+            Self::SpriteFramesConstructor | Self::SpriteSetImage => {
+                &[Reference(ClassId::Image), Int, Int]
+            }
             Self::SpriteCopyConstructor => &[Reference(ClassId::Sprite)],
             Self::SpritePaint => &[Reference(ClassId::Graphics)],
             Self::SpriteSetFrameSequence => &[Reference(ClassId::IntArray)],
@@ -224,6 +229,7 @@ impl Call {
                     | Self::SpriteCopyConstructor
                     | Self::SpritePaint
                     | Self::SpriteCollidesWith
+                    | Self::SpriteSetImage
             ),
             ClassId::IllegalArgumentException => {
                 matches!(
@@ -233,6 +239,7 @@ impl Call {
                         | Self::SpriteSetFrameSequence
                         | Self::SpriteSetTransform
                         | Self::SpriteDefineCollisionRectangle
+                        | Self::SpriteSetImage
                 )
             }
             ClassId::IllegalStateException => self == Self::SpritePaint,
@@ -374,6 +381,11 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment, sprite: bool)
                 b"collidesWith",
                 b"(Ljavax/microedition/lcdui/game/Sprite;Z)Z",
                 PUBLIC | FINAL,
+            ),
+            (
+                b"setImage",
+                b"(Ljavax/microedition/lcdui/Image;II)V",
+                PUBLIC,
             ),
         ]
         .into_iter()
@@ -1755,7 +1767,8 @@ pub(super) fn execute_call(
         machine.outcome = MachineOutcome::Failed(ExecutionError::InvalidHeapState);
         return Step::Failed(ExecutionError::InvalidHeapState);
     };
-    if !machine.objects[receiver_index].construction_complete
+    if (!machine.objects[receiver_index].construction_complete
+        && !matches!(machine.objects[receiver_index].class, ClassId::User(_)))
         || !machine
             .program
             .class_environment
@@ -2223,6 +2236,132 @@ pub(super) fn execute_call(
                     .is_err()
                 {
                     return internal_error!();
+                }
+            }
+        }
+        Call::SpriteSetImage => {
+            if args[1] == Value::Null {
+                exception = Some(ClassId::NullPointerException);
+            } else {
+                let Some(image_id) = object_id(args[1]) else {
+                    return internal_error!();
+                };
+                let Some(image_obj) = heap_object(&machine.objects, image_id) else {
+                    return internal_error!();
+                };
+                let ObjectBody::Image(image_body) = &image_obj.body else {
+                    return internal_error!();
+                };
+                if image_obj.class != ClassId::Image || !image_obj.construction_complete {
+                    return internal_error!();
+                }
+                let (image_width, image_height) = image_body.surface().dimensions();
+                let frame_width = int(args[2]);
+                let frame_height = int(args[3]);
+                match sprite_frame_count(frame_width, frame_height, image_width, image_height) {
+                    None => exception = Some(ClassId::IllegalArgumentException),
+                    Some(new_raw_count) => {
+                        let (
+                            Some(Value::Int(old_fw)),
+                            Some(Value::Int(old_fh)),
+                            Some(Value::Int(old_raw_count)),
+                            Some(Value::Int(transform)),
+                            Some(Value::Int(ref_x)),
+                            Some(Value::Int(ref_y)),
+                            Some(Value::Int(x)),
+                            Some(Value::Int(y)),
+                        ) = (
+                            get!(ClassId::Sprite, b"vm$spriteFrameWidth"),
+                            get!(ClassId::Sprite, b"vm$spriteFrameHeight"),
+                            get!(ClassId::Sprite, b"vm$spriteRawFrameCount"),
+                            get!(ClassId::Sprite, b"vm$spriteTransform"),
+                            get!(ClassId::Sprite, b"vm$spriteRefX"),
+                            get!(ClassId::Sprite, b"vm$spriteRefY"),
+                            get!(ClassId::Layer, b"vm$layerX"),
+                            get!(ClassId::Layer, b"vm$layerY"),
+                        )
+                        else {
+                            return internal_error!();
+                        };
+                        let Some((old_ref_x, old_ref_y)) =
+                            transformed_reference(transform, old_fw, old_fh, ref_x, ref_y)
+                        else {
+                            return internal_error!();
+                        };
+                        let Some((new_ref_x, new_ref_y)) = transformed_reference(
+                            transform,
+                            frame_width,
+                            frame_height,
+                            ref_x,
+                            ref_y,
+                        ) else {
+                            return internal_error!();
+                        };
+                        let Some((new_w, new_h)) =
+                            transformed_dimensions(transform, frame_width, frame_height)
+                        else {
+                            return internal_error!();
+                        };
+                        let mut ok = set!(
+                            ClassId::Layer,
+                            b"vm$layerX",
+                            Value::Int(x.wrapping_add(old_ref_x).wrapping_sub(new_ref_x))
+                        )
+                        .is_ok()
+                            && set!(
+                                ClassId::Layer,
+                                b"vm$layerY",
+                                Value::Int(y.wrapping_add(old_ref_y).wrapping_sub(new_ref_y))
+                            )
+                            .is_ok()
+                            && set!(ClassId::Layer, b"vm$layerWidth", Value::Int(new_w)).is_ok()
+                            && set!(ClassId::Layer, b"vm$layerHeight", Value::Int(new_h)).is_ok()
+                            && set!(ClassId::Sprite, b"vm$spriteImage", Value::Object(image_id))
+                                .is_ok()
+                            && set!(
+                                ClassId::Sprite,
+                                b"vm$spriteFrameWidth",
+                                Value::Int(frame_width)
+                            )
+                            .is_ok()
+                            && set!(
+                                ClassId::Sprite,
+                                b"vm$spriteFrameHeight",
+                                Value::Int(frame_height)
+                            )
+                            .is_ok()
+                            && set!(
+                                ClassId::Sprite,
+                                b"vm$spriteRawFrameCount",
+                                Value::Int(new_raw_count)
+                            )
+                            .is_ok();
+                        if ok && new_raw_count < old_raw_count {
+                            ok = set!(ClassId::Sprite, b"vm$spriteSequence", Value::Null).is_ok()
+                                && set!(ClassId::Sprite, b"vm$spriteFrame", Value::Int(0)).is_ok();
+                        }
+                        if ok && (frame_width != old_fw || frame_height != old_fh) {
+                            ok = set!(ClassId::Sprite, b"vm$spriteCollisionX", Value::Int(0))
+                                .is_ok()
+                                && set!(ClassId::Sprite, b"vm$spriteCollisionY", Value::Int(0))
+                                    .is_ok()
+                                && set!(
+                                    ClassId::Sprite,
+                                    b"vm$spriteCollisionWidth",
+                                    Value::Int(frame_width)
+                                )
+                                .is_ok()
+                                && set!(
+                                    ClassId::Sprite,
+                                    b"vm$spriteCollisionHeight",
+                                    Value::Int(frame_height)
+                                )
+                                .is_ok();
+                        }
+                        if !ok {
+                            return internal_error!();
+                        }
+                    }
                 }
             }
         }

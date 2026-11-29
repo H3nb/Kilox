@@ -120,6 +120,8 @@ pub(super) struct ItemState {
     pub label: Option<ObjectId>,
     pub text: Option<ObjectId>,
     pub owner: Option<ObjectId>,
+    pub layout: i32,
+    pub appearance_mode: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -219,6 +221,36 @@ fn set_item_label(objects: &mut [ObjectRecord], id: ObjectId, label: Option<Obje
         ObjectBody::Instance(fields) => {
             if let Some(slot) = fields.get_mut(1) {
                 *slot = label.map_or(Value::Null, Value::Object);
+            }
+        }
+        _ => unreachable!("verified Item"),
+    }
+}
+
+const VALID_ITEM_LAYOUT_MASK: i32 = 0x7F33;
+
+fn item_layout(objects: &[ObjectRecord], id: ObjectId) -> i32 {
+    if let Some(state) = item(objects, id) {
+        return state.layout;
+    }
+    match heap_object(objects, id).map(|obj| &obj.body) {
+        Some(ObjectBody::Instance(fields)) => match fields.get(2).copied() {
+            Some(Value::Int(layout)) => layout,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+fn set_item_layout(objects: &mut [ObjectRecord], id: ObjectId, layout: i32) {
+    let record = heap_object_mut(objects, id).expect("live item");
+    match &mut record.body {
+        ObjectBody::StringItem(state) => state.layout = layout,
+        ObjectBody::TextField(state) => state.item.layout = layout,
+        ObjectBody::ChoiceGroup(state) => state.item.layout = layout,
+        ObjectBody::Instance(fields) => {
+            if let Some(slot) = fields.get_mut(2) {
+                *slot = Value::Int(layout);
             }
         }
         _ => unreachable!("verified Item"),
@@ -422,7 +454,23 @@ impl IntMachine {
                 let item = item_mut(&mut self.objects, receiver);
                 item.label = nullable_object(args[1]);
                 item.text = nullable_object(args[2]);
+                item.appearance_mode = 0;
                 Ok(None)
+            }
+            Call::StringItemInitAppearance => {
+                let appearance = int(args[3]);
+                if !(0..=2).contains(&appearance) {
+                    return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                }
+                let item = item_mut(&mut self.objects, receiver);
+                item.label = nullable_object(args[1]);
+                item.text = nullable_object(args[2]);
+                item.appearance_mode = appearance;
+                Ok(None)
+            }
+            Call::StringItemGetAppearanceMode => {
+                let item = item(&self.objects, receiver).expect("live StringItem");
+                Ok(Some(Value::Int(item.appearance_mode)))
             }
             Call::SetItemStateListener => {
                 get_mut(&mut self.objects, receiver)
@@ -448,6 +496,18 @@ impl IntMachine {
             Call::SetLabel => {
                 let value = nullable_object(args[1]);
                 set_item_label(&mut self.objects, receiver, value);
+                if let Some(owner) = item_owner(&self.objects, receiver) {
+                    get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
+                }
+                Ok(None)
+            }
+            Call::ItemGetLayout => Ok(Some(Value::Int(item_layout(&self.objects, receiver)))),
+            Call::ItemSetLayout => {
+                let layout = int(args[1]);
+                if (layout & !VALID_ITEM_LAYOUT_MASK) != 0 {
+                    return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                }
+                set_item_layout(&mut self.objects, receiver, layout);
                 if let Some(owner) = item_owner(&self.objects, receiver) {
                     get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
                 }
@@ -481,7 +541,8 @@ impl IntMachine {
             | Call::AlertGetImage
             | Call::AlertSetImage
             | Call::AlertGetType
-            | Call::AlertSetType => {
+            | Call::AlertSetType
+            | Call::AlertTypePlaySound => {
                 let value = self.call_alert(call, receiver, args)?;
                 if call == Call::AlertSetTimeout {
                     if let Some(ui) = &mut self.ui {
@@ -533,9 +594,11 @@ impl IntMachine {
                 }
                 Ok(None)
             }
-            Call::AppendItem | Call::Insert | Call::Set | Call::AppendString => {
-                self.put_form_item(call, receiver, args)
-            }
+            Call::AppendItem
+            | Call::Insert
+            | Call::Set
+            | Call::AppendString
+            | Call::AppendImage => self.put_form_item(call, receiver, args),
         }
     }
 
@@ -691,7 +754,10 @@ impl IntMachine {
         args: &[Value],
     ) -> Result<Option<Value>, LcduiFault> {
         let len = get(&self.objects, receiver).expect("live Form").items.len();
-        let append = matches!(call, Call::AppendItem | Call::AppendString);
+        let append = matches!(
+            call,
+            Call::AppendItem | Call::AppendString | Call::AppendImage
+        );
         let index = if append {
             len
         } else {
@@ -699,7 +765,9 @@ impl IntMachine {
         };
         let value = nullable_object(args[if append { 1 } else { 2 }])
             .ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
-        if call != Call::AppendString && item_owner(&self.objects, value).is_some() {
+        if !matches!(call, Call::AppendString | Call::AppendImage)
+            && item_owner(&self.objects, value).is_some()
+        {
             return Err(LcduiFault::Guest(ClassId::IllegalStateException));
         }
         if call != Call::Set {
@@ -715,6 +783,37 @@ impl IntMachine {
             record.construction_complete = true;
             item_mut(&mut self.objects, id).text = Some(value);
             id
+        } else if call == Call::AppendImage {
+            if let Some(image_item_class) = self
+                .program
+                .class_environment
+                .id_for_name(b"javax/microedition/lcdui/ImageItem")
+            {
+                let image_slot = self
+                    .program
+                    .class_environment
+                    .class(image_item_class)
+                    .and_then(|info| {
+                        info.instance_layout.iter().find_map(|&field_id| {
+                            let f = &self.program.fields[field_id];
+                            (f.name == b"image").then_some(f.slot)
+                        })
+                    });
+                let id = self.allocate_object(image_item_class)?;
+                let record = heap_object_mut(&mut self.objects, id).expect("new ImageItem");
+                if let (Some(slot), ObjectBody::Instance(fields)) = (image_slot, &mut record.body) {
+                    if let Some(cell) = fields.get_mut(slot) {
+                        *cell = Value::Object(value);
+                    }
+                }
+                record.construction_complete = true;
+                id
+            } else {
+                let id = self.allocate_object(ClassId::StringItem)?;
+                let record = heap_object_mut(&mut self.objects, id).expect("new item");
+                record.construction_complete = true;
+                id
+            }
         } else {
             value
         };
@@ -853,6 +952,8 @@ pub(super) fn decode(
             text: optional(reader)?,
             owner: optional(reader)?,
             fields: decode_field_values(reader, field_limit)?,
+            layout: 0,
+            appearance_mode: 0,
         })),
         ClassId::TextField if features.text_fields => {
             let label = optional(reader)?;
@@ -867,6 +968,8 @@ pub(super) fn decode(
                     label,
                     text,
                     owner,
+                    layout: 0,
+                    appearance_mode: 0,
                 },
                 max_size,
                 constraints,

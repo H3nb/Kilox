@@ -13,12 +13,31 @@ use super::Op;
 
 thread_local! {
     static LAST_PREPARE_DETAIL: RefCell<Option<String>> = const { RefCell::new(None) };
+    static LAST_RUNTIME_DETAIL: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Returns a human-readable detail string describing the most recent class or
 /// method preparation failure on the current thread, if available.
 pub fn last_prepare_error_detail() -> Option<String> {
     LAST_PREPARE_DETAIL.with(|cell| cell.borrow().clone())
+}
+
+/// Returns a human-readable detail string describing the most recent runtime
+/// execution fault on the current thread, if available.
+pub fn last_runtime_error_detail() -> Option<String> {
+    LAST_RUNTIME_DETAIL.with(|cell| cell.borrow().clone())
+}
+
+pub(super) fn clear_runtime_detail() {
+    LAST_RUNTIME_DETAIL.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
+pub(super) fn record_runtime_detail(detail: impl Into<String>) {
+    LAST_RUNTIME_DETAIL.with(|cell| {
+        *cell.borrow_mut() = Some(detail.into());
+    });
 }
 
 pub(super) fn clear_prepare_detail() {

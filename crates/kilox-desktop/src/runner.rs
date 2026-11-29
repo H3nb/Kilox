@@ -79,9 +79,13 @@ fn boot_midlet(runtime: &mut MidletRuntime<'_>, budget: usize) -> Result<(), Str
         if runtime.state().is_some() {
             break;
         }
-        runtime
-            .run(budget)
-            .map_err(|err| format!("MIDlet constructor failed: {err:?}"))?;
+        if let Err(err) = runtime.run(budget) {
+            return Err(format_runtime_error(
+                "MIDlet constructor failed",
+                &err,
+                runtime,
+            ));
+        }
     }
 
     match runtime.state() {
@@ -103,9 +107,13 @@ fn boot_midlet(runtime: &mut MidletRuntime<'_>, budget: usize) -> Result<(), Str
     }
 
     // 2. Drive one initial tick so startApp() can paint its first frame.
-    runtime
-        .run(budget)
-        .map_err(|err| format!("MIDlet startApp() failed: {err:?}"))?;
+    if let Err(err) = runtime.run(budget) {
+        return Err(format_runtime_error(
+            "MIDlet startApp() failed",
+            &err,
+            runtime,
+        ));
+    }
     Ok(())
 }
 
@@ -118,7 +126,11 @@ fn run_smoke(
     for tick in 0..ticks {
         update_wall_clock(runtime);
         if let Err(err) = runtime.drive(frame_nanos, config.step_budget) {
-            return Err(format!("runtime fault at tick {tick}: {err:?}"));
+            return Err(format_runtime_error(
+                &format!("runtime fault at tick {tick}"),
+                &err,
+                runtime,
+            ));
         }
         if runtime.state() == Some(MidletState::Destroyed) {
             eprintln!("MIDlet exited cleanly at tick {tick}");
@@ -392,6 +404,67 @@ fn write_ppm(path: &Path, surface: &Surface) -> Result<(), String> {
         out.push((argb & 0xff) as u8);
     }
     fs::write(path, out).map_err(|err| format!("failed to write PPM '{}': {err}", path.display()))
+}
+
+fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRuntime<'_>) -> String {
+    let mut msg = format!("{phase}: {err:?}");
+    if let Some(detail) = kilox::execution::last_runtime_error_detail() {
+        msg.push_str(&format!("\nDetail: {detail}"));
+    }
+    let scheduler = runtime.session().scheduler();
+    if let Some(failure) = scheduler.failure() {
+        if let (Some(owner), Some((name, desc))) = (
+            scheduler.method_owner_name(failure.method_id),
+            scheduler.method_signature(failure.method_id),
+        ) {
+            msg.push_str(&format!(
+                "\nMethod: {}.{}{}(pc={})",
+                String::from_utf8_lossy(owner),
+                String::from_utf8_lossy(name),
+                String::from_utf8_lossy(desc),
+                failure.pc
+            ));
+        }
+        for tid in scheduler.thread_ids() {
+            if let Some(ex) = scheduler.thread_uncaught_exception(tid) {
+                let class_name = scheduler
+                    .object_class_name(ex)
+                    .map(|b| String::from_utf8_lossy(b).into_owned())
+                    .or_else(|| scheduler.exception_class_name(ex).map(str::to_string))
+                    .unwrap_or_else(|| "<unknown>".to_string());
+                let top = scheduler
+                    .throwable_trace(ex)
+                    .and_then(|t| t.first())
+                    .and_then(|f| {
+                        let owner = scheduler.method_owner_name(f.method_id())?;
+                        let (name, desc) = scheduler.method_signature(f.method_id())?;
+                        Some(format!(
+                            "{}.{}{}@pc={}",
+                            String::from_utf8_lossy(owner),
+                            String::from_utf8_lossy(name),
+                            String::from_utf8_lossy(desc),
+                            f.pc()
+                        ))
+                    });
+                let root = scheduler.thread_root_method(tid).and_then(|mid| {
+                    let owner = scheduler.method_owner_name(mid)?;
+                    let (name, desc) = scheduler.method_signature(mid)?;
+                    Some(format!(
+                        "{}.{}{}",
+                        String::from_utf8_lossy(owner),
+                        String::from_utf8_lossy(name),
+                        String::from_utf8_lossy(desc),
+                    ))
+                });
+                msg.push_str(&format!(
+                    "\nUncaught(thread={tid}, root={}): {class_name} at {}",
+                    root.as_deref().unwrap_or("?"),
+                    top.as_deref().unwrap_or("?"),
+                ));
+            }
+        }
+    }
+    msg
 }
 
 fn format_load_error(err: &MidletError, jar_bytes: &[u8], config: &RunConfig) -> String {

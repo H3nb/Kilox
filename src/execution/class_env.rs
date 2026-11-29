@@ -867,7 +867,7 @@ pub(super) fn callback_member(
         return Err(error(
             0,
             PrepareErrorKind::UnsupportedMethod(
-                "callback must be public or protected, concrete and unsynchronized",
+                "callback must be public or protected and concrete",
             ),
         ));
     }
@@ -875,8 +875,13 @@ pub(super) fn callback_member(
 }
 
 pub(super) fn is_host_callback_access(flags: u16) -> bool {
-    const ACC_FINAL: u16 = 0x0010;
-    matches!(flags & !ACC_FINAL, 0x0001 | 0x0004)
+    const ACC_PUBLIC: u16 = 0x0001;
+    const ACC_PROTECTED: u16 = 0x0004;
+    const ACC_STATIC: u16 = 0x0008;
+    const ACC_NATIVE: u16 = 0x0100;
+    const ACC_ABSTRACT: u16 = 0x0400;
+    flags & (ACC_PUBLIC | ACC_PROTECTED) != 0
+        && flags & (ACC_STATIC | ACC_NATIVE | ACC_ABSTRACT) == 0
 }
 
 pub(super) fn reject_protected_guest_call(flags: u16, pc: usize) -> Result<(), PrepareError> {

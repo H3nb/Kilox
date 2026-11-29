@@ -10,6 +10,7 @@ const DESCRIPTION_DESCRIPTOR: &[u8] = b"()Ljava/lang/String;";
 const PRINT_STACK_TRACE: &[u8] = b"printStackTrace";
 const VOID_DESCRIPTOR: &[u8] = b"()V";
 const MESSAGE_CONSTRUCTOR: &[u8] = b"(Ljava/lang/String;)V";
+const INT_CONSTRUCTOR: &[u8] = b"(I)V";
 const NO_SUCH_ELEMENT: &[u8] = b"java/util/NoSuchElementException";
 const EMPTY_STACK: &[u8] = b"java/util/EmptyStackException";
 
@@ -334,9 +335,13 @@ pub(super) fn ensure_bootstrap_throwable_constructor(
     descriptor: &[u8],
     pc: usize,
 ) -> Result<usize, PrepareError> {
+    let int_constructor = matches!(
+        owner,
+        ClassId::ArrayIndexOutOfBoundsException | ClassId::StringIndexOutOfBoundsException
+    ) && descriptor == INT_CONSTRUCTOR;
     if matches!(owner, ClassId::User(_))
         || !queue.environment.is_throwable(owner)
-        || (descriptor != VOID_DESCRIPTOR && descriptor != MESSAGE_CONSTRUCTOR)
+        || (descriptor != VOID_DESCRIPTOR && descriptor != MESSAGE_CONSTRUCTOR && !int_constructor)
         || (owner == ClassId::EmptyStackException && descriptor == MESSAGE_CONSTRUCTOR)
     {
         return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
@@ -407,6 +412,36 @@ pub(super) fn ensure_bootstrap_throwable_constructor(
             .parameters
             .push(ValueType::Reference(ClassId::String));
         method.descriptor = MESSAGE_CONSTRUCTOR.to_vec();
+    } else if int_constructor {
+        let field = ensure_message_field(queue, pc)?;
+        method.instructions.pop();
+        method.instructions.extend([
+            Instruction {
+                pc: 4,
+                op: Op::LoadReference(0),
+            },
+            Instruction {
+                pc: 5,
+                op: Op::LoadInt(1),
+            },
+            Instruction {
+                pc: 6,
+                op: Op::StringCall(StringCall::IntValue),
+            },
+            Instruction {
+                pc: 9,
+                op: Op::PutField(field, ClassId::Throwable),
+            },
+            Instruction {
+                pc: 12,
+                op: Op::ReturnVoid,
+            },
+        ]);
+        method.code_len = 13;
+        method.max_stack = 2;
+        method.max_locals = 2;
+        method.parameters.push(ValueType::Int);
+        method.descriptor = INT_CONSTRUCTOR.to_vec();
     }
 
     queue

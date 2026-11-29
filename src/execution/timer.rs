@@ -469,7 +469,9 @@ impl Task {
 }
 
 fn task_state(object: &ObjectRecord, environment: &ClassEnvironment) -> Option<Task> {
-    if object.construction_complete && environment.is_class_assignable(object.class, TASK) {
+    if (object.construction_complete || matches!(object.class, ClassId::User(_)))
+        && environment.is_class_assignable(object.class, TASK)
+    {
         Task::read(object.instance_fields()?)
     } else {
         None

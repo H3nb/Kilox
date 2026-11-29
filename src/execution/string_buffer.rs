@@ -115,6 +115,9 @@ pub(super) enum Call {
     InsertLong,
     InsertFloat,
     InsertDouble,
+    InsertObject,
+    InsertBoolean,
+    Reverse,
 }
 
 const CALLS: &[Call] = &[
@@ -145,6 +148,9 @@ const CALLS: &[Call] = &[
     Call::InsertLong,
     Call::InsertFloat,
     Call::InsertDouble,
+    Call::InsertObject,
+    Call::InsertBoolean,
+    Call::Reverse,
 ];
 
 impl Call {
@@ -191,6 +197,9 @@ impl Call {
             Self::InsertLong => (b"insert", b"(IJ)Ljava/lang/StringBuffer;"),
             Self::InsertFloat => (b"insert", b"(IF)Ljava/lang/StringBuffer;"),
             Self::InsertDouble => (b"insert", b"(ID)Ljava/lang/StringBuffer;"),
+            Self::InsertObject => (b"insert", b"(ILjava/lang/Object;)Ljava/lang/StringBuffer;"),
+            Self::InsertBoolean => (b"insert", b"(IZ)Ljava/lang/StringBuffer;"),
+            Self::Reverse => (b"reverse", b"()Ljava/lang/StringBuffer;"),
         }
     }
 
@@ -206,9 +215,12 @@ impl Call {
                 ValueType::Int,
             ],
             Self::InsertString => &[ValueType::Int, ValueType::Reference(ClassId::String)],
-            Self::InsertChar | Self::InsertInt | Self::SetCharAt | Self::Delete => {
-                &[ValueType::Int, ValueType::Int]
-            }
+            Self::InsertObject => &[ValueType::Int, ValueType::Reference(ClassId::Object)],
+            Self::InsertChar
+            | Self::InsertBoolean
+            | Self::InsertInt
+            | Self::SetCharAt
+            | Self::Delete => &[ValueType::Int, ValueType::Int],
             Self::InsertLong => &[ValueType::Int, ValueType::Long],
             Self::InsertFloat => &[ValueType::Int, ValueType::Float],
             Self::InsertDouble => &[ValueType::Int, ValueType::Double],
@@ -229,7 +241,7 @@ impl Call {
             Self::AppendLong => &[ValueType::Long],
             Self::AppendFloat => &[ValueType::Float],
             Self::AppendDouble => &[ValueType::Double],
-            Self::ToString | Self::Length | Self::Capacity => &[],
+            Self::ToString | Self::Length | Self::Capacity | Self::Reverse => &[],
         }
     }
 
@@ -258,7 +270,9 @@ impl Call {
             || (matches!(
                 self,
                 Self::InsertString
+                    | Self::InsertObject
                     | Self::InsertChar
+                    | Self::InsertBoolean
                     | Self::InsertInt
                     | Self::InsertCharArray
                     | Self::InsertLong
@@ -325,7 +339,10 @@ pub(super) fn generated(method: &MethodProgram) -> bool {
 }
 
 pub(super) fn uses_implicit_monitor(method: &MethodProgram) -> bool {
-    method_kind(method) == Some(Call::AppendObject)
+    matches!(
+        method_kind(method),
+        Some(Call::AppendObject | Call::InsertObject)
+    )
 }
 
 pub(super) fn wrapper_holds_monitor(method: &MethodProgram, position: usize) -> bool {
@@ -354,6 +371,11 @@ pub(super) fn valid_wrapper_receiver(
         return (frame.position == 0 || frame.stack.first() == Some(&receiver))
             && (!matches!(instruction.op, Op::NullBranch(..) | Op::CallInstance(_))
                 || frame.locals.get(1) == Some(&frame.stack.last().copied()));
+    }
+    if call == Call::InsertObject {
+        return (frame.position == 0 || frame.stack.first() == Some(&receiver))
+            && (!matches!(instruction.op, Op::NullBranch(..) | Op::CallInstance(_))
+                || frame.locals.get(2) == Some(&frame.stack.last().copied()));
     }
     // The straight-line wrappers never change their receiver or argument.
     let returns_receiver = call.return_type() == ReturnType::Reference(ClassId::StringBuffer);
@@ -406,7 +428,7 @@ pub(super) fn enqueue_builtin(
         &declaration.descriptor,
     )
     .ok_or_else(|| error(pc, PrepareErrorKind::UnresolvedMethod))?;
-    let id = if call == Call::AppendObject {
+    let id = if matches!(call, Call::AppendObject | Call::InsertObject) {
         let to_string = byte_io::virtual_site(
             queue,
             ClassId::Object,
@@ -419,7 +441,12 @@ pub(super) fn enqueue_builtin(
             .try_reserve(1)
             .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
         let id = queue.methods.len();
-        queue.methods.push(Some(build_append_object(to_string)));
+        let method = if call == Call::AppendObject {
+            build_append_object(to_string)
+        } else {
+            build_insert_object(to_string)
+        };
+        queue.methods.push(Some(method));
         id
     } else {
         call_target(call, queue.methods, pc)?
@@ -439,10 +466,12 @@ pub(super) fn legacy_call_site(
     sites: &mut Vec<CallSiteProgram>,
     pc: usize,
 ) -> Result<usize, PrepareError> {
-    if call == Call::AppendObject {
+    if matches!(call, Call::AppendObject | Call::InsertObject) {
         return Err(error(
             pc,
-            PrepareErrorKind::UnsupportedMethod("Object append requires a prepared class bundle"),
+            PrepareErrorKind::UnsupportedMethod(
+                "Object append/insert requires a prepared class bundle",
+            ),
         ));
     }
     let target = call_target(call, methods, pc)?;
@@ -503,6 +532,23 @@ fn build_append_object(to_string: usize) -> MethodProgram {
         Op::ReturnReference,
     ];
     method_with_body(Call::AppendObject, ops, 2)
+}
+
+fn build_insert_object(to_string: usize) -> MethodProgram {
+    // Keep receiver and offset below the virtual toString result or null marker.
+    let ops = vec![
+        Op::LoadReference(0),
+        Op::LoadInt(1),
+        Op::LoadReference(2),
+        Op::NullBranch(true, 7),
+        Op::LoadReference(2),
+        Op::CallInstance(to_string),
+        Op::Goto(8),
+        Op::PushNull,
+        Op::StringBuffer(Call::InsertString),
+        Op::ReturnReference,
+    ];
+    method_with_body(Call::InsertObject, ops, 3)
 }
 
 fn build_method(call: Call) -> MethodProgram {
@@ -623,7 +669,7 @@ fn primitive_units(call: Call, value: Value, scratch: &mut [u16; 65]) -> &[u16] 
             scratch[0] = value as u16;
             &scratch[..1]
         }
-        (Call::AppendBoolean, Value::Int(value)) => {
+        (Call::AppendBoolean | Call::InsertBoolean, Value::Int(value)) => {
             if value & 1 != 0 {
                 TRUE_UNITS
             } else {
@@ -746,7 +792,9 @@ pub(super) fn allocation_need(
                 return Some(gc::AllocationNeed::Object);
             };
             let added_length = match call {
-                Call::AppendObject => unreachable!("Object append uses a guest wrapper"),
+                Call::AppendObject | Call::InsertObject => {
+                    unreachable!("Object append/insert uses a guest wrapper")
+                }
                 Call::AppendString | Call::InsertString => {
                     if call == Call::InsertString
                         && state
@@ -838,7 +886,7 @@ pub(super) fn allocation_need(
                         state.units.len().saturating_mul(2),
                     ));
                 }
-                Call::Length | Call::Capacity => return None,
+                Call::Length | Call::Capacity | Call::Reverse => return None,
                 Call::CharAt | Call::SetCharAt | Call::Delete | Call::DeleteCharAt => {
                     return state
                         .edit_range(call, &frame.stack[receiver_position + 1..])
@@ -859,6 +907,7 @@ pub(super) fn allocation_need(
                     return Some(buffer_growth(state, state.capacity_for_length(minimum)));
                 }
                 primitive @ (Call::InsertChar
+                | Call::InsertBoolean
                 | Call::InsertInt
                 | Call::InsertLong
                 | Call::InsertFloat
@@ -1246,7 +1295,18 @@ impl IntMachine {
                 let string = self.allocate_string(value, false)?;
                 Ok(Some(Value::Object(string)))
             }
-            Call::AppendObject => unreachable!("Object append uses a guest wrapper"),
+            Call::AppendObject | Call::InsertObject => {
+                unreachable!("Object append/insert uses a guest wrapper")
+            }
+            Call::Reverse => {
+                let object = heap_object_mut(&mut self.objects, receiver)
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                let ObjectBody::StringBuffer(state) = &mut object.body else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                state.units.reverse();
+                Ok(Some(Value::Object(receiver)))
+            }
             Call::Length => Ok(Some(Value::Int(state.units.len() as i32))),
             Call::Capacity => Ok(Some(Value::Int(state.capacity as i32))),
             Call::EnsureCapacity | Call::SetLength => {
@@ -1276,6 +1336,7 @@ impl IntMachine {
             }
             primitive @ (Call::AppendChar
             | Call::InsertChar
+            | Call::InsertBoolean
             | Call::InsertInt
             | Call::InsertLong
             | Call::InsertFloat
@@ -1288,6 +1349,7 @@ impl IntMachine {
                 let (offset, value) = if matches!(
                     primitive,
                     Call::InsertChar
+                        | Call::InsertBoolean
                         | Call::InsertInt
                         | Call::InsertLong
                         | Call::InsertFloat

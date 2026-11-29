@@ -433,7 +433,7 @@ pub(super) fn is_thread_execution_root(program: &IntProgram, method_id: usize) -
 
 pub(super) fn state(program: &IntProgram, objects: &[ObjectRecord], id: ObjectId) -> Option<i32> {
     let object = heap_object(objects, id)?;
-    if !object.construction_complete
+    if (!object.construction_complete && !matches!(object.class, ClassId::User(_)))
         || !program
             .class_environment
             .is_class_assignable(object.class, ClassId::Thread)
@@ -458,7 +458,7 @@ pub(super) fn set_state(
     }
     let field = thread_state_field(program).ok_or(ExecutionError::InvalidHeapState)?;
     let object = heap_object_mut(objects, id).ok_or(ExecutionError::InvalidHeapState)?;
-    if !object.construction_complete
+    if (!object.construction_complete && !matches!(object.class, ClassId::User(_)))
         || !program
             .class_environment
             .is_class_assignable(object.class, ClassId::Thread)

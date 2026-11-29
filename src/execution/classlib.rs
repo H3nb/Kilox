@@ -98,6 +98,12 @@ fn enqueue_references(
                 {
                     push(b"java/io/UnsupportedEncodingException");
                 }
+                if class.utf8_bytes(*name_index) == Some(b"append")
+                    && class.utf8_bytes(*descriptor_index)
+                        == Some(b"(Ljavax/microedition/lcdui/Image;)I")
+                {
+                    push(b"javax/microedition/lcdui/ImageItem");
+                }
                 if let Some(desc) = class.utf8_bytes(*descriptor_index) {
                     scan_descriptor_classes(desc, &mut push);
                 }

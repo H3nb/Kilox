@@ -495,6 +495,8 @@ pub(super) fn decode(
             label,
             text: None,
             owner,
+            layout: 0,
+            appearance_mode: 0,
         },
         choices,
     }))

@@ -187,8 +187,8 @@ pub(super) fn build_class_environment_with_guest_count(
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
         }
         if environment.by_name.contains_key(name)
-            || name == DOUBLE_CLASS_NAME
-            || name == FLOAT_CLASS_NAME
+            || (index < guest_class_count
+                && (name == DOUBLE_CLASS_NAME || name == FLOAT_CLASS_NAME))
             || name == SYSTEM_CLASS_NAME
         {
             return Err(error(0, PrepareErrorKind::InvalidClassReference));
@@ -747,7 +747,7 @@ pub(super) fn inherit_bootstrap_fields(
     };
     for &subclass in subclasses {
         if let Some(info) = environment.class_mut(subclass) {
-            debug_assert!(info.declared_fields.is_empty());
+            debug_assert!(info.instance_layout.is_empty());
             info.instance_field_count = layout.len();
             info.instance_layout.clone_from(&layout);
         }
@@ -1822,7 +1822,13 @@ fn prepare_bundle_program_inner(
                             )?
                         } else if !matches!(symbolic_owner, ClassId::User(_))
                             && environment.is_throwable(symbolic_owner)
-                            && (descriptor == b"()V" || descriptor == b"(Ljava/lang/String;)V")
+                            && (descriptor == b"()V"
+                                || descriptor == b"(Ljava/lang/String;)V"
+                                || (matches!(
+                                    symbolic_owner,
+                                    ClassId::ArrayIndexOutOfBoundsException
+                                        | ClassId::StringIndexOutOfBoundsException
+                                ) && descriptor == b"(I)V"))
                         {
                             let mut queue = BundleMethodQueue {
                                 class_files,
@@ -2256,6 +2262,7 @@ fn prepare_bundle_program_inner(
                                         | ClassId::ChoiceGroup
                                         | ClassId::List
                                         | ClassId::Alert
+                                        | ClassId::AlertType
                                         | ClassId::HttpConnectionImpl
                                         | ClassId::HttpInputStream
                                         | ClassId::RecordEnumerationImpl

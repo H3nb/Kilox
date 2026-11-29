@@ -8,6 +8,7 @@ const RECORD_STORE_NAME: &[u8] = b"javax/microedition/rms/RecordStore";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RmsCall {
     OpenRecordStore,
+    OpenRecordStoreAuth,
     CloseRecordStore,
     AddRecord,
     GetRecord,
@@ -43,6 +44,11 @@ impl RmsCall {
                 b"(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;",
                 true,
             ) => Self::OpenRecordStore,
+            (
+                b"openRecordStore",
+                b"(Ljava/lang/String;ZIZ)Ljavax/microedition/rms/RecordStore;",
+                true,
+            ) => Self::OpenRecordStoreAuth,
             (b"closeRecordStore", b"()V", false) => Self::CloseRecordStore,
             (b"addRecord", b"([BII)I", false) => Self::AddRecord,
             (b"getRecord", b"(I)[B", false) => Self::GetRecord,
@@ -74,6 +80,10 @@ impl RmsCall {
                 b"openRecordStore",
                 b"(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;",
             ),
+            Self::OpenRecordStoreAuth => (
+                b"openRecordStore",
+                b"(Ljava/lang/String;ZIZ)Ljavax/microedition/rms/RecordStore;",
+            ),
             Self::CloseRecordStore => (b"closeRecordStore", b"()V"),
             Self::AddRecord => (b"addRecord", b"([BII)I"),
             Self::GetRecord => (b"getRecord", b"(I)[B"),
@@ -100,7 +110,10 @@ impl RmsCall {
     pub(super) fn is_static(self) -> bool {
         matches!(
             self,
-            Self::OpenRecordStore | Self::DeleteRecordStore | Self::ListRecordStores
+            Self::OpenRecordStore
+                | Self::OpenRecordStoreAuth
+                | Self::DeleteRecordStore
+                | Self::ListRecordStores
         )
     }
 
@@ -108,6 +121,7 @@ impl RmsCall {
         use ValueType::{Int, Reference};
         match self {
             Self::OpenRecordStore => &[Reference(ClassId::String), Int],
+            Self::OpenRecordStoreAuth => &[Reference(ClassId::String), Int, Int, Int],
             Self::CloseRecordStore
             | Self::GetNumRecords
             | Self::ListRecordStores
@@ -132,7 +146,9 @@ impl RmsCall {
 
     pub(super) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
         match self {
-            Self::OpenRecordStore => Some(ValueType::Reference(ClassId::RecordStore)),
+            Self::OpenRecordStore | Self::OpenRecordStoreAuth => {
+                Some(ValueType::Reference(ClassId::RecordStore))
+            }
             Self::AddRecord
             | Self::ReadRecordInto
             | Self::GetRecordSize
@@ -167,11 +183,17 @@ impl RmsCall {
                 )
             }
             ClassId::IllegalArgumentException => {
-                matches!(self, Self::OpenRecordStore | Self::DeleteRecordStore)
+                matches!(
+                    self,
+                    Self::OpenRecordStore | Self::OpenRecordStoreAuth | Self::DeleteRecordStore
+                )
             }
             ClassId::RecordStoreException => !matches!(self, Self::ListRecordStores),
             ClassId::RecordStoreNotFoundException => {
-                matches!(self, Self::OpenRecordStore | Self::DeleteRecordStore)
+                matches!(
+                    self,
+                    Self::OpenRecordStore | Self::OpenRecordStoreAuth | Self::DeleteRecordStore
+                )
             }
             ClassId::RecordStoreNotOpenException => matches!(
                 self,
@@ -194,7 +216,10 @@ impl RmsCall {
             ClassId::RecordStoreFullException => {
                 matches!(
                     self,
-                    Self::OpenRecordStore | Self::AddRecord | Self::SetRecord
+                    Self::OpenRecordStore
+                        | Self::OpenRecordStoreAuth
+                        | Self::AddRecord
+                        | Self::SetRecord
                 )
             }
             ClassId::InvalidRecordIdException => {
@@ -266,6 +291,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
         .expect("registered RecordStore class");
     store.methods = [
         (RmsCall::OpenRecordStore, 0x0009),
+        (RmsCall::OpenRecordStoreAuth, 0x0009),
         (RmsCall::CloseRecordStore, 0x0001),
         (RmsCall::AddRecord, 0x0001),
         (RmsCall::GetRecord, 0x0001),

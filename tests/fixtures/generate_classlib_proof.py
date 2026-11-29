@@ -57,6 +57,7 @@ public abstract class Canvas extends Displayable {
     protected abstract void paint(Graphics g);
     protected void keyPressed(int keyCode) {}
     public final void repaint() {}
+    public final void serviceRepaints() {}
 }
 """,
     "javax/microedition/lcdui/Command.java": """// SPDX-License-Identifier: GPL-3.0-only
@@ -75,8 +76,98 @@ public class Form extends Screen {
     public Form(String title) {}
     public int append(Item item) { return 0; }
     public int append(String text) { return 0; }
+    public int append(Image img) { return 0; }
     public Item get(int itemNum) { return null; }
     public int size() { return 0; }
+}
+""",
+    "javax/microedition/lcdui/StringItem.java": """// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.lcdui;
+public class StringItem extends Item {
+    public StringItem(String label, String text) {}
+    public StringItem(String label, String text, int appearanceMode) {}
+    public String getText() { return null; }
+    public void setText(String text) {}
+    public int getAppearanceMode() { return 0; }
+}
+""",
+    "javax/microedition/lcdui/AlertType.java": """// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.lcdui;
+public class AlertType {
+    public static final AlertType INFO = new AlertType();
+    public static final AlertType WARNING = new AlertType();
+    public static final AlertType ERROR = new AlertType();
+    public static final AlertType ALARM = new AlertType();
+    public static final AlertType CONFIRMATION = new AlertType();
+    protected AlertType() {}
+    public boolean playSound(Display display) { return true; }
+}
+""",
+    "javax/microedition/lcdui/game/Sprite.java": """// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.lcdui.game;
+import javax.microedition.lcdui.Graphics;
+import javax.microedition.lcdui.Image;
+public class Sprite extends Layer {
+    public Sprite(Image image) {}
+    public Sprite(Image image, int frameWidth, int frameHeight) {}
+    public Sprite(Sprite s) {}
+    public void setImage(Image img, int frameWidth, int frameHeight) {}
+    public int getRawFrameCount() { return 0; }
+    public int getFrame() { return 0; }
+    public void setFrame(int sequenceIndex) {}
+    public int getFrameSequenceLength() { return 0; }
+    public void setFrameSequence(int[] sequence) {}
+    public void paint(Graphics g) {}
+}
+""",
+    "java/util/Timer.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.util;
+public class Timer {
+    public Timer() {}
+    public void schedule(TimerTask task, long delay) {}
+    public void cancel() {}
+}
+""",
+    "java/util/TimerTask.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.util;
+public abstract class TimerTask implements Runnable {
+    protected TimerTask() {}
+    public abstract void run();
+    public boolean cancel() { return false; }
+}
+""",
+    "javax/microedition/io/ConnectionNotFoundException.java": """// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.io;
+import java.io.IOException;
+public class ConnectionNotFoundException extends IOException {
+    public ConnectionNotFoundException() {}
+    public ConnectionNotFoundException(String s) { super(s); }
+}
+""",
+    "javax/microedition/io/Connector.java": """// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.io;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+public class Connector {
+    public static final int READ = 1;
+    public static final int WRITE = 2;
+    public static final int READ_WRITE = 3;
+    public static Connection open(String name) throws IOException { return null; }
+    public static InputStream openInputStream(String name) throws IOException { return null; }
+    public static DataInputStream openDataInputStream(String name) throws IOException { return null; }
+    public static OutputStream openOutputStream(String name) throws IOException { return null; }
+    public static DataOutputStream openDataOutputStream(String name) throws IOException { return null; }
+}
+""",
+    "java/io/ByteArrayOutputStream.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.io;
+public class ByteArrayOutputStream extends OutputStream {
+    public ByteArrayOutputStream() {}
+    public void write(int b) {}
+    public byte[] toByteArray() { return null; }
 }
 """,
     "javax/microedition/lcdui/Display.java": """// SPDX-License-Identifier: GPL-3.0-only
@@ -99,6 +190,7 @@ package javax.microedition.rms;
 public class RecordStore {
     RecordStore() {}
     public static RecordStore openRecordStore(String name, boolean createIfNecessary) throws Exception { return null; }
+    public static RecordStore openRecordStore(String name, boolean createIfNecessary, int authmode, boolean writable) throws Exception { return null; }
     public static String[] listRecordStores() { return null; }
     public void closeRecordStore() throws Exception {}
     public int addRecord(byte[] data, int offset, int numBytes) throws Exception { return 0; }
@@ -291,7 +383,18 @@ public final class StringBuffer {
     public StringBuffer append(float f) { return this; }
     public StringBuffer append(double d) { return this; }
     public StringBuffer insert(int offset, int i) { return this; }
+    public StringBuffer insert(int offset, Object obj) { return this; }
+    public StringBuffer insert(int offset, boolean b) { return this; }
+    public StringBuffer reverse() { return this; }
     public String toString() { return ""; }
+}
+""",
+    "java/lang/ArrayIndexOutOfBoundsException.java": """// SPDX-License-Identifier: GPL-3.0-only
+package java.lang;
+public class ArrayIndexOutOfBoundsException extends IndexOutOfBoundsException {
+    public ArrayIndexOutOfBoundsException() {}
+    public ArrayIndexOutOfBoundsException(int index) {}
+    public ArrayIndexOutOfBoundsException(String s) { super(s); }
 }
 """,
     "java/lang/System.java": """// SPDX-License-Identifier: GPL-3.0-only
@@ -326,6 +429,9 @@ public class Graphics {
     public static final int LEFT = 4;
     Graphics() {}
     public void setColor(int rgb) {}
+    public void setColor(int r, int g, int b) {}
+    public void setGrayScale(int value) {}
+    public int getGrayScale() { return 0; }
     public int getDisplayColor(int color) { return color; }
     public void fillRect(int x, int y, int width, int height) {}
     public void drawImage(Image img, int x, int y, int anchor) {}
@@ -381,6 +487,7 @@ def main() -> int:
             JAVA_DIR / "ClasslibNokiaMidlet.java",
             JAVA_DIR / "ClasslibCompatMidlet.java",
             JAVA_DIR / "ClasslibLcduiIoMidlet.java",
+            JAVA_DIR / "ClasslibRuntimeFixesMidlet.java",
         ]
         cmd = [
             "javac",
@@ -525,9 +632,37 @@ def main() -> int:
                 info.create_system = 0
                 zf.writestr(info, payload, compress_type=ZIP_STORED)
 
+        # 6. Runtime fixes & extended CLDC/MIDP/WMA/MMAPI compatibility proof MIDlet JAR
+        runtime_fixes_manifest = (
+            "Manifest-Version: 1.0\r\n"
+            "MIDlet-Name: ClasslibRuntimeFixesDemo\r\n"
+            "MIDlet-Version: 1.0.0\r\n"
+            "MIDlet-Vendor: Kilox\r\n"
+            "MicroEdition-Configuration: CLDC-1.1\r\n"
+            "MicroEdition-Profile: MIDP-2.0\r\n"
+            "MIDlet-1: ClasslibRuntimeFixes, , ClasslibRuntimeFixesMidlet\r\n"
+            "\r\n"
+        ).encode("utf-8")
+        runtime_fixes_jar = FIXTURES_DIR / "classlib-runtime-fixes-48_0.jar"
+        with ZipFile(runtime_fixes_jar, "w", allowZip64=False) as zf:
+            runtime_fixes_entries = [
+                ("META-INF/MANIFEST.MF", runtime_fixes_manifest),
+                *(
+                    (
+                        cls.name,
+                        build_classlib.normalize_classfile(cls.read_bytes(), cls.name),
+                    )
+                    for cls in sorted(out_dir.glob("ClasslibRuntimeFixesMidlet*.class"))
+                ),
+            ]
+            for name, payload in runtime_fixes_entries:
+                info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.create_system = 0
+                zf.writestr(info, payload, compress_type=ZIP_STORED)
+
     print(
         "Generated ClasslibCoreProof.class, classlib-game-48_0.jar, classlib-nokia-48_0.jar, "
-        "classlib-compat-48_0.jar, and classlib-lcdui-io-48_0.jar"
+        "classlib-compat-48_0.jar, classlib-lcdui-io-48_0.jar, and classlib-runtime-fixes-48_0.jar"
     )
     return 0
 

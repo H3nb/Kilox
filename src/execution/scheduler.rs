@@ -22,6 +22,7 @@ impl SchedulerMachine {
         program: IntProgram,
         object_record_limit: usize,
     ) -> Result<Self, PrepareError> {
+        diagnostics::clear_runtime_detail();
         if object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS
             && (!matches!(
                 object_record_limit,
@@ -103,6 +104,7 @@ impl SchedulerMachine {
                 frames,
                 blocked: None,
                 terminal: None,
+                pending_sync_entry: false,
             });
             if index > 0 {
                 ready.push_back(id);
@@ -553,6 +555,7 @@ impl SchedulerMachine {
             frames,
             blocked: None,
             terminal: None,
+            pending_sync_entry: is_synchronized_instance(method),
         })
     }
 
@@ -690,6 +693,15 @@ impl SchedulerMachine {
 
     pub fn method_owner_name(&self, method_id: usize) -> Option<&[u8]> {
         self.engine.method_owner_name(method_id)
+    }
+
+    pub fn method_signature(&self, method_id: usize) -> Option<(&[u8], &[u8])> {
+        let method = self.engine.program.methods.get(method_id)?;
+        Some((&method.name, &method.descriptor))
+    }
+
+    pub fn thread_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.contexts.iter().map(|context| context.id)
     }
 
     pub fn thread_frame_owner_name(&self, thread_id: u64, depth: usize) -> Option<&[u8]> {
@@ -1040,6 +1052,39 @@ impl SchedulerMachine {
         let Some(context_index) = self.context_index(thread_id) else {
             unreachable!("selected scheduler ID resolves to one context")
         };
+        if self.contexts[context_index].pending_sync_entry {
+            let root = self.contexts[context_index]
+                .frames
+                .first()
+                .expect("live context has a root frame");
+            let method_id = root.method;
+            let pc = self.engine.program.methods[method_id].instructions[root.position].pc;
+            match self.acquire_pending_root_monitor(context_index, thread_id) {
+                Ok(None) => {
+                    self.contexts[context_index].pending_sync_entry = false;
+                }
+                Ok(Some(object)) => {
+                    self.contexts[context_index].blocked = Some(SchedulerBlock::Monitor(object));
+                    self.finish_selected(thread_id);
+                    return SchedulerStep::MonitorBlocked {
+                        thread_id,
+                        method_id,
+                        pc,
+                        object,
+                    };
+                }
+                Err(reason) => {
+                    let failure = SchedulerFailure {
+                        thread_id,
+                        method_id,
+                        pc,
+                        reason,
+                    };
+                    self.failure = Some(failure);
+                    return SchedulerStep::ExecutionFailed(failure);
+                }
+            }
+        }
         let context = &self.contexts[context_index];
         let frame = context
             .frames
@@ -1368,7 +1413,7 @@ impl SchedulerMachine {
 
     /// Encode a bounded scheduler image at the current instruction boundary.
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
-        if self.failure.is_some() {
+        if self.failure.is_some() || self.contexts.iter().any(|c| c.pending_sync_entry) {
             return Err(CheckpointError::UnsupportedState);
         }
         let identity = self
@@ -1586,6 +1631,64 @@ impl SchedulerMachine {
         };
     }
 
+    fn acquire_pending_root_monitor(
+        &mut self,
+        context_index: usize,
+        thread_id: u64,
+    ) -> Result<Option<ObjectId>, ExecutionError> {
+        let receiver = self.contexts[context_index]
+            .frames
+            .first()
+            .and_then(|frame| frame.invocation_receiver)
+            .ok_or(ExecutionError::InvalidMonitorState)?;
+        let Some(obj_idx) = object_index(&self.engine.objects, receiver) else {
+            return Err(ExecutionError::InvalidMonitorState);
+        };
+        let object = &self.engine.objects[obj_idx];
+        if !object.construction_complete && !matches!(object.class, ClassId::User(_)) {
+            return Err(ExecutionError::InvalidMonitorState);
+        }
+        let Some(monitor_slot) = self.monitors.get_mut(obj_idx) else {
+            return Err(ExecutionError::InvalidMonitorState);
+        };
+        match monitor_slot {
+            None => {
+                *monitor_slot = Some(MonitorRecord {
+                    owner_thread: Some(thread_id),
+                    reentry_count: 1,
+                    entry_queue: VecDeque::new(),
+                });
+                if let Err(pos) = self.active_monitors.binary_search(&obj_idx) {
+                    self.active_monitors.insert(pos, obj_idx);
+                }
+                Ok(None)
+            }
+            Some(monitor) if monitor.owner_thread == Some(thread_id) => {
+                monitor.reentry_count = monitor
+                    .reentry_count
+                    .checked_add(1)
+                    .ok_or(ExecutionError::MonitorReentryLimitExceeded)?;
+                Ok(None)
+            }
+            Some(monitor) if monitor.owner_thread.is_some() => {
+                if monitor.entry_queue.contains(&thread_id)
+                    || monitor.entry_queue.len() >= self.contexts.len()
+                    || monitor.entry_queue.try_reserve(1).is_err()
+                {
+                    return Err(ExecutionError::MonitorQueueLimitExceeded);
+                }
+                monitor.entry_queue.push_back(thread_id);
+                Ok(Some(receiver))
+            }
+            Some(monitor) if monitor.entry_queue.is_empty() => {
+                monitor.owner_thread = Some(thread_id);
+                monitor.reentry_count = 1;
+                Ok(None)
+            }
+            Some(_) => Err(ExecutionError::InvalidMonitorState),
+        }
+    }
+
     pub(super) fn wake_released_monitors(&mut self) {
         // `active_monitors` is kept sorted, so wake order matches a full
         // ascending scan of the monitor table.
@@ -1717,11 +1820,19 @@ impl SchedulerMachine {
             .try_reserve(waiters.len())
             .map_err(|_| ExecutionError::AllocationFailed)?;
         for waiter in waiters {
-            let context_index = self
-                .context_index(waiter.context)
-                .ok_or(ExecutionError::InvalidHeapState)?;
+            let context_index = self.context_index(waiter.context).ok_or_else(|| {
+                diagnostics::record_runtime_detail(format!(
+                    "wake_service_repaints: missing context {}",
+                    waiter.context
+                ));
+                ExecutionError::InvalidHeapState
+            })?;
             let context = &mut self.contexts[context_index];
             if context.blocked != Some(SchedulerBlock::ServiceRepaints(waiter.canvas)) {
+                diagnostics::record_runtime_detail(format!(
+                    "wake_service_repaints: unexpected blocked={:?} expected={:?}",
+                    context.blocked, waiter.canvas
+                ));
                 return Err(ExecutionError::InvalidHeapState);
             }
             context.blocked = None;

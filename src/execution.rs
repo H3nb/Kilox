@@ -113,7 +113,7 @@ use verify::*;
 
 pub(crate) use checkpoint::MAX_UI_CHECKPOINT_BYTES;
 pub use class_env::IntProgram;
-pub use diagnostics::last_prepare_error_detail;
+pub use diagnostics::{last_prepare_error_detail, last_runtime_error_detail};
 pub use state::{
     ExecutionError, HostObjectHandle, IntFrame, IntMachine, ObjectId, SchedulerActivationError,
     SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine, SchedulerRunStop, SchedulerStep,

@@ -1489,6 +1489,7 @@ impl IntMachine {
     ) -> bool {
         let method = &self.program.methods[self.frames[frame_index].method];
         object.construction_complete
+            || matches!(object.class, ClassId::User(_))
             || (self
                 .program
                 .class_environment
@@ -1512,6 +1513,12 @@ impl IntMachine {
             return Err(ExecutionError::InvalidMonitorState);
         };
         if !self.monitor_operand_is_ready(&self.objects[object_index], frame_index) {
+            diagnostics::record_runtime_detail(format!(
+                "acquire_monitor: operand {:?} (class={:?}) construction_complete={}",
+                object_id,
+                self.objects[object_index].class,
+                self.objects[object_index].construction_complete
+            ));
             return Err(ExecutionError::InvalidMonitorState);
         }
         let Some(monitor_slot) = context.monitors.get_mut(object_index) else {
@@ -1707,6 +1714,10 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::InvalidMonitorState);
             };
             let Some(Some(monitor)) = context.monitors.get(object_index) else {
+                diagnostics::record_runtime_detail(format!(
+                    "exit_sync_frame: no monitor for receiver {:?} (thread={})",
+                    receiver, context.thread_id
+                ));
                 self.exited_sync_receivers = exited;
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                 return Step::Failed(ExecutionError::InvalidMonitorState);
@@ -1723,6 +1734,15 @@ impl IntMachine {
             if monitor.owner_thread != Some(context.thread_id)
                 || (monitor.reentry_count as usize) < retained + exited_count
             {
+                diagnostics::record_runtime_detail(format!(
+                    "exit_sync_frame: receiver {:?} owner={:?} reentry={} retained={} exited={} thread={}",
+                    receiver,
+                    monitor.owner_thread,
+                    monitor.reentry_count,
+                    retained,
+                    exited_count,
+                    context.thread_id
+                ));
                 self.exited_sync_receivers = exited;
                 self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                 return Step::Failed(ExecutionError::InvalidMonitorState);

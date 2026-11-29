@@ -718,8 +718,10 @@ impl SchedulerMachine {
             self.context(active)?.terminal.as_ref()?;
             Some((id, active))
         }) {
-            self.retire_callback(context)
-                .map_err(|_| ExecutionError::InvalidHeapState)?;
+            self.retire_callback(context).map_err(|e| {
+                diagnostics::record_runtime_detail(format!("pump_media retire_callback: {e:?}"));
+                ExecutionError::InvalidHeapState
+            })?;
             let state = player_mut(&mut self.engine.objects, player);
             state.events.pending.pop_front();
             state.events.active = None;
@@ -793,9 +795,14 @@ impl SchedulerMachine {
                 UPDATE.1,
                 &[Value::Object(player), Value::Object(name), data],
             )
-            .map_err(|error| match error {
-                SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
-                _ => ExecutionError::InvalidHeapState,
+            .map_err(|error| {
+                diagnostics::record_runtime_detail(format!(
+                    "pump_media spawn playerUpdate err={error:?}"
+                ));
+                match error {
+                    SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
+                    _ => ExecutionError::InvalidHeapState,
+                }
             })?;
         player_mut(&mut self.engine.objects, player).events.active = Some(id);
         Ok(())

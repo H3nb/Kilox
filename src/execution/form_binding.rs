@@ -16,6 +16,8 @@ const ALERT_TYPE_NAME: &[u8] = b"javax/microedition/lcdui/AlertType";
 
 const FORM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;)V");
 const STRING_ITEM_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;)V");
+const STRING_ITEM_INIT_APPEARANCE: (&[u8], &[u8]) =
+    (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;I)V");
 const TEXT_FIELD_INIT: (&[u8], &[u8]) = (b"<init>", b"(Ljava/lang/String;Ljava/lang/String;II)V");
 pub(super) const ITEM_STATE_CHANGED: (&[u8], &[u8]) =
     (b"itemStateChanged", b"(Ljavax/microedition/lcdui/Item;)V");
@@ -50,8 +52,11 @@ const CALLS: &[Call] = &[
     Call::FormInit,
     Call::FormInitItems,
     Call::StringItemInit,
+    Call::StringItemInitAppearance,
+    Call::StringItemGetAppearanceMode,
     Call::AppendItem,
     Call::AppendString,
+    Call::AppendImage,
     Call::Insert,
     Call::Set,
     Call::Size,
@@ -60,6 +65,8 @@ const CALLS: &[Call] = &[
     Call::DeleteAll,
     Call::GetLabel,
     Call::SetLabel,
+    Call::ItemGetLayout,
+    Call::ItemSetLayout,
     Call::GetText,
     Call::SetText,
     Call::ItemAddCommand,
@@ -107,6 +114,7 @@ const CALLS: &[Call] = &[
     Call::AlertSetImage,
     Call::AlertGetType,
     Call::AlertSetType,
+    Call::AlertTypePlaySound,
 ];
 
 pub(super) const METHOD_ALLOWANCE: usize = CALLS.len() + 3;
@@ -124,8 +132,11 @@ pub(super) enum Call {
     FormInit,
     FormInitItems,
     StringItemInit,
+    StringItemInitAppearance,
+    StringItemGetAppearanceMode,
     AppendItem,
     AppendString,
+    AppendImage,
     Insert,
     Set,
     Size,
@@ -134,6 +145,8 @@ pub(super) enum Call {
     DeleteAll,
     GetLabel,
     SetLabel,
+    ItemGetLayout,
+    ItemSetLayout,
     GetText,
     SetText,
     ItemAddCommand,
@@ -181,6 +194,7 @@ pub(super) enum Call {
     AlertSetImage,
     AlertGetType,
     AlertSetType,
+    AlertTypePlaySound,
 }
 
 impl Call {
@@ -190,6 +204,7 @@ impl Call {
             | Self::FormInitItems
             | Self::AppendItem
             | Self::AppendString
+            | Self::AppendImage
             | Self::Insert
             | Self::Set
             | Self::Size
@@ -197,7 +212,11 @@ impl Call {
             | Self::Get
             | Self::Delete
             | Self::DeleteAll => ClassId::Form,
-            Self::StringItemInit | Self::GetText | Self::SetText => ClassId::StringItem,
+            Self::StringItemInit
+            | Self::StringItemInitAppearance
+            | Self::StringItemGetAppearanceMode
+            | Self::GetText
+            | Self::SetText => ClassId::StringItem,
             Self::TextFieldInit
             | Self::GetString
             | Self::SetString
@@ -238,8 +257,11 @@ impl Call {
             | Self::AlertSetImage
             | Self::AlertGetType
             | Self::AlertSetType => ClassId::Alert,
+            Self::AlertTypePlaySound => ClassId::AlertType,
             Self::GetLabel
             | Self::SetLabel
+            | Self::ItemGetLayout
+            | Self::ItemSetLayout
             | Self::ItemAddCommand
             | Self::ItemRemoveCommand
             | Self::ItemSetDefaultCommand
@@ -255,8 +277,11 @@ impl Call {
                 b"(Ljava/lang/String;[Ljavax/microedition/lcdui/Item;)V",
             ),
             Self::StringItemInit => STRING_ITEM_INIT,
+            Self::StringItemInitAppearance => STRING_ITEM_INIT_APPEARANCE,
+            Self::StringItemGetAppearanceMode => (b"getAppearanceMode", b"()I"),
             Self::AppendItem => (b"append", b"(Ljavax/microedition/lcdui/Item;)I"),
             Self::AppendString => (b"append", b"(Ljava/lang/String;)I"),
+            Self::AppendImage => (b"append", b"(Ljavax/microedition/lcdui/Image;)I"),
             Self::Insert => (b"insert", b"(ILjavax/microedition/lcdui/Item;)V"),
             Self::Set => (b"set", b"(ILjavax/microedition/lcdui/Item;)V"),
             Self::Size => (b"size", b"()I"),
@@ -265,6 +290,8 @@ impl Call {
             Self::DeleteAll => (b"deleteAll", b"()V"),
             Self::GetLabel => (b"getLabel", b"()Ljava/lang/String;"),
             Self::SetLabel => (b"setLabel", b"(Ljava/lang/String;)V"),
+            Self::ItemGetLayout => (b"getLayout", b"()I"),
+            Self::ItemSetLayout => (b"setLayout", b"(I)V"),
             Self::GetText => (b"getText", b"()Ljava/lang/String;"),
             Self::SetText => (b"setText", b"(Ljava/lang/String;)V"),
             Self::ItemAddCommand => (b"addCommand", b"(Ljavax/microedition/lcdui/Command;)V"),
@@ -333,6 +360,7 @@ impl Call {
             Self::AlertSetImage => (b"setImage", b"(Ljavax/microedition/lcdui/Image;)V"),
             Self::AlertGetType => (b"getType", b"()Ljavax/microedition/lcdui/AlertType;"),
             Self::AlertSetType => (b"setType", b"(Ljavax/microedition/lcdui/AlertType;)V"),
+            Self::AlertTypePlaySound => (b"playSound", b"(Ljavax/microedition/lcdui/Display;)Z"),
         }
     }
 
@@ -343,7 +371,13 @@ impl Call {
 
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
-            Self::AppendItem | Self::AppendString | Self::Size => Some(ValueType::Int),
+            Self::AppendItem
+            | Self::AppendString
+            | Self::AppendImage
+            | Self::Size
+            | Self::ItemGetLayout
+            | Self::StringItemGetAppearanceMode
+            | Self::AlertTypePlaySound => Some(ValueType::Int),
             Self::ChoiceAppend
             | Self::ChoiceSize
             | Self::ChoiceGetSelectedIndex
@@ -365,12 +399,14 @@ impl Call {
             Self::FormInit
             | Self::FormInitItems
             | Self::StringItemInit
+            | Self::StringItemInitAppearance
             | Self::TextFieldInit
             | Self::Insert
             | Self::Set
             | Self::Delete
             | Self::DeleteAll
             | Self::SetLabel
+            | Self::ItemSetLayout
             | Self::SetText
             | Self::ItemAddCommand
             | Self::ItemRemoveCommand
@@ -415,6 +451,7 @@ impl Call {
             Self::FormInit
                 | Self::FormInitItems
                 | Self::StringItemInit
+                | Self::StringItemInitAppearance
                 | Self::TextFieldInit
                 | Self::ChoiceGroupInit
                 | Self::ChoiceGroupInitElements
@@ -431,7 +468,12 @@ impl Call {
                 class,
                 ClassId::NullPointerException | ClassId::IllegalStateException
             ),
-            Self::AppendString => class == ClassId::NullPointerException,
+            Self::AppendString | Self::AppendImage | Self::AlertTypePlaySound => {
+                class == ClassId::NullPointerException
+            }
+            Self::StringItemInitAppearance | Self::ItemSetLayout => {
+                class == ClassId::IllegalArgumentException
+            }
             Self::Insert | Self::Set => matches!(
                 class,
                 ClassId::IndexOutOfBoundsException
@@ -466,10 +508,12 @@ impl Call {
             Self::ItemAddCommand => class == ClassId::NullPointerException,
             Self::FormInit
             | Self::StringItemInit
+            | Self::StringItemGetAppearanceMode
             | Self::Size
             | Self::DeleteAll
             | Self::GetLabel
             | Self::SetLabel
+            | Self::ItemGetLayout
             | Self::GetText
             | Self::SetText
             | Self::ItemRemoveCommand
@@ -659,6 +703,7 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
                 && environment
                     .id_for_name(b"javax/microedition/lcdui/ItemCommandListener")
                     .is_none()
+            || call == Call::AlertTypePlaySound && environment.class(ClassId::Display).is_none()
         {
             continue;
         }
@@ -693,6 +738,7 @@ pub(super) fn install_item_fields(
             b"Ljava/lang/String;",
             ValueType::Reference(ClassId::String),
         ),
+        (b"vm$layout", b"I", ValueType::Int),
     ];
     if fields.len() + specs.len() > environment.bundle_limits().fields {
         return Err(error(
@@ -826,6 +872,7 @@ pub(super) fn enqueue_builtin(
                     ClassId::Screen
                 }
                 Call::StringItemInit
+                | Call::StringItemInitAppearance
                 | Call::TextFieldInit
                 | Call::ChoiceGroupInit
                 | Call::ChoiceGroupInitElements => ClassId::Item,

@@ -138,6 +138,16 @@ impl IntMachine {
                     .open_rms(name, int(args[1]) != 0, services)
                     .map(|id| Some(Value::Object(id)));
             }
+            RmsCall::OpenRecordStoreAuth => {
+                let name = self.rms_name(args[0])?;
+                let authmode = int(args[2]);
+                if authmode != 0 && authmode != 1 {
+                    return Err(RmsFault::Guest(ClassId::IllegalArgumentException));
+                }
+                return self
+                    .open_rms(name, int(args[1]) != 0, services)
+                    .map(|id| Some(Value::Object(id)));
+            }
             RmsCall::DeleteRecordStore => {
                 let name = self.rms_name(args[0])?;
                 if open_handle(&self.objects, &name).is_some() {

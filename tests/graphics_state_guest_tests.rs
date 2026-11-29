@@ -41,13 +41,8 @@ fn guest_state_queries_color_errors_and_clipping_produce_exact_image_pixels() {
     assert_eq!(image_pixels(&vm), expected_pixels(false));
     let mut nulls = prepare(b"nullFailures");
     assert_eq!(nulls.run(1_000), Some(3));
-    assert!(IntProgram::prepare_class_bundle_from_jar(
-        JAR,
-        b"GraphicsStateProof",
-        b"unsupportedGray",
-        b"()I"
-    )
-    .is_err());
+    let mut gray = prepare(b"unsupportedGray");
+    assert_eq!(gray.run(1_000), Some(0));
 }
 
 #[test]
