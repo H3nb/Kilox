@@ -523,9 +523,9 @@ revision.
 Local revision `1ebf5bb` adds recoverable live RecordEnumeration updates
 for store mutations, including serialized guest filter and comparator callbacks.
 An original suite restores a suspended update in a fresh process. The three
-MIDlet heap profiles also round-trip checkpoint images containing live RMS
-enumeration and Sprite state in a program with HTTP enabled. Rustfmt, strict
-all-target Clippy and 215 unit and focused integration tests passed.
+MIDlet heap profiles also round-trip a ready enumeration, its closed store and
+Sprite state in a program with HTTP enabled. Rustfmt, strict all-target Clippy
+and 215 unit and focused integration tests passed.
 
 Of the eight archives whose first failure is a declared field type, four
 refer to `TiledLayer`, two to `LayerManager`, one to `TextBox`, and one
