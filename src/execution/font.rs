@@ -555,7 +555,7 @@ mod tests {
                 &object,
                 &[wrong_font],
                 &mut 0,
-                lcdui::image_payload_limit(DEFAULT_HEAP_OBJECT_RECORDS),
+                MidletHeapLimits::default().image_bytes,
                 true,
             ),
             Err(CheckpointError::InvalidObjectGraph)

@@ -98,7 +98,6 @@ pub(super) fn draw_triangle(
     };
     let argb = local_int(machine, frame_index, 7)? as u32;
     let fill = local_int(machine, frame_index, 8)? != 0;
-
     with_graphics(machine, g_idx, |graphics| {
         if fill {
             graphics.fill_nokia_triangle(a, b, c, argb);
@@ -106,6 +105,43 @@ pub(super) fn draw_triangle(
             graphics.draw_nokia_triangle(a, b, c, argb);
         }
         Ok(())
+    })?;
+    Ok(None)
+}
+
+pub(super) fn fill_polygon(
+    machine: &mut IntMachine,
+    frame: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let graphics = local_graphics(machine, frame, 0)?;
+    let x = local_array(machine, frame, 1, ClassId::IntArray)?;
+    let y = local_array(machine, frame, 3, ClassId::IntArray)?;
+    let out_of_bounds = || LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException);
+    let count = usize::try_from(local_int(machine, frame, 5)?).map_err(|_| out_of_bounds())?;
+    let coordinate_range = |index: usize, offset| {
+        let offset =
+            usize::try_from(local_int(machine, frame, offset)?).map_err(|_| out_of_bounds())?;
+        let end = offset.checked_add(count).ok_or_else(out_of_bounds)?;
+        let ObjectBody::IntArray(ref coordinates) = machine.objects[index].body else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        coordinates.get(offset..end).ok_or_else(out_of_bounds)
+    };
+    let xs = coordinate_range(x, 2)?;
+    let ys = coordinate_range(y, 4)?;
+    let argb = local_int(machine, frame, 6)? as u32;
+    if count < 3 || argb >> 24 == 0 {
+        return Ok(None);
+    }
+    let mut vertices = Vec::new();
+    vertices
+        .try_reserve_exact(count)
+        .map_err(|_| ExecutionError::AllocationFailed)?;
+    vertices.extend(xs.iter().zip(ys).map(|(&x, &y)| Point { x, y }));
+    with_graphics(machine, graphics, |graphics| {
+        graphics
+            .fill_nokia_polygon(&vertices, argb)
+            .map_err(surface_fault)
     })?;
     Ok(None)
 }

@@ -849,7 +849,7 @@ mod tests {
                 &program,
                 &[],
                 &[random_object(MASK as i64)],
-                DEFAULT_HEAP_OBJECT_RECORDS
+                MidletHeapLimits::default()
             ),
             Ok(())
         );
@@ -859,7 +859,7 @@ mod tests {
                     &program,
                     &[],
                     &[random_object(invalid)],
-                    DEFAULT_HEAP_OBJECT_RECORDS
+                    MidletHeapLimits::default()
                 ),
                 Err(CheckpointError::InvalidObjectGraph)
             );

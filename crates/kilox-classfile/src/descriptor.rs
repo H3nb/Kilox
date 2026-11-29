@@ -3,7 +3,7 @@
 
 use std::collections::{btree_map::Entry, BTreeMap};
 
-use crate::archive::{ArchiveError, ManifestError, ManifestMain, PackageArchive};
+use crate::archive::{ArchiveError, ArchiveLimits, ManifestError, ManifestMain, PackageArchive};
 
 pub const SUITE_IDENTITY: [&str; 3] = ["MIDlet-Name", "MIDlet-Version", "MIDlet-Vendor"];
 
@@ -208,6 +208,14 @@ impl<'a> ApplicationDescriptor<'a> {
         &self,
         jar: &'jar [u8],
     ) -> Result<(PackageArchive<'jar>, ManifestMain), PackageMatchError> {
+        self.open_matching_suite_with_limits(jar, ArchiveLimits::default())
+    }
+
+    pub fn open_matching_suite_with_limits<'jar>(
+        &self,
+        jar: &'jar [u8],
+        limits: ArchiveLimits,
+    ) -> Result<(PackageArchive<'jar>, ManifestMain), PackageMatchError> {
         for name in SUITE_IDENTITY
             .into_iter()
             .chain(["MIDlet-Jar-URL", "MIDlet-Jar-Size"])
@@ -226,7 +234,7 @@ impl<'a> ApplicationDescriptor<'a> {
         if size != jar.len() as u64 {
             return Err(PackageMatchError::JarSizeMismatch);
         }
-        let (archive, manifest) = open_suite_archive(jar)?;
+        let (archive, manifest) = open_suite_archive_with_limits(jar, limits)?;
         for name in SUITE_IDENTITY {
             if manifest.get(name) != self.get(name) {
                 return Err(PackageMatchError::IdentityMismatch(name));
@@ -239,7 +247,15 @@ impl<'a> ApplicationDescriptor<'a> {
 pub fn open_suite_archive(
     jar: &[u8],
 ) -> Result<(PackageArchive<'_>, ManifestMain), PackageMatchError> {
-    let archive = PackageArchive::open(jar).map_err(PackageMatchError::Archive)?;
+    open_suite_archive_with_limits(jar, ArchiveLimits::default())
+}
+
+pub fn open_suite_archive_with_limits(
+    jar: &[u8],
+    limits: ArchiveLimits,
+) -> Result<(PackageArchive<'_>, ManifestMain), PackageMatchError> {
+    let archive =
+        PackageArchive::open_with_limits(jar, limits).map_err(PackageMatchError::Archive)?;
     let manifest = archive
         .suite_manifest_main()
         .map_err(PackageMatchError::Manifest)?

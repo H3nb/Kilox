@@ -530,9 +530,7 @@ pub(super) fn allocation_need(
                 .map_or(0, |info| (info.name.len() + 10) * 2);
             AllocationNeed::String(bytes)
         }
-        ClassCall::NewInstance
-            if machine.object_record_limit == LARGE_MIDLET_HEAP_OBJECT_RECORDS =>
-        {
+        ClassCall::NewInstance if machine.heap_limits.instance_field_slots.is_some() => {
             let Some(caller) = machine
                 .program
                 .methods

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,14 +18,26 @@ use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 
 use crate::audio::DesktopAudio;
 use crate::config::RunConfig;
-use crate::keymap::{map_key, softkey_slot};
+use crate::keymap::{key_transition, map_key, softkey_slot, KeyEvents};
 use crate::save;
 
 const STARTUP_TICKS_LIMIT: u32 = 240;
 
 pub fn run(config: &RunConfig) -> Result<(), String> {
-    let jar_bytes = fs::read(&config.jar_path)
+    let limit = config.limits.archive.archive_bytes;
+    let mut jar_bytes = Vec::new();
+    fs::File::open(&config.jar_path)
+        .and_then(|file| {
+            file.take((limit as u64).saturating_add(1))
+                .read_to_end(&mut jar_bytes)
+        })
         .map_err(|err| format!("failed to read JAR '{}': {err}", config.jar_path.display()))?;
+    if jar_bytes.len() > limit {
+        return Err(format!(
+            "JAR '{}' exceeds the configured --jar-mib limit",
+            config.jar_path.display()
+        ));
+    }
     let jad_bytes = match &config.jad_path {
         Some(path) => Some(
             fs::read(path)
@@ -37,6 +50,7 @@ pub fn run(config: &RunConfig) -> Result<(), String> {
         .map_err(|err| format!("invalid logical screen dimensions: {err}"))?;
 
     let mut runtime = open_runtime(&jar_bytes, jad_bytes.as_deref(), config, logical_surface)?;
+    runtime.set_device_profile(config.device_profile);
     save::attach_record_slot(&mut runtime, config);
     boot_midlet(&mut runtime, config.step_budget)?;
 
@@ -54,18 +68,15 @@ fn open_runtime<'a>(
     surface: Surface,
 ) -> Result<MidletRuntime<'a>, String> {
     let result = match &config.main_class {
-        Some(class_name) => MidletRuntime::new_with_heap_profile(
-            jar_bytes,
-            class_name.as_bytes(),
-            surface,
-            config.heap_profile,
-        ),
-        None => MidletRuntime::new_from_package_with_heap_profile(
+        Some(class_name) => {
+            MidletRuntime::new_with_limits(jar_bytes, class_name.as_bytes(), surface, config.limits)
+        }
+        None => MidletRuntime::new_from_package_with_limits(
             jar_bytes,
             jad_bytes,
             config.midlet_number,
             surface,
-            config.heap_profile,
+            config.limits,
         ),
     };
 
@@ -125,7 +136,6 @@ fn run_smoke(
 ) -> Result<(), String> {
     let frame_nanos = 1_000_000_000u64 / u64::from(config.fps);
     for tick in 0..ticks {
-        update_wall_clock(runtime);
         if let Err(err) = runtime.drive(frame_nanos, config.step_budget) {
             return Err(format_runtime_error(
                 &format!("runtime fault at tick {tick}"),
@@ -139,7 +149,10 @@ fn run_smoke(
         }
     }
 
-    let surface = runtime.session().surface();
+    let surface = runtime
+        .session()
+        .presented_surface()
+        .expect("fresh session has a display surface");
     let (w, h) = surface.dimensions();
     let non_black = surface
         .pixels()
@@ -184,20 +197,22 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
     )
     .map_err(|err| format!("failed to create desktop window: {err}"))?;
     window.set_target_fps(config.fps as usize);
+    let key_events = KeyEvents::default();
+    window.set_input_callback(Box::new(key_events.clone()));
 
     let mut frame_buffer = vec![0u32; (out_w as usize) * (out_h as usize)];
-    let mut held_keys: BTreeSet<i32> = BTreeSet::new();
+    let mut held_keys = BTreeSet::new();
+    let mut command_keys = BTreeSet::new();
     let mut pointer_down = false;
     let mut last_pointer: Option<Point> = None;
     let mut paused = false;
-    let mut has_presented_frame = false;
-    let mut last_tick = Instant::now();
-    let max_frame_dt = Duration::from_millis(100);
     let frame_work_budget =
         Duration::from_nanos((1_000_000_000u64 / u64::from(config.fps)) * 3 / 4);
     let mut last_commands = String::new();
 
     let audio = DesktopAudio::start(config)?;
+    update_wall_clock(runtime);
+    let mut last_tick = Instant::now();
 
     eprintln!(
         "Kilox desktop running '{}' ({}x{} @ {}x scale). Press P to pause, Esc to quit.",
@@ -208,6 +223,7 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
     );
 
     while window.is_open() && !window.is_key_down(Key::Escape) {
+        let mut edges = key_events.take();
         if window.is_key_pressed(Key::P, KeyRepeat::No) {
             paused = !paused;
             if paused {
@@ -217,7 +233,16 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
                 }
             } else {
                 runtime.resume();
+                update_wall_clock(runtime);
                 last_tick = Instant::now();
+                let down: BTreeSet<_> = window
+                    .get_keys()
+                    .into_iter()
+                    .filter(|&key| map_key(key).is_some())
+                    .collect();
+                edges.clear();
+                edges.extend(down.difference(&held_keys).map(|&key| (key, true)));
+                edges.extend(held_keys.difference(&down).map(|&key| (key, false)));
             }
             window.set_title(&format!(
                 "Kilox - {title_base}{}",
@@ -226,7 +251,7 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
         }
 
         if !paused {
-            dispatch_keyboard(runtime, &window, &mut held_keys);
+            dispatch_keyboard(runtime, edges, &mut held_keys, &mut command_keys);
             dispatch_pointer(
                 runtime,
                 &window,
@@ -235,34 +260,13 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
                 &mut last_pointer,
             );
 
-            let now = Instant::now();
-            let elapsed = now.duration_since(last_tick).min(max_frame_dt);
-            last_tick = now;
-            let elapsed_nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(16_666_667);
-
-            update_wall_clock(runtime);
-            let mut stop = match runtime.drive(elapsed_nanos, config.step_budget) {
-                Ok(stop) => stop,
-                Err(err) => {
-                    eprintln!("MIDlet stopped with fault: {err:?}");
-                    break;
-                }
-            };
-            let mut faulted = false;
-            while stop == SchedulerRunStop::BudgetExhausted && now.elapsed() < frame_work_budget {
-                update_wall_clock(runtime);
-                stop = match runtime.run(config.step_budget) {
-                    Ok(stop) => stop,
-                    Err(err) => {
-                        eprintln!("MIDlet stopped with fault: {err:?}");
-                        faulted = true;
-                        break;
-                    }
-                };
-            }
-            if faulted {
-                break;
-            }
+            drive_window_frame(
+                runtime,
+                config.step_budget,
+                &mut last_tick,
+                frame_work_budget,
+            )
+            .map_err(|err| format_runtime_error("MIDlet stopped with fault", &err, runtime))?;
             if runtime.state() == Some(MidletState::Destroyed) {
                 eprintln!("MIDlet notified exit (Destroyed).");
                 break;
@@ -284,14 +288,13 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
             last_commands = cmd_summary;
         }
 
-        if !runtime.is_painting() || !has_presented_frame {
+        if let Some(surface) = runtime.session().presented_surface() {
             let presented = presentation
-                .present(runtime.session().surface())
+                .present(surface)
                 .map_err(|err| format!("presentation error: {err}"))?;
             for (dst, &src) in frame_buffer.iter_mut().zip(presented.pixels()) {
                 *dst = src & 0x00ff_ffff;
             }
-            has_presented_frame = true;
         }
 
         window
@@ -304,48 +307,92 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
         }
     }
 
-    if let Some(ppm_path) = &config.dump_ppm {
-        write_ppm(ppm_path, runtime.session().surface())?;
+    if let (Some(ppm_path), Some(surface)) =
+        (&config.dump_ppm, runtime.session().presented_surface())
+    {
+        write_ppm(ppm_path, surface)?;
         eprintln!("Saved final frame to {}", ppm_path.display());
     }
 
     Ok(())
 }
 
+fn drive_window_frame(
+    runtime: &mut MidletRuntime<'_>,
+    step_budget: usize,
+    last_tick: &mut Instant,
+    work_budget: Duration,
+) -> Result<(), MidletError> {
+    let mut now = Instant::now();
+    let work_until = now + work_budget;
+    loop {
+        let elapsed = now.duration_since(*last_tick);
+        *last_tick = now;
+        let stop = runtime.drive(
+            u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX),
+            step_budget,
+        )?;
+        now = Instant::now();
+        if now >= work_until || runtime.state() == Some(MidletState::Destroyed) {
+            return Ok(());
+        }
+        match stop {
+            SchedulerRunStop::BudgetExhausted => {}
+            SchedulerRunStop::Quiescent | SchedulerRunStop::Complete => {
+                let session = runtime.session();
+                let Some(deadline) = session.scheduler().next_timer_deadline() else {
+                    return Ok(());
+                };
+                let delay =
+                    Duration::from_nanos(deadline.saturating_sub(session.timeline().now_nanos()));
+                if delay.is_zero() || delay >= work_until.duration_since(*last_tick) {
+                    return Ok(());
+                }
+                // Wake guest timers inside the frame when possible. CPU time
+                // spent in the previous slice already counts toward the wait.
+                let wait = (*last_tick + delay).saturating_duration_since(now);
+                if !wait.is_zero() {
+                    std::thread::sleep(wait);
+                    now = Instant::now();
+                    if now >= work_until {
+                        return Ok(());
+                    }
+                }
+            }
+            _ => return Ok(()),
+        }
+    }
+}
+
 fn dispatch_keyboard(
     runtime: &mut MidletRuntime<'_>,
-    window: &Window,
-    held_keys: &mut BTreeSet<i32>,
+    edges: Vec<(Key, bool)>,
+    held_keys: &mut BTreeSet<Key>,
+    command_keys: &mut BTreeSet<i32>,
 ) {
     let now = runtime.session().timeline().now_nanos();
-    let mut currently_down: BTreeSet<i32> = BTreeSet::new();
-
-    for key in window.get_keys() {
-        if let Some(code) = map_key(key) {
-            currently_down.insert(code);
-        }
-    }
-
-    for &code in currently_down.difference(held_keys) {
-        if let Some(slot) = softkey_slot(code) {
-            if try_activate_softkey_command(runtime, slot) {
+    for (key, pressed) in edges {
+        let Some(event) = key_transition(held_keys, key, pressed) else {
+            continue;
+        };
+        match event {
+            KeyInput::Pressed(code)
+                if softkey_slot(code)
+                    .is_some_and(|slot| try_activate_softkey_command(runtime, slot)) =>
+            {
+                command_keys.insert(code);
                 continue;
             }
+            KeyInput::Released(code) if command_keys.remove(&code) => {
+                continue;
+            }
+            _ => {}
         }
         let _ = runtime.enqueue_input(TimedInput {
             at_nanos: now,
-            key: KeyInput::Pressed(code),
+            key: event,
         });
     }
-
-    for &code in held_keys.difference(&currently_down) {
-        let _ = runtime.enqueue_input(TimedInput {
-            at_nanos: now,
-            key: KeyInput::Released(code),
-        });
-    }
-
-    *held_keys = currently_down;
 }
 
 fn try_activate_softkey_command(runtime: &mut MidletRuntime<'_>, slot: usize) -> bool {
@@ -502,7 +549,7 @@ fn format_load_error(err: &MidletError, jar_bytes: &[u8], config: &RunConfig) ->
         msg.push_str(&format!("\nDetail: {detail}"));
     }
     if config.main_class.is_none() && matches!(err, MidletError::Package(_)) {
-        if let Ok(archive) = PackageArchive::open(jar_bytes) {
+        if let Ok(archive) = PackageArchive::open_with_limits(jar_bytes, config.limits.archive) {
             let classes: Vec<&str> = archive
                 .names()
                 .filter(|name| name.ends_with(".class"))

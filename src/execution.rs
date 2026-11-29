@@ -85,12 +85,14 @@ use crate::classfile::{
     is_supported_version, parse_class, ClassFile, Code, Constant, Member, ParseError,
 };
 
+mod array_access;
 mod bundle;
 mod bytecode;
 mod checkpoint;
 mod class_env;
 mod classlib;
 mod diagnostics;
+mod heap_limits;
 mod interpreter;
 mod natives;
 mod prepare;
@@ -114,6 +116,9 @@ use verify::*;
 pub(crate) use checkpoint::MAX_UI_CHECKPOINT_BYTES;
 pub use class_env::IntProgram;
 pub use diagnostics::{last_prepare_error_detail, last_runtime_error_detail};
+#[cfg(test)]
+use heap_limits::test_heap_limits;
+pub use heap_limits::{MidletHeapLimits, MidletHeapProfile};
 pub use state::{
     ExecutionError, HostObjectHandle, IntFrame, IntMachine, ObjectId, SchedulerActivationError,
     SchedulerFailure, SchedulerHostPrecondition, SchedulerMachine, SchedulerRunStop, SchedulerStep,
@@ -145,7 +150,7 @@ const MAX_METHODS: usize = 64;
 const MAX_OBJECTS: usize = DEFAULT_HEAP_OBJECT_RECORDS;
 pub(crate) const DEFAULT_HEAP_OBJECT_RECORDS: usize = 64;
 pub(crate) const EXPANDED_MIDLET_HEAP_OBJECT_RECORDS: usize = 256;
-pub(crate) const LARGE_MIDLET_HEAP_OBJECT_RECORDS: usize = 4_096;
+pub(crate) const LARGE_MIDLET_HEAP_OBJECT_RECORDS: usize = 32_768;
 pub(crate) const LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS: usize = 262_144;
 const MAX_ARRAY_ELEMENTS: usize = 1_048_576;
 const MAX_ARRAY_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;

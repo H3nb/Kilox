@@ -183,6 +183,9 @@ pub(crate) trait SessionServiceHandler {
     ) -> Result<crate::session::HttpResponse, crate::session::HttpTransportError> {
         Err(crate::session::HttpTransportError::Denied)
     }
+    fn system_property(&self, _key: &[u16]) -> Option<&'static [u8]> {
+        None
+    }
     fn current_time_millis(&self) -> Option<i64> {
         None
     }

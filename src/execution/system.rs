@@ -66,7 +66,14 @@ pub(super) fn exit_referenced(classes: &[ClassFile<'_>]) -> bool {
     })
 }
 
-fn property(environment: &ClassEnvironment, key: &[u16]) -> Option<&'static [u8]> {
+fn property(
+    environment: &ClassEnvironment,
+    services: Option<&dyn SessionServiceHandler>,
+    key: &[u16],
+) -> Option<&'static [u8]> {
+    if let Some(value) = services.and_then(|services| services.system_property(key)) {
+        return Some(value);
+    }
     let matches = |name: &[u8]| key.iter().copied().eq(name.iter().copied().map(u16::from));
     if matches(b"microedition.encoding") {
         Some(b"ISO-8859-1")
@@ -84,10 +91,11 @@ fn property(environment: &ClassEnvironment, key: &[u16]) -> Option<&'static [u8]
 pub(super) fn property_allocation_need(
     machine: &IntMachine,
     key: Value,
+    services: Option<&dyn SessionServiceHandler>,
 ) -> Option<gc::AllocationNeed> {
     match machine.string_value(key) {
         Ok(key) if !key.as_units().is_empty() => {
-            property(&machine.program.class_environment, key.as_units())
+            property(&machine.program.class_environment, services, key.as_units())
                 .map(|value| gc::AllocationNeed::String(value.len() * 2))
         }
         _ => Some(gc::AllocationNeed::Object),
@@ -99,6 +107,7 @@ impl IntMachine {
         &mut self,
         call: SystemCall,
         argument: Value,
+        services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Option<Value>, StringFault> {
         match call {
             SystemCall::GetProperty => {
@@ -106,7 +115,7 @@ impl IntMachine {
                 if key.is_empty() {
                     return Err(StringFault::Guest(ClassId::IllegalArgumentException));
                 }
-                let Some(text) = property(&self.program.class_environment, key) else {
+                let Some(text) = property(&self.program.class_environment, services, key) else {
                     return Ok(Some(Value::Null));
                 };
                 self.string_budget(text.len() * 2)?;

@@ -322,11 +322,6 @@ pub(super) enum ObjectBody {
     Font(font::FontSpec),
 }
 
-pub(super) fn user_instance_field_slot_limit(object_record_limit: usize) -> Option<usize> {
-    (object_record_limit == LARGE_MIDLET_HEAP_OBJECT_RECORDS)
-        .then_some(LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS)
-}
-
 pub(super) fn user_instance_field_slots(objects: &[ObjectRecord]) -> Option<usize> {
     objects.iter().try_fold(0usize, |total, object| {
         if matches!(object.class, ClassId::User(_)) {
@@ -380,6 +375,13 @@ pub(super) fn heap_object_mut(
 }
 
 impl ObjectRecord {
+    pub(super) fn string_bytes(&self) -> usize {
+        match &self.body {
+            ObjectBody::String { value, .. } => value.as_units().len() * 2,
+            _ => 0,
+        }
+    }
+
     pub(super) fn instance_fields(&self) -> Option<&[Value]> {
         match &self.body {
             ObjectBody::Instance(fields) => Some(fields),
@@ -410,6 +412,13 @@ impl ObjectRecord {
 
     pub(super) fn array_bytes(&self) -> Option<usize> {
         match &self.body {
+            ObjectBody::RecordEnumeration(state) => rms_enumeration::heap_bytes(state),
+            _ => Some(self.fixed_array_bytes()),
+        }
+    }
+
+    pub(super) fn fixed_array_bytes(&self) -> usize {
+        match &self.body {
             ObjectBody::Instance(_)
             | ObjectBody::PackageInput(_)
             | ObjectBody::String { .. }
@@ -425,17 +434,17 @@ impl ObjectRecord {
             | ObjectBody::TextField(_)
             | ObjectBody::ChoiceGroup(_)
             | ObjectBody::Alert(_)
-            | ObjectBody::RecordStore { .. } => Some(0),
-            ObjectBody::IntArray(values) => values.len().checked_mul(4),
-            ObjectBody::ByteArray(values) => Some(values.len()),
-            ObjectBody::BooleanArray(values) => Some(values.len()),
-            ObjectBody::CharArray(values) => values.len().checked_mul(2),
-            ObjectBody::ShortArray(values) => values.len().checked_mul(2),
-            ObjectBody::LongArray(values) => values.len().checked_mul(8),
-            ObjectBody::FloatArray(values) => values.len().checked_mul(4),
-            ObjectBody::DoubleArray(values) => values.len().checked_mul(8),
-            ObjectBody::ReferenceArray(values) => values.len().checked_mul(8),
-            ObjectBody::RecordEnumeration(state) => rms_enumeration::heap_bytes(state),
+            | ObjectBody::RecordStore { .. }
+            | ObjectBody::RecordEnumeration(_) => 0,
+            ObjectBody::IntArray(values) => values.len() * 4,
+            ObjectBody::ByteArray(values) => values.len(),
+            ObjectBody::BooleanArray(values) => values.len(),
+            ObjectBody::CharArray(values) => values.len() * 2,
+            ObjectBody::ShortArray(values) => values.len() * 2,
+            ObjectBody::LongArray(values) => values.len() * 8,
+            ObjectBody::FloatArray(values) => values.len() * 4,
+            ObjectBody::DoubleArray(values) => values.len() * 8,
+            ObjectBody::ReferenceArray(values) => values.len() * 8,
         }
     }
 
@@ -619,10 +628,13 @@ pub struct IntMachine {
     pub(super) has_synchronized_instance_methods: bool,
     pub(super) exited_sync_receivers: Vec<ObjectId>,
     pub(super) objects: Vec<ObjectRecord>,
+    pub(super) string_bytes: usize,
+    pub(super) fixed_array_bytes: usize,
+    pub(super) record_enumeration_count: usize,
     pub(super) player_objects: Vec<ObjectId>,
     pub(super) literal_string_ids: Vec<Option<ObjectId>>,
     pub(super) user_instance_field_slots_total: Option<(usize, usize)>,
-    pub(super) object_record_limit: usize,
+    pub(super) heap_limits: MidletHeapLimits,
     pub(super) next_object_id: u64,
     // Lower bound on the ID of any incomplete construction. IDs only become
     // incomplete when allocated, and compaction preserves their order.
@@ -647,7 +659,7 @@ impl PartialEq for IntMachine {
         self.program == other.program
             && self.frames == other.frames
             && self.objects == other.objects
-            && self.object_record_limit == other.object_record_limit
+            && self.heap_limits == other.heap_limits
             && self.next_object_id == other.next_object_id
             && self.static_fields == other.static_fields
             && self.class_initialization == other.class_initialization

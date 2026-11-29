@@ -6,7 +6,7 @@ use std::{
 
 use kilox::{
     execution::{IntMachine, IntProgram, SchedulerRunStop, Value},
-    session::{MidletRuntime, MidletState},
+    session::{DeviceProfile, MidletError, MidletRuntime, MidletState, SessionError},
     surface::Surface,
 };
 
@@ -98,8 +98,9 @@ fn a_packaged_midlet_reads_the_emulated_profile_and_unspecified_locale() {
         entry.finish(descriptor).unwrap();
     }
     let jar = archive.finish().unwrap();
-    let mut vm =
-        MidletRuntime::new_from_package(&jar, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+    let new_runtime =
+        || MidletRuntime::new_from_package(&jar, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+    let mut vm = new_runtime();
     assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
     assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
@@ -110,4 +111,27 @@ fn a_packaged_midlet_reads_the_emulated_profile_and_unspecified_locale() {
             .static_field_for_class(b"SystemProfileMidlet", b"result", b"I"),
         Some(Value::Int(42)),
     );
+
+    let mut k800i = new_runtime();
+    k800i.set_device_profile(DeviceProfile::SonyEricssonK800i);
+    assert_eq!(k800i.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    k800i.request_start().unwrap();
+    assert_eq!(k800i.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(
+        k800i
+            .session()
+            .scheduler()
+            .static_field_for_class(b"SystemProfileMidlet", b"result", b"I"),
+        Some(Value::Int(0)),
+    );
+
+    let checkpoint = k800i.checkpoint().unwrap();
+    assert!(matches!(
+        vm.restore_checkpoint(&checkpoint),
+        Err(MidletError::Session(SessionError::PackageMismatch))
+    ));
+    let mut restored = new_runtime();
+    restored.set_device_profile(DeviceProfile::SonyEricssonK800i);
+    restored.restore_checkpoint(&checkpoint).unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), checkpoint);
 }

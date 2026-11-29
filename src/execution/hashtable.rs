@@ -548,7 +548,7 @@ impl IntMachine {
         let bucket_words = capacity
             .checked_mul(3)
             .ok_or(ExecutionError::ArrayLimitExceeded)?;
-        if self.objects.len().saturating_add(2) > self.object_record_limit {
+        if self.objects.len().saturating_add(2) > self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         if gc::under_pressure(
@@ -787,7 +787,7 @@ impl IntMachine {
                         .map(|slot| entries[slot * 2 + offset])
                         .collect()
                 };
-                if self.objects.len().saturating_add(3) > self.object_record_limit {
+                if self.objects.len().saturating_add(3) > self.heap_limits.object_records {
                     return Err(ExecutionError::ObjectLimitExceeded.into());
                 }
                 let array_id = self.allocate_array(ClassId::ObjectArray, items.len())?;

@@ -32,7 +32,7 @@ fn wave() -> Vec<u8> {
     bytes
 }
 
-fn pack_suite(class: &str, classes: &[(&str, &[u8])]) -> Vec<u8> {
+fn pack_suite(class: &str, classes: &[(&str, &[u8])], wave_bytes: &[u8]) -> Vec<u8> {
     let manifest = format!(
         "Manifest-Version: 1.0\n\
 MIDlet-Name: Wave Test\n\
@@ -42,11 +42,10 @@ MicroEdition-Configuration: CLDC-1.1\n\
 MicroEdition-Profile: MIDP-2.1\n\
 MIDlet-1: Wave, , {class}\n\n"
     );
-    let wave_bytes = wave();
     let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
     for (name, bytes) in [
         ("META-INF/MANIFEST.MF", manifest.as_bytes()),
-        ("audio/wave.wav", &wave_bytes[..]),
+        ("audio/wave.wav", wave_bytes),
         ("audio/bad.wav", &b"RIFF\xff\xff\xff\x7fWAVE"[..]),
     ]
     .into_iter()
@@ -63,21 +62,24 @@ MIDlet-1: Wave, , {class}\n\n"
 
 fn suite() -> &'static [u8] {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
-    SUITE.get_or_init(|| {
-        pack_suite(
-            "audio.WaveMidlet",
-            &[
-                (
-                    "audio/WaveMidlet.class",
-                    include_bytes!("fixtures/compiled/WaveMidlet.class"),
-                ),
-                (
-                    "audio/ShortReads.class",
-                    include_bytes!("fixtures/compiled/ShortReads.class"),
-                ),
-            ],
-        )
-    })
+    SUITE.get_or_init(|| wave_suite(&wave()))
+}
+
+fn wave_suite(bytes: &[u8]) -> Vec<u8> {
+    pack_suite(
+        "audio.WaveMidlet",
+        &[
+            (
+                "audio/WaveMidlet.class",
+                include_bytes!("fixtures/compiled/WaveMidlet.class"),
+            ),
+            (
+                "audio/ShortReads.class",
+                include_bytes!("fixtures/compiled/ShortReads.class"),
+            ),
+        ],
+        bytes,
+    )
 }
 
 fn listener_runtime() -> MidletRuntime<'static> {
@@ -95,6 +97,7 @@ fn listener_runtime() -> MidletRuntime<'static> {
                     include_bytes!("fixtures/compiled/RemovedListener.class"),
                 ),
             ],
+            &wave(),
         )
     });
     MidletRuntime::new_from_package(suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
@@ -246,6 +249,25 @@ fn player_listener_order_and_active_callback_survive_in_a_fresh_process() {
 
 fn runtime() -> MidletRuntime<'static> {
     MidletRuntime::new_from_package(suite(), None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
+#[test]
+fn player_buffers_short_reads_across_growth_without_losing_the_header() {
+    let mut bytes = wave();
+    bytes.extend_from_slice(b"JUNK");
+    bytes.extend_from_slice(&6_000u32.to_le_bytes());
+    bytes.resize(bytes.len() + 6_000, 0);
+    let riff_size = (bytes.len() - 8) as u32;
+    bytes[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    let suite = wave_suite(&bytes);
+    let mut vm =
+        MidletRuntime::new_from_package(&suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+    assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(65_536).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(field(&vm, b"ready"), 1);
+    assert!(field(&vm, b"reads") > 500);
+    check_voice(&vm, 16, 2);
 }
 
 fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {

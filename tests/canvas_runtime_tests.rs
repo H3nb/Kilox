@@ -130,10 +130,15 @@ fn inherited_canvas_callbacks_paint_the_canonical_screen_across_timer_suspension
     assert_eq!(field(&vm, b"log"), 123);
     assert_eq!(field(&vm, b"shownDuringPaint"), 1);
     assert_eq!(vm.session().surface().pixels(), &[0xff12_3456; 6]);
+    assert_eq!(
+        vm.session().presented_surface().unwrap().pixels(),
+        &[0xff00_0000; 6]
+    );
     let image = vm.checkpoint().unwrap();
     let mut restored = open();
     restored.restore_checkpoint(&image).unwrap();
     assert_eq!(restored.checkpoint().unwrap(), image);
+    assert!(restored.session().presented_surface().is_none());
     assert_eq!(
         restored.drive(10, 1_000).unwrap(),
         SchedulerRunStop::Complete
@@ -153,6 +158,14 @@ fn inherited_canvas_callbacks_paint_the_canonical_screen_across_timer_suspension
         ]
     );
     assert_eq!(restored.checkpoint().unwrap(), vm.checkpoint().unwrap());
+    assert_eq!(
+        vm.session().presented_surface(),
+        Some(vm.session().surface())
+    );
+    assert_eq!(
+        restored.session().presented_surface(),
+        vm.session().presented_surface()
+    );
 }
 
 #[test]
@@ -397,6 +410,11 @@ fn service_repaints_waits_for_paint_and_allows_nested_service_from_paint() {
     assert_eq!(field(&vm, b"log"), 12_343);
     assert_eq!(field(&vm, b"paintCount"), 2);
     assert_eq!(field(&vm, b"serviceReturnPaintCount"), 0);
+    assert_eq!(vm.session().surface().pixels()[0], 0xff12_3456);
+    assert_eq!(
+        vm.session().presented_surface().unwrap().pixels()[0],
+        0xff34_5678
+    );
 
     vm.drive(10, 1_000).unwrap();
     assert_eq!(field(&vm, b"serviceReturnPaintCount"), 2);

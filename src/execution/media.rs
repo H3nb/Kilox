@@ -4,6 +4,7 @@
 mod events;
 mod midi;
 mod player;
+mod stream;
 mod wave;
 
 use super::{byte_io::integer, *};
@@ -31,6 +32,7 @@ const LOCATOR: &str = "resource";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
     CheckStream,
+    GrowStreamBuffer,
     Accumulate,
     CheckEnd,
     CreateStream,
@@ -127,7 +129,7 @@ impl Call {
             Self::SetLoops => (b"setLoopCount", b"(I)V"),
             Self::AddListener => (b"addPlayerListener", LISTENER_PARAMETER),
             Self::RemoveListener => (b"removePlayerListener", LISTENER_PARAMETER),
-            Self::CheckStream | Self::Accumulate | Self::CheckEnd => {
+            Self::CheckStream | Self::GrowStreamBuffer | Self::Accumulate | Self::CheckEnd => {
                 unreachable!("internal media instruction")
             }
         }
@@ -137,7 +139,8 @@ impl Call {
         use ValueType::{Int, Long, Reference};
         match self {
             Self::CheckStream => &[Reference(INPUT), Reference(ClassId::String)],
-            Self::Accumulate => &[Int, Int],
+            Self::GrowStreamBuffer => &[Reference(ClassId::ByteArray)],
+            Self::Accumulate => &[Int, Int, Int],
             Self::CheckEnd => &[Int],
             Self::CreateStream => &[
                 Reference(INPUT),
@@ -161,6 +164,7 @@ impl Call {
         use ValueType::{Int, Long, Reference};
         match self {
             Self::CreateStream | Self::CreateLocator => Some(Reference(PLAYER)),
+            Self::GrowStreamBuffer => Some(Reference(ClassId::ByteArray)),
             Self::Close => Some(Reference(INPUT)),
             Self::ContentType => Some(Reference(ClassId::String)),
             Self::GetControl => Some(Reference(CONTROL)),
@@ -414,7 +418,7 @@ pub(super) fn enqueue(
     let locals =
         usize::from(!is_static) + parameters.iter().map(|ty| ty.local_slots()).sum::<usize>();
     let (ops, max_locals, max_stack) = match call {
-        Call::CreateStream => (stream_factory(queue, pc)?, 5, 5),
+        Call::CreateStream => (stream::factory(queue, pc)?, 5, 5),
         Call::Close => {
             let close = byte_io::virtual_site(queue, INPUT, b"close", b"()V", pc)?;
             handlers.push(ExceptionHandlerProgram {
@@ -493,56 +497,6 @@ pub(super) fn enqueue(
         .methods[index]
         .program_method = Some(method);
     Ok(method)
-}
-
-fn stream_factory(
-    queue: &mut BundleMethodQueue<'_, '_>,
-    pc: usize,
-) -> Result<Vec<Op>, PrepareError> {
-    let bulk = byte_io::virtual_site(queue, INPUT, b"read", b"([BII)I", pc)?;
-    let single = byte_io::virtual_site(queue, INPUT, b"read", b"()I", pc)?;
-    let limit = wave::MAX_WAVE_BYTES as i32;
-    const LOOP: usize = 8;
-    const AT_LIMIT: usize = 27;
-    const FINISH: usize = 30;
-    Ok(vec![
-        Op::LoadReference(0),
-        Op::LoadReference(1),
-        Op::Media(Call::CheckStream),
-        Op::Push(limit),
-        Op::NewArray(ArrayKind::Byte),
-        Op::StoreReference(2),
-        Op::Push(0),
-        Op::StoreInt(3),
-        Op::LoadInt(3),
-        Op::Push(limit),
-        Op::CompareBranch(Comparison::Equal, AT_LIMIT),
-        Op::LoadReference(0),
-        Op::LoadReference(2),
-        Op::LoadInt(3),
-        Op::Push(limit),
-        Op::LoadInt(3),
-        Op::Subtract,
-        Op::CallInstance(bulk),
-        Op::StoreInt(4),
-        Op::LoadInt(4),
-        Op::Push(-1),
-        Op::CompareBranch(Comparison::Equal, FINISH),
-        Op::LoadInt(4),
-        Op::LoadInt(3),
-        Op::Media(Call::Accumulate),
-        Op::StoreInt(3),
-        Op::Goto(LOOP),
-        Op::LoadReference(0),
-        Op::CallInstance(single),
-        Op::Media(Call::CheckEnd),
-        Op::LoadReference(0),
-        Op::LoadReference(1),
-        Op::LoadReference(2),
-        Op::LoadInt(3),
-        Op::Media(Call::CreateStream),
-        Op::ReturnReference,
-    ])
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -755,7 +709,7 @@ impl SchedulerMachine {
         let name = self.engine.canonical_string(units);
         let timestamp = matches!(delivery.kind, Kind::Started | Kind::Stopped | Kind::End);
         let needed = usize::from(name.is_none()) + usize::from(timestamp);
-        if self.engine.objects.len() + needed > self.engine.object_record_limit
+        if self.engine.objects.len() + needed > self.engine.heap_limits.object_records
             || name.is_none() && self.engine.string_budget(units.len() * 2).is_err()
         {
             let plan = self
@@ -764,7 +718,7 @@ impl SchedulerMachine {
             self.engine
                 .apply_collection(plan, &mut self.monitors, Some(&mut self.active_monitors));
         }
-        if self.engine.objects.len() + needed > self.engine.object_record_limit {
+        if self.engine.objects.len() + needed > self.engine.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         let name = match name {
@@ -906,6 +860,13 @@ pub(super) fn allocation_need(
     machine: &IntMachine,
 ) -> gc::AllocationNeed {
     match call {
+        Call::GrowStreamBuffer => {
+            let bytes = match frame.stack.last() {
+                Some(Value::Object(id)) => machine.byte_array(*id).map_or(0, <[i8]>::len),
+                _ => 0,
+            };
+            gc::AllocationNeed::Array(stream::capacity_after_growth(bytes))
+        }
         Call::CreateStream => {
             let len = frame.stack.last().copied().map_or(0, integer).max(0) as usize;
             gc::AllocationNeed::Audio(len.saturating_mul(2))
@@ -949,7 +910,7 @@ impl IntMachine {
         expected: Option<MediaFormat>,
         source: Option<ObjectId>,
     ) -> Result<Value, StringFault> {
-        if self.objects.len() >= self.object_record_limit {
+        if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         let detected = match expected {
@@ -1021,7 +982,7 @@ impl IntMachine {
         }
         let sample_count = tone_sample_count(duration_ms);
         let needed_bytes = sample_count.saturating_mul(2);
-        if self.objects.len() >= self.object_record_limit {
+        if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         if audio_bytes_for_players(&self.objects, &self.player_objects).saturating_add(needed_bytes)
@@ -1335,12 +1296,14 @@ impl IntMachine {
                 self.parse_media_mime(args[1])?;
                 None
             }
+            Call::GrowStreamBuffer => Some(self.grow_media_stream_buffer(args[0])?),
             Call::Accumulate => {
                 let count = integer(args[0]);
                 let offset = integer(args[1]);
+                let capacity = integer(args[2]);
                 let next = offset
                     .checked_add(count)
-                    .filter(|&n| count > 0 && offset >= 0 && n <= wave::MAX_WAVE_BYTES as i32)
+                    .filter(|&n| count > 0 && offset >= 0 && n <= capacity)
                     .ok_or(StringFault::Guest(ClassId::IoException))?;
                 Some(Value::Int(next))
             }

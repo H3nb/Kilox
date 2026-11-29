@@ -22,6 +22,26 @@ const MAX_EXPANDED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ENTRIES: usize = 4096;
 pub const MAX_NAME_BYTES: usize = 1024;
 
+/// Admission limits supplied by the host for an application archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchiveLimits {
+    pub archive_bytes: usize,
+    pub entry_bytes: usize,
+    pub expanded_bytes: usize,
+    pub entries: usize,
+}
+
+impl Default for ArchiveLimits {
+    fn default() -> Self {
+        Self {
+            archive_bytes: MAX_ARCHIVE_BYTES,
+            entry_bytes: MAX_ENTRY_BYTES,
+            expanded_bytes: MAX_EXPANDED_BYTES,
+            entries: MAX_ENTRIES,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveError {
     Malformed,
@@ -71,12 +91,19 @@ pub struct PackageArchive<'a> {
 
 impl<'a> PackageArchive<'a> {
     pub fn open(bytes: &'a [u8]) -> Result<Self, ArchiveError> {
-        if bytes.len() > MAX_ARCHIVE_BYTES {
+        Self::open_with_limits(bytes, ArchiveLimits::default())
+    }
+
+    pub fn open_with_limits(bytes: &'a [u8], limits: ArchiveLimits) -> Result<Self, ArchiveError> {
+        if bytes.len() > limits.archive_bytes {
             return Err(ArchiveError::LimitExceeded);
         }
         let zip = ZipArchive::from_slice(bytes).map_err(|_| ArchiveError::Malformed)?;
         let eocd = zip.eocd_offset() as usize;
         let (directory_start, count) = directory_bounds(bytes, eocd)?;
+        if count > limits.entries {
+            return Err(ArchiveError::LimitExceeded);
+        }
         if zip.directory_offset() != directory_start as u64 || zip.entries_hint() != count as u64 {
             return Err(ArchiveError::Malformed);
         }
@@ -121,9 +148,9 @@ impl<'a> PackageArchive<'a> {
                 .map_err(|_| ArchiveError::LimitExceeded)?;
             expanded_total = expanded_total
                 .checked_add(expanded_size)
-                .filter(|total| *total <= MAX_EXPANDED_BYTES)
+                .filter(|total| *total <= limits.expanded_bytes)
                 .ok_or(ArchiveError::LimitExceeded)?;
-            if expanded_size > MAX_ENTRY_BYTES {
+            if expanded_size > limits.entry_bytes {
                 return Err(ArchiveError::LimitExceeded);
             }
             if name.ends_with('/') && expanded_size != 0 {
@@ -208,7 +235,7 @@ impl<'a> PackageArchive<'a> {
     /// Reads exactly one file and checks its length and CRC before returning it.
     /// Stored entries borrow the input. DEFLATE entries own a bounded buffer.
     pub fn read(&self, name: &str) -> Result<Option<Cow<'a, [u8]>>, ArchiveError> {
-        self.read_bounded(name, MAX_ENTRY_BYTES)
+        self.read_bounded(name, usize::MAX)
     }
 
     /// Reads only the main attributes of the canonical manifest entry.
@@ -287,11 +314,7 @@ fn directory_bounds(bytes: &[u8], eocd: usize) -> Result<(usize, usize), Archive
     {
         return Err(malformed);
     }
-    let count = usize::from(total);
-    if count > MAX_ENTRIES {
-        return Err(ArchiveError::LimitExceeded);
-    }
-    Ok((offset as usize, count))
+    Ok((offset as usize, usize::from(total)))
 }
 
 fn entry_name(path: &[u8]) -> Result<&str, ArchiveError> {

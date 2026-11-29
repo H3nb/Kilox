@@ -1404,7 +1404,7 @@ pub(in crate::execution) fn decode_object_record(
         return Err(CheckpointError::InvalidObjectGraph);
     }
     if matches!(class, ClassId::User(_)) {
-        if let Some(limit) = user_instance_field_slot_limit(budget.object_record_limit) {
+        if let Some(limit) = budget.heap_limits.instance_field_slots {
             let field_slots = environment
                 .class(class)
                 .ok_or(CheckpointError::InvalidObjectGraph)?
@@ -1496,7 +1496,7 @@ pub(in crate::execution) fn decode_object_record(
             base,
             features,
             field_limit,
-            budget.object_record_limit,
+            budget.heap_limits.object_records,
         )?
     } else if class == ClassId::PcmPlayer {
         if !features.media || !construction_complete {
@@ -1527,10 +1527,7 @@ pub(in crate::execution) fn decode_object_record(
             return Err(CheckpointError::InvalidObjectGraph);
         }
         let kind = ArrayKind::of_class(class).expect("decoded array class");
-        let length = bounded_count(
-            reader.u32()?,
-            kind.element_limit(budget.object_record_limit),
-        )?;
+        let length = bounded_count(reader.u32()?, kind.element_limit(budget.heap_limits))?;
         let element_bytes = kind.element_bytes();
         let bytes = length
             .checked_mul(element_bytes)
@@ -1538,7 +1535,7 @@ pub(in crate::execution) fn decode_object_record(
         budget.array_bytes = budget
             .array_bytes
             .checked_add(bytes)
-            .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
+            .filter(|total| *total <= budget.heap_limits.array_bytes)
             .ok_or(CheckpointError::InputTooLarge)?;
         let raw = if is_reference_array_class(class) {
             &[][..]
@@ -1651,10 +1648,10 @@ pub(in crate::execution) fn encode_scheduler_checkpoint(
     let mut payload = CheckpointWriter::new(limit - CHECKPOINT_HEADER_LEN);
     payload.explicit_ids = explicit_ids;
     encode_program_identity(&mut payload, identity)?;
-    let expected_runtime = scheduler_runtime_version_with_heap_limit(
+    let expected_runtime = scheduler_runtime_version_for_profile(
         &machine.engine.program,
         identity,
-        machine.engine.object_record_limit,
+        machine.engine.heap_limits.profile,
     );
     let runtime_version = if explicit_ids {
         expected_runtime.max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
@@ -1889,7 +1886,7 @@ pub(in crate::execution) fn decode_scheduler_checkpoint(
     program: &IntProgram,
     identity: &ProgramIdentity,
     image: &[u8],
-    object_record_limit: usize,
+    heap_limits: MidletHeapLimits,
 ) -> Result<SchedulerCheckpointCandidate, CheckpointError> {
     let features = HeapFeatures::of(program);
     if image.len() > features.limit(identity) {
@@ -1987,10 +1984,10 @@ pub(in crate::execution) fn decode_scheduler_checkpoint(
     reader.explicit_ids = explicit_ids;
     verify_program_identity(&mut reader, identity)?;
     let expected_runtime = if explicit_ids {
-        scheduler_runtime_version_with_heap_limit(program, identity, object_record_limit)
+        scheduler_runtime_version_for_profile(program, identity, heap_limits.profile)
             .max(SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION)
     } else {
-        scheduler_runtime_version_with_heap_limit(program, identity, object_record_limit)
+        scheduler_runtime_version_for_profile(program, identity, heap_limits.profile)
     };
     let legacy_canvas = match expected_runtime {
         SCHEDULER_CANVAS_VIEWPORT_RUNTIME_VERSION => {
@@ -2029,7 +2026,7 @@ pub(in crate::execution) fn decode_scheduler_checkpoint(
         || features.reference_checks
         || features.arithmetic_faults
         || http_connection::uses(program)
-        || object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS;
+        || heap_limits.profile != MidletHeapProfile::Legacy;
     let extended_runtime = matches!(
         runtime_version,
         SCHEDULER_STRING_RUNTIME_VERSION
@@ -2111,7 +2108,7 @@ pub(in crate::execution) fn decode_scheduler_checkpoint(
         || features.reference_checks
         || features.arithmetic_faults
         || http_connection::uses(program)
-        || object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS;
+        || heap_limits.profile != MidletHeapProfile::Legacy;
     let legacy_host = runtime_version == SCHEDULER_CHECKPOINT_HOST_RUNTIME_VERSION
         && expected_runtime == SCHEDULER_CHECKPOINT_HOST_TERMINATION_RUNTIME_VERSION;
     if runtime_version != expected_runtime
@@ -2165,7 +2162,7 @@ pub(in crate::execution) fn decode_scheduler_checkpoint(
     let static_fields = decode_field_values(&mut reader, program.fields.len())?;
 
     let class_initialization = class_init::decode(&mut reader, program)?;
-    let object_count = bounded_count(reader.u16()?, object_record_limit)?;
+    let object_count = bounded_count(reader.u16()?, heap_limits.object_records)?;
     let next_object_id = if explicit_ids {
         reader.u64()?
     } else {
@@ -2176,7 +2173,7 @@ pub(in crate::execution) fn decode_scheduler_checkpoint(
         .try_reserve_exact(object_count)
         .map_err(|_| CheckpointError::AllocationFailed)?;
     let mut budget = HeapDecodeBudget {
-        object_record_limit,
+        heap_limits,
         ..Default::default()
     };
     for index in 0..object_count {
@@ -2200,17 +2197,17 @@ pub(in crate::execution) fn decode_scheduler_checkpoint(
                 canvas_viewport: scheduler_checkpoint_has_canvas_viewport(program, runtime_version),
                 service_repaints: ui::uses_service_repaints(program),
             },
-            object_record_limit,
+            heap_limits.object_records,
         )?)
     } else {
         None
     };
-    let monitor_count = bounded_count(reader.u16()?, object_record_limit)?;
+    let monitor_count = bounded_count(reader.u16()?, heap_limits.object_records)?;
     let mut monitors = Vec::new();
     monitors
-        .try_reserve_exact(object_record_limit)
+        .try_reserve_exact(heap_limits.object_records)
         .map_err(|_| CheckpointError::AllocationFailed)?;
-    monitors.resize_with(object_record_limit, || None);
+    monitors.resize_with(heap_limits.object_records, || None);
     let mut queued_context_count = 0usize;
     for _ in 0..monitor_count {
         let object_id = reader.object_id()?;

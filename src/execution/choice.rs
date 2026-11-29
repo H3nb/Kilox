@@ -343,7 +343,7 @@ impl IntMachine {
         if count == 0 {
             return Ok(());
         }
-        if self.objects.len() + count > self.object_record_limit {
+        if self.objects.len() + count > self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         if gc::under_pressure(

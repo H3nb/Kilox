@@ -563,14 +563,9 @@ impl ArrayKind {
         }
     }
 
-    pub(super) fn element_limit(self, object_record_limit: usize) -> usize {
-        if self == Self::Byte
-            && matches!(
-                object_record_limit,
-                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS | LARGE_MIDLET_HEAP_OBJECT_RECORDS
-            )
-        {
-            MAX_ARRAY_PAYLOAD_BYTES
+    pub(super) fn element_limit(self, limits: MidletHeapLimits) -> usize {
+        if self == Self::Byte && limits.profile != MidletHeapProfile::Legacy {
+            limits.array_bytes
         } else {
             MAX_ARRAY_ELEMENTS
         }

@@ -597,8 +597,9 @@ impl HeapFeatures {
     }
 }
 
+#[derive(Default)]
 pub(in crate::execution) struct HeapDecodeBudget {
-    pub(in crate::execution) object_record_limit: usize,
+    pub(in crate::execution) heap_limits: MidletHeapLimits,
     pub(in crate::execution) user_instance_field_slots: usize,
     pub(in crate::execution) array_bytes: usize,
     pub(in crate::execution) image_bytes: usize,
@@ -606,21 +607,6 @@ pub(in crate::execution) struct HeapDecodeBudget {
     pub(in crate::execution) string_buffer_bytes: usize,
     pub(in crate::execution) audio_bytes: usize,
     pub(in crate::execution) rms_enumeration_bytes: usize,
-}
-
-impl Default for HeapDecodeBudget {
-    fn default() -> Self {
-        Self {
-            object_record_limit: DEFAULT_HEAP_OBJECT_RECORDS,
-            user_instance_field_slots: 0,
-            array_bytes: 0,
-            image_bytes: 0,
-            string_bytes: 0,
-            string_buffer_bytes: 0,
-            audio_bytes: 0,
-            rms_enumeration_bytes: 0,
-        }
-    }
 }
 
 pub(in crate::execution) fn uses_floats(program: &IntProgram) -> bool {
@@ -788,18 +774,16 @@ pub(in crate::execution) fn scheduler_checkpoint_has_canvas_viewport(
     ) && ui::uses_canvas_viewport(program)
 }
 
-pub(in crate::execution) fn scheduler_runtime_version_with_heap_limit(
+pub(in crate::execution) fn scheduler_runtime_version_for_profile(
     program: &IntProgram,
     identity: &ProgramIdentity,
-    object_record_limit: usize,
+    profile: MidletHeapProfile,
 ) -> u16 {
     if rms_enumeration::uses(program) {
         return if program.class_environment.class(ClassId::Midlet).is_some() {
-            match object_record_limit {
-                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS => {
-                    SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION
-                }
-                LARGE_MIDLET_HEAP_OBJECT_RECORDS => SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION,
+            match profile {
+                MidletHeapProfile::Expanded => SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION,
+                MidletHeapProfile::Large => SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION,
                 _ => SCHEDULER_RMS_MIDLET_RUNTIME_VERSION,
             }
         } else {
@@ -807,21 +791,21 @@ pub(in crate::execution) fn scheduler_runtime_version_with_heap_limit(
         };
     }
     if layer_sprite::uses_sprite(program) {
-        return match (http_connection::uses(program), object_record_limit) {
-            (true, EXPANDED_MIDLET_HEAP_OBJECT_RECORDS) => {
+        return match (http_connection::uses(program), profile) {
+            (true, MidletHeapProfile::Expanded) => {
                 SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
             }
-            (true, LARGE_MIDLET_HEAP_OBJECT_RECORDS) => {
+            (true, MidletHeapProfile::Large) => {
                 SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
             }
             (true, _) if program.class_environment.class(ClassId::Midlet).is_some() => {
                 SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
             }
             (true, _) => SCHEDULER_SPRITE_COLLISION_HTTP_RUNTIME_VERSION,
-            (false, EXPANDED_MIDLET_HEAP_OBJECT_RECORDS) => {
+            (false, MidletHeapProfile::Expanded) => {
                 SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION
             }
-            (false, LARGE_MIDLET_HEAP_OBJECT_RECORDS) => {
+            (false, MidletHeapProfile::Large) => {
                 SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION
             }
             (false, _) => SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION,
@@ -829,17 +813,15 @@ pub(in crate::execution) fn scheduler_runtime_version_with_heap_limit(
     }
     if http_connection::uses(program) && program.class_environment.class(ClassId::Midlet).is_some()
     {
-        return match object_record_limit {
-            EXPANDED_MIDLET_HEAP_OBJECT_RECORDS => SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION,
-            LARGE_MIDLET_HEAP_OBJECT_RECORDS => SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION,
+        return match profile {
+            MidletHeapProfile::Expanded => SCHEDULER_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION,
+            MidletHeapProfile::Large => SCHEDULER_HTTP_LARGE_MIDLET_RUNTIME_VERSION,
             _ => SCHEDULER_HTTP_MIDLET_RUNTIME_VERSION,
         };
     }
-    match object_record_limit {
-        EXPANDED_MIDLET_HEAP_OBJECT_RECORDS => {
-            SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION
-        }
-        LARGE_MIDLET_HEAP_OBJECT_RECORDS => SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION,
+    match profile {
+        MidletHeapProfile::Expanded => SCHEDULER_CHECKPOINT_EXPANDED_MIDLET_HEAP_RUNTIME_VERSION,
+        MidletHeapProfile::Large => SCHEDULER_CHECKPOINT_LARGE_MIDLET_HEAP_RUNTIME_VERSION,
         _ => scheduler_runtime_version(program, identity),
     }
 }

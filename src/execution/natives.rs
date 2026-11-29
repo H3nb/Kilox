@@ -21,6 +21,7 @@ pub(super) enum NativeId {
     NokiaGetAlphaComponent,
     NokiaDrawImage,
     NokiaDrawTriangle,
+    NokiaFillPolygon,
     NokiaDrawIntPixels,
     NokiaDrawShortPixels,
     NokiaGetIntPixels,
@@ -68,6 +69,11 @@ impl NativeId {
             ) => Some(Self::NokiaDrawTriangle),
             (
                 DIRECT_IMPL,
+                b"nativeFillPolygon",
+                b"(Ljavax/microedition/lcdui/Graphics;[II[IIII)V",
+            ) => Some(Self::NokiaFillPolygon),
+            (
+                DIRECT_IMPL,
                 b"nativeDrawIntPixels",
                 b"(Ljavax/microedition/lcdui/Graphics;[IZIIIIIIII)V",
             ) => Some(Self::NokiaDrawIntPixels),
@@ -99,6 +105,7 @@ impl NativeId {
             | Self::NokiaSetArgbColor
             | Self::NokiaDrawImage
             | Self::NokiaDrawTriangle
+            | Self::NokiaFillPolygon
             | Self::NokiaDrawIntPixels
             | Self::NokiaDrawShortPixels
             | Self::NokiaGetIntPixels
@@ -217,6 +224,7 @@ pub(super) fn invoke(
         NativeId::NokiaGetAlphaComponent => nokia::get_alpha_component(machine, frame_index),
         NativeId::NokiaDrawImage => nokia::draw_image(machine, frame_index),
         NativeId::NokiaDrawTriangle => nokia::draw_triangle(machine, frame_index),
+        NativeId::NokiaFillPolygon => nokia::fill_polygon(machine, frame_index),
         NativeId::NokiaDrawIntPixels => nokia::draw_int_pixels(machine, frame_index),
         NativeId::NokiaDrawShortPixels => nokia::draw_short_pixels(machine, frame_index),
         NativeId::NokiaGetIntPixels => nokia::get_int_pixels(machine, frame_index),
@@ -308,11 +316,11 @@ fn field_slot(program: &IntProgram, owner: ClassId, name: &[u8]) -> Option<usize
 }
 
 fn total_memory_bytes(machine: &IntMachine) -> i64 {
-    if machine.object_record_limit >= LARGE_MIDLET_HEAP_OBJECT_RECORDS {
-        8 * 1024 * 1024
-    } else {
-        MAX_ARRAY_PAYLOAD_BYTES as i64
-    }
+    machine
+        .heap_limits
+        .array_bytes
+        .max(machine.heap_limits.image_bytes)
+        .min(i64::MAX as usize) as i64
 }
 
 fn free_memory_bytes(machine: &IntMachine) -> i64 {

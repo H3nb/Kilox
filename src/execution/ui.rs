@@ -711,6 +711,8 @@ pub(super) struct ScreenState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct UiState {
     pub screen: Surface,
+    // Host presentation cache. The checkpoint continues to carry the VM raster.
+    pub(super) last_completed_screen: Option<Surface>,
     pub display: Option<ObjectId>,
     pub current: Option<ObjectId>,
     pub pending: Option<Option<ObjectId>>,
@@ -773,6 +775,7 @@ impl UiState {
     pub(super) fn new(screen: Surface) -> Self {
         Self {
             screen,
+            last_completed_screen: None,
             display: None,
             current: None,
             pending: None,
@@ -788,6 +791,14 @@ impl UiState {
             alert: None,
             serial_runnables: VecDeque::new(),
         }
+    }
+
+    pub(super) fn is_painting(&self) -> bool {
+        self.active.is_some_and(|active| active.kind == 2)
+            || self
+                .service_batches
+                .iter()
+                .any(|batch| batch.parent.is_some_and(|parent| parent.kind == 2))
     }
 
     pub(super) fn reset_alert_timer(&mut self, id: ObjectId) {
@@ -909,7 +920,7 @@ impl IntMachine {
                     }
                     return Ok(Some(Value::Object(id)));
                 }
-                if self.objects.len() >= self.object_record_limit {
+                if self.objects.len() >= self.heap_limits.object_records {
                     return Err(ExecutionError::ObjectLimitExceeded.into());
                 }
                 self.objects
@@ -1674,6 +1685,7 @@ impl SchedulerMachine {
         if let Err(error) = self.start_item_state_change(displayable, id) {
             let discarded = self.engine.objects.pop().expect("new String");
             debug_assert_eq!(discarded.id, value);
+            self.engine.string_bytes -= discarded.string_bytes();
             self.engine.next_object_id = value.0;
             return Err(error);
         }
@@ -1806,6 +1818,15 @@ impl SchedulerMachine {
 
     pub(crate) fn ui_surface(&self) -> Option<&Surface> {
         self.engine.ui.as_ref().map(|ui| &ui.screen)
+    }
+
+    pub(crate) fn presented_ui_surface(&self) -> Option<&Surface> {
+        let ui = self.engine.ui.as_ref()?;
+        if ui.is_painting() {
+            ui.last_completed_screen.as_ref()
+        } else {
+            Some(&ui.screen)
+        }
     }
 
     pub(crate) fn has_active_pointer(&self) -> bool {
@@ -2432,7 +2453,7 @@ impl SchedulerMachine {
         current: ObjectId,
         dirty: Rect,
     ) -> Result<u64, ExecutionError> {
-        if self.engine.objects.len() >= self.engine.object_record_limit {
+        if self.engine.objects.len() >= self.engine.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         self.engine
@@ -2446,6 +2467,16 @@ impl SchedulerMachine {
             .dimensions(ui.screen.dimensions());
         let state = GraphicsState::from_parts(dimensions, Point { x: 0, y: 0 }, dirty, 0xff00_0000)
             .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
+        if !ui.is_painting() {
+            let (width, height) = ui.screen.dimensions();
+            let previous = match &mut ui.last_completed_screen {
+                Some(previous) => previous,
+                slot @ None => slot.insert(
+                    Surface::new(width, height, 0).map_err(|_| ExecutionError::AllocationFailed)?,
+                ),
+            };
+            previous.pixels_mut().copy_from_slice(ui.screen.pixels());
+        }
         let lease = self.next_thread_id;
         self.engine.objects.push(ObjectRecord {
             id: graphics,
@@ -2925,6 +2956,7 @@ pub(super) fn decode(
     Ok(UiState {
         started,
         screen,
+        last_completed_screen: None,
         display,
         current,
         pending,

@@ -234,8 +234,13 @@ impl IntMachine {
                     else {
                         return Err(ExecutionError::InvalidHeapState.into());
                     };
-                    let screen = &mut self.ui.as_mut().expect("existing UI").screen;
-                    screen.blit(image.surface(), rect, rect.origin);
+                    let ui = self.ui.as_mut().expect("existing UI");
+                    ui.screen.blit(image.surface(), rect, rect.origin);
+                    if ui.is_painting() {
+                        if let Some(presented) = &mut ui.last_completed_screen {
+                            presented.blit(image.surface(), rect, rect.origin);
+                        }
+                    }
                 }
                 Ok(None)
             }

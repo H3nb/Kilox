@@ -3,13 +3,15 @@
 
 use std::path::PathBuf;
 
-use kilox::session::MidletHeapProfile;
+use kilox::archive::ArchiveLimits;
+use kilox::session::{DeviceProfile, MidletHeapLimits, MidletHeapProfile, MidletLimits};
 
 pub const DEFAULT_WIDTH: u32 = 240;
 pub const DEFAULT_HEIGHT: u32 = 320;
 pub const DEFAULT_SCALE: u32 = 2;
 pub const DEFAULT_FPS: u32 = 60;
 pub const DEFAULT_STEP_BUDGET: usize = 50_000;
+const MIB: usize = 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct RunConfig {
@@ -22,7 +24,8 @@ pub struct RunConfig {
     pub scale: u32,
     pub fps: u32,
     pub step_budget: usize,
-    pub heap_profile: MidletHeapProfile,
+    pub limits: MidletLimits,
+    pub device_profile: DeviceProfile,
     pub save_dir: Option<PathBuf>,
     pub no_save: bool,
     pub soundfont: Option<PathBuf>,
@@ -42,8 +45,17 @@ pub fn usage() -> &'static str {
        --height <px>        Logical screen height (default: 320)\n\
        --scale <factor>     Integer window scale 1..=8 (default: 2)\n\
        --fps <hz>           Target frame rate 1..=120 (default: 60)\n\
-       --budget <steps>     Max VM steps per frame (default: 50000)\n\
+       --budget <steps>     Max VM steps per run slice (default: 50000)\n\
+       --device <profile> Device properties: k800i | generic (default: k800i)\n\
        --heap <profile>     Heap profile: legacy | expanded | large (default: large)\n\
+       --heap-objects <N>   Override simultaneous heap object records\n\
+       --heap-array-mib <N> Override aggregate array payload budget in MiB\n\
+       --heap-image-mib <N> Override decoded image payload budget in MiB\n\
+       --heap-fields <N>    Override aggregate user-instance field slots\n\
+       --jar-mib <N>        JAR input size limit in MiB (default: 64)\n\
+       --jar-entry-mib <N>  Per-entry expanded limit in MiB (default: 16)\n\
+       --jar-expanded-mib <N>  Total expanded limit in MiB (default: 256)\n\
+       --jar-entries <N>    Maximum ZIP entries (default: 4096)\n\
        --save-dir <path>    Directory for durable RMS RecordStore saves (records.bin)\n\
        --no-save            Disable durable disk RMS persistence\n\
        --soundfont <path>   SoundFont (.sf2) path for MIDI playback (or KILOX_SOUNDFONT)\n\
@@ -79,7 +91,17 @@ impl RunConfig {
         let mut scale = DEFAULT_SCALE;
         let mut fps = DEFAULT_FPS;
         let mut step_budget = DEFAULT_STEP_BUDGET;
+        let mut device_profile = DeviceProfile::SonyEricssonK800i;
         let mut heap_profile = MidletHeapProfile::Large;
+        let mut heap_objects = None;
+        let mut heap_arrays = None;
+        let mut heap_images = None;
+        let mut heap_fields = None;
+        let mut archive = ArchiveLimits {
+            archive_bytes: 64 * MIB,
+            expanded_bytes: 256 * MIB,
+            ..ArchiveLimits::default()
+        };
         let mut save_dir: Option<PathBuf> = None;
         let mut no_save = false;
         let mut soundfont: Option<PathBuf> = None;
@@ -101,6 +123,18 @@ impl RunConfig {
                 "--class" => {
                     let value = next_value(&mut iter, "--class")?;
                     main_class = Some(value.replace('.', "/"));
+                }
+                "--device" => {
+                    let value = next_value(&mut iter, "--device")?;
+                    device_profile = match value.as_str() {
+                        "k800i" => DeviceProfile::SonyEricssonK800i,
+                        "generic" => DeviceProfile::Generic,
+                        _ => {
+                            return Err(format!(
+                                "invalid --device '{value}'. Expected k800i or generic"
+                            ))
+                        }
+                    };
                 }
                 "--width" => {
                     let value = next_value(&mut iter, "--width")?;
@@ -134,6 +168,30 @@ impl RunConfig {
                             ));
                         }
                     };
+                }
+                "--heap-objects" => {
+                    heap_objects = Some(parse_positive_usize(&next_value(&mut iter, &arg)?, &arg)?);
+                }
+                "--heap-array-mib" => {
+                    heap_arrays = Some(parse_mib(&next_value(&mut iter, &arg)?, &arg)?);
+                }
+                "--heap-image-mib" => {
+                    heap_images = Some(parse_mib(&next_value(&mut iter, &arg)?, &arg)?);
+                }
+                "--heap-fields" => {
+                    heap_fields = Some(parse_positive_usize(&next_value(&mut iter, &arg)?, &arg)?);
+                }
+                "--jar-mib" => {
+                    archive.archive_bytes = parse_mib(&next_value(&mut iter, &arg)?, &arg)?
+                }
+                "--jar-entry-mib" => {
+                    archive.entry_bytes = parse_mib(&next_value(&mut iter, &arg)?, &arg)?
+                }
+                "--jar-expanded-mib" => {
+                    archive.expanded_bytes = parse_mib(&next_value(&mut iter, &arg)?, &arg)?
+                }
+                "--jar-entries" => {
+                    archive.entries = parse_positive_usize(&next_value(&mut iter, &arg)?, &arg)?
                 }
                 "--save-dir" => {
                     let value = next_value(&mut iter, "--save-dir")?;
@@ -172,6 +230,14 @@ impl RunConfig {
         let Some(jar_path) = jar_path else {
             return Err(format!("missing path to .jar file\n\n{}", usage()));
         };
+        let defaults = MidletHeapLimits::from(heap_profile);
+        let heap = MidletHeapLimits {
+            object_records: heap_objects.unwrap_or(defaults.object_records),
+            array_bytes: heap_arrays.unwrap_or(defaults.array_bytes),
+            image_bytes: heap_images.unwrap_or(defaults.image_bytes),
+            instance_field_slots: heap_fields.or(defaults.instance_field_slots),
+            ..defaults
+        };
 
         Ok(Some(Self {
             jar_path,
@@ -183,7 +249,8 @@ impl RunConfig {
             scale,
             fps,
             step_budget,
-            heap_profile,
+            limits: MidletLimits { archive, heap },
+            device_profile,
             save_dir,
             no_save,
             soundfont,
@@ -207,6 +274,19 @@ fn parse_positive_u16(raw: &str, flag: &str) -> Result<u16, String> {
         return Err(format!("{flag} must be >= 1"));
     }
     Ok(parsed)
+}
+
+fn parse_positive_usize(raw: &str, flag: &str) -> Result<usize, String> {
+    raw.parse()
+        .ok()
+        .filter(|&value| value > 0)
+        .ok_or_else(|| format!("{flag} must be a positive integer"))
+}
+
+fn parse_mib(raw: &str, flag: &str) -> Result<usize, String> {
+    parse_positive_usize(raw, flag)?
+        .checked_mul(MIB)
+        .ok_or_else(|| format!("{flag} is too large"))
 }
 
 fn parse_range_u32(raw: &str, flag: &str, min: u32, max: u32) -> Result<u32, String> {
@@ -262,7 +342,12 @@ mod tests {
         assert_eq!(cfg.height, 208);
         assert_eq!(cfg.scale, 3);
         assert_eq!(cfg.main_class.as_deref(), Some("com/example/DemoMidlet"));
-        assert_eq!(cfg.heap_profile, MidletHeapProfile::Expanded);
+        assert_eq!(cfg.limits.heap.profile, MidletHeapProfile::Expanded);
+        assert_eq!(cfg.device_profile, DeviceProfile::SonyEricssonK800i);
+        let generic = RunConfig::parse(["demo.jar", "--device", "generic"].map(String::from))
+            .unwrap()
+            .unwrap();
+        assert_eq!(generic.device_profile, DeviceProfile::Generic);
         assert_eq!(cfg.save_dir, Some(PathBuf::from("saves/demo")));
         assert!(!cfg.no_save);
         assert_eq!(cfg.soundfont, Some(PathBuf::from("gm.sf2")));
@@ -273,5 +358,32 @@ mod tests {
     #[test]
     fn help_returns_none() {
         assert!(RunConfig::parse(["--help".into()]).unwrap().is_none());
+    }
+
+    #[test]
+    fn host_limits_override_the_selected_preset_independently_of_option_order() {
+        let config = RunConfig::parse(
+            [
+                "game.jar",
+                "--heap-objects",
+                "52000",
+                "--heap",
+                "large",
+                "--heap-array-mib",
+                "12",
+                "--heap-image-mib",
+                "16",
+                "--jar-mib",
+                "72",
+            ]
+            .map(str::to_owned),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(config.limits.heap.profile, MidletHeapProfile::Large);
+        assert_eq!(config.limits.heap.object_records, 52_000);
+        assert_eq!(config.limits.heap.array_bytes, 12 * MIB);
+        assert_eq!(config.limits.heap.image_bytes, 16 * MIB);
+        assert_eq!(config.limits.archive.archive_bytes, 72 * MIB);
     }
 }

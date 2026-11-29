@@ -209,7 +209,7 @@ pub(super) fn plan(
     environment: &ClassEnvironment,
     mut class: ClassId,
     counts: &[Value],
-    object_record_limit: usize,
+    heap_limits: MidletHeapLimits,
 ) -> Result<Option<(usize, usize)>, ExecutionError> {
     if counts.iter().any(|&count| length(count) < 0) {
         return Ok(None);
@@ -220,12 +220,12 @@ pub(super) fn plan(
     for (dimension, &count) in counts.iter().enumerate() {
         let length = length(count) as usize;
         let kind = ArrayKind::of_class(class).expect("verified array class");
-        if length > kind.element_limit(object_record_limit) {
+        if length > kind.element_limit(heap_limits) {
             return Err(ExecutionError::ArrayLimitExceeded);
         }
         objects = objects
             .checked_add(arrays_at_level)
-            .filter(|count| *count <= object_record_limit)
+            .filter(|count| *count <= heap_limits.object_records)
             .ok_or(ExecutionError::ObjectLimitExceeded)?;
         let has_children = dimension + 1 < counts.len();
         let elements = arrays_at_level
@@ -236,12 +236,12 @@ pub(super) fn plan(
             .ok_or(ExecutionError::ArrayLimitExceeded)?;
         bytes = bytes
             .checked_add(dimension_bytes)
-            .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
+            .filter(|total| *total <= heap_limits.array_bytes)
             .ok_or(ExecutionError::ArrayLimitExceeded)?;
         if elements == 0 || !has_children {
             break;
         }
-        if elements > object_record_limit {
+        if elements > heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         arrays_at_level = elements;
@@ -284,8 +284,7 @@ impl IntMachine {
         let stack = &self.frames[frame].stack;
         let counts = &stack[stack.len() - dimensions..];
         let environment = &self.program.class_environment;
-        let Some((object_count, bytes)) =
-            plan(environment, class, counts, self.object_record_limit)?
+        let Some((object_count, bytes)) = plan(environment, class, counts, self.heap_limits)?
         else {
             return Ok(None);
         };
@@ -293,7 +292,7 @@ impl IntMachine {
             .objects
             .len()
             .checked_add(object_count)
-            .is_none_or(|total| total > self.object_record_limit)
+            .is_none_or(|total| total > self.heap_limits.object_records)
         {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
@@ -320,6 +319,7 @@ impl IntMachine {
             .try_reserve(object_count)
             .map_err(|_| ExecutionError::AllocationFailed)?;
         self.objects.extend(staged);
+        self.fixed_array_bytes += bytes;
         self.next_object_id = next_id;
         Ok(Some(root))
     }

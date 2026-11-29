@@ -9,6 +9,7 @@ use crate::surface::{pixel_count, Point, Rect, Surface};
 mod arc;
 pub mod image;
 pub mod nokia;
+mod polygon;
 mod rounded_rect;
 pub mod text;
 mod triangle;

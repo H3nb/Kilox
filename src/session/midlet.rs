@@ -2,17 +2,37 @@
 //! Single-MIDlet lifecycle control for the local bootstrap subset.
 
 use super::{
-    CallbackArgument, HeadlessSession, HttpTransport, PlatformRequest, PlatformRequestError,
-    PlatformRequestPolicy, RecordSlot, RecordSlotError, SessionError, SpeedError, TimelineError,
+    CallbackArgument, DeviceProfile, HeadlessSession, HttpTransport, PlatformRequest,
+    PlatformRequestError, PlatformRequestPolicy, RecordSlot, RecordSlotError, SessionError,
+    SpeedError, TimelineError,
 };
+use super::{MidletHeapLimits, MidletHeapProfile};
+use crate::archive::ArchiveLimits;
 use crate::descriptor::{
-    open_suite_archive, ApplicationDescriptor, DescriptorError, PackageMatchError, SUITE_IDENTITY,
+    open_suite_archive_with_limits, ApplicationDescriptor, DescriptorError, PackageMatchError,
+    SUITE_IDENTITY,
 };
 use crate::execution::{
     HostObjectHandle, MidletNotification, ObjectId, SchedulerActivationError, SchedulerFailure,
     SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
 };
 use crate::surface::Surface;
+
+/// Package and guest heap limits chosen by the host for a MIDlet.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MidletLimits {
+    pub archive: ArchiveLimits,
+    pub heap: MidletHeapLimits,
+}
+
+impl From<MidletHeapProfile> for MidletLimits {
+    fn from(profile: MidletHeapProfile) -> Self {
+        Self {
+            heap: profile.into(),
+            ..Self::default()
+        }
+    }
+}
 
 const MAGIC: &[u8; 8] = b"J2MMID\0\0";
 const VERSION: u16 = 1;
@@ -28,37 +48,6 @@ pub enum MidletState {
     Paused,
     Active,
     Destroyed,
-}
-
-/// Bounded guest heap budgets for a MIDlet session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MidletHeapProfile {
-    /// Existing 64-record behavior, including the current checkpoint identity.
-    #[default]
-    Legacy,
-    /// A 256-record heap that permits a byte array to use the 4 MiB array budget.
-    Expanded,
-    /// A 4096-record heap with 262144 user-instance slots and 8 MiB of decoded images.
-    Large,
-}
-
-impl MidletHeapProfile {
-    /// Returns the maximum simultaneous guest and VM-owned object records.
-    pub const fn max_object_records(self) -> usize {
-        match self {
-            Self::Legacy => crate::execution::DEFAULT_HEAP_OBJECT_RECORDS,
-            Self::Expanded => crate::execution::EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
-            Self::Large => crate::execution::LARGE_MIDLET_HEAP_OBJECT_RECORDS,
-        }
-    }
-
-    /// Returns the profile-specific aggregate user-instance field-slot cap.
-    pub const fn max_user_instance_field_slots(self) -> Option<usize> {
-        match self {
-            Self::Large => Some(crate::execution::LARGE_MIDLET_HEAP_USER_INSTANCE_FIELD_SLOTS),
-            Self::Legacy | Self::Expanded => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,7 +166,7 @@ pub struct MidletRuntime<'a> {
     session: HeadlessSession<'a>,
     jar: &'a [u8],
     class: Vec<u8>,
-    heap_profile: MidletHeapProfile,
+    limits: MidletLimits,
     lifecycle: Lifecycle,
     fault: Option<MidletFault>,
 }
@@ -194,10 +183,18 @@ impl<'a> MidletRuntime<'a> {
         surface: Surface,
         heap_profile: MidletHeapProfile,
     ) -> Result<Self, MidletError> {
-        let session =
-            HeadlessSession::new_for_midlet_with_heap_profile(jar, class, surface, heap_profile)
-                .map_err(MidletError::Session)?;
-        Self::from_session(jar, class, session, heap_profile)
+        Self::new_with_limits(jar, class, surface, heap_profile.into())
+    }
+
+    pub fn new_with_limits(
+        jar: &'a [u8],
+        class: &[u8],
+        surface: Surface,
+        limits: MidletLimits,
+    ) -> Result<Self, MidletError> {
+        let session = HeadlessSession::new_for_midlet_with_limits(jar, class, surface, limits)
+            .map_err(MidletError::Session)?;
+        Self::from_session(jar, class, session, limits)
     }
 
     /// Prepare one numbered MIDlet from a caller-supplied JAR and optional UTF-8 JAD.
@@ -229,6 +226,16 @@ impl<'a> MidletRuntime<'a> {
         surface: Surface,
         heap_profile: MidletHeapProfile,
     ) -> Result<Self, MidletError> {
+        Self::new_from_package_with_limits(jar, jad, number, surface, heap_profile.into())
+    }
+
+    pub fn new_from_package_with_limits(
+        jar: &'a [u8],
+        jad: Option<&[u8]>,
+        number: u16,
+        surface: Surface,
+        limits: MidletLimits,
+    ) -> Result<Self, MidletError> {
         use MidletPackageError as PackageError;
 
         let descriptor = jad
@@ -236,8 +243,8 @@ impl<'a> MidletRuntime<'a> {
             .transpose()
             .map_err(|error| MidletError::Package(PackageError::Descriptor(error)))?;
         let (archive, manifest) = match &descriptor {
-            Some(descriptor) => descriptor.open_matching_suite(jar),
-            None => open_suite_archive(jar),
+            Some(descriptor) => descriptor.open_matching_suite_with_limits(jar, limits.archive),
+            None => open_suite_archive_with_limits(jar, limits.archive),
         }
         .map_err(|error| MidletError::Package(PackageError::Match(error)))?;
         for name in SUITE_IDENTITY {
@@ -297,19 +304,19 @@ impl<'a> MidletRuntime<'a> {
             archive,
             class.as_bytes(),
             surface,
-            heap_profile,
+            limits.heap,
             &manifest,
             descriptor.as_ref(),
         )
         .map_err(MidletError::Session)?;
-        Self::from_session(jar, class.as_bytes(), session, heap_profile)
+        Self::from_session(jar, class.as_bytes(), session, limits)
     }
 
     fn from_session(
         jar: &'a [u8],
         class: &[u8],
         mut session: HeadlessSession<'a>,
-        heap_profile: MidletHeapProfile,
+        limits: MidletLimits,
     ) -> Result<Self, MidletError> {
         session.scheduler.enable_lifecycle_ui_control();
         let mut owned_class = Vec::new();
@@ -321,7 +328,7 @@ impl<'a> MidletRuntime<'a> {
             session,
             jar,
             class: owned_class,
-            heap_profile,
+            limits,
             lifecycle: Lifecycle {
                 state: None,
                 pending: Some(MidletOperation::Construct),
@@ -620,6 +627,11 @@ impl<'a> MidletRuntime<'a> {
         self.finish_run(stop)
     }
 
+    /// Sets the device identity before running or restoring guest code.
+    pub fn set_device_profile(&mut self, profile: DeviceProfile) {
+        self.session.set_device_profile(profile);
+    }
+
     /// Supplies a Unix wall-clock sample independently of guest timer pacing.
     pub fn set_wall_clock_millis(&mut self, unix_millis: i64) {
         self.session.set_wall_clock_millis(unix_millis);
@@ -800,10 +812,11 @@ impl<'a> MidletRuntime<'a> {
             self.jar,
             &self.class,
             surface,
-            self.heap_profile,
+            self.limits,
             self.session.app_properties.clone(),
         )
         .map_err(MidletError::Session)?;
+        candidate.set_device_profile(self.session.device_profile);
         candidate
             .restore_checkpoint(inner)
             .map_err(MidletError::Session)?;

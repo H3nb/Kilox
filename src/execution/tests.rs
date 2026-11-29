@@ -141,11 +141,7 @@ fn rms_scheduler_tokens_preserve_midlet_heap_profile_and_runtime_kind() {
     let non_midlet = with_rms(large_field_program(0, false));
 
     assert_eq!(
-        scheduler_runtime_version_with_heap_limit(
-            &non_midlet,
-            &identity,
-            DEFAULT_HEAP_OBJECT_RECORDS,
-        ),
+        scheduler_runtime_version_for_profile(&non_midlet, &identity, MidletHeapProfile::Legacy,),
         SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
     );
     assert!(!is_midlet_runtime_version(
@@ -153,27 +149,19 @@ fn rms_scheduler_tokens_preserve_midlet_heap_profile_and_runtime_kind() {
         SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
     ));
     assert_eq!(
-        scheduler_runtime_version_with_heap_limit(
-            &legacy_midlet,
-            &identity,
-            DEFAULT_HEAP_OBJECT_RECORDS,
-        ),
+        scheduler_runtime_version_for_profile(&legacy_midlet, &identity, MidletHeapProfile::Legacy,),
         SCHEDULER_RMS_MIDLET_RUNTIME_VERSION
     );
     assert_eq!(
-        scheduler_runtime_version_with_heap_limit(
+        scheduler_runtime_version_for_profile(
             &legacy_midlet,
             &identity,
-            EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
+            MidletHeapProfile::Expanded,
         ),
         SCHEDULER_RMS_EXPANDED_MIDLET_RUNTIME_VERSION
     );
     assert_eq!(
-        scheduler_runtime_version_with_heap_limit(
-            &legacy_midlet,
-            &identity,
-            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
-        ),
+        scheduler_runtime_version_for_profile(&legacy_midlet, &identity, MidletHeapProfile::Large,),
         SCHEDULER_RMS_LARGE_MIDLET_RUNTIME_VERSION
     );
 }
@@ -270,10 +258,10 @@ fn rms_scheduler_checkpoints_reject_other_midlet_heap_profiles() {
             runtime
         );
         assert_eq!(
-            scheduler_runtime_version_with_heap_limit(
+            scheduler_runtime_version_for_profile(
                 &combined_program,
                 &identity,
-                object_record_limit,
+                test_heap_limits(object_record_limit).profile,
             ),
             runtime
         );
@@ -496,7 +484,7 @@ fn large_user_instance_field_limit_rejects_without_heap_mutation() {
 }
 
 #[test]
-fn large_profile_admits_4096_records_then_rejects_atomically() {
+fn large_profile_admits_its_record_budget_then_rejects_atomically() {
     let program = large_field_program(0, false);
     let mut machine = IntMachine::without_frames_with_object_record_limit(
         program,
@@ -637,7 +625,7 @@ fn large_checkpoint_field_budget_rejects_before_decoding_excess_slots() {
         machine.allocate_object(ClassId::User(0)).unwrap();
     }
     let mut budget = HeapDecodeBudget {
-        object_record_limit: LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+        heap_limits: MidletHeapProfile::Large.into(),
         ..Default::default()
     };
     for (index, object) in machine.objects.iter().enumerate() {
@@ -824,19 +812,11 @@ fn sprite_collision_selects_new_checkpoint_profiles_only_when_used() {
         SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION
     );
     assert_eq!(
-        scheduler_runtime_version_with_heap_limit(
-            &sprite,
-            &identity,
-            EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
-        ),
+        scheduler_runtime_version_for_profile(&sprite, &identity, MidletHeapProfile::Expanded,),
         SCHEDULER_SPRITE_COLLISION_EXPANDED_HEAP_RUNTIME_VERSION
     );
     assert_eq!(
-        scheduler_runtime_version_with_heap_limit(
-            &sprite,
-            &identity,
-            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
-        ),
+        scheduler_runtime_version_for_profile(&sprite, &identity, MidletHeapProfile::Large,),
         SCHEDULER_SPRITE_COLLISION_LARGE_HEAP_RUNTIME_VERSION
     );
 
@@ -860,18 +840,18 @@ fn sprite_collision_selects_new_checkpoint_profiles_only_when_used() {
         SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
     );
     assert_eq!(
-        scheduler_runtime_version_with_heap_limit(
+        scheduler_runtime_version_for_profile(
             &sprite_http_midlet,
             &identity,
-            EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
+            MidletHeapProfile::Expanded,
         ),
         SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
     );
     assert_eq!(
-        scheduler_runtime_version_with_heap_limit(
+        scheduler_runtime_version_for_profile(
             &sprite_http_midlet,
             &identity,
-            LARGE_MIDLET_HEAP_OBJECT_RECORDS,
+            MidletHeapProfile::Large,
         ),
         SCHEDULER_SPRITE_COLLISION_HTTP_LARGE_MIDLET_RUNTIME_VERSION
     );
@@ -1521,7 +1501,7 @@ fn narrow_scalar_fields_store_canonical_jvm_values() {
                 &vm.program,
                 &vm.static_fields,
                 &vm.objects,
-                DEFAULT_HEAP_OBJECT_RECORDS
+                MidletHeapLimits::default()
             ),
             Ok(())
         );
@@ -1531,7 +1511,7 @@ fn narrow_scalar_fields_store_canonical_jvm_values() {
                 &vm.program,
                 &vm.static_fields,
                 &vm.objects,
-                DEFAULT_HEAP_OBJECT_RECORDS
+                MidletHeapLimits::default()
             ),
             Err(CheckpointError::InvalidObjectGraph)
         );
@@ -5150,14 +5130,14 @@ fn arithmetic_fault_trace_requires_the_original_division_instruction() {
             Some("java.lang.ArithmeticException")
         );
         assert_eq!(
-            validate_object_graph(&vm.program, &[], &vm.objects, DEFAULT_HEAP_OBJECT_RECORDS),
+            validate_object_graph(&vm.program, &[], &vm.objects, MidletHeapLimits::default()),
             Ok(())
         );
         let trace = vm.objects[0].throwable_trace.as_mut().unwrap();
         assert_eq!(trace.last().unwrap().pc, 2);
         trace.last_mut().unwrap().pc = 0;
         assert_eq!(
-            validate_object_graph(&vm.program, &[], &vm.objects, DEFAULT_HEAP_OBJECT_RECORDS),
+            validate_object_graph(&vm.program, &[], &vm.objects, MidletHeapLimits::default()),
             Err(CheckpointError::InvalidObjectGraph),
             "a pushed constant cannot be an arithmetic fault origin",
         );
@@ -5409,7 +5389,7 @@ fn class_cast_records_and_fault_origins_require_the_prepared_capability() {
         Some("java.lang.ClassCastException")
     );
     assert_eq!(
-        validate_object_graph(&vm.program, &[], &vm.objects, DEFAULT_HEAP_OBJECT_RECORDS),
+        validate_object_graph(&vm.program, &[], &vm.objects, MidletHeapLimits::default()),
         Ok(())
     );
     let mut exhausted_program = vm.program.clone();
@@ -5491,7 +5471,7 @@ fn class_cast_records_and_fault_origins_require_the_prepared_capability() {
     assert_eq!(trace.last().unwrap().pc, 3);
     trace.last_mut().unwrap().pc = 0;
     assert_eq!(
-        validate_object_graph(&vm.program, &[], &vm.objects, DEFAULT_HEAP_OBJECT_RECORDS),
+        validate_object_graph(&vm.program, &[], &vm.objects, MidletHeapLimits::default()),
         Err(CheckpointError::InvalidObjectGraph)
     );
 }

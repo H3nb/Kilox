@@ -27,11 +27,13 @@ pub(super) enum AllocationNeed {
     },
 }
 
-pub(super) fn incomplete_cleanup(engine: &mut IntMachine) -> bool {
+pub(super) fn incomplete_cleanup(engine: &mut IntMachine, contexts: &[SchedulerContext]) -> bool {
     // A failed construction can leave an unreachable allocation. The complete
     // root plan distinguishes it from objects still being constructed in any
     // context. Preserve pressure-only collection for older bootstrap paths.
     if engine.incomplete_scan_from == engine.next_object_id {
+        // An exception can dirty the cache even when no construction is tracked.
+        engine.incomplete_clean = true;
         return false;
     }
     let start = engine
@@ -46,14 +48,37 @@ pub(super) fn incomplete_cleanup(engine: &mut IntMachine) -> bool {
         return false;
     };
     engine.incomplete_scan_from = first.id.0;
-    engine.incomplete_cleanup_always
-        || matches!(first.class, ClassId::User(_))
-        || vector::is_class(first.class)
-        || first.class == hashtable::CLASS
-        || incomplete.any(|object| {
-            matches!(object.class, ClassId::User(_) | ClassId::Hashtable)
+    let incomplete = std::iter::once(first).chain(incomplete);
+    let eager = engine.incomplete_cleanup_always
+        || incomplete.clone().any(|object| {
+            matches!(object.class, ClassId::User(_))
+                || object.class == hashtable::CLASS
                 || vector::is_class(object.class)
-        })
+        });
+    // An incomplete record still referenced directly by a frame cannot be
+    // orphaned. Avoid traversing the entire heap to rediscover that root.
+    let needs_cleanup = eager
+        && incomplete
+            .filter(|object| !frame_roots_object(&engine.frames, object.id))
+            .any(|object| {
+                !contexts
+                    .iter()
+                    .any(|context| frame_roots_object(&context.frames, object.id))
+            });
+    engine.incomplete_clean = !needs_cleanup;
+    needs_cleanup
+}
+
+fn frame_roots_object(frames: &[IntFrame], id: ObjectId) -> bool {
+    frames.iter().rev().any(|frame| {
+        frame.invocation_receiver == Some(id)
+            || frame
+                .locals
+                .iter()
+                .flatten()
+                .chain(&frame.stack)
+                .any(|value| matches!(*value, Value::Object(object) | Value::UninitializedObject(object) if object == id))
+    })
 }
 
 pub(super) fn allocation_need(
@@ -175,7 +200,7 @@ pub(super) fn allocation_need(
         }
         Op::FloatText(_) => Some(AllocationNeed::String(32 * 2)),
         Op::SystemCall(SystemCall::GetProperty) => {
-            system::property_allocation_need(machine, *frame.stack.last()?)
+            system::property_allocation_need(machine, *frame.stack.last()?, services)
         }
         Op::SetBacklight(_) => match frame.stack.as_slice() {
             [.., Value::Int(light), Value::Int(level)]
@@ -233,7 +258,7 @@ pub(super) fn allocation_need(
                 &program.class_environment,
                 class,
                 &frame.stack[start..],
-                machine.object_record_limit,
+                machine.heap_limits,
             )
             .ok()?
             {
@@ -341,26 +366,29 @@ pub(super) fn allocation_need(
 }
 
 fn string_under_pressure(engine: &IntMachine, requested: usize) -> bool {
-    engine
-        .objects
-        .iter()
-        .try_fold(0usize, |sum, object| {
-            sum.checked_add(match &object.body {
-                ObjectBody::String { value, .. } => value.as_units().len() * 2,
-                _ => 0,
-            })
-        })
-        .and_then(|used| used.checked_add(requested))
-        .is_none_or(|total| total > super::strings::MAX_STRING_BYTES)
+    engine.string_budget(requested).is_err()
 }
 
-fn array_under_pressure(engine: &IntMachine, requested: usize) -> bool {
-    engine
-        .objects
-        .iter()
-        .try_fold(0usize, |sum, object| sum.checked_add(object.array_bytes()?))
-        .and_then(|used| used.checked_add(requested))
-        .is_none_or(|total| total > MAX_ARRAY_PAYLOAD_BYTES)
+pub(super) fn array_under_pressure(engine: &IntMachine, requested: usize) -> bool {
+    // Java arrays have fixed lengths. RMS enumeration buffers share the budget
+    // but can change during an enumeration.
+    let used = if engine.record_enumeration_count == 0 {
+        Some(engine.fixed_array_bytes)
+    } else {
+        engine
+            .objects
+            .iter()
+            .try_fold(engine.fixed_array_bytes, |used, object| {
+                match &object.body {
+                    ObjectBody::RecordEnumeration(state) => {
+                        used.checked_add(rms_enumeration::heap_bytes(state)?)
+                    }
+                    _ => Some(used),
+                }
+            })
+    };
+    used.and_then(|used| used.checked_add(requested))
+        .is_none_or(|total| total > engine.heap_limits.array_bytes)
 }
 
 pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool {
@@ -371,19 +399,20 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
         AllocationNeed::ArrayStringBatch { objects, .. } => objects,
         _ => 1,
     };
-    if engine.objects.len().saturating_add(object_count) > engine.object_record_limit {
+    if engine.objects.len().saturating_add(object_count) > engine.heap_limits.object_records {
         return true;
     }
     match need {
         AllocationNeed::Object => false,
-        AllocationNeed::ObjectFields(requested) => {
-            user_instance_field_slot_limit(engine.object_record_limit).is_some_and(|limit| {
+        AllocationNeed::ObjectFields(requested) => engine
+            .heap_limits
+            .instance_field_slots
+            .is_some_and(|limit| {
                 engine
                     .tracked_user_instance_field_slots()
                     .and_then(|used| used.checked_add(requested))
                     .is_none_or(|total| total > limit)
-            })
-        }
+            }),
         AllocationNeed::Audio(bytes) => {
             media::audio_under_pressure_for_players(&engine.objects, &engine.player_objects, bytes)
         }
@@ -423,7 +452,7 @@ pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool 
                 sum.checked_add(bytes)
             })
             .and_then(|used| used.checked_add(requested))
-            .is_none_or(|total| total > lcdui::image_payload_limit(engine.object_record_limit)),
+            .is_none_or(|total| total > engine.heap_limits.image_bytes),
     }
 }
 
@@ -826,9 +855,15 @@ impl IntMachine {
             *referent = Value::Null;
         }
         let mut index = 0;
-        self.objects.retain(|_| {
+        self.objects.retain(|object| {
             let keep = plan.marked[index];
             index += 1;
+            if !keep {
+                self.string_bytes -= object.string_bytes();
+                self.fixed_array_bytes -= object.fixed_array_bytes();
+                self.record_enumeration_count -=
+                    usize::from(matches!(object.body, ObjectBody::RecordEnumeration(_)));
+            }
             keep
         });
         if !self.player_objects.is_empty() {
@@ -871,6 +906,16 @@ mod tests {
             )
             .unwrap(),
         )
+    }
+
+    #[test]
+    fn empty_incomplete_frontier_clears_the_dirty_collection_flag() {
+        let mut engine = machine();
+        engine.incomplete_clean = false;
+
+        assert_eq!(engine.incomplete_scan_from, engine.next_object_id);
+        assert!(!incomplete_cleanup(&mut engine, &[]));
+        assert!(engine.incomplete_clean);
     }
 
     #[test]

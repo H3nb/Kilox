@@ -1255,7 +1255,7 @@ mod tests {
             body: ObjectBody::Instance(Vec::new()),
         };
         assert_eq!(
-            validate_object_graph(&program, &[], &[forged], DEFAULT_HEAP_OBJECT_RECORDS),
+            validate_object_graph(&program, &[], &[forged], MidletHeapLimits::default()),
             Err(CheckpointError::InvalidObjectGraph)
         );
     }

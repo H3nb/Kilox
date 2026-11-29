@@ -56,9 +56,9 @@ final class DirectGraphicsImpl implements DirectGraphics {
         if (nPoints < 0
                 || xOffset < 0
                 || yOffset < 0
-                || xOffset + nPoints > xPoints.length
-                || yOffset + nPoints > yPoints.length) {
-            throw new IndexOutOfBoundsException();
+                || xOffset > xPoints.length - nPoints
+                || yOffset > yPoints.length - nPoints) {
+            throw new ArrayIndexOutOfBoundsException();
         }
         if (nPoints < 2) {
             return;
@@ -81,34 +81,7 @@ final class DirectGraphicsImpl implements DirectGraphics {
         int nPoints,
         int argbColor
     ) {
-        if (xPoints == null || yPoints == null) {
-            throw new NullPointerException();
-        }
-        if (nPoints < 0
-                || xOffset < 0
-                || yOffset < 0
-                || xOffset + nPoints > xPoints.length
-                || yOffset + nPoints > yPoints.length) {
-            throw new IndexOutOfBoundsException();
-        }
-        if (nPoints < 3) {
-            return;
-        }
-        int x0 = xPoints[xOffset];
-        int y0 = yPoints[yOffset];
-        for (int i = 1; i < nPoints - 1; i++) {
-            nativeDrawTriangle(
-                this.graphics,
-                x0,
-                y0,
-                xPoints[xOffset + i],
-                yPoints[yOffset + i],
-                xPoints[xOffset + i + 1],
-                yPoints[yOffset + i + 1],
-                argbColor,
-                true
-            );
-        }
+        nativeFillPolygon(this.graphics, xPoints, xOffset, yPoints, yOffset, nPoints, argbColor);
     }
 
     public void drawPixels(
@@ -326,6 +299,10 @@ final class DirectGraphicsImpl implements DirectGraphics {
 
     private static native void nativeDrawTriangle(
         Graphics g, int x1, int y1, int x2, int y2, int x3, int y3, int argb, boolean fill
+    );
+
+    private static native void nativeFillPolygon(
+        Graphics g, int[] xPoints, int xOffset, int[] yPoints, int yOffset, int nPoints, int argb
     );
 
     private static native void nativeDrawIntPixels(

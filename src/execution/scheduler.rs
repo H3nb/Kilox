@@ -15,23 +15,29 @@ impl SchedulerMachine {
     /// Create every launch context and root frame before any guest instruction
     /// can execute. The input must come from the multi-root reference preparer.
     pub fn new(program: IntProgram) -> Result<Self, PrepareError> {
-        Self::new_with_object_record_limit(program, DEFAULT_HEAP_OBJECT_RECORDS)
+        Self::new_with_heap_limits(program, MidletHeapLimits::default())
     }
 
+    #[cfg(test)]
     pub(crate) fn new_with_object_record_limit(
         program: IntProgram,
         object_record_limit: usize,
     ) -> Result<Self, PrepareError> {
+        Self::new_with_heap_limits(program, test_heap_limits(object_record_limit))
+    }
+
+    pub(crate) fn new_with_heap_limits(
+        program: IntProgram,
+        heap_limits: MidletHeapLimits,
+    ) -> Result<Self, PrepareError> {
         diagnostics::clear_runtime_detail();
-        if object_record_limit != DEFAULT_HEAP_OBJECT_RECORDS
-            && (!matches!(
-                object_record_limit,
-                EXPANDED_MIDLET_HEAP_OBJECT_RECORDS | LARGE_MIDLET_HEAP_OBJECT_RECORDS
-            ) || program.class_environment.class(ClassId::Midlet).is_none())
+        if heap_limits.object_records == 0
+            || (heap_limits != MidletHeapLimits::default()
+                && program.class_environment.class(ClassId::Midlet).is_none())
         {
             return Err(error(
                 0,
-                PrepareErrorKind::UnsupportedMethod("invalid MIDlet heap profile"),
+                PrepareErrorKind::UnsupportedMethod("invalid MIDlet heap limits"),
             ));
         }
         let constructor_class = program.launch_constructor().map(|method| method.owner);
@@ -55,8 +61,7 @@ impl SchedulerMachine {
             ));
         }
 
-        let mut engine =
-            IntMachine::without_frames_with_object_record_limit(program, object_record_limit);
+        let mut engine = IntMachine::without_frames_with_heap_limits(program, heap_limits);
         let receiver = constructor_class
             .map(|class| engine.allocate_object(class))
             .transpose()
@@ -83,9 +88,9 @@ impl SchedulerMachine {
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         let mut monitors = Vec::new();
         monitors
-            .try_reserve_exact(object_record_limit)
+            .try_reserve_exact(heap_limits.object_records)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
-        monitors.resize_with(object_record_limit, || None);
+        monitors.resize_with(heap_limits.object_records, || None);
         for (index, root_method) in engine.program.entries.iter().copied().enumerate() {
             let frames = vec![IntFrame::new(
                 root_method,
@@ -991,7 +996,10 @@ impl SchedulerMachine {
             || services.is_some()
                 && gc::under_pressure(&self.engine, gc::AllocationNeed::Object)
                 && self.ui_work_ready();
-        if pressure || (!self.engine.incomplete_clean && gc::incomplete_cleanup(&mut self.engine)) {
+        if pressure
+            || (!self.engine.incomplete_clean
+                && gc::incomplete_cleanup(&mut self.engine, &self.contexts))
+        {
             match self.engine.plan_collection(&self.contexts, &self.monitors) {
                 Ok(plan) if plan.reclaimed > 0 && (pressure || plan.reclaims_incomplete) => {
                     let objects = plan.reclaimed;
@@ -1357,7 +1365,7 @@ impl SchedulerMachine {
         self.engine
             .ui
             .as_ref()
-            .is_some_and(|ui| ui.active.is_some_and(|active| active.kind == 2))
+            .is_some_and(ui::UiState::is_painting)
     }
 
     /// Run at most the requested number of guest instructions.
@@ -1382,7 +1390,7 @@ impl SchedulerMachine {
                 && !need_ui_pump
                 && self.failure.is_none()
                 && self.engine.incomplete_clean
-                && self.engine.objects.len() < self.engine.object_record_limit
+                && self.engine.objects.len() < self.engine.heap_limits.object_records
             {
                 if let Some(thread_id) = self.selected {
                     let context_index = self
@@ -1431,7 +1439,8 @@ impl SchedulerMachine {
                             while steps < limit
                                 && self.remaining_quantum > 0
                                 && self.engine.incomplete_clean
-                                && self.engine.objects.len() < self.engine.object_record_limit
+                                && self.engine.objects.len()
+                                    < self.engine.heap_limits.object_records
                             {
                                 let current = self.engine.frames.len() - 1;
                                 let frame = &self.engine.frames[current];
@@ -1702,7 +1711,7 @@ impl SchedulerMachine {
         validate_scheduler_checkpoint_state(
             &self.engine.program,
             identity,
-            self.engine.object_record_limit,
+            self.engine.heap_limits,
             SchedulerCheckpointState {
                 ui: self.engine.ui.as_ref(),
                 static_fields: &self.engine.static_fields,
@@ -1747,7 +1756,7 @@ impl SchedulerMachine {
             &self.engine.program,
             identity,
             image,
-            self.engine.object_record_limit,
+            self.engine.heap_limits,
         )?;
         package_input::restore_backing(&mut candidate.objects, archive)?;
         class_init::validate(
@@ -1767,7 +1776,7 @@ impl SchedulerMachine {
         validate_scheduler_checkpoint_state(
             &self.engine.program,
             identity,
-            self.engine.object_record_limit,
+            self.engine.heap_limits,
             SchedulerCheckpointState {
                 ui: candidate.ui.as_ref(),
                 static_fields: &candidate.static_fields,
@@ -1824,9 +1833,9 @@ impl SchedulerMachine {
         self.engine.frame_scratch.clear();
         self.engine.exited_sync_receivers.clear();
         self.engine.objects = candidate.objects;
-        self.engine.rebuild_player_objects();
+        self.engine.rebuild_heap_accounting();
         self.engine.next_object_id = candidate.next_object_id;
-        self.engine.incomplete_scan_from = candidate.next_object_id;
+        self.engine.incomplete_scan_from = 1;
         self.engine.incomplete_clean = false;
         self.monitors = candidate.monitors;
         self.rebuild_active_monitors();

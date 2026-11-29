@@ -904,7 +904,7 @@ pub(super) fn allocation_need(
                     if minimum <= state.capacity {
                         return None;
                     }
-                    return Some(buffer_growth(state, state.capacity_for_length(minimum)));
+                    return buffer_growth(state, state.capacity_for_length(minimum));
                 }
                 primitive @ (Call::InsertChar
                 | Call::InsertBoolean
@@ -931,19 +931,23 @@ pub(super) fn allocation_need(
                         .len()
                 }
             };
-            Some(buffer_growth(
-                state,
-                state.capacity_after_addition(added_length),
-            ))
+            buffer_growth(state, state.capacity_after_addition(added_length))
         }
         _ => None,
     }
 }
 
-fn buffer_growth(state: &State, capacity: Result<usize, ExecutionError>) -> gc::AllocationNeed {
-    capacity
-        .map(|capacity| gc::AllocationNeed::StringBuffer((capacity - state.capacity) * 2))
-        .unwrap_or(gc::AllocationNeed::StringBuffer(MAX_BUFFER_BYTES))
+fn buffer_growth(
+    state: &State,
+    capacity: Result<usize, ExecutionError>,
+) -> Option<gc::AllocationNeed> {
+    match capacity {
+        Ok(capacity) if capacity == state.capacity => None,
+        Ok(capacity) => Some(gc::AllocationNeed::StringBuffer(
+            (capacity - state.capacity) * 2,
+        )),
+        Err(_) => Some(gc::AllocationNeed::StringBuffer(MAX_BUFFER_BYTES)),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1192,7 +1196,9 @@ impl IntMachine {
                     0..source_units.len()
                 };
                 let capacity = state.capacity_after_addition(source_range.len())?;
-                self.string_buffer_budget(receiver, capacity)?;
+                if capacity > state.capacity {
+                    self.string_buffer_budget(receiver, capacity)?;
+                }
                 let receiver_index = object_index(&self.objects, receiver)
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 let source_index = object_index(&self.objects, source_id)
@@ -1260,7 +1266,9 @@ impl IntMachine {
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
                 let capacity = state.capacity_after_addition(added_length)?;
-                self.string_buffer_budget(receiver, capacity)?;
+                if capacity > state.capacity {
+                    self.string_buffer_budget(receiver, capacity)?;
+                }
                 if let Value::Object(source_id) = source {
                     let receiver_index = object_index(&self.objects, receiver)
                         .ok_or(ExecutionError::InvalidHeapState)?;
@@ -1319,7 +1327,9 @@ impl IntMachine {
                 let minimum = minimum.max(0) as usize;
                 let capacity = state.capacity_for_length(minimum)?;
                 if capacity != state.capacity || call == Call::SetLength {
-                    self.string_buffer_budget(receiver, capacity)?;
+                    if capacity > state.capacity {
+                        self.string_buffer_budget(receiver, capacity)?;
+                    }
                     let ObjectBody::StringBuffer(state) =
                         &mut heap_object_mut(&mut self.objects, receiver)
                             .ok_or(ExecutionError::InvalidHeapState)?
@@ -1362,7 +1372,9 @@ impl IntMachine {
                 let mut scratch = [0; 65];
                 let units = primitive_units(primitive, value, &mut scratch);
                 let capacity = state.capacity_after_addition(units.len())?;
-                self.string_buffer_budget(receiver, capacity)?;
+                if capacity > state.capacity {
+                    self.string_buffer_budget(receiver, capacity)?;
+                }
                 let object = heap_object_mut(&mut self.objects, receiver)
                     .ok_or(ExecutionError::InvalidHeapState)?;
                 let ObjectBody::StringBuffer(state) = &mut object.body else {

@@ -514,14 +514,9 @@ impl IntMachine {
         }
     }
     pub(super) fn string_budget(&self, bytes: usize) -> Result<(), StringFault> {
-        let used = self.objects.iter().try_fold(0usize, |sum, o| {
-            sum.checked_add(match &o.body {
-                ObjectBody::String { value, .. } => value.as_units().len() * 2,
-                _ => 0,
-            })
-        });
-        if used
-            .and_then(|n| n.checked_add(bytes))
+        if self
+            .string_bytes
+            .checked_add(bytes)
             .is_none_or(|n| n > MAX_STRING_BYTES)
         {
             return Err(ExecutionError::StringLimitExceeded.into());
@@ -542,8 +537,9 @@ impl IntMachine {
         value: JavaString,
         interned: bool,
     ) -> Result<ObjectId, StringFault> {
-        self.string_budget(value.as_units().len() * 2)?;
-        if self.objects.len() >= self.object_record_limit {
+        let bytes = value.as_units().len() * 2;
+        self.string_budget(bytes)?;
+        if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         self.objects
@@ -657,12 +653,14 @@ impl IntMachine {
                 }
             }
         };
-        self.string_budget(value.as_units().len() * 2)?;
+        let bytes = value.as_units().len() * 2;
+        self.string_budget(bytes)?;
         let object =
             heap_object_mut(&mut self.objects, receiver).ok_or(ExecutionError::InvalidHeapState)?;
         if object.class != ClassId::String || object.construction_complete {
             return Err(ExecutionError::InvalidConstructorState.into());
         }
+        self.string_bytes = self.string_bytes - object.string_bytes() + bytes;
         object.body = ObjectBody::String {
             value,
             interned: false,
@@ -1201,13 +1199,7 @@ mod tests {
             .unwrap();
         vm.allocate_string(JavaString::from_units(&value).unwrap(), false)
             .unwrap();
-        validate_object_graph(
-            &vm.program,
-            &vm.static_fields,
-            &vm.objects,
-            vm.object_record_limit,
-        )
-        .unwrap();
+        validate_object_graph(&vm.program, &vm.static_fields, &vm.objects, vm.heap_limits).unwrap();
         let features = HeapFeatures::of(&vm.program);
         let mut writer = CheckpointWriter::new(100);
         encode_object_record(&mut writer, 1, &vm.objects[0], features).unwrap();
@@ -1225,12 +1217,7 @@ mod tests {
         };
         *interned = true;
         assert_eq!(
-            validate_object_graph(
-                &vm.program,
-                &vm.static_fields,
-                &vm.objects,
-                vm.object_record_limit
-            ),
+            validate_object_graph(&vm.program, &vm.static_fields, &vm.objects, vm.heap_limits),
             Err(CheckpointError::InvalidObjectGraph)
         );
         assert_eq!(vm.canonical_string(&value), Some(first));
@@ -1302,19 +1289,19 @@ mod tests {
     fn incomplete_scan_finds_new_objects_after_collection() {
         let mut vm = machine(true);
         vm.allocate_string(JavaString::empty(), false).unwrap();
-        assert!(!gc::incomplete_cleanup(&mut vm));
+        assert!(!gc::incomplete_cleanup(&mut vm, &[]));
         assert_eq!(vm.incomplete_scan_from, vm.next_object_id);
 
         let first = vm.allocate_object(ClassId::String).unwrap();
         vm.allocate_string(JavaString::empty(), false).unwrap();
-        assert!(gc::incomplete_cleanup(&mut vm));
+        assert!(gc::incomplete_cleanup(&mut vm, &[]));
         assert_eq!(vm.incomplete_scan_from, first.0);
         let plan = vm.plan_collection(&[], &[]).unwrap();
         vm.apply_collection(plan, &mut [], None);
-        assert!(!gc::incomplete_cleanup(&mut vm));
+        assert!(!gc::incomplete_cleanup(&mut vm, &[]));
 
         let second = vm.allocate_object(ClassId::String).unwrap();
-        assert!(gc::incomplete_cleanup(&mut vm));
+        assert!(gc::incomplete_cleanup(&mut vm, &[]));
         assert_eq!(vm.incomplete_scan_from, second.0);
     }
 
@@ -1328,7 +1315,7 @@ mod tests {
             .unwrap()
             .stack
             .push(Value::UninitializedObject(live));
-        assert!(gc::incomplete_cleanup(&mut vm));
+        assert!(gc::incomplete_cleanup(&mut vm, &[]));
         let pc = vm.pc();
         assert_eq!(vm.step(), Step::GarbageCollected { objects: 1 });
         assert_eq!(vm.pc(), pc);

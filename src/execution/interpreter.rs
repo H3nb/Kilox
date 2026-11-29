@@ -28,10 +28,13 @@ impl IntMachine {
             has_synchronized_instance_methods: self.has_synchronized_instance_methods,
             exited_sync_receivers: Vec::new(),
             objects: self.objects.clone(),
+            string_bytes: self.string_bytes,
+            fixed_array_bytes: self.fixed_array_bytes,
+            record_enumeration_count: self.record_enumeration_count,
             player_objects: self.player_objects.clone(),
             literal_string_ids: self.literal_string_ids.clone(),
             user_instance_field_slots_total: self.user_instance_field_slots_total,
-            object_record_limit: self.object_record_limit,
+            heap_limits: self.heap_limits,
             next_object_id: self.next_object_id,
             incomplete_scan_from: self.incomplete_scan_from,
             incomplete_clean: self.incomplete_clean,
@@ -226,12 +229,20 @@ impl IntMachine {
     }
 
     pub(super) fn without_frames(program: IntProgram) -> Self {
-        Self::without_frames_with_object_record_limit(program, DEFAULT_HEAP_OBJECT_RECORDS)
+        Self::without_frames_with_heap_limits(program, MidletHeapLimits::default())
     }
 
+    #[cfg(test)]
     pub(super) fn without_frames_with_object_record_limit(
         program: IntProgram,
         object_record_limit: usize,
+    ) -> Self {
+        Self::without_frames_with_heap_limits(program, test_heap_limits(object_record_limit))
+    }
+
+    pub(super) fn without_frames_with_heap_limits(
+        program: IntProgram,
+        heap_limits: MidletHeapLimits,
     ) -> Self {
         let has_synchronized_instance_methods =
             program.methods.iter().any(is_synchronized_instance);
@@ -300,10 +311,13 @@ impl IntMachine {
             has_synchronized_instance_methods,
             exited_sync_receivers: Vec::new(),
             objects: Vec::new(),
+            string_bytes: 0,
+            fixed_array_bytes: 0,
+            record_enumeration_count: 0,
             player_objects: Vec::new(),
             literal_string_ids: vec![None; literal_count],
             user_instance_field_slots_total: Some((0, 0)),
-            object_record_limit,
+            heap_limits,
             next_object_id: 1,
             incomplete_scan_from: 1,
             incomplete_clean: true,
@@ -465,19 +479,10 @@ impl IntMachine {
         let bytes = length
             .checked_mul(kind.element_bytes())
             .ok_or(ExecutionError::ArrayLimitExceeded)?;
-        let used = self
-            .objects
-            .iter()
-            .try_fold(0usize, |sum, object| sum.checked_add(object.array_bytes()?))
-            .ok_or(ExecutionError::ArrayLimitExceeded)?;
-        if length > kind.element_limit(self.object_record_limit)
-            || used
-                .checked_add(bytes)
-                .is_none_or(|total| total > MAX_ARRAY_PAYLOAD_BYTES)
-        {
+        if length > kind.element_limit(self.heap_limits) || gc::array_under_pressure(self, bytes) {
             return Err(ExecutionError::ArrayLimitExceeded);
         }
-        if self.objects.len() >= self.object_record_limit {
+        if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         self.objects
@@ -546,7 +551,7 @@ impl IntMachine {
     }
 
     pub(super) fn allocate_object(&mut self, class: ClassId) -> Result<ObjectId, ExecutionError> {
-        if self.objects.len() >= self.object_record_limit {
+        if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded);
         }
         let info = self
@@ -558,7 +563,7 @@ impl IntMachine {
         let mut next_user_slots = self
             .user_instance_field_slots_total
             .and_then(|(len, total)| (len == self.objects.len()).then_some(total));
-        if let Some(limit) = user_instance_field_slot_limit(self.object_record_limit) {
+        if let Some(limit) = self.heap_limits.instance_field_slots {
             if is_user_class {
                 let used = match next_user_slots {
                     Some(total) => total,
@@ -943,9 +948,9 @@ impl IntMachine {
         self.frame_scratch.clear();
         self.exited_sync_receivers.clear();
         self.objects = candidate.objects;
-        self.rebuild_player_objects();
+        self.rebuild_heap_accounting();
         self.next_object_id = candidate.next_object_id;
-        self.incomplete_scan_from = candidate.next_object_id;
+        self.incomplete_scan_from = 1;
         self.incomplete_clean = false;
         self.frames = candidate.frames;
         self.pending_host_call = candidate.pending_host_call;
@@ -980,6 +985,10 @@ impl IntMachine {
         let id = record.id;
         let complete = record.construction_complete;
         debug_assert!(!matches!(record.class, ClassId::User(_)));
+        self.string_bytes += record.string_bytes();
+        self.fixed_array_bytes += record.fixed_array_bytes();
+        self.record_enumeration_count +=
+            usize::from(matches!(record.body, ObjectBody::RecordEnumeration(_)));
         self.objects.push(record);
         self.consume_object_id(id);
         self.record_non_user_heap_push();
@@ -1000,6 +1009,7 @@ impl IntMachine {
             self.incomplete_scan_from = next.id.0;
         } else {
             self.incomplete_scan_from = self.next_object_id;
+            self.incomplete_clean = true;
         }
     }
 
@@ -1017,26 +1027,29 @@ impl IntMachine {
     }
 
     pub(super) fn finish_exited_frame(&mut self, returning: IntFrame) {
-        if self.has_synchronized_instance_methods
-            && is_synchronized_instance(&self.program.methods[returning.method])
-        {
+        let method = &self.program.methods[returning.method];
+        if self.has_synchronized_instance_methods && is_synchronized_instance(method) {
             if let Some(receiver) = returning.invocation_receiver {
                 self.exited_sync_receivers.push(receiver);
             }
         }
-        if self.incomplete_clean
-            && self.incomplete_scan_from < self.next_object_id
-            && (returning
+        if self.incomplete_clean && self.incomplete_scan_from < self.next_object_id {
+            // A normal constructor return either completes this receiver or
+            // returns it to the still-live delegating constructor.
+            let constructor_receiver = returning.invocation_receiver.filter(|_| method.constructor);
+            let may_be_orphaned = |&value: &Value| match value {
+                Value::Object(id) | Value::UninitializedObject(id)
+                    if Some(id) == constructor_receiver =>
+                {
+                    false
+                }
+                _ => is_incomplete_value(&self.objects, value),
+            };
+            self.incomplete_clean = !returning
                 .stack
                 .iter()
-                .any(|&v| is_incomplete_value(&self.objects, v))
-                || returning
-                    .locals
-                    .iter()
-                    .flatten()
-                    .any(|&v| is_incomplete_value(&self.objects, v)))
-        {
-            self.incomplete_clean = false;
+                .chain(returning.locals.iter().flatten())
+                .any(may_be_orphaned);
         }
         if self.frame_scratch.len() < 64
             && returning.stack.capacity() <= 256
@@ -1050,11 +1063,18 @@ impl IntMachine {
         }
     }
 
-    pub(super) fn rebuild_player_objects(&mut self) {
+    pub(super) fn rebuild_heap_accounting(&mut self) {
+        self.string_bytes = 0;
+        self.fixed_array_bytes = 0;
+        self.record_enumeration_count = 0;
         self.player_objects.clear();
         for object in &self.objects {
-            if matches!(object.body, ObjectBody::Player(_)) {
-                self.player_objects.push(object.id);
+            self.string_bytes += object.string_bytes();
+            self.fixed_array_bytes += object.fixed_array_bytes();
+            match object.body {
+                ObjectBody::Player(_) => self.player_objects.push(object.id),
+                ObjectBody::RecordEnumeration(_) => self.record_enumeration_count += 1,
+                _ => {}
             }
         }
     }
@@ -1223,7 +1243,7 @@ impl IntMachine {
             self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedMonitorTermination);
             return Step::Failed(ExecutionError::UnsupportedMonitorTermination);
         }
-        if self.objects.len() >= self.object_record_limit {
+        if self.objects.len() >= self.heap_limits.object_records {
             self.outcome = MachineOutcome::Failed(ExecutionError::ObjectLimitExceeded);
             return Step::Failed(ExecutionError::ObjectLimitExceeded);
         }
@@ -1666,7 +1686,7 @@ impl IntMachine {
             .and_then(|frame| gc::allocation_need(self, frame, None))
             .is_some_and(|need| gc::under_pressure(self, need));
         if self.outcome == MachineOutcome::Running
-            && (pressure || (!self.incomplete_clean && gc::incomplete_cleanup(self)))
+            && (pressure || (!self.incomplete_clean && gc::incomplete_cleanup(self, &[])))
         {
             match self.plan_collection(&[], &[]) {
                 Ok(plan) if plan.reclaimed > 0 && (pressure || plan.reclaims_incomplete) => {
@@ -2953,7 +2973,13 @@ impl IntMachine {
                 Op::BoxedIntegral(call) => self
                     .call_boxed_integral(call, &arguments[..count])
                     .map(Some),
-                Op::SystemCall(call) => self.call_system(call, arguments[0]),
+                Op::SystemCall(call) => self.call_system(
+                    call,
+                    arguments[0],
+                    scheduler
+                        .as_ref()
+                        .and_then(|context| context.session_services.as_deref()),
+                ),
                 _ => unreachable!(),
             };
             let value = match result {
@@ -3290,177 +3316,90 @@ impl IntMachine {
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
-        if matches!(
-            instruction.op,
-            Op::ArrayLength | Op::ArrayLoad(_) | Op::ArrayStore(_)
-        ) {
-            let operands = match instruction.op {
-                Op::ArrayLength => 1,
-                Op::ArrayLoad(_) => 2,
-                _ => 3,
-            };
-            let start = self.frames[current].stack.len() - operands;
-            let reference = self.frames[current].stack[start];
-            if reference == Value::Null {
-                return self.throw_implicit_exception(
-                    ClassId::NullPointerException,
-                    instruction.pc,
-                    owns_monitor,
-                );
+        if matches!(instruction.op, Op::ArrayLength | Op::ArrayLoad(_)) {
+            let frame = &mut self.frames[current];
+            if let Err(class) = array_access::read(&self.objects, &mut frame.stack, instruction.op)
+            {
+                return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
             }
-            let Value::Object(id) = reference else {
-                unreachable!("verified array reference")
-            };
-            let object = &heap_object(&self.objects, id).expect("live object");
-            let length = object.array_len().expect("verified array body");
-            let index = if operands > 1 {
-                let Value::Int(index) = self.frames[current].stack[start + 1] else {
-                    unreachable!("verified array index")
-                };
-                if index < 0 || index as usize >= length {
+            frame.position += 1;
+            return Step::Advanced { next_pc: self.pc() };
+        }
+        if let Op::ArrayStore(kind) = instruction.op {
+            if kind != ArrayKind::Reference {
+                let frame = &mut self.frames[current];
+                if let Err(class) =
+                    array_access::store_primitive(&mut self.objects, &mut frame.stack, kind)
+                {
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
+                }
+                frame.position += 1;
+                return Step::Advanced { next_pc: self.pc() };
+            }
+            let start = self.frames[current].stack.len() - 3;
+            let id = match self.frames[current].stack[start] {
+                Value::Object(id) => id,
+                Value::Null => {
                     return self.throw_implicit_exception(
-                        ClassId::ArrayIndexOutOfBoundsException,
+                        ClassId::NullPointerException,
                         instruction.pc,
                         owns_monitor,
                     );
                 }
-                index as usize
-            } else {
-                0
+                _ => unreachable!("verified array reference"),
             };
-            let result = match instruction.op {
-                Op::ArrayLength => Some(Value::Int(length as i32)),
-                Op::ArrayLoad(ArrayKind::Int) => match &object.body {
-                    ObjectBody::IntArray(values) => Some(Value::Int(values[index])),
-                    _ => unreachable!("verified int array"),
-                },
-                Op::ArrayLoad(ArrayKind::Byte) => match &object.body {
-                    ObjectBody::ByteArray(values) => Some(Value::Int(i32::from(values[index]))),
-                    ObjectBody::BooleanArray(values) => Some(Value::Int(i32::from(values[index]))),
-                    _ => unreachable!("verified byte array"),
-                },
-                Op::ArrayLoad(ArrayKind::Char) => match &object.body {
-                    ObjectBody::CharArray(values) => Some(Value::Int(i32::from(values[index]))),
-                    _ => unreachable!("verified char array"),
-                },
-                Op::ArrayLoad(ArrayKind::Short) => match &object.body {
-                    ObjectBody::ShortArray(values) => Some(Value::Int(i32::from(values[index]))),
-                    _ => unreachable!("verified short array"),
-                },
-                Op::ArrayLoad(ArrayKind::Long) => match &object.body {
-                    ObjectBody::LongArray(values) => Some(Value::Long(values[index])),
-                    _ => unreachable!("verified array type"),
-                },
-                Op::ArrayLoad(ArrayKind::Float) => match &object.body {
-                    ObjectBody::FloatArray(values) => Some(Value::Float(values[index])),
-                    _ => unreachable!("verified array type"),
-                },
-                Op::ArrayLoad(ArrayKind::Double) => match &object.body {
-                    ObjectBody::DoubleArray(values) => Some(Value::Double(values[index])),
-                    _ => unreachable!("verified array type"),
-                },
-                Op::ArrayLoad(ArrayKind::Reference) => match &object.body {
-                    ObjectBody::ReferenceArray(values) => Some(if values[index].0 == 0 {
-                        Value::Null
-                    } else {
-                        Value::Object(values[index])
-                    }),
-                    _ => unreachable!("verified reference array"),
-                },
-                Op::ArrayStore(kind) => {
-                    if kind == ArrayKind::Reference {
-                        let reference = self.frames[current].stack[start + 2];
-                        let component = self
-                            .program
-                            .class_environment
-                            .reference_component(object.class)
-                            .expect("verified reference array");
-                        if !runtime_value_assignable(
-                            reference,
-                            ValueType::Reference(component),
-                            &self.program.class_environment,
-                            &self.objects,
-                        ) {
-                            return self.throw_implicit_exception(
-                                ClassId::ArrayStoreException,
-                                instruction.pc,
-                                owns_monitor,
-                            );
-                        }
-                        let value = match reference {
-                            Value::Null => ObjectId(0),
-                            Value::Object(id) => id,
-                            _ => unreachable!("verified reference array store"),
-                        };
-                        let ObjectBody::ReferenceArray(values) =
-                            &mut heap_object_mut(&mut self.objects, id)
-                                .expect("live object")
-                                .body
-                        else {
-                            unreachable!("verified reference array")
-                        };
-                        let previous = values[index];
-                        values[index] = value;
-                        if self.incomplete_clean
-                            && self.incomplete_scan_from < self.next_object_id
-                            && previous.0 != 0
-                            && heap_object(&self.objects, previous)
-                                .is_some_and(|object| !object.construction_complete)
-                        {
-                            self.incomplete_clean = false;
-                        }
-                    } else {
-                        let body = &mut heap_object_mut(&mut self.objects, id)
-                            .expect("live object")
-                            .body;
-                        let value = self.frames[current].stack[start + 2];
-                        match (kind, body, value) {
-                            (ArrayKind::Int, ObjectBody::IntArray(values), Value::Int(value)) => {
-                                values[index] = value
-                            }
-                            (ArrayKind::Byte, ObjectBody::ByteArray(values), Value::Int(value)) => {
-                                values[index] = value as i8
-                            }
-                            (
-                                ArrayKind::Byte,
-                                ObjectBody::BooleanArray(values),
-                                Value::Int(value),
-                            ) => values[index] = value & 1 != 0,
-                            (ArrayKind::Char, ObjectBody::CharArray(values), Value::Int(value)) => {
-                                values[index] = value as u16
-                            }
-                            (
-                                ArrayKind::Short,
-                                ObjectBody::ShortArray(values),
-                                Value::Int(value),
-                            ) => values[index] = value as i16,
-                            (
-                                ArrayKind::Long,
-                                ObjectBody::LongArray(values),
-                                Value::Long(value),
-                            ) => values[index] = value,
-                            (
-                                ArrayKind::Float,
-                                ObjectBody::FloatArray(values),
-                                Value::Float(value),
-                            ) => values[index] = value,
-                            (
-                                ArrayKind::Double,
-                                ObjectBody::DoubleArray(values),
-                                Value::Double(value),
-                            ) => values[index] = value,
-                            _ => unreachable!("verified typed array"),
-                        }
-                    }
-                    None
-                }
-                _ => unreachable!(),
+            let object_index = object_index(&self.objects, id).expect("live array");
+            let object = &self.objects[object_index];
+            let length = object.array_len().expect("verified array body");
+            let Value::Int(index) = self.frames[current].stack[start + 1] else {
+                unreachable!("verified array index");
             };
+            let index = index as usize;
+            if index >= length {
+                return self.throw_implicit_exception(
+                    ClassId::ArrayIndexOutOfBoundsException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            let reference = self.frames[current].stack[start + 2];
+            let component = self
+                .program
+                .class_environment
+                .reference_component(object.class)
+                .expect("verified reference array");
+            if !runtime_value_assignable(
+                reference,
+                ValueType::Reference(component),
+                &self.program.class_environment,
+                &self.objects,
+            ) {
+                return self.throw_implicit_exception(
+                    ClassId::ArrayStoreException,
+                    instruction.pc,
+                    owns_monitor,
+                );
+            }
+            let value = match reference {
+                Value::Null => ObjectId(0),
+                Value::Object(id) => id,
+                _ => unreachable!("verified reference array store"),
+            };
+            let ObjectBody::ReferenceArray(values) = &mut self.objects[object_index].body else {
+                unreachable!("verified reference array")
+            };
+            let previous = values[index];
+            values[index] = value;
+            if self.incomplete_clean
+                && self.incomplete_scan_from < self.next_object_id
+                && previous.0 != 0
+                && heap_object(&self.objects, previous)
+                    .is_some_and(|object| !object.construction_complete)
+            {
+                self.incomplete_clean = false;
+            }
             let frame = &mut self.frames[current];
             frame.stack.truncate(start);
-            if let Some(value) = result {
-                frame.stack.push(value);
-            }
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
@@ -3519,6 +3458,19 @@ impl IntMachine {
         let frame = &mut self.frames[current];
         frame.position += 1;
         match instruction.op {
+            Op::ArrayLength | Op::ArrayLoad(_) => {
+                if array_access::read(objects, &mut frame.stack, op).is_err() {
+                    frame.position -= 1;
+                    return false;
+                }
+            }
+            Op::ArrayStore(kind) if kind != ArrayKind::Reference => {
+                if array_access::store_primitive(&mut self.objects, &mut frame.stack, kind).is_err()
+                {
+                    frame.position -= 1;
+                    return false;
+                }
+            }
             Op::Math(call) => {
                 let start = frame.stack.len() - call.arity();
                 let value = call.evaluate(&frame.stack[start..]);

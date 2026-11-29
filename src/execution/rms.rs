@@ -185,7 +185,7 @@ impl IntMachine {
                         })?;
                     elements.push(id);
                 }
-                if self.objects.len() >= self.object_record_limit {
+                if self.objects.len() >= self.heap_limits.object_records {
                     return Err(ExecutionError::ObjectLimitExceeded.into());
                 }
                 self.objects
@@ -403,7 +403,7 @@ impl IntMachine {
                 .ok_or(RmsFault::Guest(ClassId::RecordStoreException))?;
             return Ok(id);
         }
-        if self.objects.len() >= self.object_record_limit {
+        if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         self.objects

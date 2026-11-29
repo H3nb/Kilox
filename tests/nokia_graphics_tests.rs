@@ -20,6 +20,45 @@ fn layout(offset: i32, scanlength: i32) -> RgbLayout {
 }
 
 #[test]
+fn fills_a_translucent_polygon_in_one_pass_and_keeps_its_concavity() {
+    let mut surface = Surface::new(5, 5, 0xff00_0000).unwrap();
+    let mut state = GraphicsState::new(&surface);
+    let mut graphics = Graphics::bind(&mut surface, &mut state).unwrap();
+    let points = [(0, 0), (5, 0), (5, 2), (2, 2), (2, 5), (0, 5)];
+    graphics
+        .fill_nokia_polygon(&points.map(|(x, y)| Point { x, y }), 0x80ff_ffff)
+        .unwrap();
+    for (y, row) in surface.pixels().chunks_exact(5).enumerate() {
+        for (x, &pixel) in row.iter().enumerate() {
+            let expected = if x <= 2 || y <= 2 {
+                0xff80_8080
+            } else {
+                0xff00_0000
+            };
+            assert_eq!(pixel, expected, "pixel ({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn polygon_uses_even_odd_fill_for_self_intersection_and_preserves_the_clip() {
+    let mut surface = Surface::new(6, 6, 0xff00_0000).unwrap();
+    let mut state = GraphicsState::new(&surface);
+    let mut graphics = Graphics::bind(&mut surface, &mut state).unwrap();
+    graphics.state_mut().set_clip(area(1, 1, 4, 4));
+    let points = [(0, 0), (6, 6), (0, 6), (6, 0), (0, 0)];
+    graphics
+        .fill_nokia_polygon(&points.map(|(x, y)| Point { x, y }), 0xffff_ffff)
+        .unwrap();
+    let pixel = |x: usize, y: usize| surface.pixels()[y * 6 + x];
+    assert_eq!(pixel(2, 1), 0xffff_ffff);
+    assert_eq!(pixel(2, 3), 0xff00_0000);
+    assert_eq!(pixel(3, 3), 0xffff_ffff);
+    assert_eq!(pixel(3, 4), 0xffff_ffff);
+    assert_eq!(pixel(2, 5), 0xff00_0000);
+}
+
+#[test]
 fn nokia_argb_state_is_shared_and_lcdui_color_setters_restore_opacity() {
     let mut target = Surface::new(5, 1, 0xff00_00ff).unwrap();
     let mut state = GraphicsState::new(&target);

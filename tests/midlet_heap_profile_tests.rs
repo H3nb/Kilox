@@ -2,7 +2,9 @@
 
 use kilox::{
     execution::{ExecutionError, SchedulerRunStop, SchedulerStep, Value},
-    session::{MidletError, MidletFault, MidletHeapProfile, MidletRuntime, MidletState},
+    session::{
+        MidletError, MidletFault, MidletHeapProfile, MidletLimits, MidletRuntime, MidletState,
+    },
     surface::Surface,
 };
 use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::SystemTime};
@@ -68,6 +70,36 @@ fn launch(entry: &[u8], profile: MidletHeapProfile) -> MidletRuntime<'static> {
 fn construct(vm: &mut MidletRuntime<'_>) {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Paused));
+}
+
+#[test]
+fn checkpoint_layout_is_independent_of_the_host_object_budget() {
+    let mut limits = MidletLimits::from(MidletHeapProfile::Large);
+    limits.heap.object_records = 512;
+    let launch = |limits| {
+        MidletRuntime::new_with_limits(
+            package(),
+            OVERFLOW_CLASS,
+            Surface::new(1, 1, 0).unwrap(),
+            limits,
+        )
+        .unwrap()
+    };
+    let mut source = launch(limits);
+    construct(&mut source);
+    start_to_completion(&mut source);
+    assert_eq!(retained_nodes(&source, OVERFLOW_CLASS), 300);
+    let saved = source.checkpoint().unwrap();
+
+    limits.heap.object_records = 640;
+    let mut larger = launch(limits);
+    larger.restore_checkpoint(&saved).unwrap();
+    assert_eq!(retained_nodes(&larger, OVERFLOW_CLASS), 300);
+    assert_eq!(larger.checkpoint().unwrap(), saved);
+
+    limits.heap.object_records = 256;
+    let mut smaller = launch(limits);
+    assert!(smaller.restore_checkpoint(&saved).is_err());
 }
 
 fn start_to_completion(vm: &mut MidletRuntime<'_>) -> usize {
@@ -200,7 +232,7 @@ fn expanded_heap_collects_and_restores_more_than_64_retained_records() {
 
 #[test]
 fn large_profile_checkpoints_a_300_object_graph_and_rejects_other_profiles() {
-    assert_eq!(MidletHeapProfile::Large.max_object_records(), 4_096);
+    assert_eq!(MidletHeapProfile::Large.max_object_records(), 32_768);
     assert_eq!(
         MidletHeapProfile::Large.max_user_instance_field_slots(),
         Some(262_144)

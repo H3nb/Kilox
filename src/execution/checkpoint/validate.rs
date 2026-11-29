@@ -161,7 +161,7 @@ pub(in crate::execution) fn validate_checkpoint_state(
         return Err(CheckpointError::UnsupportedState);
     }
 
-    validate_object_graph(program, static_fields, objects, DEFAULT_HEAP_OBJECT_RECORDS)?;
+    validate_object_graph(program, static_fields, objects, MidletHeapLimits::default())?;
     if java_thread::uses(program)
         && objects.iter().any(|object| {
             java_thread::state(program, objects, object.id)
@@ -482,7 +482,7 @@ pub(in crate::execution) enum SchedulerRequestedFact {
 pub(in crate::execution) fn validate_scheduler_checkpoint_state(
     program: &IntProgram,
     identity: &ProgramIdentity,
-    object_record_limit: usize,
+    heap_limits: MidletHeapLimits,
     state: SchedulerCheckpointState<'_>,
 ) -> Result<(), CheckpointError> {
     let SchedulerCheckpointState {
@@ -506,8 +506,8 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
         || program.entries.len() != identity.launch_entries.len()
         || contexts.len() < program.entries.len()
         || contexts.len() > MAX_THREADS
-        || objects.len() > object_record_limit
-        || monitors.len() != object_record_limit
+        || objects.len() > heap_limits.object_records
+        || monitors.len() != heap_limits.object_records
         || program.methods.len() > checkpoint_method_limit(program)
         || program.fields.len() > program.class_environment.bundle_limits().fields
         || program
@@ -537,7 +537,7 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
         }
     }
 
-    validate_object_graph(program, static_fields, objects, object_record_limit)?;
+    validate_object_graph(program, static_fields, objects, heap_limits)?;
     ui::validate(ui, program, objects, contexts, next_thread_id)?;
     media::validate_callbacks(objects, contexts, program)?;
     if let Some(constructor) = launch_constructor {
@@ -1587,14 +1587,14 @@ pub(in crate::execution) fn validate_object_graph(
     program: &IntProgram,
     static_fields: &[Value],
     objects: &[ObjectRecord],
-    object_record_limit: usize,
+    heap_limits: MidletHeapLimits,
 ) -> Result<(), CheckpointError> {
     if objects.first().is_some_and(|object| object.id.0 == 0)
         || objects.windows(2).any(|pair| pair[0].id.0 >= pair[1].id.0)
     {
         return Err(CheckpointError::InvalidObjectGraph);
     }
-    if let Some(limit) = user_instance_field_slot_limit(object_record_limit) {
+    if let Some(limit) = heap_limits.instance_field_slots {
         if user_instance_field_slots(objects).ok_or(CheckpointError::InvalidObjectGraph)? > limit {
             return Err(CheckpointError::InputTooLarge);
         }
@@ -1803,7 +1803,7 @@ pub(in crate::execution) fn validate_object_graph(
                         .array_bytes()
                         .ok_or(CheckpointError::InvalidObjectGraph)?,
                 )
-                .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
+                .filter(|total| *total <= heap_limits.array_bytes)
                 .ok_or(CheckpointError::InputTooLarge)?;
             continue;
         }
@@ -1830,7 +1830,7 @@ pub(in crate::execution) fn validate_object_graph(
                 object,
                 objects,
                 &mut image_bytes,
-                lcdui::image_payload_limit(object_record_limit),
+                heap_limits.image_bytes,
                 features.fonts,
             )?;
             continue;
@@ -1863,7 +1863,7 @@ pub(in crate::execution) fn validate_object_graph(
                     length
                         > ArrayKind::of_class(object.class)
                             .expect("validated array class")
-                            .element_limit(object_record_limit)
+                            .element_limit(heap_limits)
                 })
             {
                 return Err(CheckpointError::InvalidObjectGraph);
@@ -1874,7 +1874,7 @@ pub(in crate::execution) fn validate_object_graph(
                         .array_bytes()
                         .ok_or(CheckpointError::InvalidObjectGraph)?,
                 )
-                .filter(|total| *total <= MAX_ARRAY_PAYLOAD_BYTES)
+                .filter(|total| *total <= heap_limits.array_bytes)
                 .ok_or(CheckpointError::InputTooLarge)?;
             if let ObjectBody::ReferenceArray(values) = &object.body {
                 let component = program

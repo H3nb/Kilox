@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Synchronous LCDUI image bindings on the VM-owned heap.
 
+#[cfg(test)]
+use super::LARGE_MIDLET_HEAP_OBJECT_RECORDS;
 use super::{
     heap_object, object_index, ClassEnvironment, ClassId, ExecutionError, GraphicsTarget,
     HeapDecodeBudget, IntMachine, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
-    LARGE_MIDLET_HEAP_OBJECT_RECORDS,
 };
 use crate::graphics::{
     image::{ImageRegionCopyError, PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
@@ -13,17 +14,6 @@ use crate::graphics::{
 };
 use crate::surface::{Point, SurfaceError, MAX_PIXELS};
 use std::borrow::Cow;
-
-const DEFAULT_IMAGE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
-const LARGE_IMAGE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
-
-pub(super) fn image_payload_limit(object_record_limit: usize) -> usize {
-    if object_record_limit == LARGE_MIDLET_HEAP_OBJECT_RECORDS {
-        LARGE_IMAGE_PAYLOAD_BYTES
-    } else {
-        DEFAULT_IMAGE_PAYLOAD_BYTES
-    }
-}
 
 // Graphics width is nonzero and bounded by MAX_PIXELS. Reserve its high bit
 // for dotted strokes so previously encoded widths still describe solid state.
@@ -818,7 +808,7 @@ impl IntMachine {
     }
 
     pub(super) fn reserve_lcdui_object(&mut self) -> Result<(), LcduiFault> {
-        if self.objects.len() >= self.object_record_limit {
+        if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
         self.available_object_id()?;
@@ -860,7 +850,7 @@ impl IntMachine {
             .ok_or(ExecutionError::ImageLimitExceeded)?;
         if used
             .checked_add(pixels as usize * 4)
-            .is_none_or(|total| total > image_payload_limit(self.object_record_limit))
+            .is_none_or(|total| total > self.heap_limits.image_bytes)
         {
             return Err(ExecutionError::ImageLimitExceeded.into());
         }
@@ -1390,7 +1380,7 @@ pub(super) fn decode_body(
             budget.image_bytes = budget
                 .image_bytes
                 .checked_add(bytes)
-                .filter(|total| *total <= image_payload_limit(budget.object_record_limit))
+                .filter(|total| *total <= budget.heap_limits.image_bytes)
                 .ok_or(CheckpointError::InputTooLarge)?;
             let raw = reader.take(bytes)?;
             if mutable && raw.as_chunks::<4>().0.iter().any(|pixel| pixel[0] != 255) {
@@ -1667,9 +1657,10 @@ mod tests {
             DEFAULT_HEAP_OBJECT_RECORDS,
             LARGE_MIDLET_HEAP_OBJECT_RECORDS,
         ] {
+            let heap_limits = super::super::test_heap_limits(object_record_limit);
             let mut budget = HeapDecodeBudget {
-                object_record_limit,
-                image_bytes: image_payload_limit(object_record_limit) - 4,
+                heap_limits,
+                image_bytes: heap_limits.image_bytes - 4,
                 ..HeapDecodeBudget::default()
             };
             assert_eq!(

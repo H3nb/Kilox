@@ -69,3 +69,20 @@ The prototype accumulated 91 `*_RUNTIME_VERSION` checkpoint constants tied to fe
 | --- | --- | --- |
 | `kilox-vm` & `kilox-midp` | Bytecode frames, heap/GC, virtual clock, logical ARGB framebuffer (`Surface`), logical UI state, virtual audio PCM buffers, RMS records | OS windows, GPU textures, native audio handles, OS threads/sockets |
 | Host (`kilox-desktop`, future mobile) | Windowing & scaling, keyboard/touch mapping, audio device output, disk persistence for RMS, optional network/platform prompts | Direct mutable pointers into VM internals |
+
+Desktop samples the completed display raster through `HeadlessSession::presented_surface`.
+During a Canvas paint this returns the previous completed raster, while the VM continues
+to draw to its logical surface. The desktop frame rate sets the cadence of window
+updates. Guest clocks advance from elapsed host time, and a guest timer can resume
+execution between window updates.
+
+Desktop reports Sony Ericsson K800i system properties by default.
+Use `--device generic` to select the original Kilox identity.
+The device profile is selected by the host before launch or checkpoint restore.
+
+The guest heap grows as objects are allocated. Hosts supply package and heap
+budgets through `MidletLimits`. Desktop uses `large` as its compatibility preset
+and can override the object, array, image, and instance-field budgets with the
+`--heap-*` options. The `--jar-*` options govern archive input and expansion
+independently of the heap. The existing checkpoint format uses the selected
+profile to identify its layout and checks restored data against the host budget.

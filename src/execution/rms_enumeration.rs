@@ -1450,7 +1450,7 @@ impl IntMachine {
         {
             return Err(Fault::Guest(ClassId::RecordStoreException));
         }
-        if self.objects.len() >= self.object_record_limit {
+        if self.objects.len() >= self.heap_limits.object_records {
             return Err(Fault::Host(ExecutionError::ObjectLimitExceeded));
         }
         self.objects
