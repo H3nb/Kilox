@@ -496,6 +496,7 @@ dependencies = [
  "kilox-classfile",
  "kilox-graphics",
  "kilox-host",
+ "miniz_oxide 0.9.1",
  "png",
  "rawzip",
  "sha2",

@@ -729,6 +729,47 @@ fn draw_batch_with_runtime(
     Ok(None)
 }
 
+const MAX_M3G_INFLATE_BYTES: usize = 16 * 1024 * 1024;
+
+pub(super) fn zlib_inflate(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let src_val = local_value(machine, frame_index, 0)?;
+    let offset = local_int(machine, frame_index, 1)?;
+    let len = local_int(machine, frame_index, 2)?;
+    let expected = local_int(machine, frame_index, 3)?;
+    if src_val == Value::Null || offset < 0 || len <= 0 || expected < 0 {
+        return Err(LcduiFault::Guest(ClassId::IoException));
+    }
+    let offset = offset as usize;
+    let len = len as usize;
+    let limit = (expected as usize).clamp(1, MAX_M3G_INFLATE_BYTES);
+
+    let compressed: Vec<u8> = {
+        let src = byte_array_slice(machine, src_val)?;
+        let Some(end) = offset.checked_add(len) else {
+            return Err(LcduiFault::Guest(ClassId::IoException));
+        };
+        if end > src.len() {
+            return Err(LcduiFault::Guest(ClassId::IoException));
+        }
+        src[offset..end].iter().map(|&b| b as u8).collect()
+    };
+
+    let inflated = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&compressed, limit)
+        .map_err(|_| LcduiFault::Guest(ClassId::IoException))?;
+
+    let arr_id = machine.allocate_array(ClassId::ByteArray, inflated.len())?;
+    let idx = object_index(&machine.objects, arr_id).ok_or(ExecutionError::InvalidHeapState)?;
+    if let ObjectBody::ByteArray(dst) = &mut machine.objects[idx].body {
+        for (slot, byte) in dst.iter_mut().zip(inflated) {
+            *slot = byte as i8;
+        }
+    }
+    Ok(Some(Value::Object(arr_id)))
+}
+
 fn map_texture_format(m3g_fmt: i32) -> Option<TextureFormat3d> {
     match m3g_fmt {
         M3G_IMAGE_ALPHA => Some(TextureFormat3d::Alpha8),

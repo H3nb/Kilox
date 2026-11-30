@@ -322,7 +322,7 @@ public class Graphics3D {
         if (boundTarget == null || camera == null) {
             throw new IllegalStateException();
         }
-        if (!(node instanceof Mesh) && !(node instanceof Group)) {
+        if (!(node instanceof Mesh) && !(node instanceof Group) && !(node instanceof Sprite3D)) {
             throw new IllegalArgumentException();
         }
         Transform rootTransform = transform != null ? new Transform(transform) : new Transform();
@@ -358,17 +358,17 @@ public class Graphics3D {
         int camScope = camera.getScope();
         // Collect render items into flat parallel arrays (avoids inner-class .class files).
         int cap = 16;
-        Mesh[] meshes = new Mesh[cap];
+        Node[] nodes = new Node[cap];
         int[] submeshIndices = new int[cap];
         Transform[] transforms = new Transform[cap];
         int[] layers = new int[cap];
         float[] alphas = new float[cap];
         int[] countBox = new int[] { 0 };
 
-        Object[] arrays = new Object[] { meshes, submeshIndices, transforms, layers, alphas };
+        Object[] arrays = new Object[] { nodes, submeshIndices, transforms, layers, alphas };
         collectRenderItems(root, rootTransform, rootAlpha * root.getAlphaFactor(), camScope, arrays, countBox);
 
-        meshes = (Mesh[]) arrays[0];
+        nodes = (Node[]) arrays[0];
         submeshIndices = (int[]) arrays[1];
         transforms = (Transform[]) arrays[2];
         layers = (int[]) arrays[3];
@@ -377,21 +377,21 @@ public class Graphics3D {
 
         // Stable insertion sort by Appearance.getLayer() ascending (-63..63).
         for (int i = 1; i < count; i++) {
-            Mesh km = meshes[i];
+            Node kn = nodes[i];
             int ksi = submeshIndices[i];
             Transform kt = transforms[i];
             int kl = layers[i];
             float ka = alphas[i];
             int j = i - 1;
             while (j >= 0 && layers[j] > kl) {
-                meshes[j + 1] = meshes[j];
+                nodes[j + 1] = nodes[j];
                 submeshIndices[j + 1] = submeshIndices[j];
                 transforms[j + 1] = transforms[j];
                 layers[j + 1] = layers[j];
                 alphas[j + 1] = alphas[j];
                 j--;
             }
-            meshes[j + 1] = km;
+            nodes[j + 1] = kn;
             submeshIndices[j + 1] = ksi;
             transforms[j + 1] = kt;
             layers[j + 1] = kl;
@@ -399,20 +399,97 @@ public class Graphics3D {
         }
 
         for (int i = 0; i < count; i++) {
-            Mesh mesh = meshes[i];
-            int sub = submeshIndices[i];
-            Appearance app = mesh.getAppearance(sub);
-            if (app != null) {
-                renderInternal(
-                    mesh.getVertexBuffer(),
-                    mesh.getIndexBuffer(sub),
-                    app,
-                    transforms[i],
-                    mesh.getScope(),
-                    alphas[i]
-                );
+            Node item = nodes[i];
+            if (item instanceof Mesh) {
+                Mesh mesh = (Mesh) item;
+                int sub = submeshIndices[i];
+                Appearance app = mesh.getAppearance(sub);
+                if (app != null) {
+                    VertexBuffer vb = mesh instanceof SkinnedMesh
+                        ? ((SkinnedMesh) mesh).evaluateSkinnedBuffer()
+                        : (mesh instanceof MorphingMesh
+                            ? ((MorphingMesh) mesh).evaluateMorphedBuffer()
+                            : mesh.getVertexBuffer());
+                    renderInternal(
+                        vb,
+                        mesh.getIndexBuffer(sub),
+                        app,
+                        transforms[i],
+                        mesh.getScope(),
+                        alphas[i]
+                    );
+                }
+            } else if (item instanceof Sprite3D) {
+                renderSprite3D((Sprite3D) item, transforms[i], alphas[i]);
             }
         }
+    }
+
+    private void renderSprite3D(Sprite3D sprite, Transform spriteToWorld, float alpha) {
+        Appearance app = sprite.getAppearance();
+        Image2D img = sprite.getImage();
+        if (app == null || img == null || sprite.getCropWidth() == 0 || sprite.getCropHeight() == 0) {
+            return;
+        }
+        // Transform sprite origin into eye space.
+        Transform mv = new Transform(invCameraTransform);
+        mv.postMultiply(spriteToWorld);
+        float[] origin = new float[] { 0.0f, 0.0f, 0.0f, 1.0f };
+        mv.transform(origin);
+        float halfW = 0.5f;
+        float halfH = 0.5f;
+        if (sprite.isScaled()) {
+            float[] sx = new float[] { 1.0f, 0.0f, 0.0f, 0.0f };
+            float[] sy = new float[] { 0.0f, 1.0f, 0.0f, 0.0f };
+            mv.transform(sx);
+            mv.transform(sy);
+            halfW = 0.5f * (float) Math.sqrt((double) sx[0] * sx[0] + (double) sx[1] * sx[1] + (double) sx[2] * sx[2]);
+            halfH = 0.5f * (float) Math.sqrt((double) sy[0] * sy[0] + (double) sy[1] * sy[1] + (double) sy[2] * sy[2]);
+        }
+
+        // Build eye-space camera-facing billboard quad.
+        VertexArray pos = new VertexArray(4, 3, 2);
+        pos.set(0, 4, new short[] {
+            -1000, -1000, 0,
+             1000, -1000, 0,
+            -1000,  1000, 0,
+             1000,  1000, 0
+        });
+        VertexArray uv = new VertexArray(4, 2, 2);
+        float iw = (float) img.getWidth();
+        float ih = (float) img.getHeight();
+        float u0 = (float) sprite.getCropX() / iw;
+        float v0 = (float) sprite.getCropY() / ih;
+        float u1 = (float) (sprite.getCropX() + sprite.getCropWidth()) / iw;
+        float v1 = (float) (sprite.getCropY() + sprite.getCropHeight()) / ih;
+        uv.set(0, 4, new short[] {
+            (short) (u0 * 10000.0f), (short) (v1 * 10000.0f),
+            (short) (u1 * 10000.0f), (short) (v1 * 10000.0f),
+            (short) (u0 * 10000.0f), (short) (v0 * 10000.0f),
+            (short) (u1 * 10000.0f), (short) (v0 * 10000.0f)
+        });
+        VertexBuffer vb = new VertexBuffer();
+        vb.setPositions(pos, 0.001f, null);
+        vb.setTexCoords(0, uv, 0.0001f, null);
+        vb.setDefaultColor(0xffffffff);
+
+        // Construct camera-aligned world transform: cameraTransform * T(origin) * S(halfW, halfH, 1).
+        Transform billboardWorld = new Transform(cameraTransform);
+        billboardWorld.postTranslate(origin[0], origin[1], origin[2]);
+        billboardWorld.postScale(halfW, halfH, 1.0f);
+
+        Appearance billboardApp = (Appearance) app.duplicate();
+        Texture2D tex = new Texture2D(img);
+        tex.setBlending(Texture2D.FUNC_REPLACE);
+        tex.setWrapping(Texture2D.WRAP_CLAMP, Texture2D.WRAP_CLAMP);
+        billboardApp.setTexture(0, tex);
+        billboardApp.setMaterial(null);
+        PolygonMode pm = new PolygonMode();
+        pm.setCulling(PolygonMode.CULL_NONE);
+        billboardApp.setPolygonMode(pm);
+
+        TriangleStripArray quad = new TriangleStripArray(0, new int[] { 4 });
+        renderInternal(vb, quad, billboardApp, billboardWorld, sprite.getScope(), alpha);
     }
 
     private void collectRenderItems(
@@ -434,33 +511,13 @@ public class Graphics3D {
                 if (app == null) {
                     continue;
                 }
-                int idx = countBox[0];
-                Mesh[] meshes = (Mesh[]) arrays[0];
-                if (idx == meshes.length) {
-                    int nextCap = meshes.length * 2;
-                    Mesh[] nm = new Mesh[nextCap];
-                    int[] ns = new int[nextCap];
-                    Transform[] nt = new Transform[nextCap];
-                    int[] nl = new int[nextCap];
-                    float[] na = new float[nextCap];
-                    System.arraycopy(meshes, 0, nm, 0, idx);
-                    System.arraycopy((int[]) arrays[1], 0, ns, 0, idx);
-                    System.arraycopy((Transform[]) arrays[2], 0, nt, 0, idx);
-                    System.arraycopy((int[]) arrays[3], 0, nl, 0, idx);
-                    System.arraycopy((float[]) arrays[4], 0, na, 0, idx);
-                    arrays[0] = nm;
-                    arrays[1] = ns;
-                    arrays[2] = nt;
-                    arrays[3] = nl;
-                    arrays[4] = na;
-                    meshes = nm;
-                }
-                meshes[idx] = mesh;
-                ((int[]) arrays[1])[idx] = s;
-                ((Transform[]) arrays[2])[idx] = nodeToWorld;
-                ((int[]) arrays[3])[idx] = app.getLayer();
-                ((float[]) arrays[4])[idx] = alpha;
-                countBox[0] = idx + 1;
+                appendRenderItem(mesh, s, nodeToWorld, app.getLayer(), alpha, arrays, countBox);
+            }
+        } else if (node instanceof Sprite3D) {
+            Sprite3D sprite = (Sprite3D) node;
+            Appearance app = sprite.getAppearance();
+            if (app != null) {
+                appendRenderItem(sprite, 0, nodeToWorld, app.getLayer(), alpha, arrays, countBox);
             }
         } else if (node instanceof Group) {
             Group group = (Group) node;
@@ -477,6 +534,44 @@ public class Graphics3D {
                 collectRenderItems(child, childToWorld, alpha * child.getAlphaFactor(), camScope, arrays, countBox);
             }
         }
+    }
+
+    private static void appendRenderItem(
+        Node node,
+        int submeshIndex,
+        Transform nodeToWorld,
+        int layer,
+        float alpha,
+        Object[] arrays,
+        int[] countBox
+    ) {
+        int idx = countBox[0];
+        Node[] nodes = (Node[]) arrays[0];
+        if (idx == nodes.length) {
+            int nextCap = nodes.length * 2;
+            Node[] nn = new Node[nextCap];
+            int[] ns = new int[nextCap];
+            Transform[] nt = new Transform[nextCap];
+            int[] nl = new int[nextCap];
+            float[] na = new float[nextCap];
+            System.arraycopy(nodes, 0, nn, 0, idx);
+            System.arraycopy((int[]) arrays[1], 0, ns, 0, idx);
+            System.arraycopy((Transform[]) arrays[2], 0, nt, 0, idx);
+            System.arraycopy((int[]) arrays[3], 0, nl, 0, idx);
+            System.arraycopy((float[]) arrays[4], 0, na, 0, idx);
+            arrays[0] = nn;
+            arrays[1] = ns;
+            arrays[2] = nt;
+            arrays[3] = nl;
+            arrays[4] = na;
+            nodes = nn;
+        }
+        nodes[idx] = node;
+        ((int[]) arrays[1])[idx] = submeshIndex;
+        ((Transform[]) arrays[2])[idx] = nodeToWorld;
+        ((int[]) arrays[3])[idx] = layer;
+        ((float[]) arrays[4])[idx] = alpha;
+        countBox[0] = idx + 1;
     }
 
     public void render(VertexBuffer vertices, IndexBuffer triangles, Appearance appearance, Transform transform) {

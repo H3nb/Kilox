@@ -105,6 +105,21 @@ public abstract class Node extends Transformable {
         // Scene-graph alignment hook; full axis-constrained orientation solver wired with World/Group traversal.
     }
 
+    void applyAnimatedProperty(int property, float[] values) {
+        if (property == AnimationTrack.ALPHA && values.length >= 1) {
+            float a = values[0];
+            if (a < 0.0f) a = 0.0f;
+            if (a > 1.0f) a = 1.0f;
+            setAlphaFactor(a);
+        } else if (property == AnimationTrack.VISIBILITY && values.length >= 1) {
+            setRenderingEnable(values[0] >= 0.5f);
+        } else if (property == AnimationTrack.PICKABILITY && values.length >= 1) {
+            setPickingEnable(values[0] >= 0.5f);
+        } else {
+            super.applyAnimatedProperty(property, values);
+        }
+    }
+
     public boolean getTransformTo(Node target, Transform transform) {
         if (target == null || transform == null) {
             throw new NullPointerException();

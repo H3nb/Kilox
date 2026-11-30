@@ -201,4 +201,21 @@ public abstract class Transformable extends Object3D {
             transform.postMultiply(genericTransform);
         }
     }
+
+    void applyAnimatedProperty(int property, float[] values) {
+        if (property == AnimationTrack.TRANSLATION && values.length >= 3) {
+            setTranslation(values[0], values[1], values[2]);
+        } else if (property == AnimationTrack.SCALE) {
+            if (values.length >= 3) {
+                setScale(values[0], values[1], values[2]);
+            } else if (values.length >= 1) {
+                setScale(values[0], values[0], values[0]);
+            }
+        } else if (property == AnimationTrack.ORIENTATION && values.length >= 4) {
+            // Convert unit quaternion (qx, qy, qz, qw) to axis-angle orientation.
+            Transform r = new Transform();
+            r.postRotateQuat(values[0], values[1], values[2], values[3]);
+            extractAxisAngle(r);
+        }
+    }
 }

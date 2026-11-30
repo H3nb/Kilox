@@ -36,6 +36,7 @@ pub(super) enum NativeId {
     M3gClear,
     M3gSyncTexture,
     M3gDrawBatch,
+    M3gZlibInflate,
 }
 
 impl NativeId {
@@ -113,6 +114,9 @@ impl NativeId {
             (M3G_G3D, b"nativeDrawBatch", b"([I[F[B[S[B[S[B[B[S[B[S[I)V") => {
                 Some(Self::M3gDrawBatch)
             }
+            (b"javax/microedition/m3g/Loader", b"nativeZlibInflate", b"([BIII)[B") => {
+                Some(Self::M3gZlibInflate)
+            }
             _ => None,
         }
     }
@@ -138,6 +142,7 @@ impl NativeId {
             | Self::M3gDrawBatch => None,
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
             Self::NokiaGetAlphaComponent | Self::ResolveInputStreamEncoding => Some(ValueType::Int),
         }
     }
@@ -299,6 +304,7 @@ pub(super) fn invoke(
         NativeId::M3gClear => m3g::clear(machine, frame_index),
         NativeId::M3gSyncTexture => m3g::sync_texture(machine, frame_index),
         NativeId::M3gDrawBatch => m3g::draw_batch(machine, frame_index),
+        NativeId::M3gZlibInflate => m3g::zlib_inflate(machine, frame_index),
     }
 }
 
