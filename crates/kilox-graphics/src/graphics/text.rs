@@ -247,7 +247,7 @@ impl Graphics<'_> {
         let right = left + i64::from(clip.width);
         let stride = self.target.dimensions().0 as usize;
         let color = self.state.color;
-        let pixels = self.target.pixels_mut();
+        let pixels = self.target.pixels_mut_preserving_opacity();
         for unit in units {
             if x >= right {
                 break;

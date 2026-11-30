@@ -24,7 +24,7 @@ impl Graphics<'_> {
         let sector = ArcSector::partial(start_angle, sweep_angle);
 
         let stride = self.target.dimensions().0 as usize;
-        let pixels = self.target.pixels_mut();
+        let pixels = self.target.pixels_mut_preserving_opacity();
         let color = self.state.color;
         // Test pixel centers in the translated rectangle. Scaling the two axes
         // by the opposite diameter preserves the parametric ellipse angles.
@@ -80,7 +80,7 @@ impl Graphics<'_> {
         let xs = first_x..first_x + i64::from(area.width);
         let ys = first_y..first_y + i64::from(area.height);
         let stride = self.target.dimensions().0 as usize;
-        let pixels = self.target.pixels_mut();
+        let pixels = self.target.pixels_mut_preserving_opacity();
         let color = self.state.color;
         let stroke = self.state.stroke_style;
         let mut plot = |x: i64, y: i64| {

@@ -16,4 +16,4 @@ pub use platform::{
     PlatformRequest, PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,
 };
 pub use presentation::Presentation;
-pub use surface::{Point, Rect, Surface, SurfaceError};
+pub use surface::{ImageKey, Point, Rect, Surface, SurfaceError};

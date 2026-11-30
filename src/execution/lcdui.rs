@@ -496,14 +496,31 @@ fn encoded_image_source<'a>(
 }
 
 fn encoded_image_dimensions(source: &[i8]) -> Result<(u32, u32), LcduiFault> {
-    let source = source
-        .get(..33)
-        .ok_or_else(|| png_error(PngDecodeError::InvalidData))?;
-    let mut header = [0u8; 33];
-    for (byte, value) in header.iter_mut().zip(source) {
-        *byte = *value as u8;
+    if source.len() > MAX_ENCODED_PNG_BYTES {
+        return Err(png_error(PngDecodeError::LimitsExceeded));
     }
-    RasterImage::png_dimensions(&header).map_err(png_error)
+    // Fast-path PNG & GIF without copying the full buffer; JPEG headers may follow APP/DQT markers.
+    if source.len() >= 8
+        && source[..8]
+            .iter()
+            .map(|&b| b as u8)
+            .eq(*b"\x89PNG\r\n\x1a\n")
+    {
+        let slice = source
+            .get(..33)
+            .ok_or_else(|| png_error(PngDecodeError::InvalidData))?;
+        let mut header = [0u8; 33];
+        for (byte, value) in header.iter_mut().zip(slice) {
+            *byte = *value as u8;
+        }
+        return RasterImage::png_dimensions(&header).map_err(png_error);
+    }
+    let mut encoded = Vec::new();
+    encoded
+        .try_reserve_exact(source.len())
+        .map_err(|_| ExecutionError::AllocationFailed)?;
+    encoded.extend(source.iter().map(|&byte| byte as u8));
+    RasterImage::encoded_dimensions(&encoded).map_err(png_error)
 }
 
 fn named_image_resource<'a>(
@@ -540,7 +557,7 @@ fn named_image_decode_error(error: PngDecodeError) -> LcduiFault {
 }
 
 fn named_image_dimensions(source: &[u8]) -> Result<(u32, u32), LcduiFault> {
-    RasterImage::png_dimensions(source).map_err(named_image_decode_error)
+    RasterImage::encoded_dimensions(source).map_err(named_image_decode_error)
 }
 
 pub(super) fn named_image_allocation(
@@ -911,7 +928,7 @@ impl IntMachine {
                 .try_reserve_exact(source.len())
                 .map_err(|_| ExecutionError::AllocationFailed)?;
             encoded.extend(source.iter().map(|byte| *byte as u8));
-            let image = RasterImage::from_png(&encoded).map_err(png_error)?;
+            let image = RasterImage::from_encoded(&encoded).map_err(png_error)?;
             return Ok(Some(
                 self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
             ));
@@ -921,7 +938,7 @@ impl IntMachine {
             let (width, height) = named_image_dimensions(&encoded)?;
             self.check_image_budget(width as i32, height as i32)?;
             self.reserve_lcdui_object()?;
-            let image = RasterImage::from_png(&encoded).map_err(named_image_decode_error)?;
+            let image = RasterImage::from_encoded(&encoded).map_err(named_image_decode_error)?;
             return Ok(Some(
                 self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)),
             ));

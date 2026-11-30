@@ -357,8 +357,11 @@ impl<'a> Graphics<'a> {
     }
 
     fn require_opaque(self) -> Result<Self, GraphicsError> {
-        if self.target.pixels().iter().any(|pixel| pixel >> 24 != 255) {
-            return Err(GraphicsError::NonOpaqueTarget);
+        if !self.target.is_known_opaque() {
+            if self.target.pixels().iter().any(|pixel| pixel >> 24 != 255) {
+                return Err(GraphicsError::NonOpaqueTarget);
+            }
+            self.target.set_known_opaque(true);
         }
         Ok(self)
     }
@@ -388,7 +391,7 @@ impl<'a> Graphics<'a> {
             self.target.fill(area, color);
         } else if self.state.alpha() != 0 {
             let stride = self.target.dimensions().0 as usize;
-            let pixels = self.target.pixels_mut();
+            let pixels = self.target.pixels_mut_preserving_opacity();
             for y in 0..area.height {
                 let start = (area.origin.y as usize + y as usize) * stride + area.origin.x as usize;
                 for pixel in &mut pixels[start..start + area.width as usize] {
@@ -460,7 +463,7 @@ impl<'a> Graphics<'a> {
         let stride = self.target.dimensions().0 as usize;
         let color = self.state.color;
         let stroke = self.state.stroke_style;
-        let pixels = self.target.pixels_mut();
+        let pixels = self.target.pixels_mut_preserving_opacity();
         // Evaluate original-line samples directly, rather than restarting a
         // rasterizer at clipped endpoints. Work is bounded by the clip extent.
         for major in first..end {
@@ -589,7 +592,7 @@ impl<'a> Graphics<'a> {
         let source_stride = image.dimensions().0 as usize;
         let source_pixels = image.pixels();
         let target_stride = self.target.dimensions().0 as usize;
-        let target = self.target.pixels_mut();
+        let target = self.target.pixels_mut_preserving_opacity();
         let copy_w = area.width as usize;
         match transform {
             ImageTransform::None => {
@@ -700,7 +703,7 @@ impl<'a> Graphics<'a> {
         let source_y =
             i64::from(area.origin.y) - i64::from(region.y) - i64::from(self.state.translation.y);
         let stride = self.target.dimensions().0 as usize;
-        let target = self.target.pixels_mut();
+        let target = self.target.pixels_mut_preserving_opacity();
         let copy_w = area.width as usize;
         if process_alpha {
             for y in 0..area.height {
@@ -893,7 +896,20 @@ fn source_over(source: u32, destination: u32) -> u32 {
     if source_alpha == 255 {
         return source;
     }
-    let destination_weight = (destination >> 24) * (255 - source_alpha);
+    let dst_alpha = destination >> 24;
+    if dst_alpha == 255 {
+        // Bit-exact divisionless fast path for opaque destinations (screens & MIDP mutable images).
+        let inv = 255 - source_alpha;
+        let div255 = |sum: u32| {
+            let t = sum + 128;
+            (t + (t >> 8)) >> 8
+        };
+        let r = div255(((source >> 16) & 255) * source_alpha + ((destination >> 16) & 255) * inv);
+        let g = div255(((source >> 8) & 255) * source_alpha + ((destination >> 8) & 255) * inv);
+        let b = div255((source & 255) * source_alpha + (destination & 255) * inv);
+        return 0xff00_0000 | (r << 16) | (g << 8) | b;
+    }
+    let destination_weight = dst_alpha * (255 - source_alpha);
     let alpha_numerator = source_alpha * 255 + destination_weight;
     let mut result = ((alpha_numerator + 127) / 255) << 24;
     for shift in [0, 8, 16] {
@@ -1086,5 +1102,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(maximum.target_dimensions(), (1, 1_048_576));
+    }
+
+    #[test]
+    fn source_over_opaque_fast_path_matches_general_formula_bit_for_bit() {
+        fn general_opaque(src_ch: u32, dst_ch: u32, alpha: u32) -> u32 {
+            let dst_weight = 255 * (255 - alpha);
+            let alpha_num = alpha * 255 + dst_weight;
+            (src_ch * alpha * 255 + dst_ch * dst_weight + alpha_num / 2) / alpha_num
+        }
+
+        // Verify across the entire 0..=65025 weighted-sum range and representative triples.
+        for sum in 0..=65_025u32 {
+            let t = sum + 128;
+            let fast = (t + (t >> 8)) >> 8;
+            let exact = (sum * 255 + 32_512) / 65_025;
+            assert_eq!(fast, exact, "mismatch at weighted sum {sum}");
+        }
+        for alpha in [1u32, 2, 127, 128, 253, 254] {
+            for src_ch in [0u32, 1, 63, 127, 128, 192, 254, 255] {
+                for dst_ch in [0u32, 1, 63, 127, 128, 192, 254, 255] {
+                    let src = (alpha << 24) | (src_ch << 16) | (src_ch << 8) | src_ch;
+                    let dst = 0xff00_0000 | (dst_ch << 16) | (dst_ch << 8) | dst_ch;
+                    let actual = source_over(src, dst);
+                    let expected_ch = general_opaque(src_ch, dst_ch, alpha);
+                    let expected =
+                        0xff00_0000 | (expected_ch << 16) | (expected_ch << 8) | expected_ch;
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
     }
 }

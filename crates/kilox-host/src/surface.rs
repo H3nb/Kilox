@@ -18,6 +18,14 @@ pub struct Rect {
     pub height: u32,
 }
 
+/// Stable identity and mutation counter for any VM-owned image or texture.
+/// Renderers cache uploaded textures by `id` and refresh only when `version` changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ImageKey {
+    pub id: u32,
+    pub version: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceError {
     InvalidDimensions,
@@ -41,12 +49,21 @@ impl std::error::Error for SurfaceError {}
 ///
 /// Drawing replaces destination pixels exactly, including the alpha byte.
 /// A surface contains at most 1,048,576 pixels and has no host handles.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Surface {
     width: u32,
     height: u32,
     pixels: Box<[u32]>,
+    known_opaque: bool,
 }
+
+impl PartialEq for Surface {
+    fn eq(&self, other: &Self) -> bool {
+        self.width == other.width && self.height == other.height && self.pixels == other.pixels
+    }
+}
+
+impl Eq for Surface {}
 
 impl Surface {
     pub fn new(width: u32, height: u32, pixel: u32) -> Result<Self, SurfaceError> {
@@ -60,6 +77,7 @@ impl Surface {
             width,
             height,
             pixels: pixels.into_boxed_slice(),
+            known_opaque: (pixel >> 24) == 255,
         })
     }
 
@@ -68,10 +86,12 @@ impl Surface {
         if pixel_count(width, height)? != pixels.len() {
             return Err(SurfaceError::InvalidPixelCount);
         }
+        let known_opaque = pixels.iter().all(|&pixel| pixel >> 24 == 255);
         Ok(Self {
             width,
             height,
             pixels,
+            known_opaque,
         })
     }
 
@@ -84,7 +104,24 @@ impl Surface {
     }
 
     pub fn pixels_mut(&mut self) -> &mut [u32] {
+        self.known_opaque = false;
         &mut self.pixels
+    }
+
+    /// Mutable pixel access for callers (such as `Graphics` compositors) that
+    /// guarantee opaque destinations remain opaque (`alpha == 255`).
+    pub fn pixels_mut_preserving_opacity(&mut self) -> &mut [u32] {
+        &mut self.pixels
+    }
+
+    /// Fast-path opacity query maintained across structured `Surface` / `Graphics` writes.
+    pub fn is_known_opaque(&self) -> bool {
+        self.known_opaque
+    }
+
+    /// Marks whether every pixel is verified to have alpha == 255.
+    pub fn set_known_opaque(&mut self, opaque: bool) {
+        self.known_opaque = opaque;
     }
 
     /// Fills the intersection of the rectangle and this surface.
@@ -94,6 +131,18 @@ impl Surface {
             return;
         }
         let rows = clipped_span(rect.origin.y, rect.height, self.height);
+        if rows.is_empty() {
+            return;
+        }
+        if (pixel >> 24) != 255 {
+            self.known_opaque = false;
+        } else if columns.start == 0
+            && columns.end == self.width as usize
+            && rows.start == 0
+            && rows.end == self.height as usize
+        {
+            self.known_opaque = true;
+        }
         let stride = self.width as usize;
         for row in rows {
             let offset = row * stride;
@@ -108,6 +157,7 @@ impl Surface {
         else {
             return;
         };
+        self.known_opaque &= source.known_opaque;
         for row in 0..copy.height {
             let from = copy.source_row(row, source.width as usize);
             let to = copy.destination_row(row, self.width as usize);
@@ -224,4 +274,46 @@ fn paired_span(
         (destination + first) as usize,
         (end - first) as usize,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_opaque_tracks_mutations_without_affecting_equality() {
+        let mut opaque = Surface::new(2, 2, 0xff11_2233).unwrap();
+        assert!(opaque.is_known_opaque());
+
+        opaque.pixels_mut_preserving_opacity()[0] = 0xff44_5566;
+        assert!(opaque.is_known_opaque());
+
+        // Raw mutable access conservatively clears the fast-path flag without changing pixels.
+        let mut raw = opaque.clone();
+        raw.pixels_mut()[0] = 0xff44_5566;
+        assert!(!raw.is_known_opaque());
+        assert_eq!(raw, opaque);
+
+        // Filling the full surface with an opaque pixel restores the fast-path flag.
+        raw.fill(
+            Rect {
+                origin: Point { x: 0, y: 0 },
+                width: 2,
+                height: 2,
+            },
+            0xff00_0000,
+        );
+        assert!(raw.is_known_opaque());
+
+        // Writing a translucent pixel clears the flag.
+        raw.fill(
+            Rect {
+                origin: Point { x: 0, y: 0 },
+                width: 1,
+                height: 1,
+            },
+            0x8000_0000,
+        );
+        assert!(!raw.is_known_opaque());
+    }
 }

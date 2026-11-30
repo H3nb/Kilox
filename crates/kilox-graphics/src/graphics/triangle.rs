@@ -34,7 +34,7 @@ impl Graphics<'_> {
         let bottom =
             (a.1.max(b.1).max(c.1) + 1).min(i64::from(clip.origin.y) + i64::from(clip.height));
         let stride = self.target.dimensions().0 as usize;
-        let pixels = self.target.pixels_mut();
+        let pixels = self.target.pixels_mut_preserving_opacity();
         // Evaluate only the clipped vertex bounds. Include the original line
         // samples as well as the geometric interior, compositing their union once.
         for y in top..bottom {

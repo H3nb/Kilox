@@ -34,7 +34,7 @@ impl Graphics<'_> {
         let color = self.state.color;
         let opaque = self.state.alpha() == 255;
         let stride = self.target.dimensions().0 as usize;
-        let pixels = self.target.pixels_mut();
+        let pixels = self.target.pixels_mut_preserving_opacity();
 
         for row in 0..i64::from(area.height) {
             let y = i64::from(area.origin.y) + row;
@@ -81,7 +81,7 @@ impl Graphics<'_> {
         let first = i64::from(area.origin.x) - left;
         let end = first + i64::from(area.width);
         let stride = self.target.dimensions().0 as usize;
-        let pixels = self.target.pixels_mut();
+        let pixels = self.target.pixels_mut_preserving_opacity();
         let color = self.state.color;
         let stroke = self.state.stroke_style;
         let cut = |y| rounded_row_cut(height, arc_width, arc_height, y);

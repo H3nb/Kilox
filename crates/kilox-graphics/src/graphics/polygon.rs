@@ -47,7 +47,7 @@ impl Graphics<'_> {
         let left = i64::from(clip.origin.x);
         let right = left + i64::from(clip.width);
         let stride = self.target.dimensions().0 as usize;
-        let pixels = self.target.pixels_mut();
+        let pixels = self.target.pixels_mut_preserving_opacity();
         for y in first_y.max(top)..(last_y + 1).min(bottom) {
             crossings.clear();
             spans.clear();

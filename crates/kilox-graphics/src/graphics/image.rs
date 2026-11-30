@@ -8,14 +8,24 @@ use super::{
 };
 use crate::surface::{pixel_count, Surface, SurfaceError};
 
+mod encoded_decode;
 mod png_decode;
 pub use png_decode::{PngDecodeError, MAX_ENCODED_PNG_BYTES};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct RasterImage {
     surface: Surface,
     mutable: bool,
+    version: u64,
 }
+
+impl PartialEq for RasterImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.mutable == other.mutable && self.surface == other.surface
+    }
+}
+
+impl Eq for RasterImage {}
 
 #[derive(Debug)]
 pub enum ImageRegionCopyError {
@@ -34,6 +44,7 @@ impl RasterImage {
         Ok(Self {
             surface: Surface::new(width, height, argb)?,
             mutable: true,
+            version: 0,
         })
     }
 
@@ -80,16 +91,30 @@ impl RasterImage {
         Ok(Self {
             surface,
             mutable: false,
+            version: 0,
         })
     }
 
     /// Adopts validated pixels; guest-profile policy is checked by the codec.
     pub fn from_surface(surface: Surface, mutable: bool) -> Self {
-        Self { surface, mutable }
+        Self {
+            surface,
+            mutable,
+            version: 0,
+        }
     }
 
     pub fn is_mutable(&self) -> bool {
         self.mutable
+    }
+
+    /// Monotonic mutation counter for O(1) texture cache validation in 3D/GPU backends.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    pub fn bump_version(&mut self) {
+        self.version = self.version.wrapping_add(1);
     }
 
     /// Immutable access permits drawing this image as a source without exposing
@@ -107,6 +132,7 @@ impl RasterImage {
         if !self.mutable {
             return Err(GraphicsError::ImmutableImage);
         }
+        self.version = self.version.wrapping_add(1);
         Graphics::bind_image(&mut self.surface, state)
     }
 
@@ -119,6 +145,7 @@ impl RasterImage {
         Ok(Self {
             surface,
             mutable: false,
+            version: 0,
         })
     }
 
@@ -160,6 +187,7 @@ impl RasterImage {
         Ok(Self {
             surface,
             mutable: false,
+            version: 0,
         })
     }
 
@@ -196,6 +224,21 @@ impl RasterImage {
 mod tests {
     use super::*;
     use crate::surface::Point;
+
+    #[test]
+    fn mutable_image_tracks_version_bumps_without_breaking_pixel_equality() {
+        let mut img = RasterImage::new_mutable(4, 4).unwrap();
+        assert_eq!(img.version(), 0);
+        let mut state = GraphicsState::new(img.surface());
+        state.set_color(0x112233);
+        img.bind_graphics(&mut state)
+            .unwrap()
+            .fill_rect(region(2, 2));
+        assert_eq!(img.version(), 1);
+        let snapshot = RasterImage::from_surface(img.surface().clone(), true);
+        assert_eq!(snapshot.version(), 0);
+        assert_eq!(img, snapshot);
+    }
 
     fn region(width: i32, height: i32) -> Region {
         Region {
