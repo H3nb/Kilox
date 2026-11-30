@@ -24,6 +24,7 @@ const M3G_OVERWRITE_HINT: i32 = 16;
 pub(in crate::execution) struct M3gRuntime {
     renderer: Box<dyn Renderer3d>,
     bound_dims: Option<(u32, u32)>,
+    bound_origin: Point,
     tex_bytes: Vec<u8>,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
@@ -45,6 +46,7 @@ impl M3gRuntime {
         Self {
             renderer: Box::new(SoftwareRenderer3d::new()),
             bound_dims: None,
+            bound_origin: Point { x: 0, y: 0 },
             tex_bytes: Vec::new(),
             positions: Vec::new(),
             normals: Vec::new(),
@@ -72,15 +74,16 @@ pub(super) fn bind_target(
     let img_pixels_val = local_value(machine, frame_index, 4)?;
     let depth_buffer = local_int(machine, frame_index, 5)? != 0;
     let hints = local_int(machine, frame_index, 6)?;
-    let out_dims_val = local_value(machine, frame_index, 7)?;
+    let out_viewport_val = local_value(machine, frame_index, 7)?;
     let overwrite = (hints & M3G_OVERWRITE_HINT) != 0;
 
-    let (target, clip, initial_surface, logical_dims) = if g_val != Value::Null {
+    let (target, clip, origin, initial_surface, logical_dims) = if g_val != Value::Null {
         let g_idx = machine.lcdui_index(g_val, ClassId::Graphics)?;
-        let (target_kind, clip, dims) = match &machine.objects[g_idx].body {
+        let (target_kind, clip, origin, dims) = match &machine.objects[g_idx].body {
             ObjectBody::Graphics { target, state, .. } => (
                 target.clone(),
                 state.physical_clip(),
+                state.translation(),
                 state.target_dimensions(),
             ),
             _ => return Err(ExecutionError::InvalidHeapState.into()),
@@ -99,6 +102,7 @@ pub(super) fn bind_target(
                         height: screen_h,
                     },
                     clip,
+                    origin,
                     initial,
                     dims,
                 )
@@ -119,6 +123,7 @@ pub(super) fn bind_target(
                         height: dims.1,
                     },
                     clip,
+                    origin,
                     initial,
                     dims,
                 )
@@ -147,25 +152,32 @@ pub(super) fn bind_target(
                 width: w,
                 height: h,
             },
+            Point { x: 0, y: 0 },
             initial,
             (w, h),
         )
     };
 
+    if logical_dims.0 > 1024 || logical_dims.1 > 1024 {
+        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+    }
     let (w, h) = target.dimensions();
     {
         let rt = ensure_runtime(machine);
         rt.bound_dims = Some((w, h));
+        rt.bound_origin = origin;
         rt.renderer
             .begin_target(target, clip, depth_buffer, initial_surface.as_ref());
     }
 
-    if let Value::Object(dims_id) = out_dims_val {
-        if let Some(idx) = object_index(&machine.objects, dims_id) {
+    if let Value::Object(viewport_id) = out_viewport_val {
+        if let Some(idx) = object_index(&machine.objects, viewport_id) {
             if let ObjectBody::IntArray(arr) = &mut machine.objects[idx].body {
-                if arr.len() >= 2 {
-                    arr[0] = logical_dims.0 as i32;
-                    arr[1] = logical_dims.1 as i32;
+                if arr.len() >= 4 {
+                    arr[0] = clip.origin.x.saturating_sub(origin.x);
+                    arr[1] = clip.origin.y.saturating_sub(origin.y);
+                    arr[2] = clip.width as i32;
+                    arr[3] = clip.height as i32;
                 }
             }
         }
@@ -288,9 +300,10 @@ pub(super) fn clear(
         },
     });
 
+    let rt = ensure_runtime(machine);
     let vp = Viewport3d {
-        x: vp_x,
-        y: vp_y,
+        x: vp_x.saturating_add(rt.bound_origin.x),
+        y: vp_y.saturating_add(rt.bound_origin.y),
         width: vp_w,
         height: vp_h,
         min_depth: 0.0,
@@ -301,7 +314,7 @@ pub(super) fn clear(
         depth: clear_depth.then_some(1.0),
         background_image: bg_blit,
     };
-    ensure_runtime(machine).renderer.clear(clear_desc, vp, None);
+    rt.renderer.clear(clear_desc, vp, None);
     Ok(None)
 }
 
@@ -413,8 +426,8 @@ fn draw_batch_with_runtime(
     let alpha_thresh = f(34);
     let mut state = PipelineState3d {
         viewport: Viewport3d {
-            x: ints[0],
-            y: ints[1],
+            x: ints[0].saturating_add(rt.bound_origin.x),
+            y: ints[1].saturating_add(rt.bound_origin.y),
             width: ints[2].max(0) as u32,
             height: ints[3].max(0) as u32,
             min_depth: f(32),
@@ -757,7 +770,10 @@ pub(super) fn zlib_inflate(
     }
     let offset = offset as usize;
     let len = len as usize;
-    let limit = (expected as usize).clamp(1, MAX_M3G_INFLATE_BYTES);
+    let expected = expected as usize;
+    if expected > MAX_M3G_INFLATE_BYTES {
+        return Err(LcduiFault::Guest(ClassId::IoException));
+    }
 
     let compressed: Vec<u8> = {
         let src = byte_array_slice(machine, src_val)?;
@@ -770,8 +786,12 @@ pub(super) fn zlib_inflate(
         src[offset..end].iter().map(|&b| b as u8).collect()
     };
 
-    let inflated = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&compressed, limit)
-        .map_err(|_| LcduiFault::Guest(ClassId::IoException))?;
+    let inflated =
+        miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&compressed, expected.max(1))
+            .map_err(|_| LcduiFault::Guest(ClassId::IoException))?;
+    if inflated.len() != expected {
+        return Err(LcduiFault::Guest(ClassId::IoException));
+    }
 
     let arr_id = machine.allocate_array(ClassId::ByteArray, inflated.len())?;
     let idx = object_index(&machine.objects, arr_id).ok_or(ExecutionError::InvalidHeapState)?;

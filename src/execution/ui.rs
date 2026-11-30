@@ -1266,6 +1266,7 @@ impl IntMachine {
     pub(super) fn service_repaints_pending(
         &self,
         arguments: &[Value],
+        context: Option<u64>,
     ) -> Result<Option<ObjectId>, LcduiFault> {
         let receiver = self.ui_object(arguments[0], ClassId::Canvas)?;
         let ui = self
@@ -1275,7 +1276,10 @@ impl IntMachine {
         let canvas = ui
             .canvas(receiver)
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
-        Ok((canvas.shown && canvas.dirty.is_some()).then_some(receiver))
+        let painting = ui.active.is_some_and(|active| {
+            active.kind == 2 && active.displayable == receiver && Some(active.context) != context
+        });
+        Ok((canvas.shown && (canvas.dirty.is_some() || painting)).then_some(receiver))
     }
 
     pub(super) fn queue_service_repaints(
@@ -1298,18 +1302,62 @@ impl IntMachine {
         {
             return Err(ExecutionError::InvalidHeapState);
         }
+        let waiter = UiServiceWaiter { context, canvas };
+        if ui
+            .canvas(canvas)
+            .is_some_and(|canvas| canvas.dirty.is_none())
+        {
+            let active = ui.active.ok_or(ExecutionError::InvalidHeapState)?;
+            // The repaint was already dispatched. Wait for the outer paint to finish
+            // without taking responsibility for any future repaint requests.
+            let paint_context = ui.service_batches.first().map_or(active.context, |batch| {
+                batch
+                    .parent
+                    .filter(|parent| parent.kind == 2 && parent.displayable == canvas)
+                    .map_or(batch.paint_context, |parent| parent.context)
+            });
+            if let Some(batch) = ui
+                .service_batches
+                .iter_mut()
+                .find(|batch| batch.paint_context == paint_context)
+            {
+                batch
+                    .waiters
+                    .try_reserve(1)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                batch.waiters.push(waiter);
+            } else {
+                ui.service_batches
+                    .try_reserve(1)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                let mut waiters = Vec::new();
+                waiters
+                    .try_reserve(1)
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                waiters.push(waiter);
+                ui.service_batches.insert(
+                    0,
+                    UiServiceBatch {
+                        paint_context,
+                        parent: None,
+                        waiters,
+                    },
+                );
+            }
+            return Ok(());
+        }
         ui.service_waiters
             .try_reserve(1)
             .map_err(|_| ExecutionError::AllocationFailed)?;
-        ui.service_waiters.push(UiServiceWaiter { context, canvas });
+        ui.service_waiters.push(waiter);
         Ok(())
     }
 
     pub(super) fn pending_service_repaints_context(&self, context: u64) -> Option<ObjectId> {
-        self.ui
-            .as_ref()?
-            .service_waiters
+        let ui = self.ui.as_ref()?;
+        ui.service_waiters
             .iter()
+            .chain(ui.service_batches.iter().flat_map(|batch| &batch.waiters))
             .find(|waiter| waiter.context == context)
             .map(|waiter| waiter.canvas)
     }

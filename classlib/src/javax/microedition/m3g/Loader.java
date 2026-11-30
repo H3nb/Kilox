@@ -9,12 +9,6 @@ import javax.microedition.lcdui.Image;
  * Clean-room JSR-184 M3G 1.1 binary Loader (.m3g sections, zlib, external refs, and image fallback).
  */
 public class Loader {
-    private static final byte[] M3G_MAGIC = new byte[] {
-        (byte) 0xAB, (byte) 0x4A, (byte) 0x53, (byte) 0x52,
-        (byte) 0x31, (byte) 0x38, (byte) 0x34, (byte) 0xBB,
-        (byte) 0x0D, (byte) 0x0A, (byte) 0x1A, (byte) 0x0A
-    };
-
     private Loader() {}
 
     public static Object3D[] load(String name) throws IOException {
@@ -49,76 +43,46 @@ public class Loader {
     }
 
     private static Object3D[] loadInternal(byte[] data, int offset, String baseDir) throws IOException {
-        if (matchesMagic(data, offset)) {
-            return parseM3g(data, offset + M3G_MAGIC.length, baseDir);
+        if (M3gFile.matches(data, offset)) {
+            try {
+                return parseM3g(data, new M3gFile(data, offset), baseDir);
+            } catch (RuntimeException e) {
+                throw new IOException("Invalid M3G object data");
+            }
         }
-        // Per JSR-184 spec, Loader also loads PNG/JPEG/GIF images as Image2D.
         try {
             Image img = Image.createImage(data, offset, data.length - offset);
-            return new Object3D[] { new Image2D(Image2D.RGBA, img) };
+            return new Object3D[] { new Image2D(M3gPng.imageFormat(data, offset), img) };
         } catch (RuntimeException e) {
             throw new IOException("Invalid M3G or image stream");
         }
     }
 
-    private static boolean matchesMagic(byte[] data, int offset) {
-        if (offset + M3G_MAGIC.length > data.length) {
-            return false;
-        }
-        for (int i = 0; i < M3G_MAGIC.length; i++) {
-            if (data[offset + i] != M3G_MAGIC[i]) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static Object3D[] parseM3g(byte[] data, int pos, String baseDir) throws IOException {
-        // 1-based object table (slot 0 is always null).
+    private static Object3D[] parseM3g(byte[] data, M3gFile file, String baseDir) throws IOException {
+        // Slot 0 is null and slot 1 belongs to the file header.
         Object3D[] table = new Object3D[64];
         boolean[] referenced = new boolean[64];
         boolean[] isRealObject = new boolean[64];
-        int tableLen = 1;
+        int tableLen = 2;
 
-        int[] cursor = new int[] { pos };
-        while (cursor[0] < data.length) {
-            if (cursor[0] + 9 > data.length) {
-                throw new IOException("Truncated M3G section header");
-            }
-            int compression = data[cursor[0]++] & 0xff;
-            int totalSectionLen = readIntLE(data, cursor);
-            int uncompressedLen = readIntLE(data, cursor);
-            if (totalSectionLen < 13 || uncompressedLen < 0) {
-                throw new IOException("Invalid M3G section lengths");
-            }
-            int payloadLen = totalSectionLen - 13; // 1 + 4 + 4 header + 4 checksum
-            if (cursor[0] + payloadLen + 4 > data.length) {
-                throw new IOException("Truncated M3G section payload");
-            }
-            byte[] secBytes;
-            int secOffset;
-            int secEnd;
-            if (compression == 0) {
-                secBytes = data;
-                secOffset = cursor[0];
-                secEnd = secOffset + payloadLen;
-            } else if (compression == 1) {
-                secBytes = nativeZlibInflate(data, cursor[0], payloadLen, uncompressedLen);
+        while (file.next()) {
+            if (file.uncompressedLength == 0) continue;
+            byte[] secBytes = data;
+            int secOffset = file.payloadStart;
+            int secEnd = secOffset + file.payloadLength;
+            if (file.compression == 1) {
+                secBytes = nativeZlibInflate(data, secOffset, file.payloadLength, file.uncompressedLength);
                 secOffset = 0;
                 secEnd = secBytes.length;
-            } else {
-                throw new IOException("Unsupported M3G compression scheme");
             }
-            cursor[0] += payloadLen + 4; // skip payload + Adler-32 checksum
-
             int[] sc = new int[] { secOffset };
             while (sc[0] < secEnd) {
-                if (sc[0] + 5 > secEnd) {
+                if (secEnd - sc[0] < 5) {
                     throw new IOException("Truncated M3G object header");
                 }
                 int objectType = secBytes[sc[0]++] & 0xff;
                 int objLen = readIntLE(secBytes, sc);
-                if (objLen < 0 || sc[0] + objLen > secEnd) {
+                if (objLen < 0 || objLen > secEnd - sc[0]) {
                     throw new IOException("Invalid M3G object length");
                 }
                 int objEnd = sc[0] + objLen;
@@ -137,11 +101,7 @@ public class Loader {
                 }
 
                 if (objectType == 0) {
-                    // HeaderObject occupies object index 1 per JSR-184 1.1 spec, but is never a root.
-                    sc[0] = objEnd;
-                    table[tableLen] = null;
-                    isRealObject[tableLen] = false;
-                    tableLen++;
+                    throw new IOException("Duplicate M3G header object");
                 } else if (objectType == 255) {
                     // ExternalReference: UTF-8 null-terminated URI.
                     String uri = readUtf8NullTerminated(secBytes, sc, objEnd);
@@ -153,6 +113,7 @@ public class Loader {
                     sc[0] = objEnd;
                 } else {
                     Object3D obj = parseObject(objectType, secBytes, sc, objEnd, table, referenced, tableLen);
+                    if (sc[0] > objEnd) throw new IOException("M3G object exceeded its declared length");
                     sc[0] = objEnd;
                     table[tableLen] = obj;
                     isRealObject[tableLen] = (obj != null);
@@ -226,7 +187,7 @@ public class Loader {
             case 21: obj = parseVertexBuffer(b, c, table, referenced, tableLen); break;
             case 22: obj = parseWorld(b, c, table, referenced, tableLen); break;
             default:
-                return null;
+                throw new IOException("Unsupported M3G object type");
         }
 
         obj.setUserID(userID);

@@ -3,6 +3,7 @@ package javax.microedition.m3g;
 
 /** Clean-room JSR-184 M3G 1.1 Sprite3D camera-facing billboard node. */
 public class Sprite3D extends Node {
+    static final int MAX_CROP_DIMENSION = 1024;
     private final boolean scaled;
     private Image2D image;
     private Appearance appearance;
@@ -16,12 +17,8 @@ public class Sprite3D extends Node {
             throw new NullPointerException();
         }
         this.scaled = scaled;
-        this.image = image;
         this.appearance = appearance;
-        this.cropX = 0;
-        this.cropY = 0;
-        this.cropWidth = image.getWidth();
-        this.cropHeight = image.getHeight();
+        resetImage(image);
     }
 
     Object3D duplicateImpl() {
@@ -63,11 +60,15 @@ public class Sprite3D extends Node {
         if (image == null) {
             throw new NullPointerException();
         }
+        resetImage(image);
+    }
+
+    private void resetImage(Image2D image) {
         this.image = image;
         this.cropX = 0;
         this.cropY = 0;
-        this.cropWidth = image.getWidth();
-        this.cropHeight = image.getHeight();
+        this.cropWidth = Math.min(image.getWidth(), MAX_CROP_DIMENSION);
+        this.cropHeight = Math.min(image.getHeight(), MAX_CROP_DIMENSION);
     }
 
     public Image2D getImage() {
@@ -75,6 +76,10 @@ public class Sprite3D extends Node {
     }
 
     public void setCrop(int cropX, int cropY, int width, int height) {
+        if (width < -MAX_CROP_DIMENSION || width > MAX_CROP_DIMENSION
+            || height < -MAX_CROP_DIMENSION || height > MAX_CROP_DIMENSION) {
+            throw new IllegalArgumentException();
+        }
         this.cropX = cropX;
         this.cropY = cropY;
         this.cropWidth = width;

@@ -26,6 +26,15 @@ public class Texture2D extends Transformable {
         setImage(image);
     }
 
+    // The private sprite draw uses the same sampling pipeline with arbitrary image sizes.
+    static Texture2D forSprite(Image2D image) {
+        Texture2D texture = new Texture2D();
+        texture.image = image;
+        return texture;
+    }
+
+    private Texture2D() {}
+
     Object3D duplicateImpl() {
         Texture2D copy = new Texture2D(image);
         copyTransformableTo(copy);

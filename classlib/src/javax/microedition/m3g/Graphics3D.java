@@ -27,7 +27,6 @@ public class Graphics3D {
     private int viewportY;
     private int viewportWidth;
     private int viewportHeight;
-    private boolean viewportSet;
     private float depthRangeNear = 0.0f;
     private float depthRangeFar = 1.0f;
 
@@ -41,6 +40,7 @@ public class Graphics3D {
     // Reusable transfer buffers for nativeDrawBatch (zero per-draw heap churn).
     private final int[] stateInts = new int[44];
     private final float[] stateFloats = new float[276];
+    private M3gSpriteQuad spriteQuad;
     private final Transform scratchProjection = new Transform();
     private final Transform scratchModelView = new Transform();
     private final Transform scratchTexTransform = new Transform();
@@ -68,7 +68,7 @@ public class Graphics3D {
         props.put("maxViewportHeight", new Integer(1024));
         props.put("maxViewportDimension", new Integer(1024));
         props.put("maxTextureDimension", new Integer(1024));
-        props.put("maxSpriteCropDimension", new Integer(1024));
+        props.put("maxSpriteCropDimension", new Integer(Sprite3D.MAX_CROP_DIMENSION));
         props.put("maxTransformsPerVertex", new Integer(4));
         props.put("numTextureUnits", new Integer(MAX_TEX_UNITS));
         return props;
@@ -89,10 +89,10 @@ public class Graphics3D {
             throw new IllegalArgumentException();
         }
 
-        int[] dims = new int[2];
+        int[] viewport = new int[4];
         if (target instanceof Graphics) {
             Graphics g = (Graphics) target;
-            nativeBindTarget(g, 0, 0, 0, null, depthBuffer, hints, dims);
+            nativeBindTarget(g, 0, 0, 0, null, depthBuffer, hints, viewport);
             this.boundGraphics = g;
             this.boundImage = null;
         } else if (target instanceof Image2D) {
@@ -101,7 +101,7 @@ public class Graphics3D {
             if (!img.isMutable() || (fmt != Image2D.RGB && fmt != Image2D.RGBA)) {
                 throw new IllegalArgumentException();
             }
-            nativeBindTarget(null, img.width, img.height, fmt, img.pixels, depthBuffer, hints, dims);
+            nativeBindTarget(null, img.width, img.height, fmt, img.pixels, depthBuffer, hints, viewport);
             this.boundGraphics = null;
             this.boundImage = img;
         } else {
@@ -111,12 +111,10 @@ public class Graphics3D {
         this.boundTarget = target;
         this.depthBufferEnabled = depthBuffer;
         this.hints = hints;
-        if (!viewportSet) {
-            this.viewportX = 0;
-            this.viewportY = 0;
-            this.viewportWidth = dims[0];
-            this.viewportHeight = dims[1];
-        }
+        this.viewportX = viewport[0];
+        this.viewportY = viewport[1];
+        this.viewportWidth = viewport[2];
+        this.viewportHeight = viewport[3];
     }
 
     public void releaseTarget() {
@@ -154,7 +152,6 @@ public class Graphics3D {
         this.viewportY = y;
         this.viewportWidth = width;
         this.viewportHeight = height;
-        this.viewportSet = true;
     }
 
     public int getViewportX() {
@@ -268,7 +265,7 @@ public class Graphics3D {
                 true, 0x00000000, true, 0, 0, 0, null, 0, 0, 0, 0, Background.BORDER, Background.BORDER);
             return;
         }
-        Image2D bgImg = background.getImage();
+        Image2D bgImg = background.isColorClearEnabled() ? background.getImage() : null;
         if (bgImg != null) {
             nativeClear(
                 viewportX, viewportY, viewportWidth, viewportHeight,
@@ -375,7 +372,7 @@ public class Graphics3D {
         alphas = (float[]) arrays[4];
         int count = countBox[0];
 
-        // Stable insertion sort by Appearance.getLayer() ascending (-63..63).
+        // Stable sort by layer, with REPLACE before blended draws in each layer.
         for (int i = 1; i < count; i++) {
             Node kn = nodes[i];
             int ksi = submeshIndices[i];
@@ -426,70 +423,17 @@ public class Graphics3D {
     }
 
     private void renderSprite3D(Sprite3D sprite, Transform spriteToWorld, float alpha) {
-        Appearance app = sprite.getAppearance();
-        Image2D img = sprite.getImage();
-        if (app == null || img == null || sprite.getCropWidth() == 0 || sprite.getCropHeight() == 0) {
-            return;
+        camera.getProjection(scratchProjection);
+        scratchModelView.set(invCameraTransform);
+        scratchModelView.postMultiply(spriteToWorld);
+        Appearance appearance = M3gSpriteQuad.prepare(sprite, scratchModelView, scratchProjection,
+                                                       viewportWidth, viewportHeight);
+        if (appearance != null) {
+            if (spriteQuad == null) {
+                spriteQuad = new M3gSpriteQuad();
+            }
+            drawGeometry(spriteQuad.vertices, spriteQuad.indices, appearance, sprite.getScope(), alpha);
         }
-        // Transform sprite origin into eye space.
-        Transform mv = new Transform(invCameraTransform);
-        mv.postMultiply(spriteToWorld);
-        float[] origin = new float[] { 0.0f, 0.0f, 0.0f, 1.0f };
-        mv.transform(origin);
-        float halfW = 0.5f;
-        float halfH = 0.5f;
-        if (sprite.isScaled()) {
-            float[] sx = new float[] { 1.0f, 0.0f, 0.0f, 0.0f };
-            float[] sy = new float[] { 0.0f, 1.0f, 0.0f, 0.0f };
-            mv.transform(sx);
-            mv.transform(sy);
-            halfW = 0.5f * (float) Math.sqrt((double) sx[0] * sx[0] + (double) sx[1] * sx[1] + (double) sx[2] * sx[2]);
-            halfH = 0.5f * (float) Math.sqrt((double) sy[0] * sy[0] + (double) sy[1] * sy[1] + (double) sy[2] * sy[2]);
-        }
-
-        // Build eye-space camera-facing billboard quad.
-        VertexArray pos = new VertexArray(4, 3, 2);
-        pos.set(0, 4, new short[] {
-            -1000, -1000, 0,
-             1000, -1000, 0,
-            -1000,  1000, 0,
-             1000,  1000, 0
-        });
-        VertexArray uv = new VertexArray(4, 2, 2);
-        float iw = (float) img.getWidth();
-        float ih = (float) img.getHeight();
-        float u0 = (float) sprite.getCropX() / iw;
-        float v0 = (float) sprite.getCropY() / ih;
-        float u1 = (float) (sprite.getCropX() + sprite.getCropWidth()) / iw;
-        float v1 = (float) (sprite.getCropY() + sprite.getCropHeight()) / ih;
-        uv.set(0, 4, new short[] {
-            (short) (u0 * 10000.0f), (short) (v1 * 10000.0f),
-            (short) (u1 * 10000.0f), (short) (v1 * 10000.0f),
-            (short) (u0 * 10000.0f), (short) (v0 * 10000.0f),
-            (short) (u1 * 10000.0f), (short) (v0 * 10000.0f)
-        });
-        VertexBuffer vb = new VertexBuffer();
-        vb.setPositions(pos, 0.001f, null);
-        vb.setTexCoords(0, uv, 0.0001f, null);
-        vb.setDefaultColor(0xffffffff);
-
-        // Construct camera-aligned world transform: cameraTransform * T(origin) * S(halfW, halfH, 1).
-        Transform billboardWorld = new Transform(cameraTransform);
-        billboardWorld.postTranslate(origin[0], origin[1], origin[2]);
-        billboardWorld.postScale(halfW, halfH, 1.0f);
-
-        Appearance billboardApp = (Appearance) app.duplicate();
-        Texture2D tex = new Texture2D(img);
-        tex.setBlending(Texture2D.FUNC_REPLACE);
-        tex.setWrapping(Texture2D.WRAP_CLAMP, Texture2D.WRAP_CLAMP);
-        billboardApp.setTexture(0, tex);
-        billboardApp.setMaterial(null);
-        PolygonMode pm = new PolygonMode();
-        pm.setCulling(PolygonMode.CULL_NONE);
-        billboardApp.setPolygonMode(pm);
-
-        TriangleStripArray quad = new TriangleStripArray(0, new int[] { 4 });
-        renderInternal(vb, quad, billboardApp, billboardWorld, sprite.getScope(), alpha);
     }
 
     private void collectRenderItems(
@@ -500,7 +444,7 @@ public class Graphics3D {
         Object[] arrays,
         int[] countBox
     ) {
-        if (!node.isRenderingEnabled() || (node.getScope() & camScope) == 0) {
+        if (!node.isRenderingEnabled() || (!(node instanceof Group) && (node.getScope() & camScope) == 0)) {
             return;
         }
         if (node instanceof Mesh) {
@@ -511,13 +455,13 @@ public class Graphics3D {
                 if (app == null) {
                     continue;
                 }
-                appendRenderItem(mesh, s, nodeToWorld, app.getLayer(), alpha, arrays, countBox);
+                appendRenderItem(mesh, s, nodeToWorld, app, alpha, arrays, countBox);
             }
         } else if (node instanceof Sprite3D) {
             Sprite3D sprite = (Sprite3D) node;
             Appearance app = sprite.getAppearance();
             if (app != null) {
-                appendRenderItem(sprite, 0, nodeToWorld, app.getLayer(), alpha, arrays, countBox);
+                appendRenderItem(sprite, 0, nodeToWorld, app, alpha, arrays, countBox);
             }
         } else if (node instanceof Group) {
             Group group = (Group) node;
@@ -540,7 +484,7 @@ public class Graphics3D {
         Node node,
         int submeshIndex,
         Transform nodeToWorld,
-        int layer,
+        Appearance appearance,
         float alpha,
         Object[] arrays,
         int[] countBox
@@ -569,7 +513,9 @@ public class Graphics3D {
         nodes[idx] = node;
         ((int[]) arrays[1])[idx] = submeshIndex;
         ((Transform[]) arrays[2])[idx] = nodeToWorld;
-        ((int[]) arrays[3])[idx] = layer;
+        CompositingMode mode = appearance.getCompositingMode();
+        int blended = mode == null || mode.getBlending() == CompositingMode.REPLACE ? 0 : 1;
+        ((int[]) arrays[3])[idx] = 2 * appearance.getLayer() + blended;
         ((float[]) arrays[4])[idx] = alpha;
         countBox[0] = idx + 1;
     }
@@ -599,26 +545,32 @@ public class Graphics3D {
         if (vertices == null || triangles == null || appearance == null) {
             throw new NullPointerException();
         }
-        if (boundTarget == null || camera == null) {
+        if (boundTarget == null || camera == null || vertices.positions == null) {
             throw new IllegalStateException();
         }
-        VertexArray posArr = vertices.positions;
-        if (posArr == null) {
-            throw new IllegalStateException();
-        }
-        int triIndexCount = triangles.getIndexCount();
-        if (triIndexCount <= 0) {
+        if ((camera.getScope() & scope) == 0) {
             return;
         }
-        int[] triIndices = new int[triIndexCount];
-        triangles.getIndices(triIndices);
-
         // Compute projection and modelView = inv(cameraTransform) * modelTransform.
         camera.getProjection(scratchProjection);
         scratchModelView.set(invCameraTransform);
         if (transform != null) {
             scratchModelView.postMultiply(transform);
         }
+
+        drawGeometry(vertices, triangles, appearance, scope, alphaFactor);
+    }
+
+    private void drawGeometry(
+        VertexBuffer vertices, IndexBuffer triangles, Appearance appearance, int scope, float alphaFactor
+    ) {
+        VertexArray posArr = vertices.positions;
+        int triIndexCount = triangles.getIndexCount();
+        if (triIndexCount <= 0) {
+            return;
+        }
+        int[] triIndices = new int[triIndexCount];
+        triangles.getIndices(triIndices);
 
         PolygonMode pm = appearance.getPolygonMode();
         CompositingMode cm = appearance.getCompositingMode();

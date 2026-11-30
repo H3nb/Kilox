@@ -423,6 +423,52 @@ fn service_repaints_waits_for_paint_and_allows_nested_service_from_paint() {
 }
 
 #[test]
+fn service_repaints_waits_for_an_already_running_paint() {
+    let open_race = || {
+        MidletRuntime::new(
+            include_bytes!("fixtures/canvas-service-race.jar"),
+            b"CanvasServiceRace",
+            Surface::new(3, 2, 0xff00_0000).unwrap(),
+        )
+        .unwrap()
+    };
+    let count =
+        |vm: &MidletRuntime<'_>, field: &[u8]| vm.session().scheduler().static_field(field, b"I");
+    let mut vm = open_race();
+    vm.run(1_000).unwrap();
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    vm.drive(10, 1_000).unwrap();
+    input(&mut vm, KeyInput::Pressed(55));
+    assert_eq!(vm.run(3_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(count(&vm, b"paintsStarted"), Some(Value::Int(2)));
+    assert!(vm.session().is_painting());
+
+    assert_eq!(vm.drive(1, 3_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(
+        count(&vm, b"paintsCompletedAtServiceReturn"),
+        Some(Value::Int(0))
+    );
+    assert_eq!(
+        vm.session().presented_surface().unwrap().pixels()[0],
+        0xff34_5678
+    );
+
+    let checkpoint = vm.checkpoint().unwrap();
+    let mut restored = open_race();
+    restored.restore_checkpoint(&checkpoint).unwrap();
+    vm.drive(9, 3_000).unwrap();
+    restored.drive(9, 3_000).unwrap();
+    assert_eq!(count(&vm, b"paintsStarted"), Some(Value::Int(2)));
+    assert_eq!(
+        count(&vm, b"paintsCompletedAtServiceReturn"),
+        Some(Value::Int(2))
+    );
+    assert!(!vm.session().is_painting());
+    assert_eq!(restored.checkpoint().unwrap(), vm.checkpoint().unwrap());
+}
+
+#[test]
 fn service_repaints_returns_immediately_when_no_repaint_is_pending() {
     let mut vm = started();
     vm.drive(10, 1_000).unwrap();

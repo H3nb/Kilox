@@ -39,6 +39,7 @@ fn guest_m3g_immediate_mode_renders_lit_textured_and_depth_occluded_quads() {
     assert_eq!(static_int(&runtime, b"propsOk"), 42);
     assert_eq!(static_int(&runtime, b"transformOk"), 42);
     assert_eq!(static_int(&runtime, b"image2dTargetOk"), 42);
+    assert_eq!(static_int(&runtime, b"viewportOk"), 42);
 
     let img_handle = runtime
         .session()
@@ -60,4 +61,22 @@ fn guest_m3g_immediate_mode_renders_lit_textured_and_depth_occluded_quads() {
     assert_eq!(px(32, 32), 0xfff0_1414);
     // Mid-left outside near quad shows far green quad (0xff20c830).
     assert_eq!(px(12, 32), 0xff20_c830);
+
+    let clipped = runtime
+        .session()
+        .scheduler()
+        .static_object_field(b"clipped", b"Ljavax/microedition/lcdui/Image;")
+        .expect("clipped image field");
+    let surface = runtime
+        .session()
+        .scheduler()
+        .image(clipped)
+        .unwrap()
+        .surface();
+    let px = |x: usize, y: usize| surface.pixels()[y * 32 + x];
+    assert_eq!(px(8, 8), 0xff00_0044);
+    assert_eq!(px(9, 8), 0xff00_5500);
+    assert_eq!(px(11, 10), 0xff66_0000);
+    assert_eq!(px(13, 10), 0xff00_5500);
+    assert_eq!(px(19, 10), 0xff00_0044);
 }

@@ -129,7 +129,7 @@ impl IntMachine {
         let mut arguments = [Value::Null; MAX_ARGUMENT_SLOTS];
         arguments[..count].copy_from_slice(&self.frames[current].stack[start..]);
         if call == LcduiCall::Ui(ui::UiCall::ServiceRepaints) {
-            match self.service_repaints_pending(&arguments[..count]) {
+            match self.service_repaints_pending(&arguments[..count], context_id) {
                 Ok(Some(canvas)) => {
                     let Some(context) = context_id.filter(|_| services.is_some()) else {
                         let reason = if context_id.is_none() {

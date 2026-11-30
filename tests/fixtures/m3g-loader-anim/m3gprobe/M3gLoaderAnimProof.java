@@ -2,6 +2,7 @@
 package m3gprobe;
 
 import java.io.IOException;
+import java.io.InputStream;
 import javax.microedition.lcdui.Graphics;
 import javax.microedition.lcdui.Image;
 import javax.microedition.midlet.MIDlet;
@@ -28,6 +29,8 @@ import javax.microedition.m3g.World;
 public class M3gLoaderAnimProof extends MIDlet {
     public static Image loadedImage;
     public static Image advancedImage;
+    public static int framingOk;
+    public static int pngFormatOk;
     public static int loaderOk;
     public static int pickOk;
     public static int skinnedMorphSpriteOk;
@@ -39,6 +42,9 @@ public class M3gLoaderAnimProof extends MIDlet {
     protected void destroyApp(boolean unconditional) {}
 
     protected void startApp() {
+        checkFileFraming();
+        checkPngFormats();
+
         // 1. Load zlib-compressed .m3g binary file, animate to t=500 (center), pick & render!
         try {
             Object3D[] roots = Loader.load("/scene.m3g");
@@ -143,5 +149,54 @@ public class M3gLoaderAnimProof extends MIDlet {
         g3d.render(w2);
         g3d.releaseTarget();
         skinnedMorphSpriteOk = 42;
+    }
+
+    private void checkFileFraming() {
+        try {
+            InputStream source = getClass().getResourceAsStream("/scene.m3g");
+            int length = source.available();
+            int offset = 7;
+            byte[] packed = new byte[offset + length + 20];
+            int copied = 0;
+            while (copied < length) {
+                int n = source.read(packed, offset + copied, length - copied);
+                if (n <= 0) throw new IOException();
+                copied += n;
+            }
+            source.close();
+
+            Object3D[] roots = Loader.load(packed, offset);
+            if (roots.length != 1 || !(roots[0] instanceof World)) return;
+
+            // The second section declares a size larger than the actual inflation.
+            packed[offset + 47 + 5]++;
+            try {
+                Loader.load(packed, offset);
+            } catch (IOException expected) {
+                packed[offset + 47 + 5]--;
+                // The file header declares a size shorter than the header section.
+                packed[offset + 29] = 1;
+                packed[offset + 30] = 0;
+                try {
+                    Loader.load(packed, offset);
+                } catch (IOException truncated) {
+                    framingOk = 42;
+                }
+            }
+        } catch (IOException e) {
+            framingOk = -1;
+        }
+    }
+
+    private static void checkPngFormats() {
+        try {
+            if (((Image2D) Loader.load("/rgb.png")[0]).getFormat() == Image2D.RGB
+                && ((Image2D) Loader.load("/grayscale.png")[0]).getFormat() == Image2D.LUMINANCE
+                && ((Image2D) Loader.load("/transparent.png")[0]).getFormat() == Image2D.LUMINANCE_ALPHA) {
+                pngFormatOk = 42;
+            }
+        } catch (IOException e) {
+            pngFormatOk = -1;
+        }
     }
 }

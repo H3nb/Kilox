@@ -10,12 +10,13 @@ import javax.microedition.m3g.Camera;
 import javax.microedition.m3g.CompositingMode;
 import javax.microedition.m3g.Graphics3D;
 import javax.microedition.m3g.Group;
+import javax.microedition.m3g.Image2D;
 import javax.microedition.m3g.IndexBuffer;
 import javax.microedition.m3g.Light;
 import javax.microedition.m3g.Material;
 import javax.microedition.m3g.Mesh;
-import javax.microedition.m3g.Object3D;
 import javax.microedition.m3g.PolygonMode;
+import javax.microedition.m3g.Sprite3D;
 import javax.microedition.m3g.Transform;
 import javax.microedition.m3g.TriangleStripArray;
 import javax.microedition.m3g.VertexArray;
@@ -25,6 +26,10 @@ import javax.microedition.m3g.World;
 public class M3gWorldProof extends MIDlet {
     public static Image worldImage;
     public static Image nodeImage;
+    public static Image drawOrderImage;
+    public static Image scopedImage;
+    public static Image depthOnlyImage;
+    public static Image spritesImage;
     public static int sceneGraphOk;
 
     public M3gWorldProof() {}
@@ -155,5 +160,113 @@ public class M3gWorldProof extends MIDlet {
         Transform nodeTransform = new Transform();
         g3d.render(multiMesh, nodeTransform);
         g3d.releaseTarget();
+
+        paintRenderRules();
+        paintSprites();
+    }
+
+    private static void paintRenderRules() {
+        Graphics3D g3d = Graphics3D.getInstance();
+        Camera camera = new Camera();
+        camera.setParallel(2.0f, 1.0f, 1.0f, 20.0f);
+        camera.setScope(1);
+        g3d.setCamera(camera, null);
+
+        Group drawOrder = new Group();
+        Mesh blue = quad(0xff0000ff, new Appearance(), 0, 0, -4, 2);
+        CompositingMode alpha = new CompositingMode();
+        alpha.setBlending(CompositingMode.ALPHA);
+        alpha.setDepthWriteEnable(false);
+        Appearance blended = new Appearance();
+        blended.setCompositingMode(alpha);
+        drawOrder.addChild(quad(0x80ff0000, blended, -0.5f, 0, -2, 1));
+        drawOrder.addChild(quad(0x80ff0000, blended, 0.5f, 0, -2, 1));
+        drawOrder.addChild(blue);
+        Appearance higherLayer = new Appearance();
+        higherLayer.setLayer(1);
+        drawOrder.addChild(quad(0xff00ff00, higherLayer, 0.5f, 0, -3, 1));
+        drawOrderImage = Image.createImage(64, 64);
+        g3d.bindTarget(drawOrderImage.getGraphics());
+        g3d.clear(null);
+        g3d.render(drawOrder, null);
+        g3d.releaseTarget();
+
+        Group scoped = new Group();
+        scoped.setScope(2);
+        scoped.addChild(quad(0xffff0000, new Appearance(), 0, 0, -2, 1));
+        Mesh hidden = quad(0xff0000ff, new Appearance(), 0, 0, -1, 1);
+        hidden.setScope(2);
+        scoped.addChild(hidden);
+        scopedImage = Image.createImage(64, 64);
+        g3d.bindTarget(scopedImage.getGraphics());
+        g3d.clear(null);
+        g3d.render(scoped, null);
+        drawQuad(g3d, quad(0xff00ff00, new Appearance(), -0.25f, 0, -1, 0.5f), 2);
+        g3d.releaseTarget();
+
+        Background depthOnly = new Background();
+        depthOnly.setColorClearEnable(false);
+        depthOnly.setImage(new Image2D(Image2D.RGB, 1, 1, new byte[] { 0, 0, -1 }));
+        depthOnlyImage = Image.createImage(64, 64);
+        g3d.bindTarget(depthOnlyImage.getGraphics());
+        g3d.clear(null);
+        drawQuad(g3d, quad(0xffff0000, new Appearance(), 0, 0, -2, 2), 1);
+        g3d.clear(depthOnly);
+        drawQuad(g3d, quad(0xff00ff00, new Appearance(), 0, 0, -3, 1), 1);
+        g3d.releaseTarget();
+    }
+
+    private static void paintSprites() {
+        Graphics3D g3d = Graphics3D.getInstance();
+        Camera camera = new Camera();
+        camera.setPerspective(90.0f, 1.0f, 1.0f, 20.0f);
+        g3d.setCamera(camera, null);
+        spritesImage = Image.createImage(64, 64);
+        g3d.bindTarget(spritesImage.getGraphics());
+        g3d.clear(null);
+
+        Image2D image = new Image2D(Image2D.RGB, 3, 2, new byte[] {
+            -1, 0, 0,  0, -1, 0,  0, 0, -1,
+            -1, -1, 0,  0, -1, -1,  -1, 0, -1
+        });
+        Appearance app = new Appearance();
+        PolygonMode mode = new PolygonMode();
+        mode.setCulling(PolygonMode.CULL_FRONT);
+        app.setPolygonMode(mode);
+        Sprite3D near = new Sprite3D(false, image, app);
+        near.setCrop(-1, 0, -4, 2);
+        Transform placement = new Transform();
+        placement.postTranslate(-1, 0, -2);
+        g3d.render(near, placement);
+
+        Sprite3D far = new Sprite3D(false, image, app);
+        far.setCrop(-1, 0, 4, -2);
+        placement.setIdentity();
+        placement.postTranslate(3, 0, -6);
+        g3d.render(far, placement);
+
+        Sprite3D scaled = new Sprite3D(true, image, app);
+        placement.setIdentity();
+        placement.postTranslate(0, 1, -2);
+        g3d.render(scaled, placement);
+        drawQuad(g3d, quad(0xffffffff, new Appearance(), 0, 0.75f, -1.5f, 0.25f), -1);
+        g3d.releaseTarget();
+    }
+
+    private static Mesh quad(int color, Appearance app, float x, float y, float z, float size) {
+        VertexArray positions = new VertexArray(4, 3, 1);
+        positions.set(0, 4, new byte[] { -1, -1, 0,  1, -1, 0,  -1, 1, 0,  1, 1, 0 });
+        VertexBuffer vertices = new VertexBuffer();
+        vertices.setPositions(positions, size * 0.5f, null);
+        vertices.setDefaultColor(color);
+        Mesh result = new Mesh(vertices, new TriangleStripArray(0, new int[] { 4 }), app);
+        result.setTranslation(x, y, z);
+        return result;
+    }
+
+    private static void drawQuad(Graphics3D g3d, Mesh quad, int scope) {
+        Transform placement = new Transform();
+        quad.getCompositeTransform(placement);
+        g3d.render(quad.getVertexBuffer(), quad.getIndexBuffer(0), quad.getAppearance(0), placement, scope);
     }
 }

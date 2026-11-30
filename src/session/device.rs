@@ -19,10 +19,27 @@ impl DeviceProfile {
             Some(b"SonyEricssonK800")
         } else if matches("microedition.profiles") {
             Some(b"MIDP-2.0")
+        } else if matches("microedition.locale") {
+            Some(b"en")
         } else if matches("com.sonyericsson.java.platform") {
             Some(b"JP-7.0")
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DeviceProfile;
+
+    #[test]
+    fn k800i_uses_english_as_its_default_locale() {
+        let key: Vec<_> = "microedition.locale".encode_utf16().collect();
+        assert_eq!(
+            DeviceProfile::SonyEricssonK800i.system_property(&key),
+            Some(b"en".as_slice())
+        );
+        assert_eq!(DeviceProfile::Generic.system_property(&key), None);
     }
 }

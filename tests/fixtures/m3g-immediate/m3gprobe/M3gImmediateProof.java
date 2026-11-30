@@ -22,6 +22,8 @@ import javax.microedition.m3g.VertexBuffer;
 
 public class M3gImmediateProof extends MIDlet {
     public static Image rendered;
+    public static Image clipped;
+    public static int viewportOk;
     public static int propsOk;
     public static int transformOk;
     public static int image2dTargetOk;
@@ -164,5 +166,27 @@ public class M3gImmediateProof extends MIDlet {
         if (g3d.getTarget() == null) {
             image2dTargetOk = 42;
         }
+
+        // A fresh bind uses the Graphics clip in the coordinates at bind time.
+        clipped = Image.createImage(32, 24);
+        Graphics cg = clipped.getGraphics();
+        cg.setColor(0x000044);
+        cg.fillRect(0, 0, 32, 24);
+        cg.translate(7, 5);
+        cg.setClip(2, 3, 10, 8);
+        g3d.bindTarget(cg);
+        if (g3d.getViewportX() == 2 && g3d.getViewportY() == 3
+            && g3d.getViewportWidth() == 10 && g3d.getViewportHeight() == 8) {
+            viewportOk = 42;
+        }
+        // Changing the Graphics origin after binding must not move 3D output.
+        cg.translate(4, 4);
+        bg.setColor(0xff005500);
+        g3d.clear(bg);
+        g3d.setViewport(4, 5, 2, 2);
+        bg.setColor(0xff660000);
+        g3d.clear(bg);
+        g3d.releaseTarget();
+
     }
 }

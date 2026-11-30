@@ -45,6 +45,8 @@ fn guest_m3g_loader_zlib_animation_picking_skinning_morphing_and_sprite3d_work()
     assert_eq!(stop, Ok(SchedulerRunStop::Complete));
 
     assert_eq!(static_int(&runtime, b"loaderOk"), 42);
+    assert_eq!(static_int(&runtime, b"framingOk"), 42);
+    assert_eq!(static_int(&runtime, b"pngFormatOk"), 42);
     assert_eq!(static_int(&runtime, b"pickOk"), 42);
     assert_eq!(static_int(&runtime, b"skinnedMorphSpriteOk"), 42);
 
