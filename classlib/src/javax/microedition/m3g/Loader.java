@@ -137,8 +137,11 @@ public class Loader {
                 }
 
                 if (objectType == 0) {
-                    // HeaderObject (type 0) is NOT assigned an object index per JSR-184 1.1 spec.
+                    // HeaderObject occupies object index 1 per JSR-184 1.1 spec, but is never a root.
                     sc[0] = objEnd;
+                    table[tableLen] = null;
+                    isRealObject[tableLen] = false;
+                    tableLen++;
                 } else if (objectType == 255) {
                     // ExternalReference: UTF-8 null-terminated URI.
                     String uri = readUtf8NullTerminated(secBytes, sc, objEnd);

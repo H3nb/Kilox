@@ -27,6 +27,7 @@ pub(super) enum RmsCall {
     GetVersion,
     GetLastModified,
     GetName,
+    SetMode,
 }
 
 impl RmsCall {
@@ -71,6 +72,7 @@ impl RmsCall {
             (b"getVersion", b"()I", false) => Self::GetVersion,
             (b"getLastModified", b"()J", false) => Self::GetLastModified,
             (b"getName", b"()Ljava/lang/String;", false) => Self::GetName,
+            (b"setMode", b"(IZ)V", false) => Self::SetMode,
             (
                 b"enumerateRecords",
                 b"(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
@@ -110,6 +112,7 @@ impl RmsCall {
             Self::GetVersion => (b"getVersion", b"()I"),
             Self::GetLastModified => (b"getLastModified", b"()J"),
             Self::GetName => (b"getName", b"()Ljava/lang/String;"),
+            Self::SetMode => (b"setMode", b"(IZ)V"),
             Self::EnumerateRecords => (
                 b"enumerateRecords",
                 b"(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
@@ -149,6 +152,7 @@ impl RmsCall {
             | Self::GetName => &[],
             Self::AddRecord => &[Reference(ClassId::ByteArray), Int, Int],
             Self::GetRecord | Self::GetRecordSize | Self::DeleteRecord => &[Int],
+            Self::SetMode => &[Int, Int],
             Self::ReadRecordInto => &[Int, Reference(ClassId::ByteArray), Int],
             Self::SetRecord => &[Int, Reference(ClassId::ByteArray), Int, Int],
             Self::DeleteRecordStore => &[Reference(ClassId::String)],
@@ -183,7 +187,8 @@ impl RmsCall {
             Self::CloseRecordStore
             | Self::SetRecord
             | Self::DeleteRecord
-            | Self::DeleteRecordStore => None,
+            | Self::DeleteRecordStore
+            | Self::SetMode => None,
         }
     }
 
@@ -205,6 +210,7 @@ impl RmsCall {
                         | Self::OpenRecordStoreAuth
                         | Self::OpenRecordStoreShared
                         | Self::DeleteRecordStore
+                        | Self::SetMode
                 )
             }
             ClassId::RecordStoreException => !matches!(self, Self::ListRecordStores),
@@ -234,6 +240,7 @@ impl RmsCall {
                     | Self::GetLastModified
                     | Self::GetName
                     | Self::EnumerateRecords
+                    | Self::SetMode
             ),
             ClassId::RecordStoreFullException => {
                 matches!(
@@ -330,6 +337,7 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
         (RmsCall::GetVersion, 0x0001),
         (RmsCall::GetLastModified, 0x0001),
         (RmsCall::GetName, 0x0001),
+        (RmsCall::SetMode, 0x0001),
         (RmsCall::EnumerateRecords, 0x0001),
     ]
     .into_iter()

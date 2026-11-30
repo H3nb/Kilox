@@ -350,6 +350,13 @@ impl IntMachine {
                 Ok(Some(Value::Int(version as i32)))
             }
             RmsCall::GetLastModified => Ok(Some(Value::Long(0))),
+            RmsCall::SetMode => {
+                let authmode = int(args[1]);
+                if authmode != 0 && authmode != 1 {
+                    return Err(RmsFault::Guest(ClassId::IllegalArgumentException));
+                }
+                Ok(None)
+            }
             RmsCall::GetName => {
                 let units: Vec<u16> = name.encode_utf16().collect();
                 let java_str = JavaString::from_owned_units(units)

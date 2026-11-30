@@ -334,13 +334,23 @@ fn drive_window_frame(
 ) -> Result<(), MidletError> {
     let mut now = Instant::now();
     let work_until = now + work_budget;
+    // Advance the VM clock once per host frame (or when waking a guest timer),
+    // not on every BudgetExhausted slice. Splitting a 16.6ms frame into ~1ms
+    // micro-ticks starves busy-loop games that compute integer pixel deltas
+    // from `System.currentTimeMillis()` between `repaint()`/`serviceRepaints()`.
+    let mut advance_clock = true;
     loop {
-        let elapsed = now.duration_since(*last_tick);
-        *last_tick = now;
-        let stop = runtime.drive(
-            u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX),
-            step_budget,
-        )?;
+        let stop = if advance_clock {
+            let elapsed = now.duration_since(*last_tick);
+            *last_tick = now;
+            advance_clock = false;
+            runtime.drive(
+                u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX),
+                step_budget,
+            )?
+        } else {
+            runtime.run(step_budget)?
+        };
         now = Instant::now();
         if now >= work_until || runtime.state() == Some(MidletState::Destroyed) {
             return Ok(());
@@ -367,6 +377,7 @@ fn drive_window_frame(
                         return Ok(());
                     }
                 }
+                advance_clock = true;
             }
             _ => return Ok(()),
         }
