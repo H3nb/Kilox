@@ -137,11 +137,8 @@ public class Loader {
                 }
 
                 if (objectType == 0) {
-                    // HeaderObject: skip metadata; does not occupy a root slot.
+                    // HeaderObject (type 0) is NOT assigned an object index per JSR-184 1.1 spec.
                     sc[0] = objEnd;
-                    table[tableLen] = null;
-                    isRealObject[tableLen] = false;
-                    tableLen++;
                 } else if (objectType == 255) {
                     // ExternalReference: UTF-8 null-terminated URI.
                     String uri = readUtf8NullTerminated(secBytes, sc, objEnd);
@@ -341,11 +338,15 @@ public class Loader {
         bg.setImage((Image2D) readRef(b, c, table, referenced, tableLen));
         int modeX = b[c[0]++] & 0xff;
         int modeY = b[c[0]++] & 0xff;
+        if (modeX != Background.BORDER && modeX != Background.REPEAT) modeX = Background.BORDER;
+        if (modeY != Background.BORDER && modeY != Background.REPEAT) modeY = Background.BORDER;
         bg.setImageMode(modeX, modeY);
         int cx = readIntLE(b, c);
         int cy = readIntLE(b, c);
         int cw = readIntLE(b, c);
         int ch = readIntLE(b, c);
+        if (cw < 0) cw = 0;
+        if (ch < 0) ch = 0;
         bg.setCrop(cx, cy, cw, ch);
         bg.setDepthClearEnable(readBool(b, c));
         bg.setColorClearEnable(readBool(b, c));
@@ -496,12 +497,22 @@ public class Loader {
         float attC = readFloatLE(b, c);
         float attL = readFloatLE(b, c);
         float attQ = readFloatLE(b, c);
+        if (attC < 0.0f) attC = 0.0f;
+        if (attL < 0.0f) attL = 0.0f;
+        if (attQ < 0.0f) attQ = 0.0f;
+        if (attC == 0.0f && attL == 0.0f && attQ == 0.0f) attC = 1.0f;
         light.setAttenuation(attC, attL, attQ);
         light.setColor(readRgbAsInt(b, c));
         light.setMode(b[c[0]++] & 0xff);
         light.setIntensity(readFloatLE(b, c));
-        light.setSpotAngle(readFloatLE(b, c));
-        light.setSpotExponent(readFloatLE(b, c));
+        float spotAngle = readFloatLE(b, c);
+        if (spotAngle < 0.0f) spotAngle = 0.0f;
+        if (spotAngle > 90.0f) spotAngle = 90.0f;
+        light.setSpotAngle(spotAngle);
+        float spotExp = readFloatLE(b, c);
+        if (spotExp < 0.0f) spotExp = 0.0f;
+        if (spotExp > 128.0f) spotExp = 128.0f;
+        light.setSpotExponent(spotExp);
         return light;
     }
 
@@ -511,7 +522,10 @@ public class Loader {
         mat.setColor(Material.DIFFUSE, readRgbaAsArgb(b, c));
         mat.setColor(Material.EMISSIVE, readRgbAsInt(b, c));
         mat.setColor(Material.SPECULAR, readRgbAsInt(b, c));
-        mat.setShininess(readFloatLE(b, c));
+        float shininess = readFloatLE(b, c);
+        if (shininess < 0.0f) shininess = 0.0f;
+        if (shininess > 128.0f) shininess = 128.0f;
+        mat.setShininess(shininess);
         mat.setVertexColorTrackingEnable(readBool(b, c));
         return mat;
     }

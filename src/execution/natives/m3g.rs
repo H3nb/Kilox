@@ -75,7 +75,7 @@ pub(super) fn bind_target(
     let out_dims_val = local_value(machine, frame_index, 7)?;
     let overwrite = (hints & M3G_OVERWRITE_HINT) != 0;
 
-    let (target, clip, initial_surface) = if g_val != Value::Null {
+    let (target, clip, initial_surface, logical_dims) = if g_val != Value::Null {
         let g_idx = machine.lcdui_index(g_val, ClassId::Graphics)?;
         let (target_kind, clip, dims) = match &machine.objects[g_idx].body {
             ObjectBody::Graphics { target, state, .. } => (
@@ -90,14 +90,17 @@ pub(super) fn bind_target(
                 let Some(ui) = machine.ui.as_ref() else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
-                let initial = (!overwrite).then(|| ui.screen.clone());
+                let (screen_w, screen_h) = ui.screen.dimensions();
+                // Always preserve existing screen pixels outside the active Canvas clip (e.g. softkey bar).
+                let initial = Some(ui.screen.clone());
                 (
                     RenderTarget3d::Screen {
-                        width: dims.0,
-                        height: dims.1,
+                        width: screen_w,
+                        height: screen_h,
                     },
                     clip,
                     initial,
+                    dims,
                 )
             }
             GraphicsTarget::Image(image_id) => {
@@ -117,6 +120,7 @@ pub(super) fn bind_target(
                     },
                     clip,
                     initial,
+                    dims,
                 )
             }
         }
@@ -144,6 +148,7 @@ pub(super) fn bind_target(
                 height: h,
             },
             initial,
+            (w, h),
         )
     };
 
@@ -159,8 +164,8 @@ pub(super) fn bind_target(
         if let Some(idx) = object_index(&machine.objects, dims_id) {
             if let ObjectBody::IntArray(arr) = &mut machine.objects[idx].body {
                 if arr.len() >= 2 {
-                    arr[0] = w as i32;
-                    arr[1] = h as i32;
+                    arr[0] = logical_dims.0 as i32;
+                    arr[1] = logical_dims.1 as i32;
                 }
             }
         }
@@ -191,6 +196,10 @@ pub(super) fn release_target(
             GraphicsTarget::Screen { .. } => {
                 if let Some(ui) = machine.ui.as_mut() {
                     rt.renderer.end_target(Some(&mut ui.screen));
+                    for px in ui.screen.pixels_mut_preserving_opacity() {
+                        *px |= 0xff00_0000;
+                    }
+                    ui.screen.set_known_opaque(true);
                 } else {
                     rt.renderer.end_target(None);
                 }
@@ -200,6 +209,10 @@ pub(super) fn release_target(
                 if let ObjectBody::Image(image) = &mut machine.objects[img_idx].body {
                     let mut surface = image.surface().clone();
                     rt.renderer.end_target(Some(&mut surface));
+                    for px in surface.pixels_mut_preserving_opacity() {
+                        *px |= 0xff00_0000;
+                    }
+                    surface.set_known_opaque(true);
                     *image = RasterImage::from_surface(surface, true);
                     image.bump_version();
                 } else {
