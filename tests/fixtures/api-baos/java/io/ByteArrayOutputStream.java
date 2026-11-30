@@ -13,4 +13,5 @@ public class ByteArrayOutputStream extends OutputStream {
     public native void reset();
     public native int size();
     public native byte[] toByteArray();
+    public native String toString();
 }

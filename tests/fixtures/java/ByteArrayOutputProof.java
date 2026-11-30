@@ -111,6 +111,19 @@ public final class ByteArrayOutputProof {
         return output.size() == 0 && output.backing() == null ? 42 : 0;
     }
 
+    public static int textUsesTheWrittenPrefixAndDefaultEncoding() {
+        ExposedByteArrayOutput output = new ExposedByteArrayOutput(8);
+        output.write(new byte[] {7, (byte) 0xe9, 9}, 1, 1);
+        output.backing()[1] = (byte) 'x';
+        Object asObject = output;
+        String result = output.toString();
+        if (result.length() != 1) { return result.length(); }
+        if (result.charAt(0) != '\u00e9') { return -result.charAt(0); }
+        if (!result.equals(asObject.toString())) { return -1; }
+        output.reset();
+        return output.toString().length() == 0 ? 42 : 0;
+    }
+
     public static int inheritedAndOverriddenWrites() throws IOException {
         ExposedByteArrayOutput output = new ExposedByteArrayOutput();
         if (output.backing().length != 32) { return 0; }

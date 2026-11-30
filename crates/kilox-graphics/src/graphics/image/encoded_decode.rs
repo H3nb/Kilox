@@ -3,7 +3,7 @@
 
 use super::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};
 use crate::surface::{Surface, SurfaceError, MAX_PIXELS};
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_MAGIC: &[u8; 2] = &[0xff, 0xd8];
@@ -52,7 +52,12 @@ fn jpeg_dimensions(data: &[u8]) -> Result<(u32, u32), PngDecodeError> {
     if data.len() > MAX_ENCODED_PNG_BYTES {
         return Err(PngDecodeError::LimitsExceeded);
     }
-    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(data));
+    RasterImage::jpeg_dimensions_from_reader(Cursor::new(data))
+}
+
+fn read_jpeg_dimensions(
+    decoder: &mut jpeg_decoder::Decoder<impl Read>,
+) -> Result<(u32, u32), PngDecodeError> {
     decoder
         .read_info()
         .map_err(|_| PngDecodeError::InvalidData)?;
@@ -60,9 +65,9 @@ fn jpeg_dimensions(data: &[u8]) -> Result<(u32, u32), PngDecodeError> {
     validate_dimensions(u32::from(info.width), u32::from(info.height))
 }
 
-fn from_jpeg(data: &[u8]) -> Result<RasterImage, PngDecodeError> {
-    let (width, height) = jpeg_dimensions(data)?;
-    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(data));
+fn decode_jpeg(reader: impl Read) -> Result<RasterImage, PngDecodeError> {
+    let mut decoder = jpeg_decoder::Decoder::new(reader);
+    let (width, height) = read_jpeg_dimensions(&mut decoder)?;
     let raw = decoder.decode().map_err(|_| PngDecodeError::InvalidData)?;
     let info = decoder.info().ok_or(PngDecodeError::DecoderInvariant)?;
     if (u32::from(info.width), u32::from(info.height)) != (width, height) {
@@ -182,6 +187,16 @@ fn from_gif(data: &[u8]) -> Result<RasterImage, PngDecodeError> {
 }
 
 impl RasterImage {
+    /// Read dimensions without allocating pixels. The caller bounds the encoded input.
+    pub fn jpeg_dimensions_from_reader(reader: impl Read) -> Result<(u32, u32), PngDecodeError> {
+        read_jpeg_dimensions(&mut jpeg_decoder::Decoder::new(reader))
+    }
+
+    /// Decode JPEG pixels from a reader bounded by the caller.
+    pub fn from_jpeg_reader(reader: impl Read) -> Result<Self, PngDecodeError> {
+        decode_jpeg(reader)
+    }
+
     /// Checks dimensions and resource limits for PNG, JPEG, or GIF images.
     pub fn encoded_dimensions(data: &[u8]) -> Result<(u32, u32), PngDecodeError> {
         match detect_format(data) {
@@ -196,7 +211,12 @@ impl RasterImage {
     pub fn from_encoded(data: &[u8]) -> Result<Self, PngDecodeError> {
         match detect_format(data) {
             Some(EncodedFormat::Png) => Self::from_png(data),
-            Some(EncodedFormat::Jpeg) => from_jpeg(data),
+            Some(EncodedFormat::Jpeg) => {
+                if data.len() > MAX_ENCODED_PNG_BYTES {
+                    return Err(PngDecodeError::LimitsExceeded);
+                }
+                Self::from_jpeg_reader(Cursor::new(data))
+            }
             Some(EncodedFormat::Gif) => from_gif(data),
             None => Err(PngDecodeError::InvalidData),
         }

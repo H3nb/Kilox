@@ -11,6 +11,10 @@ const TRANSFER: &str = "KILOX_THREAD_PRIORITY_IMAGE";
 const FIVE_MILLISECONDS: u64 = 5_000_000;
 
 fn midlet() -> MidletRuntime<'static> {
+    midlet_entry(1)
+}
+
+fn midlet_entry(entry: u16) -> MidletRuntime<'static> {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
     let suite = SUITE.get_or_init(|| {
         let manifest = b"Manifest-Version: 1.0\n\
@@ -19,7 +23,8 @@ MIDlet-Version: 1.0\n\
 MIDlet-Vendor: Kilox Tests\n\
 MicroEdition-Configuration: CLDC-1.1\n\
 MicroEdition-Profile: MIDP-2.1\n\
-MIDlet-1: Priority Test, , ThreadPriorityMidlet\n\n";
+MIDlet-1: Priority Test, , ThreadPriorityMidlet\n\
+MIDlet-2: Foreground Priority Test, , ForegroundPriorityMidlet\n\n";
         let entries: &[(&str, &[u8])] = &[
             ("META-INF/MANIFEST.MF", manifest),
             (
@@ -29,6 +34,14 @@ MIDlet-1: Priority Test, , ThreadPriorityMidlet\n\n";
             (
                 "PriorityWorker.class",
                 include_bytes!("fixtures/compiled/PriorityWorker.class"),
+            ),
+            (
+                "ForegroundPriorityMidlet.class",
+                include_bytes!("fixtures/compiled/ForegroundPriorityMidlet.class"),
+            ),
+            (
+                "PriorityCanvas.class",
+                include_bytes!("fixtures/compiled/PriorityCanvas.class"),
             ),
         ];
         let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
@@ -41,7 +54,22 @@ MIDlet-1: Priority Test, , ThreadPriorityMidlet\n\n";
         }
         zip.finish().unwrap()
     });
-    MidletRuntime::new_from_package(suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
+    MidletRuntime::new_from_package(suite, None, entry, Surface::new(1, 1, 0).unwrap()).unwrap()
+}
+
+#[test]
+fn foreground_canvas_paints_while_a_max_priority_worker_is_runnable() {
+    let mut vm = midlet_entry(2);
+    assert_eq!(vm.run(256).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_field(&vm, b"paintedDuringInitialization", 0);
+    assert_field(&vm, b"painted", 1);
+    assert_field(&vm, b"framesWhileWorkerRuns", 1);
+    assert_eq!(
+        vm.drive(FIVE_MILLISECONDS, 2_000).unwrap(),
+        SchedulerRunStop::Complete
+    );
 }
 
 fn assert_field(vm: &MidletRuntime<'_>, field: &[u8], expected: i32) {

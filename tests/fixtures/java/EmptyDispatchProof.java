@@ -5,6 +5,7 @@ public final class EmptyDispatchProof {
     private static EmptyInterface interfaceReceiver;
     private static NullPointerException virtualFault;
     private static NullPointerException interfaceFault;
+    private static Error linkageFault;
 
     public static int answer() {
         int result = 40;
@@ -31,6 +32,15 @@ public final class EmptyDispatchProof {
         return 13L + receiver.forward(23L);
     }
 
+    public static int concreteInterfaceCall() {
+        try {
+            return (int) interfaceCall(new ConcreteInterface());
+        } catch (Error fault) {
+            linkageFault = fault;
+            return 42;
+        }
+    }
+
     private static int finish(int result) {
         return virtualFault != null && interfaceFault != null
                 && virtualFault != interfaceFault ? result : -1;
@@ -45,4 +55,10 @@ abstract class EmptyVirtual {
 
 interface EmptyInterface {
     long forward(long value);
+}
+
+final class ConcreteInterface implements EmptyInterface {
+    public long forward(long value) {
+        return value;
+    }
 }

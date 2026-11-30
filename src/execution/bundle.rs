@@ -2402,9 +2402,10 @@ fn prepare_bundle_program_inner(
                         };
                         targets.push((receiver_class, target_id));
                     }
-                    // Resolution permits an abstract owner without a concrete
-                    // receiver in this bundle. A null receiver still faults at the call.
-                    if targets.is_empty()
+                    // An interface declaration resolves independently of the receiver's
+                    // implementation. Dispatch checks for a target when the call runs.
+                    if !is_interface_instruction
+                        && targets.is_empty()
                         && (is_array_class(receiver_owner)
                             || environment
                                 .bootstrap

@@ -1983,10 +1983,38 @@ impl SchedulerMachine {
         self.ui_foreground_override = target.ui_foreground_override;
     }
 
+    pub(super) fn initial_canvas_startup(&self, ui: &UiState) -> Option<u64> {
+        if self.ui_foreground_override.is_some()
+            || !ui.started
+            || ui.foreground
+            || !ui.desired_foreground
+            || ui.active.is_some()
+            || !ui.service_waiters.is_empty()
+            || !ui.serial_runnables.is_empty()
+            || !ui
+                .pending
+                .unwrap_or(ui.current)
+                .is_some_and(|id| ui.canvas(id).is_some())
+        {
+            return None;
+        }
+        // Let runnable startup finish preparing its first Canvas. If startApp
+        // blocks, the display can proceed and satisfy any dependency on paint.
+        let id = self.thread_id_at(0)?;
+        let root = self.context(id)?;
+        (root.blocked.is_none()
+            && root.terminal.is_none()
+            && self.engine.program.methods[root.root_method].name == b"startApp")
+            .then_some(id)
+    }
+
     pub(super) fn ui_work_ready(&self) -> bool {
         let Some(ui) = &self.engine.ui else {
             return false;
         };
+        if self.initial_canvas_startup(ui).is_some() {
+            return false;
+        }
         if let Some(active) = ui.active {
             return ui
                 .service_waiters
@@ -2071,6 +2099,9 @@ impl SchedulerMachine {
         handler: &mut dyn SessionServiceHandler,
     ) -> Result<(), ExecutionError> {
         if let Some(ui) = &self.engine.ui {
+            if self.initial_canvas_startup(ui).is_some() {
+                return Ok(());
+            }
             // Fast path: when a UI callback (e.g. Canvas.paint) is actively executing
             // and no serviceRepaints waiter is attached, pumping UI is a no-op.
             if let Some(active) = ui.active {

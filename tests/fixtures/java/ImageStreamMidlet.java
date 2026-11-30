@@ -12,6 +12,8 @@ public final class ImageStreamMidlet extends MIDlet {
     static int closes;
     static int ready;
     static int errors;
+    static int jpegPixel;
+    static int jpegTruncated;
     static Image image;
     static int[] pixels;
     static IOException truncated;
@@ -55,6 +57,21 @@ public final class ImageStreamMidlet extends MIDlet {
             Image.createImage(getClass().getResourceAsStream("bad-crc.png"));
         } catch (IOException actual) {
             errors += 1000;
+        }
+        InputStream jpegInput = getClass().getResourceAsStream("stream.jpg");
+        try {
+            Image jpeg = Image.createImage(jpegInput);
+            if (!jpeg.isMutable() && jpeg.getWidth() == 1 && jpeg.getHeight() == 1
+                    && jpegInput.read() == 73) {
+                int[] rgb = new int[1];
+                jpeg.getRGB(rgb, 0, 1, 0, 0, 1, 1);
+                jpegPixel = rgb[0];
+            }
+        } catch (IOException unexpected) {}
+        try {
+            Image.createImage(getClass().getResourceAsStream("truncated.jpg"));
+        } catch (IOException expectedJpegFault) {
+            jpegTruncated = 1;
         }
     }
 

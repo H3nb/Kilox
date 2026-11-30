@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! MIDP Image.createImage(InputStream) as resumable guest reads and bounded PNG decoding.
+//! MIDP Image.createImage(InputStream) as resumable guest reads and bounded decoding.
 
 use super::*;
 use crate::graphics::image::{PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES};
 use lcdui::LcduiFault;
+use std::io::{self, Read};
 
 const NAME: &[u8] = b"createImage";
 const DESCRIPTOR: &[u8] = b"(Ljava/io/InputStream;)Ljavax/microedition/lcdui/Image;";
 const READ_NAME: &[u8] = b"readImageBytes";
 const READ_DESCRIPTOR: &[u8] = b"(Ljava/io/InputStream;[Ljava/lang/Object;II)V";
+const JPEG_NAME: &[u8] = b"readJpeg";
+const JPEG_DESCRIPTOR: &[u8] =
+    b"(Ljava/io/InputStream;[Ljava/lang/Object;I)Ljavax/microedition/lcdui/Image;";
 const SEGMENT_BYTES: usize = 16 * 1024;
 const SEGMENT_COUNT: usize = MAX_ENCODED_PNG_BYTES.div_ceil(SEGMENT_BYTES);
 const PNG_HEADER_BYTES: usize = 33; // Signature and complete IHDR.
@@ -16,7 +20,7 @@ const CHUNK_HEADER_BYTES: usize = 8;
 const CHUNK_CRC_BYTES: usize = 4;
 const IO: LcduiFault = LcduiFault::Guest(ClassId::IoException);
 const STORE_SEGMENTS_PC: usize = 6;
-const NEXT_CHUNK_PC: usize = 16;
+const CHECK_CURSOR_PC: usize = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
@@ -25,6 +29,10 @@ pub(super) enum Call {
     Advance,
     CheckByte,
     CheckHeader,
+    IsJpeg,
+    ByteAt,
+    JpegHasLength,
+    JpegSegmentEnd,
     ChunkEnd,
     IsEndChunk,
     Decode,
@@ -38,13 +46,16 @@ impl Call {
     pub(super) fn parameters(self) -> &'static [ValueType] {
         use ValueType::{Int, Reference};
         match self {
-            Self::Segment | Self::ChunkEnd | Self::IsEndChunk | Self::Decode => {
-                &[Reference(ClassId::ObjectArray), Int]
-            }
-            Self::CheckHeader => &[Reference(ClassId::ObjectArray)],
+            Self::Segment
+            | Self::ByteAt
+            | Self::JpegSegmentEnd
+            | Self::ChunkEnd
+            | Self::IsEndChunk
+            | Self::Decode => &[Reference(ClassId::ObjectArray), Int],
+            Self::CheckHeader | Self::IsJpeg => &[Reference(ClassId::ObjectArray)],
             Self::ReadSize => &[Int, Int],
             Self::Advance => &[Int, Int, Int],
-            Self::CheckByte => &[Int],
+            Self::CheckByte | Self::JpegHasLength => &[Int],
         }
     }
 
@@ -71,7 +82,7 @@ pub(super) fn generated(method: &MethodProgram) -> bool {
         && method.is_static
         && matches!(
             (method.name.as_slice(), method.descriptor.as_slice()),
-            (NAME, DESCRIPTOR) | (READ_NAME, READ_DESCRIPTOR)
+            (NAME, DESCRIPTOR) | (READ_NAME, READ_DESCRIPTOR) | (JPEG_NAME, JPEG_DESCRIPTOR)
         )
 }
 
@@ -90,18 +101,22 @@ pub(super) fn enqueue(
     let single = byte_io::virtual_site(queue, ClassId::InputStream, b"read", b"()I", pc)?;
     queue
         .methods
-        .try_reserve(2)
+        .try_reserve(3)
         .map_err(|_| error(pc, PrepareErrorKind::AllocationFailed))?;
     let read = queue.methods.len();
     queue.methods.push(Some(read_until(bulk, single)));
     let factory = queue.methods.len();
-    queue.methods.push(Some(factory_method(read)));
+    let jpeg = factory + 1;
+    queue.methods.push(Some(factory_method(read, jpeg)));
+    queue.methods.push(Some(read_jpeg(read)));
     Ok(factory)
 }
 
-fn factory_method(read: usize) -> MethodProgram {
+fn factory_method(read: usize, jpeg: usize) -> MethodProgram {
     const INIT: usize = 4;
-    const DECODE: usize = 42;
+    const NEXT_CHUNK_PC: usize = 26;
+    const DECODE: usize = 51;
+    const JPEG: usize = 55;
     let ops = [
         Op::LoadReference(0),
         Op::NullBranch(false, INIT),
@@ -110,16 +125,27 @@ fn factory_method(read: usize) -> MethodProgram {
         Op::Push(SEGMENT_COUNT as i32),
         Op::NewArray(ArrayKind::Reference),
         Op::StoreReference(1),
+        // JPEG's two-byte signature fits before the longer PNG header.
         Op::LoadReference(0),
         Op::LoadReference(1),
         Op::Push(0),
+        Op::Push(2),
+        Op::Call(read),
+        Op::Push(2),
+        Op::StoreInt(2),
+        Op::LoadReference(1),
+        Call::IsJpeg.op(),
+        Op::ZeroBranch(Comparison::NotEqual, JPEG),
+        Op::LoadReference(0),
+        Op::LoadReference(1),
+        Op::LoadInt(2),
         Op::Push(PNG_HEADER_BYTES as i32),
         Op::Call(read),
         Op::LoadReference(1),
         Call::CheckHeader.op(),
         Op::Push(PNG_HEADER_BYTES as i32),
         Op::StoreInt(2),
-        // Read the next chunk header, then the declared data and CRC.
+        // Read the next PNG chunk header, then the declared data and CRC.
         Op::LoadReference(0),
         Op::LoadReference(1),
         Op::LoadInt(2),
@@ -141,8 +167,7 @@ fn factory_method(read: usize) -> MethodProgram {
         Op::LoadReference(1),
         Op::LoadInt(2),
         Call::IsEndChunk.op(),
-        Op::Push(0),
-        Op::CompareBranch(Comparison::NotEqual, DECODE),
+        Op::ZeroBranch(Comparison::NotEqual, DECODE),
         Op::LoadInt(3),
         Op::StoreInt(2),
         Op::Goto(NEXT_CHUNK_PC),
@@ -150,12 +175,97 @@ fn factory_method(read: usize) -> MethodProgram {
         Op::LoadInt(3),
         Call::Decode.op(),
         Op::ReturnReference,
+        Op::LoadReference(0),
+        Op::LoadReference(1),
+        Op::LoadInt(2),
+        Op::Call(jpeg),
+        Op::ReturnReference,
     ];
     method(
         (NAME, DESCRIPTOR, 0x0009),
         4,
         5,
         vec![ValueType::Reference(ClassId::InputStream)],
+        ReturnType::Reference(ClassId::Image),
+        &ops,
+    )
+}
+
+fn read_jpeg(read: usize) -> MethodProgram {
+    const PREFIX: usize = 0;
+    const MARKER: usize = 15;
+    const DECODE: usize = 57;
+    let next_byte = [
+        Op::LoadReference(0),
+        Op::LoadReference(1),
+        Op::LoadInt(2),
+        Op::LoadInt(2),
+        Op::Push(1),
+        Op::Add,
+        Op::Call(read),
+        Op::LoadReference(1),
+        Op::LoadInt(2),
+        Call::ByteAt.op(),
+        Op::StoreInt(3),
+        Op::Increment(2, 1),
+    ];
+    // Scan for 0xff, skip repeated 0xff fill bytes, then handle the marker code.
+    let ops = [
+        next_byte.as_slice(),
+        &[
+            Op::LoadInt(3),
+            Op::Push(0xff),
+            Op::CompareBranch(Comparison::NotEqual, PREFIX),
+        ],
+        &next_byte,
+        &[
+            Op::LoadInt(3),
+            Op::Push(0xff),
+            Op::CompareBranch(Comparison::Equal, MARKER),
+            Op::LoadInt(3),
+            Op::Push(0xd9),
+            Op::CompareBranch(Comparison::Equal, DECODE),
+            Op::LoadInt(3),
+            Call::JpegHasLength.op(),
+            Op::ZeroBranch(Comparison::Equal, PREFIX),
+            Op::LoadReference(0),
+            Op::LoadReference(1),
+            Op::LoadInt(2),
+            Op::LoadInt(2),
+            Op::Push(2),
+            Op::Add,
+            Op::Call(read),
+            Op::LoadReference(1),
+            Op::LoadInt(2),
+            Call::JpegSegmentEnd.op(),
+            Op::StoreInt(3),
+            Op::LoadReference(0),
+            Op::LoadReference(1),
+            Op::LoadInt(2),
+            Op::Push(2),
+            Op::Add,
+            Op::LoadInt(3),
+            Op::Call(read),
+            Op::LoadInt(3),
+            Op::StoreInt(2),
+            Op::Goto(PREFIX),
+            Op::LoadReference(1),
+            Op::LoadInt(2),
+            Call::Decode.op(),
+            Op::ReturnReference,
+        ],
+    ]
+    .concat();
+    use ValueType::{Int, Reference};
+    method(
+        (JPEG_NAME, JPEG_DESCRIPTOR, 0x000a),
+        4,
+        5,
+        vec![
+            Reference(ClassId::InputStream),
+            Reference(ClassId::ObjectArray),
+            Int,
+        ],
         ReturnType::Reference(ClassId::Image),
         &ops,
     )
@@ -291,7 +401,7 @@ pub(super) fn validate_frame(
         return Err(CheckpointError::InvalidFrame);
     }
     let slots = segments(objects, buffer).map_err(|_| CheckpointError::InvalidFrame)?;
-    if method.name == READ_NAME || frame.position >= NEXT_CHUNK_PC {
+    if method.name != NAME || frame.position >= CHECK_CURSOR_PC {
         let cursor = frame
             .locals
             .get(2)
@@ -342,15 +452,75 @@ fn read_range<const N: usize>(
     Ok(bytes)
 }
 
-fn image_dimensions(
+fn png_dimensions(
     objects: &[ObjectRecord],
     segments: &[ObjectId],
 ) -> Result<(u32, u32), LcduiFault> {
     let header = read_range::<PNG_HEADER_BYTES>(objects, segments, 0)?;
-    RasterImage::png_dimensions(&header).map_err(png_stream_error)
+    RasterImage::png_dimensions(&header).map_err(stream_error)
 }
 
-fn png_stream_error(error: PngDecodeError) -> LcduiFault {
+fn is_jpeg(objects: &[ObjectRecord], segments: &[ObjectId]) -> Result<bool, LcduiFault> {
+    Ok(read_range::<2>(objects, segments, 0)? == [0xff, 0xd8])
+}
+
+struct SegmentReader<'a> {
+    objects: &'a [ObjectRecord],
+    slots: &'a [ObjectId],
+    position: usize,
+    length: usize,
+}
+
+impl<'a> SegmentReader<'a> {
+    fn new(objects: &'a [ObjectRecord], slots: &'a [ObjectId], length: usize) -> Self {
+        Self {
+            objects,
+            slots,
+            length,
+            position: 0,
+        }
+    }
+}
+
+impl Read for SegmentReader<'_> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        if self.position == self.length || output.is_empty() {
+            return Ok(0);
+        }
+        let start = self.position % SEGMENT_BYTES;
+        let id = self.slots[self.position / SEGMENT_BYTES];
+        let segment = segment_bytes(self.objects, id).map_err(|_| io::ErrorKind::InvalidData)?;
+        let count = output
+            .len()
+            .min(segment.len() - start)
+            .min(self.length - self.position);
+        for (out, &byte) in output[..count]
+            .iter_mut()
+            .zip(&segment[start..start + count])
+        {
+            *out = byte as u8;
+        }
+        self.position += count;
+        Ok(count)
+    }
+}
+
+fn image_dimensions(
+    objects: &[ObjectRecord],
+    slots: &[ObjectId],
+    length: usize,
+) -> Result<(u32, u32), LcduiFault> {
+    if length >= 2 && is_jpeg(objects, slots)? {
+        RasterImage::jpeg_dimensions_from_reader(SegmentReader::new(objects, slots, length))
+            .map_err(stream_error)
+    } else if length >= PNG_HEADER_BYTES {
+        png_dimensions(objects, slots)
+    } else {
+        Err(IO)
+    }
+}
+
+fn stream_error(error: PngDecodeError) -> LcduiFault {
     match error {
         PngDecodeError::InvalidData => IO,
         other => lcdui::png_error(other),
@@ -399,9 +569,9 @@ pub(super) fn allocation_need(
             (segments[index].0 == 0).then_some(gc::AllocationNeed::Array(SEGMENT_BYTES))
         }
         Call::Decode => {
-            let dimensions = segments(objects, args[0])
-                .ok()
-                .and_then(|segments| image_dimensions(objects, segments).ok());
+            let dimensions = offset(args[1]).ok().and_then(|length| {
+                image_dimensions(objects, segments(objects, args[0]).ok()?, length).ok()
+            });
             Some(match dimensions {
                 Some((w, h)) => gc::AllocationNeed::Image(w as usize * h as usize * 4),
                 None => gc::AllocationNeed::Object,
@@ -450,8 +620,34 @@ impl IntMachine {
                 args[0]
             }
             Call::CheckHeader => {
-                image_dimensions(&self.objects, segments(&self.objects, args[0])?)?;
+                png_dimensions(&self.objects, segments(&self.objects, args[0])?)?;
                 return Ok(None);
+            }
+            Call::IsJpeg => {
+                let slots = segments(&self.objects, args[0])?;
+                Value::Int(i32::from(is_jpeg(&self.objects, slots)?))
+            }
+            Call::ByteAt => {
+                let slots = segments(&self.objects, args[0])?;
+                let [byte] = read_range::<1>(&self.objects, slots, offset(args[1])?)?;
+                Value::Int(i32::from(byte))
+            }
+            Call::JpegHasLength => match int(args[0]) {
+                // Byte stuffing, TEM, and restart markers have no length field.
+                0x00 | 0x01 | 0xd0..=0xd7 => Value::Int(0),
+                0xd8 => return Err(IO),
+                _ => Value::Int(1),
+            },
+            Call::JpegSegmentEnd => {
+                let slots = segments(&self.objects, args[0])?;
+                let start = offset(args[1])?;
+                let length =
+                    u16::from_be_bytes(read_range::<2>(&self.objects, slots, start)?) as usize;
+                let end = start + length;
+                if length < 2 || end > MAX_ENCODED_PNG_BYTES {
+                    return Err(IO);
+                }
+                Value::Int(end as i32)
             }
             Call::ChunkEnd | Call::IsEndChunk => {
                 let segments = segments(&self.objects, args[0])?;
@@ -480,10 +676,16 @@ impl IntMachine {
 
     fn decode_stream_image(&mut self, array: Value, length: usize) -> Result<Value, LcduiFault> {
         let slots = segments(&self.objects, array)?;
-        let (width, height) = image_dimensions(&self.objects, slots)?;
+        let (width, height) = image_dimensions(&self.objects, slots, length)?;
         self.check_image_budget(width as i32, height as i32)?;
         self.reserve_lcdui_object()?;
         let slots = segments(&self.objects, array)?;
+        if is_jpeg(&self.objects, slots)? {
+            let image =
+                RasterImage::from_jpeg_reader(SegmentReader::new(&self.objects, slots, length))
+                    .map_err(stream_error)?;
+            return Ok(self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)));
+        }
         let mut encoded = Vec::new();
         encoded
             .try_reserve_exact(length)
@@ -493,7 +695,7 @@ impl IntMachine {
             let count = (length - encoded.len()).min(SEGMENT_BYTES);
             encoded.extend(bytes[..count].iter().map(|&byte| byte as u8));
         }
-        let image = RasterImage::from_png(&encoded).map_err(png_stream_error)?;
+        let image = RasterImage::from_png(&encoded).map_err(stream_error)?;
         Ok(self.commit_lcdui_object(ClassId::Image, ObjectBody::Image(image)))
     }
 }

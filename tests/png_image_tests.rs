@@ -197,12 +197,6 @@ fn truncated_overlong_and_oversized_pngs_fail_explicitly() {
         );
     }
     assert_eq!(RasterImage::png_dimensions(&original[..33]), Ok((3, 2)));
-    let mut trailing = original.to_vec();
-    trailing.push(0);
-    assert_eq!(
-        RasterImage::from_png(&trailing),
-        Err(PngDecodeError::InvalidData)
-    );
     let mut long_chunk = original.to_vec();
     long_chunk[idat.start..idat.start + 4].copy_from_slice(&u32::MAX.to_be_bytes());
     assert_eq!(
@@ -226,4 +220,20 @@ fn truncated_overlong_and_oversized_pngs_fail_explicitly() {
         repair_crc(&mut header, 8..33);
         assert_eq!(RasterImage::from_png(&header), Err(expected));
     }
+}
+
+#[test]
+fn png_embedded_in_a_larger_buffer_ends_at_iend() {
+    let original = fixture("deflate-stored.png");
+    let mut packed = original.to_vec();
+    packed.extend_from_slice(b"application data following the PNG");
+    assert_eq!(
+        RasterImage::from_png(&packed),
+        RasterImage::from_png(original)
+    );
+    packed[original.len() - 1] ^= 1;
+    assert_eq!(
+        RasterImage::from_png(&packed),
+        Err(PngDecodeError::InvalidData)
+    );
 }

@@ -78,6 +78,7 @@ fn original_byte_array_output_entries_return_42() {
         b"aliasesAndCopies".as_slice(),
         b"fieldsBetweenUpdates",
         b"rawCountAndReset",
+        b"textUsesTheWrittenPrefixAndDefaultEncoding",
         b"inheritedAndOverriddenWrites",
         b"defaultWriteReadsEachCurrentSourceByte",
         b"partialGuestFailure",

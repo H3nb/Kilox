@@ -20,6 +20,7 @@ pub(super) enum IoMethod {
     Size,
     Reset,
     Copy,
+    Text,
 }
 
 const METHODS: &[IoMethod] = &[
@@ -37,6 +38,7 @@ const METHODS: &[IoMethod] = &[
     IoMethod::Size,
     IoMethod::Reset,
     IoMethod::Copy,
+    IoMethod::Text,
 ];
 pub(super) const METHOD_ALLOWANCE: usize = METHODS.len() - 1;
 
@@ -64,6 +66,7 @@ impl IoMethod {
             Self::Size => (b"size", b"()I"),
             Self::Reset => (b"reset", b"()V"),
             Self::Copy => (b"toByteArray", b"()[B"),
+            Self::Text => (b"toString", b"()Ljava/lang/String;"),
         }
     }
     fn constructor(self) -> bool {
@@ -236,6 +239,7 @@ pub(super) fn resumable_frame(method: &MethodProgram) -> bool {
                 | IoMethod::DefaultWriteRange
                 | IoMethod::BaseFlush
                 | IoMethod::BaseClose
+                | IoMethod::Text
         )
     )
 }
@@ -441,6 +445,26 @@ fn build_method(
         parse_reference_descriptor_in(descriptor, queue.environment).unwrap();
     let ops = match kind {
         IoMethod::BaseFlush | IoMethod::BaseClose => vec![Op::ReturnVoid],
+        IoMethod::Text => {
+            let fields = &queue
+                .environment
+                .class(ClassId::ByteArrayOutputStream)
+                .expect("registered byte array output stream")
+                .declared_fields;
+            let (buf, count) = (fields[0], fields[1]);
+            let string = strings::constructor_target(b"([BII)V", queue.methods, pc)?;
+            vec![
+                Op::AllocateObject(ClassId::String),
+                Op::Duplicate,
+                Op::LoadReference(0),
+                Op::GetField(buf, ClassId::ByteArrayOutputStream),
+                Op::Push(0),
+                Op::LoadReference(0),
+                Op::GetField(count, ClassId::ByteArrayOutputStream),
+                Op::Call(string),
+                Op::ReturnReference,
+            ]
+        }
         IoMethod::WriteArray => {
             let site = virtual_site(queue, ClassId::OutputStream, b"write", b"([BII)V", pc)?;
             vec![
@@ -504,7 +528,7 @@ fn build_method(
             .map(|(pc, op)| Instruction { pc, op })
             .collect(),
         code_len: length,
-        max_stack: 4,
+        max_stack: if kind == IoMethod::Text { 5 } else { 4 },
         max_locals: if kind == IoMethod::DefaultWriteRange {
             6
         } else {

@@ -1800,18 +1800,32 @@ impl SchedulerMachine {
     pub(super) fn select_next(&mut self) {
         self.selected = if self.ready.len() > 1 && java_thread::has_priorities(&self.engine.program)
         {
+            // The active LCDUI callback and startup before the first Canvas
+            // get the same scheduling opportunity as the highest guest priority.
+            let display_context = self.engine.ui.as_ref().and_then(|ui| {
+                ui.active
+                    .map(|active| active.context)
+                    .or_else(|| self.initial_canvas_startup(ui))
+            });
             let index = self
                 .ready
                 .iter()
                 .enumerate()
                 .max_by_key(|&(index, thread)| {
-                    let priority = self
-                        .context(*thread)
-                        .and_then(|context| context.guest_thread.or(context.implicit_thread))
-                        .and_then(|id| {
-                            java_thread::priority(&self.engine.program, &self.engine.objects, id)
-                        })
-                        .unwrap_or(java_thread::NORM_PRIORITY);
+                    let priority = if Some(*thread) == display_context {
+                        java_thread::MAX_PRIORITY
+                    } else {
+                        self.context(*thread)
+                            .and_then(|context| context.guest_thread.or(context.implicit_thread))
+                            .and_then(|id| {
+                                java_thread::priority(
+                                    &self.engine.program,
+                                    &self.engine.objects,
+                                    id,
+                                )
+                            })
+                            .unwrap_or(java_thread::NORM_PRIORITY)
+                    };
                     (priority, std::cmp::Reverse(index))
                 })
                 .map(|(index, _)| index)

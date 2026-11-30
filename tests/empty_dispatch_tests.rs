@@ -90,3 +90,52 @@ fn null_calls_with_no_concrete_receivers_restore_both_dispatch_traces() {
     );
     assert_eq!(vm.run(200), Some(42));
 }
+
+#[test]
+fn declared_interface_method_without_implementation_faults_at_dispatch() {
+    let concrete = include_bytes!("fixtures/compiled/ConcreteInterface.class");
+    let method_name = b"forward";
+    let mut missing = concrete.to_vec();
+    // Simulate a suite compiled against an earlier version of the interface.
+    let position = missing
+        .windows(method_name.len())
+        .position(|bytes| bytes == method_name)
+        .unwrap();
+    missing[position..position + method_name.len()].copy_from_slice(b"renamed");
+
+    let prepare = |implementation: &[u8]| {
+        IntMachine::new(
+            IntProgram::prepare_class_bundle_from_bytes(
+                &[
+                    include_bytes!("fixtures/compiled/EmptyDispatchProof.class"),
+                    include_bytes!("fixtures/compiled/EmptyVirtual.class"),
+                    include_bytes!("fixtures/compiled/EmptyInterface.class"),
+                    implementation,
+                ],
+                b"EmptyDispatchProof",
+                b"concreteInterfaceCall",
+                b"()I",
+            )
+            .unwrap(),
+        )
+    };
+    assert_eq!(prepare(concrete).run(200), Some(36));
+    let mut vm = prepare(&missing);
+    for _ in 0..200 {
+        if vm.static_field(b"linkageFault", b"Ljava/lang/Error;") != Some(Value::Null) {
+            break;
+        }
+        assert!(matches!(vm.step(), Step::Advanced { .. }));
+    }
+    let Some(Value::Object(fault)) = vm.static_field(b"linkageFault", b"Ljava/lang/Error;") else {
+        panic!("missing caught linkage fault");
+    };
+    assert_eq!(vm.exception_class_name(fault), Some("java.lang.Error"));
+    assert_eq!(vm.throwable_trace(fault).unwrap().last().unwrap().pc(), 7);
+    let mut restored = prepare(&missing);
+    restored
+        .restore_checkpoint(&vm.checkpoint().unwrap())
+        .unwrap();
+    assert_eq!(restored.throwable_trace(fault), vm.throwable_trace(fault));
+    assert_eq!(restored.run(200), Some(42));
+}

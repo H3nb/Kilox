@@ -15,7 +15,7 @@ const STATE_DESCRIPTOR: &[u8] = b"I";
 const PRIORITY_NAME: &[u8] = b"priority";
 const MIN_PRIORITY: i32 = 1;
 pub(super) const NORM_PRIORITY: i32 = 5;
-const MAX_PRIORITY: i32 = 10;
+pub(super) const MAX_PRIORITY: i32 = 10;
 pub(super) const METHOD_ALLOWANCE: usize = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

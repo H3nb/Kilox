@@ -67,7 +67,7 @@ impl RasterImage {
         Ok((width, height))
     }
 
-    /// Decodes PNG 1.0 pixels into a bounded immutable image with straight ARGB.
+    /// Decodes a PNG datastream through IEND into a bounded immutable image with straight ARGB.
     /// Unsupported ancillary contents and their CRCs are ignored; retained
     /// critical/tRNS chunks and the zlib checksum are validated. Codec workspace
     /// limits are best effort, not a process-RSS or universal OOM guarantee.
@@ -198,7 +198,7 @@ fn surface_error(error: SurfaceError) -> PngDecodeError {
 fn png_image_chunks(data: &[u8]) -> Result<Vec<u8>, PngDecodeError> {
     let mut output = Vec::new();
     output
-        .try_reserve_exact(data.len())
+        .try_reserve_exact(SIGNATURE.len())
         .map_err(|_| PngDecodeError::AllocationFailed)?;
     output.extend_from_slice(SIGNATURE);
     let mut offset = 8usize;
@@ -206,7 +206,6 @@ fn png_image_chunks(data: &[u8]) -> Result<Vec<u8>, PngDecodeError> {
     let mut seen_trns = false;
     let mut seen_idat = false;
     let mut ended_idat = false;
-    let mut seen_iend = false;
     while offset < data.len() {
         let header = data
             .get(offset..offset + 8)
@@ -235,10 +234,7 @@ fn png_image_chunks(data: &[u8]) -> Result<Vec<u8>, PngDecodeError> {
                 seen_idat = true;
                 true
             }
-            b"IEND" if seen_idat && length == 0 && end == data.len() => {
-                seen_iend = true;
-                true
-            }
+            b"IEND" if seen_idat && length == 0 => true,
             b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT" | b"IEND" => {
                 return Err(PngDecodeError::InvalidData)
             }
@@ -249,12 +245,15 @@ fn png_image_chunks(data: &[u8]) -> Result<Vec<u8>, PngDecodeError> {
             ended_idat = true;
         }
         if keep {
+            output
+                .try_reserve(end - offset)
+                .map_err(|_| PngDecodeError::AllocationFailed)?;
             output.extend_from_slice(&data[offset..end]);
+        }
+        if kind == b"IEND" {
+            return Ok(output);
         }
         offset = end;
     }
-    if !seen_iend {
-        return Err(PngDecodeError::InvalidData);
-    }
-    Ok(output)
+    Err(PngDecodeError::InvalidData)
 }

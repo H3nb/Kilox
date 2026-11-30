@@ -27,10 +27,35 @@ fn stream_png() -> Vec<u8> {
     bytes
 }
 
+fn stream_jpeg() -> Vec<u8> {
+    // A single grayscale pixel. DC=0 and AC=EOB produce mid-gray.
+    let mut frame = vec![0xff, 0xdb, 0, 67, 0]; // DQT
+    frame.extend([1; 64]);
+    frame.extend([0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0]); // SOF0
+    for table in [0, 0x10] {
+        frame.extend([0xff, 0xc4, 0, 20, table, 1]); // DHT
+        frame.extend([0; 16]);
+    }
+    frame.extend([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0x3f, 0xff, 0xd9]); // SOS, EOI
+
+    // Include marker-like bytes in an APP segment and straddle the real EOI.
+    let segment_end = BOUNDARY + 1 - frame.len();
+    let mut bytes = vec![0xff, 0xd8, 0xff, 0xef];
+    bytes.extend(((segment_end - 4) as u16).to_be_bytes());
+    bytes.extend([0xff, 0xd9]);
+    bytes.resize(segment_end, 0);
+    bytes.extend(frame);
+    assert_eq!(&bytes[BOUNDARY - 1..], &[0xff, 0xd9]);
+    bytes.push(73);
+    bytes
+}
+
 fn runtime() -> MidletRuntime<'static> {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
     let suite = SUITE.get_or_init(|| {
         let stream = stream_png();
+        let jpeg = stream_jpeg();
+        assert!(kilox::graphics::image::RasterImage::from_encoded(&jpeg[..jpeg.len() - 1]).is_ok());
         let mut damaged = PNG.to_vec();
         *damaged.last_mut().unwrap() ^= 1;
         let manifest = b"Manifest-Version: 1.0\n\
@@ -41,11 +66,13 @@ MicroEdition-Configuration: CLDC-1.1\n\
 MicroEdition-Profile: MIDP-2.1\n\
 MIDlet-1: Stream Image, , imageprobe.ImageStreamMidlet\n\n";
         let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
-        let files: [(&str, &[u8]); 6] = [
+        let files: [(&str, &[u8]); 8] = [
             ("META-INF/MANIFEST.MF", manifest),
             ("imageprobe/stream.png", &stream),
             ("imageprobe/truncated.png", &PNG[..PNG.len() - 1]),
             ("imageprobe/bad-crc.png", &damaged),
+            ("imageprobe/stream.jpg", &jpeg),
+            ("imageprobe/truncated.jpg", &jpeg[..BOUNDARY]),
             (
                 "imageprobe/ImageStreamMidlet.class",
                 include_bytes!("fixtures/compiled/ImageStreamMidlet.class"),
@@ -102,6 +129,8 @@ fn finish(vm: &mut MidletRuntime<'_>) {
     assert_eq!(vm.run(10_000).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Paused));
     assert_eq!(int(vm, b"errors"), 1111);
+    assert_eq!(int(vm, b"jpegPixel") as u32, 0xff80_8080);
+    assert_eq!(int(vm, b"jpegTruncated"), 1);
     assert_eq!(int(vm, b"closes"), 0);
     let sched = vm.session().scheduler();
     let fault = sched

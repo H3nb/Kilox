@@ -435,7 +435,7 @@
       "sources": [
         {
           "path": "java/ImageStreamMidlet.java",
-          "sha256": "085898a248724e01449ce8ab390498ca52d1d136cbeed1d995e3db5900555e03"
+          "sha256": "ecea0172a38a109d81fb3d5a857f7e911291c93b39992300ce07c11f3633ca87"
         },
         {
           "path": "java/BareImageStream.java",
@@ -460,22 +460,22 @@
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF",
       "license": "GPL-3.0-only",
-      "authoring": "Original MIDP PNG stream fixture and compile-only API declarations.",
+      "authoring": "Original MIDP image stream fixture and compile-only API declarations.",
       "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
       "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/image-stream-classes tests/fixtures/java/ImageStreamMidlet.java tests/fixtures/java/BareImageStream.java tests/fixtures/api-png/javax/microedition/lcdui/Image.java tests/fixtures/api-png/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy imageprobe/ImageStreamMidlet.class to tests/fixtures/compiled/",
       "class_file_version": "48.0",
       "preverified": false,
-      "bytes": 1444,
-      "sha256": "1db53b1364ffdd2e6220ceef1160f2b5ab6964c681f3864c9e60f352c52e8842",
-      "expected": "MIDlet reads the original packaged PNG through a guest stream, checks that the stream stays open and the following sentinel is readable, checks exact pixels, and catches null, I/O, truncated PNG and CRC faults. Fresh-process resume produces the same final checkpoint.",
-      "specification": "MIDP 2.0 Image.createImage(InputStream), CLDC 1.1 InputStream, and PNG 1.0 framing (RFC 2083 §3 and §4.1.4)."
+      "bytes": 1690,
+      "sha256": "56cbba0a05b079a0d3c0ac2d0b624063f3c863816b3b4a0c1df3ff9eb038e0c1",
+      "expected": "MIDlet reads the original packaged PNG through a guest stream, checks that the stream stays open and the following sentinel is readable, checks exact pixels, and catches null, I/O, truncated PNG and CRC faults. Fresh-process resume produces the same final checkpoint. Also decodes a JPEG whose EOI straddles the VM read buffer, preserves the following byte, and rejects a JPEG without EOI.",
+      "specification": "MIDP 2.0 Image.createImage(InputStream), CLDC 1.1 InputStream, and PNG 1.0 framing (RFC 2083 \u00a73 and \u00a74.1.4). JPEG framing follows ITU-T T.81 Annex B."
     },
     {
       "path": "compiled/ImageInput.class",
       "sources": [
         {
           "path": "java/ImageStreamMidlet.java",
-          "sha256": "085898a248724e01449ce8ab390498ca52d1d136cbeed1d995e3db5900555e03"
+          "sha256": "ecea0172a38a109d81fb3d5a857f7e911291c93b39992300ce07c11f3633ca87"
         },
         {
           "path": "java/BareImageStream.java",
@@ -500,7 +500,7 @@
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF",
       "license": "GPL-3.0-only",
-      "authoring": "Original MIDP PNG stream fixture and compile-only API declarations.",
+      "authoring": "Original MIDP image stream fixture and compile-only API declarations.",
       "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
       "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/image-stream-classes tests/fixtures/java/ImageStreamMidlet.java tests/fixtures/java/BareImageStream.java tests/fixtures/api-png/javax/microedition/lcdui/Image.java tests/fixtures/api-png/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy imageprobe/ImageInput.class to tests/fixtures/compiled/",
       "class_file_version": "48.0",
@@ -508,14 +508,14 @@
       "bytes": 900,
       "sha256": "38d0345cc9588c84968b9f290dcbcac13d0201ceda4f16a69142536f0025696c",
       "expected": "Returns one zero bulk result, then short reads, and sleeps while the IEND header crosses the first VM buffer boundary. A second instance throws the caller-supplied IOException object.",
-      "specification": "MIDP 2.0 Image.createImage(InputStream), CLDC 1.1 InputStream, and PNG 1.0 framing (RFC 2083 §3 and §4.1.4)."
+      "specification": "MIDP 2.0 Image.createImage(InputStream), CLDC 1.1 InputStream, and PNG 1.0 framing (RFC 2083 \u00a73 and \u00a74.1.4)."
     },
     {
       "path": "compiled/BareImageStream.class",
       "sources": [
         {
           "path": "java/ImageStreamMidlet.java",
-          "sha256": "085898a248724e01449ce8ab390498ca52d1d136cbeed1d995e3db5900555e03"
+          "sha256": "ecea0172a38a109d81fb3d5a857f7e911291c93b39992300ce07c11f3633ca87"
         },
         {
           "path": "java/BareImageStream.java",
@@ -540,7 +540,7 @@
       ],
       "source_sha256_normalization": "UTF-8 sources normalized to LF",
       "license": "GPL-3.0-only",
-      "authoring": "Original MIDP PNG stream fixture and compile-only API declarations.",
+      "authoring": "Original MIDP image stream fixture and compile-only API declarations.",
       "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
       "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/image-stream-classes tests/fixtures/java/ImageStreamMidlet.java tests/fixtures/java/BareImageStream.java tests/fixtures/api-png/javax/microedition/lcdui/Image.java tests/fixtures/api-png/javax/microedition/lcdui/Graphics.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java; copy imageprobe/BareImageStream.class to tests/fixtures/compiled/",
       "class_file_version": "48.0",
@@ -548,7 +548,7 @@
       "bytes": 396,
       "sha256": "b098673b5ccf2500392db6217460b80646eb5535643e298a9d9be850de9fb6bc",
       "expected": "rejectNull returns 42 after catching NullPointerException in a bundle containing no concrete stream class.",
-      "specification": "MIDP 2.0 Image.createImage(InputStream), CLDC 1.1 InputStream, and PNG 1.0 framing (RFC 2083 §3 and §4.1.4)."
+      "specification": "MIDP 2.0 Image.createImage(InputStream), CLDC 1.1 InputStream, and PNG 1.0 framing (RFC 2083 \u00a73 and \u00a74.1.4)."
     },
     {
       "path": "compiled/ListenerMidlet.class",
@@ -849,7 +849,7 @@
     {
       "path": "compiled/EmptyDispatchProof.class",
       "source": "java/EmptyDispatchProof.java",
-      "source_sha256": "1f3d0287094fc2d544ce47587bec005e167f707562226e080857d042df416c0d",
+      "source_sha256": "bfe6281de3f9b28e405145595bbe2a22d73fa953c126e3f77e9ca7c9a8c03fe0",
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "license": "GPL-3.0-only",
       "authoring": "Original closed-bundle virtual and interface dispatch fixture.",
@@ -857,15 +857,31 @@
       "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/empty-dispatch-classes tests/fixtures/java/EmptyDispatchProof.java; copy EmptyDispatchProof.class to tests/fixtures/compiled/",
       "class_file_version": "45.3",
       "preverified": false,
-      "bytes": 844,
-      "sha256": "24043f04bfdbd058a2bc6a29a87da5e5b9db751509f5e7082c05e6e0ad918c81",
-      "expected": "Catch both null receiver faults at their invocation PC, preserve both traces in a checkpoint, and return 42 in a fresh process.",
+      "bytes": 1024,
+      "sha256": "01832618e8bd6a06db1a0cc2d07616cea1407fed90f8e3d725cbc14f33afb340",
+      "expected": "Catch both null receiver faults at their invocation PC, preserve both traces in a checkpoint, and return 42 in a fresh process. An interface receiver with a renamed implementation raises CLDC Error at dispatch and preserves its trace across checkpoint restore.",
+      "specification": "JVMS Second Edition 5.4.3.3, 5.4.3.4 and chapter 6 invokevirtual and invokeinterface."
+    },
+    {
+      "path": "compiled/ConcreteInterface.class",
+      "source": "java/EmptyDispatchProof.java",
+      "source_sha256": "bfe6281de3f9b28e405145595bbe2a22d73fa953c126e3f77e9ca7c9a8c03fe0",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original closed-bundle virtual and interface dispatch fixture.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused -d target/empty-dispatch-classes tests/fixtures/java/EmptyDispatchProof.java; copy ConcreteInterface.class to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "bytes": 199,
+      "sha256": "26abcc4a91f8637df448fb255b36c50e68451323eaeca0025fcda8084ec60365",
+      "expected": "A concrete receiver whose method can be renamed in memory to exercise a missing implementation.",
       "specification": "JVMS Second Edition 5.4.3.3, 5.4.3.4 and chapter 6 invokevirtual and invokeinterface."
     },
     {
       "path": "compiled/EmptyVirtual.class",
       "source": "java/EmptyDispatchProof.java",
-      "source_sha256": "1f3d0287094fc2d544ce47587bec005e167f707562226e080857d042df416c0d",
+      "source_sha256": "bfe6281de3f9b28e405145595bbe2a22d73fa953c126e3f77e9ca7c9a8c03fe0",
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "license": "GPL-3.0-only",
       "authoring": "Original closed-bundle virtual and interface dispatch fixture.",
@@ -881,7 +897,7 @@
     {
       "path": "compiled/EmptyInterface.class",
       "source": "java/EmptyDispatchProof.java",
-      "source_sha256": "1f3d0287094fc2d544ce47587bec005e167f707562226e080857d042df416c0d",
+      "source_sha256": "bfe6281de3f9b28e405145595bbe2a22d73fa953c126e3f77e9ca7c9a8c03fe0",
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "license": "GPL-3.0-only",
       "authoring": "Original closed-bundle virtual and interface dispatch fixture.",
@@ -1205,6 +1221,34 @@
         }
       ],
       "expected": "Thread priorities default for the lifecycle context, reject out-of-range writes atomically, and change sleeping workers' dispatch order after a fresh-process restore. A child created by a high-priority worker inherits the creator's priority. Thread.yield allows the lower-priority worker a turn.",
+      "specification": "CLDC 1.1 section 6.2 and Thread public API, targeted J2SE 1.3.1 Thread contract, and Kilox scheduler policy."
+    },
+    {
+      "path": "compiled/ForegroundPriorityMidlet.class",
+      "bytes": 877,
+      "sha256": "16c88bfa747e770ee4c4d6e14db1225e94599715e81de48fc72770263b0f3e65",
+      "source": "java/ForegroundPriorityMidlet.java",
+      "source_sha256": "74ea6fed787da5230bffe90f301a92dc9bea09214ef0159af146d4c0bc3f7301",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet and Canvas. The suite excludes compile-only MIDP declarations.",
+      "compiler": "ECJ 3.26.0, JAR SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -1.3 -g:none -warn:-unused,-serial -d target/thread-priority-classes tests/fixtures/java/ForegroundPriorityMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-canvas/javax/microedition/lcdui/Canvas.java tests/fixtures/api-canvas/javax/microedition/lcdui/Displayable.java tests/fixtures/api-canvas/javax/microedition/lcdui/Display.java tests/fixtures/api-graphics-state/javax/microedition/lcdui/Graphics.java; copy ForegroundPriorityMidlet.class and PriorityCanvas.class from the output root to tests/fixtures/compiled/",
+      "class_file_version": "45.3",
+      "preverified": false,
+      "classes": [
+        {
+          "path": "compiled/ForegroundPriorityMidlet.class",
+          "bytes": 877,
+          "sha256": "16c88bfa747e770ee4c4d6e14db1225e94599715e81de48fc72770263b0f3e65"
+        },
+        {
+          "path": "compiled/PriorityCanvas.class",
+          "bytes": 547,
+          "sha256": "0b1cf2234a7d3579252c4f9d6a4a4ac5adb050c3138f85e0f88626f277569ec9"
+        }
+      ],
+      "expected": "A max-priority worker starts before initialization finishes. The first Canvas paint waits for startup to initialize its state, runs while startApp sleeps, and lets the worker return.",
       "specification": "CLDC 1.1 section 6.2 and Thread public API, targeted J2SE 1.3.1 Thread contract, and Kilox scheduler policy."
     },
     {
@@ -4079,9 +4123,9 @@
       "sources": [
         {
           "path": "java/ByteArrayOutputProof.java",
-          "bytes": 9007,
-          "sha256": "8c3f4457b4d1edb96acf674f81107557e8728a522ef50d4b5b8b4e77c4af5561",
-          "compiler_input_sha256": "8c3f4457b4d1edb96acf674f81107557e8728a522ef50d4b5b8b4e77c4af5561"
+          "bytes": 9612,
+          "sha256": "b2c8848c7083ae372f47ba996436627f56327f231f2d0588d59ef0f7a8820ab2",
+          "compiler_input_sha256": "b2c8848c7083ae372f47ba996436627f56327f231f2d0588d59ef0f7a8820ab2"
         },
         {
           "path": "java/ExposedByteArrayOutput.java",
@@ -4109,9 +4153,9 @@
         },
         {
           "path": "api-baos/java/io/ByteArrayOutputStream.java",
-          "bytes": 571,
-          "sha256": "00552e7576ab6771e4cec50eb168a943c8a5e1a466441e2c2bab7005c713a823",
-          "compiler_input_sha256": "00552e7576ab6771e4cec50eb168a943c8a5e1a466441e2c2bab7005c713a823"
+          "bytes": 608,
+          "sha256": "6c758f98255908dc3b3388b1d633b3ed9a7b9921db430afba1a73140557fdb74",
+          "compiler_input_sha256": "6c758f98255908dc3b3388b1d633b3ed9a7b9921db430afba1a73140557fdb74"
         },
         {
           "path": "api-baos/java/io/IOException.java",
@@ -4131,7 +4175,7 @@
       "classes": [
         {
           "path": "ByteArrayOutputProof.class",
-          "sha256": "83bc59c020ff8588735ad67b0c46b8f80011a63678679bf349d684debe8eb7d7"
+          "sha256": "e86646bb9b6324e1dfb13256bb02e335d96e5ab16892f964b5080300a45ba304"
         },
         {
           "path": "ExposedByteArrayOutput.class",
@@ -4146,9 +4190,9 @@
           "sha256": "8bd186ae65246f2b13e912de0a3a99666e47dcd0f3d4305e8521b0a1a6e82a8b"
         }
       ],
-      "bytes": 6175,
-      "sha256": "4789f01eea3a5ee5994f976b45a3994abbec2d4f2399e32f455e49ecf161908f",
-      "expected": "aliasesAndCopies()I, fieldsBetweenUpdates()I, rawCountAndReset()I, inheritedAndOverriddenWrites()I, defaultWriteReadsEachCurrentSourceByte()I, partialGuestFailure()I, argumentFaultsAreAtomic()I, selfBufferRanges()I, and pressureAndRetainedAliases()I return 42 when checks pass. Coverage includes ByteArrayOutputStream constructors ()V and (I)V, write(I)V and write([BII)V, reset()V, size()I, toByteArray()[B, inherited OutputStream.write([B)V virtual delegation, the default per-byte write([BII)V loop, partial RuntimeException side effects after two bytes, protected buf/count observation, copied/grown/self-overlapping buffers, and invalid argument state atomicity. fieldsBetweenUpdates()I provides a checkpoint boundary after buf changes and before count changes, with count 3 and a one-byte buffer. rawCountAndReset()I suspends with null buf and count -7, checks size()I returns -7, then reset()V yields count 0. pressureAndRetainedAliases()I keeps the output, old backing array, and toByteArray copy in static roots while allocating 80 short-lived arrays and calls checkpointGate()I after object-pressure collection. bufferLimit()I and aggregateLimit()I stop on ArrayLimitExceeded while preserving the backing buffer, count and bytes. Public no-argument callbacks store static proof results in private callbackResult:I; the public launch constructor sets launchMarker:I to 42."
+      "bytes": 6519,
+      "sha256": "c63469ae878623fd37f83596fa53b2003da02750890a5a079f5c285e3c9f0359",
+      "expected": "aliasesAndCopies()I, fieldsBetweenUpdates()I, rawCountAndReset()I, inheritedAndOverriddenWrites()I, defaultWriteReadsEachCurrentSourceByte()I, partialGuestFailure()I, argumentFaultsAreAtomic()I, selfBufferRanges()I, and pressureAndRetainedAliases()I return 42 when checks pass. Coverage includes ByteArrayOutputStream constructors ()V and (I)V, write(I)V and write([BII)V, reset()V, size()I, toByteArray()[B, inherited OutputStream.write([B)V virtual delegation, the default per-byte write([BII)V loop, partial RuntimeException side effects after two bytes, protected buf/count observation, copied/grown/self-overlapping buffers, and invalid argument state atomicity. fieldsBetweenUpdates()I provides a checkpoint boundary after buf changes and before count changes, with count 3 and a one-byte buffer. rawCountAndReset()I suspends with null buf and count -7, checks size()I returns -7, then reset()V yields count 0. pressureAndRetainedAliases()I keeps the output, old backing array, and toByteArray copy in static roots while allocating 80 short-lived arrays and calls checkpointGate()I after object-pressure collection. bufferLimit()I and aggregateLimit()I stop on ArrayLimitExceeded while preserving the backing buffer, count and bytes. Public no-argument callbacks store static proof results in private callbackResult:I; the public launch constructor sets launchMarker:I to 42. textUsesTheWrittenPrefixAndDefaultEncoding()I checks that toString uses the written prefix and default encoding, dispatches through Object, and returns an empty string after reset."
     },
     {
       "path": "lcdui-command-callback-45_3.jar",

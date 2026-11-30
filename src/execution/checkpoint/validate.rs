@@ -1479,6 +1479,9 @@ pub(in crate::execution) fn validate_throwable_trace(
                                 .class_environment
                                 .initializers
                                 .contains_key(&method.owner)))));
+            let implicit_interface_fault = object_class == ClassId::Error
+                && matches!(instruction.op, Op::CallInstance(site)
+                    if program.call_sites.get(site).is_some_and(|site| site.kind == CallKind::Interface));
             let implicit_io_fault = match instruction.op {
                 Op::ByteIo(call) => call.can_throw(object_class),
                 Op::HttpCall(call) => call.can_throw(object_class),
@@ -1524,6 +1527,7 @@ pub(in crate::execution) fn validate_throwable_trace(
                 && !implicit_string_fault
                 && !implicit_string_buffer_fault
                 && !implicit_io_fault
+                && !implicit_interface_fault
                 && !implicit_game_canvas_fault
                 && !implicit_layer_sprite_fault
                 && !form_fault

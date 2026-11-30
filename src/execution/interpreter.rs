@@ -2488,17 +2488,22 @@ impl IntMachine {
                         MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                     return Step::Failed(ExecutionError::UnsupportedClassOperation);
                 };
-                if !self
+                let assignable = self
                     .program
                     .class_environment
-                    .is_assignable(object.class, site.owner)
-                {
-                    self.outcome =
-                        MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
-                    return Step::Failed(ExecutionError::UnsupportedClassOperation);
-                }
-                let Some(target) = resolve_instance_target(&self.program, site, object.class)
-                else {
+                    .is_assignable(object.class, site.owner);
+                let target = assignable
+                    .then(|| resolve_instance_target(&self.program, site, object.class))
+                    .flatten();
+                let Some(target) = target else {
+                    if site.kind == CallKind::Interface {
+                        // CLDC 1.1 uses the nearest supported superclass of a linkage error.
+                        return self.throw_implicit_exception(
+                            ClassId::Error,
+                            instruction.pc,
+                            owns_monitor,
+                        );
+                    }
                     self.outcome =
                         MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
                     return Step::Failed(ExecutionError::UnsupportedClassOperation);
