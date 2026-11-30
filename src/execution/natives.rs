@@ -6,6 +6,7 @@
 //! registry and execute through `Op::NativeCall(NativeId)` instead of adding
 //! per-class `Op` or `ClassId` enum variants.
 
+mod gles;
 pub(super) mod m3g;
 mod nokia;
 
@@ -38,6 +39,15 @@ pub(super) enum NativeId {
     M3gSyncTexture,
     M3gDrawBatch,
     M3gZlibInflate,
+    GlesTargetInfo,
+    GlesMaxPixels,
+    GlesSameTarget,
+    GlesCanDraw,
+    GlesCopy,
+    GlesClear,
+    GlesDraw,
+    GlesRead,
+    GlesDownsample,
 }
 
 impl NativeId {
@@ -45,6 +55,8 @@ impl NativeId {
         const DIRECT_IMPL: &[u8] = b"com/nokia/mid/ui/DirectGraphicsImpl";
         const DEVICE_CONTROL: &[u8] = b"com/nokia/mid/ui/DeviceControl";
         const M3G_G3D: &[u8] = b"javax/microedition/m3g/Graphics3D";
+        const EGL: &[u8] = b"javax/microedition/khronos/egl/KiloxEGL";
+        const GLES: &[u8] = b"javax/microedition/khronos/opengles/KiloxGL";
         match (owner, name, descriptor) {
             (
                 b"javax/microedition/lcdui/game/TiledLayer",
@@ -121,6 +133,27 @@ impl NativeId {
             (b"java/lang/Float", b"nativeParseFloat", b"(Ljava/lang/String;)F") => {
                 Some(Self::FloatParse)
             }
+            (EGL, b"nativeTargetInfo", b"(Ljavax/microedition/lcdui/Graphics;[I)I") => {
+                Some(Self::GlesTargetInfo)
+            }
+            (EGL, b"nativeMaxPixels", b"()I") => Some(Self::GlesMaxPixels),
+            (
+                EGL,
+                b"nativeSameTarget",
+                b"(Ljava/lang/Object;Ljavax/microedition/lcdui/Graphics;)Z",
+            ) => Some(Self::GlesSameTarget),
+            (EGL, b"nativeCanDraw", b"(Ljava/lang/Object;)Z") => Some(Self::GlesCanDraw),
+            (EGL, b"nativeCopy", b"(Ljava/lang/Object;Ljava/lang/Object;II)Z") => {
+                Some(Self::GlesCopy)
+            }
+            (GLES, b"nativeClear", b"(Ljava/lang/Object;[F[IIIF)Z") => Some(Self::GlesClear),
+            (
+                GLES,
+                b"nativeDraw",
+                b"(Ljava/lang/Object;[F[I[F[FII[F[F[B[SI[[Ljava/lang/Object;)Z",
+            ) => Some(Self::GlesDraw),
+            (GLES, b"downsample", b"([B[BIII)V") => Some(Self::GlesDownsample),
+            (GLES, b"nativeRead", b"(Ljava/lang/Object;IIII[I)Z") => Some(Self::GlesRead),
             _ => None,
         }
     }
@@ -143,12 +176,22 @@ impl NativeId {
             | Self::M3gReleaseTarget
             | Self::M3gClear
             | Self::M3gSyncTexture
-            | Self::M3gDrawBatch => None,
+            | Self::M3gDrawBatch
+            | Self::GlesDownsample => None,
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
             Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
             Self::FloatParse => Some(ValueType::Float),
-            Self::NokiaGetAlphaComponent | Self::ResolveInputStreamEncoding => Some(ValueType::Int),
+            Self::NokiaGetAlphaComponent
+            | Self::ResolveInputStreamEncoding
+            | Self::GlesTargetInfo
+            | Self::GlesMaxPixels
+            | Self::GlesSameTarget
+            | Self::GlesCanDraw
+            | Self::GlesCopy
+            | Self::GlesClear
+            | Self::GlesDraw
+            | Self::GlesRead => Some(ValueType::Int),
         }
     }
 }
@@ -249,6 +292,15 @@ pub(super) fn invoke(
     frame_index: usize,
 ) -> Result<Option<Value>, LcduiFault> {
     match id {
+        NativeId::GlesTargetInfo
+        | NativeId::GlesMaxPixels
+        | NativeId::GlesSameTarget
+        | NativeId::GlesCanDraw
+        | NativeId::GlesCopy
+        | NativeId::GlesClear
+        | NativeId::GlesDraw
+        | NativeId::GlesRead
+        | NativeId::GlesDownsample => gles::invoke(id, machine, frame_index),
         NativeId::TiledLayerSetSize => invoke_tiled_layer_set_size(machine, frame_index),
         NativeId::RuntimeTotalMemory => Ok(Some(Value::Long(total_memory_bytes(machine)))),
         NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(free_memory_bytes(machine)))),

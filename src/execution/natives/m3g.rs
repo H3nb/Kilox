@@ -742,12 +742,13 @@ fn draw_batch_with_runtime(
     let batch = DrawBatch3d {
         primitive: PrimitiveKind::Triangles,
         positions: &rt.positions,
+        position_w: None,
         normals: has_normals.then_some(rt.normals.as_slice()),
         colors: has_colors.then_some(rt.colors.as_slice()),
         default_color,
         tex_coords: [
-            has_uv[0].then_some(rt.uvs[0].as_slice()),
-            has_uv[1].then_some(rt.uvs[1].as_slice()),
+            has_uv[0].then_some(kilox_host::TextureCoords3d::Uv(&rt.uvs[0])),
+            has_uv[1].then_some(kilox_host::TextureCoords3d::Uv(&rt.uvs[1])),
         ],
         indices: Some(&rt.indices),
     };

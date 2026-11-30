@@ -15,18 +15,16 @@ pub(crate) struct ClipVertex {
     pub color: [f32; 4],
     /// Back-facing primary RGBA color (used when `two_sided_lighting` is active).
     pub back_color: [f32; 4],
-    pub tex_coords: [[f32; 2]; MAX_TEX_UNITS],
+    pub tex_coords: [[f32; 3]; MAX_TEX_UNITS],
 }
 
 impl ClipVertex {
     pub fn lerp(a: &Self, b: &Self, t: f32) -> Self {
-        let mut tex_coords = [[0.0f32; 2]; MAX_TEX_UNITS];
-        for (unit, dst) in tex_coords.iter_mut().enumerate() {
-            *dst = [
-                a.tex_coords[unit][0] + (b.tex_coords[unit][0] - a.tex_coords[unit][0]) * t,
-                a.tex_coords[unit][1] + (b.tex_coords[unit][1] - a.tex_coords[unit][1]) * t,
-            ];
-        }
+        let tex_coords = std::array::from_fn(|unit| {
+            std::array::from_fn(|c| {
+                a.tex_coords[unit][c] + (b.tex_coords[unit][c] - a.tex_coords[unit][c]) * t
+            })
+        });
         Self {
             clip: [
                 a.clip[0] + (b.clip[0] - a.clip[0]) * t,

@@ -123,6 +123,15 @@ impl RasterImage {
         &self.surface
     }
 
+    /// Mutable attachment for rendering APIs that write pixels directly.
+    pub fn render_surface(&mut self) -> Option<&mut Surface> {
+        if !self.mutable {
+            return None;
+        }
+        self.bump_version();
+        Some(&mut self.surface)
+    }
+
     /// The caller retains each GraphicsState for later calls. A new call to the
     /// guest getGraphics factory must create fresh state for this same target.
     pub fn bind_graphics<'a>(

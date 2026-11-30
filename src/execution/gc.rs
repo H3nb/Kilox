@@ -860,6 +860,11 @@ impl IntMachine {
             }
             keep
         });
+        if let Some(renderer) = &mut self.gles_renderer {
+            renderer.retain_textures(|id| {
+                heap_object(&self.objects, ObjectId(u64::from(id))).is_some()
+            });
+        }
         if !self.player_objects.is_empty() {
             self.player_objects
                 .retain(|&id| heap_object(&self.objects, id).is_some());

@@ -83,6 +83,7 @@ fn depth_buffer_and_backface_culling_resolve_overlapping_3d_faces() {
         &DrawBatch3d {
             primitive: PrimitiveKind::Triangles,
             positions: &near_positions,
+            position_w: None,
             normals: None,
             colors: None,
             default_color: [220, 30, 30, 255],
@@ -103,6 +104,7 @@ fn depth_buffer_and_backface_culling_resolve_overlapping_3d_faces() {
         &DrawBatch3d {
             primitive: PrimitiveKind::Triangles,
             positions: &far_positions,
+            position_w: None,
             normals: None,
             colors: None,
             default_color: [30, 200, 40, 255],
@@ -124,6 +126,7 @@ fn depth_buffer_and_backface_culling_resolve_overlapping_3d_faces() {
         &DrawBatch3d {
             primitive: PrimitiveKind::Triangles,
             positions: &closer_positions,
+            position_w: None,
             normals: None,
             colors: None,
             default_color: [20, 40, 250, 255],
@@ -147,6 +150,7 @@ fn depth_buffer_and_backface_culling_resolve_overlapping_3d_faces() {
                 [0.4, 0.4, 0.4],
                 [0.4, -0.4, 0.4],
             ],
+            position_w: None,
             normals: None,
             colors: None,
             default_color: [240, 220, 40, 255],
@@ -238,10 +242,11 @@ fn perspective_correct_texturing_and_cache_version_refresh_work_accurately() {
             &DrawBatch3d {
                 primitive: PrimitiveKind::Triangles,
                 positions: &positions,
+                position_w: None,
                 normals: None,
                 colors: None,
                 default_color: [255, 255, 255, 255],
-                tex_coords: [Some(&uvs), None],
+                tex_coords: [Some(kilox_host::TextureCoords3d::Uv(&uvs)), None],
                 indices: Some(&indices),
             },
         );
@@ -351,6 +356,7 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
         &DrawBatch3d {
             primitive: PrimitiveKind::Triangles,
             positions: &positions,
+            position_w: None,
             normals: Some(&normals),
             colors: None,
             default_color: [255, 255, 255, 255],
@@ -410,6 +416,7 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
         &DrawBatch3d {
             primitive: PrimitiveKind::Triangles,
             positions: &positions,
+            position_w: None,
             normals: Some(&flat_normals),
             colors: None,
             default_color: [255, 255, 255, 255],
@@ -496,6 +503,7 @@ fn near_plane_clipping_fog_blending_scissor_and_2d_composition_succeed() {
         &DrawBatch3d {
             primitive: PrimitiveKind::Triangles,
             positions: &[[-4.0, -4.0, 2.0], [4.0, -4.0, -3.0], [0.0, 4.0, -3.0]],
+            position_w: None,
             normals: None,
             colors: None,
             default_color: [0, 0, 0, 128],
@@ -518,6 +526,7 @@ fn near_plane_clipping_fog_blending_scissor_and_2d_composition_succeed() {
         &DrawBatch3d {
             primitive: PrimitiveKind::Lines,
             positions: &[[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            position_w: None,
             normals: None,
             colors: None,
             default_color: [0, 255, 0, 255],

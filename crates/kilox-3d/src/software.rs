@@ -3,7 +3,7 @@
 
 use crate::clip::{clip_line, clip_triangle, point_in_frustum, ClipVertex};
 use crate::lighting::shade_vertex;
-use crate::math::{mat3_mul_vec3, mat4_mul, mat4_mul_point3, normal_matrix_from_mat4};
+use crate::math::{mat3_mul_vec3, mat4_mul, mat4_mul_vec4, normal_matrix_from_mat4};
 use crate::raster::{
     edge_function, rasterize_line, rasterize_point, rasterize_triangle, RasterTarget, ScreenVertex,
 };
@@ -11,22 +11,23 @@ use crate::texture::{sphere_map_uv, transform_uv, CachedTexture};
 use kilox_host::{
     BackgroundBlit, BackgroundRepeat, Clear3d, CullMode, DrawBatch3d, PipelineState3d, Point,
     PrimitiveKind, Rect, RenderTarget3d, Renderer3d, ShadingMode, Surface, TexGenMode,
-    TextureUpload, Viewport3d, Winding, MAX_PIXELS, MAX_TEX_UNITS,
+    TextureCoords3d, TextureUpload, Viewport3d, Winding, MAX_PIXELS, MAX_TEX_UNITS,
 };
 use std::collections::HashMap;
 
+#[derive(Debug)]
 struct ActivePass {
     width: u32,
     height: u32,
     clip: Rect,
     depth_enabled: bool,
     color: Vec<u32>,
-    depth: Vec<f32>,
+    depth: Vec<u32>,
 }
 
 /// Deterministic, `#![forbid(unsafe_code)]` software 3D backend operating at
 /// logical 1x guest resolution.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct SoftwareRenderer3d {
     textures: HashMap<u32, CachedTexture>,
     active: Option<ActivePass>,
@@ -41,6 +42,91 @@ impl SoftwareRenderer3d {
     /// Number of textures currently cached (useful for diagnostics and tests).
     pub fn cached_texture_count(&self) -> usize {
         self.textures.len()
+    }
+
+    pub fn has_texture(&self, key: kilox_host::ImageKey) -> bool {
+        self.textures.get(&key.id).is_some_and(|tex| tex.key == key)
+    }
+
+    pub fn retain_textures(&mut self, mut live: impl FnMut(u32) -> bool) {
+        self.textures.retain(|&id, _| live(id));
+    }
+
+    /// Decode caller-defined consecutive mip levels directly from Java byte arrays.
+    pub fn sync_texture_levels(
+        &mut self,
+        key: kilox_host::ImageKey,
+        (mut width, mut height): (u32, u32),
+        format: kilox_host::TextureFormat3d,
+        mips: &[&[i8]],
+    ) -> bool {
+        if self.has_texture(key) {
+            return true;
+        }
+        if mips.is_empty() {
+            return false;
+        }
+        let mut levels = Vec::with_capacity(mips.len());
+        for &pixels in mips {
+            let Some(level) =
+                crate::texture::MipLevel::from_components(width, height, format, pixels, |b| {
+                    b as u8
+                })
+            else {
+                return false;
+            };
+            levels.push(level);
+            width = (width / 2).max(1);
+            height = (height / 2).max(1);
+        }
+        self.textures.insert(
+            key.id,
+            CachedTexture {
+                key,
+                format,
+                levels,
+            },
+        );
+        true
+    }
+
+    /// Rasterize directly into a VM-owned logical framebuffer. Depth values
+    /// use IEEE float bits, so Java float-array attachments can be borrowed.
+    pub fn draw_into(
+        &mut self,
+        surface: &mut Surface,
+        depth: Option<&mut [u32]>,
+        clip: Rect,
+        state: &PipelineState3d,
+        batch: &DrawBatch3d<'_>,
+    ) {
+        let (width, height) = surface.dimensions();
+        let clip = intersect_rect(
+            clip,
+            Rect {
+                origin: Point { x: 0, y: 0 },
+                width,
+                height,
+            },
+        );
+        let color = surface.pixels_mut();
+        let target = RasterTarget {
+            width,
+            height,
+            depth: depth.filter(|values| {
+                let bottom = clip.origin.y as usize + clip.height as usize;
+                values.len() >= bottom * width as usize
+            }),
+            color,
+            clip,
+        };
+        draw_batch(
+            target,
+            &self.textures,
+            &mut self.vertex_scratch,
+            state,
+            batch,
+        );
     }
 
     /// Encodes a `Surface` as a binary PPM (`P6`) image for headless visual inspection/testing.
@@ -83,7 +169,7 @@ impl Renderer3d for SoftwareRenderer3d {
             }
         }
         let depth = if depth_enabled {
-            vec![1.0f32; count]
+            vec![1.0f32.to_bits(); count]
         } else {
             Vec::new()
         };
@@ -151,20 +237,17 @@ impl Renderer3d for SoftwareRenderer3d {
                 let clamped = depth_val.clamp(0.0, 1.0);
                 for y in y0..y1 {
                     let row = y * stride;
-                    pass.depth[row + x0..row + x1].fill(clamped);
+                    pass.depth[row + x0..row + x1].fill(clamped.to_bits());
                 }
             }
         }
     }
 
     fn sync_texture(&mut self, upload: TextureUpload<'_>) {
-        if let Some(existing) = self.textures.get(&upload.key.id) {
-            if existing.key.version == upload.key.version {
-                return;
+        if !self.has_texture(upload.key) {
+            if let Some(decoded) = CachedTexture::from_upload(&upload) {
+                self.textures.insert(upload.key.id, decoded);
             }
-        }
-        if let Some(decoded) = CachedTexture::from_upload(&upload) {
-            self.textures.insert(upload.key.id, decoded);
         }
     }
 
@@ -176,223 +259,20 @@ impl Renderer3d for SoftwareRenderer3d {
         let Some(pass) = self.active.as_mut() else {
             return;
         };
-        if batch.positions.is_empty() || state.viewport.width == 0 || state.viewport.height == 0 {
-            return;
-        }
-
-        let mut active_clip = intersect_rect(
-            pass.clip,
-            Rect {
-                origin: Point {
-                    x: state.viewport.x,
-                    y: state.viewport.y,
-                },
-                width: state.viewport.width,
-                height: state.viewport.height,
-            },
-        );
-        if let Some(scissor) = state.scissor {
-            active_clip = intersect_rect(active_clip, scissor);
-        }
-        if active_clip.width == 0 || active_clip.height == 0 {
-            return;
-        }
-
-        // Transform and light all vertices in the batch once.
-        let mvp = mat4_mul(&state.projection, &state.model_view);
-        let normal_mat = normal_matrix_from_mat4(&state.model_view);
-        self.vertex_scratch.clear();
-        self.vertex_scratch.reserve(batch.positions.len());
-
-        let default_color = rgba_bytes_to_f32(batch.default_color);
-        for (i, &pos) in batch.positions.iter().enumerate() {
-            let eye = mat4_mul_point3(&state.model_view, pos);
-            let eye_pos = [eye[0], eye[1], eye[2]];
-            let clip = mat4_mul_point3(&mvp, pos);
-
-            let raw_normal = batch
-                .normals
-                .and_then(|n| n.get(i).copied())
-                .unwrap_or([0.0, 0.0, 1.0]);
-            let eye_normal = mat3_mul_vec3(&normal_mat, raw_normal);
-
-            let vcolor = batch
-                .colors
-                .and_then(|c| c.get(i).copied())
-                .map(rgba_bytes_to_f32)
-                .unwrap_or(default_color);
-
-            let front_color = shade_vertex(state, eye_pos, eye_normal, vcolor, false);
-            let back_color = if state.two_sided_lighting && state.lighting_enabled {
-                shade_vertex(state, eye_pos, eye_normal, vcolor, true)
-            } else {
-                front_color
-            };
-
-            let mut tex_coords = [[0.0f32; 2]; MAX_TEX_UNITS];
-            for (unit, dst) in tex_coords.iter_mut().enumerate() {
-                if let Some(ref unit_state) = state.textures[unit] {
-                    let base_uv = match unit_state.tex_gen {
-                        TexGenMode::ExplicitUv => batch.tex_coords[unit]
-                            .and_then(|coords| coords.get(i).copied())
-                            .unwrap_or([0.0, 0.0]),
-                        TexGenMode::SphereMap => sphere_map_uv(eye_pos, eye_normal),
-                    };
-                    *dst = transform_uv(&unit_state.matrix, base_uv);
-                }
-            }
-
-            self.vertex_scratch.push(ClipVertex {
-                clip,
-                eye_depth: -eye_pos[2],
-                color: front_color,
-                back_color,
-                tex_coords,
-            });
-        }
-
-        let mut target = RasterTarget {
+        let target = RasterTarget {
             width: pass.width,
             height: pass.height,
             color: &mut pass.color,
-            depth: if pass.depth_enabled {
-                Some(&mut pass.depth)
-            } else {
-                None
-            },
-            clip: active_clip,
+            depth: pass.depth_enabled.then_some(pass.depth.as_mut_slice()),
+            clip: pass.clip,
         };
-
-        let index_count = batch.indices.map_or(batch.positions.len(), <[u16]>::len);
-        let vert_len = self.vertex_scratch.len();
-        let resolve = |slot: usize| -> Option<usize> {
-            let idx = match batch.indices {
-                Some(indices) => usize::from(*indices.get(slot)?),
-                None => slot,
-            };
-            (idx < vert_len).then_some(idx)
-        };
-
-        match batch.primitive {
-            PrimitiveKind::Points => {
-                for slot in 0..index_count {
-                    let Some(i0) = resolve(slot) else { continue };
-                    let v = self.vertex_scratch[i0];
-                    if point_in_frustum(&v) {
-                        let sv = ScreenVertex::from_clip(&v, &state.viewport, false);
-                        rasterize_point(&mut target, state, &self.textures, &sv);
-                    }
-                }
-            }
-            PrimitiveKind::Lines => {
-                for pair in (0..index_count).step_by(2) {
-                    let (Some(i0), Some(i1)) = (resolve(pair), resolve(pair + 1)) else {
-                        break;
-                    };
-                    emit_line(
-                        &mut target,
-                        state,
-                        &self.textures,
-                        self.vertex_scratch[i0],
-                        self.vertex_scratch[i1],
-                    );
-                }
-            }
-            PrimitiveKind::LineStrip => {
-                for slot in 0..index_count.saturating_sub(1) {
-                    let (Some(i0), Some(i1)) = (resolve(slot), resolve(slot + 1)) else {
-                        break;
-                    };
-                    emit_line(
-                        &mut target,
-                        state,
-                        &self.textures,
-                        self.vertex_scratch[i0],
-                        self.vertex_scratch[i1],
-                    );
-                }
-            }
-            PrimitiveKind::LineLoop => {
-                if index_count >= 2 {
-                    for slot in 0..index_count {
-                        let next = (slot + 1) % index_count;
-                        let (Some(i0), Some(i1)) = (resolve(slot), resolve(next)) else {
-                            break;
-                        };
-                        emit_line(
-                            &mut target,
-                            state,
-                            &self.textures,
-                            self.vertex_scratch[i0],
-                            self.vertex_scratch[i1],
-                        );
-                    }
-                }
-            }
-            PrimitiveKind::Triangles => {
-                for tri in (0..index_count).step_by(3) {
-                    let (Some(i0), Some(i1), Some(i2)) =
-                        (resolve(tri), resolve(tri + 1), resolve(tri + 2))
-                    else {
-                        break;
-                    };
-                    emit_triangle(
-                        &mut target,
-                        state,
-                        &self.textures,
-                        self.vertex_scratch[i0],
-                        self.vertex_scratch[i1],
-                        self.vertex_scratch[i2],
-                    );
-                }
-            }
-            PrimitiveKind::TriangleStrip => {
-                for slot in 0..index_count.saturating_sub(2) {
-                    let (Some(i0), Some(i1), Some(i2)) =
-                        (resolve(slot), resolve(slot + 1), resolve(slot + 2))
-                    else {
-                        break;
-                    };
-                    // Odd strip triangles flip winding to preserve consistent front orientation.
-                    if slot % 2 == 0 {
-                        emit_triangle(
-                            &mut target,
-                            state,
-                            &self.textures,
-                            self.vertex_scratch[i0],
-                            self.vertex_scratch[i1],
-                            self.vertex_scratch[i2],
-                        );
-                    } else {
-                        emit_triangle(
-                            &mut target,
-                            state,
-                            &self.textures,
-                            self.vertex_scratch[i1],
-                            self.vertex_scratch[i0],
-                            self.vertex_scratch[i2],
-                        );
-                    }
-                }
-            }
-            PrimitiveKind::TriangleFan => {
-                if let Some(i0) = resolve(0) {
-                    for slot in 1..index_count.saturating_sub(1) {
-                        let (Some(i1), Some(i2)) = (resolve(slot), resolve(slot + 1)) else {
-                            break;
-                        };
-                        emit_triangle(
-                            &mut target,
-                            state,
-                            &self.textures,
-                            self.vertex_scratch[i0],
-                            self.vertex_scratch[i1],
-                            self.vertex_scratch[i2],
-                        );
-                    }
-                }
-            }
-        }
+        draw_batch(
+            target,
+            &self.textures,
+            &mut self.vertex_scratch,
+            state,
+            batch,
+        );
     }
 
     fn end_target(&mut self, dst_logical: Option<&mut Surface>) {
@@ -411,6 +291,238 @@ impl Renderer3d for SoftwareRenderer3d {
     fn invalidate_caches(&mut self) {
         self.textures.clear();
         self.active = None;
+    }
+}
+
+fn draw_batch(
+    mut target: RasterTarget<'_>,
+    textures: &HashMap<u32, CachedTexture>,
+    vertex_scratch: &mut Vec<ClipVertex>,
+    state: &PipelineState3d,
+    batch: &DrawBatch3d<'_>,
+) {
+    if batch.positions.is_empty() || state.viewport.width == 0 || state.viewport.height == 0 {
+        return;
+    }
+
+    target.clip = intersect_rect(
+        target.clip,
+        Rect {
+            origin: Point {
+                x: state.viewport.x,
+                y: state.viewport.y,
+            },
+            width: state.viewport.width,
+            height: state.viewport.height,
+        },
+    );
+    if let Some(scissor) = state.scissor {
+        target.clip = intersect_rect(target.clip, scissor);
+    }
+    if target.clip.width == 0 || target.clip.height == 0 {
+        return;
+    }
+
+    // Transform and light all vertices in the batch once.
+    let mvp = mat4_mul(&state.projection, &state.model_view);
+    let normal_mat = normal_matrix_from_mat4(&state.model_view);
+    vertex_scratch.clear();
+    vertex_scratch.reserve(batch.positions.len());
+
+    let default_color = rgba_bytes_to_f32(batch.default_color);
+    for (i, &pos) in batch.positions.iter().enumerate() {
+        let w = batch
+            .position_w
+            .and_then(|values| values.get(i))
+            .copied()
+            .unwrap_or(1.0);
+        let position = [pos[0], pos[1], pos[2], w];
+        let eye = mat4_mul_vec4(&state.model_view, position);
+        let eye_pos = [eye[0], eye[1], eye[2]];
+        let clip = mat4_mul_vec4(&mvp, position);
+
+        let raw_normal = batch
+            .normals
+            .and_then(|n| n.get(i).copied())
+            .unwrap_or([0.0, 0.0, 1.0]);
+        let eye_normal = mat3_mul_vec3(&normal_mat, raw_normal);
+
+        let vcolor = batch
+            .colors
+            .and_then(|c| c.get(i).copied())
+            .map(rgba_bytes_to_f32)
+            .unwrap_or(default_color);
+
+        let front_color = shade_vertex(state, eye_pos, eye_normal, vcolor, false);
+        let back_color = if state.two_sided_lighting && state.lighting_enabled {
+            shade_vertex(state, eye_pos, eye_normal, vcolor, true)
+        } else {
+            front_color
+        };
+
+        let mut tex_coords = [[0.0, 0.0, 1.0]; MAX_TEX_UNITS];
+        for (unit, dst) in tex_coords.iter_mut().enumerate() {
+            if let Some(ref unit_state) = state.textures[unit] {
+                let uv = match unit_state.tex_gen {
+                    TexGenMode::ExplicitUv => match batch.tex_coords[unit] {
+                        Some(TextureCoords3d::Projective(coords)) => {
+                            *dst = coords.get(i).copied().unwrap_or(*dst);
+                            continue;
+                        }
+                        Some(TextureCoords3d::Constant(coords)) => {
+                            *dst = coords;
+                            continue;
+                        }
+                        Some(TextureCoords3d::Uv(coords)) => {
+                            coords.get(i).copied().unwrap_or_default()
+                        }
+                        None => [0.0, 0.0],
+                    },
+                    TexGenMode::SphereMap => sphere_map_uv(eye_pos, eye_normal),
+                };
+                let [s, t] = transform_uv(&unit_state.matrix, uv);
+                *dst = [s, t, 1.0];
+            }
+        }
+
+        vertex_scratch.push(ClipVertex {
+            clip,
+            eye_depth: -eye_pos[2],
+            color: front_color,
+            back_color,
+            tex_coords,
+        });
+    }
+
+    let index_count = batch.indices.map_or(batch.positions.len(), <[u16]>::len);
+    let vert_len = vertex_scratch.len();
+    let resolve = |slot: usize| -> Option<usize> {
+        let idx = match batch.indices {
+            Some(indices) => usize::from(*indices.get(slot)?),
+            None => slot,
+        };
+        (idx < vert_len).then_some(idx)
+    };
+
+    match batch.primitive {
+        PrimitiveKind::Points => {
+            for slot in 0..index_count {
+                let Some(i0) = resolve(slot) else { continue };
+                let v = vertex_scratch[i0];
+                if point_in_frustum(&v) {
+                    let sv = ScreenVertex::from_clip(&v, &state.viewport, false);
+                    rasterize_point(&mut target, state, textures, &sv);
+                }
+            }
+        }
+        PrimitiveKind::Lines => {
+            for pair in (0..index_count).step_by(2) {
+                let (Some(i0), Some(i1)) = (resolve(pair), resolve(pair + 1)) else {
+                    break;
+                };
+                emit_line(
+                    &mut target,
+                    state,
+                    textures,
+                    vertex_scratch[i0],
+                    vertex_scratch[i1],
+                );
+            }
+        }
+        PrimitiveKind::LineStrip => {
+            for slot in 0..index_count.saturating_sub(1) {
+                let (Some(i0), Some(i1)) = (resolve(slot), resolve(slot + 1)) else {
+                    break;
+                };
+                emit_line(
+                    &mut target,
+                    state,
+                    textures,
+                    vertex_scratch[i0],
+                    vertex_scratch[i1],
+                );
+            }
+        }
+        PrimitiveKind::LineLoop => {
+            if index_count >= 2 {
+                for slot in 0..index_count {
+                    let next = (slot + 1) % index_count;
+                    let (Some(i0), Some(i1)) = (resolve(slot), resolve(next)) else {
+                        break;
+                    };
+                    emit_line(
+                        &mut target,
+                        state,
+                        textures,
+                        vertex_scratch[i0],
+                        vertex_scratch[i1],
+                    );
+                }
+            }
+        }
+        PrimitiveKind::Triangles => {
+            for tri in (0..index_count).step_by(3) {
+                let (Some(i0), Some(i1), Some(i2)) =
+                    (resolve(tri), resolve(tri + 1), resolve(tri + 2))
+                else {
+                    break;
+                };
+                emit_triangle(
+                    &mut target,
+                    state,
+                    textures,
+                    vertex_scratch[i0],
+                    vertex_scratch[i1],
+                    vertex_scratch[i2],
+                );
+            }
+        }
+        PrimitiveKind::TriangleStrip => {
+            for slot in 0..index_count.saturating_sub(2) {
+                let (Some(i0), Some(i1), Some(i2)) =
+                    (resolve(slot), resolve(slot + 1), resolve(slot + 2))
+                else {
+                    break;
+                };
+                // Odd strip triangles flip winding to preserve consistent front orientation.
+                if slot % 2 == 0 {
+                    emit_triangle(
+                        &mut target,
+                        state,
+                        textures,
+                        vertex_scratch[i0],
+                        vertex_scratch[i1],
+                        vertex_scratch[i2],
+                    );
+                } else {
+                    emit_triangle(
+                        &mut target,
+                        state,
+                        textures,
+                        vertex_scratch[i1],
+                        vertex_scratch[i0],
+                        vertex_scratch[i2],
+                    );
+                }
+            }
+        }
+        PrimitiveKind::TriangleFan => {
+            if let Some(i0) = resolve(0) {
+                for slot in 1..index_count.saturating_sub(1) {
+                    let (Some(i1), Some(i2)) = (resolve(slot), resolve(slot + 1)) else {
+                        break;
+                    };
+                    emit_triangle(
+                        &mut target,
+                        state,
+                        textures,
+                        vertex_scratch[i0],
+                        vertex_scratch[i1],
+                        vertex_scratch[i2],
+                    );
+                }
+            }
+        }
     }
 }
 

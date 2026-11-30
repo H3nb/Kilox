@@ -21,7 +21,7 @@ pub(crate) struct ScreenVertex {
     pub inv_w: f32,
     pub eye_depth: f32,
     pub color: [f32; 4],
-    pub tex_coords: [[f32; 2]; MAX_TEX_UNITS],
+    pub tex_coords: [[f32; 3]; MAX_TEX_UNITS],
 }
 
 impl ScreenVertex {
@@ -58,7 +58,7 @@ pub(crate) struct RasterTarget<'a> {
     pub width: u32,
     pub height: u32,
     pub color: &'a mut [u32],
-    pub depth: Option<&'a mut [f32]>,
+    pub depth: Option<&'a mut [u32]>,
     pub clip: Rect,
 }
 
@@ -125,24 +125,29 @@ pub(crate) fn rasterize_triangle(
             Some((unit_state, tex))
         });
 
-    // Approximate triangle-wide mip LOD per active texture unit from area ratio.
+    let projective: [bool; MAX_TEX_UNITS] =
+        std::array::from_fn(|unit| [v0, v1, v2].iter().any(|v| v.tex_coords[unit][2] != 1.0));
+    // Estimate triangle-wide minification from the larger screen-space derivative.
     let unit_lods: [f32; MAX_TEX_UNITS] = std::array::from_fn(|unit| {
         let Some((_, tex)) = bound_textures[unit] else {
             return 0.0;
         };
-        if tex.levels.len() <= 1 {
-            return 0.0;
-        }
         let base = &tex.levels[0];
-        let u0 = v0.tex_coords[unit][0] * base.width as f32;
-        let v0_t = v0.tex_coords[unit][1] * base.height as f32;
-        let u1 = v1.tex_coords[unit][0] * base.width as f32;
-        let v1_t = v1.tex_coords[unit][1] * base.height as f32;
-        let u2 = v2.tex_coords[unit][0] * base.width as f32;
-        let v2_t = v2.tex_coords[unit][1] * base.height as f32;
-        let tex_area = ((u1 - u0) * (v2_t - v0_t) - (v1_t - v0_t) * (u2 - u0)).abs();
-        let rho_sq = tex_area / area.max(1e-6);
-        if rho_sq > 1.0 && rho_sq.is_finite() {
+        let [[s0, t0], [s1, t1], [s2, t2]] = [v0, v1, v2].map(|v| {
+            let [s, t, q] = v.tex_coords[unit];
+            [s / q * base.width as f32, t / q * base.height as f32]
+        });
+        let x10 = v1.x - v0.x;
+        let y10 = v1.y - v0.y;
+        let x20 = v2.x - v0.x;
+        let y20 = v2.y - v0.y;
+        let derivative_sq = |d10: f32, d20: f32| {
+            let ds = d10 * (s2 - s0) - d20 * (s1 - s0);
+            let dt = d10 * (t2 - t0) - d20 * (t1 - t0);
+            (ds * ds + dt * dt) * inv_area * inv_area
+        };
+        let rho_sq = derivative_sq(x10, x20).max(derivative_sq(y10, y20));
+        if rho_sq > 0.0 && rho_sq.is_finite() {
             0.5 * rho_sq.log2()
         } else {
             0.0
@@ -177,7 +182,10 @@ pub(crate) fn rasterize_triangle(
 
             if state.depth_test {
                 if let Some(ref depth_buf) = target.depth {
-                    if !state.depth_func.test_f32(depth, depth_buf[idx]) {
+                    if !state
+                        .depth_func
+                        .test_f32(depth, f32::from_bits(depth_buf[idx]))
+                    {
                         continue;
                     }
                 }
@@ -202,12 +210,19 @@ pub(crate) fn rasterize_triangle(
 
             for unit in 0..MAX_TEX_UNITS {
                 if let Some((unit_state, tex)) = bound_textures[unit] {
-                    let u = w0 * v0.tex_coords[unit][0]
+                    let mut u = w0 * v0.tex_coords[unit][0]
                         + w1 * v1.tex_coords[unit][0]
                         + w2 * v2.tex_coords[unit][0];
-                    let v = w0 * v0.tex_coords[unit][1]
+                    let mut v = w0 * v0.tex_coords[unit][1]
                         + w1 * v1.tex_coords[unit][1]
                         + w2 * v2.tex_coords[unit][1];
+                    if projective[unit] {
+                        let q = w0 * v0.tex_coords[unit][2]
+                            + w1 * v1.tex_coords[unit][2]
+                            + w2 * v2.tex_coords[unit][2];
+                        u /= q;
+                        v /= q;
+                    }
                     let texel = tex.sample(u, v, unit_state, unit_lods[unit]);
                     frag = apply_tex_env(
                         frag,
@@ -254,7 +269,10 @@ pub(crate) fn rasterize_line(
         let idx = py as usize * target.width as usize + px as usize;
         if state.depth_test {
             if let Some(ref depth_buf) = target.depth {
-                if !state.depth_func.test_f32(depth, depth_buf[idx]) {
+                if !state
+                    .depth_func
+                    .test_f32(depth, f32::from_bits(depth_buf[idx]))
+                {
                     continue;
                 }
             }
@@ -278,7 +296,14 @@ pub(crate) fn rasterize_line(
                 if let Some(tex) = textures.get(&unit_state.texture.id) {
                     let u = wa * a.tex_coords[unit][0] + wb * b.tex_coords[unit][0];
                     let v = wa * a.tex_coords[unit][1] + wb * b.tex_coords[unit][1];
-                    let texel = tex.sample(u, v, unit_state, 0.0);
+                    let aq = a.tex_coords[unit][2];
+                    let bq = b.tex_coords[unit][2];
+                    let q = if aq == 1.0 && bq == 1.0 {
+                        1.0
+                    } else {
+                        wa * aq + wb * bq
+                    };
+                    let texel = tex.sample(u / q, v / q, unit_state, 0.0);
                     frag = apply_tex_env(
                         frag,
                         texel,
@@ -310,7 +335,10 @@ pub(crate) fn rasterize_point(
     let idx = py as usize * target.width as usize + px as usize;
     if state.depth_test {
         if let Some(ref depth_buf) = target.depth {
-            if !state.depth_func.test_f32(depth, depth_buf[idx]) {
+            if !state
+                .depth_func
+                .test_f32(depth, f32::from_bits(depth_buf[idx]))
+            {
                 return;
             }
         }
@@ -319,12 +347,8 @@ pub(crate) fn rasterize_point(
     for unit in 0..MAX_TEX_UNITS {
         if let Some(ref unit_state) = state.textures[unit] {
             if let Some(tex) = textures.get(&unit_state.texture.id) {
-                let texel = tex.sample(
-                    v.tex_coords[unit][0],
-                    v.tex_coords[unit][1],
-                    unit_state,
-                    0.0,
-                );
+                let [s, t, q] = v.tex_coords[unit];
+                let texel = tex.sample(s / q, t / q, unit_state, 0.0);
                 frag = apply_tex_env(
                     frag,
                     texel,
@@ -369,7 +393,7 @@ fn commit_fragment(
 
     if state.depth_write {
         if let Some(ref mut depth_buf) = target.depth {
-            depth_buf[idx] = depth;
+            depth_buf[idx] = depth.to_bits();
         }
     }
 
@@ -436,6 +460,7 @@ fn blend_factor_rgb(factor: BlendFactor, src: [f32; 4], dst: [f32; 4]) -> [f32; 
         BlendFactor::DstColor => [dst[0], dst[1], dst[2]],
         BlendFactor::OneMinusDstColor => [1.0 - dst[0], 1.0 - dst[1], 1.0 - dst[2]],
         BlendFactor::SrcAlpha => [src[3], src[3], src[3]],
+        BlendFactor::SrcAlphaSaturate => [src[3].min(1.0 - dst[3]); 3],
         BlendFactor::OneMinusSrcAlpha => [1.0 - src[3], 1.0 - src[3], 1.0 - src[3]],
         BlendFactor::DstAlpha => [dst[3], dst[3], dst[3]],
         BlendFactor::OneMinusDstAlpha => [1.0 - dst[3], 1.0 - dst[3], 1.0 - dst[3]],
@@ -446,7 +471,7 @@ fn blend_factor_rgb(factor: BlendFactor, src: [f32; 4], dst: [f32; 4]) -> [f32; 
 fn blend_factor_alpha(factor: BlendFactor, src: [f32; 4], dst: [f32; 4]) -> f32 {
     match factor {
         BlendFactor::Zero => 0.0,
-        BlendFactor::One => 1.0,
+        BlendFactor::One | BlendFactor::SrcAlphaSaturate => 1.0,
         BlendFactor::SrcColor | BlendFactor::SrcAlpha => src[3],
         BlendFactor::OneMinusSrcColor | BlendFactor::OneMinusSrcAlpha => 1.0 - src[3],
         BlendFactor::DstColor | BlendFactor::DstAlpha => dst[3],

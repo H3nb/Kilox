@@ -18,6 +18,7 @@ kilox/
 │   ├── kilox-host/        # Zero-dependency host traits & types (Surface, Presentation,
 │   │                      # Key/Pointer input, HttpTransport, PlatformRequestPolicy)
 │   ├── kilox-graphics/    # Host-neutral 2D CPU rasterizer, PNG decode, Unifont, Nokia UI graphics
+│   ├── kilox-3d/          # Shared fixed-function software rasterizer for M3G and GLES
 │   ├── kilox-audio/       # Host-neutral software PCM mixer & rustysynth SF2 MIDI synthesizer
 │   └── kilox-desktop/     # Desktop frontend (minifb windowing, cpal audio output, RecordSlot disk saves)
 ├── src/                   # Root `kilox` crate (VM core + session runtime, re-exporting sub-crates)
@@ -62,6 +63,31 @@ kilox/
 The prototype accumulated 91 `*_RUNTIME_VERSION` checkpoint constants tied to feature combinations. Going forward:
 - No new per-feature checkpoint versions are added.
 - Existing checkpoint code will be decoupled from normal feature work and replaced by a single generic VM-state serializer once the core runtime and desktop playback are stable.
+
+### 4. JSR 239 NIO and fixed-function graphics
+
+`java.nio` buffers live in classlib. A buffer view shares its backing storage
+and owns its position and limit. Direct buffers expose little-endian guest
+storage to the GLES binding through the NIO API.
+
+EGL bindings are tracked per guest thread. EGL surfaces reference a logical
+Canvas, GameCanvas, mutable Image, or an Image-backed pbuffer. GLES context
+state, client arrays, VBOs, texture levels, and depth attachments live on the
+VM heap. Native draw calls translate state into `PipelineState3d` and use the same software
+rasterizer as M3G. The rasterizer borrows the logical color and depth
+attachments, so they participate in the existing checkpoint format. The
+renderer cache decodes texture levels on first use and after updates. GC
+evicts entries whose guest storage has been collected, and restore rebuilds
+the cache on demand.
+
+Phase D currently supports EGL surface and context setup, clearing, viewport and
+scissor, matrix stacks, client vertex arrays, basic lighting, indexed drawing,
+VBOs, and RGB/RGBA readback. Two texture units support client and VBO
+coordinates, texture matrices, uncompressed image and subimage uploads,
+packed 16-bit pixel types, explicit and automatic mipmaps, and basic texture
+environments. Compressed textures, framebuffer-to-texture copies, COMBINE
+environments, EGL context sharing, and other fixed-function states and
+extensions are pending.
 
 ## Host Boundary Contract
 

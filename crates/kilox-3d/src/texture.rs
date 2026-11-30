@@ -23,61 +23,80 @@ pub(crate) struct CachedTexture {
     pub levels: Vec<MipLevel>,
 }
 
-impl CachedTexture {
-    /// Decodes a `TextureUpload` into a bounded RGBA8 texture (with optional mip chain).
-    /// Returns `None` if dimensions are zero, exceed `MAX_PIXELS`, or `pixels` is truncated.
+impl MipLevel {
     pub fn from_upload(upload: &TextureUpload<'_>) -> Option<Self> {
-        let count = u64::from(upload.width).checked_mul(u64::from(upload.height))?;
+        Self::from_components(
+            upload.width,
+            upload.height,
+            upload.format,
+            upload.pixels,
+            |b| b,
+        )
+    }
+
+    pub fn from_components<T: Copy>(
+        width: u32,
+        height: u32,
+        format: TextureFormat3d,
+        pixels: &[T],
+        byte: impl Fn(T) -> u8,
+    ) -> Option<Self> {
+        let count = u64::from(width).checked_mul(u64::from(height))?;
         if count == 0 || count > MAX_PIXELS as u64 {
             return None;
         }
         let pixel_count = usize::try_from(count).ok()?;
-        let bpp = upload.format.bytes_per_pixel();
+        let bpp = format.bytes_per_pixel();
         let required_bytes = pixel_count.checked_mul(bpp)?;
-        if upload.pixels.len() < required_bytes {
-            return None;
-        }
-
+        let src = pixels.get(..required_bytes)?;
         let mut rgba = Vec::with_capacity(pixel_count);
-        let src = &upload.pixels[..required_bytes];
-        match upload.format {
+        match format {
             TextureFormat3d::Alpha8 => {
                 for &a in src {
-                    rgba.push([255, 255, 255, a]);
+                    rgba.push([255, 255, 255, byte(a)]);
                 }
             }
             TextureFormat3d::Luminance8 => {
                 for &l in src {
+                    let l = byte(l);
                     rgba.push([l, l, l, 255]);
                 }
             }
             TextureFormat3d::LuminanceAlpha16 => {
                 for &[l, a] in src.as_chunks::<2>().0 {
-                    rgba.push([l, l, l, a]);
+                    let l = byte(l);
+                    rgba.push([l, l, l, byte(a)]);
                 }
             }
             TextureFormat3d::Rgb24 => {
                 for &[r, g, b] in src.as_chunks::<3>().0 {
-                    rgba.push([r, g, b, 255]);
+                    rgba.push([byte(r), byte(g), byte(b), 255]);
                 }
             }
             TextureFormat3d::Rgba32 => {
                 for &[r, g, b, a] in src.as_chunks::<4>().0 {
-                    rgba.push([r, g, b, a]);
+                    rgba.push([byte(r), byte(g), byte(b), byte(a)]);
                 }
             }
             TextureFormat3d::Argb32 => {
                 for &[a, r, g, b] in src.as_chunks::<4>().0 {
-                    rgba.push([r, g, b, a]);
+                    rgba.push([byte(r), byte(g), byte(b), byte(a)]);
                 }
             }
         }
 
-        let mut levels = vec![MipLevel {
-            width: upload.width,
-            height: upload.height,
+        Some(Self {
+            width,
+            height,
             rgba,
-        }];
+        })
+    }
+}
+
+impl CachedTexture {
+    /// Decodes a bounded RGBA8 texture with an optional generated mip chain.
+    pub fn from_upload(upload: &TextureUpload<'_>) -> Option<Self> {
+        let mut levels = vec![MipLevel::from_upload(upload)?];
         if upload.generate_mipmaps {
             build_mip_chain(&mut levels);
         }
@@ -91,40 +110,44 @@ impl CachedTexture {
 
     /// Samples the texture at normalized coordinates `(u, v)` using wrap and filter state.
     pub fn sample(&self, u: f32, v: f32, unit: &TextureUnitState, lod: f32) -> [f32; 4] {
-        let (level_idx, linear) = match unit.min_filter {
-            FilterMode::Nearest => (0, false),
-            FilterMode::Linear => (0, true),
-            FilterMode::NearestMipmapNearest | FilterMode::NearestMipmapLinear => {
-                (select_mip_level(self.levels.len(), lod), false)
-            }
-            FilterMode::LinearMipmapNearest | FilterMode::LinearMipmapLinear => {
-                (select_mip_level(self.levels.len(), lod), true)
+        let sample = |level: usize, linear: bool| {
+            if linear {
+                sample_linear(&self.levels[level], u, v, unit.wrap_s, unit.wrap_t)
+            } else {
+                sample_nearest(&self.levels[level], u, v, unit.wrap_s, unit.wrap_t)
             }
         };
-        let use_linear = if lod <= 0.0 {
-            matches!(
-                unit.mag_filter,
-                FilterMode::Linear
-                    | FilterMode::LinearMipmapNearest
-                    | FilterMode::LinearMipmapLinear
-            )
+        let mag_threshold = if unit.mag_filter == FilterMode::Linear
+            && matches!(
+                unit.min_filter,
+                FilterMode::NearestMipmapNearest | FilterMode::NearestMipmapLinear
+            ) {
+            0.5
         } else {
-            linear
+            0.0
         };
-        let level = &self.levels[level_idx];
-        if use_linear {
-            sample_linear(level, u, v, unit.wrap_s, unit.wrap_t)
-        } else {
-            sample_nearest(level, u, v, unit.wrap_s, unit.wrap_t)
+        if lod <= mag_threshold || !lod.is_finite() {
+            return sample(0, unit.mag_filter == FilterMode::Linear);
+        }
+        let lod = lod.min((self.levels.len() - 1) as f32);
+        match unit.min_filter {
+            FilterMode::Nearest => sample(0, false),
+            FilterMode::Linear => sample(0, true),
+            FilterMode::NearestMipmapNearest => sample(lod.round() as usize, false),
+            FilterMode::LinearMipmapNearest => sample(lod.round() as usize, true),
+            FilterMode::NearestMipmapLinear | FilterMode::LinearMipmapLinear => {
+                let linear = unit.min_filter == FilterMode::LinearMipmapLinear;
+                let low = lod as usize;
+                let first = sample(low, linear);
+                let fraction = lod.fract();
+                if fraction == 0.0 {
+                    return first;
+                }
+                let second = sample(low + 1, linear);
+                std::array::from_fn(|c| first[c] + (second[c] - first[c]) * fraction)
+            }
         }
     }
-}
-
-fn select_mip_level(level_count: usize, lod: f32) -> usize {
-    if level_count <= 1 || !lod.is_finite() || lod <= 0.0 {
-        return 0;
-    }
-    (lod.round() as usize).min(level_count - 1)
 }
 
 fn build_mip_chain(levels: &mut Vec<MipLevel>) {

@@ -151,6 +151,14 @@ pub enum TexGenMode {
     SphereMap,
 }
 
+/// Vertex texture coordinates in the form used by each guest API.
+#[derive(Debug, Clone, Copy)]
+pub enum TextureCoords3d<'a> {
+    Uv(&'a [[f32; 2]]),
+    Projective(&'a [[f32; 3]]),
+    Constant([f32; 3]),
+}
+
 /// Per-unit texture binding and sampling state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextureUnitState {
@@ -246,6 +254,7 @@ pub enum BlendFactor {
     DstColor,
     OneMinusDstColor,
     SrcAlpha,
+    SrcAlphaSaturate,
     OneMinusSrcAlpha,
     DstAlpha,
     OneMinusDstAlpha,
@@ -470,12 +479,14 @@ pub enum PrimitiveKind {
 pub struct DrawBatch3d<'a> {
     pub primitive: PrimitiveKind,
     pub positions: &'a [[f32; 3]],
+    /// Optional homogeneous W coordinate. Positions without it have W=1.
+    pub position_w: Option<&'a [f32]>,
     pub normals: Option<&'a [[f32; 3]]>,
     /// Per-vertex `[R, G, B, A]` bytes.
     pub colors: Option<&'a [[u8; 4]]>,
     /// Fallback `[R, G, B, A]` when `colors` is `None`.
     pub default_color: [u8; 4],
-    pub tex_coords: [Option<&'a [[f32; 2]]>; MAX_TEX_UNITS],
+    pub tex_coords: [Option<TextureCoords3d<'a>>; MAX_TEX_UNITS],
     pub indices: Option<&'a [u16]>,
 }
 
