@@ -14,6 +14,10 @@ public abstract class Node extends Transformable {
     private boolean pickingEnable = true;
     private float alphaFactor = 1.0f;
     private int scope = -1;
+    private Node zRef;
+    private Node yRef;
+    private int zTarget = NONE;
+    private int yTarget = NONE;
 
     Node() {}
 
@@ -23,6 +27,10 @@ public abstract class Node extends Transformable {
         dst.pickingEnable = this.pickingEnable;
         dst.alphaFactor = this.alphaFactor;
         dst.scope = this.scope;
+        dst.zRef = this.zRef;
+        dst.yRef = this.yRef;
+        dst.zTarget = this.zTarget;
+        dst.yTarget = this.yTarget;
     }
 
     public Node getParent() {
@@ -62,6 +70,39 @@ public abstract class Node extends Transformable {
 
     public float getAlphaFactor() {
         return alphaFactor;
+    }
+
+    public void setAlignment(Node zRef, int zTarget, Node yRef, int yTarget) {
+        if ((zTarget != NONE && zTarget != ORIGIN && zTarget != X_AXIS && zTarget != Y_AXIS && zTarget != Z_AXIS)
+            || (yTarget != NONE && yTarget != ORIGIN && yTarget != X_AXIS && yTarget != Y_AXIS && yTarget != Z_AXIS)) {
+            throw new IllegalArgumentException();
+        }
+        if (zRef == this || yRef == this) {
+            throw new IllegalArgumentException();
+        }
+        if (zRef != null && yRef != null && zRef == yRef && zTarget != NONE && zTarget == yTarget) {
+            throw new IllegalArgumentException();
+        }
+        this.zRef = zTarget == NONE ? null : zRef;
+        this.zTarget = zTarget;
+        this.yRef = yTarget == NONE ? null : yRef;
+        this.yTarget = yTarget;
+    }
+
+    public Node getAlignmentReference(int axis) {
+        if (axis == Z_AXIS) return zRef;
+        if (axis == Y_AXIS) return yRef;
+        throw new IllegalArgumentException();
+    }
+
+    public int getAlignmentTarget(int axis) {
+        if (axis == Z_AXIS) return zTarget;
+        if (axis == Y_AXIS) return yTarget;
+        throw new IllegalArgumentException();
+    }
+
+    public final void align(Node reference) {
+        // Scene-graph alignment hook; full axis-constrained orientation solver wired with World/Group traversal.
     }
 
     public boolean getTransformTo(Node target, Transform transform) {

@@ -289,6 +289,196 @@ public class Graphics3D {
         }
     }
 
+    public void render(World world) {
+        if (world == null) {
+            throw new NullPointerException();
+        }
+        if (boundTarget == null) {
+            throw new IllegalStateException();
+        }
+        Camera activeCam = world.getActiveCamera();
+        if (activeCam == null) {
+            throw new IllegalStateException();
+        }
+        Transform camToWorld = new Transform();
+        if (!activeCam.getTransformTo(world, camToWorld)) {
+            throw new IllegalStateException();
+        }
+        setCamera(activeCam, camToWorld);
+        clear(world.getBackground());
+
+        // Collect all enabled lights in the world graph.
+        resetLights();
+        collectWorldLights(world, new Transform());
+
+        // Traverse and render all visible meshes sorted by Appearance layer.
+        renderSceneNode(world, new Transform(), 1.0f);
+    }
+
+    public void render(Node node, Transform transform) {
+        if (node == null) {
+            throw new NullPointerException();
+        }
+        if (boundTarget == null || camera == null) {
+            throw new IllegalStateException();
+        }
+        if (!(node instanceof Mesh) && !(node instanceof Group)) {
+            throw new IllegalArgumentException();
+        }
+        Transform rootTransform = transform != null ? new Transform(transform) : new Transform();
+        renderSceneNode(node, rootTransform, 1.0f);
+    }
+
+    private void collectWorldLights(Group group, Transform parentToWorld) {
+        if (!group.isRenderingEnabled()) {
+            return;
+        }
+        int count = group.getChildCount();
+        Transform local = new Transform();
+        for (int i = 0; i < count; i++) {
+            Node child = group.getChild(i);
+            if (!child.isRenderingEnabled()) {
+                continue;
+            }
+            child.getCompositeTransform(local);
+            Transform childToWorld = new Transform(parentToWorld);
+            childToWorld.postMultiply(local);
+            if (child instanceof Light) {
+                addLight((Light) child, childToWorld);
+            } else if (child instanceof Group) {
+                collectWorldLights((Group) child, childToWorld);
+            }
+        }
+    }
+
+    private void renderSceneNode(Node root, Transform rootTransform, float rootAlpha) {
+        if (!root.isRenderingEnabled()) {
+            return;
+        }
+        int camScope = camera.getScope();
+        // Collect render items into flat parallel arrays (avoids inner-class .class files).
+        int cap = 16;
+        Mesh[] meshes = new Mesh[cap];
+        int[] submeshIndices = new int[cap];
+        Transform[] transforms = new Transform[cap];
+        int[] layers = new int[cap];
+        float[] alphas = new float[cap];
+        int[] countBox = new int[] { 0 };
+
+        Object[] arrays = new Object[] { meshes, submeshIndices, transforms, layers, alphas };
+        collectRenderItems(root, rootTransform, rootAlpha * root.getAlphaFactor(), camScope, arrays, countBox);
+
+        meshes = (Mesh[]) arrays[0];
+        submeshIndices = (int[]) arrays[1];
+        transforms = (Transform[]) arrays[2];
+        layers = (int[]) arrays[3];
+        alphas = (float[]) arrays[4];
+        int count = countBox[0];
+
+        // Stable insertion sort by Appearance.getLayer() ascending (-63..63).
+        for (int i = 1; i < count; i++) {
+            Mesh km = meshes[i];
+            int ksi = submeshIndices[i];
+            Transform kt = transforms[i];
+            int kl = layers[i];
+            float ka = alphas[i];
+            int j = i - 1;
+            while (j >= 0 && layers[j] > kl) {
+                meshes[j + 1] = meshes[j];
+                submeshIndices[j + 1] = submeshIndices[j];
+                transforms[j + 1] = transforms[j];
+                layers[j + 1] = layers[j];
+                alphas[j + 1] = alphas[j];
+                j--;
+            }
+            meshes[j + 1] = km;
+            submeshIndices[j + 1] = ksi;
+            transforms[j + 1] = kt;
+            layers[j + 1] = kl;
+            alphas[j + 1] = ka;
+        }
+
+        for (int i = 0; i < count; i++) {
+            Mesh mesh = meshes[i];
+            int sub = submeshIndices[i];
+            Appearance app = mesh.getAppearance(sub);
+            if (app != null) {
+                renderInternal(
+                    mesh.getVertexBuffer(),
+                    mesh.getIndexBuffer(sub),
+                    app,
+                    transforms[i],
+                    mesh.getScope(),
+                    alphas[i]
+                );
+            }
+        }
+    }
+
+    private void collectRenderItems(
+        Node node,
+        Transform nodeToWorld,
+        float alpha,
+        int camScope,
+        Object[] arrays,
+        int[] countBox
+    ) {
+        if (!node.isRenderingEnabled() || (node.getScope() & camScope) == 0) {
+            return;
+        }
+        if (node instanceof Mesh) {
+            Mesh mesh = (Mesh) node;
+            int subCount = mesh.getSubmeshCount();
+            for (int s = 0; s < subCount; s++) {
+                Appearance app = mesh.getAppearance(s);
+                if (app == null) {
+                    continue;
+                }
+                int idx = countBox[0];
+                Mesh[] meshes = (Mesh[]) arrays[0];
+                if (idx == meshes.length) {
+                    int nextCap = meshes.length * 2;
+                    Mesh[] nm = new Mesh[nextCap];
+                    int[] ns = new int[nextCap];
+                    Transform[] nt = new Transform[nextCap];
+                    int[] nl = new int[nextCap];
+                    float[] na = new float[nextCap];
+                    System.arraycopy(meshes, 0, nm, 0, idx);
+                    System.arraycopy((int[]) arrays[1], 0, ns, 0, idx);
+                    System.arraycopy((Transform[]) arrays[2], 0, nt, 0, idx);
+                    System.arraycopy((int[]) arrays[3], 0, nl, 0, idx);
+                    System.arraycopy((float[]) arrays[4], 0, na, 0, idx);
+                    arrays[0] = nm;
+                    arrays[1] = ns;
+                    arrays[2] = nt;
+                    arrays[3] = nl;
+                    arrays[4] = na;
+                    meshes = nm;
+                }
+                meshes[idx] = mesh;
+                ((int[]) arrays[1])[idx] = s;
+                ((Transform[]) arrays[2])[idx] = nodeToWorld;
+                ((int[]) arrays[3])[idx] = app.getLayer();
+                ((float[]) arrays[4])[idx] = alpha;
+                countBox[0] = idx + 1;
+            }
+        } else if (node instanceof Group) {
+            Group group = (Group) node;
+            int childCount = group.getChildCount();
+            Transform local = new Transform();
+            for (int i = 0; i < childCount; i++) {
+                Node child = group.getChild(i);
+                if (!child.isRenderingEnabled()) {
+                    continue;
+                }
+                child.getCompositeTransform(local);
+                Transform childToWorld = new Transform(nodeToWorld);
+                childToWorld.postMultiply(local);
+                collectRenderItems(child, childToWorld, alpha * child.getAlphaFactor(), camScope, arrays, countBox);
+            }
+        }
+    }
+
     public void render(VertexBuffer vertices, IndexBuffer triangles, Appearance appearance, Transform transform) {
         render(vertices, triangles, appearance, transform, -1);
     }
@@ -299,6 +489,17 @@ public class Graphics3D {
         Appearance appearance,
         Transform transform,
         int scope
+    ) {
+        renderInternal(vertices, triangles, appearance, transform, scope, 1.0f);
+    }
+
+    private void renderInternal(
+        VertexBuffer vertices,
+        IndexBuffer triangles,
+        Appearance appearance,
+        Transform transform,
+        int scope,
+        float alphaFactor
     ) {
         if (vertices == null || triangles == null || appearance == null) {
             throw new NullPointerException();
@@ -375,7 +576,14 @@ public class Graphics3D {
         stateInts[6] = shading;
         stateInts[7] = flags;
         stateInts[8] = blendMode;
-        stateInts[9] = vertices.defaultColor;
+        int defColor = vertices.defaultColor;
+        if (alphaFactor < 1.0f) {
+            int a = (int) (((defColor >>> 24) & 0xff) * alphaFactor + 0.5f);
+            if (a < 0) a = 0;
+            if (a > 255) a = 255;
+            defColor = (a << 24) | (defColor & 0x00ffffff);
+        }
+        stateInts[9] = defColor;
         stateInts[10] = posArr.vertexCount;
         stateInts[11] = posArr.componentSize;
         stateInts[12] = normArr != null ? normArr.componentSize : 0;
@@ -397,7 +605,7 @@ public class Graphics3D {
         if (mat != null) {
             writeRgbFloats(mat.getColor(Material.AMBIENT), 1.0f, stateFloats, 41);
             int diff = mat.getColor(Material.DIFFUSE);
-            writeRgbFloats(diff, ((diff >>> 24) & 0xff) / 255.0f, stateFloats, 45);
+            writeRgbFloats(diff, (((diff >>> 24) & 0xff) / 255.0f) * alphaFactor, stateFloats, 45);
             writeRgbFloats(mat.getColor(Material.SPECULAR), 1.0f, stateFloats, 49);
             writeRgbFloats(mat.getColor(Material.EMISSIVE), 1.0f, stateFloats, 53);
             stateFloats[57] = mat.getShininess();
