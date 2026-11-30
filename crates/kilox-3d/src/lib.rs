@@ -10,6 +10,7 @@
 
 mod clip;
 mod lighting;
+pub mod mascot;
 pub mod math;
 mod raster;
 mod software;

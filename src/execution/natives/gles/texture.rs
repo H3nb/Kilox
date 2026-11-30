@@ -74,7 +74,9 @@ pub(super) fn prepare(
         else {
             return Err(ExecutionError::InvalidHeapState);
         };
-        let cached_id = u32::try_from(levels.0).ok().filter(|&id| id < SCRATCH_ID);
+        let cached_id = u32::try_from(levels.0)
+            .ok()
+            .filter(|&id| id < SCRATCH_ID - 2);
         let id = cached_id.unwrap_or(SCRATCH_ID + unit as u32);
         let key = ImageKey {
             id,

@@ -1240,6 +1240,22 @@
       "specification": "JSR 239 NIO, EGL10/EGL11, and OpenGL ES 1.1 client arrays, buffer objects, and texturing."
     },
     {
+      "path": "compiled/MascotPrimitiveProbe.class",
+      "source": "java/MascotPrimitiveProbe.java",
+      "source_sha256": "3b61020ceb432ea9e0d12bb0479f6e7e71f5a2b6f05280ba3af82d98983e2801",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original MIDlet fixture. The Java source generates its indexed BMP.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -bootclasspath \"cldc-1.1.jar;midp-2.0.jar;mascotv3.jar\" -d target/mascot-probe-classes tests/fixtures/java/MascotPrimitiveProbe.java",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 3542,
+      "sha256": "e109ea9f50a1a4b66c922c606e83750bd97d65fca092c43d4c108c2bec9a8c47",
+      "expected": "Checks fixed-point math, palette bounds and color-key transparency, deferred rendering across checkpoint restore, LCDUI translation and clipping, depth testing, and atomic validation and flush of a command list using the supplied layout.",
+      "specification": "Sony Ericsson Mascot Capsule Micro3D v3 public API documentation and indexed BMP BITMAPINFOHEADER."
+    },
+    {
       "path": "compiled/ForegroundPriorityMidlet.class",
       "bytes": 877,
       "sha256": "16c88bfa747e770ee4c4d6e14db1225e94599715e81de48fc72770263b0f3e65",

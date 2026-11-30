@@ -56,7 +56,7 @@ impl IntMachine {
             },
             host_object_scope: next_host_object_scope(),
             m3g_runtime: None,
-            gles_renderer: None,
+            immediate_3d_renderer: None,
         }
     }
 
@@ -350,7 +350,7 @@ impl IntMachine {
             host_binding: HostBindingState::Unbound,
             host_object_scope: next_host_object_scope(),
             m3g_runtime: None,
-            gles_renderer: None,
+            immediate_3d_renderer: None,
         }
     }
 

@@ -162,9 +162,9 @@ fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionErro
 }
 
 fn draw(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionError> {
-    let mut renderer = machine.gles_renderer.take().unwrap_or_default();
+    let mut renderer = machine.immediate_3d_renderer.take().unwrap_or_default();
     let result = draw_with_renderer(machine, args, &mut renderer);
-    machine.gles_renderer = Some(renderer);
+    machine.immediate_3d_renderer = Some(renderer);
     result
 }
 

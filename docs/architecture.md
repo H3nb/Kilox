@@ -89,6 +89,18 @@ environments. Compressed textures, framebuffer-to-texture copies, COMBINE
 environments, EGL context sharing, and other fixed-function states and
 extensions are pending.
 
+### 5. Mascot Capsule Micro3D v3
+
+Micro3D captures primitive submissions and command lists on the Java heap.
+`flush()` converts the queued data to the shared 3D pipeline and borrows
+the bound LCDUI color surface and guest depth array. The software cache
+decodes indexed BMP textures on demand. It shares the same lifetime and
+restore behavior as GLES.
+
+This path supports points, lines, triangles, quads, point sprites, parallel
+and perspective projection, and the primitive lighting and blend controls.
+Model and action decoding for `.mbac` and `.mtra` remains pending.
+
 ## Host Boundary Contract
 
 | Layer | Owns | Must Never Own |

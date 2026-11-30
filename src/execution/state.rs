@@ -671,7 +671,7 @@ pub struct IntMachine {
     pub(super) ui: Option<ui::UiState>,
     pub(super) host_object_scope: u64,
     pub(super) m3g_runtime: Option<natives::m3g::M3gRuntime>,
-    pub(super) gles_renderer: Option<kilox_3d::SoftwareRenderer3d>,
+    pub(super) immediate_3d_renderer: Option<kilox_3d::SoftwareRenderer3d>,
 }
 
 impl PartialEq for IntMachine {

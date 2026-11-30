@@ -8,7 +8,9 @@
 
 mod gles;
 pub(super) mod m3g;
+mod mascot;
 mod nokia;
+mod render_target;
 
 use super::lcdui::LcduiFault;
 use super::*;
@@ -48,6 +50,9 @@ pub(super) enum NativeId {
     GlesDraw,
     GlesRead,
     GlesDownsample,
+    MascotTargetPixels,
+    MascotValidBitmap,
+    MascotDraw,
 }
 
 impl NativeId {
@@ -57,6 +62,8 @@ impl NativeId {
         const M3G_G3D: &[u8] = b"javax/microedition/m3g/Graphics3D";
         const EGL: &[u8] = b"javax/microedition/khronos/egl/KiloxEGL";
         const GLES: &[u8] = b"javax/microedition/khronos/opengles/KiloxGL";
+        const MASCOT: &[u8] = b"com/mascotcapsule/micro3d/v3/Graphics3D";
+        const MASCOT_TEXTURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Texture";
         match (owner, name, descriptor) {
             (
                 b"javax/microedition/lcdui/game/TiledLayer",
@@ -154,6 +161,13 @@ impl NativeId {
             ) => Some(Self::GlesDraw),
             (GLES, b"downsample", b"([B[BIII)V") => Some(Self::GlesDownsample),
             (GLES, b"nativeRead", b"(Ljava/lang/Object;IIII[I)Z") => Some(Self::GlesRead),
+            (MASCOT, b"targetPixels", b"(Ljavax/microedition/lcdui/Graphics;)I") => {
+                Some(Self::MascotTargetPixels)
+            }
+            (MASCOT_TEXTURE, b"validBitmap", b"([B)Z") => Some(Self::MascotValidBitmap),
+            (MASCOT, b"drawBatch", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[I[I[I[B[BZ)Z") => {
+                Some(Self::MascotDraw)
+            }
             _ => None,
         }
     }
@@ -191,7 +205,10 @@ impl NativeId {
             | Self::GlesCopy
             | Self::GlesClear
             | Self::GlesDraw
-            | Self::GlesRead => Some(ValueType::Int),
+            | Self::GlesRead
+            | Self::MascotTargetPixels
+            | Self::MascotValidBitmap
+            | Self::MascotDraw => Some(ValueType::Int),
         }
     }
 }
@@ -301,6 +318,9 @@ pub(super) fn invoke(
         | NativeId::GlesDraw
         | NativeId::GlesRead
         | NativeId::GlesDownsample => gles::invoke(id, machine, frame_index),
+        NativeId::MascotTargetPixels | NativeId::MascotValidBitmap | NativeId::MascotDraw => {
+            mascot::invoke(id, machine, frame_index)
+        }
         NativeId::TiledLayerSetSize => invoke_tiled_layer_set_size(machine, frame_index),
         NativeId::RuntimeTotalMemory => Ok(Some(Value::Long(total_memory_bytes(machine)))),
         NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(free_memory_bytes(machine)))),
