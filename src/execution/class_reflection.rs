@@ -10,6 +10,7 @@ const EMPTY_CONSTRUCTOR: &[u8] = b"()V";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ClassCall {
     GetClass(ClassId),
+    Literal(ClassId),
     ForName,
     GetName,
     IsArray,
@@ -37,6 +38,7 @@ impl ClassCall {
     fn signature(self) -> (&'static [u8], &'static [u8]) {
         match self {
             Self::GetClass(_) => (b"getClass", b"()Ljava/lang/Class;"),
+            Self::Literal(_) => (b"<ldc>", b"()Ljava/lang/Class;"),
             Self::ForName => (b"forName", b"(Ljava/lang/String;)Ljava/lang/Class;"),
             Self::GetName => (b"getName", b"()Ljava/lang/String;"),
             Self::IsArray => (b"isArray", b"()Z"),
@@ -95,6 +97,7 @@ impl ClassCall {
         use ClassId::{Class, Object, String};
         use ValueType::Reference;
         match self {
+            Self::Literal(_) => &[],
             Self::GetClass(_) => &[Reference(Object)],
             Self::ForName => &[Reference(String)],
             Self::GetName
@@ -110,7 +113,9 @@ impl ClassCall {
 
     pub(super) fn result(self) -> ValueType {
         match self {
-            Self::GetClass(_) | Self::ForName => ValueType::Reference(ClassId::Class),
+            Self::GetClass(_) | Self::Literal(_) | Self::ForName => {
+                ValueType::Reference(ClassId::Class)
+            }
             Self::GetName | Self::ToString => ValueType::Reference(ClassId::String),
             Self::GetResourceAsStream => ValueType::Reference(ClassId::InputStream),
             Self::NewInstance => ValueType::Reference(ClassId::Object),
@@ -119,6 +124,9 @@ impl ClassCall {
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
+        if matches!(self, Self::Literal(_)) {
+            return false;
+        }
         class == ClassId::NullPointerException
             || (self == Self::ForName && class == ClassId::ClassNotFoundException)
             || (self == Self::NewInstance
@@ -608,6 +616,9 @@ impl IntMachine {
         services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Value, StringFault> {
         let environment = &self.program.class_environment;
+        if let ClassCall::Literal(class) = call {
+            return self.class_mirror(class);
+        }
         if matches!(call, ClassCall::GetClass(_)) {
             return self.class_mirror(self.reflected_object(receiver)?.class);
         }
@@ -662,7 +673,10 @@ impl IntMachine {
                     .open_package_input(path, services)?
                     .map_or(Value::Null, Value::Object));
             }
-            ClassCall::GetClass(_) | ClassCall::ForName | ClassCall::NewInstance => {
+            ClassCall::GetClass(_)
+            | ClassCall::Literal(_)
+            | ClassCall::ForName
+            | ClassCall::NewInstance => {
                 unreachable!("handled by dedicated dispatch")
             }
         };
@@ -720,8 +734,9 @@ impl IntMachine {
     ) -> Step {
         let stack = &self.frames[current].stack;
         let start = stack.len() - call.parameters().len();
+        let first = stack.get(start).copied().unwrap_or(Value::Null);
         let second = stack.get(start + 1).copied().unwrap_or(Value::Null);
-        match self.class_call(call, stack[start], second, services) {
+        match self.class_call(call, first, second, services) {
             Ok(value) => {
                 let frame = &mut self.frames[current];
                 frame.stack.truncate(start);

@@ -1254,6 +1254,8 @@ mod tests {
             Op::Push(42),
             Op::ReturnInt,
             Op::Pop,
+            Op::LoadReference(0),
+            Op::Pop,
             Op::Push(42),
             Op::ReturnInt,
         ]
@@ -1263,7 +1265,7 @@ mod tests {
         .collect();
         method.max_locals = 1;
         method.max_stack = 2;
-        method.code_len = 10;
+        method.code_len = 12;
         method.exception_handlers = vec![ExceptionHandlerProgram {
             start_pc: 4,
             end_pc: 5,
@@ -1279,9 +1281,9 @@ mod tests {
                     &[],
                     &[]
                 )
-                .expect_err("uninitialized constructor alias must be rejected")
+                .expect_err("reading uninitialized constructor alias in handler must be rejected")
                 .kind,
-            PrepareErrorKind::InvalidExceptionHandler
+            PrepareErrorKind::UninitializedLocal
         );
     }
 

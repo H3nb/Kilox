@@ -1551,7 +1551,13 @@ impl MethodProgram {
                     if lhs != VerificationValue::Int || rhs != VerificationValue::Int {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                    check_uninitialized_back_edge(
+                        &out,
+                        instructions,
+                        index,
+                        target,
+                        instruction.pc,
+                    )?;
                     vec![target, index + 1]
                 }
                 Op::ZeroBranch(_, target) => {
@@ -1559,7 +1565,13 @@ impl MethodProgram {
                     if value != VerificationValue::Int {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                    check_uninitialized_back_edge(
+                        &out,
+                        instructions,
+                        index,
+                        target,
+                        instruction.pc,
+                    )?;
                     vec![target, index + 1]
                 }
                 Op::ReferenceCompareBranch(_, target) => {
@@ -1568,7 +1580,13 @@ impl MethodProgram {
                     if !is_initialized_reference(lhs) || !is_initialized_reference(rhs) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                    check_uninitialized_back_edge(
+                        &out,
+                        instructions,
+                        index,
+                        target,
+                        instruction.pc,
+                    )?;
                     vec![target, index + 1]
                 }
                 Op::NullBranch(_, target) => {
@@ -1576,11 +1594,23 @@ impl MethodProgram {
                     if !is_initialized_reference(value) {
                         return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
                     }
-                    check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                    check_uninitialized_back_edge(
+                        &out,
+                        instructions,
+                        index,
+                        target,
+                        instruction.pc,
+                    )?;
                     vec![target, index + 1]
                 }
                 Op::Goto(target) => {
-                    check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                    check_uninitialized_back_edge(
+                        &out,
+                        instructions,
+                        index,
+                        target,
+                        instruction.pc,
+                    )?;
                     vec![target]
                 }
                 Op::Switch(id) => {
@@ -1592,7 +1622,13 @@ impl MethodProgram {
                         .get(id)
                         .ok_or_else(|| error(instruction.pc, PrepareErrorKind::InvalidSwitch))?;
                     for target in table.targets() {
-                        check_uninitialized_back_edge(&out, index, target, instruction.pc)?;
+                        check_uninitialized_back_edge(
+                            &out,
+                            instructions,
+                            index,
+                            target,
+                            instruction.pc,
+                        )?;
                     }
                     table.targets().collect()
                 }
@@ -1919,6 +1955,10 @@ impl MethodProgram {
                             _ => None,
                         };
                         Some(initialized_class.ok_or_else(|| {
+                            diagnostics::record_prepare_detail(format!(
+                                "invalid constructor receiver {receiver:?} for callee {:?}",
+                                callee.owner
+                            ));
                             error(instruction.pc, PrepareErrorKind::InvalidConstructor)
                         })?)
                     } else {
@@ -2089,28 +2129,21 @@ impl MethodProgram {
                     )
                 })
                 .collect();
-            // Reject exception-covered constructor calls that promote an uninitialized
-            // local alias, since catching a mid-construction failure leaves the alias
-            // uninitialized in locals after the constructor may already have run.
-            if !covered_handlers.is_empty()
-                && matches!(instruction.op, Op::Call(_))
-                && states[index]
-                    .as_ref()
-                    .expect("queued state")
-                    .locals
-                    .iter()
-                    .zip(&out.locals)
-                    .any(|(before, after)| before.is_some_and(is_uninitialized) && before != after)
-            {
-                return Err(error(
-                    instruction.pc,
-                    PrepareErrorKind::InvalidExceptionHandler,
-                ));
-            }
             // Freeze the handler's instruction-entry locals before successor
             // merges can update this slot through a back edge or self-handler.
-            let mut exception_state = covered_handlers.first().map(|(_, catch_class)| {
+            // Per JVMS §4.10.2.4: if an exception-covered constructor call promotes
+            // an uninitialized local alias, clear that slot to top (None) on handler
+            // entry so handlers that read it are rejected while valid try/catch
+            // blocks that never touch the slot succeed.
+            let exception_state = covered_handlers.first().map(|(_, catch_class)| {
                 let mut state = states[index].as_ref().expect("queued state").clone();
+                if matches!(instruction.op, Op::Call(_)) {
+                    for (slot, after) in state.locals.iter_mut().zip(&out.locals) {
+                        if slot.is_some_and(is_uninitialized) && *slot != *after {
+                            *slot = None;
+                        }
+                    }
+                }
                 state.stack.clear();
                 state.stack.push(VerificationValue::Reference(*catch_class));
                 state
@@ -2129,15 +2162,36 @@ impl MethodProgram {
                 )?;
             }
             for (successor, catch_class) in covered_handlers {
-                let handler_state = exception_state.as_mut().expect("handler entry state");
+                let mut handler_state = exception_state
+                    .as_ref()
+                    .expect("handler entry state")
+                    .clone();
                 handler_state.stack[0] = VerificationValue::Reference(catch_class);
-                check_uninitialized_back_edge(handler_state, index, successor, instruction.pc)?;
+                if successor <= index {
+                    if let Some(target_pc) = instructions.get(successor).map(|inst| inst.pc) {
+                        for slot in &mut handler_state.locals {
+                            if matches!(
+                                *slot,
+                                Some(VerificationValue::Uninitialized { site, .. }) if site >= target_pc
+                            ) {
+                                *slot = None;
+                            }
+                        }
+                    }
+                }
+                check_uninitialized_back_edge(
+                    &handler_state,
+                    instructions,
+                    index,
+                    successor,
+                    instruction.pc,
+                )?;
                 merge_successor_state(
                     instructions,
                     &mut states,
                     &mut pending,
                     successor,
-                    handler_state,
+                    &handler_state,
                     environment,
                 )?;
             }
@@ -3014,15 +3068,30 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
 
 pub(super) fn check_uninitialized_back_edge(
     shape: &FrameShape,
+    instructions: &[Instruction],
     index: usize,
     target: usize,
     pc: usize,
 ) -> Result<(), PrepareError> {
-    if target <= index
-        && (shape.stack.iter().copied().any(is_uninitialized)
-            || shape.locals.iter().flatten().copied().any(is_uninitialized))
-    {
-        return Err(error(pc, PrepareErrorKind::InvalidConstructor));
+    if target <= index {
+        let target_pc = instructions
+            .get(target)
+            .map_or(usize::MAX, |instruction| instruction.pc);
+        let loops_over_new = |value| {
+            matches!(
+                value,
+                VerificationValue::Uninitialized { site, .. } if site >= target_pc
+            )
+        };
+        if shape.stack.iter().copied().any(loops_over_new)
+            || shape.locals.iter().flatten().copied().any(loops_over_new)
+        {
+            diagnostics::record_prepare_detail(format!(
+                "uninitialized back-edge to pc={target_pc} (stack={:?}, locals={:?})",
+                shape.stack, shape.locals
+            ));
+            return Err(error(pc, PrepareErrorKind::InvalidConstructor));
+        }
     }
     Ok(())
 }
@@ -3112,10 +3181,10 @@ mod tests {
         let valid = method_with_uninit_handler(5);
         assert!(valid.validate(&methods, &[]).is_ok());
 
-        let backward = method_with_uninit_handler(2);
+        let backward = method_with_uninit_handler(0);
         assert_eq!(
             backward.validate(&methods, &[]).unwrap_err().kind,
-            PrepareErrorKind::InvalidConstructor
+            PrepareErrorKind::InconsistentStackJoin
         );
     }
 }

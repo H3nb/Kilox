@@ -1232,6 +1232,18 @@ fn prepare_bundle_program_inner(
                             strings::literal(class, cp, &mut string_literals, instruction.pc)?
                         }
                         Some(Constant::Float(bits)) => Op::PushFloat(*bits),
+                        Some(Constant::Class { .. }) => {
+                            let name = referenced_class_name(class, cp, instruction.pc)?;
+                            let target = environment.id_for_name(name).ok_or_else(|| {
+                                error(instruction.pc, PrepareErrorKind::InvalidClassReference)
+                            })?;
+                            class_reflection::ensure_field(
+                                &mut environment,
+                                &mut fields,
+                                instruction.pc,
+                            )?;
+                            Op::ClassCall(class_reflection::ClassCall::Literal(target))
+                        }
                         _ => {
                             return Err(error(
                                 instruction.pc,
