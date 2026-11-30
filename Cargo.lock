@@ -501,6 +501,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kilox-3d"
+version = "0.1.0"
+dependencies = [
+ "kilox-host",
+]
+
+[[package]]
 name = "kilox-audio"
 version = "0.1.0"
 dependencies = [

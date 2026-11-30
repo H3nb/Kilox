@@ -1,0 +1,10 @@
+[package]
+name = "kilox-3d"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Clean-room, safe pure-Rust 3D software rasterizer and fixed-function math for Kilox"
+publish = false
+
+[dependencies]
+kilox-host = { path = "../kilox-host" }

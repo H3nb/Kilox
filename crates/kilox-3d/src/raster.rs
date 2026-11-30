@@ -1,0 +1,487 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Watertight half-space triangle, line, and point software rasterizer.
+
+use crate::clip::ClipVertex;
+use crate::math::clamp01;
+use crate::texture::{apply_tex_env, CachedTexture};
+use kilox_host::{
+    BlendEquation, BlendFactor, BlendFunc, FogMode, FogState, PipelineState3d, Rect, Viewport3d,
+    MAX_TEX_UNITS,
+};
+use std::collections::HashMap;
+
+/// Smallest resolvable polygon-offset unit (tuned to 16-bit J2ME depth precision).
+const DEPTH_OFFSET_UNIT: f32 = 1.0 / 65_535.0;
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ScreenVertex {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub inv_w: f32,
+    pub eye_depth: f32,
+    pub color: [f32; 4],
+    pub tex_coords: [[f32; 2]; MAX_TEX_UNITS],
+}
+
+impl ScreenVertex {
+    pub fn from_clip(v: &ClipVertex, viewport: &Viewport3d, use_back_color: bool) -> Self {
+        let inv_w = if v.clip[3].abs() > 1e-12 {
+            1.0 / v.clip[3]
+        } else {
+            1.0
+        };
+        let ndc_x = v.clip[0] * inv_w;
+        let ndc_y = v.clip[1] * inv_w;
+        let ndc_z = v.clip[2] * inv_w;
+        let x = viewport.x as f32 + (ndc_x * 0.5 + 0.5) * viewport.width as f32;
+        let y = viewport.y as f32 + (0.5 - ndc_y * 0.5) * viewport.height as f32;
+        let z =
+            viewport.min_depth + (ndc_z * 0.5 + 0.5) * (viewport.max_depth - viewport.min_depth);
+        Self {
+            x,
+            y,
+            z,
+            inv_w,
+            eye_depth: v.eye_depth,
+            color: if use_back_color {
+                v.back_color
+            } else {
+                v.color
+            },
+            tex_coords: v.tex_coords,
+        }
+    }
+}
+
+pub(crate) struct RasterTarget<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub color: &'a mut [u32],
+    pub depth: Option<&'a mut [f32]>,
+    pub clip: Rect,
+}
+
+#[inline]
+pub(crate) fn edge_function(ax: f32, ay: f32, bx: f32, by: f32, px: f32, py: f32) -> f32 {
+    (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+}
+
+#[inline]
+fn is_top_left(ax: f32, ay: f32, bx: f32, by: f32) -> bool {
+    (by < ay) || (by == ay && bx > ax)
+}
+
+/// Rasterizes a screen-space triangle whose vertices `(v0, v1, v2)` have strictly
+/// positive `edge_function(v0, v1, v2) > 0`.
+pub(crate) fn rasterize_triangle(
+    target: &mut RasterTarget<'_>,
+    state: &PipelineState3d,
+    textures: &HashMap<u32, CachedTexture>,
+    v0: &ScreenVertex,
+    v1: &ScreenVertex,
+    v2: &ScreenVertex,
+    area: f32,
+) {
+    if area <= 1e-8 || !area.is_finite() {
+        return;
+    }
+
+    let clip_min_x = target.clip.origin.x.max(0);
+    let clip_min_y = target.clip.origin.y.max(0);
+    let clip_max_x = (target.clip.origin.x as i64 + i64::from(target.clip.width))
+        .min(i64::from(target.width)) as i32;
+    let clip_max_y = (target.clip.origin.y as i64 + i64::from(target.clip.height))
+        .min(i64::from(target.height)) as i32;
+
+    let min_x = (v0.x.min(v1.x).min(v2.x).floor() as i32).max(clip_min_x);
+    let min_y = (v0.y.min(v1.y).min(v2.y).floor() as i32).max(clip_min_y);
+    let max_x = (v0.x.max(v1.x).max(v2.x).ceil() as i32).min(clip_max_x);
+    let max_y = (v0.y.max(v1.y).max(v2.y).ceil() as i32).min(clip_max_y);
+    if min_x >= max_x || min_y >= max_y {
+        return;
+    }
+
+    let inv_area = 1.0 / area;
+    let tl0 = is_top_left(v1.x, v1.y, v2.x, v2.y);
+    let tl1 = is_top_left(v2.x, v2.y, v0.x, v0.y);
+    let tl2 = is_top_left(v0.x, v0.y, v1.x, v1.y);
+
+    // Polygon offset computed once from triangle screen-space depth gradient.
+    let depth_offset = if state.polygon_offset_factor != 0.0 || state.polygon_offset_units != 0.0 {
+        let dz_dx = ((v2.y - v0.y) * (v1.z - v0.z) - (v1.y - v0.y) * (v2.z - v0.z)) * inv_area;
+        let dz_dy = ((v1.x - v0.x) * (v2.z - v0.z) - (v2.x - v0.x) * (v1.z - v0.z)) * inv_area;
+        let max_slope = dz_dx.abs().max(dz_dy.abs());
+        state.polygon_offset_factor * max_slope + state.polygon_offset_units * DEPTH_OFFSET_UNIT
+    } else {
+        0.0
+    };
+
+    // Resolve bound textures once per triangle.
+    let bound_textures: [Option<(&kilox_host::TextureUnitState, &CachedTexture)>; MAX_TEX_UNITS] =
+        std::array::from_fn(|unit| {
+            let unit_state = state.textures[unit].as_ref()?;
+            let tex = textures.get(&unit_state.texture.id)?;
+            Some((unit_state, tex))
+        });
+
+    // Approximate triangle-wide mip LOD per active texture unit from area ratio.
+    let unit_lods: [f32; MAX_TEX_UNITS] = std::array::from_fn(|unit| {
+        let Some((_, tex)) = bound_textures[unit] else {
+            return 0.0;
+        };
+        if tex.levels.len() <= 1 {
+            return 0.0;
+        }
+        let base = &tex.levels[0];
+        let u0 = v0.tex_coords[unit][0] * base.width as f32;
+        let v0_t = v0.tex_coords[unit][1] * base.height as f32;
+        let u1 = v1.tex_coords[unit][0] * base.width as f32;
+        let v1_t = v1.tex_coords[unit][1] * base.height as f32;
+        let u2 = v2.tex_coords[unit][0] * base.width as f32;
+        let v2_t = v2.tex_coords[unit][1] * base.height as f32;
+        let tex_area = ((u1 - u0) * (v2_t - v0_t) - (v1_t - v0_t) * (u2 - u0)).abs();
+        let rho_sq = tex_area / area.max(1e-6);
+        if rho_sq > 1.0 && rho_sq.is_finite() {
+            0.5 * rho_sq.log2()
+        } else {
+            0.0
+        }
+    });
+
+    let stride = target.width as usize;
+    let perspective = state.perspective_correction;
+
+    for py in min_y..max_y {
+        let fy = py as f32 + 0.5;
+        let row_offset = py as usize * stride;
+        for px in min_x..max_x {
+            let fx = px as f32 + 0.5;
+            let e0 = edge_function(v1.x, v1.y, v2.x, v2.y, fx, fy);
+            let e1 = edge_function(v2.x, v2.y, v0.x, v0.y, fx, fy);
+            let e2 = edge_function(v0.x, v0.y, v1.x, v1.y, fx, fy);
+
+            let inside0 = if tl0 { e0 >= 0.0 } else { e0 > 0.0 };
+            let inside1 = if tl1 { e1 >= 0.0 } else { e1 > 0.0 };
+            let inside2 = if tl2 { e2 >= 0.0 } else { e2 > 0.0 };
+            if !(inside0 && inside1 && inside2) {
+                continue;
+            }
+
+            let b0 = e0 * inv_area;
+            let b1 = e1 * inv_area;
+            let b2 = e2 * inv_area;
+
+            let depth = (b0 * v0.z + b1 * v1.z + b2 * v2.z + depth_offset).clamp(0.0, 1.0);
+            let idx = row_offset + px as usize;
+
+            if state.depth_test {
+                if let Some(ref depth_buf) = target.depth {
+                    if !state.depth_func.test_f32(depth, depth_buf[idx]) {
+                        continue;
+                    }
+                }
+            }
+
+            let (w0, w1, w2) = if perspective {
+                let p0 = b0 * v0.inv_w;
+                let p1 = b1 * v1.inv_w;
+                let p2 = b2 * v2.inv_w;
+                let inv_sum = 1.0 / (p0 + p1 + p2).max(1e-24);
+                (p0 * inv_sum, p1 * inv_sum, p2 * inv_sum)
+            } else {
+                (b0, b1, b2)
+            };
+
+            let mut frag = [
+                w0 * v0.color[0] + w1 * v1.color[0] + w2 * v2.color[0],
+                w0 * v0.color[1] + w1 * v1.color[1] + w2 * v2.color[1],
+                w0 * v0.color[2] + w1 * v1.color[2] + w2 * v2.color[2],
+                w0 * v0.color[3] + w1 * v1.color[3] + w2 * v2.color[3],
+            ];
+
+            for unit in 0..MAX_TEX_UNITS {
+                if let Some((unit_state, tex)) = bound_textures[unit] {
+                    let u = w0 * v0.tex_coords[unit][0]
+                        + w1 * v1.tex_coords[unit][0]
+                        + w2 * v2.tex_coords[unit][0];
+                    let v = w0 * v0.tex_coords[unit][1]
+                        + w1 * v1.tex_coords[unit][1]
+                        + w2 * v2.tex_coords[unit][1];
+                    let texel = tex.sample(u, v, unit_state, unit_lods[unit]);
+                    frag = apply_tex_env(frag, texel, unit_state.env_mode, unit_state.env_color);
+                }
+            }
+
+            let eye_depth = w0 * v0.eye_depth + w1 * v1.eye_depth + w2 * v2.eye_depth;
+            commit_fragment(target, state, idx, depth, frag, eye_depth);
+        }
+    }
+}
+
+/// Rasterizes a clipped screen-space line segment using DDA stepping.
+pub(crate) fn rasterize_line(
+    target: &mut RasterTarget<'_>,
+    state: &PipelineState3d,
+    textures: &HashMap<u32, CachedTexture>,
+    a: &ScreenVertex,
+    b: &ScreenVertex,
+) {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let steps = dx.abs().max(dy.abs()).ceil() as i32;
+    let total = steps.max(1);
+    for i in 0..=steps {
+        let t = if steps == 0 {
+            0.0
+        } else {
+            i as f32 / total as f32
+        };
+        let sx = a.x + dx * t;
+        let sy = a.y + dy * t;
+        let px = sx.floor() as i32;
+        let py = sy.floor() as i32;
+        if !point_in_clip(px, py, target.clip, target.width, target.height) {
+            continue;
+        }
+        let depth = (a.z + (b.z - a.z) * t).clamp(0.0, 1.0);
+        let idx = py as usize * target.width as usize + px as usize;
+        if state.depth_test {
+            if let Some(ref depth_buf) = target.depth {
+                if !state.depth_func.test_f32(depth, depth_buf[idx]) {
+                    continue;
+                }
+            }
+        }
+        let (wa, wb) = if state.perspective_correction {
+            let pa = (1.0 - t) * a.inv_w;
+            let pb = t * b.inv_w;
+            let inv = 1.0 / (pa + pb).max(1e-24);
+            (pa * inv, pb * inv)
+        } else {
+            (1.0 - t, t)
+        };
+        let mut frag = [
+            wa * a.color[0] + wb * b.color[0],
+            wa * a.color[1] + wb * b.color[1],
+            wa * a.color[2] + wb * b.color[2],
+            wa * a.color[3] + wb * b.color[3],
+        ];
+        for unit in 0..MAX_TEX_UNITS {
+            if let Some(ref unit_state) = state.textures[unit] {
+                if let Some(tex) = textures.get(&unit_state.texture.id) {
+                    let u = wa * a.tex_coords[unit][0] + wb * b.tex_coords[unit][0];
+                    let v = wa * a.tex_coords[unit][1] + wb * b.tex_coords[unit][1];
+                    let texel = tex.sample(u, v, unit_state, 0.0);
+                    frag = apply_tex_env(frag, texel, unit_state.env_mode, unit_state.env_color);
+                }
+            }
+        }
+        let eye_depth = wa * a.eye_depth + wb * b.eye_depth;
+        commit_fragment(target, state, idx, depth, frag, eye_depth);
+    }
+}
+
+/// Rasterizes a single clipped screen-space point.
+pub(crate) fn rasterize_point(
+    target: &mut RasterTarget<'_>,
+    state: &PipelineState3d,
+    textures: &HashMap<u32, CachedTexture>,
+    v: &ScreenVertex,
+) {
+    let px = v.x.floor() as i32;
+    let py = v.y.floor() as i32;
+    if !point_in_clip(px, py, target.clip, target.width, target.height) {
+        return;
+    }
+    let depth = v.z.clamp(0.0, 1.0);
+    let idx = py as usize * target.width as usize + px as usize;
+    if state.depth_test {
+        if let Some(ref depth_buf) = target.depth {
+            if !state.depth_func.test_f32(depth, depth_buf[idx]) {
+                return;
+            }
+        }
+    }
+    let mut frag = v.color;
+    for unit in 0..MAX_TEX_UNITS {
+        if let Some(ref unit_state) = state.textures[unit] {
+            if let Some(tex) = textures.get(&unit_state.texture.id) {
+                let texel = tex.sample(
+                    v.tex_coords[unit][0],
+                    v.tex_coords[unit][1],
+                    unit_state,
+                    0.0,
+                );
+                frag = apply_tex_env(frag, texel, unit_state.env_mode, unit_state.env_color);
+            }
+        }
+    }
+    commit_fragment(target, state, idx, depth, frag, v.eye_depth);
+}
+
+#[inline]
+fn point_in_clip(px: i32, py: i32, clip: Rect, width: u32, height: u32) -> bool {
+    let min_x = clip.origin.x.max(0);
+    let min_y = clip.origin.y.max(0);
+    let max_x = (i64::from(clip.origin.x) + i64::from(clip.width)).min(i64::from(width)) as i32;
+    let max_y = (i64::from(clip.origin.y) + i64::from(clip.height)).min(i64::from(height)) as i32;
+    px >= min_x && px < max_x && py >= min_y && py < max_y
+}
+
+/// Applies fog, alpha test, depth write, blending, and color write mask for one fragment.
+#[inline]
+fn commit_fragment(
+    target: &mut RasterTarget<'_>,
+    state: &PipelineState3d,
+    idx: usize,
+    depth: f32,
+    mut frag: [f32; 4],
+    eye_depth: f32,
+) {
+    if let Some(fog) = state.fog {
+        frag = apply_fog(frag, eye_depth, fog);
+    }
+
+    if let Some((func, reference)) = state.alpha_test {
+        if !func.test_f32(clamp01(frag[3]), reference) {
+            return;
+        }
+    }
+
+    if state.depth_write {
+        if let Some(ref mut depth_buf) = target.depth {
+            depth_buf[idx] = depth;
+        }
+    }
+
+    let mask = state.color_write_mask;
+    if !(mask[0] || mask[1] || mask[2] || mask[3]) {
+        return;
+    }
+
+    let dst_word = target.color[idx];
+    let dst = argb_u32_to_rgba_f32(dst_word);
+    let out = match state.blend {
+        Some(blend) => apply_blend(frag, dst, blend),
+        None => [
+            clamp01(frag[0]),
+            clamp01(frag[1]),
+            clamp01(frag[2]),
+            clamp01(frag[3]),
+        ],
+    };
+
+    let final_rgba = [
+        if mask[0] { out[0] } else { dst[0] },
+        if mask[1] { out[1] } else { dst[1] },
+        if mask[2] { out[2] } else { dst[2] },
+        if mask[3] { out[3] } else { dst[3] },
+    ];
+    target.color[idx] = rgba_f32_to_argb_u32(final_rgba);
+}
+
+#[inline]
+fn apply_fog(frag: [f32; 4], eye_depth: f32, fog: FogState) -> [f32; 4] {
+    let dist = eye_depth.abs();
+    let f = match fog.mode {
+        FogMode::Linear { start, end } => {
+            let denom = end - start;
+            if denom.abs() < 1e-12 {
+                if dist >= end {
+                    0.0
+                } else {
+                    1.0
+                }
+            } else {
+                ((end - dist) / denom).clamp(0.0, 1.0)
+            }
+        }
+        FogMode::Exp { density } => (-(density.max(0.0) * dist)).exp().clamp(0.0, 1.0),
+    };
+    let inv = 1.0 - f;
+    [
+        frag[0] * f + fog.color[0] * inv,
+        frag[1] * f + fog.color[1] * inv,
+        frag[2] * f + fog.color[2] * inv,
+        frag[3],
+    ]
+}
+
+#[inline]
+fn blend_factor_rgb(factor: BlendFactor, src: [f32; 4], dst: [f32; 4]) -> [f32; 3] {
+    match factor {
+        BlendFactor::Zero => [0.0, 0.0, 0.0],
+        BlendFactor::One => [1.0, 1.0, 1.0],
+        BlendFactor::SrcColor => [src[0], src[1], src[2]],
+        BlendFactor::OneMinusSrcColor => [1.0 - src[0], 1.0 - src[1], 1.0 - src[2]],
+        BlendFactor::DstColor => [dst[0], dst[1], dst[2]],
+        BlendFactor::OneMinusDstColor => [1.0 - dst[0], 1.0 - dst[1], 1.0 - dst[2]],
+        BlendFactor::SrcAlpha => [src[3], src[3], src[3]],
+        BlendFactor::OneMinusSrcAlpha => [1.0 - src[3], 1.0 - src[3], 1.0 - src[3]],
+        BlendFactor::DstAlpha => [dst[3], dst[3], dst[3]],
+        BlendFactor::OneMinusDstAlpha => [1.0 - dst[3], 1.0 - dst[3], 1.0 - dst[3]],
+    }
+}
+
+#[inline]
+fn blend_factor_alpha(factor: BlendFactor, src: [f32; 4], dst: [f32; 4]) -> f32 {
+    match factor {
+        BlendFactor::Zero => 0.0,
+        BlendFactor::One => 1.0,
+        BlendFactor::SrcColor | BlendFactor::SrcAlpha => src[3],
+        BlendFactor::OneMinusSrcColor | BlendFactor::OneMinusSrcAlpha => 1.0 - src[3],
+        BlendFactor::DstColor | BlendFactor::DstAlpha => dst[3],
+        BlendFactor::OneMinusDstColor | BlendFactor::OneMinusDstAlpha => 1.0 - dst[3],
+    }
+}
+
+#[inline]
+fn apply_blend(src: [f32; 4], dst: [f32; 4], blend: BlendFunc) -> [f32; 4] {
+    let s = [
+        clamp01(src[0]),
+        clamp01(src[1]),
+        clamp01(src[2]),
+        clamp01(src[3]),
+    ];
+    let sf_rgb = blend_factor_rgb(blend.src_rgb, s, dst);
+    let df_rgb = blend_factor_rgb(blend.dst_rgb, s, dst);
+    let sf_a = blend_factor_alpha(blend.src_alpha, s, dst);
+    let df_a = blend_factor_alpha(blend.dst_alpha, s, dst);
+
+    let combine = |sv: f32, sf: f32, dv: f32, df: f32| -> f32 {
+        let raw = match blend.equation {
+            BlendEquation::Add => sv * sf + dv * df,
+            BlendEquation::Subtract => sv * sf - dv * df,
+            BlendEquation::ReverseSubtract => dv * df - sv * sf,
+        };
+        clamp01(raw)
+    };
+
+    [
+        combine(s[0], sf_rgb[0], dst[0], df_rgb[0]),
+        combine(s[1], sf_rgb[1], dst[1], df_rgb[1]),
+        combine(s[2], sf_rgb[2], dst[2], df_rgb[2]),
+        combine(s[3], sf_a, dst[3], df_a),
+    ]
+}
+
+#[inline]
+fn argb_u32_to_rgba_f32(word: u32) -> [f32; 4] {
+    const INV_255: f32 = 1.0 / 255.0;
+    [
+        ((word >> 16) & 255) as f32 * INV_255,
+        ((word >> 8) & 255) as f32 * INV_255,
+        (word & 255) as f32 * INV_255,
+        ((word >> 24) & 255) as f32 * INV_255,
+    ]
+}
+
+#[inline]
+fn rgba_f32_to_argb_u32(rgba: [f32; 4]) -> u32 {
+    let r = (clamp01(rgba[0]) * 255.0 + 0.5) as u32;
+    let g = (clamp01(rgba[1]) * 255.0 + 0.5) as u32;
+    let b = (clamp01(rgba[2]) * 255.0 + 0.5) as u32;
+    let a = (clamp01(rgba[3]) * 255.0 + 0.5) as u32;
+    (a << 24) | (r << 16) | (g << 8) | b
+}

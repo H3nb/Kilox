@@ -4,6 +4,7 @@ members = [
     "crates/kilox-classfile",
     "crates/kilox-host",
     "crates/kilox-graphics",
+    "crates/kilox-3d",
     "crates/kilox-audio",
     "crates/kilox-desktop",
 ]

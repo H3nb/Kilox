@@ -8,6 +8,7 @@ pub mod input;
 pub mod net;
 pub mod platform;
 pub mod presentation;
+pub mod render3d;
 pub mod surface;
 
 pub use input::{KeyInput, PointerInput, TimedInput};
@@ -16,4 +17,11 @@ pub use platform::{
     PlatformRequest, PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,
 };
 pub use presentation::Presentation;
-pub use surface::{ImageKey, Point, Rect, Surface, SurfaceError};
+pub use render3d::{
+    BackgroundBlit, BackgroundRepeat, BlendEquation, BlendFactor, BlendFunc, Clear3d, CompareFunc,
+    CullMode, DrawBatch3d, FilterMode, FogMode, FogState, Light3d, LightKind, Material3d,
+    PipelineState3d, PrimitiveKind, RenderTarget3d, Renderer3d, ShadingMode, TexEnvMode,
+    TexGenMode, TextureFormat3d, TextureUnitState, TextureUpload, Viewport3d, Winding, WrapMode,
+    IDENTITY_MATRIX, MAX_LIGHTS, MAX_TEX_UNITS,
+};
+pub use surface::{ImageKey, Point, Rect, Surface, SurfaceError, MAX_PIXELS};
