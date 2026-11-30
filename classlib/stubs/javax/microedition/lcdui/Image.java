@@ -14,4 +14,5 @@ public class Image {
     public int getWidth() { return 0; }
     public int getHeight() { return 0; }
     public boolean isMutable() { return false; }
+    public void getRGB(int[] rgbData, int offset, int scanlength, int x, int y, int width, int height) {}
 }

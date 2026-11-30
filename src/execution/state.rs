@@ -670,6 +670,7 @@ pub struct IntMachine {
     pub(super) host_binding: HostBindingState,
     pub(super) ui: Option<ui::UiState>,
     pub(super) host_object_scope: u64,
+    pub(super) m3g_runtime: Option<natives::m3g::M3gRuntime>,
 }
 
 impl PartialEq for IntMachine {

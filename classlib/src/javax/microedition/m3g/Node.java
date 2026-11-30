@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.m3g;
+
+/** Clean-room JSR-184 M3G 1.1 scene-graph Node base class. */
+public abstract class Node extends Transformable {
+    public static final int NONE = 144;
+    public static final int ORIGIN = 145;
+    public static final int X_AXIS = 146;
+    public static final int Y_AXIS = 147;
+    public static final int Z_AXIS = 148;
+
+    Node parent;
+    private boolean renderingEnable = true;
+    private boolean pickingEnable = true;
+    private float alphaFactor = 1.0f;
+    private int scope = -1;
+
+    Node() {}
+
+    void copyNodeTo(Node dst) {
+        copyTransformableTo(dst);
+        dst.renderingEnable = this.renderingEnable;
+        dst.pickingEnable = this.pickingEnable;
+        dst.alphaFactor = this.alphaFactor;
+        dst.scope = this.scope;
+    }
+
+    public Node getParent() {
+        return parent;
+    }
+
+    public void setRenderingEnable(boolean enable) {
+        this.renderingEnable = enable;
+    }
+
+    public boolean isRenderingEnabled() {
+        return renderingEnable;
+    }
+
+    public void setPickingEnable(boolean enable) {
+        this.pickingEnable = enable;
+    }
+
+    public boolean isPickingEnabled() {
+        return pickingEnable;
+    }
+
+    public void setScope(int scope) {
+        this.scope = scope;
+    }
+
+    public int getScope() {
+        return scope;
+    }
+
+    public void setAlphaFactor(float alphaFactor) {
+        if (alphaFactor < 0.0f || alphaFactor > 1.0f) {
+            throw new IllegalArgumentException();
+        }
+        this.alphaFactor = alphaFactor;
+    }
+
+    public float getAlphaFactor() {
+        return alphaFactor;
+    }
+
+    public boolean getTransformTo(Node target, Transform transform) {
+        if (target == null || transform == null) {
+            throw new NullPointerException();
+        }
+        if (target == this) {
+            transform.setIdentity();
+            return true;
+        }
+        // Compute transforms from both nodes to their roots; fail if roots differ.
+        Transform toRoot = new Transform();
+        Node rootA = accumulateToRoot(this, toRoot);
+        Transform targetToRoot = new Transform();
+        Node rootB = accumulateToRoot(target, targetToRoot);
+        if (rootA != rootB) {
+            return false;
+        }
+        targetToRoot.invert();
+        targetToRoot.postMultiply(toRoot);
+        transform.set(targetToRoot);
+        return true;
+    }
+
+    private static Node accumulateToRoot(Node node, Transform out) {
+        out.setIdentity();
+        Node cur = node;
+        Transform local = new Transform();
+        while (cur.parent != null) {
+            cur.getCompositeTransform(local);
+            local.postMultiply(out);
+            out.set(local);
+            cur = cur.parent;
+        }
+        return cur;
+    }
+}

@@ -492,6 +492,7 @@ dependencies = [
 name = "kilox"
 version = "0.1.0"
 dependencies = [
+ "kilox-3d",
  "kilox-classfile",
  "kilox-graphics",
  "kilox-host",

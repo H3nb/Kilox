@@ -22,6 +22,7 @@ publish = false
 kilox-classfile = { path = "crates/kilox-classfile" }
 kilox-host = { path = "crates/kilox-host" }
 kilox-graphics = { path = "crates/kilox-graphics" }
+kilox-3d = { path = "crates/kilox-3d" }
 rawzip = { version = "0.5.2", default-features = false }
 sha2 = { version = "0.11.1", default-features = false }
 

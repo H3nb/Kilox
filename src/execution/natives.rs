@@ -6,6 +6,7 @@
 //! registry and execute through `Op::NativeCall(NativeId)` instead of adding
 //! per-class `Op` or `ClassId` enum variants.
 
+pub(super) mod m3g;
 mod nokia;
 
 use super::lcdui::LcduiFault;
@@ -30,12 +31,18 @@ pub(super) enum NativeId {
     NokiaDeviceStopVibra,
     NokiaDeviceFlashLights,
     ResolveInputStreamEncoding,
+    M3gBindTarget,
+    M3gReleaseTarget,
+    M3gClear,
+    M3gSyncTexture,
+    M3gDrawBatch,
 }
 
 impl NativeId {
     pub(super) fn resolve(owner: &[u8], name: &[u8], descriptor: &[u8]) -> Option<Self> {
         const DIRECT_IMPL: &[u8] = b"com/nokia/mid/ui/DirectGraphicsImpl";
         const DEVICE_CONTROL: &[u8] = b"com/nokia/mid/ui/DeviceControl";
+        const M3G_G3D: &[u8] = b"javax/microedition/m3g/Graphics3D";
         match (owner, name, descriptor) {
             (
                 b"javax/microedition/lcdui/game/TiledLayer",
@@ -95,6 +102,17 @@ impl NativeId {
             (DEVICE_CONTROL, b"startVibra", b"(IJ)V") => Some(Self::NokiaDeviceStartVibra),
             (DEVICE_CONTROL, b"stopVibra", b"()V") => Some(Self::NokiaDeviceStopVibra),
             (DEVICE_CONTROL, b"flashLights", b"(J)V") => Some(Self::NokiaDeviceFlashLights),
+            (M3G_G3D, b"nativeBindTarget", b"(Ljavax/microedition/lcdui/Graphics;III[BZI[I)V") => {
+                Some(Self::M3gBindTarget)
+            }
+            (M3G_G3D, b"nativeReleaseTarget", b"(Ljavax/microedition/lcdui/Graphics;I[B)V") => {
+                Some(Self::M3gReleaseTarget)
+            }
+            (M3G_G3D, b"nativeClear", b"(IIIIZIZIII[BIIIIII)V") => Some(Self::M3gClear),
+            (M3G_G3D, b"nativeSyncTexture", b"(IIIII[BZ)V") => Some(Self::M3gSyncTexture),
+            (M3G_G3D, b"nativeDrawBatch", b"([I[F[B[S[B[S[B[B[S[B[S[I)V") => {
+                Some(Self::M3gDrawBatch)
+            }
             _ => None,
         }
     }
@@ -112,7 +130,12 @@ impl NativeId {
             | Self::NokiaGetShortPixels
             | Self::NokiaDeviceStartVibra
             | Self::NokiaDeviceStopVibra
-            | Self::NokiaDeviceFlashLights => None,
+            | Self::NokiaDeviceFlashLights
+            | Self::M3gBindTarget
+            | Self::M3gReleaseTarget
+            | Self::M3gClear
+            | Self::M3gSyncTexture
+            | Self::M3gDrawBatch => None,
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
             Self::NokiaGetAlphaComponent | Self::ResolveInputStreamEncoding => Some(ValueType::Int),
@@ -271,6 +294,11 @@ pub(super) fn invoke(
                 text.as_units(),
             ))))
         }
+        NativeId::M3gBindTarget => m3g::bind_target(machine, frame_index),
+        NativeId::M3gReleaseTarget => m3g::release_target(machine, frame_index),
+        NativeId::M3gClear => m3g::clear(machine, frame_index),
+        NativeId::M3gSyncTexture => m3g::sync_texture(machine, frame_index),
+        NativeId::M3gDrawBatch => m3g::draw_batch(machine, frame_index),
     }
 }
 

@@ -55,6 +55,7 @@ impl IntMachine {
                 self.host_binding
             },
             host_object_scope: next_host_object_scope(),
+            m3g_runtime: None,
         }
     }
 
@@ -347,6 +348,7 @@ impl IntMachine {
             next_request_sequence: 1,
             host_binding: HostBindingState::Unbound,
             host_object_scope: next_host_object_scope(),
+            m3g_runtime: None,
         }
     }
 
