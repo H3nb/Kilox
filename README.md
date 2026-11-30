@@ -16,6 +16,9 @@ The goal is a clean, modular VM core that can power **desktop, mobile, and CLI h
 # Run a MIDlet JAR in the desktop window
 cargo run -p kilox-desktop -- path/to/game.jar
 
+# Run with a new diagnostic log. Press F12 in the window for a thread snapshot.
+cargo run -p kilox-desktop -- path/to/game.jar --log kilox-session.log
+
 # Try bundled demos immediately (Form + Command, or TiledLayer + LayerManager)
 cargo run -p kilox-desktop -- tests/fixtures/lcdui-form-command-48_0.jar
 cargo run -p kilox-desktop -- tests/fixtures/classlib-game-48_0.jar --width 4 --height 4 --scale 8

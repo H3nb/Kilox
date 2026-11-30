@@ -19,6 +19,7 @@ pub(crate) struct MipLevel {
 #[derive(Debug, Clone)]
 pub(crate) struct CachedTexture {
     pub key: ImageKey,
+    pub format: TextureFormat3d,
     pub levels: Vec<MipLevel>,
 }
 
@@ -83,6 +84,7 @@ impl CachedTexture {
 
         Some(Self {
             key: upload.key,
+            format: upload.format,
             levels,
         })
     }
@@ -274,42 +276,122 @@ pub(crate) fn sphere_map_uv(eye_pos: [f32; 3], eye_normal: [f32; 3]) -> [f32; 2]
     }
 }
 
-/// Combines incoming fragment color `prev` with sampled texel `tex` using `mode`.
+/// Combines incoming fragment color `prev` with sampled texel `tex` using `mode`
+/// and the texture's base internal format (per OpenGL ES 1.1 / JSR-184 Table 3.19).
 pub(crate) fn apply_tex_env(
     prev: [f32; 4],
     tex: [f32; 4],
+    format: TextureFormat3d,
     mode: TexEnvMode,
     env_color: [f32; 4],
 ) -> [f32; 4] {
-    match mode {
-        TexEnvMode::Modulate => [
-            prev[0] * tex[0],
-            prev[1] * tex[1],
-            prev[2] * tex[2],
-            prev[3] * tex[3],
-        ],
-        TexEnvMode::Replace => tex,
-        TexEnvMode::Decal => {
-            let a = tex[3];
-            let inv = 1.0 - a;
-            [
-                prev[0] * inv + tex[0] * a,
-                prev[1] * inv + tex[1] * a,
-                prev[2] * inv + tex[2] * a,
+    match format {
+        TextureFormat3d::Alpha8 => match mode {
+            TexEnvMode::Replace => [prev[0], prev[1], prev[2], tex[3]],
+            TexEnvMode::Modulate | TexEnvMode::Blend | TexEnvMode::Add => {
+                [prev[0], prev[1], prev[2], prev[3] * tex[3]]
+            }
+            TexEnvMode::Decal => prev,
+        },
+        TextureFormat3d::Rgb24 | TextureFormat3d::Luminance8 => match mode {
+            TexEnvMode::Replace | TexEnvMode::Decal => [tex[0], tex[1], tex[2], prev[3]],
+            TexEnvMode::Modulate => [
+                prev[0] * tex[0],
+                prev[1] * tex[1],
+                prev[2] * tex[2],
                 prev[3],
-            ]
+            ],
+            TexEnvMode::Blend => [
+                prev[0] * (1.0 - tex[0]) + env_color[0] * tex[0],
+                prev[1] * (1.0 - tex[1]) + env_color[1] * tex[1],
+                prev[2] * (1.0 - tex[2]) + env_color[2] * tex[2],
+                prev[3],
+            ],
+            TexEnvMode::Add => [
+                clamp01(prev[0] + tex[0]),
+                clamp01(prev[1] + tex[1]),
+                clamp01(prev[2] + tex[2]),
+                prev[3],
+            ],
+        },
+        TextureFormat3d::Rgba32 | TextureFormat3d::Argb32 | TextureFormat3d::LuminanceAlpha16 => {
+            match mode {
+                TexEnvMode::Modulate => [
+                    prev[0] * tex[0],
+                    prev[1] * tex[1],
+                    prev[2] * tex[2],
+                    prev[3] * tex[3],
+                ],
+                TexEnvMode::Replace => tex,
+                TexEnvMode::Decal => {
+                    let a = tex[3];
+                    let inv = 1.0 - a;
+                    [
+                        prev[0] * inv + tex[0] * a,
+                        prev[1] * inv + tex[1] * a,
+                        prev[2] * inv + tex[2] * a,
+                        prev[3],
+                    ]
+                }
+                TexEnvMode::Blend => [
+                    prev[0] * (1.0 - tex[0]) + env_color[0] * tex[0],
+                    prev[1] * (1.0 - tex[1]) + env_color[1] * tex[1],
+                    prev[2] * (1.0 - tex[2]) + env_color[2] * tex[2],
+                    prev[3] * tex[3],
+                ],
+                TexEnvMode::Add => [
+                    clamp01(prev[0] + tex[0]),
+                    clamp01(prev[1] + tex[1]),
+                    clamp01(prev[2] + tex[2]),
+                    prev[3] * tex[3],
+                ],
+            }
         }
-        TexEnvMode::Blend => [
-            prev[0] * (1.0 - tex[0]) + env_color[0] * tex[0],
-            prev[1] * (1.0 - tex[1]) + env_color[1] * tex[1],
-            prev[2] * (1.0 - tex[2]) + env_color[2] * tex[2],
-            prev[3] * tex[3],
-        ],
-        TexEnvMode::Add => [
-            clamp01(prev[0] + tex[0]),
-            clamp01(prev[1] + tex[1]),
-            clamp01(prev[2] + tex[2]),
-            prev[3] * tex[3],
-        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tex_env_respects_texture_format_channel_rules() {
+        let frag = [0.2, 0.4, 0.6, 0.5];
+        let tex = [1.0, 0.5, 0.25, 0.25];
+        let env = [0.0, 0.0, 0.0, 1.0];
+
+        // RGB + Replace must preserve fragment alpha.
+        let rgb_rep = apply_tex_env(
+            frag,
+            [1.0, 0.5, 0.25, 1.0],
+            TextureFormat3d::Rgb24,
+            TexEnvMode::Replace,
+            env,
+        );
+        assert_eq!(rgb_rep, [1.0, 0.5, 0.25, 0.5]);
+
+        // Alpha8 + Replace must preserve fragment RGB and take texture alpha.
+        let a_rep = apply_tex_env(
+            frag,
+            [1.0, 1.0, 1.0, 0.25],
+            TextureFormat3d::Alpha8,
+            TexEnvMode::Replace,
+            env,
+        );
+        assert_eq!(a_rep, [0.2, 0.4, 0.6, 0.25]);
+
+        // Alpha8 + Modulate must preserve fragment RGB and multiply alpha.
+        let a_mod = apply_tex_env(
+            frag,
+            [1.0, 1.0, 1.0, 0.5],
+            TextureFormat3d::Alpha8,
+            TexEnvMode::Modulate,
+            env,
+        );
+        assert_eq!(a_mod, [0.2, 0.4, 0.6, 0.25]);
+
+        // RGBA + Replace replaces all 4 channels.
+        let rgba_rep = apply_tex_env(frag, tex, TextureFormat3d::Rgba32, TexEnvMode::Replace, env);
+        assert_eq!(rgba_rep, tex);
     }
 }

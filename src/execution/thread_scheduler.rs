@@ -394,7 +394,11 @@ impl SchedulerMachine {
                     );
                 }
             }
-            ThreadCall::IsAlive | ThreadCall::GetPriority | ThreadCall::SetPriority => {
+            ThreadCall::IsAlive
+            | ThreadCall::GetPriority
+            | ThreadCall::SetPriority
+            | ThreadCall::GetName
+            | ThreadCall::SetName => {
                 unreachable!("Thread object operation uses the interpreter")
             }
         }
@@ -458,6 +462,7 @@ impl SchedulerMachine {
             &mut self.engine.objects,
             id,
             ThreadConstructor::Default,
+            Value::Null,
             Value::Null,
             java_thread::NORM_PRIORITY,
         )?;
@@ -561,5 +566,151 @@ mod tests {
             Err(CheckpointError::InvalidObjectGraph)
         );
         assert_eq!(machine.checkpoint().unwrap(), original);
+    }
+
+    #[test]
+    fn thread_interrupt_and_name_round_trip() {
+        let mut pool = vec![Constant::Unusable];
+        let add = |pool: &mut Vec<Constant<'static>>, c: Constant<'static>| {
+            let idx = pool.len() as u16;
+            pool.push(c);
+            idx
+        };
+        let this_utf8 = add(&mut pool, Constant::Utf8(b"ThreadNameProbe"));
+        let this_class = add(
+            &mut pool,
+            Constant::Class {
+                name_index: this_utf8,
+            },
+        );
+        let super_utf8 = add(&mut pool, Constant::Utf8(b"java/lang/Object"));
+        let super_class = add(
+            &mut pool,
+            Constant::Class {
+                name_index: super_utf8,
+            },
+        );
+        let thread_utf8 = add(&mut pool, Constant::Utf8(b"java/lang/Thread"));
+        let thread_class = add(
+            &mut pool,
+            Constant::Class {
+                name_index: thread_utf8,
+            },
+        );
+        let str_utf8 = add(&mut pool, Constant::Utf8(b"java/lang/String"));
+        let str_class = add(
+            &mut pool,
+            Constant::Class {
+                name_index: str_utf8,
+            },
+        );
+        let hero_utf8 = add(&mut pool, Constant::Utf8(b"hero"));
+        let hero_str = add(
+            &mut pool,
+            Constant::String {
+                string_index: hero_utf8,
+            },
+        ) as u8;
+
+        let mut method_ref = |class_index: u16, n: &'static [u8], d: &'static [u8]| {
+            let ni = add(&mut pool, Constant::Utf8(n));
+            let di = add(&mut pool, Constant::Utf8(d));
+            let nat = add(
+                &mut pool,
+                Constant::NameAndType {
+                    name_index: ni,
+                    descriptor_index: di,
+                },
+            );
+            add(
+                &mut pool,
+                Constant::Methodref {
+                    class_index,
+                    name_and_type_index: nat,
+                },
+            )
+        };
+        let cur_ref = method_ref(thread_class, b"currentThread", b"()Ljava/lang/Thread;");
+        let set_name_ref = method_ref(thread_class, b"setName", b"(Ljava/lang/String;)V");
+        let interrupt_ref = method_ref(thread_class, b"interrupt", b"()V");
+        let get_name_ref = method_ref(thread_class, b"getName", b"()Ljava/lang/String;");
+        let len_ref = method_ref(str_class, b"length", b"()I");
+        let entry_name = add(&mut pool, Constant::Utf8(b"entry"));
+        let entry_desc = add(&mut pool, Constant::Utf8(b"()I"));
+        let peer_name = add(&mut pool, Constant::Utf8(b"peer"));
+
+        let mut code = vec![
+            0xb8, 0, 0, // invokestatic currentThread
+            0x59, 0x59, 0x59, // dup x3 -> [t, t, t, t]
+            0x12, hero_str, // ldc "hero"
+            0xb6, 0, 0, // invokevirtual setName
+            0xb6, 0, 0, // invokevirtual interrupt
+            0xb6, 0, 0, // invokevirtual getName
+            0xb6, 0, 0,    // invokevirtual String.length
+            0xac, // ireturn
+        ];
+        code[1..3].copy_from_slice(&cur_ref.to_be_bytes());
+        code[9..11].copy_from_slice(&set_name_ref.to_be_bytes());
+        code[12..14].copy_from_slice(&interrupt_ref.to_be_bytes());
+        code[15..17].copy_from_slice(&get_name_ref.to_be_bytes());
+        code[18..20].copy_from_slice(&len_ref.to_be_bytes());
+        let code_slice: &'static [u8] = Box::leak(code.into_boxed_slice());
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 45,
+            constant_pool: pool,
+            access_flags: 0x0021,
+            this_class,
+            super_class,
+            interfaces: Vec::new(),
+            fields: Vec::new(),
+            methods: vec![
+                Member {
+                    access_flags: 0x0009,
+                    name_index: entry_name,
+                    descriptor_index: entry_desc,
+                    attributes: Vec::new(),
+                    code: Some(Code {
+                        max_stack: 5,
+                        max_locals: 0,
+                        instructions: code_slice,
+                        exceptions: Vec::new(),
+                        attributes: Vec::new(),
+                    }),
+                },
+                Member {
+                    access_flags: 0x0009,
+                    name_index: peer_name,
+                    descriptor_index: entry_desc,
+                    attributes: Vec::new(),
+                    code: Some(Code {
+                        max_stack: 1,
+                        max_locals: 0,
+                        instructions: &[0x03, 0xac],
+                        exceptions: Vec::new(),
+                        attributes: Vec::new(),
+                    }),
+                },
+            ],
+            attributes: Vec::new(),
+        };
+        let program = prepare_bundle_program(
+            &[class],
+            &[
+                (b"ThreadNameProbe", b"entry", b"()I"),
+                (b"ThreadNameProbe", b"peer", b"()I"),
+            ],
+            &[],
+            BundleMode::Scheduler,
+        )
+        .unwrap();
+        let mut machine = SchedulerMachine::new(program).unwrap();
+        assert_eq!(machine.run(10_000), SchedulerRunStop::Complete);
+        assert_eq!(
+            machine.thread_terminal_outcome(1),
+            Some(SchedulerTerminalOutcome::Returned(4))
+        );
+        assert!(machine.failure().is_none());
     }
 }

@@ -138,7 +138,8 @@ impl<'a> PackageArchive<'a> {
             }
             // Stored payloads can retain compression option bits; the method
             // still determines their bytes, bounds and CRC validation.
-            let allowed_flags = 0x080e;
+            const UTF8_NAME_FLAG: u16 = 0x0800;
+            let allowed_flags = UTF8_NAME_FLAG | 0x000e;
             if flags.bits() & !allowed_flags != 0 {
                 return Err(ArchiveError::UnsupportedFormat);
             }
@@ -167,8 +168,12 @@ impl<'a> PackageArchive<'a> {
             let data = data_start as usize..data_end as usize;
             let crc = header.crc32();
             let local = slice.local_header();
+            // Identical ASCII filenames have the same meaning with either encoding flag.
+            let differing_flags = local.flags().bits() ^ flags.bits();
+            let compatible_flags = differing_flags == 0
+                || (differing_flags == UTF8_NAME_FLAG && path.as_bytes().is_ascii());
             if local.file_path().as_bytes() != path.as_bytes()
-                || local.flags() != flags
+                || !compatible_flags
                 || local.compression_method() != method
                 || (method == CompressionMethod::STORE && data.len() != expanded_size)
             {
@@ -177,22 +182,32 @@ impl<'a> PackageArchive<'a> {
             let stored_and_aligned =
                 method == CompressionMethod::STORE && data.start.is_multiple_of(4);
             validate_extra_fields(local.extra_fields(), stored_and_aligned)?;
+            let local_values = [
+                u64::from(local.crc32()),
+                local.compressed_size_hint(),
+                local.uncompressed_size_hint(),
+            ];
+            let central_values = [
+                u64::from(crc),
+                header.compressed_size_hint(),
+                header.uncompressed_size_hint(),
+            ];
             let end = if flags.has_data_descriptor() {
-                if (local.crc32() != 0 && local.crc32() != crc)
-                    || (local.compressed_size_hint() != 0
-                        && local.compressed_size_hint() != header.compressed_size_hint())
-                    || (local.uncompressed_size_hint() != 0
-                        && local.uncompressed_size_hint() != header.uncompressed_size_hint())
+                if local_values
+                    .into_iter()
+                    .zip(central_values)
+                    .any(|(local, central)| local != 0 && local != central)
                 {
                     return Err(ArchiveError::Malformed);
                 }
                 let expected = [crc, data.len() as u32, expanded_size as u32];
-                descriptor_end(bytes, data.end, expected).ok_or(ArchiveError::Malformed)?
+                // Some old writers set bit 3 but filled the local header instead.
+                // The coverage check below still requires the next record at data.end.
+                descriptor_end(bytes, data.end, expected)
+                    .or_else(|| (local_values == central_values).then_some(data.end))
+                    .ok_or(ArchiveError::Malformed)?
             } else {
-                if local.crc32() != crc
-                    || local.compressed_size_hint() != header.compressed_size_hint()
-                    || local.uncompressed_size_hint() != header.uncompressed_size_hint()
-                {
+                if local_values != central_values {
                     return Err(ArchiveError::Malformed);
                 }
                 data.end
@@ -418,4 +433,77 @@ fn inflate(input: &[u8], size: usize) -> Result<Vec<u8>, ArchiveError> {
     }
     output.truncate(size);
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn zip_with_file(name: &str) -> Vec<u8> {
+        let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut payload = config.wrap(entry);
+        payload.write_all(b"example").unwrap();
+        let (entry, descriptor) = payload.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+        archive.finish().unwrap()
+    }
+
+    #[test]
+    fn accepts_utf8_flag_disagreement_only_for_ascii_names() {
+        let mut ascii = zip_with_file("data.txt");
+        ascii[7] ^= 0x08;
+        let archive = PackageArchive::open(&ascii).unwrap();
+        assert_eq!(
+            archive.read("data.txt").unwrap().unwrap().as_ref(),
+            b"example"
+        );
+
+        let mut unicode = zip_with_file("données.txt");
+        unicode[7] ^= 0x08;
+        assert!(matches!(
+            PackageArchive::open(&unicode),
+            Err(ArchiveError::Malformed)
+        ));
+    }
+
+    #[test]
+    fn missing_descriptor_requires_complete_local_metadata_and_contiguous_records() {
+        let mut bytes = zip_with_file("data.txt");
+        let zip = ZipArchive::from_slice(&bytes).unwrap();
+        let header = zip.entries().next().unwrap().unwrap();
+        let central = header.central_directory_offset() as usize;
+        let eocd = zip.eocd_offset() as usize;
+        let (_, payload_end) = zip
+            .get_entry(header.wayfinder())
+            .unwrap()
+            .compressed_data_range();
+        let payload_end = payload_end as usize;
+        assert!(payload_end < central);
+
+        // Fill in the local CRC and sizes while leaving bit 3 set.
+        bytes.copy_within(central + 16..central + 28, 14);
+        let mut bad_descriptor = bytes.clone();
+        bad_descriptor[payload_end + 4] ^= 1;
+        assert!(matches!(
+            PackageArchive::open(&bad_descriptor),
+            Err(ArchiveError::Malformed)
+        ));
+
+        bytes.drain(payload_end..central);
+        let offset_field = eocd - (central - payload_end) + 16;
+        bytes[offset_field..offset_field + 4].copy_from_slice(&(payload_end as u32).to_le_bytes());
+        let archive = PackageArchive::open(&bytes).unwrap();
+        assert_eq!(
+            archive.read("data.txt").unwrap().unwrap().as_ref(),
+            b"example"
+        );
+
+        bytes[14..18].fill(0);
+        assert!(matches!(
+            PackageArchive::open(&bytes),
+            Err(ArchiveError::Malformed)
+        ));
+    }
 }

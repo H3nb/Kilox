@@ -50,4 +50,47 @@ public class Registry {
     public boolean unregister(String classname) {
         return false;
     }
+
+    public ContentHandler[] findHandler(Invocation invocation) throws IOException {
+        if (invocation == null) {
+            throw new NullPointerException();
+        }
+        return new ContentHandler[0];
+    }
+
+    public ContentHandler[] forAction(String action) {
+        return new ContentHandler[0];
+    }
+
+    public ContentHandler[] forContent(String content) {
+        return new ContentHandler[0];
+    }
+
+    public ContentHandler forID(String ID, boolean exact) {
+        return null;
+    }
+
+    public ContentHandler[] forSuffix(String suffix) {
+        return new ContentHandler[0];
+    }
+
+    public ContentHandler[] forType(String type) {
+        return new ContentHandler[0];
+    }
+
+    public String[] getActions() {
+        return new String[0];
+    }
+
+    public String[] getIDs() {
+        return new String[0];
+    }
+
+    public String[] getSuffixes() {
+        return new String[0];
+    }
+
+    public String[] getTypes() {
+        return new String[0];
+    }
 }

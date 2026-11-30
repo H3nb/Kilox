@@ -67,6 +67,11 @@ const CALLS: &[Call] = &[
     Call::SetLabel,
     Call::ItemGetLayout,
     Call::ItemSetLayout,
+    Call::ItemSetPreferredSize,
+    Call::ItemGetPreferredWidth,
+    Call::ItemGetPreferredHeight,
+    Call::ItemGetMinimumWidth,
+    Call::ItemGetMinimumHeight,
     Call::GetText,
     Call::SetText,
     Call::StringItemSetFont,
@@ -86,6 +91,9 @@ const CALLS: &[Call] = &[
     Call::SetChars,
     Call::GetConstraints,
     Call::SetConstraints,
+    Call::TextFieldDelete,
+    Call::TextFieldInsertString,
+    Call::TextFieldInsertChars,
     Call::SetItemStateListener,
     Call::ListInit,
     Call::ListInitElements,
@@ -108,6 +116,8 @@ const CALLS: &[Call] = &[
     Call::ChoiceSetSelectedFlags,
     Call::ChoiceGetFitPolicy,
     Call::ChoiceSetFitPolicy,
+    Call::ChoiceSetFont,
+    Call::ChoiceGetFont,
     Call::AlertInit,
     Call::AlertInitContents,
     Call::AlertGetDefaultTimeout,
@@ -152,6 +162,11 @@ pub(super) enum Call {
     SetLabel,
     ItemGetLayout,
     ItemSetLayout,
+    ItemSetPreferredSize,
+    ItemGetPreferredWidth,
+    ItemGetPreferredHeight,
+    ItemGetMinimumWidth,
+    ItemGetMinimumHeight,
     GetText,
     SetText,
     StringItemSetFont,
@@ -171,6 +186,9 @@ pub(super) enum Call {
     SetChars,
     GetConstraints,
     SetConstraints,
+    TextFieldDelete,
+    TextFieldInsertString,
+    TextFieldInsertChars,
     SetItemStateListener,
     ListInit,
     ListInitElements,
@@ -193,6 +211,8 @@ pub(super) enum Call {
     ChoiceSetSelectedFlags,
     ChoiceGetFitPolicy,
     ChoiceSetFitPolicy,
+    ChoiceSetFont,
+    ChoiceGetFont,
     AlertInit,
     AlertInitContents,
     AlertGetDefaultTimeout,
@@ -239,7 +259,10 @@ impl Call {
             | Self::GetChars
             | Self::SetChars
             | Self::GetConstraints
-            | Self::SetConstraints => ClassId::TextField,
+            | Self::SetConstraints
+            | Self::TextFieldDelete
+            | Self::TextFieldInsertString
+            | Self::TextFieldInsertChars => ClassId::TextField,
             Self::ListInit
             | Self::ListInitElements
             | Self::ListSetTitle
@@ -260,7 +283,9 @@ impl Call {
             | Self::ChoiceGetSelectedFlags
             | Self::ChoiceSetSelectedFlags
             | Self::ChoiceGetFitPolicy
-            | Self::ChoiceSetFitPolicy => ClassId::ChoiceGroup,
+            | Self::ChoiceSetFitPolicy
+            | Self::ChoiceSetFont
+            | Self::ChoiceGetFont => ClassId::ChoiceGroup,
             Self::AlertInit
             | Self::AlertInitContents
             | Self::AlertGetDefaultTimeout
@@ -277,6 +302,11 @@ impl Call {
             | Self::SetLabel
             | Self::ItemGetLayout
             | Self::ItemSetLayout
+            | Self::ItemSetPreferredSize
+            | Self::ItemGetPreferredWidth
+            | Self::ItemGetPreferredHeight
+            | Self::ItemGetMinimumWidth
+            | Self::ItemGetMinimumHeight
             | Self::ItemAddCommand
             | Self::ItemRemoveCommand
             | Self::ItemSetDefaultCommand
@@ -307,6 +337,11 @@ impl Call {
             Self::SetLabel => (b"setLabel", b"(Ljava/lang/String;)V"),
             Self::ItemGetLayout => (b"getLayout", b"()I"),
             Self::ItemSetLayout => (b"setLayout", b"(I)V"),
+            Self::ItemSetPreferredSize => (b"setPreferredSize", b"(II)V"),
+            Self::ItemGetPreferredWidth => (b"getPreferredWidth", b"()I"),
+            Self::ItemGetPreferredHeight => (b"getPreferredHeight", b"()I"),
+            Self::ItemGetMinimumWidth => (b"getMinimumWidth", b"()I"),
+            Self::ItemGetMinimumHeight => (b"getMinimumHeight", b"()I"),
             Self::GetText => (b"getText", b"()Ljava/lang/String;"),
             Self::SetText => (b"setText", b"(Ljava/lang/String;)V"),
             Self::StringItemSetFont => (b"setFont", b"(Ljavax/microedition/lcdui/Font;)V"),
@@ -331,6 +366,9 @@ impl Call {
             Self::SetChars => (b"setChars", b"([CII)V"),
             Self::GetConstraints => (b"getConstraints", b"()I"),
             Self::SetConstraints => (b"setConstraints", b"(I)V"),
+            Self::TextFieldDelete => (b"delete", b"(II)V"),
+            Self::TextFieldInsertString => (b"insert", b"(Ljava/lang/String;I)V"),
+            Self::TextFieldInsertChars => (b"insert", b"([CIII)V"),
             Self::SetItemStateListener => (
                 b"setItemStateListener",
                 b"(Ljavax/microedition/lcdui/ItemStateListener;)V",
@@ -366,6 +404,8 @@ impl Call {
             Self::ChoiceSetSelectedFlags => (b"setSelectedFlags", b"([Z)V"),
             Self::ChoiceGetFitPolicy => (b"getFitPolicy", b"()I"),
             Self::ChoiceSetFitPolicy => (b"setFitPolicy", b"(I)V"),
+            Self::ChoiceSetFont => (b"setFont", b"(ILjavax/microedition/lcdui/Font;)V"),
+            Self::ChoiceGetFont => (b"getFont", b"(I)Ljavax/microedition/lcdui/Font;"),
             Self::AlertInit => (b"<init>", b"(Ljava/lang/String;)V"),
             Self::AlertInitContents => (
                 b"<init>",
@@ -396,6 +436,10 @@ impl Call {
             | Self::AppendImage
             | Self::Size
             | Self::ItemGetLayout
+            | Self::ItemGetPreferredWidth
+            | Self::ItemGetPreferredHeight
+            | Self::ItemGetMinimumWidth
+            | Self::ItemGetMinimumHeight
             | Self::StringItemGetAppearanceMode
             | Self::AlertTypePlaySound => Some(ValueType::Int),
             Self::ChoiceAppend
@@ -413,7 +457,9 @@ impl Call {
                 Some(ValueType::Reference(ClassId::String))
             }
             Self::AlertGetString => Some(ValueType::Reference(ClassId::String)),
-            Self::StringItemGetFont => Some(ValueType::Reference(ClassId::Font)),
+            Self::StringItemGetFont | Self::ChoiceGetFont => {
+                Some(ValueType::Reference(ClassId::Font))
+            }
             Self::GetMaxSize
             | Self::SetMaxSize
             | Self::TextSize
@@ -431,6 +477,7 @@ impl Call {
             | Self::DeleteAll
             | Self::SetLabel
             | Self::ItemSetLayout
+            | Self::ItemSetPreferredSize
             | Self::SetText
             | Self::StringItemSetFont
             | Self::ItemAddCommand
@@ -440,6 +487,9 @@ impl Call {
             | Self::SetString
             | Self::SetChars
             | Self::SetConstraints
+            | Self::TextFieldDelete
+            | Self::TextFieldInsertString
+            | Self::TextFieldInsertChars
             | Self::SetItemStateListener
             | Self::ChoiceGroupInit
             | Self::ChoiceGroupInitElements
@@ -454,6 +504,7 @@ impl Call {
             | Self::ChoiceSetSelectedIndex
             | Self::ChoiceSetSelectedFlags
             | Self::ChoiceSetFitPolicy
+            | Self::ChoiceSetFont
             | Self::AlertInit
             | Self::AlertInitContents
             | Self::AlertSetTimeout
@@ -497,7 +548,7 @@ impl Call {
             Self::AppendString | Self::AppendImage | Self::AlertTypePlaySound => {
                 class == ClassId::NullPointerException
             }
-            Self::StringItemInitAppearance | Self::ItemSetLayout => {
+            Self::StringItemInitAppearance | Self::ItemSetLayout | Self::ItemSetPreferredSize => {
                 class == ClassId::IllegalArgumentException
             }
             Self::Insert | Self::Set => matches!(
@@ -518,6 +569,20 @@ impl Call {
                 class,
                 ClassId::IllegalArgumentException | ClassId::ArrayIndexOutOfBoundsException
             ),
+            Self::TextFieldDelete => matches!(
+                class,
+                ClassId::IllegalArgumentException | ClassId::StringIndexOutOfBoundsException
+            ),
+            Self::TextFieldInsertString => matches!(
+                class,
+                ClassId::IllegalArgumentException | ClassId::NullPointerException
+            ),
+            Self::TextFieldInsertChars => matches!(
+                class,
+                ClassId::IllegalArgumentException
+                    | ClassId::NullPointerException
+                    | ClassId::ArrayIndexOutOfBoundsException
+            ),
             Self::ChoiceGroupInit | Self::ListInit => class == ClassId::IllegalArgumentException,
             Self::ChoiceGroupInitElements | Self::ListInitElements => matches!(
                 class,
@@ -532,7 +597,9 @@ impl Call {
             | Self::ChoiceGetString
             | Self::ChoiceGetImage
             | Self::ChoiceIsSelected
-            | Self::ChoiceSetSelectedIndex => class == ClassId::IndexOutOfBoundsException,
+            | Self::ChoiceSetSelectedIndex
+            | Self::ChoiceSetFont
+            | Self::ChoiceGetFont => class == ClassId::IndexOutOfBoundsException,
             Self::ChoiceGetSelectedFlags | Self::ChoiceSetSelectedFlags => matches!(
                 class,
                 ClassId::IllegalArgumentException | ClassId::NullPointerException
@@ -548,6 +615,10 @@ impl Call {
             | Self::GetLabel
             | Self::SetLabel
             | Self::ItemGetLayout
+            | Self::ItemGetPreferredWidth
+            | Self::ItemGetPreferredHeight
+            | Self::ItemGetMinimumWidth
+            | Self::ItemGetMinimumHeight
             | Self::GetText
             | Self::SetText
             | Self::StringItemSetFont
@@ -741,6 +812,8 @@ pub(super) fn register_methods(environment: &mut ClassEnvironment) {
                     .id_for_name(b"javax/microedition/lcdui/ItemCommandListener")
                     .is_none()
             || call == Call::AlertTypePlaySound && environment.class(ClassId::Display).is_none()
+            || matches!(call, Call::ChoiceSetFont | Call::ChoiceGetFont)
+                && environment.class(ClassId::Font).is_none()
         {
             continue;
         }

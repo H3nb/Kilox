@@ -31,4 +31,9 @@ public abstract class Item {
     public void removeCommand(Command cmd) {}
     public void setDefaultCommand(Command cmd) {}
     public void setItemCommandListener(ItemCommandListener l) {}
+    public void setPreferredSize(int width, int height) {}
+    public int getPreferredWidth() { return 0; }
+    public int getPreferredHeight() { return 0; }
+    public int getMinimumWidth() { return 0; }
+    public int getMinimumHeight() { return 0; }
 }

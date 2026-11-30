@@ -3252,7 +3252,7 @@
       "sources": [
         {
           "path": "java/CanvasSceneBase.java",
-          "sha256": "12b16027d55137e03628c87b1f74db44e422473e506a1274e95d2c03ddbcfb8b"
+          "sha256": "798d56cfdf33b8a4c84903230da49c7163ab8a697c44eb9776930f42ea0a83b7"
         },
         {
           "path": "java/CanvasScene.java",
@@ -3300,7 +3300,7 @@
       "classes": [
         {
           "path": "CanvasSceneBase.class",
-          "sha256": "3355e321fcfd42c0ff9d262e29ddec94c6fb0b6f4ddeb1e880ca7ef1635f583a"
+          "sha256": "4201b803dc009612c9b5cfa391844db8d132b183cfee3f2afbd572ea0e7827d7"
         },
         {
           "path": "CanvasScene.class",
@@ -3316,8 +3316,8 @@
         }
       ],
       "bytes": 3472,
-      "sha256": "0764d86e1226c0fc87778f3445ccfcd747588dbe6b205f39cf06bcb80c5d158a",
-      "expected": "Original controller input exercised by canvas_runtime_tests; not full MIDP or device proof. CanvasSceneMidlet.startApp creates Display and CanvasScene once, calls serviceRepaints() while the Canvas is hidden, then requests that scene on every start. The scene inherits protected callbacks and private state from CanvasSceneBase. With configured logical dimensions 3x2, construction reads initialWidth=3 and initialHeight=2 before visibility. The chosen first size/show/paint sequence appends log digits 1,2,3, giving log=123, width=3, height=2, paintCount=1, shownDuringPaint=1, and retained=firstGraphics=the first paint argument. During the 10-virtual-nanosecond paint delay all six pixels are 0xff123456. After completion, marker=42 and pixels are [0xff345678,0xff123456,0xff123456,0xff123456,0xff123456,0xff123456]; the Graphics is translated by (1,0) before return to test fresh state on later paints. keyPressed/keyReleased append 4/5 and save keyValue; hideNotify appends 6. Press code49 requests a 1x1 repaint; code50 requests background using setCurrent(null), with current retained under the host policy. Code51 deliberately draws with firstGraphics after its paint returns: MIDP leaves this undefined, and this VM reports an explicit unsupported host failure. New paints must not renew authority of firstGraphics. Code52 requests a 1x1 repaint then calls serviceRepaints(); a queued release callback waits until that paint returns, with serviceReturnPaintCount=2. Code53 triggers a service paint that requests another region and calls serviceRepaints() inside paint; the nested paint requests a third region without servicing it. The key callback resumes after the first two service paints return, and the third region is painted later on the ordinary UI lane. A fresh-process checkpoint during the second service paint restores to log=1234333, paintCount=4, serviceReturnPaintCount=3, serviceInPaint=3 and pixels [0xff345678,0xff345678,0xff345678,0xff123456,0xff123456,0xff123456]. Code54 calls serviceRepaints() with no dirty repaint and returns without another paint. Repaint requests made after a servicing paint starts remain for later unless a nested call services them. Runtime and fresh-process tests establish these bounded outcomes; compilation alone does not.",
+      "sha256": "7d413a79144a270435cb2555a88330f59a92ecef58cd1cd07edf6368fb1cb9c1",
+      "expected": "Original controller input exercised by canvas_runtime_tests; not full MIDP or device proof. CanvasSceneMidlet.startApp creates Display and CanvasScene once, calls serviceRepaints() while the Canvas is hidden, then requests that scene on every start. The scene inherits protected callbacks and private state from CanvasSceneBase. With configured logical dimensions 3x2, construction reads initialWidth=3 and initialHeight=2 before visibility. The chosen first size/show/paint sequence appends log digits 1,2,3, giving log=123, width=3, height=2, paintCount=1, shownDuringPaint=1, and retained=firstGraphics=the first paint argument. During the 10-virtual-nanosecond paint delay all six pixels are 0xff123456. After completion, marker=42 and pixels are [0xff345678,0xff123456,0xff123456,0xff123456,0xff123456,0xff123456]; the Graphics is translated by (1,0) before return to test fresh state on later paints. keyPressed/keyReleased append 4/5 and save keyValue; hideNotify appends 6. Press code49 requests a 1x1 repaint; code50 requests background using setCurrent(null), with current retained under the host policy. Code51 deliberately draws with firstGraphics after its paint returns: MIDP leaves this undefined, and this VM reports an explicit unsupported host failure. New paints must not renew authority of firstGraphics. Code52 requests a 1x1 repaint then calls serviceRepaints(); a queued release callback waits until that paint returns, with serviceReturnPaintCount=2. Code53 starts a synchronized service paint that queues another repaint and calls serviceRepaints() inside paint. That call returns immediately. The waiting key callback resumes after the first service paint returns. Two more paints drain the queued regions. A fresh-process checkpoint during the first service paint restores to log=1234333, paintCount=4, serviceReturnPaintCount=2, serviceInPaint=3 and pixels [0xff345678,0xff345678,0xff345678,0xff123456,0xff123456,0xff123456]. Code54 calls serviceRepaints() with no dirty repaint and returns without another paint. Runtime and fresh-process tests establish these bounded outcomes; compilation alone does not.",
       "specification": "MIDP 2.0 (JSR 118) Canvas constructor, protected callbacks, paint(Graphics), repaint overloads, serviceRepaints(), event-delivery serialization and paint Graphics lifetime; https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Canvas.html. Displayable getWidth/getHeight/isShown and sizeChanged(int,int); Display getDisplay(MIDlet), getCurrent and setCurrent(Displayable); MIDlet lifecycle signatures. The separate original api-canvas-service declarations preserve public/final/protected/abstract modifiers and are excluded from the JAR. SessionClock.delayNanos is a private project probe. The bounded servicing-paint request snapshot and callback continuation/checkpoint policy are project choices where the API contract does not specify recursive draining. This is not a CLDC/MIDP conformance or implementation-use-rights determination."
     },
     {
@@ -5269,7 +5269,7 @@
     {
       "path": "compiled/SystemProfileMidlet.class",
       "sources": [
-        { "path": "java/SystemProfileMidlet.java", "sha256": "6921d45ba89c95b19e49c3096789492b302851fad00fb1f7661af5e0fc9bc4c0" },
+        { "path": "java/SystemProfileMidlet.java", "sha256": "4899bd3216f7023ded6d7f2312784ea56f2e9cae0510e4caac7557a9af1a9b99" },
         { "path": "api-lifecycle/javax/microedition/midlet/MIDlet.java", "sha256": "166f2f2638543cd269d0d9c9d08b4fd6e03cf06ea08349eec61159431c87f011" },
         { "path": "api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java", "sha256": "9e57d9c0a8f790abc79ad5002b63d4cb32af9c7afa91bf0687f63eeafd754813" }
       ],
@@ -5280,9 +5280,9 @@
       "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/system-properties-classes target/system-properties-input/java/SystemProfileMidlet.java target/system-properties-input/api-lifecycle/javax/microedition/midlet/MIDlet.java target/system-properties-input/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java",
       "class_file_version": "48.0",
       "preverified": false,
-      "bytes": 552,
-      "sha256": "5e2b9eddcbba666b65f6ee66b4320ab17bb7cbe1b2b0f6b7cdcff45c770f194c",
-      "expected": "startApp records 42 after reading the emulated MIDP-2.1 profile and unspecified locale while the package itself requests MIDP-2.0.",
+      "bytes": 645,
+      "sha256": "8620ce0488d65c78fd3e098c61f39804e7155521095ea4f0537198bcb417cfe0",
+      "expected": "startApp records 42 after reading the emulated MIDP-2.1 profile and unspecified locale while the package itself requests MIDP-2.0. The property microedition.m3g.version reports 1.1 on both device profiles.",
       "specification": "MIDP 2.0 java.lang package System Properties and CLDC 1.1 System.getProperty, with the emulator profile name chosen by Kilox."
     },
     {

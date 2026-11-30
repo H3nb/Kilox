@@ -209,7 +209,13 @@ pub(crate) fn rasterize_triangle(
                         + w1 * v1.tex_coords[unit][1]
                         + w2 * v2.tex_coords[unit][1];
                     let texel = tex.sample(u, v, unit_state, unit_lods[unit]);
-                    frag = apply_tex_env(frag, texel, unit_state.env_mode, unit_state.env_color);
+                    frag = apply_tex_env(
+                        frag,
+                        texel,
+                        tex.format,
+                        unit_state.env_mode,
+                        unit_state.env_color,
+                    );
                 }
             }
 
@@ -273,7 +279,13 @@ pub(crate) fn rasterize_line(
                     let u = wa * a.tex_coords[unit][0] + wb * b.tex_coords[unit][0];
                     let v = wa * a.tex_coords[unit][1] + wb * b.tex_coords[unit][1];
                     let texel = tex.sample(u, v, unit_state, 0.0);
-                    frag = apply_tex_env(frag, texel, unit_state.env_mode, unit_state.env_color);
+                    frag = apply_tex_env(
+                        frag,
+                        texel,
+                        tex.format,
+                        unit_state.env_mode,
+                        unit_state.env_color,
+                    );
                 }
             }
         }
@@ -313,7 +325,13 @@ pub(crate) fn rasterize_point(
                     unit_state,
                     0.0,
                 );
-                frag = apply_tex_env(frag, texel, unit_state.env_mode, unit_state.env_color);
+                frag = apply_tex_env(
+                    frag,
+                    texel,
+                    tex.format,
+                    unit_state.env_mode,
+                    unit_state.env_color,
+                );
             }
         }
     }

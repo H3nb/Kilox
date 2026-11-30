@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! CLDC 1.1 decimal text conversion for `double` values.
+//! CLDC 1.1 decimal text conversion for floating-point values.
 //!
 //! The input grammar follows CLDC 1.1 `Double.valueOf`: boundary whitespace is
 //! interpreted using CLDC `String.trim`'s <= U+0020 rule, then the input must
@@ -23,6 +23,18 @@ use super::ExecutionError;
 /// form. Allocation failure while adapting UTF-16 to Rust's decimal parser is
 /// returned separately.
 pub(super) fn parse(units: &[u16]) -> Result<Option<u64>, ExecutionError> {
+    Ok(parse_decimal::<f64>(units, false)?.map(f64::to_bits))
+}
+
+pub(super) fn parse_float(units: &[u16]) -> Result<Option<u32>, ExecutionError> {
+    // MIDlets also pass signed whole-number tokens to Float.parseFloat.
+    Ok(parse_decimal::<f32>(units, true)?.map(f32::to_bits))
+}
+
+fn parse_decimal<T: std::str::FromStr>(
+    units: &[u16],
+    allow_integer: bool,
+) -> Result<Option<T>, ExecutionError> {
     let mut start = 0;
     let mut end = units.len();
     while start < end && units[start] <= 0x20 {
@@ -32,7 +44,7 @@ pub(super) fn parse(units: &[u16]) -> Result<Option<u64>, ExecutionError> {
         end -= 1;
     }
 
-    let Some(parse_end) = decimal_literal_end(&units[start..end]) else {
+    let Some(parse_end) = decimal_literal_end(&units[start..end], allow_integer) else {
         return Ok(None);
     };
 
@@ -47,14 +59,13 @@ pub(super) fn parse(units: &[u16]) -> Result<Option<u64>, ExecutionError> {
         decimal.push(char::from(unit as u8));
     }
 
-    Ok(decimal.parse::<f64>().ok().map(f64::to_bits))
+    Ok(decimal.parse::<T>().ok())
 }
 
 /// Return the length of the numeric spelling, excluding a legal type suffix.
-/// A bare integer is intentionally rejected: CLDC's documented FloatValue is
-/// `Sign? FloatingPointLiteral`, and JLS 2 §3.10.2 requires a dot, exponent, or
-/// type suffix in the decimal literal.
-fn decimal_literal_end(units: &[u16]) -> Option<usize> {
+/// The documented `FloatingPointLiteral` requires a dot, exponent, or type
+/// suffix. `Float.parseFloat` also accepts whole numbers for MIDlet compatibility.
+fn decimal_literal_end(units: &[u16], allow_integer: bool) -> Option<usize> {
     let mut index = 0;
     if matches!(units.get(index), Some(0x2b | 0x2d)) {
         index += 1;
@@ -109,7 +120,7 @@ fn decimal_literal_end(units: &[u16]) -> Option<usize> {
         index += 1;
     }
 
-    if index != units.len() || !(has_point || has_exponent || has_suffix) {
+    if index != units.len() || !(allow_integer || has_point || has_exponent || has_suffix) {
         return None;
     }
     Some(parse_end)
@@ -254,7 +265,7 @@ impl fmt::Write for FixedText {
 
 #[cfg(test)]
 mod tests {
-    use super::{format, format_float, parse};
+    use super::{format, format_float, parse, parse_float};
 
     fn units(text: &str) -> Vec<u16> {
         text.encode_utf16().collect()
@@ -271,6 +282,20 @@ mod tests {
         }
         for invalid in ["", "5", "+5", "NaN", "Infinity", "0x1.0p0", "1_0.0"] {
             assert_eq!(parse(&units(invalid)).unwrap(), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn float_accepts_whole_numbers_and_rounds_directly_to_binary32() {
+        for (text, number) in [("576", 576.0_f32), (" -10\t", -10.0), ("-0", -0.0)] {
+            assert_eq!(parse_float(&units(text)).unwrap(), Some(number.to_bits()));
+        }
+        assert_eq!(
+            parse_float(&units("1.0000000596046448")).unwrap(),
+            Some(0x3f80_0001)
+        );
+        for invalid in ["+", "1,25", "576garbage", "1e", "1_0"] {
+            assert_eq!(parse_float(&units(invalid)).unwrap(), None, "{invalid}");
         }
     }
 

@@ -37,7 +37,7 @@ public class CanvasSceneBase extends Canvas {
         log = log * 10 + 2;
     }
 
-    protected void paint(Graphics g) {
+    protected synchronized void paint(Graphics g) {
         log = log * 10 + 3;
         paintCount++;
         retained = g;

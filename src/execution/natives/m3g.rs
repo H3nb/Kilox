@@ -755,8 +755,6 @@ fn draw_batch_with_runtime(
     Ok(None)
 }
 
-const MAX_M3G_INFLATE_BYTES: usize = 16 * 1024 * 1024;
-
 pub(super) fn zlib_inflate(
     machine: &mut IntMachine,
     frame_index: usize,
@@ -771,21 +769,17 @@ pub(super) fn zlib_inflate(
     let offset = offset as usize;
     let len = len as usize;
     let expected = expected as usize;
-    if expected > MAX_M3G_INFLATE_BYTES {
-        return Err(LcduiFault::Guest(ClassId::IoException));
-    }
 
-    let compressed: Vec<u8> = {
-        let src = byte_array_slice(machine, src_val)?;
-        let Some(end) = offset.checked_add(len) else {
-            return Err(LcduiFault::Guest(ClassId::IoException));
-        };
-        if end > src.len() {
-            return Err(LcduiFault::Guest(ClassId::IoException));
-        }
-        src[offset..end].iter().map(|&b| b as u8).collect()
-    };
-
+    let src_len = byte_array_slice(machine, src_val)?.len();
+    let end = offset
+        .checked_add(len)
+        .filter(|&end| end <= src_len)
+        .ok_or(LcduiFault::Guest(ClassId::IoException))?;
+    machine.array_allocation_budget(ArrayKind::Byte, expected)?;
+    let compressed: Vec<u8> = byte_array_slice(machine, src_val)?[offset..end]
+        .iter()
+        .map(|&byte| byte as u8)
+        .collect();
     let inflated =
         miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&compressed, expected.max(1))
             .map_err(|_| LcduiFault::Guest(ClassId::IoException))?;
@@ -793,13 +787,8 @@ pub(super) fn zlib_inflate(
         return Err(LcduiFault::Guest(ClassId::IoException));
     }
 
-    let arr_id = machine.allocate_array(ClassId::ByteArray, inflated.len())?;
-    let idx = object_index(&machine.objects, arr_id).ok_or(ExecutionError::InvalidHeapState)?;
-    if let ObjectBody::ByteArray(dst) = &mut machine.objects[idx].body {
-        for (slot, byte) in dst.iter_mut().zip(inflated) {
-            *slot = byte as i8;
-        }
-    }
+    let arr_id =
+        machine.install_byte_array(inflated.into_iter().map(|byte| byte as i8).collect())?;
     Ok(Some(Value::Object(arr_id)))
 }
 

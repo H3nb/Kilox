@@ -285,6 +285,15 @@ impl IntMachine {
                 let flags = nullable_object(args[1]).ok_or(NULL)?;
                 self.choice_flags(receiver, flags, call, count)
             }
+            Call::ChoiceSetFont => {
+                let _ = form::index(args[1], count, false)?;
+                self.invalidate_choice(receiver);
+                Ok(None)
+            }
+            Call::ChoiceGetFont => {
+                let _ = form::index(args[1], count, false)?;
+                Ok(Some(Value::Null))
+            }
             _ => unreachable!("ChoiceGroup call"),
         }
     }

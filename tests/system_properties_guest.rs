@@ -124,6 +124,16 @@ fn a_packaged_midlet_reads_the_emulated_profile_and_unspecified_locale() {
             .static_field_for_class(b"SystemProfileMidlet", b"result", b"I"),
         Some(Value::Int(0)),
     );
+    for runtime in [&vm, &k800i] {
+        assert_eq!(
+            runtime.session().scheduler().static_field_for_class(
+                b"SystemProfileMidlet",
+                b"m3gVersionOk",
+                b"I"
+            ),
+            Some(Value::Int(1)),
+        );
+    }
 
     let checkpoint = k800i.checkpoint().unwrap();
     assert!(matches!(

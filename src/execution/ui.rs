@@ -1276,10 +1276,15 @@ impl IntMachine {
         let canvas = ui
             .canvas(receiver)
             .ok_or(ExecutionError::UnsupportedClassOperation)?;
-        let painting = ui.active.is_some_and(|active| {
-            active.kind == 2 && active.displayable == receiver && Some(active.context) != context
-        });
-        Ok((canvas.shown && (canvas.dirty.is_some() || painting)).then_some(receiver))
+        let painting = ui
+            .active
+            .filter(|active| active.kind == 2 && active.displayable == receiver);
+        if painting.is_some_and(|paint| Some(paint.context) == context) {
+            // A paint cannot wait for another paint of the same Canvas. Leave
+            // its repaint request queued until the current callback returns.
+            return Ok(None);
+        }
+        Ok((canvas.shown && (canvas.dirty.is_some() || painting.is_some())).then_some(receiver))
     }
 
     pub(super) fn queue_service_repaints(

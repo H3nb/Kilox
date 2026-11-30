@@ -198,6 +198,14 @@ pub(super) fn allocation_need(
             // Covers a shortest binary64 spelling, including its sign and exponent.
             Some(AllocationNeed::String(32 * 2))
         }
+        Op::NativeCall(natives::NativeId::M3gZlibInflate) => {
+            let expected = match frame.locals.get(3).copied().flatten() {
+                Some(Value::Int(length)) => usize::try_from(length).ok(),
+                _ => None,
+            };
+            Some(expected.map_or(AllocationNeed::Object, AllocationNeed::Array))
+        }
+        Op::NativeCall(natives::NativeId::FloatParse) => Some(AllocationNeed::Object),
         Op::FloatText(_) => Some(AllocationNeed::String(32 * 2)),
         Op::SystemCall(SystemCall::GetProperty) => {
             system::property_allocation_need(machine, *frame.stack.last()?, services)
@@ -358,9 +366,9 @@ pub(super) fn allocation_need(
         | Op::MonitorEnter
         | Op::MonitorExit
         | Op::Throw
-        | Op::CheckCast(_)
-        | Op::JavaThread(_)
-        | Op::MidletNotify(_, _) => Some(AllocationNeed::Object),
+        | Op::CheckCast(_) => Some(AllocationNeed::Object),
+        Op::JavaThread(java_thread::ThreadCall::GetName) => Some(AllocationNeed::String(12)),
+        Op::JavaThread(_) | Op::MidletNotify(_, _) => Some(AllocationNeed::Object),
         _ => None,
     }
 }

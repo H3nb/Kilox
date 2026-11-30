@@ -378,6 +378,29 @@ pub(super) fn allocation_need(
         }
         _ => None,
     };
+    let mutation_bytes = match (call, frame.stack.as_slice()) {
+        (Call::TextFieldDelete, [.., Value::Object(id), _, _]) => field(objects, *id)
+            .and_then(|field| string(objects, field.item.text).map(|u| (u.len(), field.max_size)))
+            .map(|(len, max)| len.min(max) * 2),
+        (Call::TextFieldInsertString, [.., Value::Object(id), Value::Object(src), _]) => {
+            field(objects, *id).and_then(|field| {
+                let current = string(objects, field.item.text)?.len();
+                let extra = string(objects, Some(*src))?.len();
+                Some(current.saturating_add(extra).min(field.max_size) * 2)
+            })
+        }
+        (Call::TextFieldInsertChars, [.., Value::Object(id), _, _, Value::Int(len), _]) => {
+            field(objects, *id).and_then(|field| {
+                let current = string(objects, field.item.text)?.len();
+                let extra = usize::try_from(*len).ok()?;
+                Some(current.saturating_add(extra).min(field.max_size) * 2)
+            })
+        }
+        _ => None,
+    };
+    if let Some(bytes) = mutation_bytes {
+        return gc::AllocationNeed::String(bytes);
+    }
     requested
         .and_then(|(size, len)| text_field::capacity(size).filter(|&limit| len > limit))
         .map_or_else(
@@ -488,7 +511,10 @@ impl IntMachine {
             | Call::GetChars
             | Call::SetChars
             | Call::GetConstraints
-            | Call::SetConstraints => self.call_text_field(call, receiver, args),
+            | Call::SetConstraints
+            | Call::TextFieldDelete
+            | Call::TextFieldInsertString
+            | Call::TextFieldInsertChars => self.call_text_field(call, receiver, args),
             Call::GetLabel => Ok(Some(
                 item_label(&self.objects, receiver).map_or(Value::Null, Value::Object),
             )),
@@ -516,6 +542,19 @@ impl IntMachine {
                 }
                 Ok(None)
             }
+            Call::ItemSetPreferredSize => {
+                if int(args[1]) < -1 || int(args[2]) < -1 {
+                    return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+                }
+                if let Some(owner) = item_owner(&self.objects, receiver) {
+                    get_mut(&mut self.objects, owner).expect("live owner").dirty = true;
+                }
+                Ok(None)
+            }
+            Call::ItemGetPreferredWidth => Ok(Some(Value::Int(120))),
+            Call::ItemGetPreferredHeight => Ok(Some(Value::Int(20))),
+            Call::ItemGetMinimumWidth => Ok(Some(Value::Int(64))),
+            Call::ItemGetMinimumHeight => Ok(Some(Value::Int(16))),
             Call::SetText => {
                 let item = item_mut(&mut self.objects, receiver);
                 let value = nullable_object(args[1]);
@@ -577,7 +616,9 @@ impl IntMachine {
             | Call::ChoiceGetSelectedFlags
             | Call::ChoiceSetSelectedFlags
             | Call::ChoiceGetFitPolicy
-            | Call::ChoiceSetFitPolicy => self.call_choice(call, receiver, args),
+            | Call::ChoiceSetFitPolicy
+            | Call::ChoiceSetFont
+            | Call::ChoiceGetFont => self.call_choice(call, receiver, args),
             Call::Size => {
                 let count = get(&self.objects, receiver).expect("live Form").items.len();
                 Ok(Some(Value::Int(count as i32)))
@@ -701,14 +742,70 @@ impl IntMachine {
                     }
                     chars[offset as usize..offset as usize + length as usize].to_vec()
                 };
-                if slice.len() > max_size || !text_field::valid_text(constraints, &slice) {
-                    return Err(INVALID_TEXT);
-                }
-                let value =
-                    JavaString::from_units(&slice).map_err(|error| string_fault(error.into()))?;
-                let id = self.allocate_string(value, false).map_err(string_fault)?;
-                self.update_text_field(receiver, id);
+                self.commit_text_field_units(receiver, constraints, max_size, &slice)?;
                 Ok(None)
+            }
+            Call::TextFieldDelete => {
+                let offset = int(args[1]);
+                let length = int(args[2]);
+                let valid_end = usize::try_from(offset)
+                    .ok()
+                    .zip(usize::try_from(length).ok())
+                    .and_then(|(start, count)| start.checked_add(count).map(|end| (start, end)))
+                    .filter(|&(_, end)| end <= units.len());
+                let Some((start, end)) = valid_end else {
+                    return Err(LcduiFault::Guest(ClassId::StringIndexOutOfBoundsException));
+                };
+                let mut updated = Vec::with_capacity(units.len() - (end - start));
+                updated.extend_from_slice(&units[..start]);
+                updated.extend_from_slice(&units[end..]);
+                self.commit_text_field_units(receiver, constraints, max_size, &updated)?;
+                Ok(None)
+            }
+            Call::TextFieldInsertString => {
+                let src = nullable_object(args[1])
+                    .ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
+                let insert_units = string(&self.objects, Some(src))
+                    .unwrap_or_default()
+                    .to_vec();
+                self.insert_text_field_units(
+                    receiver,
+                    current,
+                    constraints,
+                    max_size,
+                    &insert_units,
+                    int(args[2]),
+                )
+            }
+            Call::TextFieldInsertChars => {
+                let array_id = nullable_object(args[1])
+                    .ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
+                let offset = int(args[2]);
+                let length = int(args[3]);
+                let insert_units: Vec<u16> = {
+                    let Some(ObjectBody::CharArray(chars)) =
+                        heap_object(&self.objects, array_id).map(|o| &o.body)
+                    else {
+                        return Err(ExecutionError::UnsupportedClassOperation.into());
+                    };
+                    let valid = usize::try_from(offset)
+                        .ok()
+                        .zip(usize::try_from(length).ok())
+                        .and_then(|(start, count)| start.checked_add(count).map(|end| (start, end)))
+                        .filter(|&(_, end)| end <= chars.len());
+                    let Some((start, end)) = valid else {
+                        return Err(LcduiFault::Guest(ClassId::ArrayIndexOutOfBoundsException));
+                    };
+                    chars[start..end].to_vec()
+                };
+                self.insert_text_field_units(
+                    receiver,
+                    current,
+                    constraints,
+                    max_size,
+                    &insert_units,
+                    int(args[4]),
+                )
             }
             Call::GetConstraints => Ok(Some(Value::Int(constraints))),
             Call::GetMaxSize => Ok(Some(Value::Int(max_size as i32))),
@@ -752,6 +849,45 @@ impl IntMachine {
             }
             _ => unreachable!("TextField call"),
         }
+    }
+
+    fn insert_text_field_units(
+        &mut self,
+        receiver: ObjectId,
+        current: Option<ObjectId>,
+        constraints: i32,
+        max_size: usize,
+        insert_units: &[u16],
+        position: i32,
+    ) -> Result<Option<Value>, LcduiFault> {
+        let existing = string(&self.objects, current).unwrap_or_default();
+        let pos = if position <= 0 {
+            0
+        } else {
+            (position as usize).min(existing.len())
+        };
+        let mut updated = Vec::with_capacity(existing.len() + insert_units.len());
+        updated.extend_from_slice(&existing[..pos]);
+        updated.extend_from_slice(insert_units);
+        updated.extend_from_slice(&existing[pos..]);
+        self.commit_text_field_units(receiver, constraints, max_size, &updated)?;
+        Ok(None)
+    }
+
+    fn commit_text_field_units(
+        &mut self,
+        receiver: ObjectId,
+        constraints: i32,
+        max_size: usize,
+        units: &[u16],
+    ) -> Result<(), LcduiFault> {
+        if units.len() > max_size || !text_field::valid_text(constraints, units) {
+            return Err(INVALID_TEXT);
+        }
+        let value = JavaString::from_units(units).map_err(|error| string_fault(error.into()))?;
+        let id = self.allocate_string(value, false).map_err(string_fault)?;
+        self.update_text_field(receiver, id);
+        Ok(())
     }
 
     fn validate_text_field(
@@ -1228,5 +1364,265 @@ mod tests {
             &objects,
             &environment
         ));
+    }
+
+    #[test]
+    fn text_field_insert_delete_item_sizes_and_list_font_execute_cleanly() {
+        let mut pool = vec![Constant::Unusable];
+        fn add<'a>(pool: &mut Vec<Constant<'a>>, c: Constant<'a>) -> u16 {
+            let idx = pool.len() as u16;
+            pool.push(c);
+            idx
+        }
+        fn add_class<'a>(pool: &mut Vec<Constant<'a>>, name: &'a [u8]) -> u16 {
+            let ni = add(pool, Constant::Utf8(name));
+            add(pool, Constant::Class { name_index: ni })
+        }
+        fn add_method<'a>(
+            pool: &mut Vec<Constant<'a>>,
+            class_index: u16,
+            n: &'a [u8],
+            d: &'a [u8],
+        ) -> u16 {
+            let ni = add(pool, Constant::Utf8(n));
+            let di = add(pool, Constant::Utf8(d));
+            let nat = add(
+                pool,
+                Constant::NameAndType {
+                    name_index: ni,
+                    descriptor_index: di,
+                },
+            );
+            add(
+                pool,
+                Constant::Methodref {
+                    class_index,
+                    name_and_type_index: nat,
+                },
+            )
+        }
+        let this_class = add_class(&mut pool, b"FormExtrasProbe");
+        let super_class = add_class(&mut pool, b"javax/microedition/midlet/MIDlet");
+        let midlet_init = add_method(&mut pool, super_class, b"<init>", b"()V");
+        let _form_class = add_class(&mut pool, b"javax/microedition/lcdui/Form");
+        let _string_item_class = add_class(&mut pool, b"javax/microedition/lcdui/StringItem");
+        let tf_class = add_class(&mut pool, b"javax/microedition/lcdui/TextField");
+        let list_class = add_class(&mut pool, b"javax/microedition/lcdui/List");
+        let _font_class = add_class(&mut pool, b"javax/microedition/lcdui/Font");
+        let _ = add_method(
+            &mut pool,
+            tf_class,
+            b"<init>",
+            b"(Ljava/lang/String;Ljava/lang/String;II)V",
+        );
+        let _ = add_method(&mut pool, list_class, b"<init>", b"(Ljava/lang/String;I)V");
+        let init_n = add(&mut pool, Constant::Utf8(b"<init>"));
+        let init_d = add(&mut pool, Constant::Utf8(b"()V"));
+        let start_n = add(&mut pool, Constant::Utf8(b"startApp"));
+        let pause_n = add(&mut pool, Constant::Utf8(b"pauseApp"));
+        let destroy_n = add(&mut pool, Constant::Utf8(b"destroyApp"));
+        let destroy_d = add(&mut pool, Constant::Utf8(b"(Z)V"));
+        let init_code = Box::leak(Box::new([0x2a, 0xb7, 0, 0, 0xb1]));
+        init_code[2..4].copy_from_slice(&midlet_init.to_be_bytes());
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 45,
+            constant_pool: pool,
+            access_flags: 0x0021,
+            this_class,
+            super_class,
+            interfaces: Vec::new(),
+            fields: Vec::new(),
+            methods: vec![
+                Member {
+                    access_flags: 0x0001,
+                    name_index: init_n,
+                    descriptor_index: init_d,
+                    attributes: Vec::new(),
+                    code: Some(Code {
+                        max_stack: 1,
+                        max_locals: 1,
+                        instructions: init_code,
+                        exceptions: Vec::new(),
+                        attributes: Vec::new(),
+                    }),
+                },
+                Member {
+                    access_flags: 0x0004,
+                    name_index: start_n,
+                    descriptor_index: init_d,
+                    attributes: Vec::new(),
+                    code: Some(Code {
+                        max_stack: 0,
+                        max_locals: 1,
+                        instructions: &[0xb1],
+                        exceptions: Vec::new(),
+                        attributes: Vec::new(),
+                    }),
+                },
+                Member {
+                    access_flags: 0x0004,
+                    name_index: pause_n,
+                    descriptor_index: init_d,
+                    attributes: Vec::new(),
+                    code: Some(Code {
+                        max_stack: 0,
+                        max_locals: 1,
+                        instructions: &[0xb1],
+                        exceptions: Vec::new(),
+                        attributes: Vec::new(),
+                    }),
+                },
+                Member {
+                    access_flags: 0x0004,
+                    name_index: destroy_n,
+                    descriptor_index: destroy_d,
+                    attributes: Vec::new(),
+                    code: Some(Code {
+                        max_stack: 0,
+                        max_locals: 2,
+                        instructions: &[0xb1],
+                        exceptions: Vec::new(),
+                        attributes: Vec::new(),
+                    }),
+                },
+            ],
+            attributes: Vec::new(),
+        };
+        let program = prepare_bundle_program(
+            &[class],
+            &[(b"FormExtrasProbe", b"<init>", b"()V")],
+            &[],
+            BundleMode::MidletSession,
+        )
+        .unwrap();
+        let mut machine = IntMachine::new(program);
+
+        let tf_id = machine.allocate_object(ClassId::TextField).unwrap();
+        let init_str = machine
+            .allocate_string(JavaString::from_units(&units("abc")).unwrap(), false)
+            .unwrap();
+        assert!(machine
+            .call_form(
+                Call::TextFieldInit,
+                &[
+                    Value::Object(tf_id),
+                    Value::Null,
+                    Value::Object(init_str),
+                    Value::Int(8),
+                    Value::Int(0),
+                ],
+            )
+            .is_ok());
+        let ins_str = machine
+            .allocate_string(JavaString::from_units(&units("XY")).unwrap(), false)
+            .unwrap();
+        assert!(machine
+            .call_form(
+                Call::TextFieldInsertString,
+                &[Value::Object(tf_id), Value::Object(ins_str), Value::Int(1)],
+            )
+            .is_ok());
+        let chars_id = machine.allocate_array(ClassId::CharArray, 2).unwrap();
+        if let ObjectBody::CharArray(chars) = &mut heap_object_mut(&mut machine.objects, chars_id)
+            .unwrap()
+            .body
+        {
+            chars.copy_from_slice(&units("!#"));
+        }
+        assert!(machine
+            .call_form(
+                Call::TextFieldInsertChars,
+                &[
+                    Value::Object(tf_id),
+                    Value::Object(chars_id),
+                    Value::Int(1),
+                    Value::Int(1),
+                    Value::Int(99),
+                ],
+            )
+            .is_ok());
+        assert!(machine
+            .call_form(
+                Call::TextFieldDelete,
+                &[Value::Object(tf_id), Value::Int(1), Value::Int(2)],
+            )
+            .is_ok());
+        assert_eq!(
+            string(
+                &machine.objects,
+                field(&machine.objects, tf_id).unwrap().item.text
+            ),
+            Some(units("abc#").as_slice())
+        );
+
+        assert!(matches!(
+            machine.call_form(
+                Call::ItemSetPreferredSize,
+                &[Value::Object(tf_id), Value::Int(-2), Value::Int(10)],
+            ),
+            Err(LcduiFault::Guest(ClassId::IllegalArgumentException))
+        ));
+        assert!(machine
+            .call_form(
+                Call::ItemSetPreferredSize,
+                &[Value::Object(tf_id), Value::Int(100), Value::Int(30)],
+            )
+            .is_ok());
+        assert_eq!(
+            machine
+                .call_form(Call::ItemGetPreferredWidth, &[Value::Object(tf_id)])
+                .ok()
+                .flatten(),
+            Some(Value::Int(120))
+        );
+
+        let list_id = machine.allocate_object(ClassId::List).unwrap();
+        assert!(machine
+            .call_form(
+                Call::ListInit,
+                &[Value::Object(list_id), Value::Null, Value::Int(3)],
+            )
+            .is_ok());
+        let elem = machine
+            .allocate_string(JavaString::from_units(&units("row0")).unwrap(), false)
+            .unwrap();
+        assert!(machine
+            .call_form(
+                Call::ChoiceAppend,
+                &[Value::Object(list_id), Value::Object(elem), Value::Null],
+            )
+            .is_ok());
+        assert_eq!(
+            machine
+                .call_form(
+                    Call::ChoiceSetFont,
+                    &[Value::Object(list_id), Value::Int(0), Value::Null],
+                )
+                .ok()
+                .flatten(),
+            None
+        );
+        assert_eq!(
+            machine
+                .call_form(
+                    Call::ChoiceGetFont,
+                    &[Value::Object(list_id), Value::Int(0)],
+                )
+                .ok()
+                .flatten(),
+            Some(Value::Null)
+        );
+        assert!(matches!(
+            machine.call_form(
+                Call::ChoiceGetFont,
+                &[Value::Object(list_id), Value::Int(1)],
+            ),
+            Err(LcduiFault::Guest(ClassId::IndexOutOfBoundsException))
+        ));
+    }
+
+    fn units(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
     }
 }

@@ -13,6 +13,7 @@ const STREAM_DESCRIPTOR: &[u8] = b"Ljava/io/PrintStream;";
 const OUTPUT_DESCRIPTOR: &[u8] = b"Ljava/io/OutputStream;";
 const CONSTRUCTOR: &[u8] = b"(Ljava/io/OutputStream;)V";
 const STANDARD_NAMES: [&[u8]; 2] = [b"out", b"err"];
+pub(super) const MAX_STANDARD_SINK_BYTES: usize = 64 * 1024;
 const RANGE: &[u8] = b"([BII)V";
 const TRACE_METHOD: &[u8] = b"printStackTrace";
 const TRACE_DESCRIPTOR: &[u8] = b"()V";
@@ -700,6 +701,24 @@ pub(super) fn validate_standard(
         return Err(CheckpointError::InvalidObjectGraph);
     }
     Ok(())
+}
+
+pub(super) fn is_standard_sink(vm: &IntMachine, receiver: ObjectId) -> bool {
+    STANDARD_NAMES.into_iter().any(|name| {
+        let Some(Value::Object(stream)) =
+            vm.static_field_for_class(SYSTEM_NAME, name, STREAM_DESCRIPTOR)
+        else {
+            return false;
+        };
+        let Some(Value::Object(sink)) = heap_object(&vm.objects, stream)
+            .and_then(ObjectRecord::instance_fields)
+            .and_then(|fields| fields.first())
+            .copied()
+        else {
+            return false;
+        };
+        sink == receiver
+    })
 }
 
 fn standard_bytes<'a>(vm: &'a IntMachine, name: &[u8]) -> Option<&'a [i8]> {

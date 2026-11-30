@@ -13,10 +13,12 @@ const TARGET_DESCRIPTOR: &[u8] = b"Ljava/lang/Runnable;";
 const STATE_NAME: &[u8] = b"state";
 const STATE_DESCRIPTOR: &[u8] = b"I";
 const PRIORITY_NAME: &[u8] = b"priority";
+const NAME_NAME: &[u8] = b"name";
+const NAME_DESCRIPTOR: &[u8] = b"Ljava/lang/String;";
 const MIN_PRIORITY: i32 = 1;
 pub(super) const NORM_PRIORITY: i32 = 5;
 pub(super) const MAX_PRIORITY: i32 = 10;
-pub(super) const METHOD_ALLOWANCE: usize = 15;
+pub(super) const METHOD_ALLOWANCE: usize = 18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThreadCall {
@@ -25,6 +27,8 @@ pub(super) enum ThreadCall {
     IsAlive,
     GetPriority,
     SetPriority,
+    GetName,
+    SetName,
     Yield,
     Sleep,
     Join,
@@ -41,6 +45,8 @@ impl ThreadCall {
             (b"isAlive", b"()Z") => Some(Self::IsAlive),
             (b"getPriority", b"()I") => Some(Self::GetPriority),
             (b"setPriority", b"(I)V") => Some(Self::SetPriority),
+            (b"getName", b"()Ljava/lang/String;") => Some(Self::GetName),
+            (b"setName", b"(Ljava/lang/String;)V") => Some(Self::SetName),
             (b"yield", b"()V") => Some(Self::Yield),
             (b"sleep", b"(J)V") => Some(Self::Sleep),
             (b"join", b"()V") => Some(Self::Join),
@@ -58,6 +64,8 @@ impl ThreadCall {
             Self::IsAlive => (b"isAlive", b"()Z"),
             Self::GetPriority => (b"getPriority", b"()I"),
             Self::SetPriority => (b"setPriority", b"(I)V"),
+            Self::GetName => (b"getName", b"()Ljava/lang/String;"),
+            Self::SetName => (b"setName", b"(Ljava/lang/String;)V"),
             Self::Yield => (b"yield", b"()V"),
             Self::Sleep => (b"sleep", b"(J)V"),
             Self::Join => (b"join", b"()V"),
@@ -71,6 +79,7 @@ impl ThreadCall {
         match self {
             Self::Sleep | Self::JoinTimeout => &[ValueType::Long],
             Self::SetPriority => &[ValueType::Int],
+            Self::SetName => &[ValueType::Reference(ClassId::String)],
             _ => &[],
         }
     }
@@ -78,6 +87,7 @@ impl ThreadCall {
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
             Self::CurrentThread => Some(ValueType::Reference(ClassId::Thread)),
+            Self::GetName => Some(ValueType::Reference(ClassId::String)),
             Self::IsAlive | Self::GetPriority | Self::ActiveCount => Some(ValueType::Int),
             _ => None,
         }
@@ -101,9 +111,11 @@ impl ThreadCall {
                     ClassId::IllegalArgumentException | ClassId::InterruptedException
                 )
             }
+            Self::SetName => class == ClassId::NullPointerException,
             Self::CurrentThread
             | Self::IsAlive
             | Self::GetPriority
+            | Self::GetName
             | Self::Yield
             | Self::ActiveCount
             | Self::Interrupt => false,
@@ -170,6 +182,8 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
             (b"isAlive", b"()Z", 0x0011),
             (b"getPriority", b"()I", 0x0011),
             (b"setPriority", b"(I)V", 0x0011),
+            (b"getName", b"()Ljava/lang/String;", 0x0001),
+            (b"setName", b"(Ljava/lang/String;)V", 0x0001),
             (b"yield", b"()V", 0x0009),
             (b"sleep", b"(J)V", 0x0009),
             (b"join", b"()V", 0x0011),
@@ -304,15 +318,61 @@ pub(super) fn resolve_priority_constant(
     Ok(Some(id))
 }
 
-fn priority_slot(environment: &ClassEnvironment, fields: &[FieldProgram]) -> Option<usize> {
+fn named_field_slot(
+    environment: &ClassEnvironment,
+    fields: &[FieldProgram],
+    field_name: &[u8],
+) -> Option<usize> {
     environment
         .class(ClassId::Thread)?
         .declared_fields
         .iter()
         .find_map(|&id| {
             let field = &fields[id];
-            (field.name == PRIORITY_NAME).then_some(field.slot)
+            (field.name == field_name).then_some(field.slot)
         })
+}
+
+fn priority_slot(environment: &ClassEnvironment, fields: &[FieldProgram]) -> Option<usize> {
+    named_field_slot(environment, fields, PRIORITY_NAME)
+}
+
+fn name_slot(environment: &ClassEnvironment, fields: &[FieldProgram]) -> Option<usize> {
+    named_field_slot(environment, fields, NAME_NAME)
+}
+
+pub(super) fn thread_name(
+    program: &IntProgram,
+    objects: &[ObjectRecord],
+    id: ObjectId,
+) -> Result<Option<ObjectId>, ExecutionError> {
+    let slot = name_slot(&program.class_environment, &program.fields)
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let value = *heap_object(objects, id)
+        .and_then(ObjectRecord::instance_fields)
+        .and_then(|fields| fields.get(slot))
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    match value {
+        Value::Null => Ok(None),
+        Value::Object(string_id) => Ok(Some(string_id)),
+        _ => Err(ExecutionError::InvalidHeapState),
+    }
+}
+
+pub(super) fn set_thread_name(
+    program: &IntProgram,
+    objects: &mut [ObjectRecord],
+    id: ObjectId,
+    name_id: ObjectId,
+) -> Result<(), ExecutionError> {
+    let slot = name_slot(&program.class_environment, &program.fields)
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let current = heap_object_mut(objects, id)
+        .and_then(ObjectRecord::instance_fields_mut)
+        .and_then(|fields| fields.get_mut(slot))
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    *current = Value::Object(name_id);
+    Ok(())
 }
 
 pub(super) fn has_priorities(program: &IntProgram) -> bool {
@@ -496,6 +556,12 @@ pub(super) fn valid_object_state(program: &IntProgram, object: &ObjectRecord) ->
                 Some(Value::Int(value)) if valid_priority(*value)
             )
         })
+        && name_slot(&program.class_environment, &program.fields).is_none_or(|slot| {
+            matches!(
+                object.instance_fields().and_then(|fields| fields.get(slot)),
+                Some(Value::Null | Value::Object(_))
+            )
+        })
 }
 
 pub(super) fn is_alive(
@@ -517,6 +583,7 @@ pub(super) fn initialize(
     receiver: ObjectId,
     constructor: ThreadConstructor,
     target: Value,
+    name: Value,
     creator_priority: i32,
 ) -> Result<(), ExecutionError> {
     let target_field = thread_target_field(program).ok_or(ExecutionError::InvalidHeapState)?;
@@ -560,6 +627,16 @@ pub(super) fn initialize(
     *state = Value::Int(NEW);
     if let Some(slot) = priority_slot(&program.class_environment, &program.fields) {
         fields[slot] = Value::Int(creator_priority);
+    }
+    if let Some(slot) = name_slot(&program.class_environment, &program.fields) {
+        fields[slot] = if matches!(
+            constructor,
+            ThreadConstructor::Named | ThreadConstructor::RunnableNamed
+        ) {
+            name
+        } else {
+            Value::Null
+        };
     }
     Ok(())
 }
@@ -608,6 +685,20 @@ pub(super) fn enqueue_builtin(
             queue.environment,
             queue.fields,
             &[(PRIORITY_NAME, b"I", ValueType::Int)],
+            pc,
+        )?;
+    }
+    if matches!(call, Some(ThreadCall::GetName | ThreadCall::SetName))
+        && name_slot(queue.environment, queue.fields).is_none()
+    {
+        append_instance_fields(
+            queue.environment,
+            queue.fields,
+            &[(
+                NAME_NAME,
+                NAME_DESCRIPTOR,
+                ValueType::Reference(ClassId::String),
+            )],
             pc,
         )?;
     }
@@ -704,6 +795,8 @@ fn build_method(
             operations.push(Op::LoadReference(0));
             if call == ThreadCall::SetPriority {
                 operations.push(Op::LoadInt(1));
+            } else if call == ThreadCall::SetName {
+                operations.push(Op::LoadReference(1));
             } else if call == ThreadCall::JoinTimeout {
                 operations.push(Op::LoadLong(1));
             }
@@ -726,7 +819,7 @@ fn build_method(
                 .collect(),
             max_stack: match call {
                 ThreadCall::JoinTimeout => 3,
-                ThreadCall::Sleep | ThreadCall::SetPriority => 2,
+                ThreadCall::Sleep | ThreadCall::SetPriority | ThreadCall::SetName => 2,
                 _ => 1,
             },
             max_locals: call
@@ -756,7 +849,10 @@ fn build_method(
                 | ThreadCall::Yield
                 | ThreadCall::Sleep
                 | ThreadCall::ActiveCount => 0x0009,
-                ThreadCall::Start | ThreadCall::Interrupt => 0x0001,
+                ThreadCall::Start
+                | ThreadCall::Interrupt
+                | ThreadCall::GetName
+                | ThreadCall::SetName => 0x0001,
             },
             is_static: call.is_static(),
             constructor: false,

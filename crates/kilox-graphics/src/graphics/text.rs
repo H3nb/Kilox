@@ -122,8 +122,8 @@ impl BitmapFont {
 
     fn row_mask(self, glyph: Glyph, row: u32) -> u32 {
         let native_height = u32::from(word(&self.data[8..10]));
-        let source_row = row * native_height / self.height();
-        let native = word(&glyph.rows[source_row as usize * 2..]);
+        let r0 = row * native_height / self.height();
+        let native = glyph.row_bits(r0 as usize);
         if self.height() == native_height && self.style == 0 && !self.monospace {
             return u32::from(native) << 16;
         }
@@ -136,10 +136,46 @@ impl BitmapFont {
         } else {
             0
         };
-        let mut mask = 0;
+        let src_w = u32::from(glyph.width).min(16);
+        let r1 = ((row + 1) * native_height / self.height()).min(native_height);
+        let skipped_row = (r1 > r0 + 1).then(|| glyph.row_bits((r0 + 1) as usize));
+        let next_row = (r1 > r0 + 1 && r1 < native_height).then(|| glyph.row_bits(r1 as usize));
+        let mut mask = 0u32;
         for x in 0..width {
-            let source = x * native_height / self.height();
-            if native & (0x8000 >> source) != 0 {
+            let c0 = x * native_height / self.height();
+            let c1 = (x + 1) * native_height / self.height();
+            let mut hit = (native & (0x8000 >> c0)) != 0;
+            // Preserve isolated 1-px strokes skipped during integer downscaling
+            // (for example 't', 'f', '=', 'w' when scaling 16px Unifont to 12px).
+            if !hit && c1 > c0 + 1 {
+                let sc = c0 + 1;
+                let left_lit = (native & (0x8000 >> c0)) != 0;
+                let right_lit = c1 < src_w && (native & (0x8000 >> c1)) != 0;
+                if (native & (0x8000 >> sc)) != 0 && !left_lit && !right_lit {
+                    hit = true;
+                }
+            }
+            if !hit {
+                if let Some(srow) = skipped_row {
+                    for sc in c0..c1.min(src_w) {
+                        if (srow & (0x8000 >> sc)) == 0 {
+                            continue;
+                        }
+                        let above = (native & (0x8000 >> sc)) != 0;
+                        let below = next_row.is_some_and(|bits| (bits & (0x8000 >> sc)) != 0);
+                        if !above
+                            && !below
+                            && (sc == c0
+                                || ((srow & (0x8000 >> c0)) == 0
+                                    && (c1 >= src_w || (srow & (0x8000 >> c1)) == 0)))
+                        {
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if hit {
                 mask |= 0x8000_0000 >> x;
             }
         }
@@ -170,6 +206,12 @@ impl BitmapFont {
 struct Glyph {
     width: u8,
     rows: &'static [u8],
+}
+
+impl Glyph {
+    fn row_bits(self, row: usize) -> u16 {
+        word(&self.rows[row * 2..])
+    }
 }
 
 fn word(bytes: &[u8]) -> u16 {
@@ -282,5 +324,42 @@ impl Graphics<'_> {
         anchor: i32,
     ) -> Result<(), TextError> {
         self.draw_text(font, selected(units, offset, length)?, position, anchor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downscaled_12px_font_preserves_thin_strokes_in_t_equals_and_w() {
+        let small = BitmapFont::with_appearance(12, false, 0);
+
+        // 't' must keep its vertical stem and crossbar across multiple rows/cols.
+        let t_glyph = small.glyph(u16::from(b't'));
+        let t_rows: Vec<u32> = (0..12).map(|r| small.row_mask(t_glyph, r)).collect();
+        let lit_rows = t_rows.iter().filter(|&&m| m != 0).count();
+        assert!(
+            lit_rows >= 7,
+            "expected intact 't' stem, got {lit_rows} lit rows"
+        );
+        assert!(
+            t_rows.iter().any(|m| m.count_ones() >= 4),
+            "expected intact 't' crossbar"
+        );
+
+        // '=' must keep both horizontal bars (both fall on dropped 16->12 rows under naive scaling).
+        let eq_glyph = small.glyph(u16::from(b'='));
+        let eq_lit_rows = (0..12)
+            .filter(|&r| small.row_mask(eq_glyph, r) != 0)
+            .count();
+        assert_eq!(
+            eq_lit_rows, 2,
+            "expected both '=' bars to survive 12px downscaling"
+        );
+
+        // 'w' must preserve all three upward strokes inside its body (rows 6..=9).
+        let w_glyph = small.glyph(u16::from(b'w'));
+        assert!(small.row_mask(w_glyph, 6).count_ones() >= 3);
     }
 }

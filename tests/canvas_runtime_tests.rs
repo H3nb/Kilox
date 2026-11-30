@@ -399,7 +399,7 @@ fn repaint_region_reference(bytes: &[u8]) -> u16 {
 }
 
 #[test]
-fn service_repaints_waits_for_paint_and_allows_nested_service_from_paint() {
+fn service_repaints_waits_for_paint_from_key_callback() {
     let mut vm = started();
     vm.drive(10, 1_000).unwrap();
 
@@ -420,6 +420,25 @@ fn service_repaints_waits_for_paint_and_allows_nested_service_from_paint() {
     assert_eq!(field(&vm, b"serviceReturnPaintCount"), 2);
     assert_eq!(field(&vm, b"log"), 12_3435);
     assert_eq!(vm.session().surface().pixels()[0], 0xff34_5678);
+}
+
+#[test]
+fn service_repaints_inside_synchronized_paint_defers_the_new_repaint() {
+    let mut vm = started();
+    vm.drive(10, 1_000).unwrap();
+
+    input(&mut vm, KeyInput::Pressed(53));
+    assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Quiescent);
+    assert_eq!(field(&vm, b"paintCount"), 2);
+    assert_eq!(field(&vm, b"serviceReturnPaintCount"), 0);
+
+    vm.drive(10, 1_000).unwrap();
+    assert_eq!(field(&vm, b"serviceReturnPaintCount"), 2);
+    for _ in 0..2 {
+        vm.drive(10, 1_000).unwrap();
+    }
+    assert_eq!(field(&vm, b"paintCount"), 4);
+    assert!(!vm.session().is_painting());
 }
 
 #[test]
@@ -909,9 +928,9 @@ fn process_phase(phase: &str) -> MidletRuntime<'static> {
         "service" => {
             input(&mut vm, KeyInput::Pressed(53));
             assert_eq!(vm.drive(10, 1_000).unwrap(), SchedulerRunStop::Quiescent);
-            assert_eq!(field(&vm, b"log"), 12_3433);
-            assert_eq!(field(&vm, b"paintCount"), 3);
-            assert_eq!(field(&vm, b"serviceInPaint"), 3);
+            assert_eq!(field(&vm, b"log"), 12_343);
+            assert_eq!(field(&vm, b"paintCount"), 2);
+            assert_eq!(field(&vm, b"serviceInPaint"), 2);
             assert_eq!(field(&vm, b"serviceReturnPaintCount"), 0);
         }
         _ => panic!("unknown phase"),
@@ -987,7 +1006,7 @@ fn canvas_process_probe() {
     assert_eq!(vm.session().surface().pixels(), expected_pixels);
     if phase == "service" {
         assert_eq!(field(&vm, b"log"), 1_234_333);
-        assert_eq!(field(&vm, b"serviceReturnPaintCount"), 3);
+        assert_eq!(field(&vm, b"serviceReturnPaintCount"), 2);
         assert_eq!(field(&vm, b"serviceInPaint"), 3);
     }
     let final_image = vm.checkpoint().unwrap();

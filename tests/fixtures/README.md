@@ -1315,16 +1315,13 @@ for each paint. They do not establish device or full MIDP conformance.
 `CanvasSceneMidlet.startApp` calls `serviceRepaints()` before selecting the
 Canvas, exercising the immediate hidden-Canvas return. Key code 52 requests a
 1x1 repaint and then services it; its queued release callback runs only after
-the servicing paint returns. Code 53 requests a paint whose callback requests
-another region and calls `serviceRepaints()` recursively; that nested paint
-requests a third region without a nested service. The caller resumes only
-after the two nested service paints return, and the third repaint runs later
-on the ordinary UI lane. The fixture records `serviceInPaint` and
-`serviceReturnPaintCount` for these order assertions. Code 54 calls the method
-with no dirty repaint pending and returns without another paint. Requests
-made after a service paint starts are left dirty for later unless a nested
-service call captures them; this is the bounded controller policy tested by
-the fixture.
+the servicing paint returns. Code 53 requests a synchronized paint that queues
+another region and calls `serviceRepaints()` from inside the callback. That call
+returns immediately. The waiting key callback resumes when the first service
+paint returns, then two more paints process the queued regions. The fixture
+records `serviceInPaint` and `serviceReturnPaintCount` to check this order.
+Code 54 calls `serviceRepaints()` with no dirty repaint pending and returns
+without another paint.
 
 The original minimal declarations under `api-canvas/` follow MIDP 2.0
 [Displayable](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/Displayable.html),

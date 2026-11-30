@@ -1143,13 +1143,14 @@ impl SchedulerMachine {
         self.engine.frames = std::mem::take(&mut self.contexts[context_index].frames);
         debug_assert_eq!(self.engine.outcome, MachineOutcome::Running);
         use java_thread::ThreadCall::{
-            ActiveCount, CurrentThread, Join, JoinTimeout, Sleep, Start, Yield,
+            ActiveCount, CurrentThread, Interrupt, Join, JoinTimeout, Sleep, Start, Yield,
         };
         let (result, yielded, explicit_block) = if let Op::ObjectMonitor(call) = op {
             let now = services.as_deref().map(SessionServiceHandler::now_nanos);
             self.step_object_monitor(call, pc, owns_monitor, now)
         } else if let Op::JavaThread(
-            call @ (CurrentThread | Start | Yield | Sleep | Join | JoinTimeout | ActiveCount),
+            call @ (CurrentThread | Start | Yield | Sleep | Join | JoinTimeout | ActiveCount
+            | Interrupt),
         ) = op
         {
             let now = services.as_deref().map(SessionServiceHandler::now_nanos);

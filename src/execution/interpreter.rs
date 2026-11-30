@@ -151,7 +151,7 @@ impl IntMachine {
                 }
                 Ok(None) => {}
                 Err(LcduiFault::Guest(exception)) => {
-                    return self.throw_implicit_exception(exception, pc, owns_monitor)
+                    return self.throw_implicit_exception(exception, pc, owns_monitor);
                 }
                 Err(LcduiFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -169,7 +169,7 @@ impl IntMachine {
         ) {
             Ok(result) => result,
             Err(LcduiFault::Guest(exception)) => {
-                return self.throw_implicit_exception(exception, pc, owns_monitor)
+                return self.throw_implicit_exception(exception, pc, owns_monitor);
             }
             Err(LcduiFault::Host(reason)) => {
                 self.outcome = MachineOutcome::Failed(reason);
@@ -2166,7 +2166,7 @@ impl IntMachine {
                             })
                     }),
                 Err(StringFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                 }
                 Err(StringFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -2181,7 +2181,7 @@ impl IntMachine {
             let value = match result {
                 Ok(value) => value,
                 Err(StringFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                 }
                 Err(StringFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -2239,7 +2239,7 @@ impl IntMachine {
                     .ok_or(ExecutionError::SessionServiceUnavailable)
                     .and_then(|services| services.platform_request(url.as_units())),
                 Err(StringFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                 }
                 Err(StringFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -2253,7 +2253,7 @@ impl IntMachine {
                         ClassId::ConnectionNotFoundException,
                         instruction.pc,
                         owns_monitor,
-                    )
+                    );
                 }
                 Err(reason) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -2634,8 +2634,15 @@ impl IntMachine {
                 );
             }
             let field = &self.program.fields[field_id];
-            let receiver_id = match receiver_value {
-                Value::Object(id) => id,
+            let (receiver_id, allow_uninitialized_this) = match receiver_value {
+                Value::Object(id) => (id, false),
+                Value::UninitializedObject(id)
+                    if is_put
+                        && self.program.methods[method_id].constructor
+                        && self.frames[current].invocation_receiver == Some(id) =>
+                {
+                    (id, true)
+                }
                 _ => {
                     self.outcome =
                         MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
@@ -2647,6 +2654,10 @@ impl IntMachine {
                 return Step::Failed(ExecutionError::UnsupportedClassOperation);
             };
             let object_class = self.objects[object_idx].class;
+            if allow_uninitialized_this && field.owner != object_class {
+                self.outcome = MachineOutcome::Failed(ExecutionError::UnsupportedClassOperation);
+                return Step::Failed(ExecutionError::UnsupportedClassOperation);
+            }
             let valid_receiver = self
                 .program
                 .class_environment
@@ -2894,7 +2905,7 @@ impl IntMachine {
             let result = match result {
                 Ok(value) => value,
                 Err(StringFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                 }
                 Err(StringFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -3026,7 +3037,7 @@ impl IntMachine {
             let value = match result {
                 Ok(value) => value,
                 Err(StringFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                 }
                 Err(StringFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -3048,7 +3059,7 @@ impl IntMachine {
                     return Step::Advanced { next_pc: self.pc() };
                 }
                 Err(command::CommandFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                 }
                 Err(command::CommandFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -3117,7 +3128,7 @@ impl IntMachine {
                     return Step::Advanced { next_pc: self.pc() };
                 }
                 Err(IoFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                 }
                 Err(IoFault::Host(reason)) => {
                     self.outcome = MachineOutcome::Failed(reason);
@@ -3145,6 +3156,21 @@ impl IntMachine {
             } else {
                 Value::Null
             };
+            let name = match constructor {
+                ThreadConstructor::Named => self.frames[current]
+                    .locals
+                    .get(1)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(Value::Null),
+                ThreadConstructor::RunnableNamed => self.frames[current]
+                    .locals
+                    .get(2)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(Value::Null),
+                ThreadConstructor::Default | ThreadConstructor::Runnable => Value::Null,
+            };
             let creator_priority = scheduler
                 .as_ref()
                 .and_then(|context| context.current_thread)
@@ -3156,6 +3182,7 @@ impl IntMachine {
                 receiver,
                 constructor,
                 target,
+                name,
                 creator_priority,
             ) {
                 Ok(()) => {
@@ -3169,19 +3196,19 @@ impl IntMachine {
             }
         }
         if let Op::JavaThread(call) = instruction.op {
-            use java_thread::ThreadCall::{GetPriority, IsAlive, SetPriority};
+            use java_thread::ThreadCall::{GetName, GetPriority, IsAlive, SetName, SetPriority};
             let frame = &self.frames[current];
             let start =
                 frame.stack.len() - call.parameters().len() - usize::from(!call.is_static());
-            let result = match call {
+            let result: Result<Option<Value>, ExecutionError> = match call {
                 IsAlive => java_thread::is_alive(&self.program, &self.objects, frame.stack[start])
-                    .map(Some),
+                    .map(|alive| Some(Value::Int(alive))),
                 GetPriority => {
                     let Value::Object(id) = frame.stack[start] else {
                         unreachable!("verified Thread receiver");
                     };
                     java_thread::priority(&self.program, &self.objects, id)
-                        .map(Some)
+                        .map(|priority| Some(Value::Int(priority)))
                         .ok_or(ExecutionError::InvalidHeapState)
                 }
                 SetPriority => {
@@ -3198,6 +3225,67 @@ impl IntMachine {
                     java_thread::set_priority(&self.program, &mut self.objects, id, value)
                         .map(|()| None)
                 }
+                GetName => {
+                    let Value::Object(id) = frame.stack[start] else {
+                        unreachable!("verified Thread receiver");
+                    };
+                    match java_thread::thread_name(&self.program, &self.objects, id) {
+                        Ok(Some(name_id)) => Ok(Some(Value::Object(name_id))),
+                        Ok(None) => {
+                            const DEFAULT_NAME: [u16; 6] = [
+                                b'T' as u16,
+                                b'h' as u16,
+                                b'r' as u16,
+                                b'e' as u16,
+                                b'a' as u16,
+                                b'd' as u16,
+                            ];
+                            let cached = self.canonical_string(&DEFAULT_NAME);
+                            let allocated = match cached {
+                                Some(id) => Ok(id),
+                                None => {
+                                    let text = JavaString::from_units(&DEFAULT_NAME)
+                                        .map_err(|_| ExecutionError::InvalidHeapState);
+                                    match text {
+                                        Ok(text) => self.allocate_string(text, true).map_err(
+                                            |err| match err {
+                                                StringFault::Host(host) => host,
+                                                StringFault::Guest(_) => {
+                                                    ExecutionError::InvalidHeapState
+                                                }
+                                            },
+                                        ),
+                                        Err(err) => Err(err),
+                                    }
+                                }
+                            };
+                            allocated.and_then(|name_id| {
+                                java_thread::set_thread_name(
+                                    &self.program,
+                                    &mut self.objects,
+                                    id,
+                                    name_id,
+                                )?;
+                                Ok(Some(Value::Object(name_id)))
+                            })
+                        }
+                        Err(err) => Err(err),
+                    }
+                }
+                SetName => {
+                    let [Value::Object(id), value] = frame.stack[start..] else {
+                        unreachable!("verified Thread receiver and name");
+                    };
+                    let Value::Object(name_id) = value else {
+                        return self.throw_implicit_exception(
+                            ClassId::NullPointerException,
+                            instruction.pc,
+                            owns_monitor,
+                        );
+                    };
+                    java_thread::set_thread_name(&self.program, &mut self.objects, id, name_id)
+                        .map(|()| None)
+                }
                 _ => Err(if scheduler.is_none() {
                     ExecutionError::SchedulerContextRequired
                 } else {
@@ -3208,7 +3296,7 @@ impl IntMachine {
                 Ok(result) => {
                     let frame = &mut self.frames[current];
                     frame.stack.truncate(start);
-                    frame.stack.extend(result.map(Value::Int));
+                    frame.stack.extend(result);
                     frame.position += 1;
                     Step::Advanced { next_pc: self.pc() }
                 }
@@ -3470,7 +3558,7 @@ impl IntMachine {
                 let value = match http_connection::allocate_http_constant(self, text) {
                     Ok(value) => value,
                     Err(StringFault::Guest(class)) => {
-                        return self.throw_implicit_exception(class, instruction.pc, owns_monitor)
+                        return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
                     }
                     Err(StringFault::Host(reason)) => {
                         self.outcome = MachineOutcome::Failed(reason);
@@ -3961,10 +4049,10 @@ impl IntMachine {
     ) -> Step {
         match self.host_binding {
             HostBindingState::Unbound => {
-                return Step::HostPrecondition(HostPreconditionFailure::ActivationRequired)
+                return Step::HostPrecondition(HostPreconditionFailure::ActivationRequired);
             }
             HostBindingState::Retired => {
-                return Step::HostPrecondition(HostPreconditionFailure::ActivationRetired)
+                return Step::HostPrecondition(HostPreconditionFailure::ActivationRetired);
             }
             HostBindingState::Bound { .. } => {}
         }

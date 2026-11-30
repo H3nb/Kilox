@@ -225,6 +225,12 @@ impl IntMachine {
         else {
             return Err(ExecutionError::InvalidHeapState.into());
         };
+        if matches!(
+            call,
+            RmsCall::AddRecordListener | RmsCall::RemoveRecordListener
+        ) {
+            return Ok(None);
+        }
         if *opens == 0 {
             return Err(RmsFault::Guest(ClassId::RecordStoreNotOpenException));
         }

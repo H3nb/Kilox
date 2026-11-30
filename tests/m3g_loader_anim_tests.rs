@@ -19,6 +19,23 @@ fn static_int(runtime: &MidletRuntime<'_>, name: &[u8]) -> i32 {
 }
 
 #[test]
+fn compressed_m3g_load_collects_dead_arrays_before_inflating() {
+    let mut limits = MidletLimits::from(MidletHeapProfile::Large);
+    limits.heap.array_bytes = 2048;
+    let mut vm = MidletRuntime::new_with_limits(
+        JAR,
+        b"m3gprobe/M3gArrayPressureProbe",
+        Surface::new(1, 1, 0xff00_0000).unwrap(),
+        limits,
+    )
+    .unwrap();
+    assert_eq!(vm.run(500), Ok(SchedulerRunStop::Complete));
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(50_000), Ok(SchedulerRunStop::Complete));
+    assert_eq!(static_int(&vm, b"loaded"), 42);
+}
+
+#[test]
 fn guest_m3g_loader_zlib_animation_picking_skinning_morphing_and_sprite3d_work() {
     let limits = MidletLimits {
         heap: MidletHeapLimits::from(MidletHeapProfile::Large),

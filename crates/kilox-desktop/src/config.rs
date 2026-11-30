@@ -32,6 +32,7 @@ pub struct RunConfig {
     pub no_audio: bool,
     pub smoke_ticks: Option<u32>,
     pub dump_ppm: Option<PathBuf>,
+    pub log_path: Option<PathBuf>,
 }
 
 pub fn usage() -> &'static str {
@@ -62,6 +63,7 @@ pub fn usage() -> &'static str {
        --no-audio           Disable audio output in desktop window mode\n\
        --smoke-ticks <N>    Run N ticks headless without opening a window\n\
        --dump-ppm <path>    Save the final screen frame as a binary PPM (P6) image\n\
+       --log <path>         Create a runtime log with periodic guest thread snapshots\n\
        -h, --help           Show this help message\n\
      \n\
      Controls (Window Mode):\n\
@@ -73,6 +75,7 @@ pub fn usage() -> &'static str {
        X / C                Game C / Game D\n\
        Mouse Left           Pointer press / drag / release on Canvas\n\
        P                    Pause / Resume VM execution\n\
+       F12                  Write a thread snapshot when --log is enabled\n\
        Esc                  Quit"
 }
 
@@ -108,6 +111,7 @@ impl RunConfig {
         let mut no_audio = false;
         let mut smoke_ticks: Option<u32> = None;
         let mut dump_ppm: Option<PathBuf> = None;
+        let mut log_path = None;
 
         while let Some(arg) = iter.next() {
             match arg.as_str() {
@@ -215,6 +219,7 @@ impl RunConfig {
                     let value = next_value(&mut iter, "--dump-ppm")?;
                     dump_ppm = Some(PathBuf::from(value));
                 }
+                "--log" => log_path = Some(PathBuf::from(next_value(&mut iter, &arg)?)),
                 flag if flag.starts_with('-') => {
                     return Err(format!("unknown option '{flag}'\n\n{}", usage()));
                 }
@@ -257,6 +262,7 @@ impl RunConfig {
             no_audio,
             smoke_ticks,
             dump_ppm,
+            log_path,
         }))
     }
 }
@@ -333,6 +339,8 @@ mod tests {
             "gm.sf2".into(),
             "--smoke-ticks".into(),
             "10".into(),
+            "--log".into(),
+            "session.log".into(),
         ])
         .unwrap()
         .unwrap();
@@ -348,11 +356,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(generic.device_profile, DeviceProfile::Generic);
+        assert_eq!(generic.log_path, None);
         assert_eq!(cfg.save_dir, Some(PathBuf::from("saves/demo")));
         assert!(!cfg.no_save);
         assert_eq!(cfg.soundfont, Some(PathBuf::from("gm.sf2")));
         assert!(!cfg.no_audio);
         assert_eq!(cfg.smoke_ticks, Some(10));
+        assert_eq!(cfg.log_path, Some(PathBuf::from("session.log")));
     }
 
     #[test]

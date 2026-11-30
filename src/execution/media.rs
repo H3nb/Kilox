@@ -37,6 +37,7 @@ pub(super) enum Call {
     CheckEnd,
     CreateStream,
     CreateLocator,
+    CreateDataSource,
     PlayTone,
     ContentTypes,
     Protocols,
@@ -67,6 +68,7 @@ pub(super) enum Call {
 const FACTORIES: &[Call] = &[
     Call::CreateStream,
     Call::CreateLocator,
+    Call::CreateDataSource,
     Call::PlayTone,
     Call::ContentTypes,
     Call::Protocols,
@@ -100,6 +102,10 @@ impl Call {
             Self::CreateLocator => (
                 b"createPlayer",
                 b"(Ljava/lang/String;)Ljavax/microedition/media/Player;",
+            ),
+            Self::CreateDataSource => (
+                b"createPlayer",
+                b"(Ljavax/microedition/media/protocol/DataSource;)Ljavax/microedition/media/Player;",
             ),
             Self::PlayTone => (b"playTone", b"(III)V"),
             Self::ContentTypes => (
@@ -158,6 +164,7 @@ impl Call {
             Self::CreateLocator | Self::ContentTypes | Self::Protocols => {
                 &[Reference(ClassId::String)]
             }
+            Self::CreateDataSource => &[Reference(ClassId::Object)],
             Self::GetControl => &[Reference(PCM), Reference(ClassId::String)],
             Self::Seek => &[Reference(PCM), Long],
             Self::SetLevel | Self::SetMute | Self::SetLoops => &[Reference(PCM), Int],
@@ -174,13 +181,21 @@ impl Call {
                 .unwrap_or(ClassId::Object);
             return vec![ValueType::Reference(PCM), ValueType::Reference(tb)];
         }
+        if self == Self::CreateDataSource {
+            let ds = env
+                .id_for_name(b"javax/microedition/media/protocol/DataSource")
+                .unwrap_or(ClassId::Object);
+            return vec![ValueType::Reference(ds)];
+        }
         self.operands().to_vec()
     }
 
     pub(super) fn result(self, env: &ClassEnvironment) -> Option<ValueType> {
         use ValueType::{Int, Long, Reference};
         match self {
-            Self::CreateStream | Self::CreateLocator => Some(Reference(PLAYER)),
+            Self::CreateStream | Self::CreateLocator | Self::CreateDataSource => {
+                Some(Reference(PLAYER))
+            }
             Self::GrowStreamBuffer => Some(Reference(ClassId::ByteArray)),
             Self::Close => Some(Reference(INPUT)),
             Self::ContentType => Some(Reference(ClassId::String)),
@@ -213,17 +228,22 @@ impl Call {
                 self,
                 Self::CheckStream
                     | Self::CreateLocator
+                    | Self::CreateDataSource
                     | Self::PlayTone
                     | Self::SetLoops
                     | Self::GetControl
             ),
-            ClassId::IoException => matches!(self, Self::Accumulate | Self::CreateLocator),
+            ClassId::IoException => matches!(
+                self,
+                Self::Accumulate | Self::CreateLocator | Self::CreateDataSource
+            ),
             MEDIA_ERROR => matches!(
                 self,
                 Self::CheckStream
                     | Self::CheckEnd
                     | Self::CreateStream
                     | Self::CreateLocator
+                    | Self::CreateDataSource
                     | Self::PlayTone
             ),
             _ => false,
@@ -1373,6 +1393,13 @@ impl IntMachine {
                     })?
                     .ok_or(StringFault::Guest(ClassId::IoException))?;
                 Some(self.install_player(&bytes, None, None)?)
+            }
+            Call::CreateDataSource => {
+                return Err(if args[0] == Value::Null {
+                    INVALID
+                } else {
+                    UNSUPPORTED
+                });
             }
             Call::PlayTone => {
                 let now = services

@@ -29,8 +29,10 @@ public final class Float {
     }
 
     public static float parseFloat(String s) throws NumberFormatException {
-        return (float) Double.parseDouble(s);
+        return nativeParseFloat(s);
     }
+
+    private static native float nativeParseFloat(String s);
 
     public static boolean isNaN(float v) {
         return v != v;

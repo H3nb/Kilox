@@ -19,11 +19,21 @@ use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 use crate::audio::DesktopAudio;
 use crate::config::RunConfig;
 use crate::keymap::{key_transition, map_key, softkey_slot, KeyEvents};
+use crate::runtime_log::RuntimeLog;
 use crate::save;
 
 const STARTUP_TICKS_LIMIT: u32 = 2_000;
 
 pub fn run(config: &RunConfig) -> Result<(), String> {
+    let mut log = RuntimeLog::open(config)?;
+    let result = run_session(config, &mut log);
+    if let Err(message) = &result {
+        log.write(&format!("error: {message}\n"));
+    }
+    result
+}
+
+fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     let limit = config.limits.archive.archive_bytes;
     let mut jar_bytes = Vec::new();
     fs::File::open(&config.jar_path)
@@ -52,13 +62,20 @@ pub fn run(config: &RunConfig) -> Result<(), String> {
     let mut runtime = open_runtime(&jar_bytes, jad_bytes.as_deref(), config, logical_surface)?;
     runtime.set_device_profile(config.device_profile);
     save::attach_record_slot(&mut runtime, config);
-    boot_midlet(&mut runtime, config.step_budget)?;
+    let boot = boot_midlet(&mut runtime, config.step_budget);
+    log.snapshot(&runtime, "startup");
+    boot?;
 
-    if let Some(ticks) = config.smoke_ticks {
-        return run_smoke(&mut runtime, config, ticks);
+    let result = if let Some(ticks) = config.smoke_ticks {
+        run_smoke(&mut runtime, config, ticks, log)
+    } else {
+        run_window(&mut runtime, config, log)
+    };
+    log.snapshot(&runtime, "end");
+    if result.is_ok() {
+        log.write("session ended\n");
     }
-
-    run_window(&mut runtime, config)
+    result
 }
 
 fn open_runtime<'a>(
@@ -145,6 +162,7 @@ fn run_smoke(
     runtime: &mut MidletRuntime<'_>,
     config: &RunConfig,
     ticks: u32,
+    log: &mut RuntimeLog,
 ) -> Result<(), String> {
     let frame_nanos = 1_000_000_000u64 / u64::from(config.fps);
     for tick in 0..ticks {
@@ -155,6 +173,7 @@ fn run_smoke(
                 runtime,
             ));
         }
+        log.sample(runtime);
         if runtime.state() == Some(MidletState::Destroyed) {
             eprintln!("MIDlet exited cleanly at tick {tick}");
             break;
@@ -185,7 +204,11 @@ fn run_smoke(
     Ok(())
 }
 
-fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(), String> {
+fn run_window(
+    runtime: &mut MidletRuntime<'_>,
+    config: &RunConfig,
+    log: &mut RuntimeLog,
+) -> Result<(), String> {
     let logical = (config.width, config.height);
     let out_w = config.width * config.scale;
     let out_h = config.height * config.scale;
@@ -279,6 +302,7 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
                 frame_work_budget,
             )
             .map_err(|err| format_runtime_error("MIDlet stopped with fault", &err, runtime))?;
+            log.sample(runtime);
             if runtime.state() == Some(MidletState::Destroyed) {
                 eprintln!("MIDlet notified exit (Destroyed).");
                 break;
@@ -286,6 +310,10 @@ fn run_window(runtime: &mut MidletRuntime<'_>, config: &RunConfig) -> Result<(),
             if let Some(audio_sink) = &audio {
                 audio_sink.sync(runtime, false);
             }
+        }
+
+        if window.is_key_pressed(Key::F12, KeyRepeat::No) {
+            log.snapshot(runtime, "manual snapshot");
         }
 
         let cmds = visible_command_labels(runtime);

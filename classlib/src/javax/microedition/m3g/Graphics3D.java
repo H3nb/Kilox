@@ -634,7 +634,29 @@ public class Graphics3D {
         stateInts[10] = posArr.vertexCount;
         stateInts[11] = posArr.componentSize;
         stateInts[12] = normArr != null ? normArr.componentSize : 0;
-        stateInts[13] = colArr != null ? colArr.componentCount : 0;
+        byte[] colBytes = colArr != null ? colArr.byteValues : null;
+        int colComps = colArr != null ? colArr.componentCount : 0;
+        if (colBytes != null && alphaFactor < 1.0f && (colComps == 3 || colComps == 4)) {
+            int vc = posArr.vertexCount;
+            if (colBytes.length >= vc * colComps) {
+                byte[] scaled = new byte[vc * 4];
+                for (int v = 0; v < vc; v++) {
+                    int so = v * colComps;
+                    int doff = v * 4;
+                    scaled[doff] = colBytes[so];
+                    scaled[doff + 1] = colBytes[so + 1];
+                    scaled[doff + 2] = colBytes[so + 2];
+                    int srcA = colComps == 4 ? (colBytes[so + 3] & 0xff) : 255;
+                    int a = (int) (srcA * alphaFactor + 0.5f);
+                    if (a < 0) a = 0;
+                    if (a > 255) a = 255;
+                    scaled[doff + 3] = (byte) a;
+                }
+                colBytes = scaled;
+                colComps = 4;
+            }
+        }
+        stateInts[13] = colComps;
 
         scratchProjection.writeColumnMajor(stateFloats, 0);
         scratchModelView.writeColumnMajor(stateFloats, 16);
@@ -777,7 +799,7 @@ public class Graphics3D {
             posArr.shortValues,
             normArr != null ? normArr.byteValues : null,
             normArr != null ? normArr.shortValues : null,
-            colArr != null ? colArr.byteValues : null,
+            colBytes,
             uvArrs[0] != null ? uvArrs[0].byteValues : null,
             uvArrs[0] != null ? uvArrs[0].shortValues : null,
             uvArrs[1] != null ? uvArrs[1].byteValues : null,

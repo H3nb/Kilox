@@ -31,6 +31,7 @@ pub(super) enum NativeId {
     NokiaDeviceStopVibra,
     NokiaDeviceFlashLights,
     ResolveInputStreamEncoding,
+    FloatParse,
     M3gBindTarget,
     M3gReleaseTarget,
     M3gClear,
@@ -117,6 +118,9 @@ impl NativeId {
             (b"javax/microedition/m3g/Loader", b"nativeZlibInflate", b"([BIII)[B") => {
                 Some(Self::M3gZlibInflate)
             }
+            (b"java/lang/Float", b"nativeParseFloat", b"(Ljava/lang/String;)F") => {
+                Some(Self::FloatParse)
+            }
             _ => None,
         }
     }
@@ -143,6 +147,7 @@ impl NativeId {
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
             Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
+            Self::FloatParse => Some(ValueType::Float),
             Self::NokiaGetAlphaComponent | Self::ResolveInputStreamEncoding => Some(ValueType::Int),
         }
     }
@@ -298,6 +303,16 @@ pub(super) fn invoke(
             Ok(Some(Value::Int(input_stream_reader::encoding_code(
                 text.as_units(),
             ))))
+        }
+        NativeId::FloatParse => {
+            let input = machine.frames[frame_index].locals[0].unwrap_or(Value::Null);
+            let text = machine.string_value(input).map_err(|error| match error {
+                strings::StringFault::Guest(class) => LcduiFault::Guest(class),
+                strings::StringFault::Host(reason) => LcduiFault::Host(reason),
+            })?;
+            let bits = double_text::parse_float(text.as_units())?
+                .ok_or(LcduiFault::Guest(ClassId::NumberFormatException))?;
+            Ok(Some(Value::Float(bits)))
         }
         NativeId::M3gBindTarget => m3g::bind_target(machine, frame_index),
         NativeId::M3gReleaseTarget => m3g::release_target(machine, frame_index),

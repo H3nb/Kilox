@@ -1943,19 +1943,15 @@ fn prepare_bundle_program_inner(
                                 owner,
                                 instruction.pc,
                             )?;
-                        let required_access = if resolved_owner == owner {
-                            ACC_PRIVATE
-                        } else {
-                            ACC_PUBLIC
-                        };
                         let package_private = is_package_private_method(declaration.access_flags);
-                        let access_matches =
-                            if protected_get_graphics || protected_guest || package_private {
-                                declaration.access_flags & (ACC_PRIVATE | ACC_STATIC) == 0
-                            } else {
-                                declaration.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_STATIC)
-                                    == required_access
-                            };
+                        let access_matches = if resolved_owner == owner {
+                            declaration.access_flags & ACC_STATIC == 0
+                        } else if protected_get_graphics || protected_guest || package_private {
+                            declaration.access_flags & (ACC_PRIVATE | ACC_STATIC) == 0
+                        } else {
+                            declaration.access_flags & (ACC_PUBLIC | ACC_PRIVATE | ACC_STATIC)
+                                == ACC_PUBLIC
+                        };
                         if !environment.is_class_assignable(owner, resolved_owner)
                             || !access_matches
                         {
@@ -2217,7 +2213,9 @@ fn prepare_bundle_program_inner(
                             owner,
                             instruction.pc,
                         )?;
-                    if declaration.access_flags & (ACC_STATIC | ACC_PRIVATE) != 0 {
+                    if declaration.access_flags & ACC_STATIC != 0
+                        || (is_interface_instruction && declaration.access_flags & ACC_PRIVATE != 0)
+                    {
                         return Err(error(
                             instruction.pc,
                             PrepareErrorKind::InvalidMethodReference,
@@ -2263,6 +2261,44 @@ fn prepare_bundle_program_inner(
                             instruction.op = Op::MidletNotify(notification, symbolic_owner);
                             continue;
                         }
+                    }
+                    // ProGuard and some obfuscators rewrite private helper calls
+                    // to `invokevirtual`; JVMS treats private methods as non-virtual
+                    // within the declaring class, so route them through `Special`.
+                    if declaration.access_flags & ACC_PRIVATE != 0 {
+                        let target_id = match declaration.program_method {
+                            Some(id) => id,
+                            None => {
+                                let mut queue = BundleMethodQueue {
+                                    class_files,
+                                    environment: &mut environment,
+                                    methods: &mut methods,
+                                    queued: &mut pending,
+                                    method_ids: &mut method_ids,
+                                    user_method_count: &mut user_method_count,
+                                    fields: &mut fields,
+                                    call_sites: &mut call_sites,
+                                };
+                                enqueue_bundle_method(
+                                    resolved.0,
+                                    resolved.1,
+                                    &mut queue,
+                                    instruction.pc,
+                                )?
+                            }
+                        };
+                        let site_id = call_sites.len();
+                        call_sites.push(CallSiteProgram {
+                            owner: symbolic_owner,
+                            kind: CallKind::Special,
+                            name: name.to_vec(),
+                            descriptor: descriptor.to_vec(),
+                            parameters,
+                            return_type,
+                            targets: vec![(resolved.0, target_id)],
+                        });
+                        instruction.op = Op::CallInstance(site_id);
+                        continue;
                     }
                     // JVMS Second Edition invokevirtual only considers a declaring
                     // class whose code can access the resolved method.
@@ -2858,4 +2894,295 @@ pub(super) fn supported_method_arguments(
         ));
     }
     Ok(arguments)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn push_utf8<'a>(pool: &mut Vec<Constant<'a>>, bytes: &'a [u8]) -> u16 {
+        let index = pool.len() as u16;
+        pool.push(Constant::Utf8(bytes));
+        index
+    }
+
+    fn push_class<'a>(pool: &mut Vec<Constant<'a>>, name: &'a [u8]) -> u16 {
+        let utf8 = push_utf8(pool, name);
+        let index = pool.len() as u16;
+        pool.push(Constant::Class { name_index: utf8 });
+        index
+    }
+
+    fn push_methodref<'a>(
+        pool: &mut Vec<Constant<'a>>,
+        class_index: u16,
+        name: &'a [u8],
+        descriptor: &'a [u8],
+    ) -> u16 {
+        let name_index = push_utf8(pool, name);
+        let descriptor_index = push_utf8(pool, descriptor);
+        let nat = pool.len() as u16;
+        pool.push(Constant::NameAndType {
+            name_index,
+            descriptor_index,
+        });
+        let index = pool.len() as u16;
+        pool.push(Constant::Methodref {
+            class_index,
+            name_and_type_index: nat,
+        });
+        index
+    }
+
+    fn simple_method<'a>(
+        pool: &mut Vec<Constant<'a>>,
+        access_flags: u16,
+        name: &'a [u8],
+        descriptor: &'a [u8],
+        max_stack: u16,
+        max_locals: u16,
+        instructions: &'a [u8],
+    ) -> Member<'a> {
+        let name_index = push_utf8(pool, name);
+        let descriptor_index = push_utf8(pool, descriptor);
+        Member {
+            access_flags,
+            name_index,
+            descriptor_index,
+            attributes: Vec::new(),
+            code: Some(Code {
+                max_stack,
+                max_locals,
+                instructions,
+                exceptions: Vec::new(),
+                attributes: Vec::new(),
+            }),
+        }
+    }
+
+    #[test]
+    fn invokespecial_allows_non_private_method_in_same_class() {
+        let mut pool = vec![Constant::Unusable];
+        let this_class = push_class(&mut pool, b"SameSpec");
+        let super_class = push_class(&mut pool, b"java/lang/Object");
+        let obj_init = push_methodref(&mut pool, super_class, b"<init>", b"()V");
+        let self_init = push_methodref(&mut pool, this_class, b"<init>", b"()V");
+        let self_helper = push_methodref(&mut pool, this_class, b"helper", b"()I");
+
+        let init_code = Box::leak(Box::new([0x2a, 0xb7, 0, 0, 0xb1]));
+        init_code[2..4].copy_from_slice(&obj_init.to_be_bytes());
+        let helper_code: &[u8] = &[0x10, 42, 0xac];
+        let entry_code = Box::leak(Box::new([0xbb, 0, 0, 0x59, 0xb7, 0, 0, 0xb7, 0, 0, 0xac]));
+        entry_code[1..3].copy_from_slice(&this_class.to_be_bytes());
+        entry_code[5..7].copy_from_slice(&self_init.to_be_bytes());
+        entry_code[8..10].copy_from_slice(&self_helper.to_be_bytes());
+
+        let methods = vec![
+            simple_method(&mut pool, 0x0001, b"<init>", b"()V", 1, 1, init_code),
+            simple_method(&mut pool, 0x0001, b"helper", b"()I", 1, 1, helper_code),
+            simple_method(&mut pool, 0x0009, b"entry", b"()I", 2, 0, entry_code),
+        ];
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 45,
+            constant_pool: pool,
+            access_flags: 0x0021,
+            this_class,
+            super_class,
+            interfaces: Vec::new(),
+            fields: Vec::new(),
+            methods,
+            attributes: Vec::new(),
+        };
+        let program = prepare_bundle_program(
+            &[class],
+            &[(b"SameSpec", b"entry", b"()I")],
+            &[],
+            BundleMode::Singleton,
+        )
+        .unwrap();
+        let mut machine = IntMachine::new(program);
+        assert_eq!(machine.run(1_000), Some(42));
+    }
+
+    #[test]
+    fn invokevirtual_routes_same_class_private_method_and_rejects_cross_class_private() {
+        let mut p_pool = vec![Constant::Unusable];
+        let p_this = push_class(&mut p_pool, b"Parent");
+        let p_super = push_class(&mut p_pool, b"java/lang/Object");
+        let p_obj_init = push_methodref(&mut p_pool, p_super, b"<init>", b"()V");
+        let p_secret = push_methodref(&mut p_pool, p_this, b"secret", b"()I");
+        let p_init_code = Box::leak(Box::new([0x2a, 0xb7, 0, 0, 0xb1]));
+        p_init_code[2..4].copy_from_slice(&p_obj_init.to_be_bytes());
+        let p_read_code = Box::leak(Box::new([0x2a, 0xb6, 0, 0, 0xac]));
+        p_read_code[2..4].copy_from_slice(&p_secret.to_be_bytes());
+        let parent = ClassFile {
+            minor_version: 0,
+            major_version: 45,
+            methods: vec![
+                simple_method(&mut p_pool, 0x0001, b"<init>", b"()V", 1, 1, p_init_code),
+                simple_method(
+                    &mut p_pool,
+                    0x0002,
+                    b"secret",
+                    b"()I",
+                    1,
+                    1,
+                    &[0x10, 77, 0xac],
+                ),
+                simple_method(
+                    &mut p_pool,
+                    0x0001,
+                    b"readSecret",
+                    b"()I",
+                    1,
+                    1,
+                    p_read_code,
+                ),
+            ],
+            constant_pool: p_pool,
+            access_flags: 0x0021,
+            this_class: p_this,
+            super_class: p_super,
+            interfaces: Vec::new(),
+            fields: Vec::new(),
+            attributes: Vec::new(),
+        };
+
+        let mut c_pool = vec![Constant::Unusable];
+        let c_this = push_class(&mut c_pool, b"Child");
+        let c_super = push_class(&mut c_pool, b"Parent");
+        let c_super_init = push_methodref(&mut c_pool, c_super, b"<init>", b"()V");
+        let c_init_ref = push_methodref(&mut c_pool, c_this, b"<init>", b"()V");
+        let c_read_ref = push_methodref(&mut c_pool, c_super, b"readSecret", b"()I");
+        let c_secret_ref = push_methodref(&mut c_pool, c_super, b"secret", b"()I");
+        let c_init_code = Box::leak(Box::new([0x2a, 0xb7, 0, 0, 0xb1]));
+        c_init_code[2..4].copy_from_slice(&c_super_init.to_be_bytes());
+        let c_entry_code = Box::leak(Box::new([0xbb, 0, 0, 0x59, 0xb7, 0, 0, 0xb6, 0, 0, 0xac]));
+        c_entry_code[1..3].copy_from_slice(&c_this.to_be_bytes());
+        c_entry_code[5..7].copy_from_slice(&c_init_ref.to_be_bytes());
+        c_entry_code[8..10].copy_from_slice(&c_read_ref.to_be_bytes());
+        let c_bad_code = Box::leak(Box::new([0x01, 0xb6, 0, 0, 0xac]));
+        c_bad_code[2..4].copy_from_slice(&c_secret_ref.to_be_bytes());
+        let child = ClassFile {
+            minor_version: 0,
+            major_version: 45,
+            methods: vec![
+                simple_method(&mut c_pool, 0x0001, b"<init>", b"()V", 1, 1, c_init_code),
+                simple_method(
+                    &mut c_pool,
+                    0x0001,
+                    b"secret",
+                    b"()I",
+                    1,
+                    1,
+                    &[0x10, 99, 0xac],
+                ),
+                simple_method(&mut c_pool, 0x0009, b"entry", b"()I", 2, 0, c_entry_code),
+                simple_method(&mut c_pool, 0x0009, b"bad", b"()I", 1, 0, c_bad_code),
+            ],
+            constant_pool: c_pool,
+            access_flags: 0x0021,
+            this_class: c_this,
+            super_class: c_super,
+            interfaces: Vec::new(),
+            fields: Vec::new(),
+            attributes: Vec::new(),
+        };
+
+        let classes = [parent, child];
+        let program = prepare_bundle_program(
+            &classes,
+            &[(b"Child", b"entry", b"()I")],
+            &[],
+            BundleMode::Singleton,
+        )
+        .unwrap();
+        let mut machine = IntMachine::new(program);
+        assert_eq!(machine.run(1_000), Some(77));
+
+        assert_eq!(
+            prepare_bundle_program(
+                &classes,
+                &[(b"Child", b"bad", b"()I")],
+                &[],
+                BundleMode::Singleton,
+            )
+            .unwrap_err()
+            .kind,
+            PrepareErrorKind::InvalidMethodReference
+        );
+    }
+
+    #[test]
+    fn constructor_putfield_before_super_executes_at_runtime() {
+        let mut pool = vec![Constant::Unusable];
+        let this_class = push_class(&mut pool, b"InnerInit");
+        let super_class = push_class(&mut pool, b"java/lang/Object");
+        let obj_init = push_methodref(&mut pool, super_class, b"<init>", b"()V");
+        let self_init = push_methodref(&mut pool, this_class, b"<init>", b"(I)V");
+
+        let field_name = push_utf8(&mut pool, b"x");
+        let field_desc = push_utf8(&mut pool, b"I");
+        let field_nat = {
+            let idx = pool.len() as u16;
+            pool.push(Constant::NameAndType {
+                name_index: field_name,
+                descriptor_index: field_desc,
+            });
+            idx
+        };
+        let field_ref = {
+            let idx = pool.len() as u16;
+            pool.push(Constant::Fieldref {
+                class_index: this_class,
+                name_and_type_index: field_nat,
+            });
+            idx
+        };
+
+        // <init>(I)V: aload_0; iload_1; putfield x; aload_0; invokespecial Object.<init>; return
+        let init_code = Box::leak(Box::new([0x2a, 0x1b, 0xb5, 0, 0, 0x2a, 0xb7, 0, 0, 0xb1]));
+        init_code[3..5].copy_from_slice(&field_ref.to_be_bytes());
+        init_code[7..9].copy_from_slice(&obj_init.to_be_bytes());
+
+        // entry()I: new InnerInit; dup; bipush 55; invokespecial <init>(I)V; getfield x; ireturn
+        let entry_code = Box::leak(Box::new([
+            0xbb, 0, 0, 0x59, 0x10, 55, 0xb7, 0, 0, 0xb4, 0, 0, 0xac,
+        ]));
+        entry_code[1..3].copy_from_slice(&this_class.to_be_bytes());
+        entry_code[7..9].copy_from_slice(&self_init.to_be_bytes());
+        entry_code[10..12].copy_from_slice(&field_ref.to_be_bytes());
+
+        let class = ClassFile {
+            minor_version: 0,
+            major_version: 45,
+            methods: vec![
+                simple_method(&mut pool, 0x0001, b"<init>", b"(I)V", 2, 2, init_code),
+                simple_method(&mut pool, 0x0009, b"entry", b"()I", 3, 0, entry_code),
+            ],
+            fields: vec![Member {
+                access_flags: 0x0012,
+                name_index: field_name,
+                descriptor_index: field_desc,
+                attributes: Vec::new(),
+                code: None,
+            }],
+            constant_pool: pool,
+            access_flags: 0x0021,
+            this_class,
+            super_class,
+            interfaces: Vec::new(),
+            attributes: Vec::new(),
+        };
+        let program = prepare_bundle_program(
+            &[class],
+            &[(b"InnerInit", b"entry", b"()I")],
+            &[],
+            BundleMode::Singleton,
+        )
+        .unwrap();
+        let mut machine = IntMachine::new(program);
+        assert_eq!(machine.run(1_000), Some(55));
+    }
 }

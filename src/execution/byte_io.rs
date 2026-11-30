@@ -841,9 +841,32 @@ impl IntMachine {
         }
         let additional = range.map_or(1, |(_, _, length)| length as usize);
         let old_length = current_buffer.len();
-        let required = buffer::required_buffer_length(old_length, count, additional)?;
-        if required != old_length {
-            self.array_allocation_budget(ArrayKind::Byte, required)?;
+        let is_standard_sink = matches!(call, IoCall::WriteByte | IoCall::WriteRange)
+            && print_stream::is_standard_sink(self, receiver);
+        let mut effective_count = count;
+        if is_standard_sink {
+            let cap = print_stream::MAX_STANDARD_SINK_BYTES;
+            if (count as usize).saturating_add(additional) > cap {
+                effective_count = 0;
+            }
+            match buffer::required_buffer_length(old_length, effective_count, additional) {
+                Ok(required)
+                    if required <= cap
+                        && (required == old_length
+                            || self
+                                .array_allocation_budget(ArrayKind::Byte, required)
+                                .is_ok()) => {}
+                Ok(_) | Err(BufferError::LimitExceeded) => {
+                    self.wrap_standard_sink_write(receiver, buffer_id, old_length, range, args[1]);
+                    return Ok(None);
+                }
+                Err(other) => return Err(other.into()),
+            }
+        } else {
+            let required = buffer::required_buffer_length(old_length, count, additional)?;
+            if required != old_length {
+                self.array_allocation_budget(ArrayKind::Byte, required)?;
+            }
         }
         let destination = self
             .objects
@@ -855,7 +878,7 @@ impl IntMachine {
                 let ObjectBody::ByteArray(values) = &mut self.objects[destination].body else {
                     unreachable!()
                 };
-                buffer::write_buffer_range(values, count, offset, length)?
+                buffer::write_buffer_range(values, effective_count, offset, length)?
             } else {
                 let source = self
                     .objects
@@ -873,13 +896,13 @@ impl IntMachine {
                 else {
                     unreachable!()
                 };
-                buffer::write_bytes(destination, count, source, offset, length)?
+                buffer::write_bytes(destination, effective_count, source, offset, length)?
             }
         } else {
             let ObjectBody::ByteArray(values) = &mut self.objects[destination].body else {
                 unreachable!()
             };
-            buffer::write_byte(values, count, integer(args[1]))?
+            buffer::write_byte(values, effective_count, integer(args[1]))?
         };
         match write {
             BufferWrite::InPlace { count } => self.commit_stream(receiver, None, count),
@@ -889,6 +912,57 @@ impl IntMachine {
             }
         }
         Ok(None)
+    }
+
+    fn wrap_standard_sink_write(
+        &mut self,
+        receiver: ObjectId,
+        buffer_id: ObjectId,
+        old_length: usize,
+        range: Option<(ObjectId, i32, i32)>,
+        byte_arg: Value,
+    ) {
+        let tail = range
+            .map_or(1, |(_, _, length)| length as usize)
+            .min(old_length);
+        let destination = self
+            .objects
+            .iter()
+            .position(|object| object.id == buffer_id)
+            .unwrap();
+        if let Some((source, offset, length)) = range {
+            let src_start = offset as usize + length as usize - tail;
+            if source == buffer_id {
+                let ObjectBody::ByteArray(values) = &mut self.objects[destination].body else {
+                    unreachable!()
+                };
+                values.copy_within(src_start..src_start + tail, 0);
+            } else {
+                let source_pos = self
+                    .objects
+                    .iter()
+                    .position(|object| object.id == source)
+                    .unwrap();
+                let (before, after) = self.objects.split_at_mut(destination.max(source_pos));
+                let (dst_obj, src_obj) = if destination < source_pos {
+                    (&mut before[destination], &after[0])
+                } else {
+                    (&mut after[0], &before[source_pos])
+                };
+                let (ObjectBody::ByteArray(dst), ObjectBody::ByteArray(src)) =
+                    (&mut dst_obj.body, &src_obj.body)
+                else {
+                    unreachable!()
+                };
+                dst[..tail].copy_from_slice(&src[src_start..src_start + tail]);
+            }
+        } else if tail > 0 {
+            let ObjectBody::ByteArray(values) = &mut self.objects[destination].body else {
+                unreachable!()
+            };
+            values[0] = integer(byte_arg) as i8;
+        }
+        self.commit_stream(receiver, None, tail as i32);
     }
 
     pub(super) fn step_byte_io(
@@ -1485,5 +1559,56 @@ mod tests {
                 .kind,
             PrepareErrorKind::UnsupportedMethod("field count limit")
         );
+    }
+
+    #[test]
+    fn standard_sink_wraps_beyond_cap_without_array_limit_error() {
+        let classes = [
+            include_bytes!("../../tests/fixtures/compiled/PrintStreamMidlet.class").as_slice(),
+            include_bytes!("../../tests/fixtures/compiled/PrintProbeSink.class").as_slice(),
+            include_bytes!("../../tests/fixtures/compiled/FlaggedPrintStream.class").as_slice(),
+        ]
+        .into_iter()
+        .map(|bytes| parse_class(bytes).unwrap())
+        .collect::<Vec<_>>();
+        let program = prepare_bundle_program(
+            &classes,
+            &[(b"printprobe/PrintStreamMidlet", b"<init>", b"()V")],
+            &[],
+            BundleMode::MidletSession,
+        )
+        .unwrap();
+        let mut machine = SchedulerMachine::new(program).unwrap();
+        let Value::Object(stream_id) = machine
+            .engine
+            .static_field_for_class(b"java/lang/System", b"out", b"Ljava/io/PrintStream;")
+            .unwrap()
+        else {
+            unreachable!("standard out PrintStream");
+        };
+        let Value::Object(sink_id) = heap_object(&machine.engine.objects, stream_id)
+            .unwrap()
+            .instance_fields()
+            .unwrap()[0]
+        else {
+            unreachable!("standard out ByteArrayOutputStream");
+        };
+        let chunk = vec![b'x' as i8; 4096];
+        let chunk_id = machine.engine.install_byte_array(chunk).unwrap();
+        for _ in 0..32 {
+            assert!(machine
+                .engine
+                .call_byte_io(
+                    IoCall::WriteRange,
+                    &[
+                        Value::Object(sink_id),
+                        Value::Object(chunk_id),
+                        Value::Int(0),
+                        Value::Int(4096),
+                    ],
+                )
+                .is_ok());
+        }
+        assert!(machine.standard_output().unwrap().len() <= print_stream::MAX_STANDARD_SINK_BYTES);
     }
 }

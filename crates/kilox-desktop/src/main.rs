@@ -7,6 +7,7 @@ mod audio;
 mod config;
 mod keymap;
 mod runner;
+mod runtime_log;
 mod save;
 
 use std::process::ExitCode;

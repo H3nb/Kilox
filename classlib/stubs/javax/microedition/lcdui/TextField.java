@@ -18,4 +18,7 @@ public class TextField extends Item {
     public static final int INITIAL_CAPS_SENTENCE = 0x200000;
 
     public TextField(String label, String text, int maxSize, int constraints) {}
+    public void delete(int offset, int length) {}
+    public void insert(String src, int position) {}
+    public void insert(char[] data, int offset, int length, int position) {}
 }

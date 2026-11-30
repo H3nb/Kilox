@@ -28,6 +28,8 @@ pub(super) enum RmsCall {
     GetLastModified,
     GetName,
     SetMode,
+    AddRecordListener,
+    RemoveRecordListener,
 }
 
 impl RmsCall {
@@ -74,6 +76,16 @@ impl RmsCall {
             (b"getName", b"()Ljava/lang/String;", false) => Self::GetName,
             (b"setMode", b"(IZ)V", false) => Self::SetMode,
             (
+                b"addRecordListener",
+                b"(Ljavax/microedition/rms/RecordListener;)V",
+                false,
+            ) => Self::AddRecordListener,
+            (
+                b"removeRecordListener",
+                b"(Ljavax/microedition/rms/RecordListener;)V",
+                false,
+            ) => Self::RemoveRecordListener,
+            (
                 b"enumerateRecords",
                 b"(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
                 false,
@@ -113,6 +125,14 @@ impl RmsCall {
             Self::GetLastModified => (b"getLastModified", b"()J"),
             Self::GetName => (b"getName", b"()Ljava/lang/String;"),
             Self::SetMode => (b"setMode", b"(IZ)V"),
+            Self::AddRecordListener => (
+                b"addRecordListener",
+                b"(Ljavax/microedition/rms/RecordListener;)V",
+            ),
+            Self::RemoveRecordListener => (
+                b"removeRecordListener",
+                b"(Ljavax/microedition/rms/RecordListener;)V",
+            ),
             Self::EnumerateRecords => (
                 b"enumerateRecords",
                 b"(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;",
@@ -161,7 +181,18 @@ impl RmsCall {
                 Reference(ClassId::RecordComparator),
                 Int,
             ],
+            Self::AddRecordListener | Self::RemoveRecordListener => &[Reference(ClassId::Object)],
         }
+    }
+
+    pub(super) fn parameters_in(self, environment: &ClassEnvironment) -> Vec<ValueType> {
+        if matches!(self, Self::AddRecordListener | Self::RemoveRecordListener) {
+            let listener = environment
+                .id_for_name(b"javax/microedition/rms/RecordListener")
+                .unwrap_or(ClassId::Object);
+            return vec![ValueType::Reference(listener)];
+        }
+        self.parameters().to_vec()
     }
 
     pub(super) fn result(self, environment: &ClassEnvironment) -> Option<ValueType> {
@@ -188,14 +219,18 @@ impl RmsCall {
             | Self::SetRecord
             | Self::DeleteRecord
             | Self::DeleteRecordStore
-            | Self::SetMode => None,
+            | Self::SetMode
+            | Self::AddRecordListener
+            | Self::RemoveRecordListener => None,
         }
     }
 
     pub(super) fn can_throw(self, class: ClassId) -> bool {
         match class {
             ClassId::NullPointerException => {
-                !self.is_static() || matches!(self, Self::AddRecord | Self::SetRecord)
+                !self.is_static()
+                    && !matches!(self, Self::AddRecordListener | Self::RemoveRecordListener)
+                    || matches!(self, Self::AddRecord | Self::SetRecord)
             }
             ClassId::ArrayIndexOutOfBoundsException => {
                 matches!(
@@ -213,7 +248,10 @@ impl RmsCall {
                         | Self::SetMode
                 )
             }
-            ClassId::RecordStoreException => !matches!(self, Self::ListRecordStores),
+            ClassId::RecordStoreException => !matches!(
+                self,
+                Self::ListRecordStores | Self::AddRecordListener | Self::RemoveRecordListener
+            ),
             ClassId::RecordStoreNotFoundException => {
                 matches!(
                     self,
@@ -338,6 +376,8 @@ pub(super) fn register_classes(environment: &mut ClassEnvironment) {
         (RmsCall::GetLastModified, 0x0001),
         (RmsCall::GetName, 0x0001),
         (RmsCall::SetMode, 0x0001),
+        (RmsCall::AddRecordListener, 0x0001),
+        (RmsCall::RemoveRecordListener, 0x0001),
         (RmsCall::EnumerateRecords, 0x0001),
     ]
     .into_iter()
