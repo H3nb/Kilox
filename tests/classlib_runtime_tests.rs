@@ -574,3 +574,56 @@ fn native_call_gc_preflight_collects_dead_images_and_arrays_for_nokia_and_mascot
     assert_eq!(scheduler.static_field(b"drawSelfOk", b"I"), Some(Value::Int(42)));
     assert_eq!(scheduler.static_field(b"mascotOk", b"I"), Some(Value::Int(42)));
 }
+
+#[test]
+fn class_for_name_resolves_unreferenced_classlib_classes() {
+    use std::io::Write;
+
+    let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
+    let entries: [(&str, &[u8]); 2] = [
+        (
+            "META-INF/MANIFEST.MF",
+            b"Manifest-Version: 1.0\nMIDlet-Name: ClassForName Classlib Proof\nMIDlet-Version: 1.0\nMIDlet-Vendor: Kilox Tests\nMicroEdition-Configuration: CLDC-1.1\nMicroEdition-Profile: MIDP-2.0\nMIDlet-1: ClassForName Classlib Proof, , ClassForNameClasslibProof\n\n",
+        ),
+        (
+            "ClassForNameClasslibProof.class",
+            include_bytes!("fixtures/compiled/ClassForNameClasslibProof.class"),
+        ),
+    ];
+    for (name, bytes) in entries {
+        let (entry, config) = jar.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = jar.finish().unwrap();
+
+    let mut vm = MidletRuntime::new_from_package_with_heap_profile(
+        &suite,
+        None,
+        1,
+        Surface::new(4, 4, BLACK).unwrap(),
+        MidletHeapProfile::Large,
+    )
+    .unwrap_or_else(|err| panic!("{err:?}, {:?}", last_prepare_error_detail()));
+
+    vm.run(10_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+    vm.request_start().unwrap();
+    vm.run(50_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+
+    let scheduler = vm.session().scheduler();
+    assert_eq!(scheduler.static_field(b"m3gOk", b"I"), Some(Value::Int(42)));
+    assert_eq!(scheduler.static_field(b"arrayOk", b"I"), Some(Value::Int(42)));
+    assert_eq!(scheduler.static_field(b"nokiaOk", b"I"), Some(Value::Int(42)));
+    assert_eq!(
+        scheduler.static_field(b"dynamicDateOk", b"I"),
+        Some(Value::Int(42))
+    );
+    assert_eq!(
+        scheduler.static_field(b"missingThrew", b"I"),
+        Some(Value::Int(42))
+    );
+}
