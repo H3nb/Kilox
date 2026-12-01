@@ -1900,7 +1900,6 @@ impl IntMachine {
                 if reader_skip_monitor
                     || string_buffer::generated(method)
                     || vector::generated(method)
-                    || hashtable::generated(method)
                 {
                     let Some(value) = self.frames[current].stack.last().copied() else {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
@@ -2955,14 +2954,10 @@ impl IntMachine {
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
         }
-        if matches!(
-            instruction.op,
-            Op::VectorInit | Op::Vector(_) | Op::Hashtable(_)
-        ) {
+        if matches!(instruction.op, Op::VectorInit | Op::Vector(_)) {
             let result = match instruction.op {
                 Op::VectorInit => self.initialize_vector(current).map(|()| None),
                 Op::Vector(call) => self.call_vector(current, call),
-                Op::Hashtable(action) => self.call_hashtable(current, action),
                 _ => unreachable!(),
             };
             match result {

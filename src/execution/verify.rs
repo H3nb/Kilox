@@ -799,12 +799,6 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::Hashtable(action) => {
-                    if let Some(result) = action.result() {
-                        out.stack.push(verification_value_type(result));
-                    }
-                    vec![index + 1]
-                }
                 Op::StringLiteral(_) => {
                     out.stack
                         .push(VerificationValue::Reference(ClassId::String));
@@ -2447,7 +2441,6 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::InputStreamReader => Some(ClassId::Reader),
         ClassId::Vector | ClassId::VectorEnumeration | ClassId::Reference => Some(ClassId::Object),
         ClassId::Stack => Some(ClassId::Vector),
-        ClassId::Hashtable => Some(ClassId::Object),
         ClassId::WeakReference => Some(ClassId::Reference),
         ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
@@ -2601,7 +2594,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::Vector
         | ClassId::Stack
         | ClassId::VectorEnumeration
-        | ClassId::Hashtable
         | ClassId::Reference
         | ClassId::WeakReference
         | ClassId::MidletStateChangeException
@@ -2909,7 +2901,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Vector => Some("java.util.Vector"),
         ClassId::VectorEnumeration => Some("org.kilox.internal.VectorEnumeration"),
         ClassId::Stack => Some("java.util.Stack"),
-        ClassId::Hashtable => Some("java.util.Hashtable"),
         ClassId::EmptyStackException => Some("java.util.EmptyStackException"),
         ClassId::Reference => Some("java.lang.ref.Reference"),
         ClassId::WeakReference => Some("java.lang.ref.WeakReference"),

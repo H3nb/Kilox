@@ -33,7 +33,7 @@ pub(in crate::execution) fn register(
             )
         })
     });
-    if !referenced && !hashtable::references_enumeration(classes) {
+    if !referenced {
         return;
     }
     environment.bootstrap.push(ClassInfo {

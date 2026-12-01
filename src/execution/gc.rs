@@ -51,9 +51,7 @@ pub(super) fn incomplete_cleanup(engine: &mut IntMachine, contexts: &[SchedulerC
     let incomplete = std::iter::once(first).chain(incomplete);
     let eager = engine.incomplete_cleanup_always
         || incomplete.clone().any(|object| {
-            matches!(object.class, ClassId::User(_))
-                || object.class == hashtable::CLASS
-                || vector::is_class(object.class)
+            matches!(object.class, ClassId::User(_)) || vector::is_class(object.class)
         });
     // An incomplete record still referenced directly by a frame cannot be
     // orphaned. Avoid traversing the entire heap to rediscover that root.
@@ -192,7 +190,6 @@ pub(super) fn allocation_need(
             super::string_buffer::allocation_need(program, frame, objects)
         }
         Op::Vector(_) | Op::VectorInit => vector::allocation_need(instruction.op, frame, objects),
-        Op::Hashtable(action) => hashtable::allocation_need(action, frame, objects),
         Op::DoubleText(DoubleTextCall::ParseDouble) => Some(AllocationNeed::Object),
         Op::DoubleText(DoubleTextCall::ToString) => {
             // Covers a shortest binary64 spelling, including its sign and exponent.

@@ -55,7 +55,6 @@ pub(super) fn build_class_environment_with_guest_count(
     let mut environment = ClassEnvironment::bootstrap();
     environment.guest_class_count = guest_class_count;
     vector::register(&mut environment, class_files);
-    hashtable::register(&mut environment, class_files);
     reference::register(&mut environment, class_files);
     let http_referenced = http_connection::referenced(class_files);
     byte_io::register_classes(&mut environment);
@@ -593,7 +592,6 @@ pub(super) fn build_class_environment_with_guest_count(
 
     boxed_integral::install_fields(&mut environment, &mut fields, static_slot)?;
     vector::install_fields(&mut environment, &mut fields)?;
-    hashtable::install_fields(&mut environment, &mut fields)?;
     vector::enumeration::install_fields(&mut environment, &mut fields)?;
     let input_stream_reader_referenced = input_stream_reader::referenced(class_files);
     reader::install_lock(
@@ -2294,7 +2292,6 @@ fn prepare_bundle_program_inner(
                                         | ClassId::Vector
                                         | ClassId::Stack
                                         | ClassId::VectorEnumeration
-                                        | ClassId::Hashtable
                                         | ClassId::WeakReference
                                         | ClassId::PcmPlayer
                                         | ClassId::Display
@@ -2730,9 +2727,6 @@ pub(super) fn enqueue_bundle_method(
     }
     if vector::is_class(owner) {
         return vector::enqueue(owner, member_index, queue, pc);
-    }
-    if owner == hashtable::CLASS {
-        return hashtable::enqueue(member_index, queue, pc);
     }
     if owner == ClassId::RecordEnumerationImpl {
         return rms_enumeration::enqueue_builtin(member_index, queue, pc);

@@ -467,7 +467,6 @@ impl ClassEnvironment {
                                 | ClassId::Vector
                                 | ClassId::Stack
                                 | ClassId::VectorEnumeration
-                                | ClassId::Hashtable
                                 | ClassId::Writer
                                 | ClassId::Reference
                                 | ClassId::WeakReference
@@ -542,11 +541,6 @@ impl ClassEnvironment {
                     self.bootstrap
                         .iter()
                         .filter(|class| matches!(class.id, ClassId::Layer | ClassId::Sprite)),
-                )
-                .chain(
-                    self.bootstrap
-                        .iter()
-                        .filter(|class| class.id == hashtable::CLASS),
                 )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {

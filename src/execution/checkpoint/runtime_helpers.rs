@@ -314,7 +314,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::Stack => 115,
         ClassId::EmptyStackException => 116,
         ClassId::VectorEnumeration => 117,
-        ClassId::Hashtable => 118,
         ClassId::RecordEnumeration => 120,
         ClassId::RecordEnumerationImpl => 121,
         ClassId::RecordFilter => 122,
@@ -460,10 +459,6 @@ pub(in crate::execution) fn class_from_tag(
         115 => environment
             .class(ClassId::Stack)
             .map(|_| ClassId::Stack)
-            .ok_or(CheckpointError::InvalidObjectGraph),
-        118 => environment
-            .class(ClassId::Hashtable)
-            .map(|_| ClassId::Hashtable)
             .ok_or(CheckpointError::InvalidObjectGraph),
         120..=123 => {
             let id = match tag {

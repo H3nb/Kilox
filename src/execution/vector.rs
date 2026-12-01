@@ -137,8 +137,7 @@ pub(super) fn is_class(id: ClassId) -> bool {
 
 pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
     let stack = form::references(classes, &[stack::NAME]);
-    if !stack && !form::references(classes, &[NAME]) && !hashtable::references_enumeration(classes)
-    {
+    if !stack && !form::references(classes, &[NAME]) {
         return;
     }
     environment.by_name.insert(NAME.to_vec(), CLASS);

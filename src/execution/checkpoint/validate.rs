@@ -54,7 +54,6 @@ pub(in crate::execution) fn checkpoint_method_limit(program: &IntProgram) -> usi
                     || method.owner == ClassId::Reader
                     || input_stream_reader::generated(method)
                     || vector::is_class(method.owner)
-                    || method.owner == hashtable::CLASS
                     || writer::generated(method)
                     || object_methods::generated(method)
                     || strings::is_object_value_method(method)
@@ -198,7 +197,6 @@ pub(in crate::execution) fn validate_checkpoint_state(
             || method.owner == ClassId::PrintStream
             || string_buffer::generated(method)
             || vector::generated(method)
-            || hashtable::generated(method)
             || checked_exception::is_generated_method(method)
             || class_reflection::is_factory(method)
             || command::resumable_frame(method)
@@ -708,7 +706,6 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
                 || method.owner == ClassId::PrintStream
                 || string_buffer::generated(method)
                 || vector::generated(method)
-                || hashtable::generated(method)
                 || checked_exception::is_generated_method(method)
                 || class_reflection::is_factory(method)
                 || command::resumable_frame(method)
@@ -758,7 +755,6 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
             }
             if string_buffer::wrapper_holds_monitor(method, frame.position)
                 || vector::wrapper_holds_monitor(method, frame.position)
-                || hashtable::wrapper_holds_monitor(method, frame.position)
             {
                 let receiver = frame
                     .invocation_receiver
@@ -1313,7 +1309,6 @@ pub(in crate::execution) fn validate_throwable_trace(
                 (ClassId::String, Op::StringInit(_))
                     | (ClassId::StringBuffer, Op::StringBufferInit(_))
                     | (ClassId::Vector, Op::VectorInit)
-                    | (ClassId::Hashtable, Op::Hashtable(hashtable::Action::Init))
             );
         let form_fault = index + 1 == trace.len()
             && matches!(instruction.op, Op::Form(call) if call.can_throw(object_class));
@@ -1330,7 +1325,6 @@ pub(in crate::execution) fn validate_throwable_trace(
             && method.owner != ClassId::PrintStream
             && !string_buffer::generated(method)
             && !vector::generated(method)
-            && !hashtable::generated(method)
             && !game_canvas_binding::generated(method)
             && !layer_sprite::generated(method)
             && !java_thread::generated(method)
@@ -1437,7 +1431,6 @@ pub(in crate::execution) fn validate_throwable_trace(
                 Op::StringBufferInit(constructor) => constructor.can_throw(object_class),
                 Op::Vector(call) => call.can_throw(object_class),
                 Op::VectorInit => object_class == ClassId::IllegalArgumentException,
-                Op::Hashtable(action) => action.can_throw(object_class),
                 _ => false,
             };
             let implicit_command_fault = match instruction.op {
@@ -1647,8 +1640,7 @@ pub(in crate::execution) fn validate_object_graph(
     let mut string_buffer_bytes = 0usize;
     let mut image_bytes = 0usize;
     for object in objects {
-        if !vector::enumeration::valid(object) || !hashtable::valid_object(program, object, objects)
-        {
+        if !vector::enumeration::valid(object) {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if object.class == ClassId::Math
@@ -2147,7 +2139,6 @@ pub(in crate::execution) fn validate_frame_invocation_receiver(
         .ok_or(CheckpointError::InvalidFrame)?;
     if !string_buffer::valid_wrapper_receiver(frame, method, id)
         || !vector::valid_wrapper_receiver(frame, method, id)
-        || (hashtable::generated(method) && !vector::wrapper_receiver_matches(frame, method, id))
         || !object_methods::valid_receiver(frame, method, id)
         || !reference::valid_receiver(frame, method, id)
     {
