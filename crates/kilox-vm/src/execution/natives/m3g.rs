@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! NativeRegistry bindings for JSR-184 M3G 1.1 `Graphics3D`, executing on `kilox-host::Renderer3d`.
 
+use super::Renderer3dSlot;
 use crate::execution::lcdui::LcduiFault;
 use crate::execution::*;
-use kilox_3d::SoftwareRenderer3d;
 use kilox_host::{
     BackgroundBlit, BackgroundRepeat, BlendFunc, Clear3d, CompareFunc, CullMode, DrawBatch3d,
     FilterMode, FogMode, FogState, ImageKey, Light3d, LightKind, Material3d, PipelineState3d,
@@ -20,9 +20,11 @@ const M3G_IMAGE_RGBA: i32 = 100;
 
 const M3G_OVERWRITE_HINT: i32 = 16;
 
-/// Cache-only 3D execution state lazily attached to `IntMachine` on first M3G call.
+/// Cache-only M3G scratch buffers lazily attached to `IntMachine` on first M3G call.
+/// The 3D backend itself lives in `IntMachine::renderer_3d` so M3G, GLES, and Mascot
+/// share one host-injectable `Box<dyn Renderer3d + Send>`.
+#[derive(Debug)]
 pub(in crate::execution) struct M3gRuntime {
-    renderer: Box<dyn Renderer3d + Send>,
     bound_dims: Option<(u32, u32)>,
     bound_origin: Point,
     tex_bytes: Vec<u8>,
@@ -33,18 +35,9 @@ pub(in crate::execution) struct M3gRuntime {
     indices: Vec<u16>,
 }
 
-impl std::fmt::Debug for M3gRuntime {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("M3gRuntime")
-            .field("bound_dims", &self.bound_dims)
-            .finish()
-    }
-}
-
-impl M3gRuntime {
-    fn new_software() -> Self {
+impl Default for M3gRuntime {
+    fn default() -> Self {
         Self {
-            renderer: Box::new(SoftwareRenderer3d::new()),
             bound_dims: None,
             bound_origin: Point { x: 0, y: 0 },
             tex_bytes: Vec::new(),
@@ -57,10 +50,12 @@ impl M3gRuntime {
     }
 }
 
-fn ensure_runtime(machine: &mut IntMachine) -> &mut M3gRuntime {
-    machine
-        .m3g_runtime
-        .get_or_insert_with(M3gRuntime::new_software)
+fn ensure_runtime(machine: &mut IntMachine) -> (&mut M3gRuntime, &mut dyn Renderer3d) {
+    let rt = machine.m3g_runtime.get_or_insert_with(M3gRuntime::default);
+    let renderer = machine
+        .renderer_3d
+        .get_or_insert_with(Renderer3dSlot::default_software);
+    (rt, &mut **renderer)
 }
 
 pub(super) fn bind_target(
@@ -101,14 +96,14 @@ pub(super) fn bind_target(
                     width: screen_w,
                     height: screen_h,
                 };
-                let rt = machine
-                    .m3g_runtime
-                    .get_or_insert_with(M3gRuntime::new_software);
+                let rt = machine.m3g_runtime.get_or_insert_with(M3gRuntime::default);
+                let renderer = machine
+                    .renderer_3d
+                    .get_or_insert_with(Renderer3dSlot::default_software);
                 rt.bound_dims = Some((screen_w, screen_h));
                 rt.bound_origin = origin;
                 // Always preserve existing screen pixels outside the active Canvas clip (e.g. softkey bar).
-                rt.renderer
-                    .begin_target(target, clip, depth_buffer, Some(&ui.screen));
+                renderer.begin_target(target, clip, depth_buffer, Some(&ui.screen));
             }
             GraphicsTarget::Image(image_id) => {
                 let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
@@ -124,13 +119,13 @@ pub(super) fn bind_target(
                     height: dims.1,
                 };
                 let initial = (!overwrite).then_some(image.surface());
-                let rt = machine
-                    .m3g_runtime
-                    .get_or_insert_with(M3gRuntime::new_software);
+                let rt = machine.m3g_runtime.get_or_insert_with(M3gRuntime::default);
+                let renderer = machine
+                    .renderer_3d
+                    .get_or_insert_with(Renderer3dSlot::default_software);
                 rt.bound_dims = Some(dims);
                 rt.bound_origin = origin;
-                rt.renderer
-                    .begin_target(target, clip, depth_buffer, initial);
+                renderer.begin_target(target, clip, depth_buffer, initial);
             }
         }
         (clip, origin)
@@ -160,11 +155,10 @@ pub(super) fn bind_target(
             height: h,
         };
         let origin = Point { x: 0, y: 0 };
-        let rt = ensure_runtime(machine);
+        let (rt, renderer) = ensure_runtime(machine);
         rt.bound_dims = Some((w, h));
         rt.bound_origin = origin;
-        rt.renderer
-            .begin_target(target, clip, depth_buffer, initial.as_ref());
+        renderer.begin_target(target, clip, depth_buffer, initial.as_ref());
         (clip, origin)
     };
 
@@ -194,6 +188,10 @@ pub(super) fn release_target(
     let Some(mut rt) = machine.m3g_runtime.take() else {
         return Ok(None);
     };
+    let Some(mut renderer) = machine.renderer_3d.take() else {
+        machine.m3g_runtime = Some(rt);
+        return Ok(None);
+    };
     let dims = rt.bound_dims.take();
 
     let result = if g_val != Value::Null {
@@ -205,36 +203,36 @@ pub(super) fn release_target(
         match target_kind {
             GraphicsTarget::Screen { .. } => {
                 if let Some(ui) = machine.ui.as_mut() {
-                    rt.renderer.end_target(Some(&mut ui.screen));
+                    renderer.end_target(Some(&mut ui.screen));
                     for px in ui.screen.pixels_mut_preserving_opacity() {
                         *px |= 0xff00_0000;
                     }
                     ui.screen.set_known_opaque(true);
                 } else {
-                    rt.renderer.end_target(None);
+                    renderer.end_target(None);
                 }
             }
             GraphicsTarget::Image(image_id) => {
                 let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
                 if let ObjectBody::Image(image) = &mut machine.objects[img_idx].body {
                     if let Some(surface) = image.render_surface() {
-                        rt.renderer.end_target(Some(surface));
+                        renderer.end_target(Some(surface));
                         for px in surface.pixels_mut_preserving_opacity() {
                             *px |= 0xff00_0000;
                         }
                         surface.set_known_opaque(true);
                     } else {
-                        rt.renderer.end_target(None);
+                        renderer.end_target(None);
                     }
                 } else {
-                    rt.renderer.end_target(None);
+                    renderer.end_target(None);
                 }
             }
         }
         Ok(None)
     } else if let Some((w, h)) = dims {
         let mut surface = Surface::new(w, h, 0).map_err(|_| ExecutionError::AllocationFailed)?;
-        rt.renderer.end_target(Some(&mut surface));
+        renderer.end_target(Some(&mut surface));
         if let Value::Object(px_id) = img_pixels_val {
             if let Some(idx) = object_index(&machine.objects, px_id) {
                 if let ObjectBody::ByteArray(dst) = &mut machine.objects[idx].body {
@@ -244,10 +242,11 @@ pub(super) fn release_target(
         }
         Ok(None)
     } else {
-        rt.renderer.end_target(None);
+        renderer.end_target(None);
         Ok(None)
     };
 
+    machine.renderer_3d = Some(renderer);
     machine.m3g_runtime = Some(rt);
     result
 }
@@ -299,7 +298,7 @@ pub(super) fn clear(
         },
     });
 
-    let rt = ensure_runtime(machine);
+    let (rt, renderer) = ensure_runtime(machine);
     let vp = Viewport3d {
         x: vp_x.saturating_add(rt.bound_origin.x),
         y: vp_y.saturating_add(rt.bound_origin.y),
@@ -313,7 +312,7 @@ pub(super) fn clear(
         depth: clear_depth.then_some(1.0),
         background_image: bg_blit,
     };
-    rt.renderer.clear(clear_desc, vp, None);
+    renderer.clear(clear_desc, vp, None);
     Ok(None)
 }
 
@@ -336,14 +335,15 @@ pub(super) fn sync_texture(
         return Ok(None);
     };
 
-    let mut rt = machine
-        .m3g_runtime
+    let mut rt = machine.m3g_runtime.take().unwrap_or_default();
+    let mut renderer = machine
+        .renderer_3d
         .take()
-        .unwrap_or_else(M3gRuntime::new_software);
+        .unwrap_or_else(Renderer3dSlot::default_software);
     if let Ok(src) = byte_array_slice(machine, pixels_val) {
         rt.tex_bytes.clear();
         rt.tex_bytes.extend(src.iter().map(|&b| b as u8));
-        rt.renderer.sync_texture(TextureUpload {
+        renderer.sync_texture(TextureUpload {
             key: ImageKey {
                 id: tex_id,
                 version,
@@ -355,6 +355,7 @@ pub(super) fn sync_texture(
             generate_mipmaps,
         });
     }
+    machine.renderer_3d = Some(renderer);
     machine.m3g_runtime = Some(rt);
     Ok(None)
 }
@@ -363,11 +364,13 @@ pub(super) fn draw_batch(
     machine: &mut IntMachine,
     frame_index: usize,
 ) -> Result<Option<Value>, LcduiFault> {
-    let mut rt = machine
-        .m3g_runtime
+    let mut rt = machine.m3g_runtime.take().unwrap_or_default();
+    let mut renderer = machine
+        .renderer_3d
         .take()
-        .unwrap_or_else(M3gRuntime::new_software);
-    let result = draw_batch_with_runtime(machine, frame_index, &mut rt);
+        .unwrap_or_else(Renderer3dSlot::default_software);
+    let result = draw_batch_with_runtime(machine, frame_index, &mut rt, &mut *renderer);
+    machine.renderer_3d = Some(renderer);
     machine.m3g_runtime = Some(rt);
     result
 }
@@ -376,6 +379,7 @@ fn draw_batch_with_runtime(
     machine: &IntMachine,
     frame_index: usize,
     rt: &mut M3gRuntime,
+    renderer: &mut dyn Renderer3d,
 ) -> Result<Option<Value>, LcduiFault> {
     let ints_val = local_value(machine, frame_index, 0)?;
     let floats_val = local_value(machine, frame_index, 1)?;
@@ -751,7 +755,7 @@ fn draw_batch_with_runtime(
         ],
         indices: Some(&rt.indices),
     };
-    rt.renderer.draw(&state, &batch);
+    renderer.draw(&state, &batch);
     Ok(None)
 }
 

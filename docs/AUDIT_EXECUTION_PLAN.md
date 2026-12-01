@@ -145,7 +145,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 
 **Tujuan:** Menyatukan semua API 3D di atas satu backend trait `Renderer3d` (siap untuk GPU/HD backend host) dan menutup celah fitur 3D berdampak tertinggi.
 
-### T4.1 — Satukan M3G, GLES & Mascot pada `Box<dyn Renderer3d + Send>`
+### [Selesai] T4.1 — Satukan M3G, GLES & Mascot pada `Box<dyn Renderer3d + Send>`
 - **Masalah:** `natives/m3g.rs:25` sudah memakai `Box<dyn Renderer3d>`, tetapi `state.rs:674`, `natives/gles.rs:174`, `natives/gles/texture.rs:46`, dan `natives/mascot.rs:106` meng-hardcode `kilox_3d::SoftwareRenderer3d` dan memelihara dua instance renderer terpisah di `IntMachine`.
 - **Aksi:** Ganti `immediate_3d_renderer: Option<SoftwareRenderer3d>` dan renderer internal M3G dengan satu `Box<dyn Renderer3d + Send>` yang dapat disuntikkan oleh host (default `SoftwareRenderer3d::new()`). Tambahkan method trait yang dibutuhkan (misal `retain_textures` / `sync_texture_levels`) ke `kilox-host::Renderer3d` secara bersih.
 - **Kriteria Selesai:** Zero referensi tipe konkret `SoftwareRenderer3d` di `natives/gles.rs`, `natives/mascot.rs`, dan `state.rs` (hanya di factory default).

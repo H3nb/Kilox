@@ -872,8 +872,8 @@ impl IntMachine {
             }
             keep
         });
-        if let Some(renderer) = &mut self.immediate_3d_renderer {
-            renderer.retain_textures(|id| {
+        if let Some(renderer) = &mut self.renderer_3d {
+            renderer.retain_textures(&mut |id| {
                 heap_object(&self.objects, ObjectId(u64::from(id))).is_some()
             });
         }

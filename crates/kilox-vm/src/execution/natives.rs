@@ -14,6 +14,42 @@ mod render_target;
 
 use super::lcdui::LcduiFault;
 use super::*;
+use std::ops::{Deref, DerefMut};
+
+/// Single unified 3D execution backend owned by `IntMachine` and shared across
+/// JSR-184 M3G, JSR-239 OpenGL ES 1.1, and Mascot Capsule v3.
+pub(in crate::execution) struct Renderer3dSlot(Box<dyn kilox_host::Renderer3d + Send>);
+
+impl Renderer3dSlot {
+    pub(in crate::execution) fn new(renderer: Box<dyn kilox_host::Renderer3d + Send>) -> Self {
+        Self(renderer)
+    }
+
+    /// Default CPU backend factory; the sole concrete `SoftwareRenderer3d` reference in `kilox-vm`.
+    pub(in crate::execution) fn default_software() -> Self {
+        Self(Box::new(kilox_3d::SoftwareRenderer3d::new()))
+    }
+}
+
+impl std::fmt::Debug for Renderer3dSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Renderer3dSlot(..)")
+    }
+}
+
+impl Deref for Renderer3dSlot {
+    type Target = dyn kilox_host::Renderer3d + Send;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.0
+    }
+}
+
+impl DerefMut for Renderer3dSlot {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut *self.0
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NativeId {

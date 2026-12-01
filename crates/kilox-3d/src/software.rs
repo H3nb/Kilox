@@ -251,8 +251,26 @@ impl Renderer3d for SoftwareRenderer3d {
         }
     }
 
+    fn has_texture(&self, key: kilox_host::ImageKey) -> bool {
+        SoftwareRenderer3d::has_texture(self, key)
+    }
+
+    fn sync_texture_levels(
+        &mut self,
+        key: kilox_host::ImageKey,
+        dimensions: (u32, u32),
+        format: kilox_host::TextureFormat3d,
+        mips: &[&[i8]],
+    ) -> bool {
+        SoftwareRenderer3d::sync_texture_levels(self, key, dimensions, format, mips)
+    }
+
     fn release_texture(&mut self, texture_id: u32) {
         self.textures.remove(&texture_id);
+    }
+
+    fn retain_textures(&mut self, live: &mut dyn FnMut(u32) -> bool) {
+        SoftwareRenderer3d::retain_textures(self, live);
     }
 
     fn draw(&mut self, state: &PipelineState3d, batch: &DrawBatch3d<'_>) {
@@ -273,6 +291,17 @@ impl Renderer3d for SoftwareRenderer3d {
             state,
             batch,
         );
+    }
+
+    fn draw_into(
+        &mut self,
+        surface: &mut Surface,
+        depth: Option<&mut [u32]>,
+        clip: Rect,
+        state: &PipelineState3d,
+        batch: &DrawBatch3d<'_>,
+    ) {
+        SoftwareRenderer3d::draw_into(self, surface, depth, clip, state, batch);
     }
 
     fn end_target(&mut self, dst_logical: Option<&mut Surface>) {

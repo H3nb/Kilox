@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{render_target::Info, LcduiFault, NativeId};
+use super::{render_target::Info, LcduiFault, NativeId, Renderer3dSlot};
 use crate::execution::*;
-use kilox_3d::{
-    mascot::{self, Bitmap, Mbac, PrimitiveArrays, PrimitiveTexture},
-    SoftwareRenderer3d,
-};
+use kilox_3d::mascot::{self, Bitmap, Mbac, PrimitiveArrays, PrimitiveTexture};
 use kilox_host::{
     ImageKey, Point, Rect, Renderer3d, TexGenMode, TextureFormat3d, TextureUnitState,
     TextureUpload, WrapMode,
@@ -54,9 +51,12 @@ pub(super) fn invoke(
                 arg(if model { 5 } else { 8 })?,
                 arg(if model { 6 } else { 9 })?,
             ];
-            let mut renderer = machine.immediate_3d_renderer.take().unwrap_or_default();
-            let result = draw(machine, args, &mut renderer, model);
-            machine.immediate_3d_renderer = Some(renderer);
+            let mut renderer = machine
+                .renderer_3d
+                .take()
+                .unwrap_or_else(Renderer3dSlot::default_software);
+            let result = draw(machine, args, &mut *renderer, model);
+            machine.renderer_3d = Some(renderer);
             i32::from(result?)
         }
         _ => return Err(ExecutionError::InvalidHeapState.into()),
@@ -103,7 +103,7 @@ fn ints(machine: &IntMachine, value: Value) -> Result<&[i32], ExecutionError> {
 fn draw(
     machine: &mut IntMachine,
     args: [Value; 10],
-    renderer: &mut SoftwareRenderer3d,
+    renderer: &mut dyn Renderer3d,
     model: bool,
 ) -> Result<bool, ExecutionError> {
     let [graphics, depth, state, vertices, normals, coordinates, colors, texture, sphere, clear] =
@@ -185,7 +185,7 @@ fn command_clip(clip: Rect, translation: Point, [left, top, right, bottom]: [i32
 
 fn upload(
     machine: &IntMachine,
-    renderer: &mut SoftwareRenderer3d,
+    renderer: &mut dyn Renderer3d,
     bitmap: Value,
     keyed: bool,
     unit: u32,

@@ -544,11 +544,79 @@ pub trait Renderer3d: Send {
     /// Uploads or refreshes a texture if `(key.id, key.version)` is not already cached.
     fn sync_texture(&mut self, upload: TextureUpload<'_>);
 
+    /// Returns `true` if the exact `(key.id, key.version)` texture is already cached.
+    fn has_texture(&self, _key: ImageKey) -> bool {
+        false
+    }
+
+    /// Uploads caller-defined consecutive mipmap levels from signed Java byte arrays.
+    ///
+    /// Returns `false` if the payload dimensions or byte lengths are invalid.
+    /// The default implementation validates and uploads level 0 via [`Self::sync_texture`].
+    fn sync_texture_levels(
+        &mut self,
+        key: ImageKey,
+        (width, height): (u32, u32),
+        format: TextureFormat3d,
+        mips: &[&[i8]],
+    ) -> bool {
+        if self.has_texture(key) {
+            return true;
+        }
+        let Some(&base) = mips.first() else {
+            return false;
+        };
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(format.bytes_per_pixel()));
+        if expected != Some(base.len()) {
+            return false;
+        }
+        let pixels: Vec<u8> = base.iter().map(|&b| b as u8).collect();
+        self.sync_texture(TextureUpload {
+            key,
+            width,
+            height,
+            format,
+            pixels: &pixels,
+            generate_mipmaps: mips.len() > 1,
+        });
+        true
+    }
+
     /// Releases a previously uploaded texture from backend caches.
     fn release_texture(&mut self, texture_id: u32);
 
+    /// Retains only cached textures whose ID satisfies `live(id)` (used after VM GC).
+    fn retain_textures(&mut self, _live: &mut dyn FnMut(u32) -> bool) {}
+
     /// Renders one fixed-function primitive batch.
     fn draw(&mut self, state: &PipelineState3d, batch: &DrawBatch3d<'_>);
+
+    /// Renders a single immediate-mode batch directly into a VM-owned logical framebuffer
+    /// and optional IEEE-754 float-bit depth attachment (used by GLES 1.1 and Mascot Capsule).
+    ///
+    /// The default implementation bridges through `begin_target` / `draw` / `end_target`;
+    /// backends that support guest-owned depth attachments (such as `SoftwareRenderer3d`)
+    /// override this method to read and update `depth` in place.
+    fn draw_into(
+        &mut self,
+        surface: &mut Surface,
+        depth: Option<&mut [u32]>,
+        clip: Rect,
+        state: &PipelineState3d,
+        batch: &DrawBatch3d<'_>,
+    ) {
+        let (width, height) = surface.dimensions();
+        let target = RenderTarget3d::Offscreen {
+            key: ImageKey { id: 0, version: 0 },
+            width,
+            height,
+        };
+        self.begin_target(target, clip, depth.is_some(), Some(surface));
+        self.draw(state, batch);
+        self.end_target(Some(surface));
+    }
 
     /// Ends the active 3D pass, optionally resolving logical 1x pixels into `dst_logical`.
     fn end_target(&mut self, dst_logical: Option<&mut Surface>);

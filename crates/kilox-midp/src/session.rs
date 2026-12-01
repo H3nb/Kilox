@@ -828,6 +828,12 @@ impl HeadlessSession {
         self.load_records_from_storage(slot)
     }
 
+    /// Installs a host-provided 3D rendering backend shared by M3G, OpenGL ES 1.1,
+    /// and Mascot Capsule v3.
+    pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
+        self.scheduler.set_renderer_3d(renderer);
+    }
+
     /// Attaches a durable host storage backend, loading its committed state when
     /// present. The backend remains owned by this session until replaced or dropped.
     pub fn attach_record_storage(

@@ -416,6 +416,12 @@ impl MidletRuntime {
             .acknowledge_platform_request(sequence, accepted, self.finished())
     }
 
+    /// Installs a host-provided 3D rendering backend shared by M3G, OpenGL ES 1.1,
+    /// and Mascot Capsule v3.
+    pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
+        self.session.set_renderer_3d(renderer);
+    }
+
     /// Attaches a durable host record storage backend to this MIDlet session.
     pub fn attach_record_storage(
         &mut self,

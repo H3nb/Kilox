@@ -669,7 +669,7 @@ pub struct IntMachine {
     pub(super) ui: Option<ui::UiState>,
     pub(super) host_object_scope: u64,
     pub(super) m3g_runtime: Option<natives::m3g::M3gRuntime>,
-    pub(super) immediate_3d_renderer: Option<kilox_3d::SoftwareRenderer3d>,
+    pub(super) renderer_3d: Option<natives::Renderer3dSlot>,
 }
 
 impl PartialEq for IntMachine {
@@ -922,6 +922,31 @@ impl PartialEq for SchedulerMachine {
 }
 
 impl Eq for SchedulerMachine {}
+
+impl IntMachine {
+    /// Installs a host-provided 3D rendering backend shared by M3G, OpenGL ES 1.1,
+    /// and Mascot Capsule v3. Replaces any previously installed backend.
+    pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
+        self.renderer_3d = Some(natives::Renderer3dSlot::new(renderer));
+    }
+}
+
+impl SchedulerMachine {
+    /// Installs a host-provided 3D rendering backend shared by M3G, OpenGL ES 1.1,
+    /// and Mascot Capsule v3.
+    pub fn set_renderer_3d(&mut self, renderer: Box<dyn kilox_host::Renderer3d + Send>) {
+        self.engine.set_renderer_3d(renderer);
+    }
+
+    /// Transfers an installed host 3D backend across a checkpoint restore and
+    /// discards any stale backend caches.
+    pub fn preserve_renderer_3d_from(&mut self, previous: &mut Self) {
+        if let Some(mut renderer) = previous.engine.renderer_3d.take() {
+            renderer.invalidate_caches();
+            self.engine.renderer_3d = Some(renderer);
+        }
+    }
+}
 
 pub(super) fn reference_identity(value: Value) -> Option<ObjectId> {
     match value {

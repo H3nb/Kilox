@@ -4,12 +4,12 @@
 mod target;
 mod texture;
 
-use super::{LcduiFault, NativeId};
+use super::{LcduiFault, NativeId, Renderer3dSlot};
 use crate::execution::*;
-use kilox_3d::SoftwareRenderer3d;
 use kilox_host::{
     BlendEquation, BlendFactor, BlendFunc, CompareFunc, CullMode, DrawBatch3d, Light3d, LightKind,
-    Material3d, PipelineState3d, Point, PrimitiveKind, Rect, ShadingMode, Viewport3d, Winding,
+    Material3d, PipelineState3d, Point, PrimitiveKind, Rect, Renderer3d, ShadingMode, Viewport3d,
+    Winding,
 };
 
 pub(super) fn invoke(
@@ -162,16 +162,19 @@ fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionErro
 }
 
 fn draw(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionError> {
-    let mut renderer = machine.immediate_3d_renderer.take().unwrap_or_default();
-    let result = draw_with_renderer(machine, args, &mut renderer);
-    machine.immediate_3d_renderer = Some(renderer);
+    let mut renderer = machine
+        .renderer_3d
+        .take()
+        .unwrap_or_else(Renderer3dSlot::default_software);
+    let result = draw_with_renderer(machine, args, &mut *renderer);
+    machine.renderer_3d = Some(renderer);
     result
 }
 
 fn draw_with_renderer(
     machine: &mut IntMachine,
     args: &[Value],
-    renderer: &mut SoftwareRenderer3d,
+    renderer: &mut dyn Renderer3d,
 ) -> Result<bool, ExecutionError> {
     let Some(target) = target::Info::resolve(machine, args[0]) else {
         return Ok(false);

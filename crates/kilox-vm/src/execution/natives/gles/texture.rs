@@ -2,10 +2,9 @@
 
 use super::{array_index, float_array, floats, integer, reserved};
 use crate::execution::{ExecutionError, IntMachine, ObjectBody, ObjectId, Value};
-use kilox_3d::SoftwareRenderer3d;
 use kilox_host::{
-    FilterMode, ImageKey, PipelineState3d, TexEnvMode, TextureCoords3d, TextureFormat3d,
-    TextureUnitState, WrapMode, MAX_TEX_UNITS,
+    FilterMode, ImageKey, PipelineState3d, Renderer3d, TexEnvMode, TextureCoords3d,
+    TextureFormat3d, TextureUnitState, WrapMode, MAX_TEX_UNITS,
 };
 
 const MAX_LEVELS: usize = 11;
@@ -43,7 +42,7 @@ pub(super) fn prepare(
     machine: &IntMachine,
     value: Value,
     count: usize,
-    renderer: &mut SoftwareRenderer3d,
+    renderer: &mut dyn Renderer3d,
     pipeline: &mut PipelineState3d,
 ) -> Result<[Option<Coordinates>; MAX_TEX_UNITS], ExecutionError> {
     let mut coords = [None, None];
@@ -84,7 +83,7 @@ pub(super) fn prepare(
         };
         if cached_id.is_none() {
             // These reserved slots have no stable guest-to-renderer identity.
-            renderer.retain_textures(|old| old != id);
+            renderer.retain_textures(&mut |old| old != id);
         }
         if !renderer.has_texture(key) {
             let format = match format {

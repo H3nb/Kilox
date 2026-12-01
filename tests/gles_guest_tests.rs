@@ -84,3 +84,87 @@ fn nio_views_and_egl_gles_framebuffer_survive_restore() {
         restored.checkpoint().unwrap()
     );
 }
+
+#[test]
+fn custom_host_renderer_3d_receives_gles_draws() {
+    use kilox::host::{
+        Clear3d, DrawBatch3d, ImageKey, PipelineState3d, Rect, RenderTarget3d, Renderer3d,
+        TextureFormat3d, TextureUpload, Viewport3d,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    struct CountingRenderer3d {
+        draw_into_calls: Arc<AtomicUsize>,
+        texture_level_uploads: Arc<AtomicUsize>,
+    }
+
+    impl Renderer3d for CountingRenderer3d {
+        fn begin_target(
+            &mut self,
+            _target: RenderTarget3d,
+            _clip: Rect,
+            _depth_enabled: bool,
+            _initial_color: Option<&Surface>,
+        ) {
+        }
+
+        fn clear(&mut self, _clear: Clear3d<'_>, _viewport: Viewport3d, _scissor: Option<Rect>) {}
+
+        fn sync_texture(&mut self, _upload: TextureUpload<'_>) {}
+
+        fn sync_texture_levels(
+            &mut self,
+            _key: ImageKey,
+            _dimensions: (u32, u32),
+            _format: TextureFormat3d,
+            mips: &[&[i8]],
+        ) -> bool {
+            self.texture_level_uploads.fetch_add(1, Ordering::Relaxed);
+            !mips.is_empty()
+        }
+
+        fn release_texture(&mut self, _texture_id: u32) {}
+
+        fn draw(&mut self, _state: &PipelineState3d, _batch: &DrawBatch3d<'_>) {}
+
+        fn draw_into(
+            &mut self,
+            _surface: &mut Surface,
+            _depth: Option<&mut [u32]>,
+            _clip: Rect,
+            _state: &PipelineState3d,
+            _batch: &DrawBatch3d<'_>,
+        ) {
+            self.draw_into_calls.fetch_add(1, Ordering::Relaxed);
+        }
+
+        fn end_target(&mut self, _dst_logical: Option<&mut Surface>) {}
+
+        fn invalidate_caches(&mut self) {}
+    }
+
+    let draw_into_calls = Arc::new(AtomicUsize::new(0));
+    let texture_level_uploads = Arc::new(AtomicUsize::new(0));
+    let mut rt = runtime();
+    rt.set_renderer_3d(Box::new(CountingRenderer3d {
+        draw_into_calls: Arc::clone(&draw_into_calls),
+        texture_level_uploads: Arc::clone(&texture_level_uploads),
+    }));
+    assert_eq!(rt.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    rt.request_start().unwrap();
+    let result = rt.drive(5_000_000, 100_000);
+    assert_eq!(
+        result,
+        Ok(SchedulerRunStop::Complete),
+        "{:?}",
+        last_runtime_error_detail()
+    );
+    assert!(
+        draw_into_calls.load(Ordering::Relaxed) > 0,
+        "expected host-injected Renderer3d::draw_into to be called by GLES"
+    );
+    let _ = texture_level_uploads;
+}
