@@ -224,18 +224,11 @@ fn rms_scheduler_checkpoints_reject_other_midlet_heap_profiles() {
     }
 
     let mut combined_program = program.clone();
-    layer_sprite::register_classes(&mut combined_program.class_environment, true);
-    layer_sprite::install_fields(
-        &mut combined_program.class_environment,
-        &mut combined_program.fields,
-    )
-    .unwrap();
     http_connection::register_classes(&mut combined_program.class_environment);
     rms_binding::register_classes(&mut combined_program.class_environment);
     rms_enumeration::register_classes(&mut combined_program.class_environment);
     let combined_features = HeapFeatures::of(&combined_program);
     assert!(combined_features.rms_enumerations);
-    assert!(combined_features.sprite_collisions);
     assert!(combined_features.lcdui);
     assert_eq!(
         combined_features.runtime(),
@@ -303,31 +296,7 @@ fn seed_combined_checkpoint_objects(machine: &mut SchedulerMachine) {
         },
     );
 
-    let sprite = machine.engine.allocate_object(ClassId::Sprite).unwrap();
-    let program = &machine.engine.program;
-    let object = heap_object_mut(&mut machine.engine.objects, sprite).unwrap();
-    for (owner, name, value) in [
-        (ClassId::Layer, b"vm$layerWidth".as_slice(), Value::Int(1)),
-        (ClassId::Layer, b"vm$layerHeight", Value::Int(1)),
-        (ClassId::Layer, b"vm$layerVisible", Value::Int(1)),
-        (ClassId::Sprite, b"vm$spriteFrameWidth", Value::Int(1)),
-        (ClassId::Sprite, b"vm$spriteFrameHeight", Value::Int(1)),
-        (ClassId::Sprite, b"vm$spriteRawFrameCount", Value::Int(1)),
-        (ClassId::Sprite, b"vm$spriteFrame", Value::Int(0)),
-        (ClassId::Sprite, b"vm$spriteRefX", Value::Int(0)),
-        (ClassId::Sprite, b"vm$spriteRefY", Value::Int(0)),
-        (ClassId::Sprite, b"vm$spriteTransform", Value::Int(0)),
-        (ClassId::Sprite, b"vm$spriteCollisionX", Value::Int(0)),
-        (ClassId::Sprite, b"vm$spriteCollisionY", Value::Int(0)),
-        (ClassId::Sprite, b"vm$spriteCollisionWidth", Value::Int(1)),
-        (ClassId::Sprite, b"vm$spriteCollisionHeight", Value::Int(1)),
-        (ClassId::Sprite, b"vm$spriteImage", Value::Object(image)),
-        (ClassId::Sprite, b"vm$spriteSequence", Value::Null),
-    ] {
-        set_checkpoint_instance_field(program, object, owner, name, value);
-    }
-    object.construction_complete = true;
-
+    let _ = image;
     let enumeration = rms_enumeration::checkpoint_test_state(store);
     push_checkpoint_object(
         machine,
@@ -351,31 +320,6 @@ fn push_checkpoint_object(
     });
     machine.engine.consume_object_id(id);
     id
-}
-
-fn set_checkpoint_instance_field(
-    program: &IntProgram,
-    object: &mut ObjectRecord,
-    owner: ClassId,
-    name: &[u8],
-    value: Value,
-) {
-    let id = program
-        .class_environment
-        .class(owner)
-        .unwrap()
-        .declared_fields
-        .iter()
-        .copied()
-        .find(|id| {
-            program
-                .fields
-                .get(*id)
-                .is_some_and(|field| field.name == name && !field.is_static)
-        })
-        .unwrap();
-    let slot = program.fields[id].slot;
-    object.instance_fields_mut().unwrap()[slot] = value;
 }
 
 fn rms_checkpoint_program(with_midlet: bool) -> IntProgram {
@@ -718,23 +662,6 @@ fn optional_random_bootstrap_keeps_existing_typed_array_identity() {
 }
 
 #[test]
-fn layer_sprite_typed_arrays_preserve_existing_component_identity() {
-    let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
-    layer_sprite::register_classes(&mut environment, true);
-    environment.enable_typed_arrays();
-
-    let user_array = environment.reference_array_of(ClassId::User(0)).unwrap();
-    let layer_array = environment.reference_array_of(ClassId::Layer).unwrap();
-    let sprite_array = environment.reference_array_of(ClassId::Sprite).unwrap();
-    assert_eq!(user_array, ClassId::TypedArray(20));
-    assert_eq!(layer_array, ClassId::TypedArray(27));
-    assert_eq!(sprite_array, ClassId::TypedArray(28));
-    assert_eq!(class_tag(user_array), 0x0214);
-    assert_eq!(class_tag(layer_array), 0x021b);
-    assert_eq!(class_tag(sprite_array), 0x021c);
-}
-
-#[test]
 fn platform_request_and_gcf_share_one_connection_not_found_exception() {
     let fixture = include_bytes!("../../tests/fixtures/compiled/PlatformRequestMidlet.class");
     let with_gcf = parse_class(fixture).unwrap();
@@ -770,8 +697,12 @@ fn sprite_reference_keeps_unrelated_display_bootstrap_dormant() {
     )
     .unwrap();
     let environment = &program.class_environment;
-    assert!(environment.class(ClassId::Layer).is_some());
-    assert!(environment.class(ClassId::Sprite).is_some());
+    assert!(environment
+        .by_name
+        .contains_key(b"javax/microedition/lcdui/game/Layer".as_slice()));
+    assert!(environment
+        .by_name
+        .contains_key(b"javax/microedition/lcdui/game/Sprite".as_slice()));
     for class in [
         ClassId::Display,
         ClassId::Displayable,

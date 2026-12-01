@@ -2316,19 +2316,6 @@ impl IntMachine {
                 scheduler.as_ref().map(|c| c.thread_id),
             );
         }
-        if let Op::LayerSpriteInit(init) = instruction.op {
-            return layer_sprite::execute_init(self, current, init, instruction.pc, owns_monitor);
-        }
-        if let Op::LayerSprite(call) = instruction.op {
-            return layer_sprite::execute_call(
-                self,
-                current,
-                call,
-                instruction.pc,
-                owns_monitor,
-                scheduler.as_ref().map(|context| context.thread_id),
-            );
-        }
         if let Op::Form(call) = instruction.op {
             return self.step_form(current, call, instruction.pc, owns_monitor);
         }

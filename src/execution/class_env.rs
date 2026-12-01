@@ -472,8 +472,6 @@ impl ClassEnvironment {
                                 | ClassId::BoxedByte
                                 | ClassId::PrintStream
                                 | ClassId::System
-                                | ClassId::Layer
-                                | ClassId::Sprite
                         )
                 })
                 .chain(number_format_exception)
@@ -525,11 +523,6 @@ impl ClassEnvironment {
                     self.bootstrap
                         .iter()
                         .filter(|class| reference::is_class(class.id)),
-                )
-                .chain(
-                    self.bootstrap
-                        .iter()
-                        .filter(|class| matches!(class.id, ClassId::Layer | ClassId::Sprite)),
                 )
         {
             if component.id == ClassId::Object || is_array_class(component.id) {

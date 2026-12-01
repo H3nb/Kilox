@@ -101,8 +101,6 @@ pub(super) fn build_class_environment_with_guest_count(
     } else {
         (false, false, false, false)
     };
-    let layer_referenced = layer_sprite::references_layer(class_files);
-    let sprite_referenced = layer_sprite::references_sprite(class_files);
     if midlet
         && (command_referenced
             || form_referenced
@@ -131,9 +129,6 @@ pub(super) fn build_class_environment_with_guest_count(
         if lists {
             list::register_class(&mut environment);
         }
-    }
-    if layer_referenced || sprite_referenced {
-        layer_sprite::register_classes(&mut environment, sprite_referenced);
     }
     if midlet {
         environment.enable_midlet();
@@ -602,7 +597,6 @@ pub(super) fn build_class_environment_with_guest_count(
     )?;
     writer::install_lock(&mut environment, &mut fields)?;
     reference::install_field(&mut environment, &mut fields)?;
-    layer_sprite::install_fields(&mut environment, &mut fields)?;
     let thread_referenced = java_thread::thread_class_referenced_in_bundle(class_files)
         || environment
             .users
@@ -2288,7 +2282,6 @@ fn prepare_bundle_program_inner(
                                         | ClassId::WeakReference
                                         | ClassId::PcmPlayer
                                         | ClassId::Display
-                                        | ClassId::Sprite
                                         | ClassId::Form
                                         | ClassId::StringItem
                                         | ClassId::TextField
@@ -2690,9 +2683,6 @@ pub(super) fn enqueue_bundle_method(
     }
     if owner == ClassId::GameCanvas {
         return game_canvas_binding::enqueue_builtin(owner, member_index, queue, pc);
-    }
-    if layer_sprite::is_class(owner) {
-        return layer_sprite::enqueue_builtin(owner, member_index, queue, pc);
     }
     if form_binding::is_class(owner) {
         return form_binding::enqueue_builtin(owner, member_index, queue, pc);

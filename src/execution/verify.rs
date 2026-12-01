@@ -915,14 +915,6 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::LayerSprite(call) => {
-                    layer_sprite::verify_op(call, self, &mut out, instruction.pc, environment)?;
-                    vec![index + 1]
-                }
-                Op::LayerSpriteInit(init) => {
-                    layer_sprite::verify_init(init, self, &mut out, instruction.pc, environment)?;
-                    vec![index + 1]
-                }
                 Op::Form(call) => {
                     let (name, descriptor) = call.signature();
                     let parameters = call.parameters(environment).ok_or_else(|| {
@@ -2418,8 +2410,6 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::User(_) => Some(ClassId::Object),
         ClassId::Canvas => Some(ClassId::Displayable),
         ClassId::GameCanvas => Some(ClassId::Canvas),
-        ClassId::Layer => Some(ClassId::Object),
-        ClassId::Sprite => Some(ClassId::Layer),
         ClassId::Screen => Some(ClassId::Displayable),
         ClassId::Form | ClassId::List => Some(ClassId::Screen),
         ClassId::Item => Some(ClassId::Object),
@@ -2536,8 +2526,6 @@ pub(super) fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassI
         b"javax/microedition/lcdui/Image" => Some(ClassId::Image),
         b"javax/microedition/lcdui/Graphics" => Some(ClassId::Graphics),
         b"javax/microedition/lcdui/Font" => Some(ClassId::Font),
-        layer_sprite::LAYER_NAME => Some(ClassId::Layer),
-        layer_sprite::SPRITE_NAME => Some(ClassId::Sprite),
         b"java/lang/StringIndexOutOfBoundsException" => {
             Some(ClassId::StringIndexOutOfBoundsException)
         }
@@ -2627,8 +2615,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::Displayable
         | ClassId::Canvas
         | ClassId::GameCanvas
-        | ClassId::Layer
-        | ClassId::Sprite
         | ClassId::Screen
         | ClassId::Form
         | ClassId::Item
@@ -2965,8 +2951,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Displayable => Some("javax.microedition.lcdui.Displayable"),
         ClassId::Canvas => Some("javax.microedition.lcdui.Canvas"),
         ClassId::GameCanvas => Some("javax.microedition.lcdui.game.GameCanvas"),
-        ClassId::Layer => Some("javax.microedition.lcdui.game.Layer"),
-        ClassId::Sprite => Some("javax.microedition.lcdui.game.Sprite"),
         ClassId::Screen => Some("javax.microedition.lcdui.Screen"),
         ClassId::Form => Some("javax.microedition.lcdui.Form"),
         ClassId::Item => Some("javax.microedition.lcdui.Item"),

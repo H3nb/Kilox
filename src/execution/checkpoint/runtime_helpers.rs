@@ -260,8 +260,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::Displayable => 21,
         ClassId::Canvas => 22,
         ClassId::GameCanvas => 40,
-        ClassId::Layer => 113,
-        ClassId::Sprite => 114,
         ClassId::Form => 41,
         ClassId::StringItem => 42,
         ClassId::TextField => 43,
@@ -529,17 +527,6 @@ pub(in crate::execution) fn class_from_tag(
             .class(ClassId::GameCanvas)
             .map(|_| ClassId::GameCanvas)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        113 | 114 => {
-            let class = if tag == 113 {
-                ClassId::Layer
-            } else {
-                ClassId::Sprite
-            };
-            environment
-                .class(class)
-                .map(|_| class)
-                .ok_or(CheckpointError::InvalidObjectGraph)
-        }
         41..=43 | 45..=47 => {
             let class = match tag {
                 41 => ClassId::Form,

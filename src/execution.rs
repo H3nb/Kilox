@@ -32,7 +32,6 @@ mod http_connection;
 mod image_stream;
 mod input_stream_reader;
 mod java_thread;
-mod layer_sprite;
 mod lcdui;
 mod list;
 mod math;
@@ -64,7 +63,6 @@ use class_reflection::ClassCall;
 use command::{CommandCall, CommandConstructor};
 use game_canvas_binding::GameCanvasCall;
 use java_thread::{ThreadCall, ThreadConstructor};
-use layer_sprite::{Call as LayerSpriteCall, Init as LayerSpriteInit};
 #[cfg(feature = "legacy-checkpoint")]
 use lcdui::is_lcdui_class;
 use lcdui::{is_lcdui_object_class, LcduiCall, LcduiFault};

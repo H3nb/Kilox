@@ -31,11 +31,6 @@ pub(in crate::execution) fn checkpoint_method_limit(program: &IntProgram) -> usi
         } else {
             0
         }
-        + if layer_sprite::uses(program) {
-            layer_sprite::METHOD_ALLOWANCE
-        } else {
-            0
-        }
         + if command::uses(program) {
             command::METHOD_ALLOWANCE + ui::COMMAND_METHOD_ALLOWANCE
         } else {
@@ -200,7 +195,6 @@ pub(in crate::execution) fn validate_checkpoint_state(
             || command::resumable_frame(method)
             || form_binding::resumable_frame(method)
             || game_canvas_binding::resumable_frame(method)
-            || layer_sprite::resumable_frame(method)
             || java_thread::resumable_frame(method)
             || rms_enumeration::resumable_frame(method))
             || method.constructor
@@ -708,7 +702,6 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
                 || command::resumable_frame(method)
                 || form_binding::resumable_frame(method)
                 || game_canvas_binding::resumable_frame(method)
-                || layer_sprite::resumable_frame(method)
                 || java_thread::resumable_frame(method)
                 || timer::resumable_frame(method)
                 || media::generated(method)
@@ -1319,7 +1312,6 @@ pub(in crate::execution) fn validate_throwable_trace(
             && method.owner != ClassId::PrintStream
             && !string_buffer::generated(method)
             && !game_canvas_binding::generated(method)
-            && !layer_sprite::generated(method)
             && !java_thread::generated(method)
             && !timer::resumable_frame(method)
             && !media::generated(method)
@@ -1486,11 +1478,6 @@ pub(in crate::execution) fn validate_throwable_trace(
                 Op::GameCanvas(call) => call.can_throw(object_class),
                 _ => false,
             };
-            let implicit_layer_sprite_fault = match instruction.op {
-                Op::LayerSprite(call) => call.can_throw(object_class),
-                Op::LayerSpriteInit(init) => init.can_throw(object_class),
-                _ => false,
-            };
             let implicit_copy_fault = instruction.op == Op::ArrayCopy
                 && matches!(
                     object_class,
@@ -1505,7 +1492,6 @@ pub(in crate::execution) fn validate_throwable_trace(
                 && !implicit_io_fault
                 && !implicit_interface_fault
                 && !implicit_game_canvas_fault
-                && !implicit_layer_sprite_fault
                 && !form_fault
                 && !implicit_copy_fault
                 && !implicit_lcdui_fault
@@ -1887,9 +1873,6 @@ pub(in crate::execution) fn validate_object_graph(
                 .get(field.slot)
                 .ok_or(CheckpointError::InvalidObjectGraph)?;
             validate_field_value(value, field, program, objects)?;
-        }
-        if !layer_sprite::validate_object(program, object, objects) {
-            return Err(CheckpointError::InvalidObjectGraph);
         }
         if program.class_environment.is_throwable(object.class) {
             let trace = object

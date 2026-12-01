@@ -225,7 +225,24 @@ public class TiledLayer extends Layer {
             this.animatedCount = 0;
         }
 
-        nativeSetLayerSize(this, this.columns * tileWidth, this.rows * tileHeight);
+        setWidthImpl(this.columns * tileWidth);
+        setHeightImpl(this.rows * tileHeight);
+    }
+
+    int resolvedTile(int col, int row) {
+        int tile = this.cells[row * this.columns + col];
+        if (tile < 0) {
+            tile = this.animatedTiles[-tile - 1];
+        }
+        return tile;
+    }
+
+    Image tileImage() {
+        return this.image;
+    }
+
+    int tileColsInImage() {
+        return this.colsInImage;
     }
 
     private int animatedSlot(int animatedTileIndex) {
@@ -255,6 +272,4 @@ public class TiledLayer extends Layer {
         }
         return q;
     }
-
-    private static native void nativeSetLayerSize(Layer layer, int width, int height);
 }

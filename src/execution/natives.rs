@@ -17,7 +17,6 @@ use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NativeId {
-    TiledLayerSetSize,
     RuntimeFreeMemory,
     RuntimeTotalMemory,
     NokiaCreateImage,
@@ -69,11 +68,6 @@ impl NativeId {
         const MASCOT_TEXTURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Texture";
         const MASCOT_FIGURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Figure";
         match (owner, name, descriptor) {
-            (
-                b"javax/microedition/lcdui/game/TiledLayer",
-                b"nativeSetLayerSize",
-                b"(Ljavax/microedition/lcdui/game/Layer;II)V",
-            ) => Some(Self::TiledLayerSetSize),
             (b"java/lang/Runtime", b"freeMemory", b"()J") => Some(Self::RuntimeFreeMemory),
             (b"java/lang/Runtime", b"totalMemory", b"()J") => Some(Self::RuntimeTotalMemory),
             (
@@ -183,8 +177,7 @@ impl NativeId {
 
     pub(super) fn result(self) -> Option<ValueType> {
         match self {
-            Self::TiledLayerSetSize
-            | Self::NokiaSetArgbColor
+            Self::NokiaSetArgbColor
             | Self::NokiaDrawImage
             | Self::NokiaDrawTriangle
             | Self::NokiaFillPolygon
@@ -335,7 +328,6 @@ pub(super) fn invoke(
         | NativeId::MascotDraw
         | NativeId::MascotLoadFigure
         | NativeId::MascotDrawFigure => mascot::invoke(id, machine, frame_index),
-        NativeId::TiledLayerSetSize => invoke_tiled_layer_set_size(machine, frame_index),
         NativeId::RuntimeTotalMemory => Ok(Some(Value::Long(total_memory_bytes(machine)))),
         NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(free_memory_bytes(machine)))),
         NativeId::NokiaCreateImage => nokia::create_image(machine, frame_index),
@@ -410,39 +402,6 @@ pub(super) fn invoke(
     }
 }
 
-fn invoke_tiled_layer_set_size(
-    machine: &mut IntMachine,
-    frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
-    let locals = &machine.frames[frame_index].locals;
-    let Some(Value::Object(layer_id)) = locals.first().copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let Some(Value::Int(width)) = locals.get(1).copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-    let Some(Value::Int(height)) = locals.get(2).copied().flatten() else {
-        return Err(ExecutionError::InvalidHeapState.into());
-    };
-
-    let width_slot = field_slot(&machine.program, ClassId::Layer, b"vm$layerWidth")
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    let height_slot = field_slot(&machine.program, ClassId::Layer, b"vm$layerHeight")
-        .ok_or(ExecutionError::InvalidHeapState)?;
-
-    let object =
-        heap_object_mut(&mut machine.objects, layer_id).ok_or(ExecutionError::InvalidHeapState)?;
-    let fields = object
-        .instance_fields_mut()
-        .ok_or(ExecutionError::InvalidHeapState)?;
-    if width_slot >= fields.len() || height_slot >= fields.len() {
-        return Err(ExecutionError::InvalidHeapState.into());
-    }
-    fields[width_slot] = Value::Int(width);
-    fields[height_slot] = Value::Int(height);
-    Ok(None)
-}
-
 fn invoke_nokia_set_lights(
     machine: &mut IntMachine,
     frame_index: usize,
@@ -501,14 +460,6 @@ pub(super) fn device_backlight_level(program: &IntProgram, statics: &[Value]) ->
         Value::Int(encoded) if (1..=101).contains(encoded) => Some((*encoded - 1) as u8),
         _ => None,
     }
-}
-
-fn field_slot(program: &IntProgram, owner: ClassId, name: &[u8]) -> Option<usize> {
-    program
-        .fields
-        .iter()
-        .find(|field| !field.is_static && field.owner == owner && field.name == name)
-        .map(|field| field.slot)
 }
 
 fn total_memory_bytes(machine: &IntMachine) -> i64 {

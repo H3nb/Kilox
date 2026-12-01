@@ -204,7 +204,7 @@ pub(in crate::execution) fn uses_reference_checks(program: &IntProgram) -> bool 
 }
 
 pub(in crate::execution) fn uses_lcdui(program: &IntProgram) -> bool {
-    layer_sprite::uses(program)
+    uses_sprite(program)
         || game_canvas_binding::uses(program)
         || form::uses_choice(program)
         || form::uses_alerts(program)
@@ -383,7 +383,7 @@ impl HeapFeatures {
             timers: timer::uses(program),
             device_lights: natives::uses_device_lights(program),
             media: media::uses(program),
-            sprite_collisions: layer_sprite::uses_sprite(program),
+            sprite_collisions: uses_sprite(program),
         }
     }
     pub(in crate::execution) fn format(self) -> u16 {
@@ -595,7 +595,7 @@ pub(in crate::execution) fn scheduler_runtime_version(
         };
     }
     if http_connection::uses(program) {
-        return if layer_sprite::uses_sprite(program) {
+        return if uses_sprite(program) {
             if program.class_environment.class(ClassId::Midlet).is_some() {
                 SCHEDULER_SPRITE_COLLISION_HTTP_MIDLET_RUNTIME_VERSION
             } else {
@@ -607,7 +607,7 @@ pub(in crate::execution) fn scheduler_runtime_version(
             SCHEDULER_HTTP_RUNTIME_VERSION
         };
     }
-    if layer_sprite::uses_sprite(program) {
+    if uses_sprite(program) {
         return SCHEDULER_SPRITE_COLLISION_RUNTIME_VERSION;
     }
     let package_input = program
@@ -666,7 +666,7 @@ pub(in crate::execution) fn scheduler_runtime_version_for_profile(
             SCHEDULER_RMS_ENUMERATION_RUNTIME_VERSION
         };
     }
-    if layer_sprite::uses_sprite(program) {
+    if uses_sprite(program) {
         return match (http_connection::uses(program), profile) {
             (true, MidletHeapProfile::Expanded) => {
                 SCHEDULER_SPRITE_COLLISION_HTTP_EXPANDED_MIDLET_RUNTIME_VERSION
@@ -817,4 +817,12 @@ pub(in crate::execution) fn scheduler_preparation_mode(program: &IntProgram) -> 
     } else {
         CHECKPOINT_SCHEDULER_PREPARATION_MODE
     }
+}
+
+fn uses_sprite(program: &IntProgram) -> bool {
+    program
+        .class_environment
+        .users
+        .iter()
+        .any(|c| c.name == b"javax/microedition/lcdui/game/Sprite")
 }
