@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Synchronous LCDUI image bindings on the VM-owned heap.
 
+#[cfg(feature = "legacy-checkpoint")]
+use super::HeapDecodeBudget;
 #[cfg(test)]
 use super::LARGE_MIDLET_HEAP_OBJECT_RECORDS;
 use super::{
     heap_object, object_index, ClassEnvironment, ClassId, ExecutionError, GraphicsTarget,
-    HeapDecodeBudget, IntMachine, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
+    IntMachine, ObjectBody, ObjectId, ObjectRecord, Value, ValueType,
 };
 use crate::graphics::{
     image::{ImageRegionCopyError, PngDecodeError, RasterImage, MAX_ENCODED_PNG_BYTES},
@@ -1311,6 +1313,7 @@ impl IntMachine {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode_body(
     writer: &mut super::CheckpointWriter,
     body: &ObjectBody,
@@ -1376,6 +1379,7 @@ pub(super) fn encode_body(
     Ok(())
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode_body(
     reader: &mut super::CheckpointReader<'_>,
     class: ClassId,

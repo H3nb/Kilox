@@ -465,6 +465,7 @@ impl IntMachine {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode(
     writer: &mut CheckpointWriter,
     group: &ChoiceGroupState,
@@ -475,6 +476,7 @@ pub(super) fn encode(
     encode_instance_fields(writer, &group.item.fields)
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode_choices(
     writer: &mut CheckpointWriter,
     choices: &State,
@@ -491,6 +493,7 @@ pub(super) fn encode_choices(
     Ok(())
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     field_limit: usize,
@@ -511,10 +514,12 @@ pub(super) fn decode(
     }))
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn optional(id: ObjectId) -> Option<ObjectId> {
     (id.0 != 0).then_some(id)
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode_choices(reader: &mut CheckpointReader<'_>) -> Result<State, CheckpointError> {
     let kind = ChoiceGroupKind::from_int(reader.i32()?).ok_or(CheckpointError::InvalidEncoding)?;
     let fit = reader.i32()?;

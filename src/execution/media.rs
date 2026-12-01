@@ -9,7 +9,9 @@ mod wave;
 
 use super::{byte_io::integer, *};
 use events::Kind;
-pub(super) use player::{decode, encode, Player};
+pub(super) use player::Player;
+#[cfg(feature = "legacy-checkpoint")]
+pub(super) use player::{decode, encode};
 use player::{MediaClip, Phase};
 
 const MANAGER: ClassId = ClassId::MediaManager;

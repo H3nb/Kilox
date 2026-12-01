@@ -244,6 +244,7 @@ impl Player {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(in crate::execution) fn encode(
     writer: &mut CheckpointWriter,
     player: &Player,
@@ -278,6 +279,7 @@ pub(in crate::execution) fn encode(
     Ok(())
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(in crate::execution) fn decode(
     reader: &mut CheckpointReader<'_>,
     budget: &mut usize,

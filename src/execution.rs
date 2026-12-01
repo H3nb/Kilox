@@ -68,7 +68,9 @@ use command::{CommandCall, CommandConstructor};
 use game_canvas_binding::GameCanvasCall;
 use java_thread::{ThreadCall, ThreadConstructor};
 use layer_sprite::{Call as LayerSpriteCall, Init as LayerSpriteInit};
-use lcdui::{is_lcdui_class, is_lcdui_object_class, LcduiCall, LcduiFault};
+#[cfg(feature = "legacy-checkpoint")]
+use lcdui::is_lcdui_class;
+use lcdui::{is_lcdui_object_class, LcduiCall, LcduiFault};
 use math::MathCall;
 pub use media::{PlayingAudio, PlayingMidi};
 pub(crate) use rms::{RmsMutation, RmsServiceError};

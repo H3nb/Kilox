@@ -2,7 +2,9 @@
 use std::{borrow::Cow, sync::Arc};
 
 use super::{byte_input::Call, byte_io::integer, *};
-use crate::archive::{MAX_ENTRY_BYTES, MAX_NAME_BYTES};
+use crate::archive::MAX_ENTRY_BYTES;
+#[cfg(feature = "legacy-checkpoint")]
+use crate::archive::MAX_NAME_BYTES;
 
 pub(super) const NAME: &[u8] = b"org/kilox/internal/PackageInputStream";
 
@@ -26,6 +28,7 @@ impl State {
             && self.mark <= self.length
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     pub(super) fn encode(&self, writer: &mut CheckpointWriter) -> Result<(), CheckpointError> {
         writer.u16(self.path.len())?;
         writer.push(self.path.as_bytes())?;
@@ -34,6 +37,7 @@ impl State {
         writer.u32(self.mark)
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<Self, CheckpointError> {
         let size = bounded_count(reader.u16()?, MAX_NAME_BYTES)?;
         let name = std::str::from_utf8(reader.take(size)?)

@@ -1853,6 +1853,7 @@ pub(super) fn shift_heap_ids(state: &mut State) {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode(writer: &mut CheckpointWriter, state: &State) -> Result<(), CheckpointError> {
     writer.object_id(state.store)?;
     encode_optional_object(writer, state.filter)?;
@@ -1892,6 +1893,7 @@ pub(super) fn encode(writer: &mut CheckpointWriter, state: &State) -> Result<(),
     Ok(())
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     budget: &mut HeapDecodeBudget,
@@ -1984,6 +1986,7 @@ pub(super) fn decode(
     Ok(state)
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn decode_bool(reader: &mut CheckpointReader<'_>) -> Result<bool, CheckpointError> {
     match reader.u8()? {
         0 => Ok(false),
@@ -1992,6 +1995,7 @@ fn decode_bool(reader: &mut CheckpointReader<'_>) -> Result<bool, CheckpointErro
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn encode_optional_object(
     writer: &mut CheckpointWriter,
     value: Option<ObjectId>,
@@ -2005,6 +2009,7 @@ fn encode_optional_object(
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn decode_optional_object(
     reader: &mut CheckpointReader<'_>,
 ) -> Result<Option<ObjectId>, CheckpointError> {

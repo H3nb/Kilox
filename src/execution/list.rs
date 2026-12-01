@@ -275,6 +275,7 @@ pub(super) fn paint(
     Ok(())
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode(writer: &mut CheckpointWriter, state: &State) -> Result<(), CheckpointError> {
     writer.object_id(state.title.unwrap_or(ObjectId(0)))?;
     writer.u8(u8::from(state.implicit))?;
@@ -291,6 +292,7 @@ pub(super) fn encode(writer: &mut CheckpointWriter, state: &State) -> Result<(),
     encode_instance_fields(writer, &state.fields)
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     field_limit: usize,
@@ -328,6 +330,7 @@ pub(super) fn decode(
     }))
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn read_bool(reader: &mut CheckpointReader<'_>) -> Result<bool, CheckpointError> {
     match reader.u8()? {
         0 => Ok(false),

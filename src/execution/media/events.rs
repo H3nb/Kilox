@@ -78,6 +78,7 @@ impl Events {
             }));
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     pub fn encode(&self, writer: &mut CheckpointWriter) -> Result<(), CheckpointError> {
         writer.u8(self.listeners.len() as u8)?;
         for &listener in &self.listeners {
@@ -92,6 +93,7 @@ impl Events {
         writer.u64(self.active.unwrap_or(0))
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     pub fn decode(reader: &mut CheckpointReader<'_>) -> Result<Self, CheckpointError> {
         let count = bounded_count(usize::from(reader.u8()?), MAX_LISTENERS)?;
         let mut listeners = Vec::new();

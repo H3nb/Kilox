@@ -248,6 +248,7 @@ pub(super) fn fail_frames(program: &IntProgram, states: &mut States, frames: &[I
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode(
     writer: &mut CheckpointWriter,
     states: &States,
@@ -267,6 +268,7 @@ pub(super) fn encode(
     Ok(())
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     program: &IntProgram,

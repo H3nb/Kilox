@@ -94,13 +94,10 @@ pub(in crate::execution) const SCHEDULER_EXPLICIT_HEAP_RUNTIME_VERSION: u16 = 25
 pub(in crate::execution) const REFERENCE_CHECK_RUNTIME_VERSION: u16 = 13;
 pub(in crate::execution) const SCHEDULER_REFERENCE_CHECK_RUNTIME_VERSION: u16 = 24;
 pub(crate) const MAX_LCDUI_CHECKPOINT_BYTES: usize = 12 * 1024 * 1024;
-pub(in crate::execution) const MAX_CHECKPOINT_CLASS_BYTES: usize = 512 * 1024;
+// MAX_CHECKPOINT_CLASS_BYTES lives in checkpoint::runtime_helpers.
 pub(crate) const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
 pub(in crate::execution) const CHECKPOINT_FORMAT_VERSION: u16 = 7;
 pub(in crate::execution) const CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 7;
-pub(in crate::execution) const CHECKPOINT_REFERENCE_PREPARATION_MODE: u8 = 1;
-pub(in crate::execution) const CHECKPOINT_SCHEDULER_PREPARATION_MODE: u8 = 2;
-pub(in crate::execution) const CHECKPOINT_MIDLET_PREPARATION_MODE: u8 = 3;
 pub(in crate::execution) const SCHEDULER_CHECKPOINT_LEGACY_RUNTIME_VERSION: u16 = 7;
 pub(in crate::execution) const SCHEDULER_CHECKPOINT_REACTIVATION_RUNTIME_VERSION: u16 = 8;
 pub(in crate::execution) const SCHEDULER_CHECKPOINT_RUNTIME_SEMANTICS_VERSION: u16 = 9;
@@ -129,102 +126,8 @@ pub(in crate::execution) fn uses_session_service(
         .any(|instruction| instruction.op == Op::SessionCall(service))
 }
 
-pub(in crate::execution) fn uses_midlet_notifications(program: &IntProgram) -> bool {
-    program
-        .methods
-        .iter()
-        .flat_map(|method| &method.instructions)
-        .any(|instruction| matches!(instruction.op, Op::MidletNotify(..)))
-}
-
-pub(in crate::execution) fn uses_midlet_app_property(program: &IntProgram) -> bool {
-    program
-        .methods
-        .iter()
-        .flat_map(|method| &method.instructions)
-        .any(|instruction| matches!(instruction.op, Op::MidletAppProperty(..)))
-}
-
-pub(in crate::execution) fn uses_midlet_platform_request(program: &IntProgram) -> bool {
-    program
-        .methods
-        .iter()
-        .flat_map(|method| &method.instructions)
-        .any(|instruction| matches!(instruction.op, Op::MidletPlatformRequest(..)))
-}
-
-pub(in crate::execution) fn program_references_class(
-    program: &IntProgram,
-    matches: fn(ClassId) -> bool,
-) -> bool {
-    let matches_type = |value_type| match value_type {
-        ValueType::Reference(class) => matches(class),
-        _ => false,
-    };
-    program
-        .fields
-        .iter()
-        .any(|field| matches_type(field.value_type))
-        || program.methods.iter().any(|method| {
-            let matches_return = match method.return_type {
-                ReturnType::Reference(class) => matches(class),
-                _ => false,
-            };
-            matches(method.owner)
-                || method.parameters.iter().copied().any(matches_type)
-                || matches_return
-                || method
-                    .exception_handlers
-                    .iter()
-                    .any(|handler| handler.catch_class.is_some_and(matches))
-                || method
-                    .instructions
-                    .iter()
-                    .any(|instruction| match instruction.op {
-                        Op::AllocateObject(class)
-                        | Op::NewTypedArray(class)
-                        | Op::CheckCast(class)
-                        | Op::InstanceOf(class) => matches(class),
-                        Op::NewMultiArray {
-                            mut class,
-                            dimensions,
-                        } => {
-                            for _ in 0..dimensions {
-                                if matches(class) {
-                                    return true;
-                                }
-                                class = match program.class_environment.reference_component(class) {
-                                    Some(component) => component,
-                                    None => return false,
-                                };
-                            }
-                            false
-                        }
-                        Op::Media(call) => {
-                            call.operands().iter().copied().any(matches_type)
-                                || call
-                                    .result(&program.class_environment)
-                                    .is_some_and(matches_type)
-                        }
-                        Op::ClassCall(call) => {
-                            call.parameters().iter().copied().any(matches_type)
-                                || matches_type(call.result())
-                        }
-                        Op::RmsCall(call) => {
-                            call.parameters().iter().copied().any(matches_type)
-                                || call
-                                    .result(&program.class_environment)
-                                    .is_some_and(matches_type)
-                        }
-                        Op::RmsEnumeration(call) => {
-                            call.parameters().iter().copied().any(matches_type)
-                                || call.result().is_some_and(matches_type)
-                                || matches_type(call.receiver())
-                        }
-                        _ => false,
-                    })
-        })
-}
+// uses_midlet_*, program_references_class, and uses_strings live in
+// checkpoint::runtime_helpers (always compiled).
 
 pub(in crate::execution) fn uses_arraycopy(program: &IntProgram) -> bool {
     program_references_class(program, |class| class == ClassId::ArrayStoreException)
@@ -313,34 +216,7 @@ pub(in crate::execution) fn uses_lcdui(program: &IntProgram) -> bool {
             .any(|instruction| matches!(instruction.op, Op::Lcdui(_)))
 }
 
-pub(in crate::execution) fn uses_strings(program: &IntProgram) -> bool {
-    http_connection::uses(program)
-        || list::uses(program)
-        || media::uses_listeners(&program.class_environment)
-        || string_buffer::uses(program)
-        || form::uses_text(program)
-        || form::uses_choice(program)
-        || form::uses_alerts(program)
-        || program_references_class(program, |class| class == ClassId::String)
-        || program
-            .methods
-            .iter()
-            .flat_map(|m| &m.instructions)
-            .any(|i| {
-                matches!(
-                    i.op,
-                    Op::StringLiteral(_)
-                        | Op::MidletAppProperty(..)
-                        | Op::MidletPlatformRequest(..)
-                        | Op::StringCall(_)
-                        | Op::DoubleText(_)
-                        | Op::FloatText(_)
-                        | Op::SystemCall(SystemCall::GetProperty)
-                        | Op::StringInit(_)
-                )
-                    || matches!(i.op, Op::BoxedIntegral(call) if call.result() == ValueType::Reference(ClassId::String))
-            })
-}
+// uses_strings lives in checkpoint::runtime_helpers.
 
 pub(in crate::execution) fn uses_char_arrays(program: &IntProgram) -> bool {
     program_references_class(program, |class| class == ClassId::CharArray)

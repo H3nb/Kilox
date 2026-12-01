@@ -354,6 +354,7 @@ pub(super) fn allocation_need(
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode(
     writer: &mut CheckpointWriter,
     alert: &AlertState,
@@ -375,6 +376,7 @@ pub(super) fn encode(
     encode_instance_fields(writer, &alert.fields)
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     field_limit: usize,

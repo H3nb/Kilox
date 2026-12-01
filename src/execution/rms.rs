@@ -521,6 +521,7 @@ pub(super) fn record_read_allocation(
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode_body(
     writer: &mut CheckpointWriter,
     name: &str,
@@ -531,6 +532,7 @@ pub(super) fn encode_body(
     writer.u32(opens as usize)
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode_body(
     reader: &mut CheckpointReader<'_>,
 ) -> Result<ObjectBody, CheckpointError> {

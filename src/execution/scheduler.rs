@@ -1616,6 +1616,7 @@ impl SchedulerMachine {
     }
 
     /// Encode a bounded scheduler image at the current instruction boundary.
+    #[cfg(feature = "legacy-checkpoint")]
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
         if self.failure.is_some() || self.contexts.iter().any(|c| c.pending_sync_entry) {
             return Err(CheckpointError::UnsupportedState);
@@ -1647,12 +1648,32 @@ impl SchedulerMachine {
         encode_scheduler_checkpoint(self, identity)
     }
 
+    /// Returns `CheckpointError::UnsupportedFormatVersion` when compiled without the
+    /// `legacy-checkpoint` feature.
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
+        Err(CheckpointError::UnsupportedFormatVersion)
+    }
+
     /// Decode and validate the whole candidate before replacing any scheduler
     /// state. An invalid image leaves the target timeline unchanged.
     pub fn restore_checkpoint(&mut self, image: &[u8]) -> Result<(), CheckpointError> {
         self.restore_checkpoint_with_context(image, None, None, None, None)
     }
 
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    pub(crate) fn restore_checkpoint_with_context(
+        &mut self,
+        _image: &[u8],
+        _now_nanos: Option<u64>,
+        _records: Option<&crate::session::SessionRecords>,
+        _archive: Option<&PackageArchive<'_>>,
+        _provider: Option<&mut dyn HostIdentityProvider>,
+    ) -> Result<(), CheckpointError> {
+        Err(CheckpointError::UnsupportedFormatVersion)
+    }
+
+    #[cfg(feature = "legacy-checkpoint")]
     pub(crate) fn restore_checkpoint_with_context(
         &mut self,
         image: &[u8],

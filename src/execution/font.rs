@@ -100,10 +100,12 @@ impl FontSpec {
         BitmapFont::with_appearance(height, self.face == 32, self.style)
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     pub(super) fn encode(self, writer: &mut CheckpointWriter) -> Result<(), CheckpointError> {
         writer.push(&[self.face, self.style, self.size])
     }
 
+    #[cfg(feature = "legacy-checkpoint")]
     pub(super) fn decode(reader: &mut CheckpointReader<'_>) -> Result<Self, CheckpointError> {
         let face = i32::from(reader.u8()?);
         let style = i32::from(reader.u8()?);

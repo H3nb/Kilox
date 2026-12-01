@@ -1035,6 +1035,7 @@ impl IntMachine {
     }
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode(
     writer: &mut CheckpointWriter,
     body: &ObjectBody,
@@ -1090,6 +1091,7 @@ pub(super) fn encode(
     Ok(())
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     class: ClassId,

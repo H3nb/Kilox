@@ -14,5 +14,6 @@ pub use kilox_host::{presentation, surface};
 #[doc(hidden)]
 pub mod class_library;
 #[doc(hidden)]
+#[cfg_attr(not(feature = "legacy-checkpoint"), allow(dead_code))]
 pub mod execution;
 pub mod session;

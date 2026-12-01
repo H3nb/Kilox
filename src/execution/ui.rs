@@ -2698,6 +2698,7 @@ pub(super) struct CheckpointFeatures {
     pub(super) service_repaints: bool,
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn encode(
     writer: &mut CheckpointWriter,
     ui: &UiState,
@@ -2838,6 +2839,7 @@ pub(super) fn encode(
     Ok(())
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 fn boolean(reader: &mut CheckpointReader<'_>) -> Result<bool, CheckpointError> {
     match reader.u8()? {
         0 => Ok(false),
@@ -2845,6 +2847,7 @@ fn boolean(reader: &mut CheckpointReader<'_>) -> Result<bool, CheckpointError> {
         _ => Err(CheckpointError::InvalidEncoding),
     }
 }
+#[cfg(feature = "legacy-checkpoint")]
 fn optional_id(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, CheckpointError> {
     Ok(match reader.object_id()? {
         ObjectId(0) => None,
@@ -2852,6 +2855,7 @@ fn optional_id(reader: &mut CheckpointReader<'_>) -> Result<Option<ObjectId>, Ch
     })
 }
 
+#[cfg(feature = "legacy-checkpoint")]
 pub(super) fn decode(
     reader: &mut CheckpointReader<'_>,
     features: CheckpointFeatures,

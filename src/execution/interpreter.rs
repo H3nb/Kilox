@@ -891,6 +891,7 @@ impl IntMachine {
     /// Encode a bounded running state. Programs prepared from mutable parsed
     /// class models are intentionally executable but have no byte-bound image
     /// identity and therefore cannot be checkpointed.
+    #[cfg(feature = "legacy-checkpoint")]
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
         if self
             .pending_host_call
@@ -918,6 +919,13 @@ impl IntMachine {
         encode_checkpoint(self, identity)
     }
 
+    /// Returns `CheckpointError::UnsupportedFormatVersion` when compiled without the
+    /// `legacy-checkpoint` feature.
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
+        Err(CheckpointError::UnsupportedFormatVersion)
+    }
+
     /// Validate an image against this machine's immutable prepared program,
     /// build a complete candidate off to the side, then replace logical state
     /// in one commit. This convenience path restores only unbound images into
@@ -938,6 +946,16 @@ impl IntMachine {
         self.restore_checkpoint_inner(image, Some(provider))
     }
 
+    #[cfg(not(feature = "legacy-checkpoint"))]
+    pub(super) fn restore_checkpoint_inner(
+        &mut self,
+        _image: &[u8],
+        _provider: Option<&mut dyn HostIdentityProvider>,
+    ) -> Result<Option<HostRequest>, CheckpointError> {
+        Err(CheckpointError::UnsupportedFormatVersion)
+    }
+
+    #[cfg(feature = "legacy-checkpoint")]
     pub(super) fn restore_checkpoint_inner(
         &mut self,
         image: &[u8],

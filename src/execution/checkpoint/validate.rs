@@ -2142,74 +2142,8 @@ pub(in crate::execution) fn validate_field_value(
     validate_typed_value(value, field.value_type, program, objects)
 }
 
-pub(in crate::execution) fn validate_typed_value(
-    value: Value,
-    expected: ValueType,
-    program: &IntProgram,
-    objects: &[ObjectRecord],
-) -> Result<(), CheckpointError> {
-    validate_heap_reference(value, objects)?;
-    let matches = match (value, expected) {
-        (Value::Int(_), ValueType::Int) => true,
-        (Value::Long(_), ValueType::Long) => true,
-        (Value::Float(_), ValueType::Float) => true,
-        (Value::Double(_), ValueType::Double) => true,
-        (Value::Null, ValueType::Reference(_)) => true,
-        (Value::Object(id), ValueType::Reference(class)) => {
-            let actual = heap_object(objects, id)
-                .ok_or(CheckpointError::InvalidObjectGraph)?
-                .class;
-            program.class_environment.is_assignable(actual, class)
-        }
-        _ => false,
-    };
-    if matches {
-        Ok(())
-    } else {
-        Err(CheckpointError::InvalidObjectGraph)
-    }
-}
-
-pub(in crate::execution) fn validate_heap_reference(
-    value: Value,
-    objects: &[ObjectRecord],
-) -> Result<(), CheckpointError> {
-    match value {
-        Value::Int(_) | Value::Long(_) | Value::Float(_) | Value::Double(_) | Value::Null => Ok(()),
-        Value::Object(id) => match heap_object(objects, id) {
-            Some(object) if object.construction_complete => Ok(()),
-            _ => Err(CheckpointError::InvalidObjectGraph),
-        },
-        Value::UninitializedObject(_) => Err(CheckpointError::UnsupportedState),
-    }
-}
-
-pub(in crate::execution) fn is_prepared_callback(method: &MethodProgram) -> bool {
-    (matches!(method.owner, ClassId::User(_))
-        || method.owner == ClassId::Canvas
-            && ui::is_canvas_callback((method.name.as_slice(), method.descriptor.as_slice()))
-        || game_canvas_binding::is_default_paint(method))
-        && !method.is_static
-        && is_host_callback_access(method.access_flags)
-        && !method.constructor
-        && method.native_hook.is_none()
-        && (is_callback_descriptor(&method.descriptor)
-            || ui::is_listener_callback(method)
-            || media::is_listener_callback(method))
-}
-
-pub(in crate::execution) fn prepared_callback(
-    program: &IntProgram,
-    receiver_class: ClassId,
-    name: &[u8],
-    descriptor: &[u8],
-) -> Option<usize> {
-    let environment = &program.class_environment;
-    let (declaring, index) =
-        select_class_implementation(environment, receiver_class, name, descriptor)?;
-    let method = environment.class(declaring)?.methods[index].program_method?;
-    is_prepared_callback(program.methods.get(method)?).then_some(method)
-}
+// validate_typed_value, validate_heap_reference, is_prepared_callback, and
+// prepared_callback live in checkpoint::runtime_helpers (always compiled).
 
 pub(in crate::execution) fn validate_frame_invocation_receiver(
     frame: &IntFrame,
