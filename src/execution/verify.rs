@@ -1177,33 +1177,6 @@ impl MethodProgram {
                     }
                     vec![index + 1]
                 }
-                Op::Random(primitive) => {
-                    let argument = match primitive {
-                        random::Primitive::Next => ValueType::Int,
-                        random::Primitive::SetSeed => ValueType::Long,
-                    };
-                    if !assignable_to(
-                        pop_type(&mut out.stack, instruction.pc)?,
-                        argument,
-                        environment,
-                    ) || !assignable_to(
-                        pop_type(&mut out.stack, instruction.pc)?,
-                        ValueType::Reference(ClassId::Random),
-                        environment,
-                    ) {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    if primitive == random::Primitive::Next {
-                        out.stack.push(VerificationValue::Int);
-                    }
-                    vec![index + 1]
-                }
-                Op::RandomBoundCheck => {
-                    if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
-                        return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                    }
-                    vec![index + 1]
-                }
                 Op::DoubleText(call) => {
                     for parameter in call.parameters().iter().rev() {
                         if !assignable_to(
@@ -2438,7 +2411,6 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::StringBuffer
         | ClassId::HttpConnectionImpl
         | ClassId::Connector
-        | ClassId::Random
         | ClassId::BoxedByte
         | ClassId::BoxedLong
         | ClassId::BoxedInteger
@@ -2552,7 +2524,6 @@ pub(super) fn class_id_for_name(name: &[u8], guest_name: &[u8]) -> Option<ClassI
             Some(ClassId::ConnectionNotFoundException)
         }
         b"java/lang/SecurityException" => Some(ClassId::SecurityException),
-        b"java/util/Random" => Some(ClassId::Random),
         b"java/lang/Throwable" => Some(ClassId::Throwable),
         b"java/lang/Exception" => Some(ClassId::Exception),
         b"java/lang/RuntimeException" => Some(ClassId::RuntimeException),
@@ -2650,7 +2621,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::TypedArray(_)
         | ClassId::String
         | ClassId::StringBuffer
-        | ClassId::Random
         | ClassId::BoxedByte
         | ClassId::BoxedLong
         | ClassId::BoxedInteger
@@ -2973,7 +2943,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::VolumeControl => Some("javax.microedition.media.control.VolumeControl"),
         ClassId::String => Some("java.lang.String"),
         ClassId::StringBuffer => Some("java.lang.StringBuffer"),
-        ClassId::Random => Some("java.util.Random"),
         ClassId::BoxedByte => Some("java.lang.Byte"),
         ClassId::BoxedLong => Some("java.lang.Long"),
         ClassId::BoxedInteger => Some("java.lang.Integer"),

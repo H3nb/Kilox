@@ -304,7 +304,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::BoxedByte => 119,
         ClassId::PrintStream => 90,
         ClassId::System => 91,
-        ClassId::Random => 92,
         ClassId::Enumeration => 93,
         ClassId::NoSuchElementException => 94,
         ClassId::Reader => 95,
@@ -442,10 +441,6 @@ pub(in crate::execution) fn class_from_tag(
                 .map(|_| class)
                 .ok_or(CheckpointError::InvalidObjectGraph)
         }
-        92 => environment
-            .class(ClassId::Random)
-            .map(|_| ClassId::Random)
-            .ok_or(CheckpointError::InvalidObjectGraph),
         95 => environment
             .class(ClassId::Reader)
             .map(|_| ClassId::Reader)

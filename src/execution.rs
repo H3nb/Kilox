@@ -42,7 +42,6 @@ mod multi_array;
 mod object_methods;
 mod package_input;
 mod print_stream;
-mod random;
 mod reader;
 mod reference;
 mod rms;

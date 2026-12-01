@@ -361,7 +361,7 @@ impl HeapFeatures {
             choices: form::uses_choice(program),
             alerts: form::uses_alerts(program),
             string_buffers: string_buffer::uses(program),
-            random: random::uses(program) || random::has_state_field(&program.fields),
+            random: false,
             strings: uses_strings(program),
             commands: command::uses(program),
             byte_io: byte_io::uses(program) || byte_input::uses(program),
@@ -706,9 +706,7 @@ pub(in crate::execution) fn legacy_scheduler_runtime_version(
     program: &IntProgram,
     identity: &ProgramIdentity,
 ) -> u16 {
-    if random::has_state_field(&program.fields) {
-        SCHEDULER_RANDOM_RUNTIME_VERSION
-    } else if class_init::uses(program) {
+    if class_init::uses(program) {
         SCHEDULER_CLASS_INITIALIZATION_RUNTIME_VERSION
     } else if font::uses(program) {
         SCHEDULER_FONT_RUNTIME_VERSION

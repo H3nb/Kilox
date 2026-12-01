@@ -204,7 +204,6 @@ pub(super) fn prepare_factories(
                         | ClassId::MidletStateChangeException
                         | ClassId::String
                         | ClassId::StringBuffer
-                        | ClassId::Random
                         | ClassId::NumberFormatException
                 ) || checked_exception::is_class(class))
                 && check_factory_access(environment, class, caller).is_ok()

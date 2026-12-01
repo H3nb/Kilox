@@ -362,28 +362,6 @@ impl ClassEnvironment {
         });
     }
 
-    pub(super) fn enable_random(&mut self) {
-        if self.class(ClassId::Random).is_some() {
-            return;
-        }
-        let name = b"java/util/Random".to_vec();
-        self.by_name.insert(name.clone(), ClassId::Random);
-        self.bootstrap.push(ClassInfo {
-            id: ClassId::Random,
-            name,
-            access_flags: 0x0001,
-            superclass: Some(ClassId::Object),
-            interfaces: Vec::new(),
-            is_interface: false,
-            is_abstract: false,
-            instance_field_count: 0,
-            instance_layout: Vec::new(),
-            declared_fields: Vec::new(),
-            methods: Vec::new(),
-        });
-        random::register_class(self);
-    }
-
     pub(super) fn enable_midlet_state_change_exception(&mut self) {
         self.by_name.insert(
             MIDLET_STATE_CHANGE_EXCEPTION.to_vec(),
@@ -483,7 +461,6 @@ impl ClassEnvironment {
                             component.id,
                             ClassId::NumberFormatException
                                 | ClassId::StringBuffer
-                                | ClassId::Random
                                 | ClassId::Math
                                 | ClassId::Reader
                                 | ClassId::InputStreamReader

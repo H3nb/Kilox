@@ -669,7 +669,6 @@ fn large_checkpoint_field_budget_rejects_before_decoding_excess_slots() {
 #[test]
 fn optional_random_bootstrap_keeps_existing_typed_array_identity() {
     let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
-    assert!(environment.class(ClassId::Random).is_none());
     environment.enable_typed_arrays();
     assert_eq!(environment.typed_arrays.len(), 27);
     let array_class = environment.reference_array_of(ClassId::User(0)).unwrap();
@@ -891,9 +890,8 @@ fn sprite_collision_selects_new_checkpoint_profiles_only_when_used() {
 }
 
 #[test]
-fn dormant_random_class_keeps_array_identity_and_profile() {
+fn typed_array_identity_and_profile_remain_stable() {
     let mut environment = ClassEnvironment::one_user_class(b"TestGuest");
-    environment.enable_random();
     environment.enable_typed_arrays();
     assert_eq!(environment.typed_arrays.len(), 27);
     let array_class = environment.reference_array_of(ClassId::User(0)).unwrap();
@@ -914,7 +912,7 @@ fn dormant_random_class_keeps_array_identity_and_profile() {
             slot: 0,
         }],
         call_sites: Vec::new(),
-        class_environment: environment.clone(),
+        class_environment: environment,
         string_literals: Vec::new(),
         checkpoint_identity: None,
     };
@@ -934,26 +932,6 @@ fn dormant_random_class_keeps_array_identity_and_profile() {
     assert_eq!(
         legacy_scheduler_runtime_version(&program, &identity),
         SCHEDULER_TYPED_ARRAY_RUNTIME_VERSION
-    );
-
-    let mut state_fields = Vec::new();
-    random::ensure_state_field(&mut environment, &mut state_fields, 0).unwrap();
-    let random_program = IntProgram {
-        methods: Vec::new(),
-        entry: 0,
-        entries: Vec::new(),
-        fields: state_fields,
-        call_sites: Vec::new(),
-        class_environment: environment,
-        string_literals: Vec::new(),
-        checkpoint_identity: None,
-    };
-    let random_features = HeapFeatures::of(&random_program);
-    assert!(random_features.random);
-    assert_eq!(random_features.runtime(), RANDOM_CHECKPOINT_RUNTIME_VERSION);
-    assert_eq!(
-        legacy_scheduler_runtime_version(&random_program, &identity),
-        SCHEDULER_RANDOM_RUNTIME_VERSION
     );
 }
 

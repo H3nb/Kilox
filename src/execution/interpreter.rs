@@ -279,7 +279,6 @@ impl IntMachine {
         let uses_byte_io = byte_io::uses(&program);
         let incomplete_cleanup_always = uses_strings(&program)
             || string_buffer::uses(&program)
-            || random::has_state_field(&program.fields)
             || uses_http
             || uses_byte_io
             || byte_input::uses(&program);
@@ -1587,19 +1586,8 @@ impl IntMachine {
         object: &ObjectRecord,
         frame_index: usize,
     ) -> bool {
-        let method = &self.program.methods[self.frames[frame_index].method];
         object.construction_complete
             || matches!(object.class, ClassId::User(_))
-            || (self
-                .program
-                .class_environment
-                .is_assignable(object.class, ClassId::Random)
-                && random::permits_incomplete_receiver(
-                    method,
-                    object.id,
-                    &self.frames,
-                    frame_index,
-                ))
             || self.reader_skip_lock_is_initialized_constructor_receiver(frame_index, object.id)
     }
 
@@ -1911,7 +1899,6 @@ impl IntMachine {
                 let reader_skip_monitor = reader::generated_skip(method);
                 if reader_skip_monitor
                     || string_buffer::generated(method)
-                    || random::generated(method)
                     || vector::generated(method)
                     || hashtable::generated(method)
                 {
@@ -3017,12 +3004,6 @@ impl IntMachine {
                 owns_monitor,
                 scheduler.as_deref_mut(),
             );
-        }
-        if let Op::Random(primitive) = instruction.op {
-            return self.step_random(current, primitive);
-        }
-        if instruction.op == Op::RandomBoundCheck {
-            return self.step_random_bound_check(current, instruction.pc, owns_monitor);
         }
         if matches!(
             instruction.op,

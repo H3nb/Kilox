@@ -56,9 +56,6 @@ pub(super) fn build_class_environment_with_guest_count(
     environment.guest_class_count = guest_class_count;
     vector::register(&mut environment, class_files);
     hashtable::register(&mut environment, class_files);
-    if random::referenced(class_files) {
-        environment.enable_random();
-    }
     reference::register(&mut environment, class_files);
     let http_referenced = http_connection::referenced(class_files);
     byte_io::register_classes(&mut environment);
@@ -2299,7 +2296,6 @@ fn prepare_bundle_program_inner(
                                         | ClassId::VectorEnumeration
                                         | ClassId::Hashtable
                                         | ClassId::WeakReference
-                                        | ClassId::Random
                                         | ClassId::PcmPlayer
                                         | ClassId::Display
                                         | ClassId::Sprite
@@ -2701,9 +2697,6 @@ pub(super) fn enqueue_bundle_method(
     }
     if string_buffer::is_class(owner) {
         return string_buffer::enqueue_builtin(owner, member_index, queue, pc);
-    }
-    if owner == ClassId::Random {
-        return random::enqueue_builtin(owner, member_index, queue, pc);
     }
     if owner == ClassId::GameCanvas {
         return game_canvas_binding::enqueue_builtin(owner, member_index, queue, pc);
