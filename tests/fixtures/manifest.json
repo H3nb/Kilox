@@ -1242,7 +1242,7 @@
     {
       "path": "compiled/MascotPrimitiveProbe.class",
       "source": "java/MascotPrimitiveProbe.java",
-      "source_sha256": "3b61020ceb432ea9e0d12bb0479f6e7e71f5a2b6f05280ba3af82d98983e2801",
+      "source_sha256": "bb9e611e3a5ad3bed72786cdadd2a7f9a25f9c67d996e39c09ef8ab10e8c2ecf",
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "license": "GPL-3.0-only",
       "authoring": "Original MIDlet fixture. The Java source generates its indexed BMP.",
@@ -1250,9 +1250,9 @@
       "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -bootclasspath \"cldc-1.1.jar;midp-2.0.jar;mascotv3.jar\" -d target/mascot-probe-classes tests/fixtures/java/MascotPrimitiveProbe.java",
       "class_file_version": "48.0",
       "preverified": false,
-      "bytes": 3542,
-      "sha256": "e109ea9f50a1a4b66c922c606e83750bd97d65fca092c43d4c108c2bec9a8c47",
-      "expected": "Checks fixed-point math, palette bounds and color-key transparency, deferred rendering across checkpoint restore, LCDUI translation and clipping, depth testing, and atomic validation and flush of a command list using the supplied layout.",
+      "bytes": 5554,
+      "sha256": "bc9a8e04570ff0273f8aeebeb0d132e8f764f08d5f1f311b6f9598ff52e2ebd9",
+      "expected": "Checks fixed-point math, indexed BMPs with a palette offset in the header, palette bounds and color-key transparency, deferred rendering across checkpoint restore, LCDUI translation and clipping, perspective camera orientation, depth testing, and atomic validation and flush of a command list using the supplied layout, and indexed MBAC figure drawing across checkpoint restore. Also checks absent textures on primitives and clearing a figure texture.",
       "specification": "Sony Ericsson Mascot Capsule Micro3D v3 public API documentation and indexed BMP BITMAPINFOHEADER."
     },
     {

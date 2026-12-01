@@ -516,14 +516,38 @@ impl IntMachine {
         &mut self,
         values: Vec<i8>,
     ) -> Result<ObjectId, ExecutionError> {
-        self.array_allocation_budget(ArrayKind::Byte, values.len())?;
+        self.install_array_body(
+            ArrayKind::Byte,
+            values.len(),
+            ObjectBody::ByteArray(values.into_boxed_slice()),
+        )
+    }
+
+    pub(super) fn install_int_array(
+        &mut self,
+        values: Vec<i32>,
+    ) -> Result<ObjectId, ExecutionError> {
+        self.install_array_body(
+            ArrayKind::Int,
+            values.len(),
+            ObjectBody::IntArray(values.into_boxed_slice()),
+        )
+    }
+
+    fn install_array_body(
+        &mut self,
+        kind: ArrayKind,
+        length: usize,
+        body: ObjectBody,
+    ) -> Result<ObjectId, ExecutionError> {
+        self.array_allocation_budget(kind, length)?;
         let id = self.available_object_id()?;
         self.push_non_user_object(ObjectRecord {
             id,
-            class: ClassId::ByteArray,
+            class: kind.class(),
             construction_complete: true,
             throwable_trace: None,
-            body: ObjectBody::ByteArray(values.into_boxed_slice()),
+            body,
         });
         Ok(id)
     }

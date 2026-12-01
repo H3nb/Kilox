@@ -2,7 +2,11 @@
 //! Data and rendering inputs for Mascot Capsule Micro3D.
 
 mod bitmap;
+mod model;
 mod primitive;
 
 pub use bitmap::Bitmap;
-pub use primitive::{prepare, PreparedPrimitives, PrimitiveArrays, PrimitiveTexture};
+pub use model::Mbac;
+pub use primitive::{
+    prepare, prepare_model, PreparedPrimitives, PrimitiveArrays, PrimitiveTexture,
+};

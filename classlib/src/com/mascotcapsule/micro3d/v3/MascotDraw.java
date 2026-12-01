@@ -5,6 +5,7 @@ import static com.mascotcapsule.micro3d.v3.Graphics3D.*;
 
 final class MascotDraw {
     final int[] state = new int[39];
+    final int[] model;
     final int[] vertices, normals, coordinates, colors;
     final byte[] texture, sphere;
     MascotDraw next;
@@ -21,13 +22,14 @@ final class MascotDraw {
         if (points >= 3 && (command & 0x300) == 0x100) {
             throw new IllegalArgumentException("Invalid primitive normal format");
         }
+        model = null;
         int size = count * points;
         int normalSize = normalCount(command, count, size);
         int coordinateSize = coordinateCount(command, count, size);
         int colorSize = colorCount(command, count);
-        boolean usesTexture = coordinateSize != 0;
-        if (usesTexture && (image == null || image.bitmap == null || !image.forModel)) {
-            throw new IllegalArgumentException("Model texture required");
+        boolean usesTexture = coordinateSize != 0 && image != null;
+        if (usesTexture && (image.bitmap == null || !image.forModel)) {
+            throw new IllegalArgumentException("Invalid model texture");
         }
         if (packedOffset >= 0) {
             this.vertices = copy(vertices, packedOffset, size * 3);
@@ -49,6 +51,20 @@ final class MascotDraw {
         effect.write(state);
         state[32] = command;
         state[33] = count;
+    }
+
+    MascotDraw(Figure figure, int x, int y, FigureLayout layout, Effect3D effect) {
+        model = figure.model;
+        if (model == null) throw new IllegalArgumentException("Disposed figure");
+        vertices = normals = coordinates = colors = null;
+        Texture image = figure.getTexture();
+        if (image != null && image.bitmap == null) throw new IllegalArgumentException("Disposed model texture");
+        texture = image == null ? null : image.bitmap;
+        Texture env = effect.getSphereTexture();
+        sphere = env == null ? null : env.bitmap;
+        layout.write(state, x, y);
+        effect.write(state);
+        state[32] = (effect.getLight() == null ? 0 : PATTR_LIGHTING) | (sphere == null ? 0 : PATTR_SPHERE_MAP);
     }
 
     static int verticesPerPrimitive(int command) {

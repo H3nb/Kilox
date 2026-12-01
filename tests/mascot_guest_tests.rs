@@ -83,6 +83,11 @@ fn mascot_primitives_flush_in_guest_coordinates_after_restore() {
         expect(runtime, b"commandPixel", 0xffff_ff00);
         expect(runtime, b"outsideCommand", 1);
         expect(runtime, b"commandLayout", 0xffab_cdef);
+        expect(runtime, b"figureLeft", 0xff00_ff00);
+        expect(runtime, b"figureRight", 0xffff_ffff);
+        expect(runtime, b"figureImmediate", 0xffff_0000);
+        expect(runtime, b"optionalPrimitiveTexture", 0xffff_ffff);
+        expect(runtime, b"perspectiveUp", 0xffff_8000);
     }
     assert_eq!(
         original.checkpoint().unwrap(),

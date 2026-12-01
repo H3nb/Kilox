@@ -53,6 +53,8 @@ pub(super) enum NativeId {
     MascotTargetPixels,
     MascotValidBitmap,
     MascotDraw,
+    MascotLoadFigure,
+    MascotDrawFigure,
 }
 
 impl NativeId {
@@ -64,6 +66,7 @@ impl NativeId {
         const GLES: &[u8] = b"javax/microedition/khronos/opengles/KiloxGL";
         const MASCOT: &[u8] = b"com/mascotcapsule/micro3d/v3/Graphics3D";
         const MASCOT_TEXTURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Texture";
+        const MASCOT_FIGURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Figure";
         match (owner, name, descriptor) {
             (
                 b"javax/microedition/lcdui/game/TiledLayer",
@@ -165,6 +168,10 @@ impl NativeId {
                 Some(Self::MascotTargetPixels)
             }
             (MASCOT_TEXTURE, b"validBitmap", b"([B)Z") => Some(Self::MascotValidBitmap),
+            (MASCOT_FIGURE, b"load", b"([B)[I") => Some(Self::MascotLoadFigure),
+            (MASCOT, b"drawModel", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[B[BZ)Z") => {
+                Some(Self::MascotDrawFigure)
+            }
             (MASCOT, b"drawBatch", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[I[I[I[B[BZ)Z") => {
                 Some(Self::MascotDraw)
             }
@@ -195,6 +202,7 @@ impl NativeId {
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
             Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
+            Self::MascotLoadFigure => Some(ValueType::Reference(ClassId::IntArray)),
             Self::FloatParse => Some(ValueType::Float),
             Self::NokiaGetAlphaComponent
             | Self::ResolveInputStreamEncoding
@@ -208,7 +216,8 @@ impl NativeId {
             | Self::GlesRead
             | Self::MascotTargetPixels
             | Self::MascotValidBitmap
-            | Self::MascotDraw => Some(ValueType::Int),
+            | Self::MascotDraw
+            | Self::MascotDrawFigure => Some(ValueType::Int),
         }
     }
 }
@@ -318,9 +327,11 @@ pub(super) fn invoke(
         | NativeId::GlesDraw
         | NativeId::GlesRead
         | NativeId::GlesDownsample => gles::invoke(id, machine, frame_index),
-        NativeId::MascotTargetPixels | NativeId::MascotValidBitmap | NativeId::MascotDraw => {
-            mascot::invoke(id, machine, frame_index)
-        }
+        NativeId::MascotTargetPixels
+        | NativeId::MascotValidBitmap
+        | NativeId::MascotDraw
+        | NativeId::MascotLoadFigure
+        | NativeId::MascotDrawFigure => mascot::invoke(id, machine, frame_index),
         NativeId::TiledLayerSetSize => invoke_tiled_layer_set_size(machine, frame_index),
         NativeId::RuntimeTotalMemory => Ok(Some(Value::Long(total_memory_bytes(machine)))),
         NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(free_memory_bytes(machine)))),

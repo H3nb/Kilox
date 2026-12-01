@@ -99,7 +99,10 @@ restore behavior as GLES.
 
 This path supports points, lines, triangles, quads, point sprites, parallel
 and perspective projection, and the primitive lighting and blend controls.
-Model and action decoding for `.mbac` and `.mtra` remains pending.
+The bounded MBAC v5 decoder loads textured, single-pattern figures and applies
+the bind transforms. Decoded positions and per-corner texture coordinates
+live on the Java heap. Authored normal and face material decoding, additional
+MBAC layouts, and MTRA actions remain pending.
 
 ## Host Boundary Contract
 

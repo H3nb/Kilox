@@ -83,6 +83,18 @@ public class Graphics3D {
         }
     }
 
+    public final void renderFigure(Figure figure, int x, int y, FigureLayout layout, Effect3D effect) {
+        if (disposed) return;
+        checkBound();
+        enqueue(new MascotDraw(figure, x, y, layout, effect));
+    }
+
+    public final void drawFigure(Figure figure, int x, int y, FigureLayout layout, Effect3D effect) {
+        if (disposed) return;
+        checkBound();
+        draw(new MascotDraw(figure, x, y, layout, effect), true);
+    }
+
     public final void flush() {
         if (disposed) return;
         checkBound();
@@ -90,11 +102,21 @@ public class Graphics3D {
         first = last = null;
         boolean clearDepth = true;
         while (draw != null) {
-            if (!drawBatch(target, depth, draw.state, draw.vertices, draw.normals, draw.coordinates, draw.colors,
-                    draw.texture, draw.sphere, clearDepth)) throw new IllegalStateException();
+            draw(draw, clearDepth);
             clearDepth = false;
             draw = draw.next;
         }
+    }
+
+    private void draw(MascotDraw draw, boolean clearDepth) {
+        boolean ok;
+        if (draw.model == null) {
+            ok = drawBatch(target, depth, draw.state, draw.vertices, draw.normals, draw.coordinates, draw.colors,
+                    draw.texture, draw.sphere, clearDepth);
+        } else {
+            ok = drawModel(target, depth, draw.state, draw.model, draw.texture, draw.sphere, clearDepth);
+        }
+        if (!ok) throw new IllegalStateException();
     }
 
     public final void dispose() {
@@ -111,4 +133,6 @@ public class Graphics3D {
     private static native int targetPixels(Graphics target);
     private static native boolean drawBatch(Graphics target, float[] depth, int[] state, int[] vertices,
             int[] normals, int[] coordinates, int[] colors, byte[] texture, byte[] sphere, boolean clearDepth);
+    private static native boolean drawModel(Graphics target, float[] depth, int[] state, int[] model,
+            byte[] texture, byte[] sphere, boolean clearDepth);
 }

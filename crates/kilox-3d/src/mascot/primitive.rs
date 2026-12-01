@@ -89,7 +89,6 @@ pub fn prepare(
     };
 
     if sprites {
-        let (width, height) = texture_size?;
         for (i, point) in raw_vertices.iter().enumerate() {
             let at = if command & 0x3000 == 0x1000 { 0 } else { i * 8 };
             let info = arrays.coordinates.get(at..at + 8)?.try_into().ok()?;
@@ -99,7 +98,7 @@ pub fn prepare(
                 info,
                 &pipeline,
                 size,
-                (width, height),
+                texture_size,
                 &mut positions,
                 &mut uv,
             );
@@ -163,6 +162,80 @@ pub fn prepare(
     })
 }
 
+/// Render the immutable, indexed figure data produced by the MBAC decoder.
+pub fn prepare_model(
+    state: &[i32; 34],
+    words: &[i32],
+    size: (u32, u32),
+    translation: Point,
+    texture: Option<PrimitiveTexture>,
+    sphere: Option<TextureUnitState>,
+) -> Option<PreparedPrimitives> {
+    let (&[vertices, triangles, quads], rest) = words.split_first_chunk::<3>()?;
+    let vertices = usize::from(u16::try_from(vertices).ok()?);
+    let triangles = usize::from(u16::try_from(triangles).ok()?);
+    let quads = usize::from(u16::try_from(quads).ok()?);
+    let (positions, rest) = rest.split_at_checked(vertices * 3)?;
+    let (normals, rest) = rest.split_at_checked(vertices * 3)?;
+    let (tris, quad_faces) = rest.split_at_checked(triangles * 3)?;
+    if quad_faces.len() != quads * 4 {
+        return None;
+    }
+    let positions = positions.as_chunks::<3>().0;
+    let normals = normals.as_chunks::<3>().0;
+    let mut pipeline = pipeline(state, size, translation)?;
+    pipeline.textures[0] = texture.map(|t| t.unit);
+    pipeline.textures[1] = sphere;
+    let corners = triangles * 3 + quads * 6;
+    let shade = pipeline.lighting_enabled || sphere.is_some();
+    let mut prepared = PreparedPrimitives {
+        pipeline,
+        kind: PrimitiveKind::Triangles,
+        positions: Vec::with_capacity(corners),
+        normals: if shade {
+            Vec::with_capacity(corners)
+        } else {
+            Vec::new()
+        },
+        uv: if texture.is_some() {
+            Vec::with_capacity(corners)
+        } else {
+            Vec::new()
+        },
+        colors: Vec::new(),
+        indices: Vec::new(),
+    };
+    let mut append = |word: i32| {
+        let word = word as u32;
+        let index = (word >> 16) as usize;
+        prepared
+            .positions
+            .push(positions.get(index)?.map(|v| v as f32));
+        if shade {
+            prepared
+                .normals
+                .push(normals.get(index)?.map(|v| v as f32 / 4096.0));
+        }
+        if let Some(texture) = texture {
+            let (w, h) = texture.dimensions;
+            prepared.uv.push([
+                ((word >> 8) & 255) as f32 / w as f32,
+                (word & 255) as f32 / h as f32,
+            ]);
+        }
+        Some(())
+    };
+    for &corner in tris {
+        append(corner)?;
+    }
+    for &[a, b, c, d] in quad_faces.as_chunks::<4>().0 {
+        for corner in [a, b, c, c, b, d] {
+            append(corner)?;
+        }
+    }
+    Some(prepared)
+}
+
 fn quad_indices(face: usize, out: &mut Vec<u16>) {
     let i = (face * 4) as u16;
     out.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
@@ -173,7 +246,7 @@ fn sprite(
     [w, h, angle, left, top, right, bottom, flags]: &[i32; 8],
     pipeline: &PipelineState3d,
     size: (u32, u32),
-    tex_size: (u32, u32),
+    tex_size: Option<(u32, u32)>,
     positions: &mut Vec<[f32; 3]>,
     uv: &mut Vec<[f32; 2]>,
 ) {
@@ -190,7 +263,7 @@ fn sprite(
         let zoom = if persp { depth } else { 1.0 };
         (inv_x * zoom, inv_y * zoom)
     } else {
-        (zoom, zoom)
+        (zoom, -pipeline.projection[5].signum() * zoom)
     };
     let (w, h) = (*w as f32 * 0.5, *h as f32 * 0.5);
     for (dx, dy) in [(-w, -h), (w, -h), (w, h), (-w, h)] {
@@ -200,13 +273,15 @@ fn sprite(
             z,
         ]);
     }
-    for (u, v) in [
-        (*left, *top),
-        (*right, *top),
-        (*right, *bottom),
-        (*left, *bottom),
-    ] {
-        uv.push([u as f32 / tex_size.0 as f32, v as f32 / tex_size.1 as f32]);
+    if let Some((width, height)) = tex_size {
+        for (u, v) in [
+            (*left, *top),
+            (*right, *top),
+            (*right, *bottom),
+            (*left, *bottom),
+        ] {
+            uv.push([u as f32 / width as f32, v as f32 / height as f32]);
+        }
     }
 }
 
@@ -275,7 +350,7 @@ fn pipeline(state: &[i32; 34], (w, h): (u32, u32), translation: Point) -> Option
                 0.0,
                 0.0,
                 0.0,
-                -sy,
+                sy,
                 0.0,
                 0.0,
                 x,

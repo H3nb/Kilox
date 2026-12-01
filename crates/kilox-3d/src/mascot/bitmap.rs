@@ -38,11 +38,25 @@ impl<'a> Bitmap<'a> {
         let colors = u32::from_le_bytes(word(data, 46)?) as usize;
         let colors = if colors == 0 { 256 } else { colors };
         let palette_end = palette_start.checked_add(colors.checked_mul(4)?)?;
-        if colors > 256 || palette_end > offset {
+        if colors > 256 {
             return None;
         }
+        let pixel_len = stride.checked_mul(height)?;
+        let offset = if offset >= palette_end {
+            offset
+        } else if header == 40
+            && offset == palette_start
+            && colors == 256
+            && data.len() == palette_end.checked_add(pixel_len)?
+        {
+            // Some MIDlets encode the palette offset in bfOffBits. For a full, contiguous
+            // palette followed by exactly one pixel plane, the pixel offset is unambiguous.
+            palette_end
+        } else {
+            return None;
+        };
         let palette = data.get(palette_start..palette_end)?;
-        let pixels = data.get(offset..offset.checked_add(stride.checked_mul(height)?)?)?;
+        let pixels = data.get(offset..offset.checked_add(pixel_len)?)?;
         if colors != 256
             && pixels
                 .chunks_exact(stride)
