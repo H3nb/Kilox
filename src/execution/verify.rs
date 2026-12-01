@@ -1853,14 +1853,6 @@ impl MethodProgram {
                     )));
                     vec![index + 1]
                 }
-                Op::SetBacklight(_) => {
-                    for _ in 0..2 {
-                        if pop_type(&mut out.stack, instruction.pc)? != VerificationValue::Int {
-                            return Err(error(instruction.pc, PrepareErrorKind::TypeMismatch));
-                        }
-                    }
-                    vec![index + 1]
-                }
                 Op::MidletPlatformRequest(owner) => {
                     if !assignable_to(
                         pop_type(&mut out.stack, instruction.pc)?,

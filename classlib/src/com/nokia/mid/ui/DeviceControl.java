@@ -2,30 +2,20 @@
 package com.nokia.mid.ui;
 
 /**
- * Clean-room Nokia UI API DeviceControl stub.
+ * Clean-room Nokia UI API 1.1 DeviceControl backed by NativeRegistry.
  */
 public class DeviceControl {
+    // 0 = unset, 1..=101 = backlight level 0..=100 (zero-initialized without <clinit>).
+    private static int backlightLevelPlusOne;
+
     private DeviceControl() {
     }
 
-    public static void setLights(int num, int level) {
-        if (level < 0 || level > 100) {
-            throw new IllegalArgumentException();
-        }
-    }
+    public static native void setLights(int num, int level);
 
-    public static void flashLights(long duration) {
-        if (duration < 0) {
-            throw new IllegalArgumentException();
-        }
-    }
+    public static native void flashLights(long duration);
 
-    public static void startVibra(int freq, long duration) {
-        if (freq < 0 || freq > 100 || duration < 0) {
-            throw new IllegalArgumentException();
-        }
-    }
+    public static native void startVibra(int freq, long duration);
 
-    public static void stopVibra() {
-    }
+    public static native void stopVibra();
 }

@@ -18,7 +18,6 @@ mod class_reflection;
 mod command;
 mod data_input;
 mod data_output;
-mod device_control;
 mod double_text;
 mod font;
 mod form;

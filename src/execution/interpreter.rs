@@ -3003,25 +3003,6 @@ impl IntMachine {
         if let Op::Random(primitive) = instruction.op {
             return self.step_random(current, primitive);
         }
-        if let Op::SetBacklight(slot) = instruction.op {
-            let frame = &mut self.frames[current];
-            let stack = &mut frame.stack;
-            let arguments = stack.len() - 2;
-            let [Value::Int(light), Value::Int(level)] = stack[arguments..] else {
-                unreachable!("verified DeviceControl.setLights operands");
-            };
-            if !device_control::valid_request(light, level) {
-                return self.throw_implicit_exception(
-                    ClassId::IllegalArgumentException,
-                    instruction.pc,
-                    owns_monitor,
-                );
-            }
-            self.static_fields[slot] = Value::Int(level);
-            stack.truncate(arguments);
-            frame.position += 1;
-            return Step::Advanced { next_pc: self.pc() };
-        }
         if instruction.op == Op::RandomBoundCheck {
             return self.step_random_bound_check(current, instruction.pc, owns_monitor);
         }

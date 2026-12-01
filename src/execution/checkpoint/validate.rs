@@ -1540,7 +1540,7 @@ pub(in crate::execution) fn validate_throwable_trace(
                 && !implicit_thread_fault
                 && !implicit_library_fault
                 && !implicit_platform_request_fault
-                && !(matches!(instruction.op, Op::RandomBoundCheck | Op::SetBacklight(_))
+                && !(matches!(instruction.op, Op::RandomBoundCheck | Op::NativeCall(_))
                     && object_class == ClassId::IllegalArgumentException)
                 && !implicit_class_init_fault
             {
@@ -1623,7 +1623,7 @@ pub(in crate::execution) fn validate_object_graph(
             .get(field.slot)
             .ok_or(CheckpointError::InvalidObjectGraph)?;
         validate_field_value(value, field, program, objects)?;
-        if !device_control::valid_static(field, value) {
+        if !natives::valid_device_lights_static(program, field, value) {
             return Err(CheckpointError::InvalidObjectGraph);
         }
         if matches!(

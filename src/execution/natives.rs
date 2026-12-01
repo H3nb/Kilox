@@ -30,6 +30,7 @@ pub(super) enum NativeId {
     NokiaDrawShortPixels,
     NokiaGetIntPixels,
     NokiaGetShortPixels,
+    NokiaDeviceSetLights,
     NokiaDeviceStartVibra,
     NokiaDeviceStopVibra,
     NokiaDeviceFlashLights,
@@ -123,6 +124,7 @@ impl NativeId {
                 b"nativeGetShortPixels",
                 b"(Ljavax/microedition/lcdui/Graphics;[SIIIIIII)V",
             ) => Some(Self::NokiaGetShortPixels),
+            (DEVICE_CONTROL, b"setLights", b"(II)V") => Some(Self::NokiaDeviceSetLights),
             (DEVICE_CONTROL, b"startVibra", b"(IJ)V") => Some(Self::NokiaDeviceStartVibra),
             (DEVICE_CONTROL, b"stopVibra", b"()V") => Some(Self::NokiaDeviceStopVibra),
             (DEVICE_CONTROL, b"flashLights", b"(J)V") => Some(Self::NokiaDeviceFlashLights),
@@ -190,6 +192,7 @@ impl NativeId {
             | Self::NokiaDrawShortPixels
             | Self::NokiaGetIntPixels
             | Self::NokiaGetShortPixels
+            | Self::NokiaDeviceSetLights
             | Self::NokiaDeviceStartVibra
             | Self::NokiaDeviceStopVibra
             | Self::NokiaDeviceFlashLights
@@ -345,6 +348,7 @@ pub(super) fn invoke(
         NativeId::NokiaDrawShortPixels => nokia::draw_short_pixels(machine, frame_index),
         NativeId::NokiaGetIntPixels => nokia::get_int_pixels(machine, frame_index),
         NativeId::NokiaGetShortPixels => nokia::get_short_pixels(machine, frame_index),
+        NativeId::NokiaDeviceSetLights => invoke_nokia_set_lights(machine, frame_index),
         NativeId::NokiaDeviceStartVibra => {
             let locals = &machine.frames[frame_index].locals;
             let Some(Value::Int(freq)) = locals.first().copied().flatten() else {
@@ -437,6 +441,69 @@ fn invoke_tiled_layer_set_size(
     fields[width_slot] = Value::Int(width);
     fields[height_slot] = Value::Int(height);
     Ok(None)
+}
+
+fn invoke_nokia_set_lights(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let locals = &machine.frames[frame_index].locals;
+    let Some(Value::Int(light)) = locals.first().copied().flatten() else {
+        return Err(ExecutionError::InvalidHeapState.into());
+    };
+    let Some(Value::Int(level)) = locals.get(1).copied().flatten() else {
+        return Err(ExecutionError::InvalidHeapState.into());
+    };
+    if light != 0 || !(0..=100).contains(&level) {
+        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+    }
+    if let Some(slot) = device_backlight_slot(&machine.program) {
+        if let Some(target) = machine.static_fields.get_mut(slot) {
+            *target = Value::Int(level + 1);
+        }
+    }
+    Ok(None)
+}
+
+const DEVICE_CONTROL_CLASS: &[u8] = b"com/nokia/mid/ui/DeviceControl";
+const DEVICE_BACKLIGHT_FIELD: &[u8] = b"backlightLevelPlusOne";
+
+fn is_device_backlight_field(program: &IntProgram, field: &FieldProgram) -> bool {
+    field.is_static
+        && field.name == DEVICE_BACKLIGHT_FIELD
+        && program
+            .class_environment
+            .id_for_name(DEVICE_CONTROL_CLASS)
+            == Some(field.owner)
+}
+
+fn device_backlight_slot(program: &IntProgram) -> Option<usize> {
+    program
+        .fields
+        .iter()
+        .find(|field| is_device_backlight_field(program, field))
+        .map(|field| field.slot)
+}
+
+pub(super) fn uses_device_lights(program: &IntProgram) -> bool {
+    device_backlight_slot(program).is_some()
+}
+
+pub(super) fn valid_device_lights_static(
+    program: &IntProgram,
+    field: &FieldProgram,
+    value: Value,
+) -> bool {
+    !is_device_backlight_field(program, field)
+        || matches!(value, Value::Int(encoded) if (0..=101).contains(&encoded))
+}
+
+pub(super) fn device_backlight_level(program: &IntProgram, statics: &[Value]) -> Option<u8> {
+    let slot = device_backlight_slot(program)?;
+    match statics.get(slot)? {
+        Value::Int(encoded) if (1..=101).contains(encoded) => Some((*encoded - 1) as u8),
+        _ => None,
+    }
 }
 
 fn field_slot(program: &IntProgram, owner: ClassId, name: &[u8]) -> Option<usize> {

@@ -362,7 +362,6 @@ pub(super) enum Op {
     SessionCall(SessionService),
     MidletNotify(MidletNotification, ClassId),
     MidletAppProperty(ClassId),
-    SetBacklight(usize),
     MidletPlatformRequest(ClassId),
     CallInstance(usize),
     InitializeClass(ClassId),

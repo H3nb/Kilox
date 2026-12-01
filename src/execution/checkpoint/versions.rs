@@ -505,7 +505,7 @@ impl HeapFeatures {
             rms: rms_binding::uses(program),
             rms_enumerations: rms_enumeration::uses(program),
             timers: timer::uses(program),
-            device_lights: device_control::uses(program),
+            device_lights: natives::uses_device_lights(program),
             media: media::uses(program),
             sprite_collisions: layer_sprite::uses_sprite(program),
         }

@@ -1592,36 +1592,6 @@ fn prepare_bundle_program_inner(
                         instruction.op = Op::SystemCall(call);
                         continue;
                     }
-                    if midlet
-                        && device_control::resolves(target_owner, name, descriptor)
-                        && environment.id_for_name(target_owner).is_none()
-                    {
-                        instruction.op = Op::SetBacklight(device_control::level_slot(
-                            &environment,
-                            &mut fields,
-                            instruction.pc,
-                        )?);
-                        continue;
-                    }
-                    if midlet
-                        && target_owner == b"com/nokia/mid/ui/DeviceControl"
-                        && environment.id_for_name(target_owner).is_none()
-                    {
-                        if let Some(native_id) =
-                            natives::NativeId::resolve(target_owner, name, descriptor)
-                        {
-                            let target_id = natives::inline_static_target(
-                                native_id,
-                                name,
-                                descriptor,
-                                &environment,
-                                &mut methods,
-                                instruction.pc,
-                            )?;
-                            instruction.op = Op::Call(target_id);
-                            continue;
-                        }
-                    }
                     let symbolic_owner =
                         environment.id_for_name(target_owner).ok_or_else(|| {
                             error(instruction.pc, PrepareErrorKind::InvalidMethodReference)

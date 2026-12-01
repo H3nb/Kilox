@@ -750,7 +750,7 @@ impl SchedulerMachine {
     }
 
     pub(crate) fn backlight_level(&self) -> Option<u8> {
-        device_control::level(&self.engine.program, &self.engine.static_fields)
+        natives::device_backlight_level(&self.engine.program, &self.engine.static_fields)
     }
 
     pub fn thread_frame_pc(&self, thread_id: u64, depth: usize) -> Option<usize> {
