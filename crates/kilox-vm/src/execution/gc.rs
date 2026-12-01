@@ -232,6 +232,22 @@ pub(super) fn allocation_need(
             };
             Some(bytes.map_or(AllocationNeed::Object, AllocationNeed::Array))
         }
+        Op::NativeCall(natives::NativeId::MascotLoadActionTable) => {
+            let bytes = match frame.locals.first().copied().flatten() {
+                Some(Value::Object(id)) => match heap_object(objects, id).map(|obj| &obj.body) {
+                    Some(ObjectBody::ByteArray(data)) => {
+                        kilox_3d::mascot::Mtra::parse(data).map(|table| {
+                            table
+                                .decoded_words()
+                                .saturating_mul(ArrayKind::Int.element_bytes())
+                        })
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            Some(bytes.map_or(AllocationNeed::Object, AllocationNeed::Array))
+        }
         Op::NativeCall(
             natives::NativeId::RuntimeFreeMemory | natives::NativeId::RuntimeTotalMemory,
         ) => None,

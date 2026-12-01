@@ -90,6 +90,7 @@ pub(super) enum NativeId {
     MascotValidBitmap,
     MascotDraw,
     MascotLoadFigure,
+    MascotLoadActionTable,
     MascotDrawFigure,
 }
 
@@ -103,6 +104,7 @@ impl NativeId {
         const MASCOT: &[u8] = b"com/mascotcapsule/micro3d/v3/Graphics3D";
         const MASCOT_TEXTURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Texture";
         const MASCOT_FIGURE: &[u8] = b"com/mascotcapsule/micro3d/v3/Figure";
+        const MASCOT_ACTION: &[u8] = b"com/mascotcapsule/micro3d/v3/ActionTable";
         match (owner, name, descriptor) {
             (b"java/lang/Runtime", b"freeMemory", b"()J") => Some(Self::RuntimeFreeMemory),
             (b"java/lang/Runtime", b"totalMemory", b"()J") => Some(Self::RuntimeTotalMemory),
@@ -201,7 +203,8 @@ impl NativeId {
             }
             (MASCOT_TEXTURE, b"validBitmap", b"([B)Z") => Some(Self::MascotValidBitmap),
             (MASCOT_FIGURE, b"load", b"([B)[I") => Some(Self::MascotLoadFigure),
-            (MASCOT, b"drawModel", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[B[BZ)Z") => {
+            (MASCOT_ACTION, b"load", b"([B)[I") => Some(Self::MascotLoadActionTable),
+            (MASCOT, b"drawModel", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[III[B[BZ)Z") => {
                 Some(Self::MascotDrawFigure)
             }
             (MASCOT, b"drawBatch", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[I[I[I[B[BZ)Z") => {
@@ -234,7 +237,9 @@ impl NativeId {
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
             Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
-            Self::MascotLoadFigure => Some(ValueType::Reference(ClassId::IntArray)),
+            Self::MascotLoadFigure | Self::MascotLoadActionTable => {
+                Some(ValueType::Reference(ClassId::IntArray))
+            }
             Self::FloatParse => Some(ValueType::Float),
             Self::NokiaGetAlphaComponent
             | Self::ResolveInputStreamEncoding
@@ -363,6 +368,7 @@ pub(super) fn invoke(
         | NativeId::MascotValidBitmap
         | NativeId::MascotDraw
         | NativeId::MascotLoadFigure
+        | NativeId::MascotLoadActionTable
         | NativeId::MascotDrawFigure => mascot::invoke(id, machine, frame_index),
         NativeId::RuntimeTotalMemory => Ok(Some(Value::Long(total_memory_bytes(machine)))),
         NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(free_memory_bytes(machine)))),

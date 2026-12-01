@@ -33,7 +33,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 | **WP-1** | Perbaikan Bug Kebenaran Inti, GC, Refleksi & Grafik Kritis | P0 (Selesai) | Tidak ada | 5 sesi · ~30–90 menit | Rendah |
 | **WP-2** | Optimasi Performa Heap, Scheduler, Audio & Rasterizer 3D | P1 (Selesai) | WP-1 | 4–6 sesi · ~1,5–3 jam | Sedang (T2.1 heap) |
 | **WP-3** | Kesiapan Lintas Platform (`'static + Send`, `kilox-host`, FFI) | P1 (Selesai) | WP-1 | 3–4 sesi · ~1–2 jam | Rendah (dipandu `rustc`) |
-| **WP-4** | Penyatuan Pipeline 3D (`Renderer3d`) & Celah M3G / GLES / Mascot | P1–P2 | WP-1, WP-3 | 4–6 sesi · ~2–4 jam | Sedang (T4.3 MBAC/MTRA) |
+| **WP-4** | Penyatuan Pipeline 3D (`Renderer3d`) & Celah M3G / GLES / Mascot | P1–P2 (Selesai) | WP-1, WP-3 | 4–6 sesi · ~2–4 jam | Sedang (T4.3 MBAC/MTRA) |
 | **WP-5** | Dukungan Bertahap Nokia UI 1.0 → 1.6 (& Selektif 2.0) | P2 | WP-1, WP-3 | 5–7 sesi · ~2–4 jam | Rendah (mayoritas Java) |
 | **WP-6** | Dekomposisi Monolit (`kilox-vm` / `kilox-midp`) & Pensiun Legacy | P2 (Selesai*) | WP-2, WP-3 | 6–10 sesi · ~3–6 jam | Tinggi (banyak file) |
 
@@ -141,7 +141,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 
 ---
 
-## WP-4: Penyatuan Pipeline 3D & Celah M3G / GLES / Mascot Capsule (P1–P2)
+## [Selesai] WP-4: Penyatuan Pipeline 3D & Celah M3G / GLES / Mascot Capsule (P1–P2)
 
 **Tujuan:** Menyatukan semua API 3D di atas satu backend trait `Renderer3d` (siap untuk GPU/HD backend host) dan menutup celah fitur 3D berdampak tertinggi.
 
@@ -158,7 +158,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
   - Lanjutkan dengan `GL_COMBINE` texture environment dan `glCopyTexImage2D`/`glCopyTexSubImage2D` pada iterasi berikutnya.
 - **Kriteria Selesai:** `tests/gles_guest_tests.rs` diperluas dengan verifikasi piksel untuk alpha testing, fog, dan polygon offset.
 
-### T4.3 — Tambahkan `ActionTable` (MTRA) & Perluas Decoder MBAC Mascot Capsule v3
+### [Selesai] T4.3 — Tambahkan `ActionTable` (MTRA) & Perluas Decoder MBAC Mascot Capsule v3
 - **Masalah:** `classlib/src/com/mascotcapsule/micro3d/v3/ActionTable.java` belum ada sama sekali, dan `crates/kilox-3d/src/mascot/model.rs:24` hanya menerima tepat satu pola header MBAC v5 (`[77, 66, 5, 0, 2, 0|2, 3, 1]`).
 - **Aksi:**
   - Tambahkan `ActionTable.java` dan `Figure.setPosture(ActionTable, int, int)` di `classlib/src/com/mascotcapsule/micro3d/v3/` sesuai [Javadoc Mascot Capsule v3](https://j2me-preservation.github.io/MascotCapsule/javadoc/).

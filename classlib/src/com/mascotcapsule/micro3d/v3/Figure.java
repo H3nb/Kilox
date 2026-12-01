@@ -5,8 +5,12 @@ import java.io.IOException;
 
 public class Figure {
     int[] model;
+    int[] postureTable;
+    int postureAction;
+    int postureFrame;
     private Texture[] textures;
     private int textureIndex;
+    private int patternMask = 1;
 
     public Figure(byte[] data) {
         if (data == null) throw new NullPointerException();
@@ -18,8 +22,21 @@ public class Figure {
 
     public final void dispose() {
         model = null;
+        postureTable = null;
+        postureAction = 0;
+        postureFrame = 0;
         textures = null;
         textureIndex = 0;
+        patternMask = 1;
+    }
+
+    public final void setPosture(ActionTable act, int action, int frame) {
+        if (act == null) throw new NullPointerException();
+        if (model == null || act.table == null) throw new IllegalStateException();
+        if (action < 0 || action >= act.getNumActions()) throw new IllegalArgumentException();
+        postureTable = act.table;
+        postureAction = action;
+        postureFrame = frame;
     }
 
     public final Texture getTexture() {
@@ -63,9 +80,13 @@ public class Figure {
         textureIndex = index;
     }
 
-    public final int getNumPattern() { return model == null ? 0 : 1; }
+    public final int getNumPattern() { return model == null ? 0 : model[5]; }
     public final void setPattern(int mask) {
-        if (model == null || (mask & ~1) != 0) throw new IllegalArgumentException();
+        int patterns = getNumPattern();
+        if (model == null || patterns <= 0) throw new IllegalArgumentException();
+        int allowed = patterns >= 31 ? 0x7fffffff : ((1 << patterns) - 1);
+        if ((mask & ~allowed) != 0) throw new IllegalArgumentException();
+        patternMask = mask;
     }
 
     private static native int[] load(byte[] data);

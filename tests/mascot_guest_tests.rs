@@ -94,3 +94,52 @@ fn mascot_primitives_flush_in_guest_coordinates_after_restore() {
         restored.checkpoint().unwrap()
     );
 }
+
+#[test]
+fn mascot_flat_mbac_v4_and_mtra_action_table_animate_bone_posture() {
+    let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
+    let entries: [(&str, &[u8]); 2] = [
+        (
+            "META-INF/MANIFEST.MF",
+            b"Manifest-Version: 1.0\nMIDlet-Name: Micro3D Action Probe\nMIDlet-Version: 1.0\nMIDlet-Vendor: Kilox Tests\nMicroEdition-Configuration: CLDC-1.1\nMicroEdition-Profile: MIDP-2.0\nMIDlet-1: Micro3D Action Probe, , MascotActionProbe\n\n",
+        ),
+        (
+            "MascotActionProbe.class",
+            include_bytes!("fixtures/compiled/MascotActionProbe.class"),
+        ),
+    ];
+    for (name, bytes) in entries {
+        let (entry, config) = jar.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = jar.finish().unwrap();
+
+    let mut rt = MidletRuntime::new_from_package_with_limits(
+        &suite,
+        None,
+        1,
+        Surface::new(16, 16, 0).unwrap(),
+        MidletHeapProfile::Large.into(),
+    )
+    .unwrap_or_else(|error| panic!("{error:?}, {:?}", last_prepare_error_detail()));
+    assert_eq!(rt.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    rt.request_start().unwrap();
+    assert_eq!(
+        rt.drive(5_000_000, 100_000),
+        Ok(SchedulerRunStop::Complete),
+        "{:?}",
+        last_runtime_error_detail()
+    );
+    expect(&rt, b"done", 1);
+    expect(&rt, b"numPatterns", 2);
+    expect(&rt, b"badPatternRejected", 1);
+    expect(&rt, b"numActions", 1);
+    expect(&rt, b"numFramesFixed", 2 << 16);
+    expect(&rt, b"leftFrame0", 0xff00_ff00);
+    expect(&rt, b"rightFrame0", 0xff00_0000);
+    expect(&rt, b"leftFrame1", 0xff00_0000);
+    expect(&rt, b"rightFrame1", 0xff00_ff00);
+}

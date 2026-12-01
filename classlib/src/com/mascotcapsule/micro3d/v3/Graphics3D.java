@@ -114,7 +114,8 @@ public class Graphics3D {
             ok = drawBatch(target, depth, draw.state, draw.vertices, draw.normals, draw.coordinates, draw.colors,
                     draw.texture, draw.sphere, clearDepth);
         } else {
-            ok = drawModel(target, depth, draw.state, draw.model, draw.texture, draw.sphere, clearDepth);
+            ok = drawModel(target, depth, draw.state, draw.model, draw.postureTable, draw.postureAction,
+                    draw.postureFrame, draw.texture, draw.sphere, clearDepth);
         }
         if (!ok) throw new IllegalStateException();
     }
@@ -134,5 +135,5 @@ public class Graphics3D {
     private static native boolean drawBatch(Graphics target, float[] depth, int[] state, int[] vertices,
             int[] normals, int[] coordinates, int[] colors, byte[] texture, byte[] sphere, boolean clearDepth);
     private static native boolean drawModel(Graphics target, float[] depth, int[] state, int[] model,
-            byte[] texture, byte[] sphere, boolean clearDepth);
+            int[] postureTable, int postureAction, int postureFrame, byte[] texture, byte[] sphere, boolean clearDepth);
 }

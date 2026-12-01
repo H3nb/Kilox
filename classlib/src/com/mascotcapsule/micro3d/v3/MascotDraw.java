@@ -6,6 +6,9 @@ import static com.mascotcapsule.micro3d.v3.Graphics3D.*;
 final class MascotDraw {
     final int[] state = new int[39];
     final int[] model;
+    final int[] postureTable;
+    final int postureAction;
+    final int postureFrame;
     final int[] vertices, normals, coordinates, colors;
     final byte[] texture, sphere;
     MascotDraw next;
@@ -23,6 +26,9 @@ final class MascotDraw {
             throw new IllegalArgumentException("Invalid primitive normal format");
         }
         model = null;
+        postureTable = null;
+        postureAction = 0;
+        postureFrame = 0;
         int size = count * points;
         int normalSize = normalCount(command, count, size);
         int coordinateSize = coordinateCount(command, count, size);
@@ -56,6 +62,9 @@ final class MascotDraw {
     MascotDraw(Figure figure, int x, int y, FigureLayout layout, Effect3D effect) {
         model = figure.model;
         if (model == null) throw new IllegalArgumentException("Disposed figure");
+        postureTable = figure.postureTable;
+        postureAction = figure.postureAction;
+        postureFrame = figure.postureFrame;
         vertices = normals = coordinates = colors = null;
         Texture image = figure.getTexture();
         if (image != null && image.bitmap == null) throw new IllegalArgumentException("Disposed model texture");

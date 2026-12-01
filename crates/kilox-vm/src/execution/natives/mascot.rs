@@ -2,7 +2,7 @@
 
 use super::{render_target::Info, LcduiFault, NativeId, Renderer3dSlot};
 use crate::execution::*;
-use kilox_3d::mascot::{self, Bitmap, Mbac, PrimitiveArrays, PrimitiveTexture};
+use kilox_3d::mascot::{self, Bitmap, Mbac, ModelPosture, Mtra, PrimitiveArrays, PrimitiveTexture};
 use kilox_host::{
     ImageKey, Point, Rect, Renderer3d, TexGenMode, TextureFormat3d, TextureUnitState,
     TextureUpload, WrapMode,
@@ -37,6 +37,7 @@ pub(super) fn invoke(
             i32::from(Bitmap::parse(bytes).is_some())
         }
         NativeId::MascotLoadFigure => return load_figure(machine, arg(0)?),
+        NativeId::MascotLoadActionTable => return load_action_table(machine, arg(0)?),
         NativeId::MascotDraw | NativeId::MascotDrawFigure => {
             let model = id == NativeId::MascotDrawFigure;
             let args = [
@@ -44,12 +45,12 @@ pub(super) fn invoke(
                 arg(1)?,
                 arg(2)?,
                 arg(3)?,
-                if model { Value::Null } else { arg(4)? },
-                if model { Value::Null } else { arg(5)? },
-                if model { Value::Null } else { arg(6)? },
-                arg(if model { 4 } else { 7 })?,
-                arg(if model { 5 } else { 8 })?,
-                arg(if model { 6 } else { 9 })?,
+                arg(4)?,
+                arg(5)?,
+                arg(6)?,
+                arg(7)?,
+                arg(8)?,
+                arg(9)?,
             ];
             let mut renderer = machine
                 .renderer_3d
@@ -75,6 +76,23 @@ fn load_figure(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, L
         return Err(ExecutionError::ArrayLimitExceeded.into());
     }
     let Some(decoded) = model.decode() else {
+        return Ok(Some(Value::Null));
+    };
+    let array = machine.install_int_array(decoded)?;
+    Ok(Some(Value::Object(array)))
+}
+
+fn load_action_table(machine: &mut IntMachine, data: Value) -> Result<Option<Value>, LcduiFault> {
+    let ObjectBody::ByteArray(bytes) = body(machine, data)? else {
+        return Err(ExecutionError::InvalidHeapState.into());
+    };
+    let Some(table) = Mtra::parse(bytes) else {
+        return Ok(Some(Value::Null));
+    };
+    if table.decoded_words() > ArrayKind::Int.element_limit(machine.heap_limits) {
+        return Err(ExecutionError::ArrayLimitExceeded.into());
+    }
+    let Some(decoded) = table.decode() else {
         return Ok(Some(Value::Null));
     };
     let array = machine.install_int_array(decoded)?;
@@ -138,7 +156,24 @@ fn draw(
         target.clip
     };
     let state = state.first_chunk().expect("primitive state prefix");
-    let prepared = if model {
+    let batches = if model {
+        let posture = if normals != Value::Null {
+            let table = ints(machine, normals)?;
+            let Value::Int(action) = coordinates else {
+                return Err(ExecutionError::InvalidHeapState);
+            };
+            let Value::Int(frame_fixed) = colors else {
+                return Err(ExecutionError::InvalidHeapState);
+            };
+            let action = usize::try_from(action).map_err(|_| ExecutionError::InvalidHeapState)?;
+            Some(ModelPosture {
+                action_table: table,
+                action,
+                frame_fixed,
+            })
+        } else {
+            None
+        };
         mascot::prepare_model(
             state,
             ints(machine, vertices)?,
@@ -146,7 +181,9 @@ fn draw(
             translation,
             texture,
             sphere,
+            posture,
         )
+        .ok_or(ExecutionError::InvalidHeapState)?
     } else {
         let arrays = PrimitiveArrays {
             vertices: ints(machine, vertices)?,
@@ -154,15 +191,19 @@ fn draw(
             coordinates: ints(machine, coordinates)?,
             colors: ints(machine, colors)?,
         };
-        mascot::prepare(state, arrays, target.size, translation, texture, sphere)
-    }
-    .ok_or(ExecutionError::InvalidHeapState)?;
-    let batch = prepared.batch();
+        vec![
+            mascot::prepare(state, arrays, target.size, translation, texture, sphere)
+                .ok_or(ExecutionError::InvalidHeapState)?,
+        ]
+    };
     target.with_attachments(machine, depth, |surface, depths| {
         if clear == Value::Int(1) {
             depths.fill(1.0f32.to_bits());
         }
-        renderer.draw_into(surface, Some(depths), clip, &prepared.pipeline, &batch);
+        for prepared in &batches {
+            let batch = prepared.batch();
+            renderer.draw_into(surface, Some(depths), clip, &prepared.pipeline, &batch);
+        }
     })
 }
 

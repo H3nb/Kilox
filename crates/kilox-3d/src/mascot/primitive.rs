@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use crate::math::mat4_mul_point3;
+use crate::mascot::{evaluate_action_bones, BONE_WORDS, MODEL_HEADER_WORDS};
+use crate::math::{mat4_mul, mat4_mul_point3, vec3_normalize};
 use kilox_host::{
     BlendEquation, BlendFactor, BlendFunc, CompareFunc, DrawBatch3d, Light3d, LightKind,
     PipelineState3d, Point, PrimitiveKind, ShadingMode, TextureCoords3d, TextureUnitState,
     Viewport3d, IDENTITY_MATRIX,
 };
+
+/// Optional MTRA animation posture evaluated during [`prepare_model`].
+#[derive(Clone, Copy)]
+pub struct ModelPosture<'a> {
+    pub action_table: &'a [i32],
+    pub action: usize,
+    pub frame_fixed: i32,
+}
 
 pub struct PrimitiveArrays<'a> {
     pub vertices: &'a [i32],
@@ -162,7 +171,8 @@ pub fn prepare(
     })
 }
 
-/// Render the immutable, indexed figure data produced by the MBAC decoder.
+/// Render the immutable, indexed figure data produced by the MBAC decoder,
+/// optionally skinned by an MTRA `ActionTable` posture.
 pub fn prepare_model(
     state: &[i32; 34],
     words: &[i32],
@@ -170,70 +180,193 @@ pub fn prepare_model(
     translation: Point,
     texture: Option<PrimitiveTexture>,
     sphere: Option<TextureUnitState>,
-) -> Option<PreparedPrimitives> {
-    let (&[vertices, triangles, quads], rest) = words.split_first_chunk::<3>()?;
+    posture: Option<ModelPosture<'_>>,
+) -> Option<Vec<PreparedPrimitives>> {
+    let (
+        &[vertices, tex_tris, tex_quads, flat_tris, flat_quads, _patterns, num_bones, _flags],
+        rest,
+    ) = words.split_first_chunk::<MODEL_HEADER_WORDS>()?;
     let vertices = usize::from(u16::try_from(vertices).ok()?);
-    let triangles = usize::from(u16::try_from(triangles).ok()?);
-    let quads = usize::from(u16::try_from(quads).ok()?);
-    let (positions, rest) = rest.split_at_checked(vertices * 3)?;
-    let (normals, rest) = rest.split_at_checked(vertices * 3)?;
-    let (tris, quad_faces) = rest.split_at_checked(triangles * 3)?;
-    if quad_faces.len() != quads * 4 {
+    let tex_tris = usize::from(u16::try_from(tex_tris).ok()?);
+    let tex_quads = usize::from(u16::try_from(tex_quads).ok()?);
+    let flat_tris = usize::from(u16::try_from(flat_tris).ok()?);
+    let flat_quads = usize::from(u16::try_from(flat_quads).ok()?);
+    let num_bones = usize::from(u16::try_from(num_bones).ok()?);
+    if vertices == 0 || num_bones == 0 {
         return None;
     }
-    let positions = positions.as_chunks::<3>().0;
-    let normals = normals.as_chunks::<3>().0;
-    let mut pipeline = pipeline(state, size, translation)?;
-    pipeline.textures[0] = texture.map(|t| t.unit);
-    pipeline.textures[1] = sphere;
-    let corners = triangles * 3 + quads * 6;
-    let shade = pipeline.lighting_enabled || sphere.is_some();
-    let mut prepared = PreparedPrimitives {
-        pipeline,
-        kind: PrimitiveKind::Triangles,
-        positions: Vec::with_capacity(corners),
-        normals: if shade {
-            Vec::with_capacity(corners)
-        } else {
-            Vec::new()
-        },
-        uv: if texture.is_some() {
-            Vec::with_capacity(corners)
-        } else {
-            Vec::new()
-        },
-        colors: Vec::new(),
-        indices: Vec::new(),
-    };
-    let mut append = |word: i32| {
-        let word = word as u32;
-        let index = (word >> 16) as usize;
-        prepared
-            .positions
-            .push(positions.get(index)?.map(|v| v as f32));
-        if shade {
-            prepared
-                .normals
-                .push(normals.get(index)?.map(|v| v as f32 / 4096.0));
-        }
-        if let Some(texture) = texture {
-            let (w, h) = texture.dimensions;
-            prepared.uv.push([
-                ((word >> 8) & 255) as f32 / w as f32,
-                (word & 255) as f32 / h as f32,
-            ]);
-        }
-        Some(())
-    };
-    for &corner in tris {
-        append(corner)?;
+
+    let (local_positions, rest) = rest.split_at_checked(vertices * 3)?;
+    let (local_normals, rest) = rest.split_at_checked(vertices * 3)?;
+    let (bone_data, rest) = rest.split_at_checked(num_bones * BONE_WORDS)?;
+    let (tris, rest) = rest.split_at_checked(tex_tris * 3)?;
+    let (quad_faces, rest) = rest.split_at_checked(tex_quads * 4)?;
+    let (f_tris, f_quads) = rest.split_at_checked(flat_tris * 4)?;
+    if f_quads.len() != flat_quads * 5 {
+        return None;
     }
-    for &[a, b, c, d] in quad_faces.as_chunks::<4>().0 {
-        for corner in [a, b, c, c, b, d] {
+
+    let action_bones = match posture {
+        Some(p) => evaluate_action_bones(p.action_table, p.action, p.frame_fixed),
+        None => None,
+    };
+
+    // Evaluate hierarchical bone matrices (bind pose or MTRA animated posture).
+    let mut world_bones = Vec::with_capacity(num_bones);
+    let mut positions = vec![[0.0f32; 3]; vertices];
+    let mut normals = vec![[0.0f32; 3]; vertices];
+    let local_positions = local_positions.as_chunks::<3>().0;
+    let local_normals = local_normals.as_chunks::<3>().0;
+    let mut first = 0usize;
+    for (bone_idx, bone) in bone_data.as_chunks::<BONE_WORDS>().0.iter().enumerate() {
+        let count = usize::try_from(bone[0]).ok()?;
+        let parent = bone[1];
+        let mut local_mat = [0.0f32; 16];
+        local_mat[15] = 1.0;
+        for row in 0..3 {
+            for col in 0..4 {
+                let raw = bone[2 + row * 4 + col] as f32;
+                local_mat[col * 4 + row] = if col == 3 { raw } else { raw / 4096.0 };
+            }
+        }
+        if let Some(ref anim_mats) = action_bones {
+            if let Some(anim) = anim_mats.get(bone_idx) {
+                local_mat = mat4_mul(&local_mat, anim);
+            }
+        }
+        let world_mat = if parent >= 0 {
+            mat4_mul(world_bones.get(parent as usize)?, &local_mat)
+        } else {
+            local_mat
+        };
+        if !world_mat.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        world_bones.push(world_mat);
+
+        let end = first.checked_add(count)?;
+        if end > vertices {
+            return None;
+        }
+        for i in first..end {
+            let p = mat4_mul_point3(&world_mat, local_positions[i].map(|v| v as f32));
+            positions[i] = [p[0], p[1], p[2]];
+            let n_local = local_normals[i].map(|v| v as f32 / 4096.0);
+            let n_world = [
+                world_mat[0] * n_local[0] + world_mat[4] * n_local[1] + world_mat[8] * n_local[2],
+                world_mat[1] * n_local[0] + world_mat[5] * n_local[1] + world_mat[9] * n_local[2],
+                world_mat[2] * n_local[0] + world_mat[6] * n_local[1] + world_mat[10] * n_local[2],
+            ];
+            normals[i] = if action_bones.is_some() {
+                vec3_normalize(n_world)
+            } else {
+                n_local
+            };
+        }
+        first = end;
+    }
+    if first != vertices {
+        return None;
+    }
+
+    let base_pipeline = pipeline(state, size, translation)?;
+    let shade = base_pipeline.lighting_enabled || sphere.is_some();
+    let mut batches = Vec::with_capacity(2);
+
+    if tex_tris + tex_quads > 0 {
+        let mut tex_pipeline = base_pipeline;
+        tex_pipeline.textures[0] = texture.map(|t| t.unit);
+        tex_pipeline.textures[1] = sphere;
+        let corners = tex_tris * 3 + tex_quads * 6;
+        let mut prepared = PreparedPrimitives {
+            pipeline: tex_pipeline,
+            kind: PrimitiveKind::Triangles,
+            positions: Vec::with_capacity(corners),
+            normals: if shade {
+                Vec::with_capacity(corners)
+            } else {
+                Vec::new()
+            },
+            uv: if texture.is_some() {
+                Vec::with_capacity(corners)
+            } else {
+                Vec::new()
+            },
+            colors: Vec::new(),
+            indices: Vec::new(),
+        };
+        let mut append = |word: i32| {
+            let word = word as u32;
+            let index = (word >> 16) as usize;
+            prepared.positions.push(*positions.get(index)?);
+            if shade {
+                prepared.normals.push(*normals.get(index)?);
+            }
+            if let Some(texture) = texture {
+                let (w, h) = texture.dimensions;
+                prepared.uv.push([
+                    ((word >> 8) & 255) as f32 / w as f32,
+                    (word & 255) as f32 / h as f32,
+                ]);
+            }
+            Some(())
+        };
+        for &corner in tris {
             append(corner)?;
         }
+        for &[a, b, c, d] in quad_faces.as_chunks::<4>().0 {
+            for corner in [a, b, c, c, b, d] {
+                append(corner)?;
+            }
+        }
+        batches.push(prepared);
     }
-    Some(prepared)
+
+    if flat_tris + flat_quads > 0 {
+        let mut flat_pipeline = base_pipeline;
+        flat_pipeline.textures[0] = None;
+        flat_pipeline.textures[1] = sphere;
+        let corners = flat_tris * 3 + flat_quads * 6;
+        let mut prepared = PreparedPrimitives {
+            pipeline: flat_pipeline,
+            kind: PrimitiveKind::Triangles,
+            positions: Vec::with_capacity(corners),
+            normals: if shade {
+                Vec::with_capacity(corners)
+            } else {
+                Vec::new()
+            },
+            uv: Vec::new(),
+            colors: Vec::with_capacity(corners),
+            indices: Vec::new(),
+        };
+        let mut append_flat = |index: i32, rgba: [u8; 4]| {
+            let index = usize::try_from(index).ok()?;
+            prepared.positions.push(*positions.get(index)?);
+            if shade {
+                prepared.normals.push(*normals.get(index)?);
+            }
+            prepared.colors.push(rgba);
+            Some(())
+        };
+        for &[color, a, b, c] in f_tris.as_chunks::<4>().0 {
+            let [_, r, g, b_ch] = color.to_be_bytes();
+            let rgba = [r, g, b_ch, 255];
+            for idx in [a, b, c] {
+                append_flat(idx, rgba)?;
+            }
+        }
+        for &[color, a, b, c, d] in f_quads.as_chunks::<5>().0 {
+            let [_, r, g, b_ch] = color.to_be_bytes();
+            let rgba = [r, g, b_ch, 255];
+            for idx in [a, b, c, c, b, d] {
+                append_flat(idx, rgba)?;
+            }
+        }
+        batches.push(prepared);
+    }
+
+    Some(batches)
 }
 
 fn quad_indices(face: usize, out: &mut Vec<u16>) {
