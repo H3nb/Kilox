@@ -146,3 +146,44 @@ fn priority_orders_ready_threads_and_survives_fresh_process_restore() {
         String::from_utf8_lossy(&child.stderr)
     );
 }
+
+#[test]
+fn priority_aging_prevents_starvation_of_norm_priority_thread_under_max_busy_loop() {
+    let manifest = b"Manifest-Version: 1.0\n\
+MIDlet-Name: Priority Starvation Test\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.1\n\
+MIDlet-1: Starvation Test, , PriorityStarvationMidlet\n\n";
+    let entries: &[(&str, &[u8])] = &[
+        ("META-INF/MANIFEST.MF", manifest),
+        (
+            "PriorityStarvationMidlet.class",
+            include_bytes!("fixtures/compiled/PriorityStarvationMidlet.class"),
+        ),
+        (
+            "PriorityStarvationMidlet$1.class",
+            include_bytes!("fixtures/compiled/PriorityStarvationMidlet$1.class"),
+        ),
+        (
+            "PriorityStarvationMidlet$2.class",
+            include_bytes!("fixtures/compiled/PriorityStarvationMidlet$2.class"),
+        ),
+    ];
+    let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
+    for &(name, data) in entries {
+        let (entry, config) = zip.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(data).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = zip.finish().unwrap();
+    let mut vm =
+        MidletRuntime::new_from_package(&suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+    assert_eq!(vm.run(256).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(30_000).unwrap(), SchedulerRunStop::Complete);
+    assert_field(&vm, b"normProgress", 42);
+}

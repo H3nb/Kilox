@@ -842,7 +842,7 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
         return Err(CheckpointError::InvalidEncoding);
     }
     if let Some(selected_id) = selected {
-        if remaining_quantum == 0 || remaining_quantum > SCHEDULER_QUANTUM {
+        if remaining_quantum == 0 {
             return Err(CheckpointError::InvalidEncoding);
         }
         let selected_context = contexts

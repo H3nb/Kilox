@@ -170,3 +170,5 @@ const MIDLET_STATE_CHANGE_EXCEPTION: &[u8] =
     b"javax/microedition/midlet/MIDletStateChangeException";
 pub(crate) const MAX_VIRTUAL_NANOS: u64 = i64::MAX as u64;
 const SCHEDULER_QUANTUM: u8 = 32;
+pub(crate) const MIDLET_SCHEDULER_QUANTUM: u8 = 255;
+const PRIORITY_AGING_STRIDE: u16 = 8;

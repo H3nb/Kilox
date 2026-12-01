@@ -127,7 +127,9 @@ impl SchedulerMachine {
             has_class_init_waiters: false,
             ready,
             selected: Some(1),
+            quantum: SCHEDULER_QUANTUM,
             remaining_quantum: SCHEDULER_QUANTUM,
+            priority_skips: BTreeMap::new(),
             next_thread_id,
             next_timer_sequence: 1,
             ui_foreground_override: Some(false),
@@ -137,6 +139,14 @@ impl SchedulerMachine {
 
     pub fn thread_count(&self) -> usize {
         self.contexts.len()
+    }
+
+    pub(crate) fn set_quantum(&mut self, quantum: u8) {
+        let quantum = quantum.max(1);
+        self.quantum = quantum;
+        if self.selected.is_some() {
+            self.remaining_quantum = quantum;
+        }
     }
 
     pub(crate) fn bind_host<P: HostIdentityProvider>(
@@ -1249,7 +1259,7 @@ impl SchedulerMachine {
                         self.ready.push_back(thread_id);
                     } else {
                         self.selected = Some(thread_id);
-                        self.remaining_quantum = SCHEDULER_QUANTUM;
+                        self.remaining_quantum = self.quantum;
                     }
                 } else {
                     self.consume_quantum(thread_id);
@@ -1432,10 +1442,10 @@ impl SchedulerMachine {
                         if ran > 0 {
                             steps += ran;
                             if single_thread {
-                                let q = usize::from(SCHEDULER_QUANTUM);
+                                let q = usize::from(self.quantum);
                                 let rem = (usize::from(self.remaining_quantum) + q - (ran % q)) % q;
                                 self.remaining_quantum = if rem == 0 {
-                                    SCHEDULER_QUANTUM
+                                    self.quantum
                                 } else {
                                     rem as u8
                                 };
@@ -1760,6 +1770,7 @@ impl SchedulerMachine {
         self.ready = candidate.ready;
         self.selected = candidate.selected;
         self.remaining_quantum = candidate.remaining_quantum;
+        self.priority_skips.clear();
         self.next_thread_id = candidate.next_thread_id;
         self.next_timer_sequence = candidate.next_timer_sequence;
         self.failure = None;
@@ -1813,7 +1824,7 @@ impl SchedulerMachine {
                 .iter()
                 .enumerate()
                 .max_by_key(|&(index, thread)| {
-                    let priority = if Some(*thread) == display_context {
+                    let base_priority = if Some(*thread) == display_context {
                         java_thread::MAX_PRIORITY
                     } else {
                         self.context(*thread)
@@ -1827,16 +1838,28 @@ impl SchedulerMachine {
                             })
                             .unwrap_or(java_thread::NORM_PRIORITY)
                     };
-                    (priority, std::cmp::Reverse(index))
+                    let skips = self.priority_skips.get(thread).copied().unwrap_or(0);
+                    let effective =
+                        base_priority.saturating_add(i32::from(skips / PRIORITY_AGING_STRIDE));
+                    (effective, std::cmp::Reverse(index))
                 })
                 .map(|(index, _)| index)
                 .expect("nonempty ready queue");
-            self.ready.remove(index)
+            let chosen = self.ready.remove(index);
+            if let Some(chosen_id) = chosen {
+                self.priority_skips.remove(&chosen_id);
+                for &waiting_id in &self.ready {
+                    let entry = self.priority_skips.entry(waiting_id).or_insert(0);
+                    *entry = entry.saturating_add(1);
+                }
+            }
+            chosen
         } else {
+            self.priority_skips.clear();
             self.ready.pop_front()
         };
         self.remaining_quantum = if self.selected.is_some() {
-            SCHEDULER_QUANTUM
+            self.quantum
         } else {
             0
         };

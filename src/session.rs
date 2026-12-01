@@ -271,6 +271,7 @@ impl<'a> HeadlessSession<'a> {
     ) -> Result<Self, SessionError> {
         let mut scheduler = SchedulerMachine::new_with_heap_limits(program, heap_limits)
             .map_err(SessionError::Scheduler)?;
+        scheduler.set_quantum(crate::execution::MIDLET_SCHEDULER_QUANTUM);
         let surface = scheduler.configure_ui(surface);
         let wall_clock = scheduler
             .uses_current_time_millis()
