@@ -792,13 +792,6 @@ impl MethodProgram {
                     vec![index + 1]
                 }
                 Op::InitializeClass(_) | Op::InitializeConstants(_) => vec![index + 1],
-                Op::VectorInit => vec![index + 1],
-                Op::Vector(call) => {
-                    if let Some(result) = call.result() {
-                        out.stack.push(verification_value_type(result));
-                    }
-                    vec![index + 1]
-                }
                 Op::StringLiteral(_) => {
                     out.stack
                         .push(VerificationValue::Reference(ClassId::String));
@@ -2439,8 +2432,7 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         ClassId::InputStream | ClassId::Reader | ClassId::Writer => Some(ClassId::Object),
         ClassId::HttpInputStream => Some(ClassId::InputStream),
         ClassId::InputStreamReader => Some(ClassId::Reader),
-        ClassId::Vector | ClassId::VectorEnumeration | ClassId::Reference => Some(ClassId::Object),
-        ClassId::Stack => Some(ClassId::Vector),
+        ClassId::Reference => Some(ClassId::Object),
         ClassId::WeakReference => Some(ClassId::Reference),
         ClassId::ByteArrayInputStream | ClassId::PackageInputStream => Some(ClassId::InputStream),
         ClassId::DataInputStream => Some(ClassId::InputStream),
@@ -2477,7 +2469,6 @@ pub(super) fn superclass(class: ClassId) -> Option<ClassId> {
         | ClassId::IllegalStateException
         | ClassId::ArithmeticException
         | ClassId::NoSuchElementException
-        | ClassId::EmptyStackException
         | ClassId::ClassCastException => Some(ClassId::RuntimeException),
     }
 }
@@ -2591,9 +2582,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         ClassId::Midlet
         | ClassId::Runnable
         | ClassId::Enumeration
-        | ClassId::Vector
-        | ClassId::Stack
-        | ClassId::VectorEnumeration
         | ClassId::Reference
         | ClassId::WeakReference
         | ClassId::MidletStateChangeException
@@ -2627,7 +2615,6 @@ pub(super) fn exception_constructor_id(class: ClassId, root_count: usize) -> Opt
         | ClassId::IllegalArgumentException
         | ClassId::NumberFormatException
         | ClassId::NoSuchElementException
-        | ClassId::EmptyStackException
         | ClassId::IoException
         | ClassId::EofException
         | ClassId::UtfDataFormatException
@@ -2898,10 +2885,6 @@ pub(super) fn class_name(class: ClassId) -> Option<&'static str> {
         ClassId::Runnable => Some("java.lang.Runnable"),
         ClassId::Enumeration => Some("java.util.Enumeration"),
         ClassId::NoSuchElementException => Some("java.util.NoSuchElementException"),
-        ClassId::Vector => Some("java.util.Vector"),
-        ClassId::VectorEnumeration => Some("org.kilox.internal.VectorEnumeration"),
-        ClassId::Stack => Some("java.util.Stack"),
-        ClassId::EmptyStackException => Some("java.util.EmptyStackException"),
         ClassId::Reference => Some("java.lang.ref.Reference"),
         ClassId::WeakReference => Some("java.lang.ref.WeakReference"),
         ClassId::Connection => Some("javax.microedition.io.Connection"),

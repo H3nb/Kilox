@@ -54,7 +54,6 @@ pub(super) fn build_class_environment_with_guest_count(
 
     let mut environment = ClassEnvironment::bootstrap();
     environment.guest_class_count = guest_class_count;
-    vector::register(&mut environment, class_files);
     reference::register(&mut environment, class_files);
     let http_referenced = http_connection::referenced(class_files);
     byte_io::register_classes(&mut environment);
@@ -78,7 +77,6 @@ pub(super) fn build_class_environment_with_guest_count(
     checked_exception::register(&mut environment, class_files);
     if form::references(class_files, &[b"java/util/Enumeration"]) {
         environment.enable_enumeration();
-        vector::enumeration::register(&mut environment, class_files);
     }
     command::register_classes(&mut environment);
     rms_binding::register_classes(&mut environment);
@@ -591,8 +589,6 @@ pub(super) fn build_class_environment_with_guest_count(
     }
 
     boxed_integral::install_fields(&mut environment, &mut fields, static_slot)?;
-    vector::install_fields(&mut environment, &mut fields)?;
-    vector::enumeration::install_fields(&mut environment, &mut fields)?;
     let input_stream_reader_referenced = input_stream_reader::referenced(class_files);
     reader::install_lock(
         &mut environment,
@@ -2289,9 +2285,6 @@ fn prepare_bundle_program_inner(
                                     c.id,
                                     ClassId::StringBuffer
                                         | ClassId::PackageInputStream
-                                        | ClassId::Vector
-                                        | ClassId::Stack
-                                        | ClassId::VectorEnumeration
                                         | ClassId::WeakReference
                                         | ClassId::PcmPlayer
                                         | ClassId::Display
@@ -2724,9 +2717,6 @@ pub(super) fn enqueue_bundle_method(
     }
     if owner == ClassId::InputStreamReader {
         return input_stream_reader::enqueue(member_index, queue, pc);
-    }
-    if vector::is_class(owner) {
-        return vector::enqueue(owner, member_index, queue, pc);
     }
     if owner == ClassId::RecordEnumerationImpl {
         return rms_enumeration::enqueue_builtin(member_index, queue, pc);

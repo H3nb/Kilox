@@ -12,7 +12,6 @@ const VOID_DESCRIPTOR: &[u8] = b"()V";
 const MESSAGE_CONSTRUCTOR: &[u8] = b"(Ljava/lang/String;)V";
 const INT_CONSTRUCTOR: &[u8] = b"(I)V";
 const NO_SUCH_ELEMENT: &[u8] = b"java/util/NoSuchElementException";
-const EMPTY_STACK: &[u8] = b"java/util/EmptyStackException";
 
 pub(super) fn is_class(class: ClassId) -> bool {
     matches!(
@@ -21,7 +20,6 @@ pub(super) fn is_class(class: ClassId) -> bool {
             | ClassId::EofException
             | ClassId::UtfDataFormatException
             | ClassId::NoSuchElementException
-            | ClassId::EmptyStackException
             | ClassId::SecurityException
             | ClassId::Error
             | ClassId::NoClassDefFoundError
@@ -49,18 +47,9 @@ pub(super) fn is_generated_method(method: &MethodProgram) -> bool {
 }
 
 pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<'_>]) {
-    let no_such_element = (environment.class(ClassId::Vector).is_some()
-        || form::references(classes, &[NO_SUCH_ELEMENT]))
-    .then_some((
+    let no_such_element = form::references(classes, &[NO_SUCH_ELEMENT]).then_some((
         ClassId::NoSuchElementException,
         NO_SUCH_ELEMENT,
-        ClassId::RuntimeException,
-    ));
-    let empty_stack = (environment.class(ClassId::Stack).is_some()
-        || form::references(classes, &[EMPTY_STACK]))
-    .then_some((
-        ClassId::EmptyStackException,
-        EMPTY_STACK,
         ClassId::RuntimeException,
     ));
     let security = (environment.class(ClassId::SecurityException).is_none()
@@ -100,7 +89,6 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
     ]
     .into_iter()
     .chain(no_such_element)
-    .chain(empty_stack)
     .chain(security)
     {
         environment.by_name.insert(name.to_vec(), id);
@@ -156,14 +144,9 @@ pub(super) fn register(environment: &mut ClassEnvironment, classes: &[ClassFile<
         ]);
 }
 
-fn constructors(id: ClassId) -> impl Iterator<Item = MethodDeclaration> {
+fn constructors(_id: ClassId) -> impl Iterator<Item = MethodDeclaration> {
     [VOID_DESCRIPTOR, MESSAGE_CONSTRUCTOR]
         .into_iter()
-        .take(if id == ClassId::EmptyStackException {
-            1
-        } else {
-            2
-        })
         .map(|descriptor| MethodDeclaration {
             name: b"<init>".to_vec(),
             descriptor: descriptor.to_vec(),
@@ -342,7 +325,6 @@ pub(super) fn ensure_bootstrap_throwable_constructor(
     if matches!(owner, ClassId::User(_))
         || !queue.environment.is_throwable(owner)
         || (descriptor != VOID_DESCRIPTOR && descriptor != MESSAGE_CONSTRUCTOR && !int_constructor)
-        || (owner == ClassId::EmptyStackException && descriptor == MESSAGE_CONSTRUCTOR)
     {
         return Err(error(pc, PrepareErrorKind::UnresolvedMethod));
     }

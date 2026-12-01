@@ -464,9 +464,6 @@ impl ClassEnvironment {
                                 | ClassId::Math
                                 | ClassId::Reader
                                 | ClassId::InputStreamReader
-                                | ClassId::Vector
-                                | ClassId::Stack
-                                | ClassId::VectorEnumeration
                                 | ClassId::Writer
                                 | ClassId::Reference
                                 | ClassId::WeakReference
@@ -522,11 +519,6 @@ impl ClassEnvironment {
                 .chain(
                     self.bootstrap
                         .iter()
-                        .filter(|class| class.id == ClassId::Vector),
-                )
-                .chain(
-                    self.bootstrap
-                        .iter()
                         .filter(|class| class.id == ClassId::Writer),
                 )
                 .chain(
@@ -534,9 +526,6 @@ impl ClassEnvironment {
                         .iter()
                         .filter(|class| reference::is_class(class.id)),
                 )
-                .chain(self.bootstrap.iter().filter(|class| {
-                    matches!(class.id, ClassId::Stack | ClassId::EmptyStackException)
-                }))
                 .chain(
                     self.bootstrap
                         .iter()

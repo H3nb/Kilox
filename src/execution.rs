@@ -55,7 +55,6 @@ mod text_field_value;
 mod thread_scheduler;
 mod timer;
 mod ui;
-mod vector;
 mod writer;
 use crate::class_library::string::JavaString;
 use crate::graphics::{image::RasterImage, GraphicsState};

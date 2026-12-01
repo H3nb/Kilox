@@ -310,10 +310,6 @@ pub(in crate::execution) fn class_tag(class: ClassId) -> u16 {
         ClassId::InputStreamReader => 97,
         ClassId::Reference => 99,
         ClassId::WeakReference => 100,
-        ClassId::Vector => 109,
-        ClassId::Stack => 115,
-        ClassId::EmptyStackException => 116,
-        ClassId::VectorEnumeration => 117,
         ClassId::RecordEnumeration => 120,
         ClassId::RecordEnumerationImpl => 121,
         ClassId::RecordFilter => 122,
@@ -456,10 +452,6 @@ pub(in crate::execution) fn class_from_tag(
             .class(ClassId::WeakReference)
             .map(|_| ClassId::WeakReference)
             .ok_or(CheckpointError::InvalidObjectGraph),
-        115 => environment
-            .class(ClassId::Stack)
-            .map(|_| ClassId::Stack)
-            .ok_or(CheckpointError::InvalidObjectGraph),
         120..=123 => {
             let id = match tag {
                 120 => ClassId::RecordEnumeration,
@@ -473,18 +465,6 @@ pub(in crate::execution) fn class_from_tag(
                 .map(|_| id)
                 .ok_or(CheckpointError::InvalidObjectGraph)
         }
-        117 => environment
-            .class(ClassId::VectorEnumeration)
-            .map(|_| ClassId::VectorEnumeration)
-            .ok_or(CheckpointError::InvalidObjectGraph),
-        116 => environment
-            .class(ClassId::EmptyStackException)
-            .map(|_| ClassId::EmptyStackException)
-            .ok_or(CheckpointError::InvalidObjectGraph),
-        109 => environment
-            .class(ClassId::Vector)
-            .map(|_| ClassId::Vector)
-            .ok_or(CheckpointError::InvalidObjectGraph),
         98 => environment
             .class(ClassId::Writer)
             .map(|_| ClassId::Writer)

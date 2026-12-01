@@ -1897,10 +1897,7 @@ impl IntMachine {
             let Some(context) = scheduler.as_deref_mut() else {
                 let method = &self.program.methods[method_id];
                 let reader_skip_monitor = reader::generated_skip(method);
-                if reader_skip_monitor
-                    || string_buffer::generated(method)
-                    || vector::generated(method)
-                {
+                if reader_skip_monitor || string_buffer::generated(method) {
                     let Some(value) = self.frames[current].stack.last().copied() else {
                         self.outcome = MachineOutcome::Failed(ExecutionError::InvalidMonitorState);
                         return Step::Failed(ExecutionError::InvalidMonitorState);
@@ -2953,28 +2950,6 @@ impl IntMachine {
             }
             frame.position += 1;
             return Step::Advanced { next_pc: self.pc() };
-        }
-        if matches!(instruction.op, Op::VectorInit | Op::Vector(_)) {
-            let result = match instruction.op {
-                Op::VectorInit => self.initialize_vector(current).map(|()| None),
-                Op::Vector(call) => self.call_vector(current, call),
-                _ => unreachable!(),
-            };
-            match result {
-                Ok(value) => {
-                    let frame = &mut self.frames[current];
-                    frame.stack.extend(value);
-                    frame.position += 1;
-                    return Step::Advanced { next_pc: self.pc() };
-                }
-                Err(StringFault::Guest(class)) => {
-                    return self.throw_implicit_exception(class, instruction.pc, owns_monitor);
-                }
-                Err(StringFault::Host(reason)) => {
-                    self.outcome = MachineOutcome::Failed(reason);
-                    return Step::Failed(reason);
-                }
-            }
         }
         if let Op::StringBufferInit(constructor) = instruction.op {
             return match self.initialize_string_buffer(current, constructor) {

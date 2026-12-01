@@ -53,7 +53,6 @@ pub(in crate::execution) fn checkpoint_method_limit(program: &IntProgram) -> usi
                 byte_input::is_class(method.owner)
                     || method.owner == ClassId::Reader
                     || input_stream_reader::generated(method)
-                    || vector::is_class(method.owner)
                     || writer::generated(method)
                     || object_methods::generated(method)
                     || strings::is_object_value_method(method)
@@ -196,7 +195,6 @@ pub(in crate::execution) fn validate_checkpoint_state(
             || method.owner == ClassId::DataOutputStream
             || method.owner == ClassId::PrintStream
             || string_buffer::generated(method)
-            || vector::generated(method)
             || checked_exception::is_generated_method(method)
             || class_reflection::is_factory(method)
             || command::resumable_frame(method)
@@ -705,7 +703,6 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
                 || method.owner == ClassId::DataOutputStream
                 || method.owner == ClassId::PrintStream
                 || string_buffer::generated(method)
-                || vector::generated(method)
                 || checked_exception::is_generated_method(method)
                 || class_reflection::is_factory(method)
                 || command::resumable_frame(method)
@@ -753,9 +750,7 @@ pub(in crate::execution) fn validate_scheduler_checkpoint_state(
                 let count = implicit_monitor_counts.entry(receiver.0).or_default();
                 *count = count.checked_add(1).ok_or(CheckpointError::InvalidFrame)?;
             }
-            if string_buffer::wrapper_holds_monitor(method, frame.position)
-                || vector::wrapper_holds_monitor(method, frame.position)
-            {
+            if string_buffer::wrapper_holds_monitor(method, frame.position) {
                 let receiver = frame
                     .invocation_receiver
                     .ok_or(CheckpointError::InvalidFrame)?;
@@ -1308,7 +1303,6 @@ pub(in crate::execution) fn validate_throwable_trace(
                 (method.owner, instruction.op),
                 (ClassId::String, Op::StringInit(_))
                     | (ClassId::StringBuffer, Op::StringBufferInit(_))
-                    | (ClassId::Vector, Op::VectorInit)
             );
         let form_fault = index + 1 == trace.len()
             && matches!(instruction.op, Op::Form(call) if call.can_throw(object_class));
@@ -1324,7 +1318,6 @@ pub(in crate::execution) fn validate_throwable_trace(
             && method.owner != ClassId::DataOutputStream
             && method.owner != ClassId::PrintStream
             && !string_buffer::generated(method)
-            && !vector::generated(method)
             && !game_canvas_binding::generated(method)
             && !layer_sprite::generated(method)
             && !java_thread::generated(method)
@@ -1429,8 +1422,6 @@ pub(in crate::execution) fn validate_throwable_trace(
             let implicit_string_buffer_fault = match instruction.op {
                 Op::StringBuffer(call) => call.can_throw(object_class),
                 Op::StringBufferInit(constructor) => constructor.can_throw(object_class),
-                Op::Vector(call) => call.can_throw(object_class),
-                Op::VectorInit => object_class == ClassId::IllegalArgumentException,
                 _ => false,
             };
             let implicit_command_fault = match instruction.op {
@@ -1640,9 +1631,6 @@ pub(in crate::execution) fn validate_object_graph(
     let mut string_buffer_bytes = 0usize;
     let mut image_bytes = 0usize;
     for object in objects {
-        if !vector::enumeration::valid(object) {
-            return Err(CheckpointError::InvalidObjectGraph);
-        }
         if object.class == ClassId::Math
             || (object.class == ClassId::ClassCastException && !features.reference_checks)
             || (object.class == ClassId::ArithmeticException && !features.arithmetic_faults)
@@ -2138,7 +2126,6 @@ pub(in crate::execution) fn validate_frame_invocation_receiver(
         .invocation_receiver
         .ok_or(CheckpointError::InvalidFrame)?;
     if !string_buffer::valid_wrapper_receiver(frame, method, id)
-        || !vector::valid_wrapper_receiver(frame, method, id)
         || !object_methods::valid_receiver(frame, method, id)
         || !reference::valid_receiver(frame, method, id)
     {
