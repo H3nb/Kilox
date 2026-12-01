@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Kilox: bounded, host-independent Java ME VM research in Rust.
+//! Kilox: clean-room, host-neutral Java ME (CLDC 1.1 / MIDP 2.0-2.1) VM facade.
 //!
-//! The integrated core includes partial execution, scheduling, session,
-//! graphics and cross-process recovery support. It is not a complete CLDC
-//! verifier, Java ME runtime, or general save-state system.
+//! Re-exports the modular workspace crates (`kilox-classfile`, `kilox-host`,
+//! `kilox-graphics`, `kilox-vm`, and `kilox-midp`) behind a single embedding entry point.
 
 #![forbid(unsafe_code)]
 
@@ -11,9 +10,8 @@ pub use kilox_classfile::{archive, classfile, descriptor};
 pub use kilox_graphics::graphics;
 pub use kilox_host as host;
 pub use kilox_host::{presentation, surface};
+pub use kilox_midp::session;
 #[doc(hidden)]
-pub mod class_library;
+pub use kilox_vm::class_library;
 #[doc(hidden)]
-#[cfg_attr(not(feature = "legacy-checkpoint"), allow(dead_code))]
-pub mod execution;
-pub mod session;
+pub use kilox_vm::execution;

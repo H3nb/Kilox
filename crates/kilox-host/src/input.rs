@@ -24,3 +24,11 @@ pub enum PointerInput {
     Dragged(Point),
     Released(Point),
 }
+
+/// Unified host input event delivered to the VM UI/Canvas subsystem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InputEvent {
+    Key(KeyInput),
+    Pointer(PointerInput),
+}

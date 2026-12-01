@@ -6,9 +6,9 @@ The goal is a clean, high-performance, modular VM core that can power **desktop,
 
 ## Project Status (on `dev`)
 
-- **Core VM & MIDP runtime (7-crate Rust workspace + `classlib/`):** `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox`, and `kilox-desktop`, paired with 193 clean-room Java classes in `classlib/src/` loaded on demand via `NativeRegistry` (including M3G 1.1, OpenGL ES 1.1/EGL, Mascot Capsule v3, Nokia UI 1.1, Game API, and JSR extensions).
-- **Desktop runner (`crates/kilox-desktop`):** Opens `.jar` (and optional `.jad`) MIDlets in a native desktop window with scaled nearest-neighbor output, keyboard/softkey/pointer controls, durable disk RMS saves, `cpal` + SF2 MIDI/PCM audio, and headless `--smoke-ticks` diagnostics.
-- **Active priorities:** Execute the prioritized audit roadmap in [docs/AUDIT_EXECUTION_PLAN.md](docs/AUDIT_EXECUTION_PLAN.md) (`WP-1`–`WP-6`): core GC/reflection/graphics P0 fixes, O(1) slab heap & scheduler optimizations, `'static + Send` cross-platform FFI (`kilox-ffi`), unified `Renderer3d` 3D pipeline, staged Nokia UI 1.0–1.6 support, and splitting `kilox-vm` / `kilox-midp`.
+- **Core VM & MIDP runtime (10-crate Rust workspace + `classlib/`):** `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-desktop`, and thin root facade `kilox`, paired with 201 clean-room Java classes in `classlib/src/` loaded on demand via `NativeRegistry` (including CLDC `Random`/`Vector`/`Stack`/`Hashtable`, MIDP `Layer`/`Sprite`/`TiledLayer`/`LayerManager`, M3G 1.1, OpenGL ES 1.1/EGL, Mascot Capsule v3, Nokia UI 1.1, and JSR extensions).
+- **Desktop runner (`crates/kilox-desktop`) & FFI facade (`crates/kilox-ffi`):** Desktop runner opens `.jar`/`.jad` MIDlets with scaled output, keyboard/softkey/pointer controls, disk RMS saves, `cpal` + SF2 MIDI/PCM audio, and `--smoke-ticks` diagnostics; `kilox-ffi` exposes a `'static + Send`, zero-`std::fs` `KiloxEngine` ready for Android/iOS/WASM hosts.
+- **Active priorities:** Execute the remaining roadmap packages in [docs/AUDIT_EXECUTION_PLAN.md](docs/AUDIT_EXECUTION_PLAN.md): `WP-4` (unified `Renderer3d` 3D pipeline, GLES fog/alpha-test/polygon-offset, Mascot `ActionTable` + MBAC) and `WP-5` (staged Nokia UI 1.0–1.6 support). (`WP-1`, `WP-2`, `WP-3`, and `WP-6` are complete.)
 
 ## Quick Commands
 

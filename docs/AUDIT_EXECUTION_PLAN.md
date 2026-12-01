@@ -192,7 +192,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 
 ---
 
-## WP-6: Dekomposisi Monolit, Pensiun Checkpoint Lama & Kebersihan Repo (P2)
+## [Selesai] WP-6: Dekomposisi Monolit, Pensiun Checkpoint Lama & Kebersihan Repo (P2)
 
 **Tujuan:** Memangkas ~15.000+ baris boilerplate warisan Agen 1, mempercepat `cargo build` inkremental secara drastis, dan menyelaraskan struktur nyata dengan `AGENTS.md`.
 
@@ -200,11 +200,11 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 - **Masalah:** `src/execution/checkpoint/` (5.687 LOC, 91 konstanta `*_RUNTIME_VERSION`) masih dirujuk 160+ kali di modul produksi (`ui.rs` 40, `session.rs` 25, `class_init.rs` 16, `form.rs` 15, `media/player.rs` 14).
 - **Aksi:** Bungkus seluruh stack checkpoint lama di balik `#[cfg(feature = "legacy-checkpoint")]` (default non-aktif untuk build produksi baru, aktif di suite `checkpoint_tests`) sehingga pengembangan fitur baru tidak lagi tersandera skema versi lama.
 
-### [Sebagian: `Random`, `Hashtable`, `Vector`/`Stack`, `Layer`/`Sprite` selesai; tersisa `RecordEnumeration`] T6.2 — Migrasi Kelas Murni Java Hardcoded Rust ke `classlib/src/`
+### [Selesai: `Random`, `Hashtable`, `Vector`/`Stack`, `Layer`/`Sprite`; `RecordEnumeration` menyusul bersama `RecordStore`] T6.2 — Migrasi Kelas Murni Java Hardcoded Rust ke `classlib/src/`
 - **Masalah:** `layer_sprite.rs` (2.669 LOC), `rms_enumeration.rs` (2.163 LOC), `http_connection.rs` (2.176 LOC), `string_buffer.rs` (1.469 LOC), `vector/` + `hashtable.rs` (2.125 LOC), `timer.rs` (1.034 LOC), dan `random.rs` (868 LOC) merakit bytecode manual di Rust—padahal `LayerManager.java` + `TiledLayer.java` hanya butuh 404 baris Java.
 - **Aksi:** Migrasikan bertahap satu kelas per PR (urutan termudah & teraman: `Random` → `Vector`/`Stack` → `Hashtable` → `RecordEnumeration` → `Sprite`), hapus varian `Op`/`ClassId` terkait, dan pertahankan seluruh tes integrasi guest tetap hijau.
 
-### T6.3 — Pecah Crate Akar menjadi `kilox-vm` dan `kilox-midp`
+### [Selesai] T6.3 — Pecah Crate Akar menjadi `kilox-vm` dan `kilox-midp`
 - **Aksi:**
   - Ekstrak `crates/kilox-vm` (bytecode, `verify`, `stack_map`, `prepare`, `bundle`, `state`, `gc`, `interpreter`, `hot_loop`, `scheduler`, `classlib`, `natives` registry trait) agar kompilasi ulang fitur MIDP/JSR tidak lagi mengompilasi ulang 82,5 ribu baris VM.
   - Ekstrak `crates/kilox-midp` (LCDUI, RMS, Media, M3G/GLES/Mascot/Nokia natives, `session`, `MidletRuntime`).

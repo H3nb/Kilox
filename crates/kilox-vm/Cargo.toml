@@ -1,0 +1,27 @@
+[package]
+name = "kilox-vm"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core Java ME (CLDC 1.1 / MIDP 2.0-2.1) bytecode verifier, GC, interpreter, scheduler, and classlib runtime for Kilox"
+keywords = ["j2me", "cldc", "jvm", "bytecode", "vm"]
+categories = ["emulators", "virtualization"]
+publish = false
+
+[features]
+default = ["software-3d", "legacy-checkpoint"]
+software-3d = []
+legacy-checkpoint = []
+
+[dependencies]
+kilox-classfile = { path = "../kilox-classfile" }
+kilox-host = { path = "../kilox-host" }
+kilox-graphics = { path = "../kilox-graphics" }
+kilox-3d = { path = "../kilox-3d" }
+miniz_oxide = { version = "0.9.1", default-features = false }
+rawzip = { version = "0.5.2", default-features = false }
+
+[dev-dependencies]
+rawzip = { version = "0.5.2", default-features = false, features = ["std"] }

@@ -492,14 +492,13 @@ dependencies = [
 name = "kilox"
 version = "0.1.0"
 dependencies = [
- "kilox-3d",
  "kilox-classfile",
  "kilox-graphics",
  "kilox-host",
- "miniz_oxide 0.9.1",
+ "kilox-midp",
+ "kilox-vm",
  "png",
  "rawzip",
- "sha2",
 ]
 
 [[package]]
@@ -556,6 +555,30 @@ dependencies = [
 [[package]]
 name = "kilox-host"
 version = "0.1.0"
+
+[[package]]
+name = "kilox-midp"
+version = "0.1.0"
+dependencies = [
+ "kilox-classfile",
+ "kilox-graphics",
+ "kilox-host",
+ "kilox-vm",
+ "rawzip",
+ "sha2",
+]
+
+[[package]]
+name = "kilox-vm"
+version = "0.1.0"
+dependencies = [
+ "kilox-3d",
+ "kilox-classfile",
+ "kilox-graphics",
+ "kilox-host",
+ "miniz_oxide 0.9.1",
+ "rawzip",
+]
 
 [[package]]
 name = "lazy_static"

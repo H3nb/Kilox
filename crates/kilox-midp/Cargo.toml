@@ -1,0 +1,25 @@
+[package]
+name = "kilox-midp"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "MIDP 2.0-2.1 session, lifecycle (MidletRuntime), timeline, pacing, and durable RMS storage layer for Kilox"
+keywords = ["j2me", "midp", "midlet", "rms", "emulator"]
+categories = ["emulators", "virtualization"]
+publish = false
+
+[features]
+default = ["fs", "software-3d", "legacy-checkpoint"]
+fs = []
+software-3d = ["kilox-vm/software-3d"]
+legacy-checkpoint = ["kilox-vm/legacy-checkpoint"]
+
+[dependencies]
+kilox-classfile = { path = "../kilox-classfile" }
+kilox-host = { path = "../kilox-host" }
+kilox-graphics = { path = "../kilox-graphics" }
+kilox-vm = { path = "../kilox-vm", default-features = false }
+rawzip = { version = "0.5.2", default-features = false }
+sha2 = { version = "0.11.1", default-features = false }

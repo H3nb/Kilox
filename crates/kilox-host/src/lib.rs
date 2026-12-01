@@ -12,7 +12,7 @@ pub mod render3d;
 pub mod storage;
 pub mod surface;
 
-pub use input::{KeyInput, PointerInput, TimedInput};
+pub use input::{InputEvent, KeyInput, PointerInput, TimedInput};
 pub use net::{HttpRequest, HttpResponse, HttpTransport, HttpTransportError};
 pub use platform::{
     PlatformRequest, PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,

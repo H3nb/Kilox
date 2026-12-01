@@ -23,9 +23,8 @@ Start with this file and only the specific document in [docs/README.md](docs/REA
 
 To prevent drift across multiple AI providers/harnesses, follow these invariants strictly:
 
-- **Current vs. Target Workspace:**
-  - *Current (7 crates):* `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-desktop`, plus root `kilox` (currently holding both VM core and MIDP runtime in `src/execution/` + `src/session/`).
-  - *Target:* Split root `kilox` into `kilox-vm` (pure VM core) + `kilox-midp` (runtime/natives/session) and add a thin `kilox-ffi` (UniFFI / C-ABI / WASM) facade. Do not invent or import `kilox-vm`/`kilox-midp` before that split task is executed.
+- **Workspace Layout (10 crates):**
+  - `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm` (core VM engine + `classlib` loader + `NativeRegistry` + in-memory `records`), `kilox-midp` (`HeadlessSession`, `MidletRuntime`, `DeviceProfile`, `timeline`, `pacing`, optional `fs` `RecordSlot`), `kilox-ffi` (`'static + Send`, zero-`std::fs` `KiloxEngine`), `kilox-desktop`, plus thin root facade `kilox` (`src/lib.rs`).
 - **No god files (target < 600–800 lines):** Do not grow existing oversized modules (`src/execution/interpreter.rs`, `ui.rs`, `verify.rs`, `bundle.rs`, `layer_sprite.rs`, `hot_loop.rs`, `scheduler.rs`, `prepare.rs`). Split focused submodules when adding substantial logic.
 - **Standard libraries belong in `classlib/src/` + `NativeRegistry`:** Write all new pure-Java CLDC/MIDP/JSR/vendor classes in `classlib/src/` (compiled into `classlib/kilox-classlib.jar` via `python tools/build_classlib.py`). Wire low-level VM/host hooks through `src/execution/natives.rs` (`Op::NativeCall`). **Never** add new hardcoded `ClassId`, `Op`, or `ObjectBody` variants for pure-Java library classes, and never leave empty pure-Java bodies shadowing native hooks.
 - **Dual-interpreter & GC pre-flight discipline:**
