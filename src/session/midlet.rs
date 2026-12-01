@@ -1000,10 +1000,7 @@ fn notification_exception_supported(
             && scheduler.is_midlet_state_change_exception(object)
 }
 
-fn validate_lifecycle(
-    session: &HeadlessSession,
-    lifecycle: Lifecycle,
-) -> Result<(), MidletError> {
+fn validate_lifecycle(session: &HeadlessSession, lifecycle: Lifecycle) -> Result<(), MidletError> {
     let scheduler = session.scheduler();
     if !scheduler.lifecycle_contexts_valid() || scheduler.midlet_instance_count() != 1 {
         return Err(MidletError::InvalidImage);

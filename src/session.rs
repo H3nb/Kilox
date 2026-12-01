@@ -251,13 +251,8 @@ impl HeadlessSession {
         heap_limits: MidletHeapLimits,
         app_properties: AppProperties,
     ) -> Result<Self, SessionError> {
-        let mut session = Self::from_archive_with_limits(
-            archive,
-            program,
-            surface,
-            heap_limits,
-            app_properties,
-        )?;
+        let mut session =
+            Self::from_archive_with_limits(archive, program, surface, heap_limits, app_properties)?;
         session
             .scheduler
             .set_quantum(crate::execution::MIDLET_SCHEDULER_QUANTUM);

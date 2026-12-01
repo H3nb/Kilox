@@ -16,7 +16,7 @@ fn open() -> MidletRuntime {
     runtime(JAR, b"MidletLaunchProof")
 }
 
-fn runtime<'a>(jar: &'a [u8], class: &[u8]) -> MidletRuntime {
+fn runtime(jar: &[u8], class: &[u8]) -> MidletRuntime {
     MidletRuntime::new(jar, class, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 

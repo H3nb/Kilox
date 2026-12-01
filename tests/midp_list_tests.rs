@@ -59,7 +59,7 @@ fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     value
 }
 
-fn list<'a>(vm: &'a MidletRuntime) -> DisplayList<'a> {
+fn list(vm: &MidletRuntime) -> DisplayList<'_> {
     vm.session().scheduler().visible_list().unwrap()
 }
 

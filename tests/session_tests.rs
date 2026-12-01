@@ -984,24 +984,17 @@ fn custom_in_memory_record_storage_persists_without_filesystem() {
     }
 
     let backing = MemoryStorage::default();
-    let mut producer =
-        HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    let mut producer = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
     assert!(!producer
         .attach_record_storage(Box::new(backing.clone()))
         .unwrap());
     producer.records_mut().create_store("scores").unwrap();
-    let id = producer
-        .records_mut()
-        .add_record("scores", b"42")
-        .unwrap();
+    let id = producer.records_mut().add_record("scores", b"42").unwrap();
     assert_eq!(id, 1);
     let mut writer = backing.clone();
     producer.save_records_to_storage(&mut writer).unwrap();
 
-    let mut consumer =
-        HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
-    assert!(consumer
-        .attach_record_storage(Box::new(backing))
-        .unwrap());
+    let mut consumer = HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    assert!(consumer.attach_record_storage(Box::new(backing)).unwrap());
     assert_eq!(consumer.records().get("scores", 1).unwrap(), b"42");
 }

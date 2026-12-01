@@ -111,11 +111,11 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 
 ---
 
-## WP-3: Kesiapan Lintas Platform, Kontrak `kilox-host` & FFI (P1)
+## [Selesai] WP-3: Kesiapan Lintas Platform, Kontrak `kilox-host` & FFI (P1)
 
 **Tujuan:** Membuat Kilox benar-benar siap di-embed oleh pengembang lain (dan agen AI mereka) ke Desktop, Android (Kotlin/UniFFI), iOS (Swift/UniFFI), dan WebAssembly, sejalan dengan [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/checklist.html) dan pola [UniFFI](https://mozilla.github.io/uniffi-rs/) / [Libretro](https://www.retroreversing.com/libRetro).
 
-### T3.1 — Jadikan `MidletRuntime` dan `HeadlessSession` Berstatus `'static + Send`
+### [Selesai] T3.1 — Jadikan `MidletRuntime` dan `HeadlessSession` Berstatus `'static + Send`
 - **Masalah:** `HeadlessSession<'a>` (`src/session.rs:100`) dan `MidletRuntime<'a>` (`src/session/midlet.rs:165`) meminjam `jar: &'a [u8]`. Selama membawa lifetime `'a`, keduanya **tidak bisa** dibungkus UniFFI, C-ABI, JNI, `wasm-bindgen`, maupun dipindahkan ke background thread (`std::thread::spawn`).
 - **Aksi:**
   - Ubah penyimpanan byte JAR menjadi `Arc<[u8]>` (atau `PackageArchive` berbasis `Arc<[u8]>`) agar `HeadlessSession` dan `MidletRuntime` tidak lagi memiliki parameter lifetime `'a`.
@@ -123,7 +123,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
   - Tambahkan compile-time assertion test: `fn assert_send<T: Send + 'static>() {}` untuk `MidletRuntime` dan `HeadlessSession`.
 - **Kriteria Selesai:** `MidletRuntime` lolos `assert_send::<MidletRuntime>()` dan seluruh suite `session_tests` / `kilox-desktop` lulus.
 
-### T3.2 — Cabut `std::fs` dari Core VM (`RecordStorage` Trait)
+### [Selesai] T3.2 — Cabut `std::fs` dari Core VM (`RecordStorage` Trait)
 - **Masalah:** `src/session/record_slot.rs` adalah **satu-satunya** pemakaian `std::fs` di seluruh 82,5 ribu baris core VM (`src/`), melanggar `AGENTS.md` dan memblokir `wasm32` / Android SAF / iOS sandbox. `crates/kilox-audio/src/lib.rs` juga punya 1 `std::fs` (`SoundBank::from_file`).
 - **Aksi:**
   - Definisikan trait `pub trait RecordStorage: Send` (`load(&self) -> Result<Option<Vec<u8>>, ...>`, `save(&mut self, data: &[u8]) -> Result<(), ...>`) di `kilox-host`.
@@ -131,7 +131,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
   - Bungkus `SoundBank::from_file` di `kilox-audio` di balik feature `std-fs` (default aktif di desktop) dan pastikan `from_bytes(&[u8])` selalu tersedia.
 - **Kriteria Selesai:** Core `kilox` (tanpa feature `fs`), `kilox-host`, `kilox-classfile`, `kilox-graphics`, dan `kilox-3d` memiliki **0** pemakaian `std::fs`.
 
-### T3.3 — Rapikan API Publik Sesuai Rust API Guidelines & Siapkan `kilox-ffi`
+### [Selesai] T3.3 — Rapikan API Publik Sesuai Rust API Guidelines & Siapkan `kilox-ffi`
 - **Aksi:**
   - Tambahkan `#[non_exhaustive]` pada seluruh enum publik & error di `kilox-host` (`KeyInput`, `PointerInput`, `SurfaceError`, `HttpTransportError`, `PlatformRequestDisposition`, `TextureFormat3d`, dll.) dan `src/session/` (`SessionError`, `MidletError`, `MidletState`).
   - Batasi ekspor di `src/lib.rs`: ekspos facade publik yang bersih (`session`, `host`, `graphics`, `classfile`) dan sembunyikan internal `execution` / `class_library` (atau tandai `#[doc(hidden)]` sementara sebelum WP-6).

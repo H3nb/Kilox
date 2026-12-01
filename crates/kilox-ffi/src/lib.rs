@@ -12,7 +12,9 @@ use kilox::session::{
     DeviceProfile, MidletError, MidletLimits, MidletRuntime, MidletState, RecordSlotError,
     RecordStorage, TimelineError,
 };
-use kilox_audio::{AudioError, AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, SoundBank};
+use kilox_audio::{
+    AudioError, AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, SoundBank,
+};
 use kilox_host::{KeyInput, Point, PointerInput, Surface, SurfaceError, TimedInput};
 
 const DEFAULT_BOOT_BUDGET: usize = 500_000;
@@ -250,12 +252,7 @@ impl KiloxEngine {
     }
 
     /// Enqueues a logical pointer press, drag, or release at `(x, y)`.
-    pub fn send_pointer(
-        &mut self,
-        x: i32,
-        y: i32,
-        action: PointerAction,
-    ) -> Result<(), FfiError> {
+    pub fn send_pointer(&mut self, x: i32, y: i32, action: PointerAction) -> Result<(), FfiError> {
         let now = self.runtime.session().timeline().now_nanos();
         let point = Point { x, y };
         let pointer = match action {
@@ -363,13 +360,9 @@ mod tests {
 
     #[test]
     fn end_to_end_ffi_smoke_steps_frames_input_and_audio() {
-        let mut engine = KiloxEngine::create_runtime_for_class(
-            CANVAS_JAR,
-            b"CanvasSceneMidlet",
-            120,
-            160,
-        )
-        .expect("engine should boot CanvasSceneMidlet");
+        let mut engine =
+            KiloxEngine::create_runtime_for_class(CANVAS_JAR, b"CanvasSceneMidlet", 120, 160)
+                .expect("engine should boot CanvasSceneMidlet");
 
         assert_eq!(engine.framebuffer_dimensions(), (120, 160));
         assert_eq!(engine.framebuffer_argb().len(), 120 * 160);

@@ -26,11 +26,7 @@ fn runtime() -> MidletRuntime {
     .unwrap()
 }
 
-fn object_field(
-    vm: &MidletRuntime,
-    name: &[u8],
-    descriptor: &[u8],
-) -> Option<HostObjectHandle> {
+fn object_field(vm: &MidletRuntime, name: &[u8], descriptor: &[u8]) -> Option<HostObjectHandle> {
     let scheduler = vm.session().scheduler();
     scheduler.instance_object_field(scheduler.launch_receiver().unwrap(), name, descriptor)
 }

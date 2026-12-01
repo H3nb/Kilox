@@ -51,7 +51,7 @@ fn assert_phase_one(vm: &MidletRuntime) {
     );
 }
 
-fn combine_frame<'a>(vm: &'a MidletRuntime) -> Option<&'a IntFrame> {
+fn combine_frame(vm: &MidletRuntime) -> Option<&IntFrame> {
     let scheduler = vm.session().scheduler();
     let thread = scheduler.thread_id_at(0)?;
     let frames = scheduler.thread_frames(thread)?;

@@ -119,7 +119,7 @@ fn start(vm: &mut MidletRuntime) {
     vm.request_start().unwrap();
 }
 
-fn latest<'vm, 'jar>(vm: &'vm MidletRuntime) -> &'vm PlatformRequest {
+fn latest(vm: &MidletRuntime) -> &PlatformRequest {
     vm.pending_platform_request()
         .expect("pending platform request")
 }

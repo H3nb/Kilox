@@ -139,6 +139,7 @@ fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), String>
         Some(MidletState::Destroyed) => {
             return Err("MIDlet destroyed itself during construction".to_string());
         }
+        Some(_) => {}
         None => {
             return Err(
                 "MIDlet constructor did not finish within startup budget (try increasing --budget)"

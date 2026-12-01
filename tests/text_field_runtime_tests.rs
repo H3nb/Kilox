@@ -40,11 +40,7 @@ fn int_field(vm: &MidletRuntime, name: &[u8]) -> Option<Value> {
     scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, b"I")
 }
 
-fn object_field(
-    vm: &MidletRuntime,
-    name: &[u8],
-    descriptor: &[u8],
-) -> Option<HostObjectHandle> {
+fn object_field(vm: &MidletRuntime, name: &[u8], descriptor: &[u8]) -> Option<HostObjectHandle> {
     let scheduler = vm.session().scheduler();
     scheduler.instance_object_field(scheduler.launch_receiver().unwrap(), name, descriptor)
 }
