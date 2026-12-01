@@ -1856,7 +1856,7 @@ struct HostMachineSnapshot {
 fn host_state_snapshot(machine: &IntMachine) -> HostMachineSnapshot {
     HostMachineSnapshot {
         frames: machine.frames.clone(),
-        objects: machine.objects.clone(),
+        objects: machine.objects.to_vec(),
         next_object_id: machine.next_object_id,
         static_fields: machine.static_fields.clone(),
         outcome: machine.outcome,
@@ -5413,7 +5413,7 @@ fn class_cast_records_and_fault_origins_require_the_prepared_capability() {
         throwable_trace: None,
         body: ObjectBody::Instance(Vec::new()),
     }));
-    exhausted.objects = objects;
+    exhausted.objects = heap::ObjectHeap::from_vec(objects);
     exhausted.next_object_id = MAX_OBJECTS as u64 + 1;
     // Local slots root IDs 2..64 while the cast array remains on the operand stack.
     for (index, local) in exhausted.frames[0].locals.iter_mut().enumerate() {

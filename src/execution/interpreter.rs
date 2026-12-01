@@ -325,7 +325,7 @@ impl IntMachine {
             frame_scratch: Vec::new(),
             has_synchronized_instance_methods,
             exited_sync_receivers: Vec::new(),
-            objects: Vec::new(),
+            objects: super::heap::ObjectHeap::new(),
             string_bytes: 0,
             string_buffer_bytes: 0,
             image_bytes: 0,
@@ -991,7 +991,7 @@ impl IntMachine {
         self.user_instance_field_slots_total = None;
         self.frame_scratch.clear();
         self.exited_sync_receivers.clear();
-        self.objects = candidate.objects;
+        self.objects = super::heap::ObjectHeap::from_vec(candidate.objects);
         self.rebuild_heap_accounting();
         self.next_object_id = candidate.next_object_id;
         self.incomplete_scan_from = 1;

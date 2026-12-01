@@ -93,6 +93,7 @@ mod checkpoint;
 mod class_env;
 mod classlib;
 mod diagnostics;
+mod heap;
 mod heap_limits;
 mod interpreter;
 mod natives;

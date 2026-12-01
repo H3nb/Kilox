@@ -1743,7 +1743,7 @@ impl SchedulerMachine {
         self.engine.user_instance_field_slots_total = None;
         self.engine.frame_scratch.clear();
         self.engine.exited_sync_receivers.clear();
-        self.engine.objects = candidate.objects;
+        self.engine.objects = super::heap::ObjectHeap::from_vec(candidate.objects);
         self.engine.rebuild_heap_accounting();
         self.engine.next_object_id = candidate.next_object_id;
         self.engine.incomplete_scan_from = 1;

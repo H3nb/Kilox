@@ -482,7 +482,7 @@ pub(super) struct CollectionPlan {
 }
 
 struct Marker<'a> {
-    objects: &'a [ObjectRecord],
+    objects: &'a super::heap::ObjectHeap,
     environment: &'a ClassEnvironment,
     referent_slot: Option<usize>,
     marked: Vec<bool>,
@@ -491,7 +491,7 @@ struct Marker<'a> {
 
 impl<'a> Marker<'a> {
     fn new(
-        objects: &'a [ObjectRecord],
+        objects: &'a super::heap::ObjectHeap,
         environment: &'a ClassEnvironment,
         referent_slot: Option<usize>,
     ) -> Result<Self, ExecutionError> {
@@ -1681,6 +1681,7 @@ mod tests {
                 body: ObjectBody::Instance(Vec::new()),
             },
         ];
+        let objects = super::heap::ObjectHeap::from_vec(objects);
         let environment = ClassEnvironment::test_environment();
         let mut marker = Marker::new(&objects, &environment, None).unwrap();
         marker.object(display).unwrap();
@@ -1710,6 +1711,7 @@ mod tests {
         canvas.listener = Some(ObjectId(3));
         ui.canvases.push(canvas);
 
+        let objects = super::heap::ObjectHeap::from_vec(objects);
         let environment = ClassEnvironment::test_environment();
         let mut marker = Marker::new(&objects, &environment, None).unwrap();
         marker.object(ObjectId(1)).unwrap();

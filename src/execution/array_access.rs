@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{
-    heap_object, heap_object_mut, ArrayKind, ClassId, ObjectBody, ObjectRecord, Op, Value,
+    heap_object, heap_object_mut, ArrayKind, ClassId, ObjectBody, Op, Value,
 };
 
 #[inline]
 pub(super) fn read(
-    objects: &[ObjectRecord],
+    objects: &super::heap::ObjectHeap,
     stack: &mut Vec<Value>,
     op: Op,
 ) -> Result<(), ClassId> {
@@ -72,7 +72,7 @@ pub(super) fn read(
 
 #[inline]
 pub(super) fn store_primitive(
-    objects: &mut [ObjectRecord],
+    objects: &mut super::heap::ObjectHeap,
     stack: &mut Vec<Value>,
     kind: ArrayKind,
 ) -> Result<(), ClassId> {

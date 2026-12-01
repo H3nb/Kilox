@@ -347,31 +347,26 @@ pub(super) fn distinct_objects_mut(
     }
 }
 
-// Records stay in identity order even when their storage positions change.
-pub(super) fn object_index(objects: &[ObjectRecord], id: ObjectId) -> Option<usize> {
-    if id.0 == 0 {
-        return None;
-    }
-    if let Ok(direct) = usize::try_from(id.0 - 1) {
-        if objects.get(direct).is_some_and(|object| object.id == id) {
-            return Some(direct);
-        }
-    }
-    objects
-        .binary_search_by_key(&id.0, |object| object.id.0)
-        .ok()
+pub(super) fn object_index(
+    objects: &(impl super::heap::ObjectLookup + ?Sized),
+    id: ObjectId,
+) -> Option<usize> {
+    objects.find_index(id)
 }
 
-pub(super) fn heap_object(objects: &[ObjectRecord], id: ObjectId) -> Option<&ObjectRecord> {
-    objects.get(object_index(objects, id)?)
+pub(super) fn heap_object(
+    objects: &(impl super::heap::ObjectLookup + ?Sized),
+    id: ObjectId,
+) -> Option<&ObjectRecord> {
+    objects.as_records().get(objects.find_index(id)?)
 }
 
 pub(super) fn heap_object_mut(
-    objects: &mut [ObjectRecord],
+    objects: &mut (impl super::heap::ObjectLookupMut + ?Sized),
     id: ObjectId,
 ) -> Option<&mut ObjectRecord> {
-    let index = object_index(objects, id)?;
-    objects.get_mut(index)
+    let index = objects.find_index(id)?;
+    objects.as_records_mut().get_mut(index)
 }
 
 impl ObjectRecord {
@@ -642,7 +637,7 @@ pub struct IntMachine {
     pub(super) frame_scratch: Vec<(Vec<Value>, Vec<Option<Value>>)>,
     pub(super) has_synchronized_instance_methods: bool,
     pub(super) exited_sync_receivers: Vec<ObjectId>,
-    pub(super) objects: Vec<ObjectRecord>,
+    pub(super) objects: super::heap::ObjectHeap,
     pub(super) string_bytes: usize,
     pub(super) string_buffer_bytes: usize,
     pub(super) image_bytes: usize,

@@ -8,9 +8,9 @@
 
 use super::hot_ops::{HotOp, NO_INIT_CLASS};
 use super::{
-    compare_floating, double_result, float_result, heap_object, object_index,
+    compare_floating, double_result, float_result, heap_object,
     runtime_value_assignable, store_runtime_local, ClassId, IntFrame, IntMachine, ObjectBody,
-    ObjectId, ObjectRecord, Value, MAX_FRAMES,
+    ObjectRecord, Value, MAX_FRAMES,
 };
 
 #[inline(always)]
@@ -65,28 +65,6 @@ fn store_wide_fast(
     store_runtime_local(locals, index, value, 2);
 }
 
-#[inline(always)]
-fn resolve_cached(
-    objects: &[ObjectRecord],
-    id: ObjectId,
-    c0_id: &mut u64,
-    c0_idx: &mut usize,
-    c1_id: &mut u64,
-    c1_idx: &mut usize,
-) -> Option<usize> {
-    if id.0 == *c0_id {
-        return Some(*c0_idx);
-    }
-    if id.0 == *c1_id {
-        return Some(*c1_idx);
-    }
-    let idx = object_index(objects, id)?;
-    *c1_id = *c0_id;
-    *c1_idx = *c0_idx;
-    *c0_id = id.0;
-    *c0_idx = idx;
-    Some(idx)
-}
 
 impl IntMachine {
     /// Returns true if the current top frame's next instruction can enter `run_hot_burst`.
@@ -118,10 +96,6 @@ impl IntMachine {
         let check_incomplete = self.incomplete_scan_from < self.next_object_id;
         // 2-slot object-ID -> objects-index cache, valid throughout this burst
         // because hot ops never allocate or compact `self.objects`.
-        let mut c0_id: u64 = 0;
-        let mut c0_idx: usize = 0;
-        let mut c1_id: u64 = 0;
-        let mut c1_idx: usize = 0;
 
         'method_loop: while remaining > 0 && self.incomplete_clean {
             let current = self.frames.len() - 1;
@@ -151,7 +125,7 @@ impl IntMachine {
             let switches = self.program.methods[method_id].switches.as_slice();
             let static_fields = self.static_fields.as_mut_slice();
             let user_class_initialized = self.user_class_initialized.as_slice();
-            let objects = self.objects.as_mut_slice();
+            let objects = &mut self.objects;
             let incomplete_clean = &mut self.incomplete_clean;
             let frame = &mut self.frames[current];
             let stack = frame.stack.as_mut_slice();
@@ -892,19 +866,12 @@ impl IntMachine {
                         remaining -= 1;
                     }
 
-                    // Arrays (2-slot register cache + specialized kind arms)
+                    // Arrays (O(1) heap lookup + specialized kind arms)
                     HotOp::ArrayLen => {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(idx) = objects.index_of(id) else {
                             break;
                         };
                         let len = objects[idx].array_len().expect("verified array") as i32;
@@ -917,14 +884,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let val = match &objects[obj_idx].body {
@@ -950,14 +910,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let val = match &objects[obj_idx].body {
@@ -980,14 +933,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::IntArray(a) = &objects[obj_idx].body else {
@@ -1006,14 +952,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::ShortArray(a) = &objects[obj_idx].body else {
@@ -1032,14 +971,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::CharArray(a) = &objects[obj_idx].body else {
@@ -1058,14 +990,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::LongArray(a) = &objects[obj_idx].body else {
@@ -1084,14 +1009,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::FloatArray(a) = &objects[obj_idx].body else {
@@ -1110,14 +1028,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::DoubleArray(a) = &objects[obj_idx].body else {
@@ -1136,14 +1047,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::ReferenceArray(a) = &objects[obj_idx].body else {
@@ -1167,14 +1071,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ok = match &mut objects[obj_idx].body {
@@ -1209,14 +1106,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::IntArray(a) = &mut objects[obj_idx].body else {
@@ -1236,14 +1126,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::ShortArray(a) = &mut objects[obj_idx].body else {
@@ -1263,14 +1146,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::CharArray(a) = &mut objects[obj_idx].body else {
@@ -1290,14 +1166,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::LongArray(a) = &mut objects[obj_idx].body else {
@@ -1317,14 +1186,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::FloatArray(a) = &mut objects[obj_idx].body else {
@@ -1344,14 +1206,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectBody::DoubleArray(a) = &mut objects[obj_idx].body else {
@@ -1400,14 +1255,7 @@ impl IntMachine {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         if objects[obj_idx].class != ClassId::User(owner_class) {
@@ -1423,14 +1271,7 @@ impl IntMachine {
                         let Value::Object(id) = stack[sp - 2] else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         if objects[obj_idx].class != ClassId::User(owner_class) {
@@ -1449,14 +1290,7 @@ impl IntMachine {
                         let Value::Object(id) = stack[sp - 1] else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectRecord {
@@ -1477,14 +1311,7 @@ impl IntMachine {
                         else {
                             break;
                         };
-                        let Some(obj_idx) = resolve_cached(
-                            objects,
-                            id,
-                            &mut c0_id,
-                            &mut c0_idx,
-                            &mut c1_id,
-                            &mut c1_idx,
-                        ) else {
+                        let Some(obj_idx) = objects.index_of(id) else {
                             break;
                         };
                         let ObjectRecord {
@@ -2103,14 +1930,7 @@ impl IntMachine {
                     let Value::Object(receiver_id) = receiver else {
                         break 'method_loop;
                     };
-                    let Some(obj_idx) = resolve_cached(
-                        &self.objects,
-                        receiver_id,
-                        &mut c0_id,
-                        &mut c0_idx,
-                        &mut c1_id,
-                        &mut c1_idx,
-                    ) else {
+                    let Some(obj_idx) = self.objects.index_of(receiver_id) else {
                         break 'method_loop;
                     };
                     let Some(target) = site.target_for(self.objects[obj_idx].class) else {
