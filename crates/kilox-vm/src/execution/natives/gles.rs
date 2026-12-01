@@ -7,9 +7,9 @@ mod texture;
 use super::{LcduiFault, NativeId, Renderer3dSlot};
 use crate::execution::*;
 use kilox_host::{
-    BlendEquation, BlendFactor, BlendFunc, CompareFunc, CullMode, DrawBatch3d, Light3d, LightKind,
-    Material3d, PipelineState3d, Point, PrimitiveKind, Rect, Renderer3d, ShadingMode, Viewport3d,
-    Winding,
+    BlendEquation, BlendFactor, BlendFunc, CompareFunc, CullMode, DrawBatch3d, FogMode, FogState,
+    Light3d, LightKind, Material3d, PipelineState3d, Point, PrimitiveKind, Rect, Renderer3d,
+    ShadingMode, Viewport3d, Winding,
 };
 
 pub(super) fn invoke(
@@ -83,7 +83,7 @@ fn float_array(machine: &IntMachine, value: Value) -> Result<&[u32], ExecutionEr
     }
 }
 
-fn raster_state(machine: &IntMachine, value: Value) -> Result<[i32; 17], ExecutionError> {
+fn raster_state(machine: &IntMachine, value: Value) -> Result<[i32; 19], ExecutionError> {
     match &machine.objects[array_index(machine, value)?].body {
         ObjectBody::IntArray(data) => data
             .as_ref()
@@ -296,17 +296,31 @@ fn reserved<T>(count: usize) -> Result<Vec<T>, ExecutionError> {
     Ok(values)
 }
 
+fn compare_func(value: i32) -> CompareFunc {
+    match value {
+        0x0200 => CompareFunc::Never,
+        0x0201 => CompareFunc::Less,
+        0x0202 => CompareFunc::Equal,
+        0x0203 => CompareFunc::Lequal,
+        0x0204 => CompareFunc::Greater,
+        0x0205 => CompareFunc::Notequal,
+        0x0206 => CompareFunc::Gequal,
+        _ => CompareFunc::Always,
+    }
+}
+
 fn pipeline(
-    state: &[i32; 17],
+    state: &[i32; 19],
     matrices: &[u32],
     lighting: &[u32],
     height: u32,
 ) -> Result<PipelineState3d, ExecutionError> {
-    if matrices.len() != 37 || lighting.len() != 17 + 8 * 16 {
+    if matrices.len() != 47 || lighting.len() != 17 + 8 * 16 {
         return Err(ExecutionError::InvalidHeapState);
     }
     let flags = state[8];
     let rect = rectangle(&state[..4], height);
+    let polygon_offset_enabled = flags & (1 << 18) != 0;
     let mut pipeline = PipelineState3d {
         viewport: Viewport3d {
             x: rect.origin.x,
@@ -321,15 +335,33 @@ fn pipeline(
         model_view: floats(matrices, 16),
         depth_test: flags & 1 != 0,
         depth_write: flags & 3 == 3,
-        depth_func: match state[9] {
-            0x0200 => CompareFunc::Never,
-            0x0201 => CompareFunc::Less,
-            0x0202 => CompareFunc::Equal,
-            0x0203 => CompareFunc::Lequal,
-            0x0204 => CompareFunc::Greater,
-            0x0205 => CompareFunc::Notequal,
-            0x0206 => CompareFunc::Gequal,
-            _ => CompareFunc::Always,
+        depth_func: compare_func(state[9]),
+        alpha_test: (flags & (1 << 16) != 0)
+            .then(|| (compare_func(state[17]), f32::from_bits(matrices[37]))),
+        fog: (flags & (1 << 17) != 0).then(|| FogState {
+            mode: match state[18] {
+                0x2601 => FogMode::Linear {
+                    start: f32::from_bits(matrices[39]),
+                    end: f32::from_bits(matrices[40]),
+                },
+                0x0801 => FogMode::Exp2 {
+                    density: f32::from_bits(matrices[38]),
+                },
+                _ => FogMode::Exp {
+                    density: f32::from_bits(matrices[38]),
+                },
+            },
+            color: floats(matrices, 41),
+        }),
+        polygon_offset_factor: if polygon_offset_enabled {
+            f32::from_bits(matrices[45])
+        } else {
+            0.0
+        },
+        polygon_offset_units: if polygon_offset_enabled {
+            f32::from_bits(matrices[46])
+        } else {
+            0.0
         },
         cull_mode: if flags & 4 == 0 {
             CullMode::None

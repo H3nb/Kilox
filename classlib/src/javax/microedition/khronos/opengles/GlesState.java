@@ -6,8 +6,8 @@ import java.nio.IntBuffer;
 
 abstract class GlesState implements GL11 {
     // Transfer layout consumed by the native bridge. Rectangles use GLES bottom-left coordinates.
-    final int[] raster = new int[17];
-    final float[] transforms = new float[37];
+    final int[] raster = new int[19];
+    final float[] transforms = new float[47];
     final float[] lighting = new float[17 + 8 * 16];
     final float[] normal = {0.0f, 0.0f, 1.0f};
     private final GlesMatrix modelview = new GlesMatrix(16);
@@ -33,8 +33,12 @@ abstract class GlesState implements GL11 {
         raster[14] = GL_ZERO;
         raster[15] = 15; // RGBA write mask
         raster[16] = -1; // current ARGB color
+        raster[17] = GL_ALWAYS; // alpha test func
+        raster[18] = GL_EXP; // fog mode
         transforms[33] = 1.0f; // depth range far
         transforms[35] = 1.0f; // clear depth
+        transforms[38] = 1.0f; // fog density
+        transforms[40] = 1.0f; // fog end
         for (int c = 0; c < 3; c++) {
             lighting[c] = 0.2f; // material ambient
             lighting[4 + c] = 0.8f; // diffuse
@@ -116,6 +120,78 @@ abstract class GlesState implements GL11 {
         if (f < GL_NEVER || f > GL_ALWAYS) { fail(GL_INVALID_ENUM); return; }
         raster[9] = f;
     }
+    public final void glAlphaFunc(int f, float ref) {
+        if (f < GL_NEVER || f > GL_ALWAYS) { fail(GL_INVALID_ENUM); return; }
+        raster[17] = f;
+        transforms[37] = clamp(ref);
+    }
+    public final void glAlphaFuncx(int f, int ref) { glAlphaFunc(f, fixed(ref)); }
+    public final void glFogf(int name, float param) {
+        switch (name) {
+            case GL_FOG_MODE:
+                int m = (int) param;
+                if (m != GL_LINEAR && m != GL_EXP && m != GL_EXP2) { fail(GL_INVALID_ENUM); return; }
+                raster[18] = m;
+                break;
+            case GL_FOG_DENSITY:
+                if (param < 0.0f) { fail(GL_INVALID_VALUE); return; }
+                transforms[38] = param;
+                break;
+            case GL_FOG_START: transforms[39] = param; break;
+            case GL_FOG_END: transforms[40] = param; break;
+            default: fail(GL_INVALID_ENUM);
+        }
+    }
+    public final void glFogx(int name, int param) {
+        if (name == GL_FOG_MODE) glFogf(name, param);
+        else glFogf(name, fixed(param));
+    }
+    public final void glFogfv(int name, float[] params, int offset) {
+        if (name == GL_FOG_COLOR) {
+            range(params, offset, 4);
+            for (int i = 0; i < 4; i++) transforms[41 + i] = clamp(params[offset + i]);
+            return;
+        }
+        range(params, offset, 1);
+        glFogf(name, params[offset]);
+    }
+    public final void glFogfv(int name, FloatBuffer params) {
+        if (name == GL_FOG_COLOR) {
+            read(params, 4);
+            for (int i = 0; i < 4; i++) transforms[41 + i] = clamp(temporary[i]);
+            return;
+        }
+        read(params, 1);
+        glFogf(name, temporary[0]);
+    }
+    public final void glFogxv(int name, int[] params, int offset) {
+        if (params == null || offset < 0 || offset > params.length) throw new IllegalArgumentException();
+        if (name == GL_FOG_COLOR) {
+            require(params.length - offset, 4);
+            for (int i = 0; i < 4; i++) transforms[41 + i] = clamp(fixed(params[offset + i]));
+            return;
+        }
+        require(params.length - offset, 1);
+        glFogx(name, params[offset]);
+    }
+    public final void glFogxv(int name, IntBuffer params) {
+        if (params == null) throw new IllegalArgumentException();
+        if (name == GL_FOG_COLOR) {
+            require(params.remaining(), 4);
+            int p = params.position();
+            for (int i = 0; i < 4; i++) transforms[41 + i] = clamp(fixed(params.get(p + i)));
+            return;
+        }
+        require(params.remaining(), 1);
+        glFogx(name, params.get(params.position()));
+    }
+    public final void glPolygonOffset(float factor, float units) {
+        transforms[45] = factor;
+        transforms[46] = units;
+    }
+    public final void glPolygonOffsetx(int factor, int units) {
+        glPolygonOffset(fixed(factor), fixed(units));
+    }
     public final void glCullFace(int f) {
         if (f != GL_FRONT && f != GL_BACK && f != GL_FRONT_AND_BACK) { fail(GL_INVALID_ENUM); return; }
         raster[10] = f;
@@ -148,6 +224,9 @@ abstract class GlesState implements GL11 {
             case GL_LIGHTING: flag(32, enable); break;
             case GL_NORMALIZE: flag(64, enable); break;
             case GL_COLOR_MATERIAL: flag(128, enable); break;
+            case GL_ALPHA_TEST: flag(1 << 16, enable); break;
+            case GL_FOG: flag(1 << 17, enable); break;
+            case GL_POLYGON_OFFSET_FILL: flag(1 << 18, enable); break;
             case GL_DITHER: break; // The framebuffer has eight bits per channel.
             case GL_TEXTURE_2D: enableTexture(enable); break;
             default:

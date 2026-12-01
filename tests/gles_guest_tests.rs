@@ -168,3 +168,82 @@ fn custom_host_renderer_3d_receives_gles_draws() {
     );
     let _ = texture_level_uploads;
 }
+
+#[test]
+fn gles_alpha_test_fog_and_polygon_offset_render_expected_pixels() {
+    let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
+    let entries: [(&str, &[u8]); 2] = [
+        (
+            "META-INF/MANIFEST.MF",
+            b"Manifest-Version: 1.0\nMIDlet-Name: GLES Effects\nMIDlet-Version: 1.0\nMIDlet-Vendor: Kilox Tests\nMicroEdition-Configuration: CLDC-1.1\nMicroEdition-Profile: MIDP-2.0\nMIDlet-1: GLES Effects, , GlesEffectsProbe\n\n",
+        ),
+        (
+            "GlesEffectsProbe.class",
+            include_bytes!("fixtures/compiled/GlesEffectsProbe.class"),
+        ),
+    ];
+    for (name, bytes) in entries {
+        let (entry, config) = jar.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = jar.finish().unwrap();
+
+    let mut rt = MidletRuntime::new_from_package_with_limits(
+        &suite,
+        None,
+        1,
+        Surface::new(16, 16, 0).unwrap(),
+        MidletHeapProfile::Large.into(),
+    )
+    .unwrap_or_else(|error| panic!("{error:?}, {:?}", last_prepare_error_detail()));
+    assert_eq!(rt.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    rt.request_start().unwrap();
+    assert_eq!(
+        rt.drive(5_000_000, 100_000),
+        Ok(SchedulerRunStop::Complete),
+        "{:?}",
+        last_runtime_error_detail()
+    );
+    assert_eq!(field(&rt, b"done"), 1);
+    assert_eq!(field(&rt, b"glError"), 0);
+
+    // 1. Alpha test: alpha=0.25 rejected (stays red), alpha=0.75 accepted (turns green).
+    let alpha_rejected = field(&rt, b"alphaRejected") as u32;
+    let alpha_accepted = field(&rt, b"alphaAccepted") as u32;
+    assert_eq!(alpha_rejected & 0x00ff_ffff, 0x00ff_0000);
+    assert_eq!(alpha_accepted & 0x00ff_ffff, 0x0000_ff00);
+
+    // 2. Fog: Linear f=0.5 (R/G ~= 128, B = 255) and Exp2 f=exp(-1) ~= 0.3679 (R/G ~= 94, B = 255).
+    let linear = field(&rt, b"linearFogPixel") as u32;
+    let (lr, lg, lb) = (
+        ((linear >> 16) & 0xff) as i32,
+        ((linear >> 8) & 0xff) as i32,
+        (linear & 0xff) as i32,
+    );
+    assert!((lr - 128).abs() <= 3, "linear r={lr}");
+    assert!((lg - 128).abs() <= 3, "linear g={lg}");
+    assert_eq!(lb, 255);
+
+    let exp2 = field(&rt, b"exp2FogPixel") as u32;
+    let (er, eg, eb) = (
+        ((exp2 >> 16) & 0xff) as i32,
+        ((exp2 >> 8) & 0xff) as i32,
+        (exp2 & 0xff) as i32,
+    );
+    assert!((er - 94).abs() <= 3, "exp2 r={er}");
+    assert!((eg - 94).abs() <= 3, "exp2 g={eg}");
+    assert_eq!(eb, 255);
+
+    // 3. Polygon offset: coplanar green quad fails GL_LESS without offset, passes with negative units.
+    assert_eq!(
+        field(&rt, b"coplanarWithoutOffset") as u32 & 0x00ff_ffff,
+        0x00ff_0000
+    );
+    assert_eq!(
+        field(&rt, b"coplanarWithOffset") as u32 & 0x00ff_ffff,
+        0x0000_ff00
+    );
+}

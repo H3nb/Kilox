@@ -15,7 +15,10 @@ public interface GL10 extends GL {
     int GL_MODELVIEW=0x1700, GL_PROJECTION=0x1701, GL_TEXTURE=0x1702;
     int GL_VERTEX_ARRAY=0x8074, GL_NORMAL_ARRAY=0x8075, GL_COLOR_ARRAY=0x8076, GL_TEXTURE_COORD_ARRAY=0x8078;
     int GL_CULL_FACE=0xb44, GL_DEPTH_TEST=0xb71, GL_SCISSOR_TEST=0xc11, GL_BLEND=0xbe2,
+        GL_ALPHA_TEST=0xbc0, GL_FOG=0xb60, GL_POLYGON_OFFSET_FILL=0x8037,
         GL_LIGHTING=0xb50, GL_NORMALIZE=0xba1, GL_COLOR_MATERIAL=0xb57, GL_DITHER=0xbd0;
+    int GL_FOG_DENSITY=0xb62, GL_FOG_START=0xb63, GL_FOG_END=0xb64, GL_FOG_MODE=0xb65,
+        GL_FOG_COLOR=0xb66, GL_EXP=0x800, GL_EXP2=0x801;
     int GL_FRONT=0x404, GL_BACK=0x405, GL_FRONT_AND_BACK=0x408, GL_CW=0x900, GL_CCW=0x901,
         GL_FLAT=0x1d00, GL_SMOOTH=0x1d01;
     int GL_NEVER=0x200, GL_LESS=0x201, GL_EQUAL=0x202, GL_LEQUAL=0x203, GL_GREATER=0x204,
@@ -64,6 +67,16 @@ public interface GL10 extends GL {
     void glDepthRangef(float near, float far);
     void glDepthRangex(int near, int far);
     void glDepthFunc(int function);
+    void glAlphaFunc(int function, float ref);
+    void glAlphaFuncx(int function, int ref);
+    void glFogf(int name, float param);
+    void glFogfv(int name, float[] params, int offset);
+    void glFogfv(int name, FloatBuffer params);
+    void glFogx(int name, int param);
+    void glFogxv(int name, int[] params, int offset);
+    void glFogxv(int name, IntBuffer params);
+    void glPolygonOffset(float factor, float units);
+    void glPolygonOffsetx(int factor, int units);
     void glCullFace(int mode);
     void glFrontFace(int winding);
     void glShadeModel(int mode);

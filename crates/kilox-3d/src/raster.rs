@@ -455,6 +455,10 @@ fn apply_fog(frag: [f32; 4], eye_depth: f32, fog: FogState) -> [f32; 4] {
             }
         }
         FogMode::Exp { density } => (-(density.max(0.0) * dist)).exp().clamp(0.0, 1.0),
+        FogMode::Exp2 { density } => {
+            let scaled = density.max(0.0) * dist;
+            (-(scaled * scaled)).exp().clamp(0.0, 1.0)
+        }
         _ => 1.0,
     };
     let inv = 1.0 - f;

@@ -319,6 +319,7 @@ impl BlendFunc {
 pub enum FogMode {
     Linear { start: f32, end: f32 },
     Exp { density: f32 },
+    Exp2 { density: f32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

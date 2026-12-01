@@ -150,7 +150,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 - **Aksi:** Ganti `immediate_3d_renderer: Option<SoftwareRenderer3d>` dan renderer internal M3G dengan satu `Box<dyn Renderer3d + Send>` yang dapat disuntikkan oleh host (default `SoftwareRenderer3d::new()`). Tambahkan method trait yang dibutuhkan (misal `retain_textures` / `sync_texture_levels`) ke `kilox-host::Renderer3d` secara bersih.
 - **Kriteria Selesai:** Zero referensi tipe konkret `SoftwareRenderer3d` di `natives/gles.rs`, `natives/mascot.rs`, dan `state.rs` (hanya di factory default).
 
-### T4.2 — Hubungkan Fitur `kilox-3d` yang Sudah Ada ke JSR-239 OpenGL ES 1.1
+### [Selesai] T4.2 — Hubungkan Fitur `kilox-3d` yang Sudah Ada ke JSR-239 OpenGL ES 1.1
 - **Masalah:** `kilox-3d` sudah memiliki alpha test, fog (`Linear`/`Exp`), dan polygon offset, tetapi `classlib/src/javax/microedition/khronos/opengles/GlesState.java` dan `natives/gles.rs` belum mengekspos `glAlphaFunc`, `glFog`, dan `glPolygonOffset`.
 - **Aksi:**
   - Tambahkan `FogMode::Exp2 { density: f32 }` ke `kilox-host/src/render3d.rs` dan `kilox-3d/src/raster.rs:429`.

@@ -621,3 +621,56 @@ fn projective_texture_matrix_with_zero_q_is_guarded_against_division_by_zero() {
     renderer.end_target(Some(&mut surface));
     assert_eq!(pixel(&surface, 8, 8), 0xff20_c040);
 }
+
+#[test]
+fn exp2_fog_blends_with_squared_density_distance() {
+    let (w, h) = (16, 16);
+    let mut renderer = SoftwareRenderer3d::new();
+    let mut surface = Surface::new(w, h, 0xff00_0000).unwrap();
+    let state = PipelineState3d {
+        viewport: Viewport3d::full(w, h),
+        projection: mat4_ortho(-1.0, 1.0, -1.0, 1.0, 0.5, 5.0),
+        model_view: mat4_translate(0.0, 0.0, -2.0),
+        depth_test: false,
+        fog: Some(FogState {
+            mode: FogMode::Exp2 { density: 0.5 },
+            color: [0.0, 0.0, 1.0, 1.0],
+        }),
+        ..PipelineState3d::default()
+    };
+    let positions = [
+        [-1.0, -1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+    ];
+    let indices = [0u16, 1, 2, 0, 2, 3];
+    renderer.begin_target(
+        RenderTarget3d::Screen {
+            width: w,
+            height: h,
+        },
+        full_rect(w, h),
+        false,
+        None,
+    );
+    renderer.draw(
+        &state,
+        &DrawBatch3d {
+            primitive: PrimitiveKind::Triangles,
+            positions: &positions,
+            position_w: None,
+            normals: None,
+            colors: None,
+            default_color: [255, 255, 255, 255],
+            tex_coords: [None, None],
+            indices: Some(&indices),
+        },
+    );
+    renderer.end_target(Some(&mut surface));
+    // dist = 2.0, density = 0.5 => f = exp(-(0.5 * 2.0)^2) = exp(-1) ~= 0.3679 => R ~= 94, G ~= 94, B = 255.
+    let (r, g, b) = rgb(pixel(&surface, 8, 8));
+    assert!((i16::from(r) - 94).abs() <= 3, "r={r}");
+    assert!((i16::from(g) - 94).abs() <= 3, "g={g}");
+    assert_eq!(b, 255);
+}
