@@ -223,12 +223,13 @@ pub(super) fn allocation_need(
         Op::NativeCall(natives::NativeId::MascotLoadFigure) => {
             let bytes = match frame.locals.first().copied().flatten() {
                 Some(Value::Object(id)) => match heap_object(objects, id).map(|obj| &obj.body) {
-                    Some(ObjectBody::ByteArray(data)) => kilox_3d::mascot::Mbac::parse(data)
-                        .map(|model| {
+                    Some(ObjectBody::ByteArray(data)) => {
+                        kilox_3d::mascot::Mbac::parse(data).map(|model| {
                             model
                                 .decoded_words()
                                 .saturating_mul(ArrayKind::Int.element_bytes())
-                        }),
+                        })
+                    }
                     _ => None,
                 },
                 _ => None,

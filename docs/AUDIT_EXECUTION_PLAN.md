@@ -30,7 +30,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 
 | WP | Fokus Utama | Prioritas | Ketergantungan | Estimasi Agen AI (Sesi & Waktu) | Risiko Regresi |
 | --- | --- | --- | --- | --- | --- |
-| **WP-1** | Perbaikan Bug Kebenaran Inti, GC, Refleksi & Grafik Kritis | P0 (Segera) | Tidak ada | 5 sesi · ~30–90 menit | Rendah |
+| **WP-1** | Perbaikan Bug Kebenaran Inti, GC, Refleksi & Grafik Kritis | P0 (Selesai) | Tidak ada | 5 sesi · ~30–90 menit | Rendah |
 | **WP-2** | Optimasi Performa Heap, Scheduler, Audio & Rasterizer 3D | P1 (Tinggi) | WP-1 | 4–6 sesi · ~1,5–3 jam | Sedang (T2.1 heap) |
 | **WP-3** | Kesiapan Lintas Platform (`'static + Send`, `kilox-host`, FFI) | P1 (Tinggi) | WP-1 | 3–4 sesi · ~1–2 jam | Rendah (dipandu `rustc`) |
 | **WP-4** | Penyatuan Pipeline 3D (`Renderer3d`) & Celah M3G / GLES / Mascot | P1–P2 | WP-1, WP-3 | 4–6 sesi · ~2–4 jam | Sedang (T4.3 MBAC/MTRA) |
@@ -39,21 +39,21 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 
 ---
 
-## WP-1: Perbaikan Bug Kebenaran Inti, GC, Refleksi & Grafik Kritis (P0)
+## WP-1: Perbaikan Bug Kebenaran Inti, GC, Refleksi & Grafik Kritis (P0 — Selesai)
 
 **Tujuan:** Menutup bug fungsional nyata, celah OOM palsu, konflik kode dua agen, dan alokasi piksel boros sebelum melakukan refactor besar.
 
-### T1.1 — Lengkapi Cakupan GC Pre-Flight pada `Op::NativeCall`
+### [Selesai] T1.1 — Lengkapi Cakupan GC Pre-Flight pada `Op::NativeCall`
 - **Masalah:** `src/execution/gc.rs:201-208` hanya menangani `NativeId::M3gZlibInflate` dan `NativeId::FloatParse`. `NokiaCreateImage` (`src/execution/natives/nokia.rs:11-29`) dan `MascotLoadFigure` (`src/execution/natives/mascot.rs:67-82`) mengalokasi `Image`/`IntArray` tanpa memicu GC pre-flight, sehingga dapat gagal `ImageLimitExceeded`/`ArrayLimitExceeded` palsu saat heap penuh.
 - **Aksi:** Tambahkan cabang `AllocationNeed::Image(...)` untuk `NativeId::NokiaCreateImage` dan `AllocationNeed::Array(...)` untuk `NativeId::MascotLoadFigure` di `src/execution/gc.rs::allocation_need()`.
 - **Kriteria Selesai:** Tambah tes regresi yang mengisi heap hingga mendekati batas dengan objek mati, lalu memanggil `DirectUtils.createImage` dan `Figure` loader; keduanya harus memicu GC dan berhasil tanpa OOM palsu.
 
-### T1.2 — Perbaiki Titik Buta `Class.forName` terhadap `classlib/`
+### [Selesai] T1.2 — Perbaiki Titik Buta `Class.forName` terhadap `classlib/`
 - **Masalah:** `src/execution/classlib.rs:19-70` hanya memuat kelas dari `kilox-classlib.jar` yang direferensikan secara statis di constant pool saat *prepare*. Game J2ME yang mengecek JSR lewat `Class.forName("javax.microedition.m3g.Graphics3D")` atau kelas vendor akan gagal `ClassNotFoundException` jika kelas itu tidak direferensikan statis.
 - **Aksi:** Perluas `src/execution/class_reflection.rs` / `classlib.rs` agar saat `Class.forName` (atau deteksi keberadaan kelas) dipanggil, kelas bootstrap di `kilox-classlib.jar` dapat dikenali/dimuat secara konsisten, serta bersihkan dua workaround hardcoded di `classlib.rs:95-106` bila sudah tercakup.
 - **Kriteria Selesai:** Tes integrasi memanggil `Class.forName` untuk kelas `classlib/` yang tidak direferensikan secara statis dan berhasil memperoleh mirror `Class`.
 
-### T1.3 — Sinkronkan Properti Sistem JSR & Profil Perangkat
+### [Selesai] T1.3 — Sinkronkan Properti Sistem JSR & Profil Perangkat
 - **Masalah:** `src/execution/system.rs:78-84` dan `src/session/device.rs` belum mengiklankan `"microedition.m3g.version"` (padahal JSR-184 M3G sudah matang) maupun `"microedition.media.version"` dan `"com.nokia.mid.ui.version"`.
 - **Aksi:**
   - Tambahkan `"microedition.m3g.version" => "1.1"` dan `"microedition.media.version" => "1.1"` pada `system.rs` / `DeviceProfile`.
@@ -61,12 +61,12 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
   - Ubah `com.samsung.util.AudioClip.isSupported()` (`classlib/src/com/samsung/util/AudioClip.java:35-37`) menjadi `false` selama masih stub bisu, agar game beralih ke MMAPI yang benar-benar bersuara.
 - **Kriteria Selesai:** Unit test di `src/session/device.rs` dan `tests/system_properties_guest.rs` memverifikasi nilai properti per profil perangkat.
 
-### T1.4 — Satukan Konflik `DeviceControl` (Dua Agen)
+### [Selesai] T1.4 — Satukan Konflik `DeviceControl` (Dua Agen)
 - **Masalah:** `classlib/src/com/nokia/mid/ui/DeviceControl.java:11-31` memiliki body Java kosong non-`native`, bertabrakan dengan `src/execution/device_control.rs` (`setLights`) dan `src/execution/natives.rs:126-128` (`startVibra`, `stopVibra`, `flashLights`).
 - **Aksi:** Ubah seluruh 4 metode di `DeviceControl.java` menjadi `public static native ...`, tambahkan `NativeId::NokiaDeviceSetLights` di `natives.rs`, pindahkan state backlight ke mekanisme yang konsisten, lalu hapus `src/execution/device_control.rs` setelah semua tes (`tests/device_lights_guest_tests.rs`) lulus.
 - **Kriteria Selesai:** `device_control.rs` terhapus, `build_classlib.py --check` lulus, dan `device_lights_guest_tests` lulus penuh.
 
-### T1.5 — Hapus Clone `Surface` Penuh di Jalur Draw & Tambah Guard `q == 0` 3D
+### [Selesai] T1.5 — Hapus Clone `Surface` Penuh di Jalur Draw & Tambah Guard `q == 0` 3D
 - **Masalah:**
   - `src/execution/natives/nokia.rs:70` (`img.surface().clone()`) dan `src/execution/natives/m3g.rs:115,222` menyalin seluruh `Vec<u32>` piksel pada setiap panggilan draw/bind hanya untuk menghindari konflik borrow checker pada `machine.objects`.
   - `crates/kilox-3d/src/raster.rs:223-224` membagi `u /= q; v /= q;` tanpa memeriksa `q.abs() > 1e-12`.

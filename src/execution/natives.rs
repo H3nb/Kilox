@@ -471,10 +471,7 @@ const DEVICE_BACKLIGHT_FIELD: &[u8] = b"backlightLevelPlusOne";
 fn is_device_backlight_field(program: &IntProgram, field: &FieldProgram) -> bool {
     field.is_static
         && field.name == DEVICE_BACKLIGHT_FIELD
-        && program
-            .class_environment
-            .id_for_name(DEVICE_CONTROL_CLASS)
-            == Some(field.owner)
+        && program.class_environment.id_for_name(DEVICE_CONTROL_CLASS) == Some(field.owner)
 }
 
 fn device_backlight_slot(program: &IntProgram) -> Option<usize> {

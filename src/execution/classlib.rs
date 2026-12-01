@@ -188,9 +188,10 @@ fn binary_string_to_internal(text: &[u8]) -> Option<Vec<u8>> {
     if text.is_empty() || text.len() > 256 || text.contains(&b'/') {
         return None;
     }
-    if !text.iter().all(|&b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$' | b'[' | b';')
-    }) {
+    if !text
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'$' | b'[' | b';'))
+    {
         return None;
     }
     let internal: Vec<u8> = text

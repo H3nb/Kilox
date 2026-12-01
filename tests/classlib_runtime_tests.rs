@@ -569,10 +569,22 @@ fn native_call_gc_preflight_collects_dead_images_and_arrays_for_nokia_and_mascot
     assert_eq!(vm.state(), Some(MidletState::Active));
 
     let scheduler = vm.session().scheduler();
-    assert_eq!(scheduler.static_field(b"nokiaOk", b"I"), Some(Value::Int(42)));
-    assert_eq!(scheduler.static_field(b"drawSplitOk", b"I"), Some(Value::Int(42)));
-    assert_eq!(scheduler.static_field(b"drawSelfOk", b"I"), Some(Value::Int(42)));
-    assert_eq!(scheduler.static_field(b"mascotOk", b"I"), Some(Value::Int(42)));
+    assert_eq!(
+        scheduler.static_field(b"nokiaOk", b"I"),
+        Some(Value::Int(42))
+    );
+    assert_eq!(
+        scheduler.static_field(b"drawSplitOk", b"I"),
+        Some(Value::Int(42))
+    );
+    assert_eq!(
+        scheduler.static_field(b"drawSelfOk", b"I"),
+        Some(Value::Int(42))
+    );
+    assert_eq!(
+        scheduler.static_field(b"mascotOk", b"I"),
+        Some(Value::Int(42))
+    );
 }
 
 #[test]
@@ -616,8 +628,14 @@ fn class_for_name_resolves_unreferenced_classlib_classes() {
 
     let scheduler = vm.session().scheduler();
     assert_eq!(scheduler.static_field(b"m3gOk", b"I"), Some(Value::Int(42)));
-    assert_eq!(scheduler.static_field(b"arrayOk", b"I"), Some(Value::Int(42)));
-    assert_eq!(scheduler.static_field(b"nokiaOk", b"I"), Some(Value::Int(42)));
+    assert_eq!(
+        scheduler.static_field(b"arrayOk", b"I"),
+        Some(Value::Int(42))
+    );
+    assert_eq!(
+        scheduler.static_field(b"nokiaOk", b"I"),
+        Some(Value::Int(42))
+    );
     assert_eq!(
         scheduler.static_field(b"dynamicDateOk", b"I"),
         Some(Value::Int(42))

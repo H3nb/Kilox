@@ -24,8 +24,9 @@ Development is organized around **concrete, observable milestones** rather than 
   - Durable disk RMS saves (`RecordSlot`) and host-neutral audio (`kilox-audio`: `rustysynth` SF2 MIDI + PCM mixer) wired to `cpal` in `kilox-desktop`.
   - Shared `kilox-3d` software rasterizer powering JSR-184 M3G 1.1, JSR-239 OpenGL ES 1.1/EGL + `java.nio`, and Mascot Capsule Micro3D v3 (bounded MBAC v5).
   - Clean-room `classlib/` expansion to 193 classes (Nokia UI 1.1 2D, LCDUI widgets, JSR-120 WMA, JSR-135 controls, GCF connections, and vendor shims).
+  - `WP-1` (P0 correctness & safety): `NativeCall` GC pre-flight for Nokia/Mascot, `Class.forName` resolution against `classlib/`, honest JSR/AudioClip capability reporting, unified `DeviceControl` on `NativeRegistry`, zero-clone Nokia/M3G draw paths, and 3D `q == 0` guard.
 - **Next (tracked in [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md)):**
-  - `WP-1` & `WP-2`: Core P0 bug fixes (GC `NativeCall`, `Class.forName`, `DeviceControl`, zero-clone draw paths) + O(1) slab heap, higher quantum with priority aging, incremental 3D rasterizer, and non-blocking audio callback.
+  - `WP-2`: O(1) slab heap, higher quantum with priority aging, incremental 3D rasterizer, and non-blocking audio callback.
   - `WP-3`: `'static + Send` runtime (`Arc<[u8]>`), `RecordStorage` host trait (zero `std::fs` in core), `#[non_exhaustive]` API stabilization, and `kilox-ffi` (UniFFI / C-ABI / WASM) for Android/iOS/Web hosts.
   - `WP-4` & `WP-5`: Unified `Box<dyn Renderer3d + Send>`, GLES fog/alpha-test/polygon-offset, Mascot `ActionTable` (MTRA) + broader MBAC, and staged Nokia UI 1.0–1.6 support.
   - `WP-6`: Feature-gate legacy `checkpoint/`, migrate hardcoded Rust collections/Sprite to `classlib/src/`, and split root `kilox` into `kilox-vm` + `kilox-midp`.

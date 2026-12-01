@@ -138,7 +138,11 @@ fn distinct_three_objects_mut(
     order.sort_unstable();
     let (low, rest) = objects.split_at_mut(order[1]);
     let (mid, high) = rest.split_at_mut(order[2] - order[1]);
-    let mut refs = [Some(&mut low[order[0]]), Some(&mut mid[0]), Some(&mut high[0])];
+    let mut refs = [
+        Some(&mut low[order[0]]),
+        Some(&mut mid[0]),
+        Some(&mut high[0]),
+    ];
     let mut take = |idx: usize| -> Result<&mut ObjectRecord, ExecutionError> {
         let pos = order
             .iter()
