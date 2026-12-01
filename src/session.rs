@@ -14,14 +14,17 @@ mod wall_clock;
 pub use crate::execution::{CallbackArgument, CallbackEntry};
 pub use kilox_host::{
     HttpRequest, HttpResponse, HttpTransport, HttpTransportError, PlatformRequest,
-    PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy,
+    PlatformRequestDisposition, PlatformRequestError, PlatformRequestPolicy, RecordStorage,
+    RecordStorageError,
 };
 pub use midlet::{
     MidletError, MidletFault, MidletLimits, MidletOperation, MidletPackageError, MidletRuntime,
     MidletState,
 };
 pub use pacing::SpeedError;
-pub use record_slot::{RecordSlot, RecordSlotError};
+#[cfg(feature = "fs")]
+pub use record_slot::RecordSlot;
+pub use record_slot::RecordSlotError;
 pub use records::{RecordError, SessionRecords};
 pub(crate) use records::{MAX_PAYLOAD_BYTES, MAX_RECORDS, MAX_RECORD_BYTES};
 pub use resource_streams::ResourceStreamError;
@@ -108,7 +111,7 @@ pub struct HeadlessSession {
     scheduler: SchedulerMachine,
     surface: Option<Surface>,
     records: SessionRecords,
-    record_slot: Option<RecordSlot>,
+    record_storage: Option<Box<dyn RecordStorage>>,
     timeline: SessionTimeline,
     wall_clock: Option<WallClock>,
     streams: ResourceStreams,
@@ -247,7 +250,17 @@ impl HeadlessSession {
         heap_limits: MidletHeapLimits,
         app_properties: AppProperties,
     ) -> Result<Self, SessionError> {
-        Self::from_archive_with_limits(archive, program, surface, heap_limits, app_properties)
+        let mut session = Self::from_archive_with_limits(
+            archive,
+            program,
+            surface,
+            heap_limits,
+            app_properties,
+        )?;
+        session
+            .scheduler
+            .set_quantum(crate::execution::MIDLET_SCHEDULER_QUANTUM);
+        Ok(session)
     }
 
     fn from_archive(
@@ -273,7 +286,6 @@ impl HeadlessSession {
     ) -> Result<Self, SessionError> {
         let mut scheduler = SchedulerMachine::new_with_heap_limits(program, heap_limits)
             .map_err(SessionError::Scheduler)?;
-        scheduler.set_quantum(crate::execution::MIDLET_SCHEDULER_QUANTUM);
         let surface = scheduler.configure_ui(surface);
         let wall_clock = scheduler
             .uses_current_time_millis()
@@ -300,7 +312,7 @@ impl HeadlessSession {
             scheduler,
             surface,
             records: SessionRecords::default(),
-            record_slot: None,
+            record_storage: None,
             timeline: SessionTimeline::default(),
             wall_clock,
             streams: ResourceStreams::default(),
@@ -789,47 +801,67 @@ impl HeadlessSession {
         Ok(Some((input, id)))
     }
 
-    /// Loads committed records into this session. An empty slot leaves the
-    /// collection as-is and returns false. Loading is refused while guest store
-    /// handles are open so their state cannot be detached from the records.
-    pub fn load_records_from(&mut self, slot: &RecordSlot) -> Result<bool, RecordSlotError> {
-        if self.record_slot.is_some() {
+    /// Loads committed records from an explicit host storage backend. An empty
+    /// backend leaves the collection as-is and returns false. Loading is refused
+    /// while guest store handles are open so their state cannot be detached.
+    pub fn load_records_from_storage(
+        &mut self,
+        storage: &dyn RecordStorage,
+    ) -> Result<bool, RecordSlotError> {
+        if self.record_storage.is_some() {
             return Err(RecordSlotError::AlreadyAttached);
         }
         if self.scheduler.has_open_record_stores() {
             return Err(RecordSlotError::RecordsInUse);
         }
-        let Some(records) = slot.load(&self.package_digest)? else {
+        let Some(records) = record_slot::load_from_storage(storage, &self.package_digest)? else {
             return Ok(false);
         };
         self.records = records;
         Ok(true)
     }
 
-    /// Attaches a durable host slot, loading its committed state when present.
-    /// The slot remains leased by this session until it is replaced or dropped.
-    pub fn attach_record_slot(&mut self, slot: RecordSlot) -> Result<bool, RecordSlotError> {
+    /// Loads committed records into this session. An empty slot leaves the
+    /// collection as-is and returns false. Loading is refused while guest store
+    /// handles are open so their state cannot be detached from the records.
+    #[cfg(feature = "fs")]
+    pub fn load_records_from(&mut self, slot: &RecordSlot) -> Result<bool, RecordSlotError> {
+        self.load_records_from_storage(slot)
+    }
+
+    /// Attaches a durable host storage backend, loading its committed state when
+    /// present. The backend remains owned by this session until replaced or dropped.
+    pub fn attach_record_storage(
+        &mut self,
+        storage: Box<dyn RecordStorage>,
+    ) -> Result<bool, RecordSlotError> {
         if self.scheduler.has_open_record_stores() {
             return Err(RecordSlotError::RecordsInUse);
         }
-        let candidate = slot.load(&self.package_digest)?;
+        let candidate = record_slot::load_from_storage(storage.as_ref(), &self.package_digest)?;
         let loaded = candidate.is_some();
         if let Some(records) = candidate {
             self.records = records;
         }
-        self.record_slot = Some(slot);
+        self.record_storage = Some(storage);
         Ok(loaded)
+    }
+
+    /// Attaches a durable host slot, loading its committed state when present.
+    /// The slot remains leased by this session until it is replaced or dropped.
+    #[cfg(feature = "fs")]
+    pub fn attach_record_slot(&mut self, slot: RecordSlot) -> Result<bool, RecordSlotError> {
+        self.attach_record_storage(Box::new(slot))
     }
 
     pub(super) fn ensure_candidate_records_durable(
         &self,
         candidate: &SessionRecords,
     ) -> Result<(), SessionError> {
-        let Some(slot) = self.record_slot.as_ref() else {
+        let Some(storage) = self.record_storage.as_deref() else {
             return Ok(());
         };
-        let committed = slot
-            .load(&self.package_digest)
+        let committed = record_slot::load_from_storage(storage, &self.package_digest)
             .map_err(|_| SessionError::RecordSlotUnavailable)?;
         let matches = match committed {
             Some(records) => &records == candidate,
@@ -842,9 +874,18 @@ impl HeadlessSession {
         }
     }
 
+    /// Commits the current records to an explicit host storage backend.
+    pub fn save_records_to_storage(
+        &self,
+        storage: &mut dyn RecordStorage,
+    ) -> Result<(), RecordSlotError> {
+        record_slot::save_to_storage(storage, &self.package_digest, &self.records)
+    }
+
     /// Commits the current records independently of scheduler and pixel state.
+    #[cfg(feature = "fs")]
     pub fn save_records_to(&self, slot: &mut RecordSlot) -> Result<(), RecordSlotError> {
-        slot.save(&self.package_digest, &self.records)
+        self.save_records_to_storage(slot)
     }
 
     pub fn step(&mut self) -> SchedulerStep {
@@ -859,7 +900,7 @@ impl HeadlessSession {
         let mut services = ServiceState {
             surface: self.surface.as_mut(),
             records: &mut self.records,
-            record_slot: &mut self.record_slot,
+            record_storage: &mut self.record_storage,
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
@@ -892,7 +933,7 @@ impl HeadlessSession {
         let mut services = ServiceState {
             surface: self.surface.as_mut(),
             records: &mut self.records,
-            record_slot: &mut self.record_slot,
+            record_storage: &mut self.record_storage,
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
@@ -1089,7 +1130,7 @@ impl HeadlessSession {
 struct ServiceState<'a, 'jar, 'transport> {
     surface: Option<&'a mut Surface>,
     records: &'a mut SessionRecords,
-    record_slot: &'a mut Option<RecordSlot>,
+    record_storage: &'a mut Option<Box<dyn RecordStorage>>,
     package_digest: &'a [u8; 32],
     app_properties: &'a AppProperties,
     device_profile: DeviceProfile,
@@ -1210,9 +1251,9 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
     }
 
     fn rms_mutate(&mut self, mutation: RmsMutation<'_>) -> Result<Option<u32>, RmsServiceError> {
-        if self.record_slot.is_none() {
+        let Some(storage) = self.record_storage.as_deref_mut() else {
             return apply_rms_mutation(self.records, mutation).map_err(RmsServiceError::Record);
-        }
+        };
 
         let mut candidate = self
             .records
@@ -1220,10 +1261,7 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
             .map_err(RmsServiceError::Record)?;
         let result =
             apply_rms_mutation(&mut candidate, mutation).map_err(RmsServiceError::Record)?;
-        self.record_slot
-            .as_mut()
-            .expect("checked attached record slot")
-            .save(self.package_digest, &candidate)
+        record_slot::save_to_storage(storage, self.package_digest, &candidate)
             .map_err(|_| RmsServiceError::Commit)?;
         *self.records = candidate;
         Ok(result)

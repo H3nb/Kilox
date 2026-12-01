@@ -9,6 +9,7 @@ pub mod net;
 pub mod platform;
 pub mod presentation;
 pub mod render3d;
+pub mod storage;
 pub mod surface;
 
 pub use input::{KeyInput, PointerInput, TimedInput};
@@ -24,4 +25,5 @@ pub use render3d::{
     TexGenMode, TextureCoords3d, TextureFormat3d, TextureUnitState, TextureUpload, Viewport3d,
     Winding, WrapMode, IDENTITY_MATRIX, MAX_LIGHTS, MAX_TEX_UNITS,
 };
+pub use storage::{RecordStorage, RecordStorageError};
 pub use surface::{ImageKey, Point, Rect, Surface, SurfaceError, MAX_PIXELS};

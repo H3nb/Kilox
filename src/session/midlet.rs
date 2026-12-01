@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Single-MIDlet lifecycle control for the local bootstrap subset.
 
+#[cfg(feature = "fs")]
+use super::RecordSlot;
 use super::{
     CallbackArgument, DeviceProfile, HeadlessSession, HttpTransport, PlatformRequest,
-    PlatformRequestError, PlatformRequestPolicy, RecordSlot, RecordSlotError, SessionError,
+    PlatformRequestError, PlatformRequestPolicy, RecordSlotError, RecordStorage, SessionError,
     SpeedError, TimelineError,
 };
 use super::{MidletHeapLimits, MidletHeapProfile};
@@ -409,7 +411,16 @@ impl MidletRuntime {
             .acknowledge_platform_request(sequence, accepted, self.finished())
     }
 
+    /// Attaches a durable host record storage backend to this MIDlet session.
+    pub fn attach_record_storage(
+        &mut self,
+        storage: Box<dyn RecordStorage>,
+    ) -> Result<bool, RecordSlotError> {
+        self.session.attach_record_storage(storage)
+    }
+
     /// Attaches a durable host record slot to this MIDlet session.
+    #[cfg(feature = "fs")]
     pub fn attach_record_slot(&mut self, slot: RecordSlot) -> Result<bool, RecordSlotError> {
         self.session.attach_record_slot(slot)
     }
@@ -858,7 +869,7 @@ impl MidletRuntime {
         if let Some(policy) = self.session.platform_request_policy.as_deref() {
             policy.cancel_pending_requests();
         }
-        candidate.record_slot = self.session.record_slot.take();
+        candidate.record_storage = self.session.record_storage.take();
         candidate.http_transport = self.session.http_transport.take();
         candidate.platform_request_policy = self.session.platform_request_policy.take();
         self.session = candidate;

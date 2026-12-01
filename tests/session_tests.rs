@@ -961,3 +961,47 @@ fn runtime_and_session_are_send_and_static() {
     });
     assert!(handle.join().unwrap());
 }
+
+#[test]
+fn custom_in_memory_record_storage_persists_without_filesystem() {
+    use kilox::session::{RecordStorage, RecordStorageError};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct MemoryStorage {
+        blob: Arc<Mutex<Option<Vec<u8>>>>,
+    }
+
+    impl RecordStorage for MemoryStorage {
+        fn load(&self) -> Result<Option<Vec<u8>>, RecordStorageError> {
+            Ok(self.blob.lock().unwrap().clone())
+        }
+
+        fn save(&mut self, data: &[u8]) -> Result<(), RecordStorageError> {
+            *self.blob.lock().unwrap() = Some(data.to_vec());
+            Ok(())
+        }
+    }
+
+    let backing = MemoryStorage::default();
+    let mut producer =
+        HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    assert!(!producer
+        .attach_record_storage(Box::new(backing.clone()))
+        .unwrap());
+    producer.records_mut().create_store("scores").unwrap();
+    let id = producer
+        .records_mut()
+        .add_record("scores", b"42")
+        .unwrap();
+    assert_eq!(id, 1);
+    let mut writer = backing.clone();
+    producer.save_records_to_storage(&mut writer).unwrap();
+
+    let mut consumer =
+        HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    assert!(consumer
+        .attach_record_storage(Box::new(backing))
+        .unwrap());
+    assert_eq!(consumer.records().get("scores", 1).unwrap(), b"42");
+}

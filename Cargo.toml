@@ -18,6 +18,10 @@ license = "GPL-3.0-only"
 description = "Kilox: experimental, host-independent Java ME VM research core"
 publish = false
 
+[features]
+default = ["fs"]
+fs = []
+
 [dependencies]
 kilox-classfile = { path = "crates/kilox-classfile" }
 kilox-host = { path = "crates/kilox-host" }

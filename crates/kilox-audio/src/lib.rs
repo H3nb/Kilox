@@ -5,8 +5,12 @@
 mod mixer;
 
 use std::fmt;
+#[cfg(feature = "std-fs")]
 use std::fs::File;
-use std::io::{self, BufReader, Cursor, Read};
+#[cfg(feature = "std-fs")]
+use std::io::BufReader;
+use std::io::{self, Cursor, Read};
+#[cfg(feature = "std-fs")]
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -44,6 +48,7 @@ impl SoundBank {
     }
 
     /// Opens and parses a `.sf2` SoundFont file from disk.
+    #[cfg(feature = "std-fs")]
     pub fn from_file(path: &Path) -> Result<Self, AudioError> {
         let file = File::open(path).map_err(AudioError::Io)?;
         let mut reader = BufReader::new(file);

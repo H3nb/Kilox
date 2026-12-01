@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(feature = "fs")]
 use std::fs::{self, File, TryLockError};
-use std::io::{self, Read, Write};
+use std::io;
+#[cfg(feature = "fs")]
+use std::io::{Read, Write};
+#[cfg(feature = "fs")]
 use std::path::{Path, PathBuf};
+
+use kilox_host::{RecordStorage, RecordStorageError};
 
 use super::records::{RecordError, SessionRecords, MAX_WIRE_BYTES};
 
@@ -9,13 +15,17 @@ const MAGIC: &[u8; 8] = b"J2MREC\0\0";
 const VERSION: u16 = 1;
 const HEADER_BYTES: usize = 42;
 const MAX_FILE_BYTES: usize = HEADER_BYTES + MAX_WIRE_BYTES + 4;
+#[cfg(feature = "fs")]
 const COMMITTED_FILE: &str = "records.bin";
+#[cfg(feature = "fs")]
 const STAGED_FILE: &str = ".records.pending";
+#[cfg(feature = "fs")]
 const LOCK_FILE: &str = ".records.lock";
 
 #[derive(Debug)]
 pub enum RecordSlotError {
     Io(io::Error),
+    Storage(RecordStorageError),
     Busy,
     InvalidImage,
     UnsupportedVersion,
@@ -33,17 +43,31 @@ impl From<io::Error> for RecordSlotError {
     }
 }
 
+impl From<RecordStorageError> for RecordSlotError {
+    fn from(error: RecordStorageError) -> Self {
+        match error {
+            RecordStorageError::Io(message) => Self::Io(io::Error::other(message)),
+            RecordStorageError::Busy => Self::Busy,
+            RecordStorageError::LimitExceeded => Self::InvalidImage,
+            RecordStorageError::AllocationFailed => Self::AllocationFailed,
+            other => Self::Storage(other),
+        }
+    }
+}
+
 /// Exclusive host lease for one application's record directory.
 ///
 /// The caller supplies an existing private directory and keeps the lease
 /// from startup load through the last save. All writers must use this lease
 /// protocol. Dropping the lease releases its OS lock.
+#[cfg(feature = "fs")]
 #[derive(Debug)]
 pub struct RecordSlot {
     directory: PathBuf,
     _lock: File,
 }
 
+#[cfg(feature = "fs")]
 impl RecordSlot {
     pub fn open(directory: &Path) -> Result<Self, RecordSlotError> {
         let directory = fs::canonicalize(directory)?;
@@ -62,58 +86,73 @@ impl RecordSlot {
             Err(TryLockError::Error(error)) => Err(error.into()),
         }
     }
+}
 
-    pub(super) fn load(
-        &self,
-        digest: &[u8; 32],
-    ) -> Result<Option<SessionRecords>, RecordSlotError> {
+#[cfg(feature = "fs")]
+impl RecordStorage for RecordSlot {
+    fn load(&self) -> Result<Option<Vec<u8>>, RecordStorageError> {
         let file = match File::open(self.directory.join(COMMITTED_FILE)) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(RecordStorageError::Io(error.to_string())),
         };
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact(MAX_FILE_BYTES + 1)
-            .map_err(|_| RecordSlotError::AllocationFailed)?;
+            .map_err(|_| RecordStorageError::AllocationFailed)?;
         file.take((MAX_FILE_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        decode(&bytes, digest).map(Some)
+            .read_to_end(&mut bytes)
+            .map_err(|error| RecordStorageError::Io(error.to_string()))?;
+        Ok(Some(bytes))
     }
 
-    pub(super) fn save(
-        &mut self,
-        digest: &[u8; 32],
-        records: &SessionRecords,
-    ) -> Result<(), RecordSlotError> {
-        // Refuse to overwrite a damaged file or a slot belonging to another package.
-        self.load(digest)?;
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(HEADER_BYTES + records.wire_len() + 4)
-            .map_err(|_| RecordSlotError::AllocationFailed)?;
-        bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&VERSION.to_be_bytes());
-        bytes.extend_from_slice(digest);
-        records.encode_into(&mut bytes);
-        bytes.extend_from_slice(&rawzip::crc32(&bytes).to_be_bytes());
-
+    fn save(&mut self, bytes: &[u8]) -> Result<(), RecordStorageError> {
         let stage = self.directory.join(STAGED_FILE);
         match fs::remove_file(&stage) {
             Ok(()) => (),
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(RecordStorageError::Io(error.to_string())),
         }
-        let mut file = File::create_new(&stage)?;
-        let prepared = file.write_all(&bytes).and_then(|()| file.sync_all());
+        let mut file =
+            File::create_new(&stage).map_err(|error| RecordStorageError::Io(error.to_string()))?;
+        let prepared = file.write_all(bytes).and_then(|()| file.sync_all());
         drop(file);
         let committed =
             prepared.and_then(|()| fs::rename(&stage, self.directory.join(COMMITTED_FILE)));
         if committed.is_err() {
             let _ = fs::remove_file(stage);
         }
-        committed.map_err(RecordSlotError::Io)
+        committed.map_err(|error| RecordStorageError::Io(error.to_string()))
     }
+}
+
+pub(super) fn load_from_storage(
+    storage: &dyn RecordStorage,
+    digest: &[u8; 32],
+) -> Result<Option<SessionRecords>, RecordSlotError> {
+    let Some(bytes) = storage.load()? else {
+        return Ok(None);
+    };
+    decode(&bytes, digest).map(Some)
+}
+
+pub(super) fn save_to_storage(
+    storage: &mut dyn RecordStorage,
+    digest: &[u8; 32],
+    records: &SessionRecords,
+) -> Result<(), RecordSlotError> {
+    // Refuse to overwrite a damaged blob or a slot belonging to another package.
+    load_from_storage(storage, digest)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(HEADER_BYTES + records.wire_len() + 4)
+        .map_err(|_| RecordSlotError::AllocationFailed)?;
+    bytes.extend_from_slice(MAGIC);
+    bytes.extend_from_slice(&VERSION.to_be_bytes());
+    bytes.extend_from_slice(digest);
+    records.encode_into(&mut bytes);
+    bytes.extend_from_slice(&rawzip::crc32(&bytes).to_be_bytes());
+    storage.save(&bytes).map_err(RecordSlotError::from)
 }
 
 fn decode(bytes: &[u8], digest: &[u8; 32]) -> Result<SessionRecords, RecordSlotError> {
