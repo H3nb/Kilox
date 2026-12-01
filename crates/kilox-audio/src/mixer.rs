@@ -505,7 +505,14 @@ impl AudioRenderer {
             output.fill(0.0);
             return;
         }
-        let mut guard = lock_unpoisoned(&self.state);
+        let mut guard = match self.state.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                output.fill(0.0);
+                return;
+            }
+        };
         guard.render_stereo(frames);
         write_stereo_channels(
             &guard.mix_left[..frames],
@@ -525,7 +532,14 @@ impl AudioRenderer {
             output.fill(0);
             return;
         }
-        let mut guard = lock_unpoisoned(&self.state);
+        let mut guard = match self.state.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                output.fill(0);
+                return;
+            }
+        };
         guard.render_stereo(frames);
         for frame in 0..frames {
             let l = (guard.mix_left[frame].clamp(-1.0, 1.0) * 32_767.0) as i16;

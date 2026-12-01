@@ -72,11 +72,11 @@ impl DesktopAudio {
     }
 
     pub fn sync(&self, runtime: &MidletRuntime<'_>, paused: bool) {
-        if paused {
+        if paused || runtime.session().is_paused() {
             self.mixer.clear();
             return;
         }
-        let pcm: Vec<PcmVoiceInput<'_>> = runtime
+        let pcm_iter = runtime
             .session()
             .playing_audio()
             .map(|voice| PcmVoiceInput {
@@ -87,9 +87,8 @@ impl DesktopAudio {
                 frame: voice.frame,
                 remaining_passes: voice.remaining_passes,
                 volume: voice.volume,
-            })
-            .collect();
-        let midi: Vec<MidiVoiceInput<'_>> = runtime
+            });
+        let midi_iter = runtime
             .session()
             .playing_midi()
             .map(|voice| MidiVoiceInput {
@@ -99,9 +98,50 @@ impl DesktopAudio {
                 duration_nanos: voice.duration_nanos,
                 remaining_passes: voice.remaining_passes,
                 volume: voice.volume,
-            })
-            .collect();
-        self.mixer.sync_voices(&pcm, &midi);
+            });
+        let pcm = InlineVoices::collect(pcm_iter);
+        let midi = InlineVoices::collect(midi_iter);
+        self.mixer.sync_voices(pcm.as_slice(), midi.as_slice());
+    }
+}
+
+const INLINE_VOICE_CAP: usize = 8;
+
+/// Stack-backed voice collector that avoids per-frame heap allocations for typical J2ME voice counts.
+enum InlineVoices<T: Copy> {
+    Empty,
+    Inline { buf: [T; INLINE_VOICE_CAP], len: usize },
+    Heap(Vec<T>),
+}
+
+impl<T: Copy> InlineVoices<T> {
+    fn collect(mut iter: impl Iterator<Item = T>) -> Self {
+        let Some(first) = iter.next() else {
+            return Self::Empty;
+        };
+        let mut buf = [first; INLINE_VOICE_CAP];
+        let mut len = 1;
+        while let Some(item) = iter.next() {
+            if len < INLINE_VOICE_CAP {
+                buf[len] = item;
+                len += 1;
+            } else {
+                let mut vec = Vec::with_capacity(INLINE_VOICE_CAP * 2);
+                vec.extend_from_slice(&buf);
+                vec.push(item);
+                vec.extend(iter);
+                return Self::Heap(vec);
+            }
+        }
+        Self::Inline { buf, len }
+    }
+
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Empty => &[],
+            Self::Inline { buf, len } => &buf[..*len],
+            Self::Heap(vec) => vec.as_slice(),
+        }
     }
 }
 

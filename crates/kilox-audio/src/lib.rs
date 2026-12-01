@@ -282,4 +282,19 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn audio_renderer_never_blocks_when_mixer_lock_is_contended() {
+        let mixer = AudioMixer::new(16_000, None);
+        let renderer = mixer.renderer();
+        let _held = mixer.state.lock().unwrap();
+
+        let mut f32_out = [1.0f32; 8];
+        renderer.render_interleaved_f32(&mut f32_out, 2);
+        assert_eq!(f32_out, [0.0f32; 8]);
+
+        let mut i16_out = [1234i16; 8];
+        renderer.render_interleaved_i16(&mut i16_out, 2);
+        assert_eq!(i16_out, [0i16; 8]);
+    }
 }
