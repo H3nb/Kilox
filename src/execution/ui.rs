@@ -2460,6 +2460,10 @@ impl SchedulerMachine {
                         PointerInput::Pressed(point) => (POINTER_PRESSED, point),
                         PointerInput::Dragged(point) => (POINTER_DRAGGED, point),
                         PointerInput::Released(point) => (POINTER_RELEASED, point),
+                        _ => {
+                            handler.consume_ui_input();
+                            continue;
+                        }
                     };
                     let class = heap_object(&self.engine.objects, current)
                         .expect("live Canvas")
@@ -2482,6 +2486,10 @@ impl SchedulerMachine {
             let (pressed, code) = match key {
                 KeyInput::Pressed(code) => (true, code),
                 KeyInput::Released(code) => (false, code),
+                _ => {
+                    handler.consume_ui_input();
+                    continue;
+                }
             };
             let suppress = ui
                 .canvas(current)

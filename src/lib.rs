@@ -9,7 +9,10 @@
 
 pub use kilox_classfile::{archive, classfile, descriptor};
 pub use kilox_graphics::graphics;
+pub use kilox_host as host;
 pub use kilox_host::{presentation, surface};
+#[doc(hidden)]
 pub mod class_library;
+#[doc(hidden)]
 pub mod execution;
 pub mod session;

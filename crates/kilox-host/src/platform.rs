@@ -3,6 +3,7 @@
 
 /// Whether the platform may handle a request while the MIDlet suite remains active.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PlatformRequestDisposition {
     Concurrent,
     AfterMidletExit,
@@ -32,6 +33,7 @@ pub trait PlatformRequestPolicy: Send {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PlatformRequestError {
     NoPendingRequest,
     StaleRequest,

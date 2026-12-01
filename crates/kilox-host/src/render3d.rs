@@ -83,6 +83,7 @@ impl Default for Viewport3d {
 
 /// Source pixel encoding for 3D texture uploads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TextureFormat3d {
     Alpha8,
     Luminance8,
@@ -314,6 +315,7 @@ impl BlendFunc {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum FogMode {
     Linear { start: f32, end: f32 },
     Exp { density: f32 },

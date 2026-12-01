@@ -83,6 +83,7 @@ impl MipLevel {
                     rgba.push([byte(r), byte(g), byte(b), byte(a)]);
                 }
             }
+            _ => return None,
         }
 
         Some(Self {
@@ -370,6 +371,7 @@ pub(crate) fn apply_tex_env(
                 ],
             }
         }
+        _ => prev,
     }
 }
 

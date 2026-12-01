@@ -535,6 +535,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kilox-ffi"
+version = "0.1.0"
+dependencies = [
+ "kilox",
+ "kilox-audio",
+ "kilox-host",
+]
+
+[[package]]
 name = "kilox-graphics"
 version = "0.1.0"
 dependencies = [

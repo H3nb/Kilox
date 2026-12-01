@@ -77,6 +77,7 @@ const MAX_IMAGE_BYTES: usize = HEADER_BYTES
     + 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SessionError {
     Archive(ArchiveError),
     Manifest(ManifestError),
@@ -795,6 +796,10 @@ impl HeadlessSession {
         let (name, code) = match input.key {
             KeyInput::Pressed(code) => (pressed, code),
             KeyInput::Released(code) => (released, code),
+            _ => {
+                self.timeline.pop_ready();
+                return Ok(None);
+            }
         };
         let id = self.activate_callback(launch_index, receiver, name, Some(code))?;
         self.timeline.pop_ready();
@@ -1224,6 +1229,7 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
             PlatformRequestDisposition::AfterMidletExit => {
                 *self.pending_platform_request = Some(request);
             }
+            _ => return Ok(None),
         }
         *self.next_platform_request_sequence = next_sequence;
         Ok(Some(disposition))
@@ -1534,7 +1540,7 @@ fn encode_platform_request_state(
             image.extend_from_slice(&request.sequence.to_be_bytes());
             image.push(match request.disposition {
                 PlatformRequestDisposition::Concurrent => 0,
-                PlatformRequestDisposition::AfterMidletExit => 1,
+                PlatformRequestDisposition::AfterMidletExit | _ => 1,
             });
             image.extend_from_slice(&(request.url.len() as u32).to_be_bytes());
             for unit in &request.url {

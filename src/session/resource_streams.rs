@@ -10,6 +10,7 @@ const STREAM_HEADER_BYTES: usize = 4 + 4 + 2;
 pub(super) const MAX_WIRE_BYTES: usize = 6 + MAX_STREAMS * (STREAM_HEADER_BYTES + MAX_NAME_BYTES);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ResourceStreamError {
     Archive(ArchiveError),
     MissingEntry,

@@ -1,9 +1,13 @@
 [package]
 name = "kilox-graphics"
 version = "0.1.0"
-edition = "2021"
-license = "GPL-3.0-only"
-description = "Host-neutral 2D CPU graphics, PNG decoding, bitmap fonts, and Nokia graphics for Kilox"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Host-neutral 2D CPU graphics, PNG/JPEG/GIF decoding, bitmap fonts, and Nokia graphics for Kilox"
+keywords = ["j2me", "midp", "graphics", "2d", "rasterizer"]
+categories = ["emulators", "graphics"]
 publish = false
 
 [dependencies]

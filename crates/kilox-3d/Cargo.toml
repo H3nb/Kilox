@@ -1,9 +1,13 @@
 [package]
 name = "kilox-3d"
 version = "0.1.0"
-edition = "2021"
-license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Clean-room, safe pure-Rust 3D software rasterizer and fixed-function math for Kilox"
+keywords = ["j2me", "m3g", "opengles", "3d", "rasterizer"]
+categories = ["emulators", "rendering"]
 publish = false
 
 [dependencies]

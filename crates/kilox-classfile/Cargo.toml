@@ -1,9 +1,13 @@
 [package]
 name = "kilox-classfile"
 version = "0.1.0"
-edition = "2021"
-license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Clean-room Java ME classfile, ZIP/JAR archive, manifest, and JAD parser for Kilox"
+keywords = ["j2me", "classfile", "jar", "jad", "parser"]
+categories = ["emulators", "parser-implementations"]
 publish = false
 
 [dependencies]

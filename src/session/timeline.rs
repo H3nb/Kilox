@@ -23,6 +23,7 @@ struct QueuedInput {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TimelineError {
     TimeLimit,
     InThePast,
@@ -157,6 +158,7 @@ impl SessionTimeline {
                 InputEvent::Pointer(PointerInput::Pressed(point)) => (3, point.x, Some(point.y)),
                 InputEvent::Pointer(PointerInput::Dragged(point)) => (4, point.x, Some(point.y)),
                 InputEvent::Pointer(PointerInput::Released(point)) => (5, point.x, Some(point.y)),
+                InputEvent::Key(_) | InputEvent::Pointer(_) => (0, 0, None),
             };
             image.push(tag);
             image.extend_from_slice(&first.to_be_bytes());

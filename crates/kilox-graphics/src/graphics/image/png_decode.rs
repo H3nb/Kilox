@@ -189,7 +189,7 @@ fn decoder_error(error: DecodingError) -> PngDecodeError {
 fn surface_error(error: SurfaceError) -> PngDecodeError {
     match error {
         SurfaceError::AllocationFailed => PngDecodeError::AllocationFailed,
-        SurfaceError::InvalidDimensions | SurfaceError::InvalidPixelCount => {
+        SurfaceError::InvalidDimensions | SurfaceError::InvalidPixelCount | _ => {
             PngDecodeError::DecoderInvariant
         }
     }

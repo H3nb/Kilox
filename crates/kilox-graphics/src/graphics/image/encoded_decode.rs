@@ -42,7 +42,7 @@ fn validate_dimensions(width: u32, height: u32) -> Result<(u32, u32), PngDecodeE
 fn surface_error(error: SurfaceError) -> PngDecodeError {
     match error {
         SurfaceError::AllocationFailed => PngDecodeError::AllocationFailed,
-        SurfaceError::InvalidDimensions | SurfaceError::InvalidPixelCount => {
+        SurfaceError::InvalidDimensions | SurfaceError::InvalidPixelCount | _ => {
             PngDecodeError::DecoderInvariant
         }
     }

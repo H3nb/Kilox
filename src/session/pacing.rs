@@ -6,6 +6,7 @@ const NORMAL_PERCENT: u16 = 100;
 const MAX_PERCENT: u16 = 1_600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SpeedError {
     OutOfRange,
 }

@@ -4,6 +4,7 @@
 use crate::surface::Point;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyInput {
     Pressed(i32),
     Released(i32),
@@ -17,6 +18,7 @@ pub struct TimedInput {
 
 /// A host pointer transition in logical Canvas coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PointerInput {
     Pressed(Point),
     Dragged(Point),

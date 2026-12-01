@@ -7,20 +7,33 @@ members = [
     "crates/kilox-3d",
     "crates/kilox-audio",
     "crates/kilox-desktop",
+    "crates/kilox-ffi",
 ]
 resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+repository = "https://github.com/H3nb/Kilox"
 
 [package]
 name = "kilox"
 version = "0.1.0"
-edition = "2021"
-license = "GPL-3.0-only"
-description = "Kilox: experimental, host-independent Java ME VM research core"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Kilox: clean-room, host-neutral Java ME (CLDC 1.1 / MIDP 2.0-2.1) virtual machine core"
+keywords = ["j2me", "midp", "cldc", "jvm", "emulator"]
+categories = ["emulators", "virtualization"]
 publish = false
 
 [features]
-default = ["fs"]
+default = ["fs", "software-3d", "legacy-checkpoint"]
 fs = []
+software-3d = []
+legacy-checkpoint = []
 
 [dependencies]
 kilox-classfile = { path = "crates/kilox-classfile" }

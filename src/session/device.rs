@@ -3,6 +3,7 @@
 
 /// Selects the device identity reported by `System.getProperty`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DeviceProfile {
     #[default]
     Generic,

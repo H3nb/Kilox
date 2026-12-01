@@ -46,6 +46,7 @@ const NOTIFICATION_HEADER_BYTES: usize = 19;
 const CHECKSUM_BYTES: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MidletState {
     Paused,
     Active,
@@ -53,6 +54,7 @@ pub enum MidletState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MidletOperation {
     Construct,
     Start,
@@ -61,6 +63,7 @@ pub enum MidletOperation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MidletFault {
     Execution(SchedulerFailure),
     UnsupportedException(ObjectId),
@@ -69,6 +72,7 @@ pub enum MidletFault {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MidletPackageError {
     Descriptor(DescriptorError),
     Match(PackageMatchError),
@@ -82,6 +86,7 @@ pub enum MidletPackageError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MidletError {
     Package(MidletPackageError),
     Session(SessionError),

@@ -27,6 +27,7 @@ pub struct HttpResponse {
 
 /// Failure reported by an explicitly attached HTTP transport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HttpTransportError {
     /// The host policy denied this request.
     Denied,

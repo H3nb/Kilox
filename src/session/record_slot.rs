@@ -23,6 +23,7 @@ const STAGED_FILE: &str = ".records.pending";
 const LOCK_FILE: &str = ".records.lock";
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum RecordSlotError {
     Io(io::Error),
     Storage(RecordStorageError),

@@ -1,9 +1,13 @@
 [package]
 name = "kilox-audio"
 version = "0.1.0"
-edition = "2021"
-license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Host-neutral audio mixer and SoundFont MIDI synthesizer for Kilox"
+keywords = ["j2me", "mmapi", "audio", "midi", "soundfont"]
+categories = ["emulators", "multimedia::audio"]
 publish = false
 
 [features]

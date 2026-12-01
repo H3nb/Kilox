@@ -1,0 +1,16 @@
+[package]
+name = "kilox-ffi"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Host-neutral, safe embedding facade for Kilox (UniFFI / WASM / C-ABI ready)"
+keywords = ["j2me", "midp", "emulator", "ffi", "uniffi"]
+categories = ["emulators", "api-bindings"]
+publish = false
+
+[dependencies]
+kilox = { path = "../..", default-features = false, features = ["software-3d"] }
+kilox-audio = { path = "../kilox-audio", default-features = false }
+kilox-host = { path = "../kilox-host" }

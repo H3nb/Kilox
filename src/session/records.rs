@@ -16,6 +16,7 @@ pub(super) const MAX_WIRE_BYTES: usize =
     4 + 2 + MAX_STORES * STORE_HEADER_BYTES + MAX_RECORDS * RECORD_HEADER_BYTES + MAX_PAYLOAD_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RecordError {
     InvalidKey,
     LimitExceeded,

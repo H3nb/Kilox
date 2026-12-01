@@ -1,9 +1,13 @@
 [package]
 name = "kilox-desktop"
 version = "0.1.0"
-edition = "2021"
-license = "GPL-3.0-only"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Minimal desktop runner for the Kilox Java ME VM"
+keywords = ["j2me", "midp", "emulator", "desktop"]
+categories = ["emulators", "games"]
 publish = false
 
 [dependencies]

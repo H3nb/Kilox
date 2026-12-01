@@ -5,7 +5,7 @@
 //! and [`StringItem`](https://docs.oracle.com/javame/config/cldc/ref-impl/midp2.0/jsr118/javax/microedition/lcdui/StringItem.html)
 //! APIs. Visible-text truncation uses an ellipsis as a project-selected visual
 //! marker for accepted MIDP 2.1 JSR 118 MR2 change 6
-//! (https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf).
+//! (<https://jcp.org/aboutJava/communityprocess/maintenance/jsr118/JSR_118_MR2_Changelog.pdf>).
 //! Row spacing, title height, line wrapping and scrolling remain host layout
 //! policy; this is not a complete LCDUI layout engine.
 
