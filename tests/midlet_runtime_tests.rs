@@ -12,15 +12,15 @@ use std::io::Write;
 const JAR: &[u8] = include_bytes!("fixtures/midlet-launch.jar");
 const FAULTS: &[u8] = include_bytes!("fixtures/midlet-faults.jar");
 
-fn open() -> MidletRuntime<'static> {
+fn open() -> MidletRuntime {
     runtime(JAR, b"MidletLaunchProof")
 }
 
-fn runtime<'a>(jar: &'a [u8], class: &[u8]) -> MidletRuntime<'a> {
+fn runtime<'a>(jar: &'a [u8], class: &[u8]) -> MidletRuntime {
     MidletRuntime::new(jar, class, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn trace(vm: &MidletRuntime<'_>) -> i32 {
+fn trace(vm: &MidletRuntime) -> i32 {
     let scheduler = vm.session().scheduler();
     let receiver = scheduler.launch_receiver().unwrap();
     let Some(Value::Int(trace)) = scheduler.instance_field(receiver, b"trace", b"I") else {

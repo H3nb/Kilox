@@ -71,7 +71,7 @@ impl DesktopAudio {
         }))
     }
 
-    pub fn sync(&self, runtime: &MidletRuntime<'_>, paused: bool) {
+    pub fn sync(&self, runtime: &MidletRuntime, paused: bool) {
         if paused || runtime.session().is_paused() {
             self.mixer.clear();
             return;

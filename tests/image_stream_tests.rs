@@ -50,7 +50,7 @@ fn stream_jpeg() -> Vec<u8> {
     bytes
 }
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
     let suite = SUITE.get_or_init(|| {
         let stream = stream_png();
@@ -94,14 +94,14 @@ MIDlet-1: Stream Image, , imageprobe.ImageStreamMidlet\n\n";
     MidletRuntime::new_from_package(suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn int(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn int(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = vm.session().scheduler().static_field(name, b"I") else {
         panic!("missing fixture field {name:?}")
     };
     value
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     assert_eq!(int(vm, b"position"), BOUNDARY as i32);
     assert_eq!(int(vm, b"suspended"), 1);
     assert_eq!(
@@ -143,7 +143,7 @@ fn finish(vm: &mut MidletRuntime<'_>) {
     assert_eq!(sched.throwable_trace(fault).unwrap().len(), 3);
 }
 
-fn reject_missing_read_buffers(vm: &mut MidletRuntime<'_>, checkpoint: &[u8]) {
+fn reject_missing_read_buffers(vm: &mut MidletRuntime, checkpoint: &[u8]) {
     let mut invalid = checkpoint.to_vec();
     let session = invalid.windows(8).position(|v| v == b"J2MSES\0\0").unwrap();
     let core = session + 54;

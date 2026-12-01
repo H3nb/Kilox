@@ -13,7 +13,7 @@ const BLACK: u32 = 0xff00_0000;
 const GREEN: u32 = 0xff00_ff00;
 const BLUE: u32 = 0xff00_00ff;
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new(
         include_bytes!("fixtures/lcdui-game-canvas-45_3.jar"),
         b"GameCanvasMidlet",
@@ -22,11 +22,11 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn canvas(vm: &MidletRuntime<'_>) -> HostObjectHandle {
+fn canvas(vm: &MidletRuntime) -> HostObjectHandle {
     vm.session().scheduler().current_canvas().unwrap()
 }
 
-fn integer_field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn integer_field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     match vm
         .session()
         .scheduler()
@@ -37,7 +37,7 @@ fn integer_field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
     }
 }
 
-fn keys(vm: &mut MidletRuntime<'_>, events: &[KeyInput]) {
+fn keys(vm: &mut MidletRuntime, events: &[KeyInput]) {
     let at_nanos = vm.session().timeline().now_nanos();
     for &key in events {
         vm.enqueue_input(TimedInput { at_nanos, key }).unwrap();
@@ -45,7 +45,7 @@ fn keys(vm: &mut MidletRuntime<'_>, events: &[KeyInput]) {
     vm.run(2_000).unwrap();
 }
 
-fn initial_frame(vm: &MidletRuntime<'_>) {
+fn initial_frame(vm: &MidletRuntime) {
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(vm.session().surface().pixels(), &[WHITE, RED, BLACK, WHITE]);
     assert_eq!(integer_field(vm, b"paintCalls"), 1);
@@ -59,7 +59,7 @@ fn initial_frame(vm: &MidletRuntime<'_>) {
     assert_ne!(handle(b"firstGraphics"), handle(b"secondGraphics"));
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     initial_frame(vm);
     keys(vm, &[KeyInput::Pressed(i32::from(b'1'))]);
     assert_eq!(integer_field(vm, b"firstKeyStates"), 0x100);

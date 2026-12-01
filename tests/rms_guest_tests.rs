@@ -14,7 +14,7 @@ use std::{
 const STORE: &str = "rms-proof";
 const CLASS: &[u8] = b"RmsProof";
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new(
         include_bytes!("fixtures/midp-rms-45_3.jar"),
         &[(CLASS, b"prepare", b"()I"), (CLASS, b"finish", b"()I")],
@@ -23,18 +23,18 @@ fn session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn attach(vm: &mut HeadlessSession<'_>, directory: &Path) {
+fn attach(vm: &mut HeadlessSession, directory: &Path) {
     vm.attach_record_slot(RecordSlot::open(directory).unwrap())
         .unwrap();
 }
 
-fn assert_prepared(vm: &HeadlessSession<'_>) {
+fn assert_prepared(vm: &HeadlessSession) {
     assert_eq!(vm.records().record_count(STORE), Ok(2));
     assert_eq!(vm.records().get(STORE, 1), Some(&[0x12, 0x23, 0x34][..]));
     assert_eq!(vm.records().get(STORE, 2), Some(&[][..]));
 }
 
-fn finish(vm: &mut HeadlessSession<'_>) {
+fn finish(vm: &mut HeadlessSession) {
     vm.enqueue_input(TimedInput {
         at_nanos: vm.timeline().now_nanos(),
         key: KeyInput::Pressed(0),

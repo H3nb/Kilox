@@ -22,7 +22,7 @@ const M3G_OVERWRITE_HINT: i32 = 16;
 
 /// Cache-only 3D execution state lazily attached to `IntMachine` on first M3G call.
 pub(in crate::execution) struct M3gRuntime {
-    renderer: Box<dyn Renderer3d>,
+    renderer: Box<dyn Renderer3d + Send>,
     bound_dims: Option<(u32, u32)>,
     bound_origin: Point,
     tex_bytes: Vec<u8>,

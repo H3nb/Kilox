@@ -21,7 +21,7 @@ const CONTENTION_ROOTS: &[(&[u8], &[u8], &[u8])] = &[
     (CLASS, b"contentionObserver", b"()I"),
 ];
 
-fn answer_session() -> HeadlessSession<'static> {
+fn answer_session() -> HeadlessSession {
     HeadlessSession::new(
         include_bytes!("fixtures/string-buffer-48_0.jar"),
         ANSWER_ROOTS,
@@ -30,7 +30,7 @@ fn answer_session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn contention_session() -> HeadlessSession<'static> {
+fn contention_session() -> HeadlessSession {
     HeadlessSession::new(
         include_bytes!("fixtures/string-buffer-48_0.jar"),
         CONTENTION_ROOTS,
@@ -39,14 +39,14 @@ fn contention_session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn assert_return(vm: &HeadlessSession<'_>, id: u64, value: i32) {
+fn assert_return(vm: &HeadlessSession, id: u64, value: i32) {
     assert_eq!(
         vm.scheduler().thread_terminal_outcome(id),
         Some(SchedulerTerminalOutcome::Returned(value))
     );
 }
 
-fn reach_answer_checkpoint(vm: &mut HeadlessSession<'_>) {
+fn reach_answer_checkpoint(vm: &mut HeadlessSession) {
     for _ in 0..10_000 {
         let buffer_saved = matches!(
             vm.scheduler()
@@ -76,7 +76,7 @@ fn reach_answer_checkpoint(vm: &mut HeadlessSession<'_>) {
     panic!("answer fixture did not reach its retained-state checkpoint");
 }
 
-fn reach_blocked_append(vm: &mut HeadlessSession<'_>) {
+fn reach_blocked_append(vm: &mut HeadlessSession) {
     assert_eq!(vm.run(10_000), SchedulerRunStop::Quiescent);
     assert_return(vm, 1, 42);
     assert_return(vm, 2, 0);
@@ -131,7 +131,7 @@ fn reach_blocked_append(vm: &mut HeadlessSession<'_>) {
     );
 }
 
-fn finish_contention(vm: &mut HeadlessSession<'_>) {
+fn finish_contention(vm: &mut HeadlessSession) {
     vm.advance_time(1_000_000).unwrap();
     assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
     assert_eq!(

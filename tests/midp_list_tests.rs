@@ -38,7 +38,7 @@ MIDlet-1: List, , menus.MenuMidlet\n\n";
     })
 }
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new_from_package(
         suite(),
         None,
@@ -48,22 +48,22 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn idle(vm: &mut MidletRuntime<'_>) {
+fn idle(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(4096).unwrap(), SchedulerRunStop::Complete);
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = vm.session().scheduler().static_field(name, b"I") else {
         panic!("missing integer field");
     };
     value
 }
 
-fn list<'a>(vm: &'a MidletRuntime<'_>) -> DisplayList<'a> {
+fn list<'a>(vm: &'a MidletRuntime) -> DisplayList<'a> {
     vm.session().scheduler().visible_list().unwrap()
 }
 
-fn key(vm: &mut MidletRuntime<'_>, key: i32) {
+fn key(vm: &mut MidletRuntime, key: i32) {
     vm.enqueue_input(TimedInput {
         at_nanos: vm.session().timeline().now_nanos(),
         key: KeyInput::Pressed(key),
@@ -71,7 +71,7 @@ fn key(vm: &mut MidletRuntime<'_>, key: i32) {
     .unwrap();
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     let default_select = list(vm).select_command.unwrap();
     assert_eq!(list(vm).focus, Some(1));
     assert_eq!(field(vm, b"defaultHits"), 0);
@@ -116,7 +116,7 @@ fn finish(vm: &mut MidletRuntime<'_>) {
     assert_eq!(options.kind, DisplayListKind::Multiple);
     assert!(options.select_command.is_none());
     let handle = options.handle;
-    let selected = |vm: &MidletRuntime<'_>| {
+    let selected = |vm: &MidletRuntime| {
         list(vm)
             .elements()
             .map(|element| element.selected)

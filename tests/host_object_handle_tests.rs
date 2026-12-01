@@ -25,7 +25,7 @@ const CALLBACKS: &[CallbackEntry<'_>] = &[
     },
 ];
 
-fn open() -> HeadlessSession<'static> {
+fn open() -> HeadlessSession {
     HeadlessSession::new_for_class(JAR, CLASS, CALLBACKS, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 

@@ -159,7 +159,7 @@ fn reference_runtime_downgrade_is_rejected_before_target_mutation() {
     assert_eq!(target.run(2_000), Some(0));
 }
 
-fn timer_session() -> HeadlessSession<'static> {
+fn timer_session() -> HeadlessSession {
     HeadlessSession::new(
         SESSION_JAR,
         &[
@@ -199,7 +199,7 @@ fn typed_cast_local_and_alias_survive_timer_restore_pause_and_speed_change() {
     );
 }
 
-fn callback_session() -> HeadlessSession<'static> {
+fn callback_session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         SESSION_JAR,
         CLASS,

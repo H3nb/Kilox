@@ -42,11 +42,11 @@ MIDlet-1: Timed Callbacks, , timers.TimerMidlet\n\n";
     })
 }
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new_from_package(suite(), None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn check_fields(vm: &MidletRuntime<'_>, expected: &[(&[u8], Value)]) {
+fn check_fields(vm: &MidletRuntime, expected: &[(&[u8], Value)]) {
     for &(name, value) in expected {
         let descriptor = if matches!(value, Value::Long(_)) {
             b"J"
@@ -62,11 +62,11 @@ fn check_fields(vm: &MidletRuntime<'_>, expected: &[(&[u8], Value)]) {
     }
 }
 
-fn advance(vm: &mut MidletRuntime<'_>, millis: u64, outcome: SchedulerRunStop) {
+fn advance(vm: &mut MidletRuntime, millis: u64, outcome: SchedulerRunStop) {
     assert_eq!(vm.drive(millis * 1_000_000, 4_096).unwrap(), outcome);
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     advance(vm, 3, SchedulerRunStop::Quiescent);
     check_fields(
         vm,

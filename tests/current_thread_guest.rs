@@ -16,7 +16,7 @@ const GATE_WAKE: u64 = 2_000_000_000;
 const MODE_ENV: &str = "KILOX_CURRENT_THREAD_MODE";
 const IMAGE_ENV: &str = "KILOX_CURRENT_THREAD_IMAGE";
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new(
         include_bytes!("fixtures/current-thread-45_3.jar"),
         ROOTS,
@@ -25,7 +25,7 @@ fn session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn reach_checkpoint(vm: &mut HeadlessSession<'_>) -> Vec<u8> {
+fn reach_checkpoint(vm: &mut HeadlessSession) -> Vec<u8> {
     assert_eq!(vm.run(10_000), SchedulerRunStop::Quiescent);
     assert_eq!(vm.scheduler().thread_count(), 3);
     assert_eq!(vm.scheduler().thread_terminal_outcome(1), None);
@@ -34,14 +34,14 @@ fn reach_checkpoint(vm: &mut HeadlessSession<'_>) -> Vec<u8> {
     vm.checkpoint().unwrap()
 }
 
-fn assert_return(vm: &HeadlessSession<'_>, thread_id: u64, value: i32) {
+fn assert_return(vm: &HeadlessSession, thread_id: u64, value: i32) {
     assert_eq!(
         vm.scheduler().thread_terminal_outcome(thread_id),
         Some(SchedulerTerminalOutcome::Returned(value))
     );
 }
 
-fn finish(vm: &mut HeadlessSession<'_>) {
+fn finish(vm: &mut HeadlessSession) {
     vm.advance_time(FIRST_WAKE).unwrap();
     assert_eq!(vm.run(10_000), SchedulerRunStop::Quiescent);
     assert_return(vm, 1, 42);

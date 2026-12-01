@@ -20,7 +20,7 @@ pub struct PlatformRequest {
 }
 
 /// A nonblocking host ingress for guest platform requests.
-pub trait PlatformRequestPolicy {
+pub trait PlatformRequestPolicy: Send {
     /// Return `None` when no attached platform adapter can handle these URL units.
     fn classify(&self, url: &[u16]) -> Option<PlatformRequestDisposition>;
 

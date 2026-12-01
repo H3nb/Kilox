@@ -13,11 +13,11 @@ use kilox::{
 const JAR: &[u8] = include_bytes!("fixtures/device-lights-45_3.jar");
 const CLASS: &[u8] = b"DeviceLightsMidlet";
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new_from_package(JAR, None, 1, Surface::new(2, 2, 0xff01_0203).unwrap()).unwrap()
 }
 
-fn pause(vm: &mut MidletRuntime<'_>) {
+fn pause(vm: &mut MidletRuntime) {
     vm.request_pause().unwrap();
     vm.run(1_000).unwrap();
     assert_eq!(vm.state(), Some(MidletState::Paused));

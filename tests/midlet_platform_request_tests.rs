@@ -85,7 +85,7 @@ impl PlatformRequestPolicy for FixturePolicy {
     }
 }
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new(
         JAR,
         b"PlatformRequestMidlet",
@@ -94,7 +94,7 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let scheduler = vm.session().scheduler();
     let Some(kilox::execution::Value::Int(value)) =
         scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, b"I")
@@ -104,7 +104,7 @@ fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
     value
 }
 
-fn advance_to_stage(vm: &mut MidletRuntime<'_>, stage: i32) {
+fn advance_to_stage(vm: &mut MidletRuntime, stage: i32) {
     for _ in 0..2_000 {
         if field(vm, b"stage") >= stage {
             return;
@@ -114,12 +114,12 @@ fn advance_to_stage(vm: &mut MidletRuntime<'_>, stage: i32) {
     panic!("MIDlet did not reach stage {stage}");
 }
 
-fn start(vm: &mut MidletRuntime<'_>) {
+fn start(vm: &mut MidletRuntime) {
     vm.run(2_000).unwrap();
     vm.request_start().unwrap();
 }
 
-fn latest<'vm, 'jar>(vm: &'vm MidletRuntime<'jar>) -> &'vm PlatformRequest {
+fn latest<'vm, 'jar>(vm: &'vm MidletRuntime) -> &'vm PlatformRequest {
     vm.pending_platform_request()
         .expect("pending platform request")
 }

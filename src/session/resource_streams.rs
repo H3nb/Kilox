@@ -19,20 +19,20 @@ pub enum ResourceStreamError {
     InvalidImage,
 }
 
-struct Stream<'jar> {
+struct Stream {
     id: u32,
     name: String,
-    bytes: Cow<'jar, [u8]>,
+    bytes: Vec<u8>,
     position: usize,
 }
 
-pub(super) struct ResourceStreams<'jar> {
-    streams: Vec<Stream<'jar>>,
+pub(super) struct ResourceStreams {
+    streams: Vec<Stream>,
     expanded_bytes: usize,
     next_id: u32,
 }
 
-impl Default for ResourceStreams<'_> {
+impl Default for ResourceStreams {
     fn default() -> Self {
         Self {
             streams: Vec::new(),
@@ -42,10 +42,10 @@ impl Default for ResourceStreams<'_> {
     }
 }
 
-impl<'jar> ResourceStreams<'jar> {
+impl ResourceStreams {
     pub(super) fn open(
         &mut self,
-        archive: &PackageArchive<'jar>,
+        archive: &PackageArchive<'_>,
         name: &str,
     ) -> Result<i32, ResourceStreamError> {
         let id = self.next_id;
@@ -59,7 +59,7 @@ impl<'jar> ResourceStreams<'jar> {
 
     fn append(
         &mut self,
-        archive: &PackageArchive<'jar>,
+        archive: &PackageArchive<'_>,
         id: u32,
         name: &str,
         position: usize,
@@ -74,6 +74,16 @@ impl<'jar> ResourceStreams<'jar> {
         if position > bytes.len() {
             return Err(ResourceStreamError::InvalidImage);
         }
+        let owned_bytes = match bytes {
+            Cow::Owned(vec) => vec,
+            Cow::Borrowed(slice) => {
+                let mut vec = Vec::new();
+                vec.try_reserve_exact(slice.len())
+                    .map_err(|_| ResourceStreamError::AllocationFailed)?;
+                vec.extend_from_slice(slice);
+                vec
+            }
+        };
         let mut owned_name = String::new();
         owned_name
             .try_reserve_exact(name.len())
@@ -82,11 +92,11 @@ impl<'jar> ResourceStreams<'jar> {
         self.streams
             .try_reserve(1)
             .map_err(|_| ResourceStreamError::AllocationFailed)?;
-        self.expanded_bytes += bytes.len();
+        self.expanded_bytes += owned_bytes.len();
         self.streams.push(Stream {
             id,
             name: owned_name,
-            bytes,
+            bytes: owned_bytes,
             position,
         });
         Ok(())
@@ -140,7 +150,7 @@ impl<'jar> ResourceStreams<'jar> {
 
     pub(super) fn decode<'image>(
         mut image: &'image [u8],
-        archive: &PackageArchive<'jar>,
+        archive: &PackageArchive<'_>,
     ) -> Result<(Self, &'image [u8]), ResourceStreamError> {
         let next_id = u32::from_be_bytes(take(&mut image)?);
         let count = usize::from(u16::from_be_bytes(take(&mut image)?));

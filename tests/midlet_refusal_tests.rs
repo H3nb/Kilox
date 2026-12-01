@@ -8,11 +8,11 @@ use kilox::{
 const JAR: &[u8] = include_bytes!("fixtures/midlet-refusal.jar");
 const CLASS: &[u8] = b"MidletRefusalProof";
 
-fn open() -> MidletRuntime<'static> {
+fn open() -> MidletRuntime {
     MidletRuntime::new(JAR, CLASS, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn trace(vm: &MidletRuntime<'_>) -> i32 {
+fn trace(vm: &MidletRuntime) -> i32 {
     let scheduler = vm.session().scheduler();
     let receiver = scheduler.launch_receiver().unwrap();
     let Some(Value::Int(value)) = scheduler.instance_field(receiver, b"trace", b"I") else {
@@ -21,7 +21,7 @@ fn trace(vm: &MidletRuntime<'_>) -> i32 {
     value
 }
 
-fn run(vm: &mut MidletRuntime<'_>) {
+fn run(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(200), Ok(SchedulerRunStop::Complete));
 }
 

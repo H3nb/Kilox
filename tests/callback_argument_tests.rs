@@ -10,7 +10,7 @@ const DRAWING: &[u8] = include_bytes!("fixtures/lcdui-callback-arguments-45_3.ja
 const PAIR: &[u8] = include_bytes!("fixtures/pair-callback-45_3.jar");
 const GRAPHICS_DESCRIPTOR: &[u8] = b"(Ljavax/microedition/lcdui/Graphics;)V";
 
-fn drawing() -> HeadlessSession<'static> {
+fn drawing() -> HeadlessSession {
     let callbacks = [
         (b"sizeChanged".as_slice(), b"(II)V".as_slice()),
         (b"paint", GRAPHICS_DESCRIPTOR),
@@ -30,7 +30,7 @@ fn drawing() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn pair() -> HeadlessSession<'static> {
+fn pair() -> HeadlessSession {
     HeadlessSession::new_for_class(
         PAIR,
         b"PairCallbackProof",
@@ -44,7 +44,7 @@ fn pair() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn field(session: &HeadlessSession<'_>, name: &[u8], descriptor: &[u8]) -> Value {
+fn field(session: &HeadlessSession, name: &[u8], descriptor: &[u8]) -> Value {
     let receiver = session.scheduler().launch_receiver().unwrap();
     session
         .scheduler()
@@ -52,7 +52,7 @@ fn field(session: &HeadlessSession<'_>, name: &[u8], descriptor: &[u8]) -> Value
         .unwrap()
 }
 
-fn object(session: &HeadlessSession<'_>, name: &[u8], descriptor: &[u8]) -> HostObjectHandle {
+fn object(session: &HeadlessSession, name: &[u8], descriptor: &[u8]) -> HostObjectHandle {
     let receiver = session.scheduler().launch_receiver().unwrap();
     session
         .scheduler()
@@ -61,7 +61,7 @@ fn object(session: &HeadlessSession<'_>, name: &[u8], descriptor: &[u8]) -> Host
 }
 
 fn activate(
-    session: &mut HeadlessSession<'_>,
+    session: &mut HeadlessSession,
     name: &[u8],
     argument: CallbackArgument,
     independent: bool,

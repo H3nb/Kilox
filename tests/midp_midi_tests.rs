@@ -10,7 +10,7 @@ use std::{fs, time::SystemTime};
 
 const MIDI_RMS_JAR: &[u8] = include_bytes!("fixtures/midi-rms-48_0.jar");
 
-fn static_int(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn static_int(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let Some(Value::Int(val)) = vm.session().scheduler().static_field(name, b"I") else {
         panic!("missing static int field {}", String::from_utf8_lossy(name));
     };

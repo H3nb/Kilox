@@ -15,7 +15,7 @@ use kilox::{
 
 const COMBINE: (&[u8], &[u8]) = (b"nestedCombine", b"(DD)D");
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new_from_package(
         include_bytes!("fixtures/lcdui-double-48_0.jar"),
         None,
@@ -25,7 +25,7 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn instance(vm: &MidletRuntime<'_>, name: &[u8], descriptor: &[u8]) -> Option<Value> {
+fn instance(vm: &MidletRuntime, name: &[u8], descriptor: &[u8]) -> Option<Value> {
     let scheduler = vm.session().scheduler();
     scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, descriptor)
 }
@@ -34,7 +34,7 @@ fn double(value: f64) -> Value {
     Value::Double(value.to_bits())
 }
 
-fn assert_phase_one(vm: &MidletRuntime<'_>) {
+fn assert_phase_one(vm: &MidletRuntime) {
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(instance(vm, b"phase", b"I"), Some(Value::Int(1)));
     assert_eq!(instance(vm, b"diagnostic", b"I"), Some(Value::Int(0)));
@@ -51,7 +51,7 @@ fn assert_phase_one(vm: &MidletRuntime<'_>) {
     );
 }
 
-fn combine_frame<'a>(vm: &'a MidletRuntime<'_>) -> Option<&'a IntFrame> {
+fn combine_frame<'a>(vm: &'a MidletRuntime) -> Option<&'a IntFrame> {
     let scheduler = vm.session().scheduler();
     let thread = scheduler.thread_id_at(0)?;
     let frames = scheduler.thread_frames(thread)?;
@@ -60,7 +60,7 @@ fn combine_frame<'a>(vm: &'a MidletRuntime<'_>) -> Option<&'a IntFrame> {
     (call == Some(COMBINE)).then_some(frame)
 }
 
-fn assert_combine_frame(vm: &MidletRuntime<'_>) {
+fn assert_combine_frame(vm: &MidletRuntime) {
     let frame = combine_frame(vm).expect("nested double call");
     assert_eq!(
         &frame.locals()[..4],
@@ -70,14 +70,14 @@ fn assert_combine_frame(vm: &MidletRuntime<'_>) {
     assert_phase_one(vm);
 }
 
-fn begin_second_start(vm: &mut MidletRuntime<'_>) {
+fn begin_second_start(vm: &mut MidletRuntime) {
     vm.request_pause().unwrap();
     vm.run(8_000).unwrap();
     assert_eq!(vm.state(), Some(MidletState::Paused));
     vm.request_start().unwrap();
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     vm.run(8_000).unwrap();
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(vm.pending_operation(), None);

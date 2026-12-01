@@ -8,7 +8,7 @@ use kilox::{
 const JAR: &[u8] = include_bytes!("fixtures/boolean-callbacks.jar");
 const CLASS: &[u8] = b"BooleanCallbackProof";
 
-fn open() -> HeadlessSession<'static> {
+fn open() -> HeadlessSession {
     let callbacks = [b"(I)V".as_slice(), b"(Z)V"].map(|descriptor| CallbackEntry {
         receiver_class: CLASS,
         name: b"select",
@@ -17,7 +17,7 @@ fn open() -> HeadlessSession<'static> {
     HeadlessSession::new_for_class(JAR, CLASS, &callbacks, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn trace(session: &HeadlessSession<'_>) -> i32 {
+fn trace(session: &HeadlessSession) -> i32 {
     let receiver = session.scheduler().launch_receiver().unwrap();
     let Some(Value::Int(value)) = session.scheduler().instance_field(receiver, b"trace", b"I")
     else {

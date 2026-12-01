@@ -13,7 +13,7 @@ use kilox::{
     surface::Surface,
 };
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new_from_package(
         include_bytes!("fixtures/lcdui-choice-group-48_0.jar"),
         None,
@@ -23,12 +23,12 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn int_field(vm: &MidletRuntime<'_>, name: &[u8]) -> Option<Value> {
+fn int_field(vm: &MidletRuntime, name: &[u8]) -> Option<Value> {
     let scheduler = vm.session().scheduler();
     scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, b"I")
 }
 
-fn group<'a>(vm: &'a MidletRuntime<'_>, kind: Kind) -> DisplayChoiceGroup<'a> {
+fn group<'a>(vm: &'a MidletRuntime, kind: Kind) -> DisplayChoiceGroup<'a> {
     vm.session()
         .scheduler()
         .visible_choice_groups()
@@ -36,7 +36,7 @@ fn group<'a>(vm: &'a MidletRuntime<'_>, kind: Kind) -> DisplayChoiceGroup<'a> {
         .expect("visible ChoiceGroup")
 }
 
-fn selected(vm: &MidletRuntime<'_>, kind: Kind) -> Vec<usize> {
+fn selected(vm: &MidletRuntime, kind: Kind) -> Vec<usize> {
     group(vm, kind)
         .elements()
         .enumerate()
@@ -44,7 +44,7 @@ fn selected(vm: &MidletRuntime<'_>, kind: Kind) -> Vec<usize> {
         .collect()
 }
 
-fn assert_image_snapshot(vm: &MidletRuntime<'_>) {
+fn assert_image_snapshot(vm: &MidletRuntime) {
     let group = group(vm, Kind::Exclusive);
     let red = group.elements().next().unwrap();
     assert_eq!(String::from_utf16(red.text).unwrap(), "Red");
@@ -66,7 +66,7 @@ fn assert_image_snapshot(vm: &MidletRuntime<'_>) {
     );
 }
 
-fn start(vm: &mut MidletRuntime<'_>) {
+fn start(vm: &mut MidletRuntime) {
     vm.run(8_000).unwrap();
     vm.request_start().unwrap();
     vm.run(8_000).unwrap();
@@ -80,7 +80,7 @@ fn start(vm: &mut MidletRuntime<'_>) {
     assert_image_snapshot(vm);
 }
 
-fn finish_first_selection(vm: &mut MidletRuntime<'_>) {
+fn finish_first_selection(vm: &mut MidletRuntime) {
     vm.run(8_000).unwrap();
     assert_eq!(selected(vm, Kind::Exclusive), [1]);
     assert_eq!(int_field(vm, b"itemChanges"), Some(Value::Int(1)));

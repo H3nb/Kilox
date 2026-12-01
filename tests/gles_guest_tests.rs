@@ -7,7 +7,7 @@ use kilox::{
 };
 use std::{io::Write, sync::OnceLock};
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
     let suite = SUITE.get_or_init(|| {
         let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
@@ -37,14 +37,14 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap_or_else(|error| panic!("{error:?}, {:?}", last_prepare_error_detail()))
 }
 
-fn field(runtime: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(runtime: &MidletRuntime, name: &[u8]) -> i32 {
     match runtime.session().scheduler().static_field(name, b"I") {
         Some(Value::Int(value)) => value,
         other => panic!("missing integer {name:?}: {other:?}"),
     }
 }
 
-fn finish(runtime: &mut MidletRuntime<'_>) {
+fn finish(runtime: &mut MidletRuntime) {
     let result = runtime.drive(5_000_000, 100_000);
     assert_eq!(
         result,

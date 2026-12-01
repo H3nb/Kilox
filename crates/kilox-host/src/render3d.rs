@@ -525,7 +525,7 @@ pub struct Clear3d<'a> {
 /// The VM owns all canonical guest state; implementations of `Renderer3d` are
 /// cache-only execution backends whose cached resources can always be dropped
 /// via [`Renderer3d::invalidate_caches`] and re-uploaded deterministically.
-pub trait Renderer3d {
+pub trait Renderer3d: Send {
     /// Begins a 3D rendering pass for `target` bounded by `clip`.
     /// `initial_color` supplies existing 2D pixels for 2D-to-3D composition.
     fn begin_target(

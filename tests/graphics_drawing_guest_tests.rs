@@ -130,7 +130,7 @@ fn image_drawing_resumes_from_the_same_retained_state_after_restore() {
     assert_eq!(pixels(&restored), pixels(&source));
 }
 
-fn open() -> MidletRuntime<'static> {
+fn open() -> MidletRuntime {
     MidletRuntime::new(
         CANVAS_JAR,
         b"GraphicsDrawingMidlet",
@@ -139,7 +139,7 @@ fn open() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn result(vm: &MidletRuntime<'_>) -> i32 {
+fn result(vm: &MidletRuntime) -> i32 {
     let scheduler = vm.session().scheduler();
     let Some(Value::Int(value)) =
         scheduler.instance_field(scheduler.current_canvas().unwrap(), b"result", b"I")
@@ -149,7 +149,7 @@ fn result(vm: &MidletRuntime<'_>) -> i32 {
     value
 }
 
-fn started() -> MidletRuntime<'static> {
+fn started() -> MidletRuntime {
     let mut vm = open();
     assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
@@ -159,7 +159,7 @@ fn started() -> MidletRuntime<'static> {
     vm
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     vm.drive(10, 10_000).unwrap();
     assert_eq!(result(vm), 42);
     assert_eq!(vm.session().surface().pixels(), final_pixels());

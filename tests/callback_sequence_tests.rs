@@ -15,7 +15,7 @@ const LEGACY_JAR: &[u8] = include_bytes!("fixtures/callback-sequence-45_3.jar");
 const PROTECTED_JAR: &[u8] = include_bytes!("fixtures/protected-callbacks.jar");
 const CLASS: &[u8] = b"CallbackSequenceProof";
 
-fn open<'jar>(jar: &'jar [u8], class: &[u8]) -> HeadlessSession<'jar> {
+fn open(jar: &[u8], class: &[u8]) -> HeadlessSession {
     let callbacks = [b"enter".as_slice(), b"suspend", b"close"].map(|name| CallbackEntry {
         receiver_class: class,
         name,
@@ -24,7 +24,7 @@ fn open<'jar>(jar: &'jar [u8], class: &[u8]) -> HeadlessSession<'jar> {
     HeadlessSession::new_for_class(jar, class, &callbacks, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn trace(session: &HeadlessSession<'_>, receiver: HostObjectHandle) -> i32 {
+fn trace(session: &HeadlessSession, receiver: HostObjectHandle) -> i32 {
     let Some(Value::Int(trace)) = session.scheduler().instance_field(receiver, b"trace", b"I")
     else {
         panic!("missing callback trace");

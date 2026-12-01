@@ -152,7 +152,7 @@ fn caught_array_store_exception_creation_trace_survives_restore() {
     );
 }
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         JAR,
         b"ArrayCopyCallbackProof",
@@ -202,7 +202,7 @@ fn independent_callback_keeps_runtime_twenty_after_spawn_and_restore() {
     assert_eq!(source.scheduler().thread_count(), 2);
 }
 
-fn midlet() -> MidletRuntime<'static> {
+fn midlet() -> MidletRuntime {
     MidletRuntime::new(
         MIDLET_JAR,
         b"ArrayCopyMidletProof",

@@ -78,12 +78,12 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     result
 }
 
-fn open_runtime<'a>(
-    jar_bytes: &'a [u8],
+fn open_runtime(
+    jar_bytes: &[u8],
     jad_bytes: Option<&[u8]>,
     config: &RunConfig,
     surface: Surface,
-) -> Result<MidletRuntime<'a>, String> {
+) -> Result<MidletRuntime, String> {
     let result = match &config.main_class {
         Some(class_name) => {
             MidletRuntime::new_with_limits(jar_bytes, class_name.as_bytes(), surface, config.limits)
@@ -100,7 +100,7 @@ fn open_runtime<'a>(
     result.map_err(|err| format_load_error(&err, jar_bytes, config))
 }
 
-fn boot_midlet(runtime: &mut MidletRuntime<'_>, budget: usize) -> Result<(), String> {
+fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), String> {
     update_wall_clock(runtime);
 
     // 1. Run constructor until MIDlet reaches initial Paused state.
@@ -159,7 +159,7 @@ fn boot_midlet(runtime: &mut MidletRuntime<'_>, budget: usize) -> Result<(), Str
 }
 
 fn run_smoke(
-    runtime: &mut MidletRuntime<'_>,
+    runtime: &mut MidletRuntime,
     config: &RunConfig,
     ticks: u32,
     log: &mut RuntimeLog,
@@ -205,7 +205,7 @@ fn run_smoke(
 }
 
 fn run_window(
-    runtime: &mut MidletRuntime<'_>,
+    runtime: &mut MidletRuntime,
     config: &RunConfig,
     log: &mut RuntimeLog,
 ) -> Result<(), String> {
@@ -355,7 +355,7 @@ fn run_window(
 }
 
 fn drive_window_frame(
-    runtime: &mut MidletRuntime<'_>,
+    runtime: &mut MidletRuntime,
     step_budget: usize,
     last_tick: &mut Instant,
     work_budget: Duration,
@@ -413,7 +413,7 @@ fn drive_window_frame(
 }
 
 fn dispatch_keyboard(
-    runtime: &mut MidletRuntime<'_>,
+    runtime: &mut MidletRuntime,
     edges: Vec<(Key, bool)>,
     held_keys: &mut BTreeSet<Key>,
     command_keys: &mut BTreeSet<i32>,
@@ -443,7 +443,7 @@ fn dispatch_keyboard(
     }
 }
 
-fn try_activate_softkey_command(runtime: &mut MidletRuntime<'_>, slot: usize) -> bool {
+fn try_activate_softkey_command(runtime: &mut MidletRuntime, slot: usize) -> bool {
     let target = {
         let scheduler = runtime.session().scheduler();
         let Some(displayable) = scheduler.current_displayable() else {
@@ -459,7 +459,7 @@ fn try_activate_softkey_command(runtime: &mut MidletRuntime<'_>, slot: usize) ->
 }
 
 fn dispatch_pointer(
-    runtime: &mut MidletRuntime<'_>,
+    runtime: &mut MidletRuntime,
     window: &Window,
     presentation: &Presentation,
     pointer_down: &mut bool,
@@ -501,7 +501,7 @@ fn dispatch_pointer(
     }
 }
 
-fn visible_command_labels(runtime: &MidletRuntime<'_>) -> Vec<String> {
+fn visible_command_labels(runtime: &MidletRuntime) -> Vec<String> {
     runtime
         .session()
         .scheduler()
@@ -510,7 +510,7 @@ fn visible_command_labels(runtime: &MidletRuntime<'_>) -> Vec<String> {
         .collect()
 }
 
-fn update_wall_clock(runtime: &mut MidletRuntime<'_>) {
+fn update_wall_clock(runtime: &mut MidletRuntime) {
     if let Ok(duration) = SystemTime::now().duration_since(UNIX_EPOCH) {
         if let Ok(millis) = i64::try_from(duration.as_millis()) {
             runtime.set_wall_clock_millis(millis);
@@ -530,7 +530,7 @@ fn write_ppm(path: &Path, surface: &Surface) -> Result<(), String> {
     fs::write(path, out).map_err(|err| format!("failed to write PPM '{}': {err}", path.display()))
 }
 
-fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRuntime<'_>) -> String {
+fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRuntime) -> String {
     let mut msg = format!("{phase}: {err:?}");
     if let Some(detail) = kilox::execution::last_runtime_error_detail() {
         msg.push_str(&format!("\nDetail: {detail}"));

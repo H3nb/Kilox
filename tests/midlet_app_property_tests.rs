@@ -56,7 +56,7 @@ case-property: descriptor lower\n",
     .into_bytes()
 }
 
-fn runtime(descriptor: &[u8]) -> MidletRuntime<'static> {
+fn runtime(descriptor: &[u8]) -> MidletRuntime {
     MidletRuntime::new_from_package(
         suite(),
         Some(descriptor),
@@ -66,14 +66,14 @@ fn runtime(descriptor: &[u8]) -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn start(vm: &mut MidletRuntime<'_>) {
+fn start(vm: &mut MidletRuntime) {
     vm.run(2_000).unwrap();
     vm.request_start().unwrap();
     vm.run(2_000).unwrap();
     assert_eq!(vm.state(), Some(MidletState::Active));
 }
 
-fn checks(vm: &MidletRuntime<'_>) -> i32 {
+fn checks(vm: &MidletRuntime) -> i32 {
     let receiver = vm.session().scheduler().launch_receiver().unwrap();
     match vm
         .session()

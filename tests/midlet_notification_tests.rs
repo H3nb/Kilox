@@ -12,11 +12,11 @@ use std::io::Write;
 
 const JAR: &[u8] = include_bytes!("fixtures/midlet-notifications.jar");
 
-fn open(class: &[u8]) -> MidletRuntime<'static> {
+fn open(class: &[u8]) -> MidletRuntime {
     MidletRuntime::new(JAR, class, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let scheduler = vm.session().scheduler();
     let Some(Value::Int(value)) =
         scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, b"I")
@@ -26,7 +26,7 @@ fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
     value
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(300), Ok(SchedulerRunStop::Complete));
 }
 

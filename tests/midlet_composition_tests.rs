@@ -57,7 +57,7 @@ MIDlet-Jar-Size: {jar_size}\n{extra}"
     )
 }
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     let jar = suite_jar();
     let descriptor = jad(
         jar.len(),
@@ -136,7 +136,7 @@ fn package_launch_rejects_invalid_metadata_before_execution() {
     }
 }
 
-fn canvas(vm: &MidletRuntime<'_>) -> Option<HostObjectHandle> {
+fn canvas(vm: &MidletRuntime) -> Option<HostObjectHandle> {
     let scheduler = vm.session().scheduler();
     scheduler.instance_object_field(
         scheduler.launch_receiver()?,
@@ -145,7 +145,7 @@ fn canvas(vm: &MidletRuntime<'_>) -> Option<HostObjectHandle> {
     )
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> Option<i32> {
+fn field(vm: &MidletRuntime, name: &[u8]) -> Option<i32> {
     let Value::Int(value) = vm
         .session()
         .scheduler()
@@ -156,7 +156,7 @@ fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> Option<i32> {
     Some(value)
 }
 
-fn suspended(phase: i32) -> MidletRuntime<'static> {
+fn suspended(phase: i32) -> MidletRuntime {
     let mut vm = runtime();
     assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
@@ -179,7 +179,7 @@ fn suspended(phase: i32) -> MidletRuntime<'static> {
     vm
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) -> Vec<u8> {
+fn finish(vm: &mut MidletRuntime) -> Vec<u8> {
     assert!(vm.session().is_paused());
     assert_eq!(vm.session().speed_percent(), 250);
     let image = vm.checkpoint().unwrap();

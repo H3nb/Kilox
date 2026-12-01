@@ -104,7 +104,7 @@ fn switch_padding_and_payload_cannot_be_restored_as_instruction_pcs() {
     }
 }
 
-fn callback_session() -> HeadlessSession<'static> {
+fn callback_session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         CALLBACK_JAR,
         b"SwitchCallbackProof",
@@ -118,7 +118,7 @@ fn callback_session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn callback_field(session: &HeadlessSession<'_>, field: &[u8]) -> Value {
+fn callback_field(session: &HeadlessSession, field: &[u8]) -> Value {
     let receiver = session.scheduler().launch_receiver().unwrap();
     session
         .scheduler()

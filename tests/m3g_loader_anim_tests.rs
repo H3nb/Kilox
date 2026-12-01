@@ -11,7 +11,7 @@ use kilox::{
 const JAR: &[u8] = include_bytes!("fixtures/m3g-loader-anim.jar");
 const CLASS: &[u8] = b"m3gprobe/M3gLoaderAnimProof";
 
-fn static_int(runtime: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn static_int(runtime: &MidletRuntime, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = runtime.session().scheduler().static_field(name, b"I") else {
         panic!("missing fixture field {name:?}");
     };

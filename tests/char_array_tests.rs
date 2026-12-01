@@ -192,7 +192,7 @@ fn char_checkpoint_profiles_preserve_frames_and_reject_downgrades_atomically() {
     }
 }
 
-fn session(phase: &str) -> HeadlessSession<'static> {
+fn session(phase: &str) -> HeadlessSession {
     HeadlessSession::new(
         JAR,
         &[
@@ -204,7 +204,7 @@ fn session(phase: &str) -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn suspended_session(phase: &str) -> HeadlessSession<'static> {
+fn suspended_session(phase: &str) -> HeadlessSession {
     let mut vm = session(phase);
     for _ in 0..3_000 {
         let scheduler = vm.scheduler();

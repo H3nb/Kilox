@@ -18,7 +18,7 @@ const CHECKPOINT_ROOTS: &[(&[u8], &[u8], &[u8])] = &[
     (CLASS, b"randomReleaser", b"()I"),
 ];
 
-fn session(roots: &[(&[u8], &[u8], &[u8])]) -> HeadlessSession<'static> {
+fn session(roots: &[(&[u8], &[u8], &[u8])]) -> HeadlessSession {
     HeadlessSession::new(
         include_bytes!("fixtures/random-guest-48_0.jar"),
         roots,

@@ -32,7 +32,9 @@ use std::borrow::Cow;
 
 use sha2::{Digest, Sha256};
 
-use crate::archive::{ArchiveError, ManifestError, ManifestMain, PackageArchive};
+use crate::archive::{
+    ArchiveError, ManifestError, ManifestMain, OwnedPackageArchive, PackageArchive,
+};
 use crate::descriptor::{AppProperties, ApplicationDescriptor};
 use crate::execution::{
     CheckpointError, ExecutionError, HostBindingError, HostEventError, HostIdentityProvider,
@@ -97,8 +99,8 @@ pub enum SessionError {
 ///
 /// Package reads and raster operations are available to the embedding host.
 /// The scheduler runs the explicitly selected roots in their supplied order.
-pub struct HeadlessSession<'a> {
-    archive: PackageArchive<'a>,
+pub struct HeadlessSession {
+    archive: OwnedPackageArchive,
     package_digest: [u8; 32],
     checkpoint_identity: [u8; 32],
     app_properties: AppProperties,
@@ -109,18 +111,18 @@ pub struct HeadlessSession<'a> {
     record_slot: Option<RecordSlot>,
     timeline: SessionTimeline,
     wall_clock: Option<WallClock>,
-    streams: ResourceStreams<'a>,
-    http_transport: Option<Box<dyn HttpTransport>>,
-    platform_request_policy: Option<Box<dyn PlatformRequestPolicy>>,
+    streams: ResourceStreams,
+    http_transport: Option<Box<dyn HttpTransport + Send>>,
+    platform_request_policy: Option<Box<dyn PlatformRequestPolicy + Send>>,
     pending_platform_request: Option<PlatformRequest>,
     next_platform_request_sequence: u64,
     pacing: Pacing,
     paused: bool,
 }
 
-impl<'a> HeadlessSession<'a> {
+impl HeadlessSession {
     pub fn new(
-        jar: &'a [u8],
+        jar: &[u8],
         roots: &[(&[u8], &[u8], &[u8])],
         surface: Surface,
     ) -> Result<Self, SessionError> {
@@ -133,15 +135,19 @@ impl<'a> HeadlessSession<'a> {
     /// methods. The order of entries has no effect. Only `roots` run at launch.
     /// Restore requires the same callback entries as the producer session.
     pub fn new_with_callbacks(
-        jar: &'a [u8],
+        jar: &[u8],
         roots: &[(&[u8], &[u8], &[u8])],
         callbacks: &[CallbackEntry<'_>],
         surface: Surface,
     ) -> Result<Self, SessionError> {
-        let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
-        let program = IntProgram::prepare_session_bundle_from_archive(&archive, roots, callbacks)
-            .map_err(SessionError::Program)?;
-        Self::from_archive(jar, archive, program, surface)
+        let archive = OwnedPackageArchive::open(jar).map_err(SessionError::Archive)?;
+        let program = IntProgram::prepare_session_bundle_from_archive(
+            &archive.as_archive(),
+            roots,
+            callbacks,
+        )
+        .map_err(SessionError::Program)?;
+        Self::from_archive(archive, program, surface)
     }
 
     /// Start a session at the named class's public no-argument constructor.
@@ -150,19 +156,19 @@ impl<'a> HeadlessSession<'a> {
     /// is available after it returns successfully. Checkpointing requires
     /// completed construction. Callbacks are prepared as in `new_with_callbacks`.
     pub fn new_for_class(
-        jar: &'a [u8],
+        jar: &[u8],
         receiver_class: &[u8],
         callbacks: &[CallbackEntry<'_>],
         surface: Surface,
     ) -> Result<Self, SessionError> {
-        let archive = PackageArchive::open(jar).map_err(SessionError::Archive)?;
+        let archive = OwnedPackageArchive::open(jar).map_err(SessionError::Archive)?;
         let program = IntProgram::prepare_constructor_bundle_from_archive(
-            &archive,
+            &archive.as_archive(),
             receiver_class,
             callbacks,
         )
         .map_err(SessionError::Program)?;
-        Self::from_archive(jar, archive, program, surface)
+        Self::from_archive(archive, program, surface)
     }
 
     /// Constructs one MIDlet subclass and prepares its three lifecycle hooks.
@@ -171,7 +177,7 @@ impl<'a> HeadlessSession<'a> {
     /// state. A raw session cannot execute a non-null notification without
     /// that AMS context. Other MIDlet methods require further implementation.
     pub fn new_for_midlet(
-        jar: &'a [u8],
+        jar: &[u8],
         receiver_class: &[u8],
         surface: Surface,
     ) -> Result<Self, SessionError> {
@@ -179,17 +185,18 @@ impl<'a> HeadlessSession<'a> {
     }
 
     pub(crate) fn new_for_midlet_with_limits(
-        jar: &'a [u8],
+        jar: &[u8],
         receiver_class: &[u8],
         surface: Surface,
         limits: MidletLimits,
     ) -> Result<Self, SessionError> {
-        let archive =
-            PackageArchive::open_with_limits(jar, limits.archive).map_err(SessionError::Archive)?;
-        let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, receiver_class)
+        let archive = OwnedPackageArchive::open_with_limits(jar, limits.archive)
+            .map_err(SessionError::Archive)?;
+        let borrowed = archive.as_archive();
+        let program = IntProgram::prepare_midlet_bundle_from_archive(&borrowed, receiver_class)
             .map_err(SessionError::Program)?;
         let app_properties = if program.uses_midlet_app_property() {
-            archive
+            borrowed
                 .manifest_main()
                 .map_err(SessionError::Manifest)?
                 .as_ref()
@@ -198,12 +205,11 @@ impl<'a> HeadlessSession<'a> {
         } else {
             AppProperties::default()
         };
-        Self::from_midlet_program(jar, archive, program, surface, limits.heap, app_properties)
+        Self::from_midlet_program(archive, program, surface, limits.heap, app_properties)
     }
 
     fn from_midlet_archive(
-        jar: &'a [u8],
-        archive: PackageArchive<'a>,
+        archive: PackageArchive<'_>,
         receiver_class: &[u8],
         surface: Surface,
         heap_limits: MidletHeapLimits,
@@ -217,42 +223,39 @@ impl<'a> HeadlessSession<'a> {
         } else {
             AppProperties::default()
         };
-        Self::from_midlet_program(jar, archive, program, surface, heap_limits, app_properties)
+        let owned = OwnedPackageArchive::from_borrowed(archive);
+        Self::from_midlet_program(owned, program, surface, heap_limits, app_properties)
     }
 
     fn new_for_midlet_with_properties(
-        jar: &'a [u8],
+        archive: OwnedPackageArchive,
         receiver_class: &[u8],
         surface: Surface,
         limits: MidletLimits,
         app_properties: AppProperties,
     ) -> Result<Self, SessionError> {
-        let archive =
-            PackageArchive::open_with_limits(jar, limits.archive).map_err(SessionError::Archive)?;
-        let program = IntProgram::prepare_midlet_bundle_from_archive(&archive, receiver_class)
-            .map_err(SessionError::Program)?;
-        Self::from_midlet_program(jar, archive, program, surface, limits.heap, app_properties)
+        let program =
+            IntProgram::prepare_midlet_bundle_from_archive(&archive.as_archive(), receiver_class)
+                .map_err(SessionError::Program)?;
+        Self::from_midlet_program(archive, program, surface, limits.heap, app_properties)
     }
 
     fn from_midlet_program(
-        jar: &[u8],
-        archive: PackageArchive<'a>,
+        archive: OwnedPackageArchive,
         program: IntProgram,
         surface: Surface,
         heap_limits: MidletHeapLimits,
         app_properties: AppProperties,
     ) -> Result<Self, SessionError> {
-        Self::from_archive_with_limits(jar, archive, program, surface, heap_limits, app_properties)
+        Self::from_archive_with_limits(archive, program, surface, heap_limits, app_properties)
     }
 
     fn from_archive(
-        jar: &[u8],
-        archive: PackageArchive<'a>,
+        archive: OwnedPackageArchive,
         program: IntProgram,
         surface: Surface,
     ) -> Result<Self, SessionError> {
         Self::from_archive_with_limits(
-            jar,
             archive,
             program,
             surface,
@@ -262,8 +265,7 @@ impl<'a> HeadlessSession<'a> {
     }
 
     fn from_archive_with_limits(
-        jar: &[u8],
-        archive: PackageArchive<'a>,
+        archive: OwnedPackageArchive,
         program: IntProgram,
         surface: Surface,
         heap_limits: MidletHeapLimits,
@@ -278,7 +280,7 @@ impl<'a> HeadlessSession<'a> {
             .then(WallClock::sample)
             .transpose()
             .map_err(SessionError::Timeline)?;
-        let package_digest: [u8; 32] = Sha256::digest(jar).into();
+        let package_digest: [u8; 32] = Sha256::digest(archive.bytes()).into();
         let checkpoint_identity =
             if scheduler.uses_midlet_app_property() && app_properties.has_descriptor_properties() {
                 let mut identity = Sha256::new();
@@ -312,14 +314,15 @@ impl<'a> HeadlessSession<'a> {
     }
 
     /// Reads a package entry with the archive's bounds and integrity checks.
-    pub fn resource(&self, name: &str) -> Result<Option<Cow<'a, [u8]>>, ArchiveError> {
+    pub fn resource(&self, name: &str) -> Result<Option<Cow<'_, [u8]>>, ArchiveError> {
         self.archive.read(name)
     }
 
     /// Opens a verified JAR entry for guest reads in this session. The returned
     /// positive integer identifies a cursor in the current session timeline.
     pub fn open_resource_stream(&mut self, name: &str) -> Result<i32, ResourceStreamError> {
-        self.streams.open(&self.archive, name)
+        let archive = self.archive.as_archive();
+        self.streams.open(&archive, name)
     }
 
     /// Releases an open stream and its share of the expanded byte budget.
@@ -852,6 +855,7 @@ impl<'a> HeadlessSession<'a> {
         if self.is_paused() {
             return SchedulerStep::Paused;
         }
+        let archive = self.archive.as_archive();
         let mut services = ServiceState {
             surface: self.surface.as_mut(),
             records: &mut self.records,
@@ -859,7 +863,7 @@ impl<'a> HeadlessSession<'a> {
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
-            archive: &self.archive,
+            archive: &archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
             wall_clock: self.wall_clock,
@@ -884,6 +888,7 @@ impl<'a> HeadlessSession<'a> {
         if self.is_paused() {
             return SchedulerRunStop::Paused;
         }
+        let archive = self.archive.as_archive();
         let mut services = ServiceState {
             surface: self.surface.as_mut(),
             records: &mut self.records,
@@ -891,7 +896,7 @@ impl<'a> HeadlessSession<'a> {
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
-            archive: &self.archive,
+            archive: &archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
             wall_clock: self.wall_clock,
@@ -1042,10 +1047,11 @@ impl<'a> HeadlessSession<'a> {
         image: &[u8],
         provider: Option<&mut dyn HostIdentityProvider>,
     ) -> Result<(), SessionError> {
+        let archive = self.archive.as_archive();
         let candidate = decode_image(
             image,
             &self.checkpoint_device_identity(),
-            &self.archive,
+            &archive,
             self.scheduler.uses_midlet_platform_request(),
         )?;
         if candidate.surface.is_some() != self.surface.is_some()
@@ -1059,7 +1065,7 @@ impl<'a> HeadlessSession<'a> {
                 candidate.scheduler,
                 Some(candidate.timeline.now_nanos()),
                 Some(&candidate.records),
-                Some(&self.archive),
+                Some(&archive),
                 provider,
             )
             .map_err(SessionError::CoreCheckpoint)?;
@@ -1088,11 +1094,11 @@ struct ServiceState<'a, 'jar, 'transport> {
     app_properties: &'a AppProperties,
     device_profile: DeviceProfile,
     archive: &'a PackageArchive<'jar>,
-    streams: &'a mut ResourceStreams<'jar>,
+    streams: &'a mut ResourceStreams,
     timeline: &'a mut SessionTimeline,
     wall_clock: Option<WallClock>,
-    http_transport: Option<&'transport mut (dyn HttpTransport + 'static)>,
-    platform_request_policy: Option<&'a (dyn PlatformRequestPolicy + 'static)>,
+    http_transport: Option<&'transport mut (dyn HttpTransport + Send + 'static)>,
+    platform_request_policy: Option<&'a (dyn PlatformRequestPolicy + Send + 'static)>,
     pending_platform_request: &'a mut Option<PlatformRequest>,
     next_platform_request_sequence: &'a mut u64,
     midlet: Option<&'a mut midlet::Lifecycle>,
@@ -1312,23 +1318,23 @@ impl SessionServiceHandler for ServiceState<'_, '_, '_> {
     }
 }
 
-struct Candidate<'image, 'jar> {
+struct Candidate<'image> {
     scheduler: &'image [u8],
     surface: Option<Surface>,
     records: SessionRecords,
     timeline: SessionTimeline,
     wall_clock: Option<WallClock>,
-    streams: ResourceStreams<'jar>,
+    streams: ResourceStreams,
     pending_platform_request: Option<PlatformRequest>,
     next_platform_request_sequence: u64,
 }
 
-fn decode_image<'image, 'jar>(
+fn decode_image<'image>(
     image: &'image [u8],
     package_identity: &[u8; 32],
-    archive: &PackageArchive<'jar>,
+    archive: &PackageArchive<'_>,
     uses_platform_request: bool,
-) -> Result<Candidate<'image, 'jar>, SessionError> {
+) -> Result<Candidate<'image>, SessionError> {
     if image.len() > MAX_IMAGE_BYTES {
         return Err(SessionError::InvalidImage);
     }

@@ -15,7 +15,7 @@ use kilox::{
 const JAR: &[u8] = include_bytes!("fixtures/protected-constructors.jar");
 const CLASS: &[u8] = b"ProtectedConstructorProof";
 
-fn open() -> HeadlessSession<'static> {
+fn open() -> HeadlessSession {
     let callback = CallbackEntry {
         receiver_class: CLASS,
         name: b"tick",
@@ -24,7 +24,7 @@ fn open() -> HeadlessSession<'static> {
     HeadlessSession::new_for_class(JAR, CLASS, &[callback], Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn values(session: &HeadlessSession<'_>) -> (Value, Value) {
+fn values(session: &HeadlessSession) -> (Value, Value) {
     let receiver = session.scheduler().launch_receiver().unwrap();
     (
         session

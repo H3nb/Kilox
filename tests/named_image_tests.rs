@@ -9,7 +9,7 @@ use kilox::{
 const JAR: &[u8] = include_bytes!("fixtures/named-image.jar");
 const CLASS: &[u8] = b"imageprobe/NamedImageProof";
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         JAR,
         CLASS,
@@ -23,7 +23,7 @@ fn session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn static_int(session: &HeadlessSession<'_>, name: &[u8]) -> i32 {
+fn static_int(session: &HeadlessSession, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = session.scheduler().static_field(name, b"I") else {
         panic!("missing fixture field {name:?}");
     };

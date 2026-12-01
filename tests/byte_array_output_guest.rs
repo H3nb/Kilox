@@ -369,7 +369,7 @@ fn pressure_collection_keeps_buffer_old_alias_copy_and_core_checkpoint() {
     panic!("ByteArrayOutput pressure fixture did not reach its post-GC gate");
 }
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         JAR,
         CLASS,
@@ -383,7 +383,7 @@ fn session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn assert_session_pressure_state(vm: &HeadlessSession<'_>) {
+fn assert_session_pressure_state(vm: &HeadlessSession) {
     let scheduler = vm.scheduler();
     let output = scheduler
         .static_object_field(b"pressureOutput", OUTPUT)
@@ -405,7 +405,7 @@ fn assert_session_pressure_state(vm: &HeadlessSession<'_>) {
     assert_eq!(scheduler.byte_array(copy), Some(&[7_i8][..]));
 }
 
-fn suspended_session_pressure() -> HeadlessSession<'static> {
+fn suspended_session_pressure() -> HeadlessSession {
     let mut vm = session();
     assert_eq!(vm.run(1_000), SchedulerRunStop::Complete);
     let receiver = vm.scheduler().launch_receiver().unwrap();
@@ -441,7 +441,7 @@ fn suspended_session_pressure() -> HeadlessSession<'static> {
     panic!("ByteArrayOutput callback did not reach the post-GC gate");
 }
 
-fn finish_session(vm: &mut HeadlessSession<'_>) -> Vec<u8> {
+fn finish_session(vm: &mut HeadlessSession) -> Vec<u8> {
     assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
     let scheduler = vm.scheduler();
     let receiver = scheduler.launch_receiver().unwrap();

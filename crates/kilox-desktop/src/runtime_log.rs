@@ -60,13 +60,13 @@ impl RuntimeLog {
         }
     }
 
-    pub(crate) fn sample(&mut self, runtime: &MidletRuntime<'_>) {
+    pub(crate) fn sample(&mut self, runtime: &MidletRuntime) {
         if self.file.is_some() && runtime.session().timeline().now_nanos() >= self.next_snapshot {
             self.snapshot(runtime, "sample");
         }
     }
 
-    pub(crate) fn snapshot(&mut self, runtime: &MidletRuntime<'_>, reason: &str) {
+    pub(crate) fn snapshot(&mut self, runtime: &MidletRuntime, reason: &str) {
         if self.file.is_none() {
             return;
         }

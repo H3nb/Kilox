@@ -17,7 +17,7 @@ const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
     (CLASS, b"peer", b"()I"),
 ];
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
@@ -207,7 +207,7 @@ fn delay_outside_clock_horizon_does_not_register_a_timer() {
     assert_eq!(source.timeline().now_nanos(), i64::MAX as u64);
 }
 
-fn return_order(session: &mut HeadlessSession<'_>) -> Vec<(u64, i32)> {
+fn return_order(session: &mut HeadlessSession) -> Vec<(u64, i32)> {
     let mut results = Vec::new();
     for _ in 0..200 {
         match session.step() {

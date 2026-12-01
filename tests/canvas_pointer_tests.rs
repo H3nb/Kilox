@@ -11,7 +11,7 @@ const TRANSFER: &str = "KILOX_CANVAS_POINTER_TRANSFER";
 const WAKE: u64 = 10_000_000;
 const RELEASE: u64 = 20_000_000;
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
 MIDlet-Name: Pointer Test\n\
 MIDlet-Version: 1.0\n\
@@ -46,14 +46,14 @@ MIDlet-1: Pointer, , PointerMidlet\n\n";
         .unwrap()
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = vm.session().scheduler().static_field(name, b"I") else {
         panic!("missing pointer field {name:?}");
     };
     value
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     assert_eq!(field(vm, b"capabilities"), 3);
     assert_eq!(field(vm, b"order"), 1);
     assert_eq!((field(vm, b"pressX"), field(vm, b"pressY")), (2, 3));

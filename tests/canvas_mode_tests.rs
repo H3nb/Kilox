@@ -13,14 +13,14 @@ const NORMAL_HEIGHT: i32 = 16;
 const TRANSFER: &str = "KILOX_CANVAS_MODE_TRANSFER";
 const WAKE: u64 = 10_000_000;
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     runtime_with_resources(false, MidletHeapProfile::Legacy)
 }
 
 fn runtime_with_resources(
     include_resources: bool,
     heap_profile: MidletHeapProfile,
-) -> MidletRuntime<'static> {
+) -> MidletRuntime {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
 MIDlet-Name: Canvas Mode Test\n\
 MIDlet-Version: 1.0\n\
@@ -71,7 +71,7 @@ MIDlet-1: Canvas Mode, , CanvasModeMidlet\n\n";
     .unwrap()
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let scheduler = vm.session().scheduler();
     match scheduler.instance_field(scheduler.current_canvas().unwrap(), name, b"I") {
         Some(Value::Int(value)) => value,
@@ -79,7 +79,7 @@ fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
     }
 }
 
-fn change_mode(vm: &mut MidletRuntime<'_>) {
+fn change_mode(vm: &mut MidletRuntime) {
     let scheduler = vm.session().scheduler();
     let canvas = scheduler.current_canvas().unwrap();
     let command = scheduler.visible_commands().next().unwrap();
@@ -87,7 +87,7 @@ fn change_mode(vm: &mut MidletRuntime<'_>) {
     vm.activate_command(canvas, command.handle).unwrap();
 }
 
-fn assert_frame(vm: &MidletRuntime<'_>, draws: i32, height: i32, bottom: u32) {
+fn assert_frame(vm: &MidletRuntime, draws: i32, height: i32, bottom: u32) {
     assert_eq!(field(vm, b"changes"), draws);
     assert_eq!(field(vm, b"paints"), draws);
     assert_eq!(field(vm, b"heightSeen"), height);
@@ -104,7 +104,7 @@ fn assert_frame(vm: &MidletRuntime<'_>, draws: i32, height: i32, bottom: u32) {
     }
 }
 
-fn resume_and_exit_full_screen(vm: &mut MidletRuntime<'_>) {
+fn resume_and_exit_full_screen(vm: &mut MidletRuntime) {
     assert_eq!(field(vm, b"heightAfterCall"), HEIGHT as i32);
     assert_eq!(field(vm, b"heightSeen"), HEIGHT as i32);
     assert_eq!(field(vm, b"paints"), 1);

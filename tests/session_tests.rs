@@ -160,7 +160,7 @@ fn explicit_callbacks_prepare_an_inherited_method_and_bind_the_checkpoint() {
         .scheduler()
         .static_object_field_for_class(b"BundleRoot", b"saved", b"LBundleAction;")
         .expect("launch should publish a receiver");
-    let base_value = |session: &HeadlessSession<'_>| {
+    let base_value = |session: &HeadlessSession| {
         let receiver = session.scheduler().static_object_field_for_class(
             b"BundleRoot",
             b"saved",
@@ -901,7 +901,7 @@ impl Drop for RecordTestDirectory {
     }
 }
 
-fn nested_checkpoint(session: &mut HeadlessSession<'_>) -> Vec<u8> {
+fn nested_checkpoint(session: &mut HeadlessSession) -> Vec<u8> {
     for _ in 0..2_000 {
         if session
             .scheduler()
@@ -940,4 +940,24 @@ fn changed_color() -> Vec<u8> {
         changed[offset..offset + 4].copy_from_slice(&crc);
     }
     changed
+}
+
+#[test]
+fn runtime_and_session_are_send_and_static() {
+    fn assert_send_static<T: Send + 'static>() {}
+
+    assert_send_static::<HeadlessSession>();
+    assert_send_static::<kilox::session::MidletRuntime>();
+
+    // Also verify a runtime constructed from a temporary buffer outlives the buffer
+    // and can be moved across a thread boundary.
+    let jar = JAR.to_vec();
+    let session = HeadlessSession::new(&jar, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap();
+    drop(jar);
+    let handle = std::thread::spawn(move || {
+        let mut moved = session;
+        moved.step();
+        moved.resource("color.bin").unwrap().is_some()
+    });
+    assert!(handle.join().unwrap());
 }

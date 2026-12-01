@@ -112,15 +112,15 @@ fn suite_with_long_start(padding: usize, locals: u16) -> Vec<u8> {
     suite_with_class(&padded_class, 0, 0)
 }
 
-fn launch(jar: &[u8]) -> Result<MidletRuntime<'_>, MidletError> {
+fn launch(jar: &[u8]) -> Result<MidletRuntime, MidletError> {
     MidletRuntime::new_from_package(jar, None, 1, Surface::new(1, 1, 0).unwrap())
 }
 
-fn idle(vm: &mut MidletRuntime<'_>) {
+fn idle(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
 }
 
-fn assert_started(vm: &MidletRuntime<'_>, expected: i32) {
+fn assert_started(vm: &MidletRuntime, expected: i32) {
     assert_eq!(vm.state(), Some(MidletState::Active));
     let scheduler = vm.session().scheduler();
     assert_eq!(
@@ -136,7 +136,7 @@ fn assert_started(vm: &MidletRuntime<'_>, expected: i32) {
     );
 }
 
-fn resume(vm: &mut MidletRuntime<'_>) {
+fn resume(vm: &mut MidletRuntime) {
     vm.request_pause().unwrap();
     idle(vm);
     assert_eq!(vm.state(), Some(MidletState::Paused));

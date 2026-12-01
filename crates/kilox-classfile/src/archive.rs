@@ -15,6 +15,7 @@ use rawzip::{
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 const MAX_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
@@ -70,7 +71,7 @@ impl std::fmt::Display for ArchiveError {
 
 impl std::error::Error for ArchiveError {}
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Entry {
     data: Range<usize>,
     expanded_size: usize,
@@ -86,7 +87,80 @@ struct Entry {
 #[derive(Debug)]
 pub struct PackageArchive<'a> {
     bytes: &'a [u8],
-    entries: BTreeMap<String, Entry>,
+    entries: Cow<'a, BTreeMap<String, Entry>>,
+}
+
+/// An owned, `'static + Send + Sync` classic ZIP package backed by `Arc<[u8]>`.
+///
+/// Shares the exact same admission limits and integrity checks as [`PackageArchive`],
+/// and can be borrowed as a [`PackageArchive`] in O(1) without cloning or re-parsing.
+#[derive(Debug, Clone)]
+pub struct OwnedPackageArchive {
+    bytes: Arc<[u8]>,
+    entries: Arc<BTreeMap<String, Entry>>,
+}
+
+impl OwnedPackageArchive {
+    pub fn open(bytes: impl Into<Arc<[u8]>>) -> Result<Self, ArchiveError> {
+        Self::open_with_limits(bytes, ArchiveLimits::default())
+    }
+
+    pub fn open_with_limits(
+        bytes: impl Into<Arc<[u8]>>,
+        limits: ArchiveLimits,
+    ) -> Result<Self, ArchiveError> {
+        let bytes: Arc<[u8]> = bytes.into();
+        let entries = {
+            let parsed = PackageArchive::open_with_limits(&bytes, limits)?;
+            Arc::new(parsed.entries.into_owned())
+        };
+        Ok(Self { bytes, entries })
+    }
+
+    pub fn from_borrowed(archive: PackageArchive<'_>) -> Self {
+        Self {
+            bytes: Arc::from(archive.bytes),
+            entries: Arc::new(archive.entries.into_owned()),
+        }
+    }
+
+    pub fn as_archive(&self) -> PackageArchive<'_> {
+        PackageArchive {
+            bytes: &self.bytes,
+            entries: Cow::Borrowed(&self.entries),
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn bytes_arc(&self) -> Arc<[u8]> {
+        Arc::clone(&self.bytes)
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !name.ends_with('/'))
+    }
+
+    pub fn entry_size(&self, name: &str) -> Option<usize> {
+        self.as_archive().entry_size(name)
+    }
+
+    pub fn read(&self, name: &str) -> Result<Option<Cow<'_, [u8]>>, ArchiveError> {
+        self.as_archive().read(name)
+    }
+
+    pub fn read_bounded(
+        &self,
+        name: &str,
+        limit: usize,
+    ) -> Result<Option<Cow<'_, [u8]>>, ArchiveError> {
+        self.as_archive().read_bounded(name, limit)
+    }
 }
 
 impl<'a> PackageArchive<'a> {
@@ -236,7 +310,10 @@ impl<'a> PackageArchive<'a> {
         if ranges.len() != count || central_end != eocd || covered_end != Some(directory_start) {
             return Err(ArchiveError::Malformed);
         }
-        Ok(Self { bytes, entries })
+        Ok(Self {
+            bytes,
+            entries: Cow::Owned(entries),
+        })
     }
 
     /// File names in bytewise order. Directory markers have no readable payload.

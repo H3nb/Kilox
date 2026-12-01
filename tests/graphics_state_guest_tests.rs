@@ -96,7 +96,7 @@ fn state_queries_after_restore_observe_the_same_retained_color_translation_and_c
     assert_eq!(image_pixels(&restored), image_pixels(&source));
 }
 
-fn open_canvas() -> MidletRuntime<'static> {
+fn open_canvas() -> MidletRuntime {
     MidletRuntime::new(
         CANVAS_JAR,
         b"GraphicsStateMidlet",
@@ -105,7 +105,7 @@ fn open_canvas() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn started_canvas() -> MidletRuntime<'static> {
+fn started_canvas() -> MidletRuntime {
     let mut vm = open_canvas();
     assert_eq!(vm.run(10_000).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
@@ -115,7 +115,7 @@ fn started_canvas() -> MidletRuntime<'static> {
     vm
 }
 
-fn canvas_result(vm: &MidletRuntime<'_>) -> i32 {
+fn canvas_result(vm: &MidletRuntime) -> i32 {
     let scheduler = vm.session().scheduler();
     let Some(Value::Int(value)) =
         scheduler.instance_field(scheduler.current_canvas().unwrap(), b"result", b"I")
@@ -125,7 +125,7 @@ fn canvas_result(vm: &MidletRuntime<'_>) -> i32 {
     value
 }
 
-fn finish_canvas(vm: &mut MidletRuntime<'_>) {
+fn finish_canvas(vm: &mut MidletRuntime) {
     vm.drive(10, 10_000).unwrap();
     assert_eq!(canvas_result(vm), 42);
     assert_eq!(vm.session().surface().pixels(), expected_pixels(true));

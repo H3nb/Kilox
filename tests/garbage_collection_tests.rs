@@ -163,7 +163,7 @@ fn array_and_image_payload_pressure_collects_before_the_object_count_limit() {
     }
 }
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         SESSION_JAR,
         CLASS,
@@ -177,7 +177,7 @@ fn session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn suspended_session() -> HeadlessSession<'static> {
+fn suspended_session() -> HeadlessSession {
     let mut vm = session();
     assert_eq!(vm.run(500), SchedulerRunStop::Complete);
     let receiver = vm.scheduler().launch_receiver().unwrap();
@@ -348,7 +348,7 @@ fn guest_gc_collects_below_pressure_in_both_single_machine_preparers() {
     }
 }
 
-fn guest_gc_session() -> HeadlessSession<'static> {
+fn guest_gc_session() -> HeadlessSession {
     static ARCHIVE: OnceLock<Vec<u8>> = OnceLock::new();
     let jar = ARCHIVE.get_or_init(|| {
         let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
@@ -370,7 +370,7 @@ fn guest_gc_session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn before_guest_gc(vm: &mut HeadlessSession<'_>) -> HostObjectHandle {
+fn before_guest_gc(vm: &mut HeadlessSession) -> HostObjectHandle {
     let mut discarded = None;
     for _ in 0..200 {
         match (discarded, vm.scheduler().static_field(b"discarded", b"[I")) {

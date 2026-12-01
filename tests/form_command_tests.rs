@@ -14,7 +14,7 @@ use kilox::{
 
 const TRANSFER: &str = "KILOX_FORM_COMMAND_TRANSFER";
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new_from_package(
         include_bytes!("fixtures/lcdui-form-command-48_0.jar"),
         None,
@@ -24,7 +24,7 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn int_field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn int_field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let scheduler = vm.session().scheduler();
     let Some(Value::Int(value)) =
         scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, b"I")
@@ -34,7 +34,7 @@ fn int_field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
     value
 }
 
-fn queue(vm: &mut MidletRuntime<'_>) {
+fn queue(vm: &mut MidletRuntime) {
     assert_eq!(int_field(vm, b"phase"), 1);
     assert_eq!(int_field(vm, b"deliveries"), 0);
     let (form, command) = {
@@ -61,7 +61,7 @@ fn queue(vm: &mut MidletRuntime<'_>) {
     );
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(4_000), Ok(SchedulerRunStop::Complete));
     assert_eq!(int_field(vm, b"phase"), 42);
     assert_eq!(int_field(vm, b"deliveries"), 1);

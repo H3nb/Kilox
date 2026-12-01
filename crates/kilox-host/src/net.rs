@@ -37,7 +37,7 @@ pub enum HttpTransportError {
 }
 
 /// Explicit host-provided HTTP transport. There is no ambient network fallback.
-pub trait HttpTransport {
+pub trait HttpTransport: Send {
     /// Perform the bounded request and return the complete response.
     fn perform(&mut self, request: &HttpRequest) -> Result<HttpResponse, HttpTransportError>;
 }

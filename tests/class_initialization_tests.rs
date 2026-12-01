@@ -9,7 +9,7 @@ use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::
 
 const TRANSFER: &str = "KILOX_CLASS_INIT_TRANSFER";
 
-fn midlet() -> MidletRuntime<'static> {
+fn midlet() -> MidletRuntime {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
 MIDlet-Name: Initialization Test\n\
 MIDlet-Version: 1.0\n\
@@ -79,7 +79,7 @@ MIDlet-1: Class Init, , ClassInitMidlet\n\n";
     MidletRuntime::new_from_package(suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn assert_waiting(vm: &MidletRuntime<'_>) {
+fn assert_waiting(vm: &MidletRuntime) {
     let scheduler = vm.session().scheduler();
     assert!(matches!(
         scheduler.thread_state(2),
@@ -93,7 +93,7 @@ fn assert_waiting(vm: &MidletRuntime<'_>) {
     );
 }
 
-fn complete(vm: &mut MidletRuntime<'_>) {
+fn complete(vm: &mut MidletRuntime) {
     assert_waiting(vm);
     assert_eq!(
         vm.drive(10_000_000, 4096).unwrap(),

@@ -10,11 +10,11 @@ use std::{fs, path::PathBuf, process::Command};
 const CLASS: &[u8] = b"RmsEnumerationProof";
 const CHECKPOINT_PATH: &str = "KILOX_RMS_ENUMERATION_CHECKPOINT";
 
-fn session(entry: &[u8]) -> HeadlessSession<'static> {
+fn session(entry: &[u8]) -> HeadlessSession {
     session_with_entries(&[(CLASS, entry, b"()I"), (CLASS, b"idle", b"()I")])
 }
 
-fn session_with_entries(entries: &[(&[u8], &[u8], &[u8])]) -> HeadlessSession<'static> {
+fn session_with_entries(entries: &[(&[u8], &[u8], &[u8])]) -> HeadlessSession {
     HeadlessSession::new(
         include_bytes!("fixtures/midp-rms-enumeration-45_3.jar"),
         entries,
@@ -23,7 +23,7 @@ fn session_with_entries(entries: &[(&[u8], &[u8], &[u8])]) -> HeadlessSession<'s
     .unwrap()
 }
 
-fn assert_returned(vm: &mut HeadlessSession<'_>, entry: &[u8], value: i32) {
+fn assert_returned(vm: &mut HeadlessSession, entry: &[u8], value: i32) {
     assert_eq!(vm.run(20_000), SchedulerRunStop::Complete);
     assert_eq!(
         vm.scheduler().thread_terminal_outcome(1),

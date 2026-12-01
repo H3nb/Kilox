@@ -46,7 +46,7 @@ MIDlet-1: Heap Profile, , HeapProfileMidlet\n\n";
         .as_slice()
 }
 
-fn launch(entry: &[u8], profile: MidletHeapProfile) -> MidletRuntime<'static> {
+fn launch(entry: &[u8], profile: MidletHeapProfile) -> MidletRuntime {
     if entry == MIDLET_CLASS {
         MidletRuntime::new_from_package_with_heap_profile(
             package(),
@@ -67,7 +67,7 @@ fn launch(entry: &[u8], profile: MidletHeapProfile) -> MidletRuntime<'static> {
     }
 }
 
-fn construct(vm: &mut MidletRuntime<'_>) {
+fn construct(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Paused));
 }
@@ -102,7 +102,7 @@ fn checkpoint_layout_is_independent_of_the_host_object_budget() {
     assert!(smaller.restore_checkpoint(&saved).is_err());
 }
 
-fn start_to_completion(vm: &mut MidletRuntime<'_>) -> usize {
+fn start_to_completion(vm: &mut MidletRuntime) -> usize {
     vm.request_start().unwrap();
     let mut collections = 0;
     for _ in 0..50_000 {
@@ -118,7 +118,7 @@ fn start_to_completion(vm: &mut MidletRuntime<'_>) -> usize {
     panic!("MIDlet start did not finish within the instruction bound");
 }
 
-fn retained_nodes(vm: &MidletRuntime<'_>, class: &[u8]) -> usize {
+fn retained_nodes(vm: &MidletRuntime, class: &[u8]) -> usize {
     let scheduler = vm.session().scheduler();
     let mut current =
         scheduler.static_object_field_for_class(class, b"retained", b"LHeapProfileNode;");
@@ -166,7 +166,7 @@ fn large_restore_worker() {
     fs::write(path, vm.checkpoint().unwrap()).unwrap();
 }
 
-fn assert_retained_images(vm: &MidletRuntime<'_>) {
+fn assert_retained_images(vm: &MidletRuntime) {
     let scheduler = vm.session().scheduler();
     for name in [b"firstImage".as_slice(), b"secondImage"] {
         let handle = scheduler
@@ -296,7 +296,7 @@ fn large_profile_checkpoints_a_300_object_graph_and_rejects_other_profiles() {
     assert_eq!(large_target.checkpoint().unwrap(), before);
 }
 
-fn run_to_object_limit(vm: &mut MidletRuntime<'_>, limit: usize) {
+fn run_to_object_limit(vm: &mut MidletRuntime, limit: usize) {
     vm.request_start().unwrap();
     for _ in 0..50_000 {
         let scheduler = vm.session().scheduler();

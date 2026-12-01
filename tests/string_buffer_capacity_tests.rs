@@ -16,7 +16,7 @@ const ROOTS: &[(&[u8], &[u8], &[u8])] = &[(CLASS, b"answer", b"()I"), (CLASS, b"
 const TRANSFER: &str = "KILOX_STRING_BUFFER_CAPACITY";
 const INSERT: (&[u8], &[u8]) = (b"insert", b"(ILjava/lang/String;)Ljava/lang/StringBuffer;");
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     static ARCHIVE: OnceLock<Vec<u8>> = OnceLock::new();
     let archive = ARCHIVE.get_or_init(|| {
         let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
@@ -58,7 +58,7 @@ fn buffer_copy_collects_unreachable_string_before_copying() {
     panic!("buffer copy did not finish");
 }
 
-fn finish(vm: &mut HeadlessSession<'_>) {
+fn finish(vm: &mut HeadlessSession) {
     let scheduler = vm.scheduler();
     assert_eq!(
         scheduler.thread_frame_method_signature(1, 1),
@@ -122,7 +122,7 @@ fn string_buffer_capacity_worker() {
     assert_eq!(vm.checkpoint().unwrap(), final_image);
 }
 
-fn run_to_guest_checkpoint(vm: &mut HeadlessSession<'_>, capture_insert: bool) -> Option<Vec<u8>> {
+fn run_to_guest_checkpoint(vm: &mut HeadlessSession, capture_insert: bool) -> Option<Vec<u8>> {
     let mut insert_image = None;
     for _ in 0..10_000 {
         if vm.scheduler().thread_frame_method_signature(1, 1)

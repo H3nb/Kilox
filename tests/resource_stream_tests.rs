@@ -33,7 +33,7 @@ fn guest_stream_continues_from_saved_cursor_and_closes_without_reusing_id() {
     let handle = source.open_resource_stream(ENTRY).unwrap();
     assert_eq!(handle, 1);
     let receiver = source.scheduler().launch_receiver().unwrap();
-    let field = |session: &HeadlessSession<'_>, name: &[u8]| {
+    let field = |session: &HeadlessSession, name: &[u8]| {
         let receiver = session.scheduler().launch_receiver().unwrap();
         session
             .scheduler()

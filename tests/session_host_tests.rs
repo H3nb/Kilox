@@ -37,11 +37,11 @@ impl HostIdentityProvider for Ids {
     }
 }
 
-fn open() -> HeadlessSession<'static> {
+fn open() -> HeadlessSession {
     HeadlessSession::new(JAR, ROOTS, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn open_independent() -> HeadlessSession<'static> {
+fn open_independent() -> HeadlessSession {
     let delayed = CallbackEntry {
         receiver_class: CALLBACK_CLASS,
         name: b"delayed",
@@ -123,7 +123,7 @@ fn independent_callbacks_restore_a_timer_and_a_host_wait_on_the_same_receiver() 
     assert_eq!(thread, 3);
     target.complete_host_request(request.token, 23).unwrap();
     assert_eq!(target.run(200), SchedulerRunStop::Quiescent);
-    let field = |session: &HeadlessSession<'_>, name: &[u8]| {
+    let field = |session: &HeadlessSession, name: &[u8]| {
         session
             .scheduler()
             .instance_field_for_class(receiver, CALLBACK_CLASS, name, b"I")

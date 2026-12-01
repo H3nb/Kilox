@@ -41,7 +41,7 @@ fn digest_hex(digest: &[u8; 32]) -> String {
     hex
 }
 
-pub fn attach_record_slot(runtime: &mut MidletRuntime<'_>, config: &RunConfig) {
+pub fn attach_record_slot(runtime: &mut MidletRuntime, config: &RunConfig) {
     if config.no_save {
         return;
     }

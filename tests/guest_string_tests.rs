@@ -250,7 +250,7 @@ fn callback(phase: &str) -> &'static [u8] {
     }
 }
 
-fn session(phase: &str) -> HeadlessSession<'static> {
+fn session(phase: &str) -> HeadlessSession {
     HeadlessSession::new_for_class(
         JAR,
         CLASS,
@@ -264,7 +264,7 @@ fn session(phase: &str) -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn suspended_session(phase: &str) -> (HeadlessSession<'static>, u64) {
+fn suspended_session(phase: &str) -> (HeadlessSession, u64) {
     let mut vm = session(phase);
     assert_eq!(vm.run(1_000), SchedulerRunStop::Complete);
     let receiver = vm.scheduler().launch_receiver().unwrap();
@@ -311,7 +311,7 @@ fn suspended_session(phase: &str) -> (HeadlessSession<'static>, u64) {
     panic!("String callback did not suspend");
 }
 
-fn finish_session(vm: &mut HeadlessSession<'_>, phase: &str, canonical: u64) -> Vec<u8> {
+fn finish_session(vm: &mut HeadlessSession, phase: &str, canonical: u64) -> Vec<u8> {
     assert_eq!(vm.run(10_000), SchedulerRunStop::Complete);
     let scheduler = vm.scheduler();
     let receiver = scheduler.launch_receiver().unwrap();

@@ -13,7 +13,7 @@ use kilox::{
     surface::Surface,
 };
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new(
         include_bytes!("fixtures/lcdui-form-48_0.jar"),
         b"FormLifecycleMidlet",
@@ -22,18 +22,18 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> Option<Value> {
+fn field(vm: &MidletRuntime, name: &[u8]) -> Option<Value> {
     let scheduler = vm.session().scheduler();
     scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, b"I")
 }
 
-fn start(vm: &mut MidletRuntime<'_>) {
+fn start(vm: &mut MidletRuntime) {
     vm.request_start().unwrap();
     vm.run(4_000).unwrap();
     assert_eq!(vm.state(), Some(MidletState::Active));
 }
 
-fn start_until_append_has_run(vm: &mut MidletRuntime<'_>) {
+fn start_until_append_has_run(vm: &mut MidletRuntime) {
     vm.request_start().unwrap();
     for _ in 0..1_000 {
         let SchedulerStep::Advanced { thread_id, .. } = vm.step().unwrap() else {
@@ -59,7 +59,7 @@ fn start_until_append_has_run(vm: &mut MidletRuntime<'_>) {
     panic!("guest did not reach the completed append before returning");
 }
 
-fn scroll(vm: &mut MidletRuntime<'_>, key: i32) {
+fn scroll(vm: &mut MidletRuntime, key: i32) {
     let at_nanos = vm.session().timeline().now_nanos();
     for key in [KeyInput::Pressed(key), KeyInput::Released(key)] {
         vm.enqueue_input(TimedInput { at_nanos, key }).unwrap();
@@ -67,7 +67,7 @@ fn scroll(vm: &mut MidletRuntime<'_>, key: i32) {
     vm.run(4_000).unwrap();
 }
 
-fn continue_from_scroll(vm: &mut MidletRuntime<'_>) {
+fn continue_from_scroll(vm: &mut MidletRuntime) {
     let scheduler = vm.session().scheduler();
     let current = scheduler.current_displayable().expect("visible Form");
     assert_eq!(

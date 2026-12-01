@@ -10,14 +10,14 @@ use kilox::{
 const JAR: &[u8] = include_bytes!("fixtures/m3g-world.jar");
 const CLASS: &[u8] = b"m3gprobe/M3gWorldProof";
 
-fn static_int(runtime: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn static_int(runtime: &MidletRuntime, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = runtime.session().scheduler().static_field(name, b"I") else {
         panic!("missing fixture field {name:?}");
     };
     value
 }
 
-fn run_world_fixture() -> MidletRuntime<'static> {
+fn run_world_fixture() -> MidletRuntime {
     let limits = MidletLimits {
         heap: MidletHeapLimits::from(MidletHeapProfile::Large),
         ..Default::default()
@@ -43,7 +43,7 @@ fn run_world_fixture() -> MidletRuntime<'static> {
     panic!("fixture did not finish within the instruction budget");
 }
 
-fn rendered_image<'a>(runtime: &'a MidletRuntime<'_>, field: &[u8]) -> &'a Surface {
+fn rendered_image<'a>(runtime: &'a MidletRuntime, field: &[u8]) -> &'a Surface {
     let scheduler = runtime.session().scheduler();
     let handle = scheduler
         .static_object_field(field, b"Ljavax/microedition/lcdui/Image;")

@@ -15,7 +15,7 @@ const ROOTS: &[(&[u8], &[u8], &[u8])] = &[
     (CLASS, b"restart", b"()I"),
 ];
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new(
         include_bytes!("fixtures/cldc-thread-45_3.jar"),
         ROOTS,
@@ -24,7 +24,7 @@ fn session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn activate(vm: &mut HeadlessSession<'_>, slot: usize) -> u64 {
+fn activate(vm: &mut HeadlessSession, slot: usize) -> u64 {
     vm.enqueue_input(TimedInput {
         at_nanos: vm.timeline().now_nanos(),
         key: KeyInput::Pressed(0),
@@ -33,14 +33,14 @@ fn activate(vm: &mut HeadlessSession<'_>, slot: usize) -> u64 {
     vm.dispatch_ready_input(slot).unwrap().unwrap().1
 }
 
-fn assert_return(vm: &HeadlessSession<'_>, id: u64, value: i32) {
+fn assert_return(vm: &HeadlessSession, id: u64, value: i32) {
     assert_eq!(
         vm.scheduler().thread_terminal_outcome(id),
         Some(SchedulerTerminalOutcome::Returned(value))
     );
 }
 
-fn reach_sleep(vm: &mut HeadlessSession<'_>) {
+fn reach_sleep(vm: &mut HeadlessSession) {
     assert_eq!(vm.run(1_000), SchedulerRunStop::Quiescent);
     assert_return(vm, 1, 42);
     assert_eq!(vm.scheduler().next_timer_deadline(), Some(DEADLINE));
@@ -50,7 +50,7 @@ fn reach_sleep(vm: &mut HeadlessSession<'_>) {
     assert_return(vm, observer, 45);
 }
 
-fn finish(vm: &mut HeadlessSession<'_>) {
+fn finish(vm: &mut HeadlessSession) {
     vm.advance_time(DEADLINE - 1).unwrap();
     assert_eq!(vm.run(1_000), SchedulerRunStop::Quiescent);
     vm.advance_time(1).unwrap();

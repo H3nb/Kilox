@@ -115,7 +115,7 @@ fn completed_constructor_graph_and_outer_throwable_trace_restore() {
     }
 }
 
-fn callback_session() -> HeadlessSession<'static> {
+fn callback_session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         CALLBACK_JAR,
         b"ConstructorCallbackProof",
@@ -130,7 +130,7 @@ fn callback_session() -> HeadlessSession<'static> {
 }
 
 fn owned(
-    session: &HeadlessSession<'_>,
+    session: &HeadlessSession,
     owner: HostObjectHandle,
     field: &[u8],
     descriptor: &[u8],

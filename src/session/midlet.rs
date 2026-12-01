@@ -162,23 +162,22 @@ struct DestroyRefusal {
 /// update the owned lifecycle synchronously; other class-library APIs still
 /// require implementation.
 /// This is not a complete AMS or MIDP API.
-pub struct MidletRuntime<'a> {
-    session: HeadlessSession<'a>,
-    jar: &'a [u8],
+pub struct MidletRuntime {
+    session: HeadlessSession,
     class: Vec<u8>,
     limits: MidletLimits,
     lifecycle: Lifecycle,
     fault: Option<MidletFault>,
 }
 
-impl<'a> MidletRuntime<'a> {
-    pub fn new(jar: &'a [u8], class: &[u8], surface: Surface) -> Result<Self, MidletError> {
+impl MidletRuntime {
+    pub fn new(jar: &[u8], class: &[u8], surface: Surface) -> Result<Self, MidletError> {
         Self::new_with_heap_profile(jar, class, surface, MidletHeapProfile::Legacy)
     }
 
     /// Creates a MIDlet runtime with the selected bounded heap-record profile.
     pub fn new_with_heap_profile(
-        jar: &'a [u8],
+        jar: &[u8],
         class: &[u8],
         surface: Surface,
         heap_profile: MidletHeapProfile,
@@ -187,14 +186,14 @@ impl<'a> MidletRuntime<'a> {
     }
 
     pub fn new_with_limits(
-        jar: &'a [u8],
+        jar: &[u8],
         class: &[u8],
         surface: Surface,
         limits: MidletLimits,
     ) -> Result<Self, MidletError> {
         let session = HeadlessSession::new_for_midlet_with_limits(jar, class, surface, limits)
             .map_err(MidletError::Session)?;
-        Self::from_session(jar, class, session, limits)
+        Self::from_session(class, session, limits)
     }
 
     /// Prepare one numbered MIDlet from a caller-supplied JAR and optional UTF-8 JAD.
@@ -204,7 +203,7 @@ impl<'a> MidletRuntime<'a> {
     /// The first missing ordinal ends the list. The JAR URL is metadata.
     /// Untrusted descriptor attributes override manifest values for guest lookup.
     pub fn new_from_package(
-        jar: &'a [u8],
+        jar: &[u8],
         jad: Option<&[u8]>,
         number: u16,
         surface: Surface,
@@ -220,7 +219,7 @@ impl<'a> MidletRuntime<'a> {
 
     /// Prepares a numbered package MIDlet with the selected bounded heap profile.
     pub fn new_from_package_with_heap_profile(
-        jar: &'a [u8],
+        jar: &[u8],
         jad: Option<&[u8]>,
         number: u16,
         surface: Surface,
@@ -230,7 +229,7 @@ impl<'a> MidletRuntime<'a> {
     }
 
     pub fn new_from_package_with_limits(
-        jar: &'a [u8],
+        jar: &[u8],
         jad: Option<&[u8]>,
         number: u16,
         surface: Surface,
@@ -323,7 +322,6 @@ impl<'a> MidletRuntime<'a> {
             .ok_or(MidletError::Package(PackageError::InvalidEntry(number)))?
             .replace('.', "/");
         let session = HeadlessSession::from_midlet_archive(
-            jar,
             archive,
             class.as_bytes(),
             surface,
@@ -332,13 +330,12 @@ impl<'a> MidletRuntime<'a> {
             descriptor.as_ref(),
         )
         .map_err(MidletError::Session)?;
-        Self::from_session(jar, class.as_bytes(), session, limits)
+        Self::from_session(class.as_bytes(), session, limits)
     }
 
     fn from_session(
-        jar: &'a [u8],
         class: &[u8],
-        mut session: HeadlessSession<'a>,
+        mut session: HeadlessSession,
         limits: MidletLimits,
     ) -> Result<Self, MidletError> {
         session.scheduler.enable_lifecycle_ui_control();
@@ -349,7 +346,6 @@ impl<'a> MidletRuntime<'a> {
         owned_class.extend_from_slice(class);
         Ok(Self {
             session,
-            jar,
             class: owned_class,
             limits,
             lifecycle: Lifecycle {
@@ -373,7 +369,7 @@ impl<'a> MidletRuntime<'a> {
     }
 
     /// Read-only access prevents bypassing lifecycle ordering through raw hooks.
-    pub fn session(&self) -> &HeadlessSession<'a> {
+    pub fn session(&self) -> &HeadlessSession {
         &self.session
     }
 
@@ -832,7 +828,7 @@ impl<'a> MidletRuntime<'a> {
         let surface = Surface::new(1, 1, 0)
             .map_err(|error| MidletError::Session(SessionError::Surface(error)))?;
         let mut candidate = HeadlessSession::new_for_midlet_with_properties(
-            self.jar,
+            self.session.archive.clone(),
             &self.class,
             surface,
             self.limits,
@@ -989,7 +985,7 @@ fn notification_exception_supported(
 }
 
 fn validate_lifecycle(
-    session: &HeadlessSession<'_>,
+    session: &HeadlessSession,
     lifecycle: Lifecycle,
 ) -> Result<(), MidletError> {
     let scheduler = session.scheduler();

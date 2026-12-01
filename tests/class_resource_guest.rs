@@ -50,19 +50,19 @@ fn large_suite() -> &'static [u8] {
     include_bytes!("fixtures/large-class-resource.jar")
 }
 
-fn runtime_for(package: &'static [u8]) -> MidletRuntime<'static> {
+fn runtime_for(package: &'static [u8]) -> MidletRuntime {
     MidletRuntime::new_from_package(package, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     runtime_for(suite())
 }
 
-fn large_runtime() -> MidletRuntime<'static> {
+fn large_runtime() -> MidletRuntime {
     runtime_for(large_suite())
 }
 
-fn heap_profile_runtime(profile: MidletHeapProfile) -> MidletRuntime<'static> {
+fn heap_profile_runtime(profile: MidletHeapProfile) -> MidletRuntime {
     MidletRuntime::new_from_package_with_heap_profile(
         large_suite(),
         None,
@@ -73,7 +73,7 @@ fn heap_profile_runtime(profile: MidletHeapProfile) -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn int_field(vm: &MidletRuntime<'_>, class: &[u8], name: &[u8]) -> i32 {
+fn int_field(vm: &MidletRuntime, class: &[u8], name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = vm
         .session()
         .scheduler()
@@ -84,14 +84,14 @@ fn int_field(vm: &MidletRuntime<'_>, class: &[u8], name: &[u8]) -> i32 {
     value
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(int_field(vm, STREAM_MIDLET, b"result"), 17);
     assert_eq!(int_field(vm, STREAM_MIDLET, b"phase"), 2);
 }
 
-fn finish_large(vm: &mut MidletRuntime<'_>) {
+fn finish_large(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(int_field(vm, STREAM_MIDLET, b"result"), 17);
@@ -104,7 +104,7 @@ fn expected_resource_byte(index: usize) -> u8 {
     ((index * 73 + (index >> 8) * 11 + (index >> 16) * 37) & 255) as u8
 }
 
-fn assert_resource_array(vm: &MidletRuntime<'_>) {
+fn assert_resource_array(vm: &MidletRuntime) {
     let scheduler = vm.session().scheduler();
     let handle = scheduler
         .static_object_field_for_class(ARRAY_MIDLET, b"resourceBytes", b"[B")
@@ -118,7 +118,7 @@ fn assert_resource_array(vm: &MidletRuntime<'_>) {
     }
 }
 
-fn finish_expanded_array(vm: &mut MidletRuntime<'_>) {
+fn finish_expanded_array(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(int_field(vm, ARRAY_MIDLET, b"phase"), 2);

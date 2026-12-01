@@ -10,7 +10,7 @@ use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::
 const TRANSFER: &str = "KILOX_WALL_CLOCK_TRANSFER";
 const EPOCH: i64 = -5;
 
-fn open() -> HeadlessSession<'static> {
+fn open() -> HeadlessSession {
     static JAR: OnceLock<Vec<u8>> = OnceLock::new();
     let jar = JAR.get_or_init(|| {
         let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
@@ -34,7 +34,7 @@ fn open() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn blocked() -> HeadlessSession<'static> {
+fn blocked() -> HeadlessSession {
     let mut vm = open();
     vm.set_wall_clock_millis(EPOCH);
     vm.set_speed_percent(200).unwrap();
@@ -46,7 +46,7 @@ fn blocked() -> HeadlessSession<'static> {
     vm
 }
 
-fn finish(vm: &mut HeadlessSession<'_>) {
+fn finish(vm: &mut HeadlessSession) {
     assert_eq!(vm.wall_clock_millis(), Some(EPOCH));
     assert_eq!(vm.timeline().now_nanos(), 600_000);
     assert_eq!(vm.surface().pixels(), &[0xff12_3456]);

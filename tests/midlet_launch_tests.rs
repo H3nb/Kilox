@@ -14,11 +14,11 @@ use std::io::Write;
 const JAR: &[u8] = include_bytes!("fixtures/midlet-launch.jar");
 const CLASS: &[u8] = b"MidletLaunchProof";
 
-fn open() -> HeadlessSession<'static> {
+fn open() -> HeadlessSession {
     HeadlessSession::new_for_midlet(JAR, CLASS, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn trace(session: &HeadlessSession<'_>) -> i32 {
+fn trace(session: &HeadlessSession) -> i32 {
     let receiver = session.scheduler().launch_receiver().unwrap();
     let Some(Value::Int(value)) = session.scheduler().instance_field(receiver, b"trace", b"I")
     else {

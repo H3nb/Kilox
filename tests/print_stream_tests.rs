@@ -11,7 +11,7 @@ const TRANSFER: &str = "KILOX_PRINT_STREAM_TRANSFER";
 const OUT: &[u8] = b"true:\xe9?null\nx.";
 const ERR: &[u8] = b"-9223372036854775808\n-2147483648\n0.1\n-0.0\n";
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
     let suite = SUITE.get_or_init(|| {
         let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
@@ -51,14 +51,14 @@ MIDlet-1: PrintStream, , printprobe.PrintStreamMidlet\n\n",
     MidletRuntime::new_from_package(suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = vm.session().scheduler().static_field(name, b"I") else {
         panic!("missing fixture field {name:?}");
     };
     value
 }
 
-fn check_standard_bytes(vm: &MidletRuntime<'_>) {
+fn check_standard_bytes(vm: &MidletRuntime) {
     let scheduler = vm.session().scheduler();
     for (actual, expected) in [
         (scheduler.standard_output(), OUT),
@@ -73,7 +73,7 @@ fn check_standard_bytes(vm: &MidletRuntime<'_>) {
     }
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     check_standard_bytes(vm);
     assert_eq!(field(vm, b"phase"), 1);
     assert_eq!(field(vm, b"writes"), 1);

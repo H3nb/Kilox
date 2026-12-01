@@ -6,7 +6,7 @@ use kilox::{
 };
 use std::{fs, path::PathBuf, process::Command};
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new(
         include_bytes!("fixtures/lcdui-command-callback-45_3.jar"),
         b"CommandCallbackMidlet",
@@ -15,7 +15,7 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn started() -> MidletRuntime<'static> {
+fn started() -> MidletRuntime {
     let mut vm = runtime();
     vm.run(1_000).unwrap();
     vm.request_start().unwrap();
@@ -24,7 +24,7 @@ fn started() -> MidletRuntime<'static> {
     vm
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let scheduler = vm.session().scheduler();
     match scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, b"I") {
         Some(Value::Int(value)) => value,
@@ -32,7 +32,7 @@ fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
     }
 }
 
-fn command_handles(vm: &MidletRuntime<'_>) -> (HostObjectHandle, HostObjectHandle) {
+fn command_handles(vm: &MidletRuntime) -> (HostObjectHandle, HostObjectHandle) {
     let scheduler = vm.session().scheduler();
     let mut list = scheduler.visible_commands();
     let primary = list.next().unwrap();
@@ -46,7 +46,7 @@ fn command_handles(vm: &MidletRuntime<'_>) -> (HostObjectHandle, HostObjectHandl
     (scheduler.current_canvas().unwrap(), primary.handle)
 }
 
-fn assert_delivered(vm: &MidletRuntime<'_>, count: i32) {
+fn assert_delivered(vm: &MidletRuntime, count: i32) {
     assert_eq!(field(vm, b"callbackCount"), count);
     assert_eq!(field(vm, b"commandIdentityMatches"), count);
     assert_eq!(field(vm, b"commandMetadataMatches"), count);

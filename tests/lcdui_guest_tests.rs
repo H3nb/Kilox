@@ -229,7 +229,7 @@ fn combined_maximum_array_and_image_payload_exceeds_eight_mib_and_restores() {
     );
 }
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         CALLBACK_JAR,
         b"LcduiCallbackProof",

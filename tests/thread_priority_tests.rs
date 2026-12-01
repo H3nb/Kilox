@@ -10,11 +10,11 @@ use std::{fs, io::Write, path::PathBuf, process::Command, sync::OnceLock, time::
 const TRANSFER: &str = "KILOX_THREAD_PRIORITY_IMAGE";
 const FIVE_MILLISECONDS: u64 = 5_000_000;
 
-fn midlet() -> MidletRuntime<'static> {
+fn midlet() -> MidletRuntime {
     midlet_entry(1)
 }
 
-fn midlet_entry(entry: u16) -> MidletRuntime<'static> {
+fn midlet_entry(entry: u16) -> MidletRuntime {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
     let suite = SUITE.get_or_init(|| {
         let manifest = b"Manifest-Version: 1.0\n\
@@ -72,7 +72,7 @@ fn foreground_canvas_paints_while_a_max_priority_worker_is_runnable() {
     );
 }
 
-fn assert_field(vm: &MidletRuntime<'_>, field: &[u8], expected: i32) {
+fn assert_field(vm: &MidletRuntime, field: &[u8], expected: i32) {
     assert_eq!(
         vm.session().scheduler().static_field(field, b"I"),
         Some(Value::Int(expected)),
@@ -80,7 +80,7 @@ fn assert_field(vm: &MidletRuntime<'_>, field: &[u8], expected: i32) {
     );
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     assert_field(vm, b"observed", 210);
     assert_field(vm, b"order", 0);
     assert_eq!(

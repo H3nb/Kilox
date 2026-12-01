@@ -10,11 +10,11 @@ use std::io::Write;
 
 const JAR: &[u8] = include_bytes!("fixtures/canvas-scene-45_3.jar");
 
-fn open() -> MidletRuntime<'static> {
+fn open() -> MidletRuntime {
     from_jar(JAR)
 }
 
-fn from_jar(jar: &[u8]) -> MidletRuntime<'_> {
+fn from_jar(jar: &[u8]) -> MidletRuntime {
     MidletRuntime::new(
         jar,
         b"CanvasSceneMidlet",
@@ -74,7 +74,7 @@ fn replace_code(bytes: &mut Vec<u8>, name: &[u8], instructions: &[u8], max_stack
     bytes.splice(offset - 8..offset + old_len + 4, body);
 }
 
-fn scene(vm: &MidletRuntime<'_>) -> HostObjectHandle {
+fn scene(vm: &MidletRuntime) -> HostObjectHandle {
     let scheduler = vm.session().scheduler();
     scheduler
         .instance_object_field(
@@ -85,7 +85,7 @@ fn scene(vm: &MidletRuntime<'_>) -> HostObjectHandle {
         .unwrap()
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = vm
         .session()
         .scheduler()
@@ -96,14 +96,14 @@ fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
     value
 }
 
-fn reference(vm: &MidletRuntime<'_>, name: &[u8]) -> HostObjectHandle {
+fn reference(vm: &MidletRuntime, name: &[u8]) -> HostObjectHandle {
     vm.session()
         .scheduler()
         .instance_object_field(scene(vm), name, b"Ljavax/microedition/lcdui/Graphics;")
         .unwrap()
 }
 
-fn started() -> MidletRuntime<'static> {
+fn started() -> MidletRuntime {
     let mut vm = open();
     vm.run(1_000).unwrap();
     vm.request_start().unwrap();
@@ -111,7 +111,7 @@ fn started() -> MidletRuntime<'static> {
     vm
 }
 
-fn input(vm: &mut MidletRuntime<'_>, key: KeyInput) {
+fn input(vm: &mut MidletRuntime, key: KeyInput) {
     vm.enqueue_input(TimedInput {
         at_nanos: vm.session().timeline().now_nanos(),
         key,
@@ -452,7 +452,7 @@ fn service_repaints_waits_for_an_already_running_paint() {
         .unwrap()
     };
     let count =
-        |vm: &MidletRuntime<'_>, field: &[u8]| vm.session().scheduler().static_field(field, b"I");
+        |vm: &MidletRuntime, field: &[u8]| vm.session().scheduler().static_field(field, b"I");
     let mut vm = open_race();
     vm.run(1_000).unwrap();
     vm.request_start().unwrap();
@@ -899,7 +899,7 @@ fn repeated_paint_collects_unreachable_graphics_without_recycling_retained_ids()
     assert_eq!(vm.run(1_000).unwrap(), SchedulerRunStop::Complete);
 }
 
-fn process_phase(phase: &str) -> MidletRuntime<'static> {
+fn process_phase(phase: &str) -> MidletRuntime {
     let mut vm = started();
     match phase {
         "timer" => {}

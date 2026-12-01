@@ -21,7 +21,7 @@ impl ObjectId {
 /// ```compile_fail
 /// use kilox::{execution::ObjectId, session::HeadlessSession};
 ///
-/// fn activate_raw_id(session: &mut HeadlessSession<'_>, id: ObjectId) {
+/// fn activate_raw_id(session: &mut HeadlessSession, id: ObjectId) {
 ///     let _ = session.activate_callback(0, id, b"tick", None);
 /// }
 /// ```

@@ -147,7 +147,7 @@ fn caught_arithmetic_state_requires_its_runtime_before_target_mutation() {
     }
 }
 
-fn callback_session() -> HeadlessSession<'static> {
+fn callback_session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         CALLBACK_JAR,
         b"ArithmeticCallbackProof",
@@ -222,7 +222,7 @@ fn array_free_independent_callbacks_keep_arithmetic_profile_during_restore() {
     assert_eq!(target.checkpoint().unwrap(), source.checkpoint().unwrap());
 }
 
-fn arithmetic_midlet() -> MidletRuntime<'static> {
+fn arithmetic_midlet() -> MidletRuntime {
     MidletRuntime::new(
         MIDLET_JAR,
         b"ArithmeticMidletProof",

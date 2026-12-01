@@ -172,7 +172,7 @@ fn image_resource_failures_do_not_commit_or_advance_the_factory() {
     }
 }
 
-fn session() -> HeadlessSession<'static> {
+fn session() -> HeadlessSession {
     HeadlessSession::new_for_class(
         JAR,
         CALLBACK,
@@ -193,7 +193,7 @@ fn session() -> HeadlessSession<'static> {
     .unwrap()
 }
 
-fn check_session(vm: &HeadlessSession<'_>) {
+fn check_session(vm: &HeadlessSession) {
     let scheduler = vm.scheduler();
     let receiver = scheduler.launch_receiver().unwrap();
     let image = scheduler

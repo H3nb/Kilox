@@ -242,7 +242,7 @@ fn assert_array_limit_is_atomic(entry: &[u8], expected_objects: usize, requested
     panic!("{entry:?} did not reach the selected array allocation");
 }
 
-fn midlet() -> MidletRuntime<'static> {
+fn midlet() -> MidletRuntime {
     MidletRuntime::new(
         MIDLET_JAR,
         MIDLET_CLASS,

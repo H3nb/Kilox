@@ -24,7 +24,7 @@ fn roots(method: &[u8]) -> [(&'static [u8], &[u8], &'static [u8]); 2] {
     [(CLASS, method, b"()I"), (CLASS, b"observer", b"()I")]
 }
 
-fn session(method: &[u8]) -> HeadlessSession<'static> {
+fn session(method: &[u8]) -> HeadlessSession {
     HeadlessSession::new(
         include_bytes!("fixtures/midp-http-get-45_3.jar"),
         &roots(method),
@@ -72,7 +72,7 @@ fn transport(body: &[u8], expected_url: Option<&'static str>) -> (TestTransport,
     )
 }
 
-fn assert_returned(vm: &HeadlessSession<'_>, expected: i32) {
+fn assert_returned(vm: &HeadlessSession, expected: i32) {
     assert_eq!(
         vm.scheduler().thread_terminal_outcome(1),
         Some(SchedulerTerminalOutcome::Returned(expected))

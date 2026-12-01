@@ -11,7 +11,7 @@ const TRANSFER: &str = "KILOX_MIDP_FONT_TRANSFER";
 const SCREEN_INK: u32 = 0xff24_68ac;
 const IMAGE_INK: u32 = 0xff12_3456;
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     const MANIFEST: &[u8] = b"Manifest-Version: 1.0\n\
 MIDlet-Name: Font Test\n\
 MIDlet-Version: 1.0\n\
@@ -46,14 +46,14 @@ MIDlet-1: Font, , FontMidlet\n\n";
         .unwrap()
 }
 
-fn stage(vm: &MidletRuntime<'_>) -> Value {
+fn stage(vm: &MidletRuntime) -> Value {
     vm.session()
         .scheduler()
         .static_field(b"stage", b"I")
         .unwrap()
 }
 
-fn image_ink(vm: &MidletRuntime<'_>) {
+fn image_ink(vm: &MidletRuntime) {
     let scheduler = vm.session().scheduler();
     let badge = scheduler
         .static_object_field(b"badge", b"Ljavax/microedition/lcdui/Image;")
@@ -65,7 +65,7 @@ fn image_ink(vm: &MidletRuntime<'_>) {
     assert_ne!(underline[16], IMAGE_INK);
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     assert_eq!(stage(vm), Value::Int(2));
     assert!(!vm.session().surface().pixels().contains(&SCREEN_INK));
     image_ink(vm);

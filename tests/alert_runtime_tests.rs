@@ -16,7 +16,7 @@ use kilox::{
 const TIMEOUT_NANOS: u64 = 100_000_000;
 const FIRST_ADVANCE: u64 = 40_000_000;
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new_from_package(
         include_bytes!("fixtures/lcdui-alert-48_0.jar"),
         None,
@@ -27,7 +27,7 @@ fn runtime() -> MidletRuntime<'static> {
 }
 
 fn object_field(
-    vm: &MidletRuntime<'_>,
+    vm: &MidletRuntime,
     name: &[u8],
     descriptor: &[u8],
 ) -> Option<HostObjectHandle> {
@@ -35,16 +35,16 @@ fn object_field(
     scheduler.instance_object_field(scheduler.launch_receiver().unwrap(), name, descriptor)
 }
 
-fn int_field(vm: &MidletRuntime<'_>, name: &[u8]) -> Option<Value> {
+fn int_field(vm: &MidletRuntime, name: &[u8]) -> Option<Value> {
     let scheduler = vm.session().scheduler();
     scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, b"I")
 }
 
-fn current(vm: &MidletRuntime<'_>) -> Option<HostObjectHandle> {
+fn current(vm: &MidletRuntime) -> Option<HostObjectHandle> {
     vm.session().scheduler().current_displayable()
 }
 
-fn assert_capture(vm: &MidletRuntime<'_>, displayed: u32, source: u32) {
+fn assert_capture(vm: &MidletRuntime, displayed: u32, source: u32) {
     assert!(vm.session().surface().pixels().contains(&displayed));
     let image = object_field(vm, b"alertImage", b"Ljavax/microedition/lcdui/Image;").unwrap();
     assert_eq!(
@@ -58,7 +58,7 @@ fn assert_capture(vm: &MidletRuntime<'_>, displayed: u32, source: u32) {
     );
 }
 
-fn start(vm: &mut MidletRuntime<'_>) {
+fn start(vm: &mut MidletRuntime) {
     vm.run(8_000).unwrap();
     vm.request_start().unwrap();
     vm.run(8_000).unwrap();
@@ -86,13 +86,13 @@ fn start(vm: &mut MidletRuntime<'_>) {
     assert_capture(vm, 0xffff_00ff, 0xffff_0000);
 }
 
-fn assert_return_form(vm: &MidletRuntime<'_>) {
+fn assert_return_form(vm: &MidletRuntime) {
     let expected = object_field(vm, b"returnForm", b"Ljavax/microedition/lcdui/Form;").unwrap();
     assert_eq!(current(vm), Some(expected));
     assert_eq!(vm.session().scheduler().next_timer_deadline(), None);
 }
 
-fn show_modal(vm: &mut MidletRuntime<'_>) -> (HostObjectHandle, HostObjectHandle) {
+fn show_modal(vm: &mut MidletRuntime) -> (HostObjectHandle, HostObjectHandle) {
     assert_return_form(vm);
     vm.request_pause().unwrap();
     vm.run(8_000).unwrap();
@@ -118,7 +118,7 @@ fn show_modal(vm: &mut MidletRuntime<'_>) -> (HostObjectHandle, HostObjectHandle
     (alert, command)
 }
 
-fn finish_command(vm: &mut MidletRuntime<'_>) {
+fn finish_command(vm: &mut MidletRuntime) {
     vm.run(8_000).unwrap();
     assert_eq!(int_field(vm, b"callbackDiagnostic"), Some(Value::Int(42)));
     assert_eq!(int_field(vm, b"stage"), Some(Value::Int(2)));

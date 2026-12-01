@@ -17,7 +17,7 @@ enum Fixture {
     Numeric,
 }
 
-fn runtime(fixture: Fixture) -> MidletRuntime<'static> {
+fn runtime(fixture: Fixture) -> MidletRuntime {
     const MANIFEST: &str = "Manifest-Version: 1.0\n\
 MIDlet-Name: Short Array Test\n\
 MIDlet-Version: 1.0\n\
@@ -64,14 +64,14 @@ MicroEdition-Profile: MIDP-2.1\n";
     MidletRuntime::new_from_package(suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn stage(vm: &MidletRuntime<'_>) -> Value {
+fn stage(vm: &MidletRuntime) -> Value {
     vm.session()
         .scheduler()
         .static_field(b"stage", b"I")
         .unwrap()
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     assert_eq!(vm.run(256).unwrap(), SchedulerRunStop::Complete);
     assert_eq!(vm.state(), Some(MidletState::Active));
     assert_eq!(stage(vm), Value::Int(2));

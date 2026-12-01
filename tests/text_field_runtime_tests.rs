@@ -13,7 +13,7 @@ use kilox::{
     surface::Surface,
 };
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new(
         include_bytes!("fixtures/lcdui-text-field-48_0.jar"),
         b"TextFieldStateMidlet",
@@ -22,7 +22,7 @@ fn runtime() -> MidletRuntime<'static> {
     .unwrap()
 }
 
-fn start(vm: &mut MidletRuntime<'_>) {
+fn start(vm: &mut MidletRuntime) {
     vm.run(4_000).unwrap();
     vm.request_start().unwrap();
     vm.run(4_000).unwrap();
@@ -35,13 +35,13 @@ fn start(vm: &mut MidletRuntime<'_>) {
     assert_eq!(int_field(vm, b"itemStateChangedCalls"), Some(Value::Int(0)));
 }
 
-fn int_field(vm: &MidletRuntime<'_>, name: &[u8]) -> Option<Value> {
+fn int_field(vm: &MidletRuntime, name: &[u8]) -> Option<Value> {
     let scheduler = vm.session().scheduler();
     scheduler.instance_field(scheduler.launch_receiver().unwrap(), name, b"I")
 }
 
 fn object_field(
-    vm: &MidletRuntime<'_>,
+    vm: &MidletRuntime,
     name: &[u8],
     descriptor: &[u8],
 ) -> Option<HostObjectHandle> {
@@ -53,7 +53,7 @@ fn units(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
 }
 
-fn visible(vm: &MidletRuntime<'_>, name: &str, text: &str) -> HostObjectHandle {
+fn visible(vm: &MidletRuntime, name: &str, text: &str) -> HostObjectHandle {
     let name = units(name);
     let field = vm
         .session()
@@ -156,7 +156,7 @@ fn text_edits_are_committed_only_on_a_foreground_field() {
     );
 }
 
-fn finish_delivery(vm: &mut MidletRuntime<'_>) {
+fn finish_delivery(vm: &mut MidletRuntime) {
     let any = visible(vm, "Any", "edit");
     vm.run(4_000).unwrap();
     assert_eq!(int_field(vm, b"itemStateChangedCalls"), Some(Value::Int(1)));

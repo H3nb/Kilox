@@ -82,7 +82,7 @@ fn wave_suite(bytes: &[u8]) -> Vec<u8> {
     )
 }
 
-fn listener_runtime() -> MidletRuntime<'static> {
+fn listener_runtime() -> MidletRuntime {
     static SUITE: OnceLock<Vec<u8>> = OnceLock::new();
     let suite = SUITE.get_or_init(|| {
         pack_suite(
@@ -103,7 +103,7 @@ fn listener_runtime() -> MidletRuntime<'static> {
     MidletRuntime::new_from_package(suite, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
-fn finish_listener_playback(vm: &mut MidletRuntime<'_>) {
+fn finish_listener_playback(vm: &mut MidletRuntime) {
     assert_eq!(vm.session().timeline().now_nanos(), 10_000_000);
     assert_eq!(field(vm, b"order"), 1);
     assert_eq!(field(vm, b"resumed"), 0);
@@ -147,7 +147,7 @@ fn player_listener_restore_worker() {
     );
 }
 
-fn reject_orphaned_listener_callback(vm: &mut MidletRuntime<'_>, image: &[u8]) {
+fn reject_orphaned_listener_callback(vm: &mut MidletRuntime, image: &[u8]) {
     let mut invalid = image.to_vec();
     let session = image
         .windows(8)
@@ -247,7 +247,7 @@ fn player_listener_order_and_active_callback_survive_in_a_fresh_process() {
     );
 }
 
-fn runtime() -> MidletRuntime<'static> {
+fn runtime() -> MidletRuntime {
     MidletRuntime::new_from_package(suite(), None, 1, Surface::new(1, 1, 0).unwrap()).unwrap()
 }
 
@@ -270,14 +270,14 @@ fn player_buffers_short_reads_across_growth_without_losing_the_header() {
     check_voice(&vm, 16, 2);
 }
 
-fn field(vm: &MidletRuntime<'_>, name: &[u8]) -> i32 {
+fn field(vm: &MidletRuntime, name: &[u8]) -> i32 {
     let Some(Value::Int(value)) = vm.session().scheduler().static_field(name, b"I") else {
         panic!("missing integer field");
     };
     value
 }
 
-fn check_voice(vm: &MidletRuntime<'_>, frame: usize, remaining: i32) {
+fn check_voice(vm: &MidletRuntime, frame: usize, remaining: i32) {
     let mut voices = vm.session().playing_audio();
     let voice = voices.next().unwrap();
     assert_eq!((voice.sample_rate_hz, voice.channels), (8_000, 1));
@@ -298,7 +298,7 @@ fn check_voice(vm: &MidletRuntime<'_>, frame: usize, remaining: i32) {
     assert!(voices.next().is_none());
 }
 
-fn load_and_play(vm: &mut MidletRuntime<'_>) {
+fn load_and_play(vm: &mut MidletRuntime) {
     assert_eq!(
         vm.run(4096).unwrap(),
         SchedulerRunStop::Quiescent,
@@ -323,7 +323,7 @@ fn load_and_play(vm: &mut MidletRuntime<'_>) {
     check_voice(vm, 8, 1);
 }
 
-fn finish(vm: &mut MidletRuntime<'_>) {
+fn finish(vm: &mut MidletRuntime) {
     check_voice(vm, 8, 1);
     assert_eq!(
         vm.drive(9_000_000, 4096).unwrap(),
