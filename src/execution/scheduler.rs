@@ -1444,11 +1444,8 @@ impl SchedulerMachine {
                             if single_thread {
                                 let q = usize::from(self.quantum);
                                 let rem = (usize::from(self.remaining_quantum) + q - (ran % q)) % q;
-                                self.remaining_quantum = if rem == 0 {
-                                    self.quantum
-                                } else {
-                                    rem as u8
-                                };
+                                self.remaining_quantum =
+                                    if rem == 0 { self.quantum } else { rem as u8 };
                             } else {
                                 self.remaining_quantum -= ran as u8;
                                 if self.remaining_quantum == 0 {

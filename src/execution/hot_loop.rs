@@ -8,9 +8,9 @@
 
 use super::hot_ops::{HotOp, NO_INIT_CLASS};
 use super::{
-    compare_floating, double_result, float_result, heap_object,
-    runtime_value_assignable, store_runtime_local, ClassId, IntFrame, IntMachine, ObjectBody,
-    ObjectRecord, Value, MAX_FRAMES,
+    compare_floating, double_result, float_result, heap_object, runtime_value_assignable,
+    store_runtime_local, ClassId, IntFrame, IntMachine, ObjectBody, ObjectRecord, Value,
+    MAX_FRAMES,
 };
 
 #[inline(always)]
@@ -64,7 +64,6 @@ fn store_wide_fast(
     }
     store_runtime_local(locals, index, value, 2);
 }
-
 
 impl IntMachine {
     /// Returns true if the current top frame's next instruction can enter `run_hot_burst`.

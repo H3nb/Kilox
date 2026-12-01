@@ -31,7 +31,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 | WP | Fokus Utama | Prioritas | Ketergantungan | Estimasi Agen AI (Sesi & Waktu) | Risiko Regresi |
 | --- | --- | --- | --- | --- | --- |
 | **WP-1** | Perbaikan Bug Kebenaran Inti, GC, Refleksi & Grafik Kritis | P0 (Selesai) | Tidak ada | 5 sesi · ~30–90 menit | Rendah |
-| **WP-2** | Optimasi Performa Heap, Scheduler, Audio & Rasterizer 3D | P1 (Tinggi) | WP-1 | 4–6 sesi · ~1,5–3 jam | Sedang (T2.1 heap) |
+| **WP-2** | Optimasi Performa Heap, Scheduler, Audio & Rasterizer 3D | P1 (Selesai) | WP-1 | 4–6 sesi · ~1,5–3 jam | Sedang (T2.1 heap) |
 | **WP-3** | Kesiapan Lintas Platform (`'static + Send`, `kilox-host`, FFI) | P1 (Tinggi) | WP-1 | 3–4 sesi · ~1–2 jam | Rendah (dipandu `rustc`) |
 | **WP-4** | Penyatuan Pipeline 3D (`Renderer3d`) & Celah M3G / GLES / Mascot | P1–P2 | WP-1, WP-3 | 4–6 sesi · ~2–4 jam | Sedang (T4.3 MBAC/MTRA) |
 | **WP-5** | Dukungan Bertahap Nokia UI 1.0 → 1.6 (& Selektif 2.0) | P2 | WP-1, WP-3 | 5–7 sesi · ~2–4 jam | Rendah (mayoritas Java) |
@@ -77,23 +77,23 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
 
 ---
 
-## WP-2: Optimasi Performa Heap, Scheduler, Audio & Rasterizer 3D (P1)
+## WP-2: Optimasi Performa Heap, Scheduler, Audio & Rasterizer 3D (P1 — Selesai)
 
 **Tujuan:** Menghilangkan bottleneck struktural terbesar yang menahan throughput game nyata (pasca-GC, multi-thread, 3D software, dan audio real-time).
 
-### T2.1 — Ganti Lookup Heap `binary_search` ke *Slot-Indexed Generational Slab* O(1)
+### [Selesai] T2.1 — Ganti Lookup Heap `binary_search` ke *Slot-Indexed Generational Slab* O(1)
 - **Masalah:** `src/execution/state.rs:351-363` (`object_index`) memakai indeks langsung `id.0 - 1` yang langsung rusak permanen begitu `gc.rs:850` (`objects.retain(...)`) menghapus 1 objek mati; semua lookup heap jatuh ke `O(log N)` binary search.
 - **Aksi:** Ubah penyimpanan heap menjadi tabel slot (`Vec<Option<ObjectRecord>>` + `free_list: Vec<u32>` + `generation: u32` atau pemetaan indeks O(1) yang stabil selama objek hidup) sehingga setiap dereferensi objek selalu O(1) pasca-GC. Setelah O(1) stabil, hapus cache 2-slot `c0_id`/`c1_id` di `src/execution/hot_loop.rs:69-89`.
 - **Kriteria Selesai:** Lookup tetap O(1) setelah ratusan siklus GC; seluruh `garbage_collection_tests` dan `execution_tests` lulus.
 
-### T2.2 — Naikkan `SCHEDULER_QUANTUM` & Tambahkan *Priority Aging*
+### [Selesai] T2.2 — Naikkan `SCHEDULER_QUANTUM` & Tambahkan *Priority Aging*
 - **Masalah:** `SCHEDULER_QUANTUM = 32` (`src/execution.rs:172`) memotong `run_hot_burst` di `scheduler.rs:1423` setiap 32 instruksi saat >= 2 thread aktif. Selain itu, `scheduler.rs:1801-1837` memakai prioritas ketat tanpa *aging*, sehingga thread `MAX_PRIORITY` dalam *busy loop* membuat thread prioritas rendah mengalami *starvation* permanen.
 - **Aksi:**
   - Naikkan `SCHEDULER_QUANTUM` ke `256` (atau `512` untuk burst non-blocking; pertahankan tes deterministik yang menguji kuantum dengan parameter/konfigurasi jika perlu).
   - Tambahkan mekanisme *aging* ringan di `select_next()` (misal menaikkan prioritas efektif thread yang terlewati beberapa siklus) agar thread prioritas rendah tetap mendapat giliran.
 - **Kriteria Selesai:** Tambah tes `thread_priority_tests` yang membuktikan thread `NORM_PRIORITY` tetap maju saat thread `MAX_PRIORITY` melakukan loop ketat tanpa `sleep`.
 
-### T2.3 — Optimasi Rasterizer 3D & Jejak Memori Frame
+### [Selesai] T2.3 — Optimasi Rasterizer 3D & Jejak Memori Frame
 - **Masalah:**
   - `crates/kilox-3d/src/raster.rs:163-167` menghitung ulang 3 `edge_function` dari nol di tiap piksel.
   - `state.rs:57,85`: `Value` (16 byte) dibungkus `Option<Value>` di `locals` (membengkak hingga 24 byte/slot).
@@ -104,7 +104,7 @@ Setiap sesi agen AI yang mengerjakan item di dokumen ini **WAJIB** mematuhi atur
   - Hapus dependensi `rawzip` dari `crates/kilox-graphics/Cargo.toml` dan ganti `rawzip::crc32()` di `png_decode.rs:43` dengan fungsi IEEE CRC32 internal ~15 baris.
 - **Kriteria Selesai:** `kilox-3d` & `kilox-graphics` tests lulus dengan output piksel identik; `cargo tree -p kilox-graphics` tidak lagi memuat `rawzip`.
 
-### T2.4 — Audio Real-Time Bebas Blocking & Sinkronisasi Pause MMAPI
+### [Selesai] T2.4 — Audio Real-Time Bebas Blocking & Sinkronisasi Pause MMAPI
 - **Masalah:** `crates/kilox-audio/src/mixer.rs:508` memanggil `mutex.lock()` blocking di callback real-time `cpal`; `crates/kilox-desktop/src/audio.rs:79-105` mengalokasi 2 `Vec` setiap frame; dan jeda audio saat MIDlet di-pause baru ditangani di `kilox-desktop/src/audio.rs:75`, bukan di `HeadlessSession` (sesuai [JSR-135 MMAPI](https://docs.oracle.com/javame/dev-tools/jme-sdk-3.3/nb/html/mmapi.htm)).
 - **Aksi:** Gunakan `try_lock()` (fallback *zero-fill* jika sedang kontensi) atau antrean perintah non-blocking pada `AudioRenderer`, gunakan ulang buffer `Vec` di `DesktopAudio`, serta pastikan `HeadlessSession` menghentikan/menjeda clock media saat `paused == true` agar konsisten di semua frontend.
 - **Kriteria Selesai:** Audio tetap sinkron saat pause/resume di headless test maupun `kilox-desktop` tanpa blocking lock di audio callback.

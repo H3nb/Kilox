@@ -110,7 +110,10 @@ const INLINE_VOICE_CAP: usize = 8;
 /// Stack-backed voice collector that avoids per-frame heap allocations for typical J2ME voice counts.
 enum InlineVoices<T: Copy> {
     Empty,
-    Inline { buf: [T; INLINE_VOICE_CAP], len: usize },
+    Inline {
+        buf: [T; INLINE_VOICE_CAP],
+        len: usize,
+    },
     Heap(Vec<T>),
 }
 

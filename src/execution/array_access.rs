@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::{
-    heap_object, heap_object_mut, ArrayKind, ClassId, ObjectBody, Op, Value,
-};
+use super::{heap_object, heap_object_mut, ArrayKind, ClassId, ObjectBody, Op, Value};
 
 #[inline]
 pub(super) fn read(
