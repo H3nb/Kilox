@@ -3,6 +3,7 @@
 //! Host-neutral software audio mixer and SoundFont SF2 MIDI synthesizer for Kilox.
 
 mod mixer;
+mod mp3_voice;
 
 use std::fmt;
 #[cfg(feature = "std-fs")]
@@ -100,6 +101,23 @@ pub struct PcmVoiceInput<'a> {
 pub struct MidiVoiceInput<'a> {
     pub handle: u64,
     pub smf_bytes: &'a [u8],
+    /// Precomputed FNV-64 content hash (pass `0` to compute on demand).
+    pub content_hash: u64,
+    pub position_nanos: u64,
+    pub duration_nanos: u64,
+    pub remaining_passes: i32,
+    pub volume: i32,
+}
+
+/// Snapshot of an active guest compressed MPEG audio (MP3/MP2/MP1) voice at the current VM clock.
+#[derive(Debug, Clone, Copy)]
+pub struct Mp3VoiceInput<'a> {
+    pub handle: u64,
+    pub mp3_bytes: &'a [u8],
+    /// Precomputed FNV-64 content hash (pass `0` to compute on demand).
+    pub content_hash: u64,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
     pub position_nanos: u64,
     pub duration_nanos: u64,
     pub remaining_passes: i32,
@@ -136,18 +154,29 @@ impl AudioMixer {
 
     /// Synchronizes playing PCM and MIDI voices against the current VM state.
     pub fn sync_voices(&self, pcm: &[PcmVoiceInput<'_>], midi: &[MidiVoiceInput<'_>]) {
+        self.sync_all_voices(pcm, midi, &[]);
+    }
+
+    /// Synchronizes playing PCM, MIDI, and streaming MP3 voices against the current VM state.
+    pub fn sync_all_voices(
+        &self,
+        pcm: &[PcmVoiceInput<'_>],
+        midi: &[MidiVoiceInput<'_>],
+        mp3: &[Mp3VoiceInput<'_>],
+    ) {
         mixer::sync_voices(
             &self.state,
             self.output_sample_rate_hz,
             self.sound_bank.as_ref(),
             pcm,
             midi,
+            mp3,
         );
     }
 
     /// Silences all active voices immediately (for example on pause or exit).
     pub fn clear(&self) {
-        self.sync_voices(&[], &[]);
+        self.sync_all_voices(&[], &[], &[]);
     }
 }
 
@@ -271,6 +300,7 @@ mod tests {
             let input = MidiVoiceInput {
                 handle: 1,
                 smf_bytes: &smf,
+                content_hash: 0,
                 position_nanos: 0,
                 duration_nanos: 1_000_000_000,
                 remaining_passes: 1,
@@ -301,5 +331,104 @@ mod tests {
         let mut i16_out = [1234i16; 8];
         renderer.render_interleaved_i16(&mut i16_out, 2);
         assert_eq!(i16_out, [0i16; 8]);
+    }
+
+    #[test]
+    fn soft_limiter_preserves_linear_region_and_smoothly_bounds_peaks() {
+        assert_eq!(mixer::soft_clip(0.5), 0.5);
+        assert_eq!(mixer::soft_clip(-0.85), -0.85);
+        let hot = mixer::soft_clip(1.0);
+        assert!(
+            hot > 0.85 && hot < 1.0,
+            "expected smooth compression, got {hot}"
+        );
+        let neg_hot = mixer::soft_clip(-1.0);
+        assert!(
+            neg_hot < -0.85 && neg_hot > -1.0,
+            "expected smooth negative compression, got {neg_hot}"
+        );
+        assert!(mixer::soft_clip(-2.5) >= -1.0 && mixer::soft_clip(2.5) <= 1.0);
+        assert_eq!(mixer::soft_clip(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn streams_mp3_voice_and_stops_when_cleared() {
+        let mut mp3 = Vec::new();
+        for _ in 0..4 {
+            let mut frame = vec![0u8; 104];
+            frame[0] = 0xFF;
+            frame[1] = 0xFB;
+            frame[2] = 0x10;
+            frame[3] = 0xC0;
+            mp3.extend_from_slice(&frame);
+        }
+        let mixer = AudioMixer::new(44_100, None);
+        let renderer = mixer.renderer();
+        let voice = Mp3VoiceInput {
+            handle: 99,
+            mp3_bytes: &mp3,
+            content_hash: 0x1234_5678,
+            sample_rate_hz: 44_100,
+            channels: 1,
+            position_nanos: 0,
+            duration_nanos: 100_000_000,
+            remaining_passes: -1,
+            volume: 100,
+        };
+        mixer.sync_all_voices(&[], &[], &[voice]);
+        let mut out = vec![0.0f32; 512];
+        renderer.render_interleaved_f32(&mut out, 2);
+        assert!(out.iter().all(|s| s.is_finite()));
+        mixer.clear();
+        renderer.render_interleaved_f32(&mut out, 2);
+        assert!(out.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn optional_sf2_resumes_paused_midi_from_cache_without_silence_loss() {
+        let Some(path) = std::env::var_os("KILOX_TEST_SOUNDFONT") else {
+            return;
+        };
+        let bank = SoundBank::from_file(Path::new(&path)).expect("load configured SF2");
+        let mut smf = Vec::new();
+        smf.extend_from_slice(b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0");
+        let track = [
+            0x00, 0xFF, 0x51, 0x03, 0x07, 0xA1, 0x20, 0x00, 0xC0, 0x00, 0x00, 0x90, 0x3C, 0x64,
+            0x8F, 0x00, 0x80, 0x3C, 0x00, 0x00, 0xFF, 0x2F, 0x00,
+        ];
+        smf.extend_from_slice(b"MTrk");
+        smf.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        smf.extend_from_slice(&track);
+
+        let mixer = AudioMixer::new(44_100, Some(bank));
+        let renderer = mixer.renderer();
+        let voice = MidiVoiceInput {
+            handle: 77,
+            smf_bytes: &smf,
+            content_hash: 0xDEAD_BEEF,
+            position_nanos: 0,
+            duration_nanos: 2_000_000_000,
+            remaining_passes: -1,
+            volume: 100,
+        };
+        mixer.sync_voices(&[], &[voice]);
+        let mut buf = vec![0.0f32; 4_410 * 2];
+        renderer.render_interleaved_f32(&mut buf, 2);
+
+        // Pause via clear(): output falls silent, sequencer stays parked.
+        mixer.clear();
+        let mut silent = [1.0f32; 64];
+        renderer.render_interleaved_f32(&mut silent, 2);
+        assert!(silent.iter().all(|&s| s == 0.0));
+
+        // Resume near paused position: audible audio resumes immediately from parked sequencer.
+        let resumed = MidiVoiceInput {
+            position_nanos: 100_000_000,
+            ..voice
+        };
+        mixer.sync_voices(&[], &[resumed]);
+        renderer.render_interleaved_f32(&mut buf, 2);
+        let peak = buf.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        assert!(peak > 0.001, "expected audible resumed MIDI, got {peak}");
     }
 }

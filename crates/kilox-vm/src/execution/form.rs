@@ -426,6 +426,7 @@ impl IntMachine {
         call: Call,
         pc: usize,
         owns_monitor: bool,
+        services: Option<&dyn SessionServiceHandler>,
     ) -> Step {
         let len = self.program.methods[self.frames[current].method]
             .parameters
@@ -434,7 +435,7 @@ impl IntMachine {
         let base = self.frames[current].stack.len() - len;
         let mut arguments = [Value::Null; 5];
         arguments[..len].copy_from_slice(&self.frames[current].stack[base..]);
-        match self.call_form(call, &arguments[..len]) {
+        match self.call_form(call, &arguments[..len], services) {
             Ok(result) => {
                 let frame = &mut self.frames[current];
                 frame.stack.truncate(base);
@@ -450,7 +451,12 @@ impl IntMachine {
         }
     }
 
-    fn call_form(&mut self, call: Call, args: &[Value]) -> Result<Option<Value>, LcduiFault> {
+    fn call_form(
+        &mut self,
+        call: Call,
+        args: &[Value],
+        services: Option<&dyn SessionServiceHandler>,
+    ) -> Result<Option<Value>, LcduiFault> {
         let receiver =
             nullable_object(args[0]).ok_or(LcduiFault::Guest(ClassId::NullPointerException))?;
         match call {
@@ -592,7 +598,7 @@ impl IntMachine {
             | Call::AlertGetType
             | Call::AlertSetType
             | Call::AlertTypePlaySound => {
-                let value = self.call_alert(call, receiver, args)?;
+                let value = self.call_alert(call, receiver, args, services)?;
                 if call == Call::AlertSetTimeout {
                     if let Some(ui) = &mut self.ui {
                         ui.reset_alert_timer(receiver);
@@ -1514,6 +1520,7 @@ mod tests {
                     Value::Int(8),
                     Value::Int(0),
                 ],
+                None,
             )
             .is_ok());
         let ins_str = machine
@@ -1523,6 +1530,7 @@ mod tests {
             .call_form(
                 Call::TextFieldInsertString,
                 &[Value::Object(tf_id), Value::Object(ins_str), Value::Int(1)],
+                None,
             )
             .is_ok());
         let chars_id = machine.allocate_array(ClassId::CharArray, 2).unwrap();
@@ -1542,12 +1550,14 @@ mod tests {
                     Value::Int(1),
                     Value::Int(99),
                 ],
+                None,
             )
             .is_ok());
         assert!(machine
             .call_form(
                 Call::TextFieldDelete,
                 &[Value::Object(tf_id), Value::Int(1), Value::Int(2)],
+                None,
             )
             .is_ok());
         assert_eq!(
@@ -1562,6 +1572,7 @@ mod tests {
             machine.call_form(
                 Call::ItemSetPreferredSize,
                 &[Value::Object(tf_id), Value::Int(-2), Value::Int(10)],
+                None,
             ),
             Err(LcduiFault::Guest(ClassId::IllegalArgumentException))
         ));
@@ -1569,11 +1580,12 @@ mod tests {
             .call_form(
                 Call::ItemSetPreferredSize,
                 &[Value::Object(tf_id), Value::Int(100), Value::Int(30)],
+                None,
             )
             .is_ok());
         assert_eq!(
             machine
-                .call_form(Call::ItemGetPreferredWidth, &[Value::Object(tf_id)])
+                .call_form(Call::ItemGetPreferredWidth, &[Value::Object(tf_id)], None)
                 .ok()
                 .flatten(),
             Some(Value::Int(120))
@@ -1584,6 +1596,7 @@ mod tests {
             .call_form(
                 Call::ListInit,
                 &[Value::Object(list_id), Value::Null, Value::Int(3)],
+                None,
             )
             .is_ok());
         let elem = machine
@@ -1593,6 +1606,7 @@ mod tests {
             .call_form(
                 Call::ChoiceAppend,
                 &[Value::Object(list_id), Value::Object(elem), Value::Null],
+                None,
             )
             .is_ok());
         assert_eq!(
@@ -1600,6 +1614,7 @@ mod tests {
                 .call_form(
                     Call::ChoiceSetFont,
                     &[Value::Object(list_id), Value::Int(0), Value::Null],
+                    None,
                 )
                 .ok()
                 .flatten(),
@@ -1610,6 +1625,7 @@ mod tests {
                 .call_form(
                     Call::ChoiceGetFont,
                     &[Value::Object(list_id), Value::Int(0)],
+                    None,
                 )
                 .ok()
                 .flatten(),
@@ -1619,6 +1635,7 @@ mod tests {
             machine.call_form(
                 Call::ChoiceGetFont,
                 &[Value::Object(list_id), Value::Int(1)],
+                None,
             ),
             Err(LcduiFault::Guest(ClassId::IndexOutOfBoundsException))
         ));

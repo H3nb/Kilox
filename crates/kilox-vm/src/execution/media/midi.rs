@@ -11,7 +11,17 @@ const MIN_DURATION_NANOS: u64 = 1_000_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::execution) struct MidiClip {
     pub bytes: Box<[u8]>,
+    pub fnv64: u64,
     pub duration_nanos: u64,
+}
+
+pub(super) fn fnv64(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,9 +61,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<MidiClip, MidiError> {
     if format > 1 || tracks == 0 || tracks > MAX_TRACKS || raw_division == 0 {
         return Err(MidiError::Invalid);
     }
-    if format == 0 && tracks != 1 {
-        return Err(MidiError::Invalid);
-    }
+    // Note: several real-world J2ME SMF exporters write format=0 with tracks>1;
+    // tolerate multi-track format-0 files as long as all MTrk chunks validate cleanly.
     let division = if raw_division & 0x8000 == 0 {
         Division::Tpqn(raw_division)
     } else {
@@ -101,8 +110,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<MidiClip, MidiError> {
         .try_reserve_exact(bytes.len())
         .map_err(|_| MidiError::AllocationFailed)?;
     owned.extend_from_slice(bytes);
+    if format == 0 && tracks > 1 {
+        // Normalize malformed multi-track format-0 header to format-1 so strict SF2 sequencers accept it.
+        owned[9] = 1;
+    }
+    let hash = fnv64(&owned);
     Ok(MidiClip {
         bytes: owned.into_boxed_slice(),
+        fnv64: hash,
         duration_nanos,
     })
 }

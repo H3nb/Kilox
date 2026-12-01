@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.nokia.mid.sound;
 
+import javax.microedition.media.MediaException;
+import javax.microedition.media.Player;
+import javax.microedition.media.PlayerListener;
+import javax.microedition.media.control.VolumeControl;
+
 /**
- * Clean-room Nokia UI 1.1 Sound state machine in pure Java.
+ * Clean-room Nokia UI 1.1 Sound backed by Kilox's VM audio Player pipeline.
  */
 public class Sound {
     public static final int SOUND_PLAYING = 0;
@@ -14,6 +19,8 @@ public class Sound {
     private int state;
     private int gain;
     private SoundListener listener;
+    private Player player;
+    private SoundPlayerListener playerListener;
 
     public Sound(byte[] data, int type) {
         this.state = SOUND_UNINITIALIZED;
@@ -34,6 +41,9 @@ public class Sound {
         if (type != FORMAT_TONE && type != FORMAT_WAV) {
             throw new IllegalArgumentException();
         }
+        closeCurrentPlayer();
+        Player created = nativeCreateDataPlayer(data, type);
+        attachPlayer(created);
         setState(SOUND_STOPPED);
     }
 
@@ -41,6 +51,9 @@ public class Sound {
         if (freq < 0 || duration <= 0L) {
             throw new IllegalArgumentException();
         }
+        closeCurrentPlayer();
+        Player created = nativeCreateFreqPlayer(freq, duration);
+        attachPlayer(created);
         setState(SOUND_STOPPED);
     }
 
@@ -48,29 +61,52 @@ public class Sound {
         if (loop < 0) {
             throw new IllegalArgumentException();
         }
-        if (this.state == SOUND_UNINITIALIZED) {
+        if (this.state == SOUND_UNINITIALIZED || this.player == null) {
             return;
         }
-        setState(SOUND_PLAYING);
-        // Without a live audio sink attached yet, complete playback cleanly.
-        if (loop > 0) {
+        try {
+            if (this.player.getState() == Player.STARTED) {
+                this.player.stop();
+            }
+            this.player.setMediaTime(0L);
+            this.player.setLoopCount(loop == 0 ? -1 : loop);
+            applyGain();
+            this.player.start();
+            setState(SOUND_PLAYING);
+        } catch (MediaException ignored) {
+            setState(SOUND_STOPPED);
+        } catch (IllegalStateException ignored) {
             setState(SOUND_STOPPED);
         }
     }
 
     public void stop() {
         if (this.state == SOUND_PLAYING) {
+            if (this.player != null) {
+                try {
+                    this.player.stop();
+                } catch (MediaException ignored) {
+                } catch (IllegalStateException ignored) {
+                }
+            }
             setState(SOUND_STOPPED);
         }
     }
 
     public void resume() {
-        if (this.state == SOUND_STOPPED) {
-            setState(SOUND_PLAYING);
+        if (this.state == SOUND_STOPPED && this.player != null) {
+            try {
+                applyGain();
+                this.player.start();
+                setState(SOUND_PLAYING);
+            } catch (MediaException ignored) {
+            } catch (IllegalStateException ignored) {
+            }
         }
     }
 
     public void release() {
+        closeCurrentPlayer();
         if (this.state != SOUND_UNINITIALIZED) {
             setState(SOUND_UNINITIALIZED);
         }
@@ -92,6 +128,7 @@ public class Sound {
         } else {
             this.gain = gain;
         }
+        applyGain();
     }
 
     public void setSoundListener(SoundListener listener) {
@@ -106,6 +143,62 @@ public class Sound {
         return new int[] { FORMAT_TONE, FORMAT_WAV };
     }
 
+    void onPlayerUpdate(Player source, String event) {
+        if (source != this.player) {
+            return;
+        }
+        if (PlayerListener.END_OF_MEDIA.equals(event) && source.getState() != Player.STARTED) {
+            setState(SOUND_STOPPED);
+        }
+    }
+
+    private void attachPlayer(Player created) {
+        this.player = created;
+        if (created == null) {
+            return;
+        }
+        if (this.playerListener == null) {
+            this.playerListener = new SoundPlayerListener(this);
+        }
+        try {
+            created.addPlayerListener(this.playerListener);
+            created.realize();
+            created.prefetch();
+            applyGain();
+        } catch (MediaException ignored) {
+        } catch (IllegalStateException ignored) {
+        }
+    }
+
+    private void closeCurrentPlayer() {
+        Player old = this.player;
+        this.player = null;
+        if (old != null) {
+            try {
+                if (this.playerListener != null) {
+                    old.removePlayerListener(this.playerListener);
+                }
+                old.close();
+            } catch (IllegalStateException ignored) {
+            }
+        }
+    }
+
+    private void applyGain() {
+        Player current = this.player;
+        if (current == null || current.getState() < Player.REALIZED) {
+            return;
+        }
+        try {
+            VolumeControl vc = (VolumeControl) current.getControl("VolumeControl");
+            if (vc != null) {
+                int level = (this.gain * 100 + 127) / 255;
+                vc.setLevel(level);
+            }
+        } catch (IllegalStateException ignored) {
+        }
+    }
+
     private void setState(int next) {
         if (this.state != next) {
             this.state = next;
@@ -115,4 +208,7 @@ public class Sound {
             }
         }
     }
+
+    private static native Player nativeCreateFreqPlayer(int freq, long duration);
+    private static native Player nativeCreateDataPlayer(byte[] data, int type);
 }

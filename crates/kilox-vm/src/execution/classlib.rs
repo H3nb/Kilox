@@ -100,6 +100,17 @@ fn enqueue_references(
         if !normalized.is_empty() && seen.insert(normalized.to_vec()) {
             worklist.push_back(normalized.to_vec());
         }
+        if normalized == b"javax/microedition/media/control/ToneControl" {
+            let impl_name = b"javax/microedition/media/control/KiloxToneControl";
+            if seen.insert(impl_name.to_vec()) {
+                worklist.push_back(impl_name.to_vec());
+            }
+        } else if normalized == b"javax/microedition/media/TimeBase" {
+            let impl_name = b"javax/microedition/media/KiloxTimeBase";
+            if seen.insert(impl_name.to_vec()) {
+                worklist.push_back(impl_name.to_vec());
+            }
+        }
     };
 
     let mut string_literals: Vec<&[u8]> = Vec::new();

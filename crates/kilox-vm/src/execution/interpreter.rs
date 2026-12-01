@@ -2317,7 +2317,10 @@ impl IntMachine {
             );
         }
         if let Op::Form(call) = instruction.op {
-            return self.step_form(current, call, instruction.pc, owns_monitor);
+            let services = scheduler
+                .as_ref()
+                .and_then(|context| context.session_services.as_deref());
+            return self.step_form(current, call, instruction.pc, owns_monitor, services);
         }
         if matches!(
             instruction.op,

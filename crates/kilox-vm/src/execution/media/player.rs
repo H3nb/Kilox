@@ -1,40 +1,60 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP Player clock and recoverable PCM state.
 
-use super::{events::Events, midi::MidiClip, wave::Clip, *};
+use super::{events::Events, midi::MidiClip, mp3::Mp3Clip, wave::Clip, *};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::execution) enum MediaClip {
     Wave(Clip),
+    Amr(Clip),
+    ToneSequence(Clip),
     Midi(MidiClip),
+    Mp3(Mp3Clip),
 }
 
 impl MediaClip {
     pub fn duration(&self) -> u64 {
         match self {
-            Self::Wave(clip) => clip.duration(),
+            Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.duration(),
             Self::Midi(clip) => clip.duration(),
+            Self::Mp3(clip) => clip.duration(),
         }
     }
 
     pub fn audio_bytes(&self) -> usize {
         match self {
-            Self::Wave(clip) => clip.samples.len() * 2,
+            Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.samples.len() * 2,
             Self::Midi(clip) => clip.bytes.len(),
+            Self::Mp3(clip) => clip.bytes.len(),
         }
     }
 
     pub fn content_type(&self) -> &'static str {
         match self {
             Self::Wave(_) => super::WAV,
+            Self::Amr(_) => super::AMR,
+            Self::ToneSequence(_) => super::TONE_SEQ,
             Self::Midi(_) => super::MIDI,
+            Self::Mp3(_) => super::MP3,
         }
+    }
+
+    pub fn pcm_clip(&self) -> Option<&Clip> {
+        match self {
+            Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => Some(clip),
+            Self::Midi(_) | Self::Mp3(_) => None,
+        }
+    }
+
+    pub fn is_tone_sequence(&self) -> bool {
+        matches!(self, Self::ToneSequence(_))
     }
 
     pub fn valid(&self) -> bool {
         match self {
-            Self::Wave(clip) => clip.valid(),
+            Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.valid(),
             Self::Midi(clip) => clip.valid(),
+            Self::Mp3(clip) => clip.valid(),
         }
     }
 }

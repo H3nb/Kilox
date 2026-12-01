@@ -334,14 +334,31 @@ impl KiloxEngine {
             .map(|voice| MidiVoiceInput {
                 handle: voice.player.logical_id(),
                 smf_bytes: voice.smf_bytes,
+                content_hash: voice.content_hash,
                 position_nanos: voice.position_nanos,
                 duration_nanos: voice.duration_nanos,
                 remaining_passes: voice.remaining_passes,
                 volume: voice.volume,
             })
             .collect();
-        let active = !pcm.is_empty() || !midi.is_empty();
-        self.mixer.sync_voices(&pcm, &midi);
+        let mp3: Vec<kilox_audio::Mp3VoiceInput<'_>> = self
+            .runtime
+            .session()
+            .playing_mp3()
+            .map(|voice| kilox_audio::Mp3VoiceInput {
+                handle: voice.player.logical_id(),
+                mp3_bytes: voice.mp3_bytes,
+                content_hash: voice.content_hash,
+                sample_rate_hz: voice.sample_rate_hz,
+                channels: voice.channels,
+                position_nanos: voice.position_nanos,
+                duration_nanos: voice.duration_nanos,
+                remaining_passes: voice.remaining_passes,
+                volume: voice.volume,
+            })
+            .collect();
+        let active = !pcm.is_empty() || !midi.is_empty() || !mp3.is_empty();
+        self.mixer.sync_all_voices(&pcm, &midi, &mp3);
         active
     }
 }

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use kilox::session::MidletRuntime;
-use kilox_audio::{AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, SoundBank};
+use kilox_audio::{
+    AudioMixer, AudioRenderer, MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput, SoundBank,
+};
 
 use crate::config::RunConfig;
 use crate::save::data_root_dir;
@@ -94,14 +96,28 @@ impl DesktopAudio {
             .map(|voice| MidiVoiceInput {
                 handle: voice.player.logical_id(),
                 smf_bytes: voice.smf_bytes,
+                content_hash: voice.content_hash,
                 position_nanos: voice.position_nanos,
                 duration_nanos: voice.duration_nanos,
                 remaining_passes: voice.remaining_passes,
                 volume: voice.volume,
             });
+        let mp3_iter = runtime.session().playing_mp3().map(|voice| Mp3VoiceInput {
+            handle: voice.player.logical_id(),
+            mp3_bytes: voice.mp3_bytes,
+            content_hash: voice.content_hash,
+            sample_rate_hz: voice.sample_rate_hz,
+            channels: voice.channels,
+            position_nanos: voice.position_nanos,
+            duration_nanos: voice.duration_nanos,
+            remaining_passes: voice.remaining_passes,
+            volume: voice.volume,
+        });
         let pcm = InlineVoices::collect(pcm_iter);
         let midi = InlineVoices::collect(midi_iter);
-        self.mixer.sync_voices(pcm.as_slice(), midi.as_slice());
+        let mp3 = InlineVoices::collect(mp3_iter);
+        self.mixer
+            .sync_all_voices(pcm.as_slice(), midi.as_slice(), mp3.as_slice());
     }
 }
 

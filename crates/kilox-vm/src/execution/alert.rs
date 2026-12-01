@@ -221,6 +221,7 @@ impl IntMachine {
         call: Call,
         receiver: ObjectId,
         args: &[Value],
+        services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Option<Value>, LcduiFault> {
         match call {
             Call::AlertInit | Call::AlertInitContents => {
@@ -321,6 +322,20 @@ impl IntMachine {
                 ) {
                     return Err(ExecutionError::UnsupportedClassOperation.into());
                 }
+                if media::uses(&self.program) {
+                    if let Some(now) = services.map(SessionServiceHandler::now_nanos) {
+                        // Distinct short alert tones keyed by AlertType platform ObjectId (2..=6).
+                        let (note, duration_ms) = match receiver.0 {
+                            2 => (84, 220), // ALARM
+                            3 => (76, 120), // CONFIRMATION
+                            4 => (52, 240), // ERROR
+                            5 => (72, 110), // INFO
+                            6 => (64, 180), // WARNING
+                            _ => (72, 120),
+                        };
+                        let _ = self.play_tone(note, duration_ms, 65, now);
+                    }
+                }
                 Ok(Some(Value::Int(1)))
             }
             _ => unreachable!("non-Alert form binding"),
@@ -340,6 +355,7 @@ pub(super) fn allocation_need(
             .checked_sub(2)
             .and_then(|index| frame.stack.get(index)),
         Call::AlertSetImage => frame.stack.last(),
+        Call::AlertTypePlaySound => return gc::AllocationNeed::Audio(16_000 * 2 * 250 / 1_000),
         _ => return gc::AllocationNeed::Object,
     };
     let Some(Value::Object(id)) = value else {

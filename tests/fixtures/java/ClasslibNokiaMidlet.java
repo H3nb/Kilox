@@ -64,14 +64,18 @@ public class ClasslibNokiaMidlet extends MIDlet {
                 ok = 0;
             }
 
-            // Verify Nokia Sound state machine
+            // Verify live Nokia Sound playback state machine
             Sound snd = new Sound(440, 100L);
             if (snd.getState() != Sound.SOUND_STOPPED || Sound.getConcurrentSoundCount(Sound.FORMAT_TONE) != 1) {
                 ok = 0;
             }
             snd.setGain(128);
             snd.play(1);
-            if (snd.getGain() != 128 || snd.getState() != Sound.SOUND_STOPPED) {
+            if (snd.getGain() != 128 || snd.getState() != Sound.SOUND_PLAYING) {
+                ok = 0;
+            }
+            snd.stop();
+            if (snd.getState() != Sound.SOUND_STOPPED) {
                 ok = 0;
             }
 

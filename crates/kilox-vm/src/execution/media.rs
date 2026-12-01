@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP audio Player bindings and guest-owned playback state.
 
+mod amr;
 mod events;
 mod midi;
+mod mp3;
+mod ota;
 mod player;
 mod stream;
+mod tone;
 mod wave;
 
 use super::{byte_io::integer, *};
@@ -29,7 +33,14 @@ const VOLUME: ClassId = ClassId::VolumeControl;
 const MEDIA_ERROR: ClassId = ClassId::MediaException;
 const WAV: &str = "audio/x-wav";
 const MIDI: &str = "audio/midi";
+const AMR: &str = "audio/amr";
+const MP3: &str = "audio/mpeg";
+const TONE_SEQ: &str = "audio/x-tone-seq";
 const LOCATOR: &str = "resource";
+const DEVICE_LOCATOR: &str = "device";
+const TONE_DEVICE_LOCATOR: &str = "device://tone";
+const KILOX_TONE_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxToneControl";
+const KILOX_TIME_BASE: &[u8] = b"javax/microedition/media/KiloxTimeBase";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
@@ -264,8 +275,25 @@ pub(super) fn referenced(classes: &[ClassFile<'_>]) -> bool {
             b"javax/microedition/media/MediaException",
             b"javax/microedition/media/Controllable",
             b"javax/microedition/media/control/VolumeControl",
+            b"javax/microedition/media/control/ToneControl",
         ],
-    )
+    ) || alert_play_sound_referenced(classes)
+}
+
+fn alert_play_sound_referenced(classes: &[ClassFile<'_>]) -> bool {
+    classes.iter().any(|class| {
+        class.constant_pool.iter().any(|constant| match constant {
+            Constant::NameAndType {
+                name_index,
+                descriptor_index,
+            } => {
+                class.utf8_bytes(*name_index) == Some(b"playSound")
+                    && class.utf8_bytes(*descriptor_index)
+                        == Some(b"(Ljavax/microedition/lcdui/Display;)Z")
+            }
+            _ => false,
+        })
+    })
 }
 
 pub(super) fn uses(program: &IntProgram) -> bool {
@@ -546,24 +574,77 @@ pub(super) fn enqueue(
 enum MediaFormat {
     Wave,
     Midi,
+    Amr,
+    Mp3,
+    ToneSeq,
 }
 
-const TONE_SAMPLE_RATE: u32 = 16_000;
-const MAX_TONE_MS: i32 = 4_000;
-
-fn tone_sample_count(duration_ms: i32) -> usize {
-    if duration_ms <= 0 {
-        return 0;
+fn mime_base_units(text: &JavaString) -> &[u16] {
+    let units = text.as_units();
+    let end = units
+        .iter()
+        .position(|&u| u == u16::from(b';'))
+        .unwrap_or(units.len());
+    let mut slice = &units[..end];
+    while let Some((&first, rest)) = slice.split_first() {
+        if u8::try_from(first).is_ok_and(|b| b.is_ascii_whitespace()) {
+            slice = rest;
+        } else {
+            break;
+        }
     }
-    let clamped = duration_ms.min(MAX_TONE_MS) as usize;
-    ((clamped * TONE_SAMPLE_RATE as usize) / 1_000).max(1)
+    while let Some((&last, rest)) = slice.split_last() {
+        if u8::try_from(last).is_ok_and(|b| b.is_ascii_whitespace()) {
+            slice = rest;
+        } else {
+            break;
+        }
+    }
+    slice
+}
+
+fn units_match_ascii_case(units: &[u16], ascii: &str) -> bool {
+    units.len() == ascii.len()
+        && units.iter().zip(ascii.bytes()).all(|(&unit, byte)| {
+            u8::try_from(unit).is_ok_and(|unit| unit.eq_ignore_ascii_case(&byte))
+        })
 }
 
 fn midi_type(text: &JavaString) -> bool {
-    text_matches_ascii_case(text, MIDI)
-        || text_matches_ascii_case(text, "audio/x-midi")
-        || text_matches_ascii_case(text, "audio/sp-midi")
-        || text_matches_ascii_case(text, "audio/mid")
+    let base = mime_base_units(text);
+    units_match_ascii_case(base, MIDI)
+        || units_match_ascii_case(base, "audio/x-midi")
+        || units_match_ascii_case(base, "audio/sp-midi")
+        || units_match_ascii_case(base, "audio/mid")
+        || units_match_ascii_case(base, "audio/x-mid")
+}
+
+fn wav_type(text: &JavaString) -> bool {
+    let base = mime_base_units(text);
+    units_match_ascii_case(base, WAV)
+        || units_match_ascii_case(base, "audio/wav")
+        || units_match_ascii_case(base, "audio/wave")
+        || units_match_ascii_case(base, "audio/x-pn-wav")
+        || units_match_ascii_case(base, "audio/vnd.wave")
+}
+
+fn amr_type(text: &JavaString) -> bool {
+    let base = mime_base_units(text);
+    units_match_ascii_case(base, AMR)
+        || units_match_ascii_case(base, "audio/amr-nb")
+        || units_match_ascii_case(base, "audio/x-amr")
+}
+
+fn mp3_type(text: &JavaString) -> bool {
+    let base = mime_base_units(text);
+    units_match_ascii_case(base, MP3)
+        || units_match_ascii_case(base, "audio/mp3")
+        || units_match_ascii_case(base, "audio/x-mp3")
+        || units_match_ascii_case(base, "audio/x-mpeg")
+}
+
+fn tone_seq_type(text: &JavaString) -> bool {
+    units_match_ascii_case(mime_base_units(text), TONE_SEQ)
 }
 
 const INVALID: StringFault = StringFault::Guest(ClassId::IllegalArgumentException);
@@ -572,21 +653,6 @@ const UNSUPPORTED: StringFault = StringFault::Guest(MEDIA_ERROR);
 
 fn text_matches(text: &JavaString, ascii: &str) -> bool {
     text.as_units().iter().copied().eq(ascii.encode_utf16())
-}
-
-fn text_matches_ascii_case(text: &JavaString, ascii: &str) -> bool {
-    text.as_units().len() == ascii.len()
-        && text
-            .as_units()
-            .iter()
-            .zip(ascii.bytes())
-            .all(|(&unit, byte)| {
-                u8::try_from(unit).is_ok_and(|unit| unit.eq_ignore_ascii_case(&byte))
-            })
-}
-
-fn wav_type(text: &JavaString) -> bool {
-    text_matches_ascii_case(text, WAV) || text_matches_ascii_case(text, "audio/wav")
 }
 
 fn get(objects: &[ObjectRecord], id: ObjectId) -> Option<&Player> {
@@ -657,6 +723,22 @@ pub struct PlayingAudio<'a> {
 pub struct PlayingMidi<'a> {
     pub player: HostObjectHandle,
     pub smf_bytes: &'a [u8],
+    pub content_hash: u64,
+    pub position_nanos: u64,
+    pub duration_nanos: u64,
+    /// Remaining passes, including the current one. -1 means looping indefinitely.
+    pub remaining_passes: i32,
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+}
+
+/// Active compressed MPEG audio (MP3/MP2/MP1) stream and clock position on the session clock.
+pub struct PlayingMp3<'a> {
+    pub player: HostObjectHandle,
+    pub mp3_bytes: &'a [u8],
+    pub content_hash: u64,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
     pub position_nanos: u64,
     pub duration_nanos: u64,
     /// Remaining passes, including the current one. -1 means looping indefinitely.
@@ -812,9 +894,11 @@ impl SchedulerMachine {
                 return None;
             };
             let (position, remaining_passes, active) = player.project(now);
-            let Some(MediaClip::Wave(clip)) = player.clip.as_ref().filter(|_| active) else {
-                return None;
-            };
+            let clip = player
+                .clip
+                .as_ref()
+                .filter(|_| active)
+                .and_then(MediaClip::pcm_clip)?;
             Some(PlayingAudio {
                 player: self.engine.host_handle(id),
                 sample_rate_hz: clip.rate,
@@ -840,8 +924,33 @@ impl SchedulerMachine {
             Some(PlayingMidi {
                 player: self.engine.host_handle(id),
                 smf_bytes: &midi.bytes,
+                content_hash: midi.fnv64,
                 position_nanos,
                 duration_nanos: midi.duration_nanos,
+                remaining_passes,
+                volume: if player.muted { 0 } else { player.volume },
+            })
+        })
+    }
+
+    pub fn playing_mp3(&self, now: u64) -> impl Iterator<Item = PlayingMp3<'_>> {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (position_nanos, remaining_passes, active) = player.project(now);
+            let Some(MediaClip::Mp3(mp3)) = player.clip.as_ref().filter(|_| active) else {
+                return None;
+            };
+            Some(PlayingMp3 {
+                player: self.engine.host_handle(id),
+                mp3_bytes: &mp3.bytes,
+                content_hash: mp3.fnv64,
+                sample_rate_hz: mp3.sample_rate_hz,
+                channels: mp3.channels,
+                position_nanos,
+                duration_nanos: mp3.duration_nanos,
                 remaining_passes,
                 volume: if player.muted { 0 } else { player.volume },
             })
@@ -922,72 +1031,50 @@ pub(super) fn allocation_need(
                 .and_then(|idx| frame.stack.get(idx))
                 .copied()
                 .map_or(0, integer);
-            gc::AllocationNeed::Audio(tone_sample_count(duration).saturating_mul(2))
+            gc::AllocationNeed::Audio(tone::tone_sample_count(duration).saturating_mul(2))
         }
         Call::CreateLocator => {
             let size = frame
                 .stack
                 .last()
-                .and_then(|value| machine.locator_path(*value).ok())
-                .and_then(|path| services?.resource_size(&path))
+                .and_then(|value| match machine.parse_locator(*value).ok()? {
+                    ParsedLocator::Resource(path) => services?.resource_size(&path),
+                    ParsedLocator::ToneDevice => Some(16),
+                })
                 .unwrap_or(0);
             gc::AllocationNeed::Audio(size.saturating_mul(2))
         }
-        Call::ContentType => gc::AllocationNeed::String(WAV.len().max(MIDI.len()) * 2),
+        Call::ContentType => gc::AllocationNeed::String(TONE_SEQ.len() * 2),
         Call::ContentTypes => gc::AllocationNeed::ArrayBatch {
+            objects: 6,
+            bytes: ArrayKind::Reference.element_bytes() * 5,
+        },
+        Call::Protocols => gc::AllocationNeed::ArrayBatch {
             objects: 3,
             bytes: ArrayKind::Reference.element_bytes() * 2,
         },
-        Call::Protocols => gc::AllocationNeed::ArrayBatch {
+        Call::GetControls => gc::AllocationNeed::ArrayBatch {
             objects: 2,
-            bytes: ArrayKind::Reference.element_bytes(),
+            bytes: ArrayKind::Reference.element_bytes() * 2,
         },
         _ => gc::AllocationNeed::Object,
     }
 }
 
+enum ParsedLocator {
+    Resource(String),
+    ToneDevice,
+}
+
 impl IntMachine {
-    fn install_player(
+    fn install_clip(
         &mut self,
-        bytes: &[u8],
-        expected: Option<MediaFormat>,
+        clip: MediaClip,
         source: Option<ObjectId>,
     ) -> Result<Value, StringFault> {
         if self.objects.len() >= self.heap_limits.object_records {
             return Err(ExecutionError::ObjectLimitExceeded.into());
         }
-        let detected = match expected {
-            Some(format) => Some(format),
-            None if bytes.starts_with(b"RIFF") => Some(MediaFormat::Wave),
-            None if bytes.starts_with(b"MThd") => Some(MediaFormat::Midi),
-            None => None,
-        };
-        let clip = match detected {
-            Some(MediaFormat::Wave) => {
-                MediaClip::Wave(wave::decode(bytes).map_err(|reason| match reason {
-                    wave::WaveError::Invalid => UNSUPPORTED,
-                    wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-                })?)
-            }
-            Some(MediaFormat::Midi) => {
-                MediaClip::Midi(midi::decode(bytes).map_err(|reason| match reason {
-                    midi::MidiError::Invalid => UNSUPPORTED,
-                    midi::MidiError::AllocationFailed => ExecutionError::AllocationFailed.into(),
-                })?)
-            }
-            None => {
-                if let Ok(clip) = wave::decode(bytes) {
-                    MediaClip::Wave(clip)
-                } else {
-                    MediaClip::Midi(midi::decode(bytes).map_err(|reason| match reason {
-                        midi::MidiError::Invalid => UNSUPPORTED,
-                        midi::MidiError::AllocationFailed => {
-                            ExecutionError::AllocationFailed.into()
-                        }
-                    })?)
-                }
-            }
-        };
         if audio_bytes_for_players(&self.objects, &self.player_objects)
             .saturating_add(clip.audio_bytes())
             > wave::MAX_PCM_BYTES
@@ -1009,7 +1096,59 @@ impl IntMachine {
         Ok(Value::Object(id))
     }
 
-    fn play_tone(
+    fn install_player(
+        &mut self,
+        bytes: &[u8],
+        expected: Option<MediaFormat>,
+        source: Option<ObjectId>,
+    ) -> Result<Value, StringFault> {
+        let map_wave_err = |reason| match reason {
+            wave::WaveError::Invalid => UNSUPPORTED,
+            wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        };
+        let map_midi_err = |reason| match reason {
+            midi::MidiError::Invalid => UNSUPPORTED,
+            midi::MidiError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        };
+        let map_mp3_err = |reason| match reason {
+            mp3::Mp3Error::Invalid => UNSUPPORTED,
+            mp3::Mp3Error::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        };
+        let detected = match expected {
+            Some(format) => Some(format),
+            None if bytes.starts_with(b"RIFF") => Some(MediaFormat::Wave),
+            None if bytes.starts_with(b"MThd") => Some(MediaFormat::Midi),
+            None if amr::is_amr_nb(bytes) => Some(MediaFormat::Amr),
+            None if mp3::looks_like_mp3(bytes) => Some(MediaFormat::Mp3),
+            None => None,
+        };
+        let clip = match detected {
+            Some(MediaFormat::Wave) => MediaClip::Wave(wave::decode(bytes).map_err(map_wave_err)?),
+            Some(MediaFormat::Midi) => MediaClip::Midi(midi::decode(bytes).map_err(map_midi_err)?),
+            Some(MediaFormat::Amr) => MediaClip::Amr(amr::decode(bytes).map_err(map_wave_err)?),
+            Some(MediaFormat::Mp3) => MediaClip::Mp3(mp3::decode(bytes).map_err(map_mp3_err)?),
+            Some(MediaFormat::ToneSeq) => {
+                let signed: Vec<i8> = bytes.iter().map(|&b| b as i8).collect();
+                MediaClip::ToneSequence(tone::decode_sequence(&signed).map_err(map_wave_err)?)
+            }
+            None => {
+                if let Ok(clip) = wave::decode(bytes) {
+                    MediaClip::Wave(clip)
+                } else if let Ok(clip) = midi::decode(bytes) {
+                    MediaClip::Midi(clip)
+                } else if let Ok(clip) = amr::decode(bytes) {
+                    MediaClip::Amr(clip)
+                } else if let Ok(clip) = mp3::decode(bytes) {
+                    MediaClip::Mp3(clip)
+                } else {
+                    return Err(UNSUPPORTED);
+                }
+            }
+        };
+        self.install_clip(clip, source)
+    }
+
+    pub(super) fn play_tone(
         &mut self,
         note: i32,
         duration_ms: i32,
@@ -1023,76 +1162,130 @@ impl IntMachine {
         if clamped_volume == 0 {
             return Ok(());
         }
-        let sample_count = tone_sample_count(duration_ms);
-        let needed_bytes = sample_count.saturating_mul(2);
-        if self.objects.len() >= self.heap_limits.object_records {
-            return Err(ExecutionError::ObjectLimitExceeded.into());
-        }
-        if audio_bytes_for_players(&self.objects, &self.player_objects).saturating_add(needed_bytes)
-            > wave::MAX_PCM_BYTES
-        {
-            return Err(UNSUPPORTED);
-        }
-        self.objects
-            .try_reserve(1)
-            .map_err(|_| ExecutionError::AllocationFailed)?;
-        let freq_hz = 440.0 * 2.0_f64.powf((f64::from(note) - 69.0) / 12.0);
-        let fade_samples = (TONE_SAMPLE_RATE as usize / 200)
-            .max(1)
-            .min(sample_count / 2);
-        let mut samples = Vec::new();
-        samples
-            .try_reserve_exact(sample_count)
-            .map_err(|_| ExecutionError::AllocationFailed)?;
-        for index in 0..sample_count {
-            let phase = (index as f64) * freq_hz / f64::from(TONE_SAMPLE_RATE);
-            let wave = (2.0 * std::f64::consts::PI * phase).sin();
-            let env = if fade_samples == 0 {
-                1.0
-            } else if index < fade_samples {
-                index as f64 / fade_samples as f64
-            } else if sample_count - 1 - index < fade_samples {
-                (sample_count - 1 - index) as f64 / fade_samples as f64
-            } else {
-                1.0
-            };
-            samples.push((wave * env * 19_000.0) as i16);
-        }
-        let clip = MediaClip::Wave(wave::Clip {
-            rate: TONE_SAMPLE_RATE,
-            channels: 1,
-            samples: samples.into_boxed_slice(),
-        });
-        let id = self.available_object_id()?;
-        let mut player = Player::new(clip, None);
+        let clip =
+            tone::synthesize_midi_note(note, duration_ms).map_err(|reason| match reason {
+                wave::WaveError::Invalid => INVALID,
+                wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+            })?;
+        let Value::Object(id) = self.install_clip(MediaClip::Wave(clip), None)? else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let player = player_mut(&mut self.objects, id);
         player.volume = clamped_volume;
         player.start(now);
-        self.push_non_user_object(ObjectRecord {
-            id,
-            class: PCM,
-            construction_complete: true,
-            throwable_trace: None,
-            body: ObjectBody::Player(player),
-        });
-        self.player_objects.push(id);
         Ok(())
     }
 
-    fn locator_path(&self, value: Value) -> Result<String, StringFault> {
+    pub(super) fn create_nokia_freq_player(
+        &mut self,
+        freq_hz: i32,
+        duration_ms: i64,
+    ) -> Result<Value, StringFault> {
+        let clip =
+            tone::synthesize_frequency_tone(freq_hz, duration_ms).map_err(
+                |reason| match reason {
+                    wave::WaveError::Invalid => INVALID,
+                    wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+                },
+            )?;
+        self.install_clip(MediaClip::Wave(clip), None)
+    }
+
+    pub(super) fn create_nokia_data_player(
+        &mut self,
+        bytes: &[u8],
+        format_type: i32,
+    ) -> Result<Value, StringFault> {
+        let clip = match format_type {
+            // Sound.FORMAT_TONE (1): Nokia Smart Messaging OTA ringtone
+            1 => ota::decode(bytes).map_err(|reason| match reason {
+                wave::WaveError::Invalid => INVALID,
+                wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+            })?,
+            // Sound.FORMAT_WAV (5): RIFF/WAVE (PCM, IMA ADPCM, A-law, mu-law, float)
+            5 => wave::decode(bytes).map_err(|reason| match reason {
+                wave::WaveError::Invalid => INVALID,
+                wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+            })?,
+            _ => return Err(INVALID),
+        };
+        self.install_clip(MediaClip::Wave(clip), None)
+    }
+
+    pub(super) fn set_tone_sequence(
+        &mut self,
+        player_id: ObjectId,
+        sequence: &[i8],
+    ) -> Result<(), StringFault> {
+        let state = get(&self.objects, player_id).ok_or(ExecutionError::InvalidHeapState)?;
+        if !matches!(state.phase, Phase::Unrealized | Phase::Realized) {
+            return Err(WRONG_STATE);
+        }
+        if !state.clip.as_ref().is_some_and(MediaClip::is_tone_sequence) {
+            return Err(WRONG_STATE);
+        }
+        let old_bytes = state.clip.as_ref().map_or(0, MediaClip::audio_bytes);
+        let clip = tone::decode_sequence(sequence).map_err(|reason| match reason {
+            wave::WaveError::Invalid => INVALID,
+            wave::WaveError::AllocationFailed => ExecutionError::AllocationFailed.into(),
+        })?;
+        let next_clip = MediaClip::ToneSequence(clip);
+        let total_after = audio_bytes_for_players(&self.objects, &self.player_objects)
+            .saturating_sub(old_bytes)
+            .saturating_add(next_clip.audio_bytes());
+        if total_after > wave::MAX_PCM_BYTES {
+            return Err(INVALID);
+        }
+        let player = player_mut(&mut self.objects, player_id);
+        player.clip = Some(next_clip);
+        player.position = 0;
+        Ok(())
+    }
+
+    fn allocate_companion_instance(
+        &mut self,
+        class_name: &[u8],
+        fields: Vec<Value>,
+    ) -> Result<Option<ObjectId>, StringFault> {
+        let Some(class_id) = self.program.class_environment.id_for_name(class_name) else {
+            return Ok(None);
+        };
+        let id = self.allocate_object(class_id)?;
+        let Some(record) = heap_object_mut(&mut self.objects, id) else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let ObjectBody::Instance(ref mut slots) = record.body else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        if slots.len() != fields.len() {
+            return Err(ExecutionError::InvalidHeapState.into());
+        }
+        slots.copy_from_slice(&fields);
+        record.construction_complete = true;
+        self.advance_incomplete_scan_after_complete(id);
+        Ok(Some(id))
+    }
+
+    fn parse_locator(&self, value: Value) -> Result<ParsedLocator, StringFault> {
         if value == Value::Null {
             return Err(INVALID);
         }
         let locator =
             String::from_utf16(self.string_value(value)?.as_units()).map_err(|_| UNSUPPORTED)?;
-        let path = locator
+        if locator.eq_ignore_ascii_case(TONE_DEVICE_LOCATOR) {
+            return Ok(ParsedLocator::ToneDevice);
+        }
+        let raw_path = locator
             .strip_prefix("resource:/")
-            .filter(|path| {
-                !path.is_empty()
-                    && !path.ends_with(".class")
-                    && path.len() <= crate::archive::MAX_NAME_BYTES
-            })
-            .ok_or(UNSUPPORTED)?;
-        Ok(path.to_owned())
+            .ok_or(UNSUPPORTED)?
+            .trim_start_matches('/');
+        if raw_path.is_empty()
+            || raw_path.ends_with(".class")
+            || raw_path.len() > crate::archive::MAX_NAME_BYTES
+        {
+            return Err(UNSUPPORTED);
+        }
+        Ok(ParsedLocator::Resource(raw_path.to_owned()))
     }
 
     fn query_media(&mut self, call: Call, value: Value) -> Result<Value, StringFault> {
@@ -1102,12 +1295,22 @@ impl IntMachine {
             Some(self.string_value(value)?)
         };
         let results: &[&str] = match call {
-            Call::ContentTypes if argument.is_none_or(|arg| text_matches(arg, LOCATOR)) => {
+            Call::ContentTypes if argument.is_none() => &[WAV, MIDI, AMR, MP3, TONE_SEQ],
+            Call::ContentTypes if argument.is_some_and(|arg| text_matches(arg, LOCATOR)) => {
                 &[WAV, MIDI]
             }
-            Call::Protocols if argument.is_none_or(|arg| wav_type(arg) || midi_type(arg)) => {
+            Call::ContentTypes if argument.is_some_and(|arg| text_matches(arg, DEVICE_LOCATOR)) => {
+                &[TONE_SEQ]
+            }
+            Call::Protocols if argument.is_none() => &[LOCATOR, DEVICE_LOCATOR],
+            Call::Protocols
+                if argument.is_some_and(|arg| {
+                    wav_type(arg) || midi_type(arg) || amr_type(arg) || mp3_type(arg)
+                }) =>
+            {
                 &[LOCATOR]
             }
+            Call::Protocols if argument.is_some_and(tone_seq_type) => &[DEVICE_LOCATOR, LOCATOR],
             Call::ContentTypes | Call::Protocols => &[],
             _ => unreachable!("capability query"),
         };
@@ -1171,22 +1374,41 @@ impl IntMachine {
                 if argument == Value::Null {
                     return Err(INVALID);
                 }
+                let is_tone = state.clip.as_ref().is_some_and(MediaClip::is_tone_sequence);
                 let name = self.string_value(argument)?;
-                let supported = text_matches(name, "VolumeControl")
+                let is_volume = text_matches(name, "VolumeControl")
                     || text_matches(name, "javax.microedition.media.control.VolumeControl");
-                return Ok(Some(if supported {
-                    Value::Object(receiver)
-                } else {
-                    Value::Null
-                }));
+                if is_volume {
+                    return Ok(Some(Value::Object(receiver)));
+                }
+                let wants_tone = text_matches(name, "ToneControl")
+                    || text_matches(name, "javax.microedition.media.control.ToneControl");
+                if is_tone && wants_tone {
+                    let ctrl = self.allocate_companion_instance(
+                        KILOX_TONE_CONTROL,
+                        vec![Value::Object(receiver)],
+                    )?;
+                    return Ok(Some(ctrl.map_or(Value::Null, Value::Object)));
+                }
+                return Ok(Some(Value::Null));
             }
             Call::GetControls => {
+                let is_tone = state.clip.as_ref().is_some_and(MediaClip::is_tone_sequence);
+                let tone_ctrl = if is_tone {
+                    self.allocate_companion_instance(
+                        KILOX_TONE_CONTROL,
+                        vec![Value::Object(receiver)],
+                    )?
+                } else {
+                    None
+                };
                 let class = self
                     .program
                     .class_environment
                     .reference_array_of(CONTROL)
                     .expect("Control[]");
-                let id = self.allocate_array(class, 1)?;
+                let count = 1 + usize::from(tone_ctrl.is_some());
+                let id = self.allocate_array(class, count)?;
                 let ObjectBody::ReferenceArray(values) =
                     &mut heap_object_mut(&mut self.objects, id)
                         .expect("Control[]")
@@ -1195,7 +1417,14 @@ impl IntMachine {
                     unreachable!("reference array");
                 };
                 values[0] = receiver;
+                if let Some(ctrl) = tone_ctrl {
+                    values[1] = ctrl;
+                }
                 return Ok(Some(Value::Object(id)));
+            }
+            Call::GetTimeBase => {
+                let tb = self.allocate_companion_instance(KILOX_TIME_BASE, Vec::new())?;
+                return Ok(Some(tb.map_or(Value::Null, Value::Object)));
             }
             _ => {}
         }
@@ -1292,7 +1521,6 @@ impl IntMachine {
                 }
                 None
             }
-            Call::GetTimeBase => Some(Value::Null),
             Call::SetLevel => {
                 let volume = integer(argument).clamp(0, 100);
                 if state.volume != volume {
@@ -1323,10 +1551,19 @@ impl IntMachine {
             return Ok(None);
         }
         let text = self.string_value(value)?;
+        if mime_base_units(text).is_empty() {
+            return Ok(None);
+        }
         if wav_type(text) {
             Ok(Some(MediaFormat::Wave))
         } else if midi_type(text) {
             Ok(Some(MediaFormat::Midi))
+        } else if amr_type(text) {
+            Ok(Some(MediaFormat::Amr))
+        } else if mp3_type(text) {
+            Ok(Some(MediaFormat::Mp3))
+        } else if tone_seq_type(text) {
+            Ok(Some(MediaFormat::ToneSeq))
         } else {
             Err(UNSUPPORTED)
         }
@@ -1381,21 +1618,30 @@ impl IntMachine {
                 owned.extend(bytes.iter().map(|&byte| byte as u8));
                 Some(self.install_player(&owned, expected, Some(source))?)
             }
-            Call::CreateLocator => {
-                let path = self.locator_path(args[0])?;
-                let services = services.ok_or(ExecutionError::SessionServiceUnavailable)?;
-                let bytes = services
-                    .read_resource(&path, wave::MAX_WAVE_BYTES)
-                    .map_err(|error| match error {
-                        ExecutionError::ArrayLimitExceeded => UNSUPPORTED,
-                        ExecutionError::SessionServiceRejected => {
-                            StringFault::Guest(ClassId::IoException)
-                        }
-                        _ => error.into(),
-                    })?
-                    .ok_or(StringFault::Guest(ClassId::IoException))?;
-                Some(self.install_player(&bytes, None, None)?)
-            }
+            Call::CreateLocator => match self.parse_locator(args[0])? {
+                ParsedLocator::ToneDevice => {
+                    let clip = MediaClip::ToneSequence(wave::Clip {
+                        rate: tone::TONE_SAMPLE_RATE,
+                        channels: 1,
+                        samples: Box::new([0]),
+                    });
+                    Some(self.install_clip(clip, None)?)
+                }
+                ParsedLocator::Resource(path) => {
+                    let services = services.ok_or(ExecutionError::SessionServiceUnavailable)?;
+                    let bytes = services
+                        .read_resource(&path, wave::MAX_WAVE_BYTES)
+                        .map_err(|error| match error {
+                            ExecutionError::ArrayLimitExceeded => UNSUPPORTED,
+                            ExecutionError::SessionServiceRejected => {
+                                StringFault::Guest(ClassId::IoException)
+                            }
+                            _ => error.into(),
+                        })?
+                        .ok_or(StringFault::Guest(ClassId::IoException))?;
+                    Some(self.install_player(&bytes, None, None)?)
+                }
+            },
             Call::CreateDataSource => {
                 return Err(if args[0] == Value::Null {
                     INVALID

@@ -92,6 +92,9 @@ pub(super) enum NativeId {
     MascotLoadFigure,
     MascotLoadActionTable,
     MascotDrawFigure,
+    MediaToneSetSequence,
+    NokiaSoundCreateFreq,
+    NokiaSoundCreateData,
 }
 
 impl NativeId {
@@ -210,6 +213,21 @@ impl NativeId {
             (MASCOT, b"drawBatch", b"(Ljavax/microedition/lcdui/Graphics;[F[I[I[I[I[I[B[BZ)Z") => {
                 Some(Self::MascotDraw)
             }
+            (
+                b"javax/microedition/media/control/KiloxToneControl",
+                b"nativeSetSequence",
+                b"(Ljavax/microedition/media/Player;[B)V",
+            ) => Some(Self::MediaToneSetSequence),
+            (
+                b"com/nokia/mid/sound/Sound",
+                b"nativeCreateFreqPlayer",
+                b"(IJ)Ljavax/microedition/media/Player;",
+            ) => Some(Self::NokiaSoundCreateFreq),
+            (
+                b"com/nokia/mid/sound/Sound",
+                b"nativeCreateDataPlayer",
+                b"([BI)Ljavax/microedition/media/Player;",
+            ) => Some(Self::NokiaSoundCreateData),
             _ => None,
         }
     }
@@ -233,9 +251,13 @@ impl NativeId {
             | Self::M3gClear
             | Self::M3gSyncTexture
             | Self::M3gDrawBatch
-            | Self::GlesDownsample => None,
+            | Self::GlesDownsample
+            | Self::MediaToneSetSequence => None,
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
+            Self::NokiaSoundCreateFreq | Self::NokiaSoundCreateData => {
+                Some(ValueType::Reference(ClassId::Player))
+            }
             Self::M3gZlibInflate => Some(ValueType::Reference(ClassId::ByteArray)),
             Self::MascotLoadFigure | Self::MascotLoadActionTable => {
                 Some(ValueType::Reference(ClassId::IntArray))
@@ -441,7 +463,78 @@ pub(super) fn invoke(
         NativeId::M3gSyncTexture => m3g::sync_texture(machine, frame_index),
         NativeId::M3gDrawBatch => m3g::draw_batch(machine, frame_index),
         NativeId::M3gZlibInflate => m3g::zlib_inflate(machine, frame_index),
+        NativeId::MediaToneSetSequence => invoke_tone_set_sequence(machine, frame_index),
+        NativeId::NokiaSoundCreateFreq => invoke_nokia_sound_freq(machine, frame_index),
+        NativeId::NokiaSoundCreateData => invoke_nokia_sound_data(machine, frame_index),
     }
+}
+
+fn map_media_fault(fault: strings::StringFault) -> LcduiFault {
+    match fault {
+        strings::StringFault::Guest(class) => LcduiFault::Guest(class),
+        strings::StringFault::Host(reason) => LcduiFault::Host(reason),
+    }
+}
+
+fn invoke_tone_set_sequence(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let locals = &machine.frames[frame_index].locals;
+    let Some(Value::Object(player_id)) = locals.first().copied().flatten() else {
+        return Err(LcduiFault::Guest(ClassId::IllegalStateException));
+    };
+    let Some(Value::Object(seq_id)) = locals.get(1).copied().flatten() else {
+        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+    };
+    let sequence = machine
+        .byte_array(seq_id)
+        .ok_or(ExecutionError::InvalidHeapState)?
+        .to_vec();
+    machine
+        .set_tone_sequence(player_id, &sequence)
+        .map_err(map_media_fault)?;
+    Ok(None)
+}
+
+fn invoke_nokia_sound_freq(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let locals = &machine.frames[frame_index].locals;
+    let Some(Value::Int(freq)) = locals.first().copied().flatten() else {
+        return Err(ExecutionError::InvalidHeapState.into());
+    };
+    let Some(Value::Long(duration)) = locals.get(1).copied().flatten() else {
+        return Err(ExecutionError::InvalidHeapState.into());
+    };
+    let player = machine
+        .create_nokia_freq_player(freq, duration)
+        .map_err(map_media_fault)?;
+    Ok(Some(player))
+}
+
+fn invoke_nokia_sound_data(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let locals = &machine.frames[frame_index].locals;
+    let Some(Value::Object(data_id)) = locals.first().copied().flatten() else {
+        return Err(LcduiFault::Guest(ClassId::NullPointerException));
+    };
+    let Some(Value::Int(format_type)) = locals.get(1).copied().flatten() else {
+        return Err(ExecutionError::InvalidHeapState.into());
+    };
+    let bytes: Vec<u8> = machine
+        .byte_array(data_id)
+        .ok_or(ExecutionError::InvalidHeapState)?
+        .iter()
+        .map(|&b| b as u8)
+        .collect();
+    let player = machine
+        .create_nokia_data_player(&bytes, format_type)
+        .map_err(map_media_fault)?;
+    Ok(Some(player))
 }
 
 fn invoke_nokia_set_lights(

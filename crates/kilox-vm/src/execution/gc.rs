@@ -248,6 +248,26 @@ pub(super) fn allocation_need(
             };
             Some(bytes.map_or(AllocationNeed::Object, AllocationNeed::Array))
         }
+        Op::NativeCall(natives::NativeId::MediaToneSetSequence) => {
+            Some(AllocationNeed::Audio(16_000 * 8 * 2))
+        }
+        Op::NativeCall(natives::NativeId::NokiaSoundCreateFreq) => {
+            let ms = match frame.locals.get(1).copied().flatten() {
+                Some(Value::Long(duration)) if duration > 0 => duration.min(4_000) as usize,
+                _ => 0,
+            };
+            let samples = ((ms * 16_000) / 1_000).max(usize::from(ms > 0));
+            Some(AllocationNeed::Audio(samples.saturating_mul(2)))
+        }
+        Op::NativeCall(natives::NativeId::NokiaSoundCreateData) => {
+            let bytes = match frame.locals.first().copied().flatten() {
+                Some(Value::Object(id)) => machine
+                    .byte_array(id)
+                    .map_or(0, |data| data.len().saturating_mul(4)),
+                _ => 0,
+            };
+            Some(AllocationNeed::Audio(bytes))
+        }
         Op::NativeCall(
             natives::NativeId::RuntimeFreeMemory | natives::NativeId::RuntimeTotalMemory,
         ) => None,

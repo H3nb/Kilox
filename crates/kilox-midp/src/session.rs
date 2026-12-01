@@ -565,6 +565,13 @@ impl HeadlessSession {
             .filter(|_| !self.is_paused())
     }
 
+    /// Active compressed MPEG audio (MP3/MP2/MP1) streams at the current virtual clock instant.
+    pub fn playing_mp3(&self) -> impl Iterator<Item = crate::execution::PlayingMp3<'_>> {
+        self.scheduler
+            .playing_mp3(self.timeline.now_nanos())
+            .filter(|_| !self.is_paused())
+    }
+
     /// SHA-256 package digest used to bind durable host storage (`RecordSlot`).
     pub fn package_digest(&self) -> &[u8; 32] {
         &self.package_digest

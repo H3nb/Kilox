@@ -31,6 +31,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "amr-nb"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5859d54672151c6579db3cd6760eb09176f82ba18b8b43f8f927d8aca46e41d"
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -512,6 +518,7 @@ dependencies = [
 name = "kilox-audio"
 version = "0.1.0"
 dependencies = [
+ "nanomp3",
  "rustysynth",
 ]
 
@@ -571,11 +578,13 @@ dependencies = [
 name = "kilox-vm"
 version = "0.1.0"
 dependencies = [
+ "amr-nb",
  "kilox-3d",
  "kilox-classfile",
  "kilox-graphics",
  "kilox-host",
  "miniz_oxide 0.9.1",
+ "nanomp3",
  "rawzip",
 ]
 
@@ -685,6 +694,21 @@ dependencies = [
  "adler2",
  "simd-adler32",
 ]
+
+[[package]]
+name = "nanomp3"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acd9a8d0592a17ee5211aae2f976e6dc2f6846135d1f49665b3f19a7afd23435"
+dependencies = [
+ "nanomp3-core",
+]
+
+[[package]]
+name = "nanomp3-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63fa2238e662d3d3c1a71168b3278f23422cf9bf76f6943ee6b1c2581d74eb5c"
 
 [[package]]
 name = "ndk"
