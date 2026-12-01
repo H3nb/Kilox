@@ -83,6 +83,10 @@ fn property(
         Some(b"Kilox")
     } else if matches(b"microedition.profiles") && environment.class(ClassId::Midlet).is_some() {
         Some(b"MIDP-2.1")
+    } else if (matches(b"microedition.m3g.version") || matches(b"microedition.media.version"))
+        && environment.class(ClassId::Midlet).is_some()
+    {
+        Some(b"1.1")
     } else {
         None
     }

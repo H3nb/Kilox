@@ -1114,11 +1114,8 @@ fn apply_rms_mutation(
 
 impl SessionServiceHandler for ServiceState<'_, '_, '_> {
     fn system_property(&self, key: &[u16]) -> Option<&'static [u8]> {
-        if key
-            .iter()
-            .copied()
-            .eq("microedition.m3g.version".encode_utf16())
-        {
+        let matches = |name: &str| key.iter().copied().eq(name.encode_utf16());
+        if matches("microedition.m3g.version") || matches("microedition.media.version") {
             Some(b"1.1")
         } else {
             self.device_profile.system_property(key)

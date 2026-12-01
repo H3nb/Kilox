@@ -33,7 +33,8 @@ public class AudioClip {
     }
 
     public static boolean isSupported() {
-        return true;
+        // Silent stub: report unsupported so MIDlets fall back to working MMAPI audio.
+        return false;
     }
 
     public void play(int loop, int volume) {

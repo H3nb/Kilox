@@ -145,3 +145,54 @@ fn a_packaged_midlet_reads_the_emulated_profile_and_unspecified_locale() {
     restored.restore_checkpoint(&checkpoint).unwrap();
     assert_eq!(restored.checkpoint().unwrap(), checkpoint);
 }
+
+#[test]
+fn midlet_reports_jsr_versions_and_honest_samsung_audioclip_support() {
+    let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+    let manifest = b"Manifest-Version: 1.0\n\
+        MIDlet-Name: JSR Properties Probe\n\
+        MIDlet-Version: 1.0\n\
+        MIDlet-Vendor: Kilox Tests\n\
+        MicroEdition-Configuration: CLDC-1.1\n\
+        MicroEdition-Profile: MIDP-2.0\n\
+        MIDlet-1: JSR Properties Probe, , JsrPropertiesProbe\n\n";
+    for (name, payload) in [
+        ("META-INF/MANIFEST.MF", manifest.as_slice()),
+        (
+            "JsrPropertiesProbe.class",
+            include_bytes!("fixtures/compiled/JsrPropertiesProbe.class").as_slice(),
+        ),
+    ] {
+        let (entry, config) = archive.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(payload).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let jar = archive.finish().unwrap();
+
+    for profile in [DeviceProfile::Generic, DeviceProfile::SonyEricssonK800i] {
+        let mut vm =
+            MidletRuntime::new_from_package(&jar, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+        vm.set_device_profile(profile);
+        assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
+        vm.request_start().unwrap();
+        assert_eq!(vm.run(10_000).unwrap(), SchedulerRunStop::Complete);
+        assert_eq!(vm.state(), Some(MidletState::Active));
+
+        let scheduler = vm.session().scheduler();
+        for field in [
+            b"m3gOk".as_slice(),
+            b"mediaOk".as_slice(),
+            b"nokiaUiOk".as_slice(),
+            b"samsungClipUnsupported".as_slice(),
+        ] {
+            assert_eq!(
+                scheduler.static_field_for_class(b"JsrPropertiesProbe", field, b"I"),
+                Some(Value::Int(42)),
+                "profile={profile:?} field={}",
+                String::from_utf8_lossy(field)
+            );
+        }
+    }
+}
