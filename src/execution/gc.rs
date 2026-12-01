@@ -205,7 +205,40 @@ pub(super) fn allocation_need(
             };
             Some(expected.map_or(AllocationNeed::Object, AllocationNeed::Array))
         }
-        Op::NativeCall(natives::NativeId::FloatParse) => Some(AllocationNeed::Object),
+        Op::NativeCall(natives::NativeId::NokiaCreateImage) => {
+            match (
+                frame.locals.first().copied().flatten(),
+                frame.locals.get(1).copied().flatten(),
+            ) {
+                (Some(Value::Int(width)), Some(Value::Int(height))) if width > 0 && height > 0 => {
+                    Some(AllocationNeed::Image(
+                        (width as usize)
+                            .saturating_mul(height as usize)
+                            .saturating_mul(4),
+                    ))
+                }
+                _ => Some(AllocationNeed::Object),
+            }
+        }
+        Op::NativeCall(natives::NativeId::MascotLoadFigure) => {
+            let bytes = match frame.locals.first().copied().flatten() {
+                Some(Value::Object(id)) => match heap_object(objects, id).map(|obj| &obj.body) {
+                    Some(ObjectBody::ByteArray(data)) => kilox_3d::mascot::Mbac::parse(data)
+                        .map(|model| {
+                            model
+                                .decoded_words()
+                                .saturating_mul(ArrayKind::Int.element_bytes())
+                        }),
+                    _ => None,
+                },
+                _ => None,
+            };
+            Some(bytes.map_or(AllocationNeed::Object, AllocationNeed::Array))
+        }
+        Op::NativeCall(
+            natives::NativeId::RuntimeFreeMemory | natives::NativeId::RuntimeTotalMemory,
+        ) => None,
+        Op::NativeCall(_) => Some(AllocationNeed::Object),
         Op::FloatText(_) => Some(AllocationNeed::String(32 * 2)),
         Op::SystemCall(SystemCall::GetProperty) => {
             system::property_allocation_need(machine, *frame.stack.last()?, services)

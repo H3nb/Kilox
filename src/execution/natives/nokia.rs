@@ -66,17 +66,87 @@ pub(super) fn draw_image(
     let manipulation =
         Manipulation::try_from(local_int(machine, frame_index, 5)?).map_err(nokia_fault)?;
 
-    let source_snapshot = match &machine.objects[img_idx].body {
-        ObjectBody::Image(img) => img.surface().clone(),
+    let target = match &machine.objects[g_idx].body {
+        ObjectBody::Graphics { target, .. } => target.clone(),
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
-
-    with_graphics(machine, g_idx, |graphics| {
-        graphics
-            .draw_nokia_image(&source_snapshot, Point { x, y }, anchor, manipulation)
-            .map_err(graphics_error)
-    })?;
+    match target {
+        GraphicsTarget::Screen { .. } => {
+            let (graphics_obj, source_obj) =
+                distinct_objects_mut(&mut machine.objects, g_idx, img_idx);
+            let (ObjectBody::Graphics { state, .. }, ObjectBody::Image(source)) =
+                (&mut graphics_obj.body, &source_obj.body)
+            else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let Some(ui) = machine.ui.as_mut() else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let mut graphics =
+                Graphics::bind_screen(&mut ui.screen, state).map_err(graphics_error)?;
+            graphics
+                .draw_nokia_image(source.surface(), Point { x, y }, anchor, manipulation)
+                .map_err(graphics_error)?;
+        }
+        GraphicsTarget::Image(target_id) => {
+            let target_idx = machine.lcdui_index(Value::Object(target_id), ClassId::Image)?;
+            if target_idx == img_idx {
+                let source_snapshot = match &machine.objects[img_idx].body {
+                    ObjectBody::Image(img) => img.surface().clone(),
+                    _ => return Err(ExecutionError::InvalidHeapState.into()),
+                };
+                with_graphics(machine, g_idx, |graphics| {
+                    graphics
+                        .draw_nokia_image(&source_snapshot, Point { x, y }, anchor, manipulation)
+                        .map_err(graphics_error)
+                })?;
+            } else {
+                let (graphics_obj, target_obj, source_obj) =
+                    distinct_three_objects_mut(&mut machine.objects, g_idx, target_idx, img_idx)?;
+                let (
+                    ObjectBody::Graphics { state, .. },
+                    ObjectBody::Image(target_img),
+                    ObjectBody::Image(source_img),
+                ) = (
+                    &mut graphics_obj.body,
+                    &mut target_obj.body,
+                    &source_obj.body,
+                )
+                else {
+                    return Err(ExecutionError::InvalidHeapState.into());
+                };
+                let mut graphics = target_img.bind_graphics(state).map_err(graphics_error)?;
+                graphics
+                    .draw_nokia_image(source_img.surface(), Point { x, y }, anchor, manipulation)
+                    .map_err(graphics_error)?;
+            }
+        }
+    }
     Ok(None)
+}
+
+fn distinct_three_objects_mut(
+    objects: &mut [ObjectRecord],
+    a: usize,
+    b: usize,
+    c: usize,
+) -> Result<(&mut ObjectRecord, &mut ObjectRecord, &mut ObjectRecord), ExecutionError> {
+    if a == b || a == c || b == c {
+        return Err(ExecutionError::InvalidHeapState);
+    }
+    let mut order = [a, b, c];
+    order.sort_unstable();
+    let (low, rest) = objects.split_at_mut(order[1]);
+    let (mid, high) = rest.split_at_mut(order[2] - order[1]);
+    let mut refs = [Some(&mut low[order[0]]), Some(&mut mid[0]), Some(&mut high[0])];
+    let mut take = |idx: usize| -> Result<&mut ObjectRecord, ExecutionError> {
+        let pos = order
+            .iter()
+            .position(|&candidate| candidate == idx)
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        refs[pos].take().ok_or(ExecutionError::InvalidHeapState)
+    };
+    Ok((take(a)?, take(b)?, take(c)?))
 }
 
 pub(super) fn draw_triangle(

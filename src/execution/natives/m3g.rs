@@ -77,7 +77,7 @@ pub(super) fn bind_target(
     let out_viewport_val = local_value(machine, frame_index, 7)?;
     let overwrite = (hints & M3G_OVERWRITE_HINT) != 0;
 
-    let (target, clip, origin, initial_surface, logical_dims) = if g_val != Value::Null {
+    let (clip, origin) = if g_val != Value::Null {
         let g_idx = machine.lcdui_index(g_val, ClassId::Graphics)?;
         let (target_kind, clip, origin, dims) = match &machine.objects[g_idx].body {
             ObjectBody::Graphics { target, state, .. } => (
@@ -88,87 +88,85 @@ pub(super) fn bind_target(
             ),
             _ => return Err(ExecutionError::InvalidHeapState.into()),
         };
+        if dims.0 > 1024 || dims.1 > 1024 {
+            return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+        }
         match target_kind {
             GraphicsTarget::Screen { .. } => {
                 let Some(ui) = machine.ui.as_ref() else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
                 let (screen_w, screen_h) = ui.screen.dimensions();
+                let target = RenderTarget3d::Screen {
+                    width: screen_w,
+                    height: screen_h,
+                };
+                let rt = machine
+                    .m3g_runtime
+                    .get_or_insert_with(M3gRuntime::new_software);
+                rt.bound_dims = Some((screen_w, screen_h));
+                rt.bound_origin = origin;
                 // Always preserve existing screen pixels outside the active Canvas clip (e.g. softkey bar).
-                let initial = Some(ui.screen.clone());
-                (
-                    RenderTarget3d::Screen {
-                        width: screen_w,
-                        height: screen_h,
-                    },
-                    clip,
-                    origin,
-                    initial,
-                    dims,
-                )
+                rt.renderer
+                    .begin_target(target, clip, depth_buffer, Some(&ui.screen));
             }
             GraphicsTarget::Image(image_id) => {
                 let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
                 let ObjectBody::Image(image) = &machine.objects[img_idx].body else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
-                let initial = (!overwrite).then(|| image.surface().clone());
-                (
-                    RenderTarget3d::Offscreen {
-                        key: ImageKey {
-                            id: image_id.0 as u32,
-                            version: image.version(),
-                        },
-                        width: dims.0,
-                        height: dims.1,
+                let target = RenderTarget3d::Offscreen {
+                    key: ImageKey {
+                        id: image_id.0 as u32,
+                        version: image.version(),
                     },
-                    clip,
-                    origin,
-                    initial,
-                    dims,
-                )
+                    width: dims.0,
+                    height: dims.1,
+                };
+                let initial = (!overwrite).then_some(image.surface());
+                let rt = machine
+                    .m3g_runtime
+                    .get_or_insert_with(M3gRuntime::new_software);
+                rt.bound_dims = Some(dims);
+                rt.bound_origin = origin;
+                rt.renderer
+                    .begin_target(target, clip, depth_buffer, initial);
             }
         }
+        (clip, origin)
     } else {
         if img_w <= 0 || img_h <= 0 {
             return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
         }
         let w = img_w as u32;
         let h = img_h as u32;
+        if w > 1024 || h > 1024 {
+            return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+        }
         let initial = if !overwrite && img_pixels_val != Value::Null {
             let bytes = byte_array_slice(machine, img_pixels_val)?;
             decode_m3g_image_to_surface(w, h, img_fmt, bytes)
         } else {
             None
         };
-        (
-            RenderTarget3d::Offscreen {
-                key: ImageKey { id: 0, version: 0 },
-                width: w,
-                height: h,
-            },
-            Rect {
-                origin: Point { x: 0, y: 0 },
-                width: w,
-                height: h,
-            },
-            Point { x: 0, y: 0 },
-            initial,
-            (w, h),
-        )
-    };
-
-    if logical_dims.0 > 1024 || logical_dims.1 > 1024 {
-        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
-    }
-    let (w, h) = target.dimensions();
-    {
+        let target = RenderTarget3d::Offscreen {
+            key: ImageKey { id: 0, version: 0 },
+            width: w,
+            height: h,
+        };
+        let clip = Rect {
+            origin: Point { x: 0, y: 0 },
+            width: w,
+            height: h,
+        };
+        let origin = Point { x: 0, y: 0 };
         let rt = ensure_runtime(machine);
         rt.bound_dims = Some((w, h));
         rt.bound_origin = origin;
         rt.renderer
-            .begin_target(target, clip, depth_buffer, initial_surface.as_ref());
-    }
+            .begin_target(target, clip, depth_buffer, initial.as_ref());
+        (clip, origin)
+    };
 
     if let Value::Object(viewport_id) = out_viewport_val {
         if let Some(idx) = object_index(&machine.objects, viewport_id) {
@@ -219,14 +217,15 @@ pub(super) fn release_target(
             GraphicsTarget::Image(image_id) => {
                 let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
                 if let ObjectBody::Image(image) = &mut machine.objects[img_idx].body {
-                    let mut surface = image.surface().clone();
-                    rt.renderer.end_target(Some(&mut surface));
-                    for px in surface.pixels_mut_preserving_opacity() {
-                        *px |= 0xff00_0000;
+                    if let Some(surface) = image.render_surface() {
+                        rt.renderer.end_target(Some(surface));
+                        for px in surface.pixels_mut_preserving_opacity() {
+                            *px |= 0xff00_0000;
+                        }
+                        surface.set_known_opaque(true);
+                    } else {
+                        rt.renderer.end_target(None);
                     }
-                    surface.set_known_opaque(true);
-                    *image = RasterImage::from_surface(surface, true);
-                    image.bump_version();
                 } else {
                     rt.renderer.end_target(None);
                 }

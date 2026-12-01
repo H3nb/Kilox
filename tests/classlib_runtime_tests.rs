@@ -521,3 +521,56 @@ fn runtime_fixes_and_extended_apis_execute_end_to_end() {
         "second synchronized paint after uncaught NPE recovery must render full green surface"
     );
 }
+
+#[test]
+fn native_call_gc_preflight_collects_dead_images_and_arrays_for_nokia_and_mascot() {
+    use kilox::session::MidletLimits;
+    use std::io::Write;
+
+    let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
+    let entries: [(&str, &[u8]); 2] = [
+        (
+            "META-INF/MANIFEST.MF",
+            b"Manifest-Version: 1.0\nMIDlet-Name: Native GC Preflight Probe\nMIDlet-Version: 1.0\nMIDlet-Vendor: Kilox Tests\nMicroEdition-Configuration: CLDC-1.1\nMicroEdition-Profile: MIDP-2.0\nMIDlet-1: Native GC Preflight Probe, , NativeGcPreflightProbe\n\n",
+        ),
+        (
+            "NativeGcPreflightProbe.class",
+            include_bytes!("fixtures/compiled/NativeGcPreflightProbe.class"),
+        ),
+    ];
+    for (name, bytes) in entries {
+        let (entry, config) = jar.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = jar.finish().unwrap();
+
+    // Tight image & array budgets force pre-flight GC on both DirectUtils.createImage
+    // (6 dead 8x8 images = 1536 bytes > 512) and Mascot Figure load (6 dead int[200] = 4800 bytes > 1200).
+    let mut limits = MidletLimits::from(MidletHeapProfile::Large);
+    limits.heap.image_bytes = 512;
+    limits.heap.array_bytes = 1200;
+
+    let mut vm = MidletRuntime::new_from_package_with_limits(
+        &suite,
+        None,
+        1,
+        Surface::new(4, 4, BLACK).unwrap(),
+        limits,
+    )
+    .unwrap_or_else(|err| panic!("{err:?}, {:?}", last_prepare_error_detail()));
+
+    vm.run(10_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Paused));
+    vm.request_start().unwrap();
+    vm.run(50_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+
+    let scheduler = vm.session().scheduler();
+    assert_eq!(scheduler.static_field(b"nokiaOk", b"I"), Some(Value::Int(42)));
+    assert_eq!(scheduler.static_field(b"drawSplitOk", b"I"), Some(Value::Int(42)));
+    assert_eq!(scheduler.static_field(b"drawSelfOk", b"I"), Some(Value::Int(42)));
+    assert_eq!(scheduler.static_field(b"mascotOk", b"I"), Some(Value::Int(42)));
+}

@@ -550,3 +550,74 @@ fn near_plane_clipping_fog_blending_scissor_and_2d_composition_succeed() {
     assert_ne!(blended, 0xffff_00ff);
     assert_ne!(blended, 0xffff_8000);
 }
+
+#[test]
+fn projective_texture_matrix_with_zero_q_is_guarded_against_division_by_zero() {
+    let (w, h) = (16, 16);
+    let mut renderer = SoftwareRenderer3d::new();
+    let tex_key = ImageKey { id: 77, version: 1 };
+    let pixels: [u8; 4] = [0x20, 0xc0, 0x40, 0xff];
+    renderer.sync_texture(TextureUpload {
+        key: tex_key,
+        width: 1,
+        height: 1,
+        format: TextureFormat3d::Rgba32,
+        pixels: &pixels,
+        generate_mipmaps: false,
+    });
+
+    // Texture matrix whose row 3 (q) evaluates to 0 everywhere: [0,0,0,0] in row 3.
+    let mut zero_q_matrix = IDENTITY_MATRIX;
+    zero_q_matrix[3] = 0.0;
+    zero_q_matrix[7] = 0.0;
+    zero_q_matrix[11] = 0.0;
+    zero_q_matrix[15] = 0.0;
+    // Mark as projective by putting a non-zero value in row 3 that cancels to 0 at u=0.
+    zero_q_matrix[3] = 1.0;
+
+    let mut unit = TextureUnitState::new(tex_key);
+    unit.env_mode = TexEnvMode::Replace;
+    unit.matrix = zero_q_matrix;
+
+    let state = PipelineState3d {
+        viewport: Viewport3d::full(w, h),
+        projection: IDENTITY_MATRIX,
+        model_view: IDENTITY_MATRIX,
+        depth_test: false,
+        textures: [Some(unit), None],
+        ..PipelineState3d::default()
+    };
+
+    let mut surface = Surface::new(w, h, 0xff00_0000).unwrap();
+    renderer.begin_target(
+        RenderTarget3d::Screen {
+            width: w,
+            height: h,
+        },
+        full_rect(w, h),
+        false,
+        None,
+    );
+    renderer.draw(
+        &state,
+        &DrawBatch3d {
+            primitive: PrimitiveKind::Triangles,
+            positions: &[[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+            position_w: None,
+            normals: None,
+            colors: None,
+            default_color: [255, 255, 255, 255],
+            tex_coords: [
+                Some(kilox_host::TextureCoords3d::Uv(&[
+                    [0.0, 0.0],
+                    [0.0, 1.0],
+                    [0.0, 0.5],
+                ])),
+                None,
+            ],
+            indices: None,
+        },
+    );
+    renderer.end_target(Some(&mut surface));
+    assert_eq!(pixel(&surface, 8, 8), 0xff20_c040);
+}

@@ -220,8 +220,10 @@ pub(crate) fn rasterize_triangle(
                         let q = w0 * v0.tex_coords[unit][2]
                             + w1 * v1.tex_coords[unit][2]
                             + w2 * v2.tex_coords[unit][2];
-                        u /= q;
-                        v /= q;
+                        if q.abs() > 1e-12 {
+                            u /= q;
+                            v /= q;
+                        }
                     }
                     let texel = tex.sample(u, v, unit_state, unit_lods[unit]);
                     frag = apply_tex_env(
