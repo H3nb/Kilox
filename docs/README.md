@@ -1,13 +1,14 @@
 # Documentation Index
 
-Keep documentation lean and up to date. Only four active documents live here:
+Keep documentation lean, LF-terminated, and up to date. Five active documents live here:
 
 | Document | Purpose |
 | --- | --- |
-| [AGENTS.md](../AGENTS.md) | Contributor & AI agent rules, clean-room boundaries, and workflow guardrails |
-| [architecture.md](architecture.md) | Current module layout and target multi-crate + `classlib/` architecture |
-| [roadmap.md](roadmap.md) | Pragmatic phased milestones from desktop vertical slice to mobile hosts |
+| [AGENTS.md](../AGENTS.md) | Contributor & AI agent rules, engineering discipline, invariants, and verification gate |
+| [architecture.md](architecture.md) | Current 7-crate layout, host boundary contract, known tech debt, and target architecture |
+| [roadmap.md](roadmap.md) | Concise phased milestones from desktop vertical slice to cross-platform hosts |
 | [licensing.md](licensing.md) | `GPL-3.0-only` license terms, clean-room provenance, and crate admission rules |
+| [AUDIT_EXECUTION_PLAN.md](AUDIT_EXECUTION_PLAN.md) | Prioritized Work Packages (`WP-1`–`WP-6`) for AI coding agents |
 
 ## Historical Archive
 
