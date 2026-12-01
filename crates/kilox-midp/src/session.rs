@@ -1062,7 +1062,7 @@ impl HeadlessSession {
             );
         }
         self.records.encode_into(&mut image);
-        image.extend_from_slice(&rawzip::crc32(&image).to_be_bytes());
+        image.extend_from_slice(&crate::crc32_ieee(&image).to_be_bytes());
         Ok(image)
     }
 
@@ -1402,7 +1402,7 @@ fn decode_image<'image>(
     if uses_platform_request != (version == PLATFORM_REQUEST_VERSION) {
         return Err(SessionError::InvalidImage);
     }
-    if rawzip::crc32(body) != u32::from_be_bytes(*checksum) {
+    if crate::crc32_ieee(body) != u32::from_be_bytes(*checksum) {
         return Err(SessionError::ChecksumMismatch);
     }
     if &header[10..42] != package_identity {

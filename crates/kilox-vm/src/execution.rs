@@ -97,7 +97,8 @@ mod natives;
 mod prepare;
 mod scheduler;
 mod state;
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-checkpoint"))]
+#[path = "../tests/unit/execution.rs"]
 mod tests;
 mod types;
 mod verify;
@@ -115,7 +116,7 @@ use verify::*;
 pub use checkpoint::MAX_UI_CHECKPOINT_BYTES;
 pub use class_env::IntProgram;
 pub use diagnostics::{last_prepare_error_detail, last_runtime_error_detail};
-#[cfg(test)]
+#[cfg(all(test, feature = "legacy-checkpoint"))]
 use heap_limits::test_heap_limits;
 pub use heap_limits::{MidletHeapLimits, MidletHeapProfile};
 pub use state::{

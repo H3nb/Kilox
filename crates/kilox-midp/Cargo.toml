@@ -11,7 +11,7 @@ categories = ["emulators", "virtualization"]
 publish = false
 
 [features]
-default = ["fs", "software-3d", "legacy-checkpoint"]
+default = ["fs", "software-3d"]
 fs = []
 software-3d = ["kilox-vm/software-3d"]
 legacy-checkpoint = ["kilox-vm/legacy-checkpoint"]
@@ -21,5 +21,4 @@ kilox-classfile = { path = "../kilox-classfile" }
 kilox-host = { path = "../kilox-host" }
 kilox-graphics = { path = "../kilox-graphics" }
 kilox-vm = { path = "../kilox-vm", default-features = false }
-rawzip = { version = "0.5.2", default-features = false }
 sha2 = { version = "0.11.1", default-features = false }

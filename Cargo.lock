@@ -564,7 +564,6 @@ dependencies = [
  "kilox-graphics",
  "kilox-host",
  "kilox-vm",
- "rawzip",
  "sha2",
 ]
 

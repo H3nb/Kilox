@@ -32,7 +32,7 @@ categories = ["emulators", "virtualization"]
 publish = false
 
 [features]
-default = ["fs", "software-3d", "legacy-checkpoint"]
+default = ["fs", "software-3d"]
 fs = ["kilox-midp/fs"]
 software-3d = ["kilox-vm/software-3d", "kilox-midp/software-3d"]
 legacy-checkpoint = ["kilox-vm/legacy-checkpoint", "kilox-midp/legacy-checkpoint"]
@@ -45,5 +45,7 @@ kilox-vm = { path = "crates/kilox-vm", default-features = false }
 kilox-midp = { path = "crates/kilox-midp", default-features = false }
 
 [dev-dependencies]
+kilox-midp = { path = "crates/kilox-midp", features = ["legacy-checkpoint"] }
+kilox-vm = { path = "crates/kilox-vm", features = ["legacy-checkpoint"] }
 png = { version = "=0.18.1", default-features = false }
 rawzip = { version = "0.5.2", default-features = false, features = ["std"] }

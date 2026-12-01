@@ -11,7 +11,7 @@ categories = ["emulators", "games"]
 publish = false
 
 [dependencies]
-kilox = { path = "../.." }
+kilox = { path = "../..", default-features = false, features = ["fs", "software-3d"] }
 kilox-audio = { path = "../kilox-audio" }
 minifb = "0.29.0"
 cpal = "0.18.2"

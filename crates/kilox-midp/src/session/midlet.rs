@@ -832,7 +832,7 @@ impl MidletRuntime {
         }
         image.extend_from_slice(&(inner.len() as u32).to_be_bytes());
         image.extend_from_slice(&inner);
-        image.extend_from_slice(&rawzip::crc32(&image).to_be_bytes());
+        image.extend_from_slice(&crate::crc32_ieee(&image).to_be_bytes());
         Ok(image)
     }
 
@@ -893,7 +893,7 @@ fn decode_image(image: &[u8]) -> Result<(Lifecycle, &[u8], u16), MidletError> {
     let (body, checksum) = image
         .split_last_chunk::<4>()
         .ok_or(MidletError::InvalidImage)?;
-    if rawzip::crc32(body) != u32::from_be_bytes(*checksum) {
+    if crate::crc32_ieee(body) != u32::from_be_bytes(*checksum) {
         return Err(MidletError::ChecksumMismatch);
     }
     if &body[..8] != MAGIC {

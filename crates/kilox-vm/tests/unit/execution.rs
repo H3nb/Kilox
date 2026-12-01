@@ -224,6 +224,16 @@ fn rms_scheduler_checkpoints_reject_other_midlet_heap_profiles() {
     }
 
     let mut combined_program = program.clone();
+    combined_program.fields.push(FieldProgram {
+        owner: ClassId::User(0),
+        name: b"checkpointImage".to_vec(),
+        descriptor: b"Ljavax/microedition/lcdui/Image;".to_vec(),
+        value_type: ValueType::Reference(ClassId::Image),
+        constant_value: None,
+        access_flags: 0x0008,
+        is_static: true,
+        slot: 0,
+    });
     http_connection::register_classes(&mut combined_program.class_environment);
     rms_binding::register_classes(&mut combined_program.class_environment);
     rms_enumeration::register_classes(&mut combined_program.class_environment);

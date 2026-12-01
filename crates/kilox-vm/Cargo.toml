@@ -11,7 +11,7 @@ categories = ["emulators", "virtualization"]
 publish = false
 
 [features]
-default = ["software-3d", "legacy-checkpoint"]
+default = ["software-3d"]
 software-3d = []
 legacy-checkpoint = []
 

@@ -152,7 +152,7 @@ pub(super) fn save_to_storage(
     bytes.extend_from_slice(&VERSION.to_be_bytes());
     bytes.extend_from_slice(digest);
     records.encode_into(&mut bytes);
-    bytes.extend_from_slice(&rawzip::crc32(&bytes).to_be_bytes());
+    bytes.extend_from_slice(&crate::crc32_ieee(&bytes).to_be_bytes());
     storage.save(&bytes).map_err(RecordSlotError::from)
 }
 
@@ -172,7 +172,7 @@ fn decode(bytes: &[u8], digest: &[u8; 32]) -> Result<SessionRecords, RecordSlotE
     if header[8..10] != VERSION.to_be_bytes() {
         return Err(RecordSlotError::UnsupportedVersion);
     }
-    if rawzip::crc32(body) != u32::from_be_bytes(*checksum) {
+    if crate::crc32_ieee(body) != u32::from_be_bytes(*checksum) {
         return Err(RecordSlotError::ChecksumMismatch);
     }
     if &header[10..] != digest {
