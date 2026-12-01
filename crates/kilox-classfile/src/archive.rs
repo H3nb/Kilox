@@ -218,7 +218,11 @@ impl<'a> PackageArchive<'a> {
                 return Err(ArchiveError::UnsupportedFormat);
             }
             let path = header.file_path();
-            let name = entry_name(path.as_bytes())?;
+            let entry_name = entry_name(path.as_bytes())?;
+            let is_directory = match entry_name {
+                EntryName::RootDirectory => true,
+                EntryName::Path(name) => name.ends_with('/'),
+            };
             let expanded_size = usize::try_from(header.uncompressed_size_hint())
                 .map_err(|_| ArchiveError::LimitExceeded)?;
             expanded_total = expanded_total
@@ -228,7 +232,7 @@ impl<'a> PackageArchive<'a> {
             if expanded_size > limits.entry_bytes {
                 return Err(ArchiveError::LimitExceeded);
             }
-            if name.ends_with('/') && expanded_size != 0 {
+            if is_directory && expanded_size != 0 {
                 return Err(ArchiveError::Malformed);
             }
 
@@ -287,19 +291,22 @@ impl<'a> PackageArchive<'a> {
                 data.end
             };
             ranges.push(header.local_header_offset() as usize..end);
-            if entries
-                .insert(
-                    name.to_owned(),
-                    Entry {
-                        data,
-                        expanded_size,
-                        method,
-                        crc,
-                    },
-                )
-                .is_some()
-            {
-                return Err(ArchiveError::DuplicateName);
+            if let EntryName::Path(name) = entry_name {
+                let candidate = Entry {
+                    data,
+                    expanded_size,
+                    method,
+                    crc,
+                };
+                // Legacy J2ME packaging (e.g. `jar cf out.jar .`) frequently emits
+                // byte-identical duplicate META-INF/ and MANIFEST.MF entries.
+                if let Some(existing) = entries.get(name) {
+                    if !entries_have_identical_payload(bytes, is_directory, existing, &candidate)? {
+                        return Err(ArchiveError::DuplicateName);
+                    }
+                } else {
+                    entries.insert(name.to_owned(), candidate);
+                }
             }
         }
 
@@ -393,16 +400,7 @@ impl<'a> PackageArchive<'a> {
         if entry.expanded_size > limit {
             return Err(ArchiveError::LimitExceeded);
         }
-        let input = &self.bytes[entry.data.clone()];
-        let data = if entry.method == CompressionMethod::STORE {
-            Cow::Borrowed(input)
-        } else {
-            Cow::Owned(inflate(input, entry.expanded_size)?)
-        };
-        if rawzip::crc32(&data) != entry.crc {
-            return Err(ArchiveError::CorruptEntry);
-        }
-        Ok(Some(data))
+        Ok(Some(read_entry_bytes(self.bytes, entry)?))
     }
 }
 
@@ -430,11 +428,22 @@ fn directory_bounds(bytes: &[u8], eocd: usize) -> Result<(usize, usize), Archive
     Ok((offset as usize, usize::from(total)))
 }
 
-fn entry_name(path: &[u8]) -> Result<&str, ArchiveError> {
+enum EntryName<'a> {
+    RootDirectory,
+    Path(&'a str),
+}
+
+fn entry_name(path: &[u8]) -> Result<EntryName<'_>, ArchiveError> {
     if path.len() > MAX_NAME_BYTES {
         return Err(ArchiveError::LimitExceeded);
     }
-    let name = std::str::from_utf8(path).map_err(|_| ArchiveError::InvalidName)?;
+    let raw = std::str::from_utf8(path).map_err(|_| ArchiveError::InvalidName)?;
+    // Legacy J2ME JARs packaged with `jar cf out.jar .` often include a `./` root
+    // directory marker or a leading `./` prefix on relative paths.
+    if raw == "./" {
+        return Ok(EntryName::RootDirectory);
+    }
+    let name = raw.strip_prefix("./").unwrap_or(raw);
     let components = name.strip_suffix('/').unwrap_or(name).split('/');
     if name.contains(['\\', '\0', ':'])
         || components
@@ -443,7 +452,42 @@ fn entry_name(path: &[u8]) -> Result<&str, ArchiveError> {
     {
         return Err(ArchiveError::InvalidName);
     }
-    Ok(name)
+    Ok(EntryName::Path(name))
+}
+
+fn read_entry_bytes<'a>(bytes: &'a [u8], entry: &Entry) -> Result<Cow<'a, [u8]>, ArchiveError> {
+    let input = &bytes[entry.data.clone()];
+    let data = if entry.method == CompressionMethod::STORE {
+        Cow::Borrowed(input)
+    } else {
+        Cow::Owned(inflate(input, entry.expanded_size)?)
+    };
+    if rawzip::crc32(&data) != entry.crc {
+        return Err(ArchiveError::CorruptEntry);
+    }
+    Ok(data)
+}
+
+fn entries_have_identical_payload(
+    bytes: &[u8],
+    is_directory: bool,
+    existing: &Entry,
+    candidate: &Entry,
+) -> Result<bool, ArchiveError> {
+    if is_directory {
+        return Ok(true);
+    }
+    if existing.expanded_size != candidate.expanded_size || existing.crc != candidate.crc {
+        return Ok(false);
+    }
+    let existing_raw = &bytes[existing.data.clone()];
+    let candidate_raw = &bytes[candidate.data.clone()];
+    if existing.method == candidate.method && existing_raw == candidate_raw {
+        return Ok(true);
+    }
+    let existing_bytes = read_entry_bytes(bytes, existing)?;
+    let candidate_bytes = read_entry_bytes(bytes, candidate)?;
+    Ok(existing_bytes.as_ref() == candidate_bytes.as_ref())
 }
 
 fn validate_extra_fields(
@@ -582,5 +626,102 @@ mod tests {
             PackageArchive::open(&bytes),
             Err(ArchiveError::Malformed)
         ));
+    }
+
+    fn replace_all_bytes(haystack: &mut [u8], needle: &[u8], replacement: &[u8]) {
+        assert_eq!(needle.len(), replacement.len());
+        let mut i = 0;
+        while i + needle.len() <= haystack.len() {
+            if &haystack[i..i + needle.len()] == needle {
+                haystack[i..i + needle.len()].copy_from_slice(replacement);
+                i += needle.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn zip_with_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut archive = rawzip::ZipArchiveWriter::new(Vec::new());
+        for &(name, contents) in entries {
+            if name.ends_with('/') && contents.is_empty() {
+                archive.new_dir(name).create().unwrap();
+            } else {
+                let (entry, config) = archive.new_file(name).start().unwrap();
+                let mut payload = config.wrap(entry);
+                payload.write_all(contents).unwrap();
+                let (entry, descriptor) = payload.finish().unwrap();
+                entry.finish(descriptor).unwrap();
+            }
+        }
+        archive.finish().unwrap()
+    }
+
+    #[test]
+    fn accepts_root_dot_dir_leading_dot_slash_and_identical_duplicates() {
+        let manifest = b"Manifest-Version: 1.0\r\nMIDlet-Name: Demo\r\n";
+        let mut bytes = zip_with_entries(&[
+            ("META-INF/", b""),
+            ("META-INF/MANIFEST.MF", manifest),
+            ("d/", b""),
+            ("META-INF/", b""),
+            ("META-INF/MANIFEST.MF", manifest),
+            ("p/icons/app.png", b"PNG"),
+        ]);
+        // Patch placeholder names to the exact legacy JAR names (`./` and `./icons/app.png`).
+        replace_all_bytes(&mut bytes, b"d/", b"./");
+        replace_all_bytes(&mut bytes, b"p/icons/app.png", b"./icons/app.png");
+
+        let archive = PackageArchive::open(&bytes).unwrap();
+        assert_eq!(
+            archive.names().collect::<Vec<_>>(),
+            ["META-INF/MANIFEST.MF", "icons/app.png"]
+        );
+        assert_eq!(
+            archive
+                .read("META-INF/MANIFEST.MF")
+                .unwrap()
+                .unwrap()
+                .as_ref(),
+            manifest
+        );
+        assert_eq!(
+            archive.read("icons/app.png").unwrap().unwrap().as_ref(),
+            b"PNG"
+        );
+    }
+
+    #[test]
+    fn rejects_non_empty_root_dot_dir_dot_traversal_and_conflicting_duplicates() {
+        let mut non_empty_dot = zip_with_entries(&[("dx", b"x")]);
+        replace_all_bytes(&mut non_empty_dot, b"dx", b"./");
+        assert_eq!(
+            PackageArchive::open(&non_empty_dot).unwrap_err(),
+            ArchiveError::Malformed
+        );
+
+        for (placeholder, invalid) in [
+            ("x/xx/escape", "./../escape"),
+            ("dir/x/file", "dir/./file"),
+            ("z", "."),
+            ("x/x/file", "././file"),
+        ] {
+            let mut bytes = zip_with_entries(&[(placeholder, b"x")]);
+            replace_all_bytes(&mut bytes, placeholder.as_bytes(), invalid.as_bytes());
+            assert_eq!(
+                PackageArchive::open(&bytes).unwrap_err(),
+                ArchiveError::InvalidName,
+                "expected InvalidName for {invalid:?}"
+            );
+        }
+
+        let conflicting = zip_with_entries(&[
+            ("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\n"),
+            ("META-INF/MANIFEST.MF", b"Manifest-Version: 2.0\r\n"),
+        ]);
+        assert_eq!(
+            PackageArchive::open(&conflicting).unwrap_err(),
+            ArchiveError::DuplicateName
+        );
     }
 }
