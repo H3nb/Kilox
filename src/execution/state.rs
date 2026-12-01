@@ -74,6 +74,9 @@ impl Value {
     }
 }
 
+// Rust's niche optimization packs `Option<Value>` into the same 16 bytes as `Value`.
+const _: () = assert!(std::mem::size_of::<Option<Value>>() == std::mem::size_of::<Value>());
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntFrame {
     pub(super) method: usize,

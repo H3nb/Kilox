@@ -156,89 +156,102 @@ pub(crate) fn rasterize_triangle(
 
     let stride = target.width as usize;
     let perspective = state.perspective_correction;
+    let start_x = min_x as f32 + 0.5;
+    let start_y = min_y as f32 + 0.5;
+    let dx0 = v1.y - v2.y;
+    let dy0 = v2.x - v1.x;
+    let dx1 = v2.y - v0.y;
+    let dy1 = v0.x - v2.x;
+    let dx2 = v0.y - v1.y;
+    let dy2 = v1.x - v0.x;
+    let mut e0_row = edge_function(v1.x, v1.y, v2.x, v2.y, start_x, start_y);
+    let mut e1_row = edge_function(v2.x, v2.y, v0.x, v0.y, start_x, start_y);
+    let mut e2_row = edge_function(v0.x, v0.y, v1.x, v1.y, start_x, start_y);
 
     for py in min_y..max_y {
-        let fy = py as f32 + 0.5;
         let row_offset = py as usize * stride;
+        let mut e0 = e0_row;
+        let mut e1 = e1_row;
+        let mut e2 = e2_row;
         for px in min_x..max_x {
-            let fx = px as f32 + 0.5;
-            let e0 = edge_function(v1.x, v1.y, v2.x, v2.y, fx, fy);
-            let e1 = edge_function(v2.x, v2.y, v0.x, v0.y, fx, fy);
-            let e2 = edge_function(v0.x, v0.y, v1.x, v1.y, fx, fy);
-
             let inside0 = if tl0 { e0 >= 0.0 } else { e0 > 0.0 };
             let inside1 = if tl1 { e1 >= 0.0 } else { e1 > 0.0 };
             let inside2 = if tl2 { e2 >= 0.0 } else { e2 > 0.0 };
-            if !(inside0 && inside1 && inside2) {
-                continue;
-            }
+            if inside0 && inside1 && inside2 {
+                let b0 = e0 * inv_area;
+                let b1 = e1 * inv_area;
+                let b2 = e2 * inv_area;
 
-            let b0 = e0 * inv_area;
-            let b1 = e1 * inv_area;
-            let b2 = e2 * inv_area;
+                let depth = (b0 * v0.z + b1 * v1.z + b2 * v2.z + depth_offset).clamp(0.0, 1.0);
+                let idx = row_offset + px as usize;
 
-            let depth = (b0 * v0.z + b1 * v1.z + b2 * v2.z + depth_offset).clamp(0.0, 1.0);
-            let idx = row_offset + px as usize;
+                let depth_passes = if state.depth_test {
+                    target.depth.as_ref().is_none_or(|depth_buf| {
+                        state
+                            .depth_func
+                            .test_f32(depth, f32::from_bits(depth_buf[idx]))
+                    })
+                } else {
+                    true
+                };
 
-            if state.depth_test {
-                if let Some(ref depth_buf) = target.depth {
-                    if !state
-                        .depth_func
-                        .test_f32(depth, f32::from_bits(depth_buf[idx]))
-                    {
-                        continue;
-                    }
-                }
-            }
+                if depth_passes {
+                    let (w0, w1, w2) = if perspective {
+                        let p0 = b0 * v0.inv_w;
+                        let p1 = b1 * v1.inv_w;
+                        let p2 = b2 * v2.inv_w;
+                        let inv_sum = 1.0 / (p0 + p1 + p2).max(1e-24);
+                        (p0 * inv_sum, p1 * inv_sum, p2 * inv_sum)
+                    } else {
+                        (b0, b1, b2)
+                    };
 
-            let (w0, w1, w2) = if perspective {
-                let p0 = b0 * v0.inv_w;
-                let p1 = b1 * v1.inv_w;
-                let p2 = b2 * v2.inv_w;
-                let inv_sum = 1.0 / (p0 + p1 + p2).max(1e-24);
-                (p0 * inv_sum, p1 * inv_sum, p2 * inv_sum)
-            } else {
-                (b0, b1, b2)
-            };
+                    let mut frag = [
+                        w0 * v0.color[0] + w1 * v1.color[0] + w2 * v2.color[0],
+                        w0 * v0.color[1] + w1 * v1.color[1] + w2 * v2.color[1],
+                        w0 * v0.color[2] + w1 * v1.color[2] + w2 * v2.color[2],
+                        w0 * v0.color[3] + w1 * v1.color[3] + w2 * v2.color[3],
+                    ];
 
-            let mut frag = [
-                w0 * v0.color[0] + w1 * v1.color[0] + w2 * v2.color[0],
-                w0 * v0.color[1] + w1 * v1.color[1] + w2 * v2.color[1],
-                w0 * v0.color[2] + w1 * v1.color[2] + w2 * v2.color[2],
-                w0 * v0.color[3] + w1 * v1.color[3] + w2 * v2.color[3],
-            ];
-
-            for unit in 0..MAX_TEX_UNITS {
-                if let Some((unit_state, tex)) = bound_textures[unit] {
-                    let mut u = w0 * v0.tex_coords[unit][0]
-                        + w1 * v1.tex_coords[unit][0]
-                        + w2 * v2.tex_coords[unit][0];
-                    let mut v = w0 * v0.tex_coords[unit][1]
-                        + w1 * v1.tex_coords[unit][1]
-                        + w2 * v2.tex_coords[unit][1];
-                    if projective[unit] {
-                        let q = w0 * v0.tex_coords[unit][2]
-                            + w1 * v1.tex_coords[unit][2]
-                            + w2 * v2.tex_coords[unit][2];
-                        if q.abs() > 1e-12 {
-                            u /= q;
-                            v /= q;
+                    for unit in 0..MAX_TEX_UNITS {
+                        if let Some((unit_state, tex)) = bound_textures[unit] {
+                            let mut u = w0 * v0.tex_coords[unit][0]
+                                + w1 * v1.tex_coords[unit][0]
+                                + w2 * v2.tex_coords[unit][0];
+                            let mut v = w0 * v0.tex_coords[unit][1]
+                                + w1 * v1.tex_coords[unit][1]
+                                + w2 * v2.tex_coords[unit][1];
+                            if projective[unit] {
+                                let q = w0 * v0.tex_coords[unit][2]
+                                    + w1 * v1.tex_coords[unit][2]
+                                    + w2 * v2.tex_coords[unit][2];
+                                if q.abs() > 1e-12 {
+                                    u /= q;
+                                    v /= q;
+                                }
+                            }
+                            let texel = tex.sample(u, v, unit_state, unit_lods[unit]);
+                            frag = apply_tex_env(
+                                frag,
+                                texel,
+                                tex.format,
+                                unit_state.env_mode,
+                                unit_state.env_color,
+                            );
                         }
                     }
-                    let texel = tex.sample(u, v, unit_state, unit_lods[unit]);
-                    frag = apply_tex_env(
-                        frag,
-                        texel,
-                        tex.format,
-                        unit_state.env_mode,
-                        unit_state.env_color,
-                    );
+
+                    let eye_depth = w0 * v0.eye_depth + w1 * v1.eye_depth + w2 * v2.eye_depth;
+                    commit_fragment(target, state, idx, depth, frag, eye_depth);
                 }
             }
-
-            let eye_depth = w0 * v0.eye_depth + w1 * v1.eye_depth + w2 * v2.eye_depth;
-            commit_fragment(target, state, idx, depth, frag, eye_depth);
+            e0 += dx0;
+            e1 += dx1;
+            e2 += dx2;
         }
+        e0_row += dy0;
+        e1_row += dy1;
+        e2_row += dy2;
     }
 }
 

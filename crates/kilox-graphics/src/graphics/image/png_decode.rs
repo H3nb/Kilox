@@ -40,7 +40,7 @@ impl RasterImage {
         if &header[..8] != SIGNATURE
             || word(&header[8..12]) != 13
             || &header[12..16] != b"IHDR"
-            || rawzip::crc32(&header[12..29]) != word(&header[29..33])
+            || ieee_crc32(&header[12..29]) != word(&header[29..33])
         {
             return Err(PngDecodeError::InvalidData);
         }
@@ -256,4 +256,17 @@ fn png_image_chunks(data: &[u8]) -> Result<Vec<u8>, PngDecodeError> {
         offset = end;
     }
     Err(PngDecodeError::InvalidData)
+}
+
+/// Standard IEEE 802.3 CRC-32 (PNG chunk checksum) without pulling archive crates.
+fn ieee_crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
 }
