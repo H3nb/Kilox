@@ -93,6 +93,18 @@ pub(super) enum NativeId {
     MascotLoadActionTable,
     MascotDrawFigure,
     MediaToneSetSequence,
+    MediaSetRate,
+    MediaGetRate,
+    MediaSetTempo,
+    MediaGetTempo,
+    MediaSetPitch,
+    MediaGetPitch,
+    MediaMidiGetProgram,
+    MediaMidiGetChannelVolume,
+    MediaMidiSetProgram,
+    MediaMidiShortEvent,
+    MediaMidiLongEvent,
+    MediaMidiSetChannelVolume,
     NokiaSoundCreateFreq,
     NokiaSoundCreateData,
 }
@@ -219,6 +231,68 @@ impl NativeId {
                 b"(Ljavax/microedition/media/Player;[B)V",
             ) => Some(Self::MediaToneSetSequence),
             (
+                b"javax/microedition/media/control/KiloxRateControl"
+                | b"javax/microedition/media/control/KiloxTempoControl",
+                b"nativeSetRate",
+                b"(Ljavax/microedition/media/Player;I)I",
+            ) => Some(Self::MediaSetRate),
+            (
+                b"javax/microedition/media/control/KiloxRateControl"
+                | b"javax/microedition/media/control/KiloxTempoControl",
+                b"nativeGetRate",
+                b"(Ljavax/microedition/media/Player;)I",
+            ) => Some(Self::MediaGetRate),
+            (
+                b"javax/microedition/media/control/KiloxTempoControl",
+                b"nativeSetTempo",
+                b"(Ljavax/microedition/media/Player;I)I",
+            ) => Some(Self::MediaSetTempo),
+            (
+                b"javax/microedition/media/control/KiloxTempoControl",
+                b"nativeGetTempo",
+                b"(Ljavax/microedition/media/Player;)I",
+            ) => Some(Self::MediaGetTempo),
+            (
+                b"javax/microedition/media/control/KiloxPitchControl",
+                b"nativeSetPitch",
+                b"(Ljavax/microedition/media/Player;I)I",
+            ) => Some(Self::MediaSetPitch),
+            (
+                b"javax/microedition/media/control/KiloxPitchControl",
+                b"nativeGetPitch",
+                b"(Ljavax/microedition/media/Player;)I",
+            ) => Some(Self::MediaGetPitch),
+            (
+                b"javax/microedition/media/control/KiloxMidiControl",
+                b"nativeGetProgram",
+                b"(Ljavax/microedition/media/Player;I)I",
+            ) => Some(Self::MediaMidiGetProgram),
+            (
+                b"javax/microedition/media/control/KiloxMidiControl",
+                b"nativeGetChannelVolume",
+                b"(Ljavax/microedition/media/Player;I)I",
+            ) => Some(Self::MediaMidiGetChannelVolume),
+            (
+                b"javax/microedition/media/control/KiloxMidiControl",
+                b"nativeSetProgram",
+                b"(Ljavax/microedition/media/Player;III)V",
+            ) => Some(Self::MediaMidiSetProgram),
+            (
+                b"javax/microedition/media/control/KiloxMidiControl",
+                b"nativeShortMidiEvent",
+                b"(Ljavax/microedition/media/Player;III)V",
+            ) => Some(Self::MediaMidiShortEvent),
+            (
+                b"javax/microedition/media/control/KiloxMidiControl",
+                b"nativeLongMidiEvent",
+                b"(Ljavax/microedition/media/Player;[BII)I",
+            ) => Some(Self::MediaMidiLongEvent),
+            (
+                b"javax/microedition/media/control/KiloxMidiControl",
+                b"nativeSetChannelVolume",
+                b"(Ljavax/microedition/media/Player;II)V",
+            ) => Some(Self::MediaMidiSetChannelVolume),
+            (
                 b"com/nokia/mid/sound/Sound",
                 b"nativeCreateFreqPlayer",
                 b"(IJ)Ljavax/microedition/media/Player;",
@@ -252,7 +326,10 @@ impl NativeId {
             | Self::M3gSyncTexture
             | Self::M3gDrawBatch
             | Self::GlesDownsample
-            | Self::MediaToneSetSequence => None,
+            | Self::MediaToneSetSequence
+            | Self::MediaMidiSetProgram
+            | Self::MediaMidiShortEvent
+            | Self::MediaMidiSetChannelVolume => None,
             Self::RuntimeFreeMemory | Self::RuntimeTotalMemory => Some(ValueType::Long),
             Self::NokiaCreateImage => Some(ValueType::Reference(ClassId::Image)),
             Self::NokiaSoundCreateFreq | Self::NokiaSoundCreateData => {
@@ -276,7 +353,16 @@ impl NativeId {
             | Self::MascotTargetPixels
             | Self::MascotValidBitmap
             | Self::MascotDraw
-            | Self::MascotDrawFigure => Some(ValueType::Int),
+            | Self::MascotDrawFigure
+            | Self::MediaSetRate
+            | Self::MediaGetRate
+            | Self::MediaSetTempo
+            | Self::MediaGetTempo
+            | Self::MediaSetPitch
+            | Self::MediaGetPitch
+            | Self::MediaMidiGetProgram
+            | Self::MediaMidiGetChannelVolume
+            | Self::MediaMidiLongEvent => Some(ValueType::Int),
         }
     }
 }
@@ -375,6 +461,7 @@ pub(super) fn invoke(
     id: NativeId,
     machine: &mut IntMachine,
     frame_index: usize,
+    services: Option<&dyn SessionServiceHandler>,
 ) -> Result<Option<Value>, LcduiFault> {
     match id {
         NativeId::GlesTargetInfo
@@ -464,9 +551,197 @@ pub(super) fn invoke(
         NativeId::M3gDrawBatch => m3g::draw_batch(machine, frame_index),
         NativeId::M3gZlibInflate => m3g::zlib_inflate(machine, frame_index),
         NativeId::MediaToneSetSequence => invoke_tone_set_sequence(machine, frame_index),
+        NativeId::MediaSetRate => invoke_media_set_rate(machine, frame_index, services),
+        NativeId::MediaGetRate => {
+            invoke_media_get_i32(machine, frame_index, |m, p| m.media_get_rate(p))
+        }
+        NativeId::MediaSetTempo => invoke_media_set_tempo(machine, frame_index, services),
+        NativeId::MediaGetTempo => {
+            invoke_media_get_i32(machine, frame_index, |m, p| m.media_get_tempo(p))
+        }
+        NativeId::MediaSetPitch => invoke_media_set_pitch(machine, frame_index),
+        NativeId::MediaGetPitch => {
+            invoke_media_get_i32(machine, frame_index, |m, p| m.media_get_pitch(p))
+        }
+        NativeId::MediaMidiGetProgram => {
+            invoke_media_midi_ch_get(machine, frame_index, |m, p, ch| {
+                m.media_midi_get_program(p, ch)
+            })
+        }
+        NativeId::MediaMidiGetChannelVolume => {
+            invoke_media_midi_ch_get(machine, frame_index, |m, p, ch| {
+                m.media_midi_get_channel_volume(p, ch)
+            })
+        }
+        NativeId::MediaMidiSetProgram => invoke_media_midi_set_program(machine, frame_index),
+        NativeId::MediaMidiShortEvent => invoke_media_midi_short_event(machine, frame_index),
+        NativeId::MediaMidiLongEvent => invoke_media_midi_long_event(machine, frame_index),
+        NativeId::MediaMidiSetChannelVolume => {
+            invoke_media_midi_set_channel_volume(machine, frame_index)
+        }
         NativeId::NokiaSoundCreateFreq => invoke_nokia_sound_freq(machine, frame_index),
         NativeId::NokiaSoundCreateData => invoke_nokia_sound_data(machine, frame_index),
     }
+}
+
+fn local_player_id(machine: &IntMachine, frame_index: usize) -> Result<ObjectId, LcduiFault> {
+    match machine.frames[frame_index]
+        .locals
+        .first()
+        .copied()
+        .flatten()
+    {
+        Some(Value::Object(id)) => Ok(id),
+        _ => Err(LcduiFault::Guest(ClassId::IllegalStateException)),
+    }
+}
+
+fn local_native_int(
+    machine: &IntMachine,
+    frame_index: usize,
+    slot: usize,
+) -> Result<i32, LcduiFault> {
+    match machine.frames[frame_index]
+        .locals
+        .get(slot)
+        .copied()
+        .flatten()
+    {
+        Some(Value::Int(v)) => Ok(v),
+        _ => Err(ExecutionError::InvalidHeapState.into()),
+    }
+}
+
+fn invoke_media_get_i32(
+    machine: &IntMachine,
+    frame_index: usize,
+    f: impl FnOnce(&IntMachine, ObjectId) -> Result<i32, strings::StringFault>,
+) -> Result<Option<Value>, LcduiFault> {
+    let player_id = local_player_id(machine, frame_index)?;
+    let value = f(machine, player_id).map_err(map_media_fault)?;
+    Ok(Some(Value::Int(value)))
+}
+
+fn invoke_media_set_rate(
+    machine: &mut IntMachine,
+    frame_index: usize,
+    services: Option<&dyn SessionServiceHandler>,
+) -> Result<Option<Value>, LcduiFault> {
+    let player_id = local_player_id(machine, frame_index)?;
+    let millirate = local_native_int(machine, frame_index, 1)?;
+    let now = services.map(SessionServiceHandler::now_nanos);
+    let actual = machine
+        .media_set_rate(player_id, millirate, now)
+        .map_err(map_media_fault)?;
+    Ok(Some(Value::Int(actual)))
+}
+
+fn invoke_media_set_tempo(
+    machine: &mut IntMachine,
+    frame_index: usize,
+    services: Option<&dyn SessionServiceHandler>,
+) -> Result<Option<Value>, LcduiFault> {
+    let player_id = local_player_id(machine, frame_index)?;
+    let millitempo = local_native_int(machine, frame_index, 1)?;
+    let now = services.map(SessionServiceHandler::now_nanos);
+    let actual = machine
+        .media_set_tempo(player_id, millitempo, now)
+        .map_err(map_media_fault)?;
+    Ok(Some(Value::Int(actual)))
+}
+
+fn invoke_media_set_pitch(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let player_id = local_player_id(machine, frame_index)?;
+    let pitch = local_native_int(machine, frame_index, 1)?;
+    let actual = machine
+        .media_set_pitch(player_id, pitch)
+        .map_err(map_media_fault)?;
+    Ok(Some(Value::Int(actual)))
+}
+
+fn invoke_media_midi_ch_get(
+    machine: &IntMachine,
+    frame_index: usize,
+    f: impl FnOnce(&IntMachine, ObjectId, i32) -> Result<i32, strings::StringFault>,
+) -> Result<Option<Value>, LcduiFault> {
+    let player_id = local_player_id(machine, frame_index)?;
+    let channel = local_native_int(machine, frame_index, 1)?;
+    let value = f(machine, player_id, channel).map_err(map_media_fault)?;
+    Ok(Some(Value::Int(value)))
+}
+
+fn invoke_media_midi_set_program(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let player_id = local_player_id(machine, frame_index)?;
+    let channel = local_native_int(machine, frame_index, 1)?;
+    let bank = local_native_int(machine, frame_index, 2)?;
+    let program = local_native_int(machine, frame_index, 3)?;
+    machine
+        .media_midi_set_program(player_id, channel, bank, program)
+        .map_err(map_media_fault)?;
+    Ok(None)
+}
+
+fn invoke_media_midi_short_event(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let player_id = local_player_id(machine, frame_index)?;
+    let status = local_native_int(machine, frame_index, 1)?;
+    let data1 = local_native_int(machine, frame_index, 2)?;
+    let data2 = local_native_int(machine, frame_index, 3)?;
+    machine
+        .media_midi_short_event(player_id, status, data1, data2)
+        .map_err(map_media_fault)?;
+    Ok(None)
+}
+
+fn invoke_media_midi_long_event(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let player_id = local_player_id(machine, frame_index)?;
+    let Some(Value::Object(arr_id)) = machine.frames[frame_index].locals.get(1).copied().flatten()
+    else {
+        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+    };
+    let offset = local_native_int(machine, frame_index, 2)?;
+    let length = local_native_int(machine, frame_index, 3)?;
+    let raw = machine
+        .byte_array(arr_id)
+        .ok_or(ExecutionError::InvalidHeapState)?;
+    let Ok(start) = usize::try_from(offset) else {
+        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+    };
+    let Ok(len) = usize::try_from(length) else {
+        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+    };
+    let Some(slice) = start.checked_add(len).and_then(|end| raw.get(start..end)) else {
+        return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
+    };
+    let bytes: Vec<u8> = slice.iter().map(|&b| b as u8).collect();
+    let consumed = machine
+        .media_midi_long_event(player_id, &bytes)
+        .map_err(map_media_fault)?;
+    Ok(Some(Value::Int(consumed)))
+}
+
+fn invoke_media_midi_set_channel_volume(
+    machine: &mut IntMachine,
+    frame_index: usize,
+) -> Result<Option<Value>, LcduiFault> {
+    let player_id = local_player_id(machine, frame_index)?;
+    let channel = local_native_int(machine, frame_index, 1)?;
+    let volume = local_native_int(machine, frame_index, 2)?;
+    machine
+        .media_midi_set_channel_volume(player_id, channel, volume)
+        .map_err(map_media_fault)?;
+    Ok(None)
 }
 
 fn map_media_fault(fault: strings::StringFault) -> LcduiFault {

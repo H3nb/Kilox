@@ -2412,7 +2412,10 @@ impl IntMachine {
             return Step::Advanced { next_pc: self.pc() };
         }
         if let Op::NativeCall(id) = instruction.op {
-            match natives::invoke(id, self, current) {
+            let services = scheduler
+                .as_ref()
+                .and_then(|context| context.session_services.as_deref());
+            match natives::invoke(id, self, current, services) {
                 Ok(result) => {
                     let frame = &mut self.frames[current];
                     if let Some(value) = result {

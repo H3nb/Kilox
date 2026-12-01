@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package javax.microedition.media.control;
+
+import javax.microedition.media.Player;
+
+/**
+ * Clean-room JSR-135 RateControl implementation backed by VM Player playback rate.
+ */
+public final class KiloxRateControl implements RateControl {
+    private Player player;
+
+    public int setRate(int millirate) {
+        return nativeSetRate(this.player, millirate);
+    }
+
+    public int getRate() {
+        return nativeGetRate(this.player);
+    }
+
+    public int getMaxRate() {
+        return 400000;
+    }
+
+    public int getMinRate() {
+        return 25000;
+    }
+
+    private static native int nativeSetRate(Player player, int millirate);
+    private static native int nativeGetRate(Player player);
+}

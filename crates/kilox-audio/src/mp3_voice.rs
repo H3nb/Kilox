@@ -55,6 +55,8 @@ pub(crate) struct ActiveMp3 {
     last_vm_remaining: i32,
     remaining_passes: i32,
     volume: i32,
+    speed_milli: u32,
+    pitch_milli: i32,
     last_position_nanos: u64,
     finished: bool,
 }
@@ -90,6 +92,12 @@ impl ActiveMp3 {
             last_vm_remaining: voice.remaining_passes,
             remaining_passes: voice.remaining_passes,
             volume: voice.volume.clamp(0, 100),
+            speed_milli: if voice.speed_milli == 0 {
+                100_000
+            } else {
+                voice.speed_milli
+            },
+            pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
             last_position_nanos: voice.position_nanos,
             finished: false,
         })
@@ -97,6 +105,12 @@ impl ActiveMp3 {
 
     pub(crate) fn update_from(&mut self, voice: &Mp3VoiceInput<'_>) {
         self.volume = voice.volume.clamp(0, 100);
+        self.speed_milli = if voice.speed_milli == 0 {
+            100_000
+        } else {
+            voice.speed_milli
+        };
+        self.pitch_milli = voice.pitch_milli.clamp(-12_000, 12_000);
         let remaining_changed = voice.remaining_passes != self.last_vm_remaining;
         if remaining_changed {
             self.remaining_passes = voice.remaining_passes;
@@ -172,7 +186,8 @@ impl ActiveMp3 {
         if self.finished || self.remaining_passes == 0 {
             return;
         }
-        let step = f64::from(self.source_rate_hz) / f64::from(output_rate_hz);
+        let step = (f64::from(self.source_rate_hz) / f64::from(output_rate_hz))
+            * crate::mixer::speed_pitch_ratio(self.speed_milli, self.pitch_milli);
         let gain = self.volume as f32 / 100.0;
 
         for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {

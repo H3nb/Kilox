@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 //! Host-neutral software audio mixer and SoundFont SF2 MIDI synthesizer for Kilox.
 
+mod live_midi;
 mod mixer;
 mod mp3_voice;
 
@@ -94,6 +95,10 @@ pub struct PcmVoiceInput<'a> {
     pub frame: usize,
     pub remaining_passes: i32,
     pub volume: i32,
+    /// Effective playback speed in milli-percentage (`0` or `100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
 }
 
 /// Snapshot of an active guest Standard MIDI File voice at the current VM clock.
@@ -107,6 +112,10 @@ pub struct MidiVoiceInput<'a> {
     pub duration_nanos: u64,
     pub remaining_passes: i32,
     pub volume: i32,
+    /// Effective playback speed in milli-percentage (`0` or `100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
 }
 
 /// Snapshot of an active guest compressed MPEG audio (MP3/MP2/MP1) voice at the current VM clock.
@@ -122,6 +131,29 @@ pub struct Mp3VoiceInput<'a> {
     pub duration_nanos: u64,
     pub remaining_passes: i32,
     pub volume: i32,
+    /// Effective playback speed in milli-percentage (`0` or `100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
+}
+
+/// Single real-time MIDI channel message emitted by `MIDIControl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveMidiMessage {
+    pub seq: u64,
+    pub channel: u8,
+    pub command: u8,
+    pub data1: u8,
+    pub data2: u8,
+}
+
+/// Snapshot of an active real-time `MIDIControl` / `device://midi` synthesizer voice.
+#[derive(Debug, Clone, Copy)]
+pub struct LiveMidiVoiceInput<'a> {
+    pub handle: u64,
+    pub events: &'a [LiveMidiMessage],
+    pub volume: i32,
+    pub pitch_milli: i32,
 }
 
 /// Main-thread handle for pushing active VM audio state into a host audio sink.
@@ -154,7 +186,7 @@ impl AudioMixer {
 
     /// Synchronizes playing PCM and MIDI voices against the current VM state.
     pub fn sync_voices(&self, pcm: &[PcmVoiceInput<'_>], midi: &[MidiVoiceInput<'_>]) {
-        self.sync_all_voices(pcm, midi, &[]);
+        self.sync_voices_extended(pcm, midi, &[], &[]);
     }
 
     /// Synchronizes playing PCM, MIDI, and streaming MP3 voices against the current VM state.
@@ -164,6 +196,17 @@ impl AudioMixer {
         midi: &[MidiVoiceInput<'_>],
         mp3: &[Mp3VoiceInput<'_>],
     ) {
+        self.sync_voices_extended(pcm, midi, mp3, &[]);
+    }
+
+    /// Synchronizes playing PCM, MIDI, streaming MP3, and real-time MIDIControl voices.
+    pub fn sync_voices_extended(
+        &self,
+        pcm: &[PcmVoiceInput<'_>],
+        midi: &[MidiVoiceInput<'_>],
+        mp3: &[Mp3VoiceInput<'_>],
+        live_midi: &[LiveMidiVoiceInput<'_>],
+    ) {
         mixer::sync_voices(
             &self.state,
             self.output_sample_rate_hz,
@@ -171,12 +214,13 @@ impl AudioMixer {
             pcm,
             midi,
             mp3,
+            live_midi,
         );
     }
 
     /// Silences all active voices immediately (for example on pause or exit).
     pub fn clear(&self) {
-        self.sync_all_voices(&[], &[], &[]);
+        self.sync_voices_extended(&[], &[], &[], &[]);
     }
 }
 
@@ -197,6 +241,8 @@ mod tests {
             frame: 0,
             remaining_passes: 1,
             volume: 50,
+            speed_milli: 100_000,
+            pitch_milli: 0,
         };
         mixer.sync_voices(&[input], &[]);
 
@@ -226,6 +272,8 @@ mod tests {
             frame: 0,
             remaining_passes: -1,
             volume: 100,
+            speed_milli: 100_000,
+            pitch_milli: 0,
         };
         mixer.sync_voices(&[input], &[]);
 
@@ -251,6 +299,8 @@ mod tests {
             frame: 0,
             remaining_passes: 2,
             volume: 100,
+            speed_milli: 100_000,
+            pitch_milli: 0,
         };
         mixer.sync_voices(&[input], &[]);
 
@@ -305,6 +355,8 @@ mod tests {
                 duration_nanos: 1_000_000_000,
                 remaining_passes: 1,
                 volume: 100,
+                speed_milli: 100_000,
+                pitch_milli: 0,
             };
             mixer.sync_voices(&[], &[input]);
 
@@ -374,6 +426,8 @@ mod tests {
             duration_nanos: 100_000_000,
             remaining_passes: -1,
             volume: 100,
+            speed_milli: 100_000,
+            pitch_milli: 0,
         };
         mixer.sync_all_voices(&[], &[], &[voice]);
         let mut out = vec![0.0f32; 512];
@@ -382,6 +436,31 @@ mod tests {
         mixer.clear();
         renderer.render_interleaved_f32(&mut out, 2);
         assert!(out.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn rate_and_pitch_scaling_advances_pcm_cursor_proportionally() {
+        let mixer = AudioMixer::new(8_000, None);
+        let renderer = mixer.renderer();
+        let samples = [10_000i16, 10_000, 10_000, 10_000];
+        let input = PcmVoiceInput {
+            handle: 12,
+            sample_rate_hz: 8_000,
+            channels: 1,
+            samples: &samples,
+            frame: 0,
+            remaining_passes: 1,
+            volume: 100,
+            speed_milli: 200_000, // 2.0x speed: 4 frames finish in 2 output frames!
+            pitch_milli: 0,
+        };
+        mixer.sync_voices(&[input], &[]);
+        let mut out = [0.0f32; 8]; // 4 stereo frames
+        renderer.render_interleaved_f32(&mut out, 2);
+        assert!(out[0].abs() > 0.2);
+        assert!(out[2].abs() > 0.2);
+        assert_eq!(out[4], 0.0);
+        assert_eq!(out[7], 0.0);
     }
 
     #[test]
@@ -410,6 +489,8 @@ mod tests {
             duration_nanos: 2_000_000_000,
             remaining_passes: -1,
             volume: 100,
+            speed_milli: 150_000,
+            pitch_milli: 0,
         };
         mixer.sync_voices(&[], &[voice]);
         let mut buf = vec![0.0f32; 4_410 * 2];
@@ -430,5 +511,45 @@ mod tests {
         renderer.render_interleaved_f32(&mut buf, 2);
         let peak = buf.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
         assert!(peak > 0.001, "expected audible resumed MIDI, got {peak}");
+    }
+
+    #[test]
+    fn optional_sf2_synthesizes_live_midi_control_messages() {
+        let Some(path) = std::env::var_os("KILOX_TEST_SOUNDFONT") else {
+            return;
+        };
+        let bank = SoundBank::from_file(Path::new(&path)).expect("load configured SF2");
+        let mixer = AudioMixer::new(44_100, Some(bank));
+        let renderer = mixer.renderer();
+        let events = [
+            LiveMidiMessage {
+                seq: 1,
+                channel: 0,
+                command: 0xC0,
+                data1: 0,
+                data2: 0,
+            },
+            LiveMidiMessage {
+                seq: 2,
+                channel: 0,
+                command: 0x90,
+                data1: 60,
+                data2: 110,
+            },
+        ];
+        let live = LiveMidiVoiceInput {
+            handle: 55,
+            events: &events,
+            volume: 100,
+            pitch_milli: 0,
+        };
+        mixer.sync_voices_extended(&[], &[], &[], &[live]);
+        let mut buf = vec![0.0f32; 4_410 * 2];
+        renderer.render_interleaved_f32(&mut buf, 2);
+        let peak = buf.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        assert!(
+            peak > 0.001,
+            "expected audible live MIDIControl synthesis, got peak {peak}"
+        );
     }
 }

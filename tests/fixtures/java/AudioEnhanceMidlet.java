@@ -8,11 +8,19 @@ import java.io.IOException;
 import java.io.InputStream;
 import javax.microedition.lcdui.AlertType;
 import javax.microedition.lcdui.Display;
+import javax.microedition.media.Control;
 import javax.microedition.media.Manager;
 import javax.microedition.media.MediaException;
 import javax.microedition.media.Player;
 import javax.microedition.media.TimeBase;
+import javax.microedition.media.control.MIDIControl;
+import javax.microedition.media.control.PitchControl;
+import javax.microedition.media.control.RateControl;
+import javax.microedition.media.control.TempoControl;
 import javax.microedition.media.control.ToneControl;
+import javax.microedition.media.protocol.ContentDescriptor;
+import javax.microedition.media.protocol.DataSource;
+import javax.microedition.media.protocol.SourceStream;
 import javax.microedition.midlet.MIDlet;
 
 public final class AudioEnhanceMidlet extends MIDlet implements SoundListener {
@@ -27,12 +35,17 @@ public final class AudioEnhanceMidlet extends MIDlet implements SoundListener {
     static int smfQuirkOk;
     static int alertSoundOk;
     static int supportedTypesCount;
+    static int tempoRatePitchOk;
+    static int midiControlOk;
+    static int dataSourceOk;
 
     private Sound freqSound;
     private Player amrPlayer;
     private Player mp3Player;
     private Player midiPlayer;
     private Player tonePlayer;
+    private Player midiDevicePlayer;
+    private Player dataSourcePlayer;
 
     public void soundStateChanged(Sound sound, int event) {
         if (sound == freqSound && event == Sound.SOUND_STOPPED) {
@@ -109,12 +122,16 @@ public final class AudioEnhanceMidlet extends MIDlet implements SoundListener {
                 }
             }
 
-            // 5. AMR-NB via MMAPI
+            // 5. AMR-NB via MMAPI + RateControl
             amrPlayer = Manager.createPlayer("resource:/audio/voice.amr");
             amrPlayer.realize();
+            RateControl amrRate = (RateControl) amrPlayer.getControl("RateControl");
             amrPlayer.prefetch();
             amrPlayer.start();
-            if ("audio/amr".equals(amrPlayer.getContentType()) && amrPlayer.getDuration() > 50000L) {
+            if ("audio/amr".equals(amrPlayer.getContentType())
+                    && amrPlayer.getDuration() > 50000L
+                    && amrRate != null
+                    && amrRate.getRate() == 100000) {
                 amrOk = 1;
             }
 
@@ -128,9 +145,21 @@ public final class AudioEnhanceMidlet extends MIDlet implements SoundListener {
                 mp3Ok = 1;
             }
 
-            // 7. Malformed SMF format-0 with 2 tracks
+            // 7. Malformed SMF format-0 with 2 tracks + TempoControl + RateControl + PitchControl
             midiPlayer = Manager.createPlayer("resource:/audio/quirk.mid");
             midiPlayer.realize();
+            TempoControl tempo = (TempoControl) midiPlayer.getControl("TempoControl");
+            PitchControl pitch = (PitchControl) midiPlayer.getControl("PitchControl");
+            if (tempo != null && pitch != null) {
+                int t = tempo.setTempo(180000);
+                int r = tempo.setRate(150000);
+                int p = pitch.setPitch(4000);
+                if (t == 180000 && tempo.getTempo() == 180000
+                        && r == 150000 && tempo.getRate() == 150000
+                        && p == 4000 && pitch.getPitch() == 4000) {
+                    tempoRatePitchOk = 1;
+                }
+            }
             midiPlayer.prefetch();
             midiPlayer.setLoopCount(-1);
             midiPlayer.start();
@@ -138,7 +167,41 @@ public final class AudioEnhanceMidlet extends MIDlet implements SoundListener {
                 smfQuirkOk = 1;
             }
 
-            // 8. AlertType.playSound(Display)
+            // 8. Real-time MIDIControl + device://midi
+            midiDevicePlayer = Manager.createPlayer("device://midi");
+            midiDevicePlayer.realize();
+            MIDIControl mc = (MIDIControl) midiDevicePlayer.getControl("MIDIControl");
+            midiDevicePlayer.prefetch();
+            midiDevicePlayer.start();
+            if (mc != null && !mc.isBankQuerySupported() && midiDevicePlayer.getDuration() == Player.TIME_UNKNOWN) {
+                mc.setProgram(0, 1, 24);
+                int[] prog = mc.getProgram(0);
+                mc.setChannelVolume(0, 90);
+                mc.shortMidiEvent(MIDIControl.NOTE_ON, 60, 110);
+                byte[] longEv = new byte[] { (byte) 0xF0, 0x7E, (byte) 0xF7, (byte) 0x90, 64, 100 };
+                int consumed = mc.longMidiEvent(longEv, 0, longEv.length);
+                if (prog[0] == 1 && prog[1] == 24 && mc.getChannelVolume(0) == 90 && consumed == 6) {
+                    midiControlOk = 1;
+                }
+            }
+
+            // 9. Manager.createPlayer(DataSource)
+            MemoryDataSource ds = new MemoryDataSource(adpcm, "audio/x-wav");
+            dataSourcePlayer = Manager.createPlayer(ds);
+            dataSourcePlayer.realize();
+            dataSourcePlayer.prefetch();
+            dataSourcePlayer.start();
+            if ("audio/x-wav".equals(dataSourcePlayer.getContentType())
+                    && dataSourcePlayer.getDuration() > 100000L
+                    && ds.connected
+                    && ds.started) {
+                dataSourcePlayer.close();
+                if (ds.disconnected) {
+                    dataSourceOk = 1;
+                }
+            }
+
+            // 10. AlertType.playSound(Display)
             Display display = Display.getDisplay(this);
             if (AlertType.INFO.playSound(display)) {
                 alertSoundOk = 1;
@@ -151,4 +214,105 @@ public final class AudioEnhanceMidlet extends MIDlet implements SoundListener {
     protected void pauseApp() {}
 
     protected void destroyApp(boolean unconditional) {}
+}
+
+final class MemoryDataSource extends DataSource {
+    private final byte[] payload;
+    private final String mime;
+    boolean connected;
+    boolean started;
+    boolean disconnected;
+
+    MemoryDataSource(byte[] payload, String mime) {
+        super("memory://test");
+        this.payload = payload;
+        this.mime = mime;
+    }
+
+    public String getContentType() {
+        return mime;
+    }
+
+    public void connect() {
+        connected = true;
+    }
+
+    public void disconnect() {
+        disconnected = true;
+    }
+
+    public void start() {
+        started = true;
+    }
+
+    public void stop() {}
+
+    public SourceStream[] getStreams() {
+        return new SourceStream[] { new MemorySourceStream(payload, mime) };
+    }
+
+    public Control[] getControls() {
+        return new Control[0];
+    }
+
+    public Control getControl(String controlType) {
+        return null;
+    }
+}
+
+final class MemorySourceStream implements SourceStream {
+    private final byte[] data;
+    private final ContentDescriptor descriptor;
+    private int pos;
+
+    MemorySourceStream(byte[] data, String mime) {
+        this.data = data;
+        this.descriptor = new ContentDescriptor(mime);
+    }
+
+    public ContentDescriptor getContentDescriptor() {
+        return descriptor;
+    }
+
+    public long getContentLength() {
+        return data.length;
+    }
+
+    public int read(byte[] b, int off, int len) {
+        if (pos >= data.length) {
+            return -1;
+        }
+        int count = data.length - pos;
+        if (count > len) {
+            count = len;
+        }
+        System.arraycopy(data, pos, b, off, count);
+        pos += count;
+        return count;
+    }
+
+    public int getTransferSize() {
+        return 128;
+    }
+
+    public long seek(long where) {
+        pos = (int) where;
+        return pos;
+    }
+
+    public long tell() {
+        return pos;
+    }
+
+    public int getSeekType() {
+        return RANDOM_ACCESSIBLE;
+    }
+
+    public Control[] getControls() {
+        return new Control[0];
+    }
+
+    public Control getControl(String controlType) {
+        return null;
+    }
 }

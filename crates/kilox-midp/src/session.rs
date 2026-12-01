@@ -572,6 +572,13 @@ impl HeadlessSession {
             .filter(|_| !self.is_paused())
     }
 
+    /// Active real-time MIDIControl / `device://midi` synthesizer event streams.
+    pub fn playing_live_midi(&self) -> impl Iterator<Item = crate::execution::PlayingLiveMidi<'_>> {
+        self.scheduler
+            .playing_live_midi(self.timeline.now_nanos())
+            .filter(|_| !self.is_paused())
+    }
+
     /// SHA-256 package digest used to bind durable host storage (`RecordSlot`).
     pub fn package_digest(&self) -> &[u8; 32] {
         &self.package_digest

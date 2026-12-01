@@ -325,6 +325,8 @@ impl KiloxEngine {
                 frame: voice.frame,
                 remaining_passes: voice.remaining_passes,
                 volume: voice.volume,
+                speed_milli: voice.speed_milli,
+                pitch_milli: voice.pitch_milli,
             })
             .collect();
         let midi: Vec<MidiVoiceInput<'_>> = self
@@ -339,6 +341,8 @@ impl KiloxEngine {
                 duration_nanos: voice.duration_nanos,
                 remaining_passes: voice.remaining_passes,
                 volume: voice.volume,
+                speed_milli: voice.speed_milli,
+                pitch_milli: voice.pitch_milli,
             })
             .collect();
         let mp3: Vec<kilox_audio::Mp3VoiceInput<'_>> = self
@@ -355,10 +359,49 @@ impl KiloxEngine {
                 duration_nanos: voice.duration_nanos,
                 remaining_passes: voice.remaining_passes,
                 volume: voice.volume,
+                speed_milli: voice.speed_milli,
+                pitch_milli: voice.pitch_milli,
             })
             .collect();
-        let active = !pcm.is_empty() || !midi.is_empty() || !mp3.is_empty();
-        self.mixer.sync_all_voices(&pcm, &midi, &mp3);
+        let live_events: Vec<(u64, i32, i32, Vec<kilox_audio::LiveMidiMessage>)> = self
+            .runtime
+            .session()
+            .playing_live_midi()
+            .map(|voice| {
+                let events = voice
+                    .events
+                    .iter()
+                    .map(|e| kilox_audio::LiveMidiMessage {
+                        seq: e.seq,
+                        channel: e.channel,
+                        command: e.command,
+                        data1: e.data1,
+                        data2: e.data2,
+                    })
+                    .collect();
+                (
+                    voice.player.logical_id(),
+                    voice.volume,
+                    voice.pitch_milli,
+                    events,
+                )
+            })
+            .collect();
+        let live_midi: Vec<kilox_audio::LiveMidiVoiceInput<'_>> = live_events
+            .iter()
+            .map(
+                |(handle, volume, pitch_milli, events)| kilox_audio::LiveMidiVoiceInput {
+                    handle: *handle,
+                    events,
+                    volume: *volume,
+                    pitch_milli: *pitch_milli,
+                },
+            )
+            .collect();
+        let active =
+            !pcm.is_empty() || !midi.is_empty() || !mp3.is_empty() || !live_midi.is_empty();
+        self.mixer
+            .sync_voices_extended(&pcm, &midi, &mp3, &live_midi);
         active
     }
 }

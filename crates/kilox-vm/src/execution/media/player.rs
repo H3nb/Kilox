@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP Player clock and recoverable PCM state.
 
-use super::{events::Events, midi::MidiClip, mp3::Mp3Clip, wave::Clip, *};
+use super::{
+    events::Events, midi::MidiClip, midi_device::MidiDeviceState, mp3::Mp3Clip, wave::Clip, *,
+};
+
+pub(super) const DEFAULT_RATE_MILLI: i32 = 100_000;
+pub(super) const MIN_RATE_MILLI: i32 = 25_000;
+pub(super) const MAX_RATE_MILLI: i32 = 400_000;
+pub(super) const DEFAULT_TEMPO_MILLI: i32 = 120_000;
+pub(super) const MIN_TEMPO_MILLI: i32 = 10_000;
+pub(super) const MAX_TEMPO_MILLI: i32 = 300_000;
+pub(super) const MIN_PITCH_MILLI: i32 = -12_000;
+pub(super) const MAX_PITCH_MILLI: i32 = 12_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::execution) enum MediaClip {
@@ -10,6 +21,7 @@ pub(in crate::execution) enum MediaClip {
     ToneSequence(Clip),
     Midi(MidiClip),
     Mp3(Mp3Clip),
+    MidiDevice,
 }
 
 impl MediaClip {
@@ -18,6 +30,7 @@ impl MediaClip {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.duration(),
             Self::Midi(clip) => clip.duration(),
             Self::Mp3(clip) => clip.duration(),
+            Self::MidiDevice => 0,
         }
     }
 
@@ -26,6 +39,7 @@ impl MediaClip {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.samples.len() * 2,
             Self::Midi(clip) => clip.bytes.len(),
             Self::Mp3(clip) => clip.bytes.len(),
+            Self::MidiDevice => 0,
         }
     }
 
@@ -34,7 +48,7 @@ impl MediaClip {
             Self::Wave(_) => super::WAV,
             Self::Amr(_) => super::AMR,
             Self::ToneSequence(_) => super::TONE_SEQ,
-            Self::Midi(_) => super::MIDI,
+            Self::Midi(_) | Self::MidiDevice => super::MIDI,
             Self::Mp3(_) => super::MP3,
         }
     }
@@ -42,7 +56,7 @@ impl MediaClip {
     pub fn pcm_clip(&self) -> Option<&Clip> {
         match self {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => Some(clip),
-            Self::Midi(_) | Self::Mp3(_) => None,
+            Self::Midi(_) | Self::Mp3(_) | Self::MidiDevice => None,
         }
     }
 
@@ -50,11 +64,27 @@ impl MediaClip {
         matches!(self, Self::ToneSequence(_))
     }
 
+    pub fn is_midi_device(&self) -> bool {
+        matches!(self, Self::MidiDevice)
+    }
+
+    pub fn supports_tempo(&self) -> bool {
+        matches!(
+            self,
+            Self::Midi(_) | Self::ToneSequence(_) | Self::MidiDevice
+        )
+    }
+
+    pub fn supports_midi_control(&self) -> bool {
+        matches!(self, Self::Midi(_) | Self::MidiDevice)
+    }
+
     pub fn valid(&self) -> bool {
         match self {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.valid(),
             Self::Midi(clip) => clip.valid(),
             Self::Mp3(clip) => clip.valid(),
+            Self::MidiDevice => true,
         }
     }
 }
@@ -92,11 +122,18 @@ pub(in crate::execution) struct Player {
     pub remaining: i32,
     pub volume: i32,
     pub muted: bool,
+    pub rate_milli: i32,
+    pub tempo_milli: i32,
+    pub pitch_milli: i32,
+    pub midi_state: Option<Box<MidiDeviceState>>,
     pub(super) events: Events,
 }
 
 impl Player {
     pub(super) fn new(clip: MediaClip, source: Option<ObjectId>) -> Self {
+        let midi_state = clip
+            .is_midi_device()
+            .then(|| Box::new(MidiDeviceState::default()));
         Self {
             phase: Phase::Unrealized,
             source,
@@ -107,8 +144,27 @@ impl Player {
             remaining: 1,
             volume: 100,
             muted: false,
+            rate_milli: DEFAULT_RATE_MILLI,
+            tempo_milli: DEFAULT_TEMPO_MILLI,
+            pitch_milli: 0,
+            midi_state,
             events: Events::default(),
         }
+    }
+
+    pub fn is_midi_device(&self) -> bool {
+        self.clip.as_ref().is_some_and(MediaClip::is_midi_device)
+    }
+
+    pub fn effective_speed_milli(&self) -> u32 {
+        let base = u128::from(self.rate_milli.clamp(MIN_RATE_MILLI, MAX_RATE_MILLI) as u32);
+        let scaled = if self.clip.as_ref().is_some_and(MediaClip::supports_tempo) {
+            base * u128::from(self.tempo_milli.clamp(MIN_TEMPO_MILLI, MAX_TEMPO_MILLI) as u32)
+                / u128::from(DEFAULT_TEMPO_MILLI as u32)
+        } else {
+            base
+        };
+        scaled.clamp(1, u128::from(u32::MAX)) as u32
     }
 
     pub fn duration(&self) -> u64 {
@@ -122,17 +178,36 @@ impl Player {
         })
     }
 
+    fn scale_media_to_virtual(&self, media_nanos: u128) -> u128 {
+        let speed = u128::from(self.effective_speed_milli());
+        if speed == u128::from(DEFAULT_RATE_MILLI as u32) {
+            media_nanos
+        } else {
+            (media_nanos * u128::from(DEFAULT_RATE_MILLI as u32)).div_ceil(speed)
+        }
+    }
+
+    fn scale_virtual_to_media(&self, virtual_nanos: u64) -> u128 {
+        let speed = u128::from(self.effective_speed_milli());
+        if speed == u128::from(DEFAULT_RATE_MILLI as u32) {
+            u128::from(virtual_nanos)
+        } else {
+            u128::from(virtual_nanos) * speed / u128::from(DEFAULT_RATE_MILLI as u32)
+        }
+    }
+
     pub fn deadline(&self) -> Option<u64> {
-        if self.phase != Phase::Started {
+        if self.phase != Phase::Started || self.is_midi_device() {
             return None;
         }
         let duration = self.duration();
-        let left = if self.events.listeners.is_empty() {
+        let left_media = if self.events.listeners.is_empty() {
             self.available_time(duration)?
         } else {
             u128::from(duration - self.position)
         };
-        let deadline = u128::from(self.anchor) + left;
+        let left_virtual = self.scale_media_to_virtual(left_media);
+        let deadline = u128::from(self.anchor) + left_virtual;
         (deadline <= u128::from(MAX_VIRTUAL_NANOS)).then_some(deadline as u64)
     }
 
@@ -141,13 +216,17 @@ impl Player {
         if self.phase != Phase::Started {
             return (self.position, self.remaining, false);
         }
+        if self.is_midi_device() {
+            let elapsed = now.saturating_sub(self.anchor);
+            return (self.position.saturating_add(elapsed), -1, true);
+        }
         let duration = self.duration();
-        let elapsed = now.saturating_sub(self.anchor);
-        let within = u128::from(elapsed) + u128::from(self.position);
+        let elapsed_media = self.scale_virtual_to_media(now.saturating_sub(self.anchor));
+        let within = elapsed_media + u128::from(self.position);
         if duration == 0
             || self
                 .available_time(duration)
-                .is_some_and(|limit| u128::from(elapsed) >= limit)
+                .is_some_and(|limit| elapsed_media >= limit)
         {
             return (duration, self.loops, false);
         }
@@ -174,21 +253,28 @@ impl Player {
     }
 
     pub(super) fn sync_due(&mut self, now: u64) -> Result<(), ExecutionError> {
+        if self.is_midi_device() {
+            self.sync(now);
+            return Ok(());
+        }
         if !self.events.listeners.is_empty() {
             let duration = self.duration();
-            let elapsed = u128::from(now - self.anchor) + u128::from(self.position);
-            let crossed = elapsed / u128::from(duration);
+            let elapsed_media = self.scale_virtual_to_media(now.saturating_sub(self.anchor))
+                + u128::from(self.position);
+            let crossed = elapsed_media / u128::from(duration);
             let ends = if self.remaining == -1 {
                 crossed
             } else {
                 crossed.min(self.remaining as u128)
             };
-            let ends_playback = self.remaining != -1 && ends == self.remaining as u128;
-            self.events.reserve(ends * 2 - u128::from(ends_playback))?;
-            for pass in 0..ends {
-                self.events.emit(Kind::End, duration);
-                if !ends_playback || pass + 1 < ends {
-                    self.events.emit(Kind::Started, 0);
+            if ends > 0 {
+                let ends_playback = self.remaining != -1 && ends == self.remaining as u128;
+                self.events.reserve(ends * 2 - u128::from(ends_playback))?;
+                for pass in 0..ends {
+                    self.events.emit(Kind::End, duration);
+                    if !ends_playback || pass + 1 < ends {
+                        self.events.emit(Kind::Started, 0);
+                    }
                 }
             }
         }
@@ -200,7 +286,7 @@ impl Player {
         if self.phase == Phase::Started {
             return;
         }
-        if self.position == self.duration() {
+        if !self.is_midi_device() && self.position == self.duration() {
             self.position = 0;
             self.remaining = self.loops;
         }
@@ -218,6 +304,9 @@ impl Player {
     }
 
     pub fn seek(&mut self, micros: i64) -> i64 {
+        if self.is_midi_device() {
+            return (self.position / 1_000) as i64;
+        }
         self.position = (micros.max(0) as u64)
             .saturating_mul(1_000)
             .min(self.duration());
@@ -226,12 +315,16 @@ impl Player {
 
     pub fn valid(&self) -> bool {
         let mut closing = false;
+        let is_midi_dev = self.is_midi_device();
         if self.events.pending.iter().any(|event| {
             if event.kind == Kind::Closed {
                 closing = true;
                 self.phase != Phase::Closed
             } else {
-                closing || self.phase != Phase::Closed && event.position > self.duration()
+                closing
+                    || self.phase != Phase::Closed
+                        && !is_midi_dev
+                        && event.position > self.duration()
             }
         }) {
             return false;
@@ -248,16 +341,19 @@ impl Player {
         };
         let duration = clip.duration();
         (0..=100).contains(&self.volume)
+            && (MIN_RATE_MILLI..=MAX_RATE_MILLI).contains(&self.rate_milli)
+            && (MIN_TEMPO_MILLI..=MAX_TEMPO_MILLI).contains(&self.tempo_milli)
+            && (MIN_PITCH_MILLI..=MAX_PITCH_MILLI).contains(&self.pitch_milli)
             && (self.loops == -1 || self.loops > 0)
             && (if self.loops == -1 {
                 self.remaining == -1
             } else {
                 (1..=self.loops).contains(&self.remaining)
             })
-            && self.position <= duration
+            && (is_midi_dev || self.position <= duration)
             && (self.phase != Phase::Unrealized || self.position == 0)
             && (if self.phase == Phase::Started {
-                duration > 0 && self.anchor <= MAX_VIRTUAL_NANOS
+                (is_midi_dev || duration > 0) && self.anchor <= MAX_VIRTUAL_NANOS
             } else {
                 self.anchor == 0
             })
@@ -360,6 +456,10 @@ pub(in crate::execution) fn decode(
         remaining,
         volume,
         muted,
+        rate_milli: DEFAULT_RATE_MILLI,
+        tempo_milli: DEFAULT_TEMPO_MILLI,
+        pitch_milli: 0,
+        midi_state: None,
         events,
         clip: Some(MediaClip::Wave(Clip {
             rate,
@@ -385,6 +485,10 @@ pub(super) fn closed() -> Player {
         remaining: 1,
         volume: 100,
         muted: false,
+        rate_milli: DEFAULT_RATE_MILLI,
+        tempo_milli: DEFAULT_TEMPO_MILLI,
+        pitch_milli: 0,
+        midi_state: None,
         events: Events::default(),
     }
 }

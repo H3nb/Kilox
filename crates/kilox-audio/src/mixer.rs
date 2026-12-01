@@ -6,14 +6,38 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rustysynth::{MidiFile, MidiFileSequencer, Synthesizer, SynthesizerSettings};
 
+use crate::live_midi::ActiveLiveMidi;
 use crate::mp3_voice::{ActiveMp3, Mp3Fingerprint};
-use crate::{MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput, SoundBank};
+use crate::{LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput, SoundBank};
 
 const MAX_SEEK_CATCHUP_BLOCKS: usize = 65_536;
 const SYNTH_BLOCK_FRAMES: usize = 64;
 const MAX_PAUSED_MIDI: usize = 4;
 const MIDI_RESUME_TOLERANCE_NANOS: u64 = 250_000_000;
 const SOFT_CLIP_KNEE: f32 = 0.85;
+
+#[inline]
+pub(crate) fn speed_ratio(speed_milli: u32) -> f64 {
+    if speed_milli == 0 || speed_milli == 100_000 {
+        1.0
+    } else {
+        (f64::from(speed_milli) / 100_000.0).clamp(0.25, 4.0)
+    }
+}
+
+#[inline]
+pub(crate) fn pitch_ratio(pitch_milli: i32) -> f64 {
+    if pitch_milli == 0 {
+        1.0
+    } else {
+        2.0_f64.powf(f64::from(pitch_milli.clamp(-12_000, 12_000)) / 12_000.0)
+    }
+}
+
+#[inline]
+pub(crate) fn speed_pitch_ratio(speed_milli: u32, pitch_milli: i32) -> f64 {
+    speed_ratio(speed_milli) * pitch_ratio(pitch_milli)
+}
 
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -93,6 +117,8 @@ struct ActivePcm {
     last_vm_remaining: i32,
     remaining_passes: i32,
     volume: i32,
+    speed_milli: u32,
+    pitch_milli: i32,
     finished: bool,
 }
 
@@ -103,6 +129,12 @@ impl ActivePcm {
 
     fn update_from(&mut self, voice: &PcmVoiceInput<'_>) {
         self.volume = voice.volume.clamp(0, 100);
+        self.speed_milli = if voice.speed_milli == 0 {
+            100_000
+        } else {
+            voice.speed_milli
+        };
+        self.pitch_milli = voice.pitch_milli.clamp(-12_000, 12_000);
         let remaining_changed = voice.remaining_passes != self.last_vm_remaining;
         if remaining_changed {
             self.remaining_passes = voice.remaining_passes;
@@ -136,7 +168,8 @@ impl ActivePcm {
             self.finished = true;
             return;
         }
-        let step = f64::from(self.fingerprint.sample_rate_hz) / f64::from(output_rate_hz);
+        let step = (f64::from(self.fingerprint.sample_rate_hz) / f64::from(output_rate_hz))
+            * speed_pitch_ratio(self.speed_milli, self.pitch_milli);
         let gain = (self.volume as f32 / 100.0) * (1.0 / 32_768.0);
         for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
             let cur_idx = self.cursor_fp.floor() as usize;
@@ -201,6 +234,8 @@ struct ActiveMidi {
     last_vm_remaining: i32,
     remaining_passes: i32,
     volume: i32,
+    speed_milli: u32,
+    pitch_milli: i32,
     last_position_nanos: u64,
     synth_sample_rate: u32,
     finished: bool,
@@ -219,6 +254,12 @@ impl ActiveMidi {
         let settings = SynthesizerSettings::new(synth_rate as i32);
         let synth = Synthesizer::new(&bank.font, &settings).ok()?;
         let mut sequencer = MidiFileSequencer::new(synth);
+        let speed_milli = if voice.speed_milli == 0 {
+            100_000
+        } else {
+            voice.speed_milli
+        };
+        sequencer.set_speed(speed_ratio(speed_milli));
         let infinite = voice.remaining_passes == -1;
         sequencer.play(&midi, infinite);
         if voice.position_nanos > 20_000_000 {
@@ -232,6 +273,8 @@ impl ActiveMidi {
             last_vm_remaining: voice.remaining_passes,
             remaining_passes: voice.remaining_passes,
             volume: voice.volume.clamp(0, 100),
+            speed_milli,
+            pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
             last_position_nanos: voice.position_nanos,
             synth_sample_rate: synth_rate,
             finished: false,
@@ -257,6 +300,16 @@ impl ActiveMidi {
 
     fn update_metadata(&mut self, voice: &MidiVoiceInput<'_>) {
         self.volume = voice.volume.clamp(0, 100);
+        let next_speed = if voice.speed_milli == 0 {
+            100_000
+        } else {
+            voice.speed_milli
+        };
+        if next_speed != self.speed_milli {
+            self.speed_milli = next_speed;
+            self.sequencer.set_speed(speed_ratio(next_speed));
+        }
+        self.pitch_milli = voice.pitch_milli.clamp(-12_000, 12_000);
         if voice.remaining_passes != self.last_vm_remaining {
             self.remaining_passes = voice.remaining_passes;
             self.last_vm_remaining = voice.remaining_passes;
@@ -286,7 +339,7 @@ impl ActiveMidi {
             }
         }
         let out_frames = out_left.len();
-        if self.synth_sample_rate == output_rate_hz {
+        if self.synth_sample_rate == output_rate_hz && self.pitch_milli == 0 {
             if scratch_left.len() < out_frames {
                 scratch_left.resize(out_frames, 0.0);
                 scratch_right.resize(out_frames, 0.0);
@@ -306,7 +359,8 @@ impl ActiveMidi {
                 }
             }
         } else {
-            let ratio = f64::from(self.synth_sample_rate) / f64::from(output_rate_hz);
+            let ratio = (f64::from(self.synth_sample_rate) / f64::from(output_rate_hz))
+                * pitch_ratio(self.pitch_milli);
             let synth_frames = ((out_frames as f64) * ratio).ceil().max(1.0) as usize;
             if scratch_left.len() < synth_frames {
                 scratch_left.resize(synth_frames, 0.0);
@@ -348,6 +402,7 @@ pub(crate) struct MixerState {
     midi: Vec<ActiveMidi>,
     paused_midi: Vec<ActiveMidi>,
     mp3: Vec<ActiveMp3>,
+    live_midi: Vec<ActiveLiveMidi>,
     mix_left: Vec<f32>,
     mix_right: Vec<f32>,
     voice_left: Vec<f32>,
@@ -362,6 +417,7 @@ impl MixerState {
             midi: Vec::new(),
             paused_midi: Vec::new(),
             mp3: Vec::new(),
+            live_midi: Vec::new(),
             mix_left: Vec::new(),
             mix_right: Vec::new(),
             voice_left: Vec::new(),
@@ -421,6 +477,15 @@ impl MixerState {
                 &mut self.mix_right[..frames],
             );
         }
+        for voice in &mut self.live_midi {
+            voice.mix_into(
+                rate,
+                &mut self.voice_left,
+                &mut self.voice_right,
+                &mut self.mix_left[..frames],
+                &mut self.mix_right[..frames],
+            );
+        }
     }
 }
 
@@ -431,11 +496,17 @@ pub(crate) fn sync_voices(
     pcm_inputs: &[PcmVoiceInput<'_>],
     midi_inputs: &[MidiVoiceInput<'_>],
     mp3_inputs: &[Mp3VoiceInput<'_>],
+    live_midi_inputs: &[LiveMidiVoiceInput<'_>],
 ) {
-    if pcm_inputs.is_empty() && midi_inputs.is_empty() && mp3_inputs.is_empty() {
+    if pcm_inputs.is_empty()
+        && midi_inputs.is_empty()
+        && mp3_inputs.is_empty()
+        && live_midi_inputs.is_empty()
+    {
         let mut guard = lock_unpoisoned(state);
         guard.pcm.clear();
         guard.mp3.clear();
+        guard.live_midi.clear();
         let active_midi = std::mem::take(&mut guard.midi);
         for voice in active_midi {
             guard.park_midi(voice);
@@ -449,7 +520,7 @@ pub(crate) fn sync_voices(
     let mp3_fingerprints: Vec<Mp3Fingerprint> = mp3_inputs.iter().map(Mp3Fingerprint::of).collect();
 
     // Identify new or seek-rebuilt voices so parsing and seek catch-up run off-lock.
-    let (new_pcm_indices, rebuild_midi_indices, new_mp3_indices) = {
+    let (new_pcm_indices, rebuild_midi_indices, new_mp3_indices, new_live_indices) = {
         let guard = lock_unpoisoned(state);
         let new_pcm: Vec<usize> = pcm_inputs
             .iter()
@@ -497,7 +568,18 @@ pub(crate) fn sync_voices(
                 .then_some(idx)
             })
             .collect();
-        (new_pcm, rebuild_midi, new_mp3)
+        let new_live: Vec<usize> = live_midi_inputs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, v)| {
+                (!guard
+                    .live_midi
+                    .iter()
+                    .any(|active| active.handle == v.handle))
+                .then_some(idx)
+            })
+            .collect();
+        (new_pcm, rebuild_midi, new_mp3, new_live)
     };
 
     let mut prepared_pcm = Vec::with_capacity(new_pcm_indices.len());
@@ -512,11 +594,18 @@ pub(crate) fn sync_voices(
             last_vm_remaining: voice.remaining_passes,
             remaining_passes: voice.remaining_passes,
             volume: voice.volume.clamp(0, 100),
+            speed_milli: if voice.speed_milli == 0 {
+                100_000
+            } else {
+                voice.speed_milli
+            },
+            pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
             finished: false,
         });
     }
 
     let mut prepared_midi = Vec::with_capacity(rebuild_midi_indices.len());
+    let mut prepared_live = Vec::with_capacity(new_live_indices.len());
     if let Some(bank) = bank {
         for idx in rebuild_midi_indices {
             if let Some(active) = ActiveMidi::new(
@@ -526,6 +615,12 @@ pub(crate) fn sync_voices(
                 output_rate_hz,
             ) {
                 prepared_midi.push(active);
+            }
+        }
+        for idx in new_live_indices {
+            if let Some(active) = ActiveLiveMidi::new(&live_midi_inputs[idx], bank, output_rate_hz)
+            {
+                prepared_live.push(active);
             }
         }
     }
@@ -612,6 +707,20 @@ pub(crate) fn sync_voices(
     for item in prepared_mp3 {
         if !guard.mp3.iter().any(|a| a.handle == item.handle) {
             guard.mp3.push(item);
+        }
+    }
+
+    guard
+        .live_midi
+        .retain(|active| live_midi_inputs.iter().any(|v| v.handle == active.handle));
+    for active in &mut guard.live_midi {
+        if let Some(v) = live_midi_inputs.iter().find(|v| v.handle == active.handle) {
+            active.update_from(v);
+        }
+    }
+    for item in prepared_live {
+        if !guard.live_midi.iter().any(|a| a.handle == item.handle) {
+            guard.live_midi.push(item);
         }
     }
 }

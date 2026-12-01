@@ -2,8 +2,10 @@
 //! MIDP audio Player bindings and guest-owned playback state.
 
 mod amr;
+mod controls;
 mod events;
 mod midi;
+mod midi_device;
 mod mp3;
 mod ota;
 mod player;
@@ -13,6 +15,7 @@ mod wave;
 
 use super::{byte_io::integer, *};
 use events::Kind;
+pub use midi_device::LiveMidiEvent;
 pub(super) use player::Player;
 #[cfg(feature = "legacy-checkpoint")]
 pub(super) use player::{decode, encode};
@@ -39,8 +42,14 @@ const TONE_SEQ: &str = "audio/x-tone-seq";
 const LOCATOR: &str = "resource";
 const DEVICE_LOCATOR: &str = "device";
 const TONE_DEVICE_LOCATOR: &str = "device://tone";
+const MIDI_DEVICE_LOCATOR: &str = "device://midi";
 const KILOX_TONE_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxToneControl";
+const KILOX_RATE_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxRateControl";
+const KILOX_TEMPO_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxTempoControl";
+const KILOX_PITCH_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxPitchControl";
+const KILOX_MIDI_CONTROL: &[u8] = b"javax/microedition/media/control/KiloxMidiControl";
 const KILOX_TIME_BASE: &[u8] = b"javax/microedition/media/KiloxTimeBase";
+const KILOX_DATA_SOURCE_HELPER: &[u8] = b"javax/microedition/media/protocol/KiloxDataSourceHelper";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Call {
@@ -276,6 +285,12 @@ pub(super) fn referenced(classes: &[ClassFile<'_>]) -> bool {
             b"javax/microedition/media/Controllable",
             b"javax/microedition/media/control/VolumeControl",
             b"javax/microedition/media/control/ToneControl",
+            b"javax/microedition/media/control/RateControl",
+            b"javax/microedition/media/control/TempoControl",
+            b"javax/microedition/media/control/PitchControl",
+            b"javax/microedition/media/control/MIDIControl",
+            b"javax/microedition/media/protocol/DataSource",
+            b"javax/microedition/media/protocol/SourceStream",
         ],
     ) || alert_play_sound_referenced(classes)
 }
@@ -490,6 +505,35 @@ pub(super) fn enqueue(
         usize::from(!is_static) + parameters.iter().map(|ty| ty.local_slots()).sum::<usize>();
     let (ops, max_locals, max_stack) = match call {
         Call::CreateStream => (stream::factory(queue, pc)?, 5, 5),
+        Call::CreateDataSource => {
+            let member = queue
+                .environment
+                .id_for_name(KILOX_DATA_SOURCE_HELPER)
+                .and_then(|helper_class| {
+                    let index = queue.environment.class(helper_class)?.methods.iter().position(
+                        |m| {
+                            m.name == b"createPlayer"
+                                && m.descriptor
+                                    == b"(Ljavax/microedition/media/protocol/DataSource;)Ljavax/microedition/media/Player;"
+                        },
+                    )?;
+                    Some((helper_class, index))
+                });
+            if let Some((helper_class, member_index)) = member {
+                let target = enqueue_bundle_method(helper_class, member_index, queue, pc)?;
+                (
+                    vec![Op::LoadReference(0), Op::Call(target), Op::ReturnReference],
+                    locals,
+                    1,
+                )
+            } else {
+                (
+                    vec![Op::LoadReference(0), Op::Media(call), Op::ReturnReference],
+                    locals,
+                    2,
+                )
+            }
+        }
         Call::Close => {
             let close = byte_io::virtual_site(queue, INPUT, b"close", b"()V", pc)?;
             handlers.push(ExceptionHandlerProgram {
@@ -717,6 +761,10 @@ pub struct PlayingAudio<'a> {
     pub remaining_passes: i32,
     /// Effective output gain, from 0 through 100.
     pub volume: i32,
+    /// Effective playback speed in milli-percentage (`100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
 }
 
 /// Active Standard MIDI File (SMF) stream and clock position on the session clock.
@@ -730,6 +778,10 @@ pub struct PlayingMidi<'a> {
     pub remaining_passes: i32,
     /// Effective output gain, from 0 through 100.
     pub volume: i32,
+    /// Effective playback speed in milli-percentage (`100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
 }
 
 /// Active compressed MPEG audio (MP3/MP2/MP1) stream and clock position on the session clock.
@@ -745,6 +797,20 @@ pub struct PlayingMp3<'a> {
     pub remaining_passes: i32,
     /// Effective output gain, from 0 through 100.
     pub volume: i32,
+    /// Effective playback speed in milli-percentage (`100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
+}
+
+/// Active real-time MIDIControl / `device://midi` synthesizer event stream.
+pub struct PlayingLiveMidi<'a> {
+    pub player: HostObjectHandle,
+    pub events: &'a [LiveMidiEvent],
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
 }
 
 impl PlayingAudio<'_> {
@@ -907,6 +973,8 @@ impl SchedulerMachine {
                 frame: clip.frame_at(position),
                 remaining_passes,
                 volume: if player.muted { 0 } else { player.volume },
+                speed_milli: player.effective_speed_milli(),
+                pitch_milli: player.pitch_milli,
             })
         })
     }
@@ -929,6 +997,8 @@ impl SchedulerMachine {
                 duration_nanos: midi.duration_nanos,
                 remaining_passes,
                 volume: if player.muted { 0 } else { player.volume },
+                speed_milli: player.effective_speed_milli(),
+                pitch_milli: player.pitch_milli,
             })
         })
     }
@@ -953,6 +1023,31 @@ impl SchedulerMachine {
                 duration_nanos: mp3.duration_nanos,
                 remaining_passes,
                 volume: if player.muted { 0 } else { player.volume },
+                speed_milli: player.effective_speed_milli(),
+                pitch_milli: player.pitch_milli,
+            })
+        })
+    }
+
+    pub fn playing_live_midi(&self, now: u64) -> impl Iterator<Item = PlayingLiveMidi<'_>> {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (_, _, active) = player.project(now);
+            if !active {
+                return None;
+            }
+            let midi_state = player.midi_state.as_deref()?;
+            if !player.is_midi_device() && midi_state.events().is_empty() {
+                return None;
+            }
+            Some(PlayingLiveMidi {
+                player: self.engine.host_handle(id),
+                events: midi_state.events(),
+                volume: if player.muted { 0 } else { player.volume },
+                pitch_milli: player.pitch_milli,
             })
         })
     }
@@ -1040,6 +1135,7 @@ pub(super) fn allocation_need(
                 .and_then(|value| match machine.parse_locator(*value).ok()? {
                     ParsedLocator::Resource(path) => services?.resource_size(&path),
                     ParsedLocator::ToneDevice => Some(16),
+                    ParsedLocator::MidiDevice => Some(0),
                 })
                 .unwrap_or(0);
             gc::AllocationNeed::Audio(size.saturating_mul(2))
@@ -1054,8 +1150,8 @@ pub(super) fn allocation_need(
             bytes: ArrayKind::Reference.element_bytes() * 2,
         },
         Call::GetControls => gc::AllocationNeed::ArrayBatch {
-            objects: 2,
-            bytes: ArrayKind::Reference.element_bytes() * 2,
+            objects: 6,
+            bytes: ArrayKind::Reference.element_bytes() * 5,
         },
         _ => gc::AllocationNeed::Object,
     }
@@ -1064,6 +1160,7 @@ pub(super) fn allocation_need(
 enum ParsedLocator {
     Resource(String),
     ToneDevice,
+    MidiDevice,
 }
 
 impl IntMachine {
@@ -1275,6 +1372,9 @@ impl IntMachine {
         if locator.eq_ignore_ascii_case(TONE_DEVICE_LOCATOR) {
             return Ok(ParsedLocator::ToneDevice);
         }
+        if locator.eq_ignore_ascii_case(MIDI_DEVICE_LOCATOR) {
+            return Ok(ParsedLocator::MidiDevice);
+        }
         let raw_path = locator
             .strip_prefix("resource:/")
             .ok_or(UNSUPPORTED)?
@@ -1300,7 +1400,7 @@ impl IntMachine {
                 &[WAV, MIDI]
             }
             Call::ContentTypes if argument.is_some_and(|arg| text_matches(arg, DEVICE_LOCATOR)) => {
-                &[TONE_SEQ]
+                &[TONE_SEQ, MIDI]
             }
             Call::Protocols if argument.is_none() => &[LOCATOR, DEVICE_LOCATOR],
             Call::Protocols
@@ -1375,39 +1475,121 @@ impl IntMachine {
                     return Err(INVALID);
                 }
                 let is_tone = state.clip.as_ref().is_some_and(MediaClip::is_tone_sequence);
+                let supports_tempo = state.clip.as_ref().is_some_and(MediaClip::supports_tempo);
+                let supports_midi = state
+                    .clip
+                    .as_ref()
+                    .is_some_and(MediaClip::supports_midi_control);
                 let name = self.string_value(argument)?;
                 let is_volume = text_matches(name, "VolumeControl")
                     || text_matches(name, "javax.microedition.media.control.VolumeControl");
                 if is_volume {
                     return Ok(Some(Value::Object(receiver)));
                 }
-                let wants_tone = text_matches(name, "ToneControl")
-                    || text_matches(name, "javax.microedition.media.control.ToneControl");
-                if is_tone && wants_tone {
-                    let ctrl = self.allocate_companion_instance(
-                        KILOX_TONE_CONTROL,
-                        vec![Value::Object(receiver)],
-                    )?;
+                let target_class: Option<&[u8]> = if is_tone
+                    && (text_matches(name, "ToneControl")
+                        || text_matches(name, "javax.microedition.media.control.ToneControl"))
+                {
+                    Some(KILOX_TONE_CONTROL)
+                } else if supports_tempo
+                    && (text_matches(name, "TempoControl")
+                        || text_matches(name, "javax.microedition.media.control.TempoControl"))
+                {
+                    Some(KILOX_TEMPO_CONTROL)
+                } else if text_matches(name, "RateControl")
+                    || text_matches(name, "javax.microedition.media.control.RateControl")
+                {
+                    if supports_tempo
+                        && self
+                            .program
+                            .class_environment
+                            .id_for_name(KILOX_TEMPO_CONTROL)
+                            .is_some()
+                    {
+                        Some(KILOX_TEMPO_CONTROL)
+                    } else {
+                        Some(KILOX_RATE_CONTROL)
+                    }
+                } else if text_matches(name, "PitchControl")
+                    || text_matches(name, "javax.microedition.media.control.PitchControl")
+                {
+                    Some(KILOX_PITCH_CONTROL)
+                } else if supports_midi
+                    && (text_matches(name, "MIDIControl")
+                        || text_matches(name, "javax.microedition.media.control.MIDIControl"))
+                {
+                    Some(KILOX_MIDI_CONTROL)
+                } else {
+                    None
+                };
+                if let Some(class_name) = target_class {
+                    let ctrl = self
+                        .allocate_companion_instance(class_name, vec![Value::Object(receiver)])?;
                     return Ok(Some(ctrl.map_or(Value::Null, Value::Object)));
                 }
                 return Ok(Some(Value::Null));
             }
             Call::GetControls => {
                 let is_tone = state.clip.as_ref().is_some_and(MediaClip::is_tone_sequence);
-                let tone_ctrl = if is_tone {
-                    self.allocate_companion_instance(
+                let supports_tempo = state.clip.as_ref().is_some_and(MediaClip::supports_tempo);
+                let supports_midi = state
+                    .clip
+                    .as_ref()
+                    .is_some_and(MediaClip::supports_midi_control);
+                let mut extras: [Option<ObjectId>; 4] = [None; 4];
+                let mut extra_count = 0usize;
+                if is_tone {
+                    if let Some(id) = self.allocate_companion_instance(
                         KILOX_TONE_CONTROL,
                         vec![Value::Object(receiver)],
-                    )?
-                } else {
-                    None
-                };
+                    )? {
+                        extras[extra_count] = Some(id);
+                        extra_count += 1;
+                    }
+                }
+                if supports_tempo {
+                    if let Some(id) = self.allocate_companion_instance(
+                        KILOX_TEMPO_CONTROL,
+                        vec![Value::Object(receiver)],
+                    )? {
+                        extras[extra_count] = Some(id);
+                        extra_count += 1;
+                    } else if let Some(id) = self.allocate_companion_instance(
+                        KILOX_RATE_CONTROL,
+                        vec![Value::Object(receiver)],
+                    )? {
+                        extras[extra_count] = Some(id);
+                        extra_count += 1;
+                    }
+                } else if let Some(id) = self.allocate_companion_instance(
+                    KILOX_RATE_CONTROL,
+                    vec![Value::Object(receiver)],
+                )? {
+                    extras[extra_count] = Some(id);
+                    extra_count += 1;
+                }
+                if let Some(id) = self.allocate_companion_instance(
+                    KILOX_PITCH_CONTROL,
+                    vec![Value::Object(receiver)],
+                )? {
+                    extras[extra_count] = Some(id);
+                    extra_count += 1;
+                }
+                if supports_midi {
+                    if let Some(id) = self.allocate_companion_instance(
+                        KILOX_MIDI_CONTROL,
+                        vec![Value::Object(receiver)],
+                    )? {
+                        extras[extra_count] = Some(id);
+                        extra_count += 1;
+                    }
+                }
                 let class = self
                     .program
                     .class_environment
                     .reference_array_of(CONTROL)
                     .expect("Control[]");
-                let count = 1 + usize::from(tone_ctrl.is_some());
+                let count = 1 + extra_count;
                 let id = self.allocate_array(class, count)?;
                 let ObjectBody::ReferenceArray(values) =
                     &mut heap_object_mut(&mut self.objects, id)
@@ -1417,8 +1599,10 @@ impl IntMachine {
                     unreachable!("reference array");
                 };
                 values[0] = receiver;
-                if let Some(ctrl) = tone_ctrl {
-                    values[1] = ctrl;
+                for (slot, ctrl) in values[1..].iter_mut().zip(extras[..extra_count].iter()) {
+                    if let Some(ctrl_id) = ctrl {
+                        *slot = *ctrl_id;
+                    }
                 }
                 return Ok(Some(Value::Object(id)));
             }
@@ -1450,7 +1634,7 @@ impl IntMachine {
             }
             Call::Start => {
                 if state.phase != Phase::Started {
-                    let empty = state.duration() == 0;
+                    let empty = !state.is_midi_device() && state.duration() == 0;
                     state.events.reserve(1 + u128::from(empty))?;
                     state.start(now);
                     state.events.emit(Kind::Started, state.position);
@@ -1502,7 +1686,11 @@ impl IntMachine {
                 Some(Value::Long(state.seek(micros)))
             }
             Call::Position => Some(Value::Long((state.position / 1_000) as i64)),
-            Call::Duration => Some(Value::Long((state.duration() / 1_000) as i64)),
+            Call::Duration => Some(Value::Long(if state.is_midi_device() {
+                -1
+            } else {
+                (state.duration() / 1_000) as i64
+            })),
             Call::SetLoops => {
                 let loops = integer(argument);
                 if state.phase == Phase::Started {
@@ -1627,6 +1815,7 @@ impl IntMachine {
                     });
                     Some(self.install_clip(clip, None)?)
                 }
+                ParsedLocator::MidiDevice => Some(self.install_clip(MediaClip::MidiDevice, None)?),
                 ParsedLocator::Resource(path) => {
                     let services = services.ok_or(ExecutionError::SessionServiceUnavailable)?;
                     let bytes = services

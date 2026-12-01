@@ -11,6 +11,8 @@ use kilox::{
 use std::io::Write;
 
 const AUDIO_ENHANCE_CLASS: &[u8] = include_bytes!("fixtures/compiled/AudioEnhanceMidlet.class");
+const MEMORY_DS_CLASS: &[u8] = include_bytes!("fixtures/compiled/MemoryDataSource.class");
+const MEMORY_SS_CLASS: &[u8] = include_bytes!("fixtures/compiled/MemorySourceStream.class");
 
 fn build_ima_adpcm_wav() -> Vec<u8> {
     let mut wav = Vec::new();
@@ -157,6 +159,8 @@ MIDlet-1: AudioEnhance, , audio.AudioEnhanceMidlet\n\n";
     for (name, bytes) in [
         ("META-INF/MANIFEST.MF", manifest.as_slice()),
         ("audio/AudioEnhanceMidlet.class", AUDIO_ENHANCE_CLASS),
+        ("audio/MemoryDataSource.class", MEMORY_DS_CLASS),
+        ("audio/MemorySourceStream.class", MEMORY_SS_CLASS),
         ("audio/adpcm.wav", adpcm.as_slice()),
         ("audio/ring.ota", ota.as_slice()),
         ("audio/voice.amr", amr.as_slice()),
@@ -203,9 +207,12 @@ fn end_to_end_nokia_sound_amr_mp3_adpcm_ota_tone_control_and_alert_sound() {
     assert_eq!(field(&vm, b"mp3Ok"), 1);
     assert_eq!(field(&vm, b"smfQuirkOk"), 1);
     assert_eq!(field(&vm, b"alertSoundOk"), 1);
+    assert_eq!(field(&vm, b"tempoRatePitchOk"), 1);
+    assert_eq!(field(&vm, b"midiControlOk"), 1);
+    assert_eq!(field(&vm, b"dataSourceOk"), 1);
 
     // Active voices: 6 PCM (Nokia freq, Nokia OTA, Nokia ADPCM, ToneControl, AMR-NB, AlertType),
-    // 1 streaming MP3, and 1 SMF format-0-normalized MIDI.
+    // 1 streaming MP3, 1 SMF format-0-normalized MIDI, and 1 live MIDIControl synth (`device://midi`).
     let pcm: Vec<_> = vm.session().playing_audio().collect();
     assert_eq!(pcm.len(), 6, "expected 6 active PCM voices");
     assert!(
@@ -226,6 +233,29 @@ fn end_to_end_nokia_sound_amr_mp3_adpcm_ota_tone_control_and_alert_sound() {
         "format-0 multi-track header should be normalized to format 1"
     );
     assert_ne!(midi[0].content_hash, 0);
+    // Tempo 180_000 (1.5x of 120_000) * Rate 150_000 (1.5x) = 225_000 (2.25x effective speed)
+    assert_eq!(midi[0].speed_milli, 225_000);
+    assert_eq!(midi[0].pitch_milli, 4_000);
+
+    let live_midi: Vec<_> = vm.session().playing_live_midi().collect();
+    assert_eq!(live_midi.len(), 1);
+    assert_eq!(live_midi[0].events.len(), 6);
+    assert_eq!(
+        (
+            live_midi[0].events[4].command,
+            live_midi[0].events[4].data1,
+            live_midi[0].events[4].data2
+        ),
+        (0x90, 60, 110)
+    );
+    assert_eq!(
+        (
+            live_midi[0].events[5].command,
+            live_midi[0].events[5].data1,
+            live_midi[0].events[5].data2
+        ),
+        (0x90, 64, 100)
+    );
 
     // Advance virtual clock 250ms: 200ms Nokia freqSound completes and notifies SoundListener.
     let _ = vm.drive(250_000_000, 100_000).unwrap();

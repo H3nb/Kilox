@@ -100,13 +100,29 @@ fn enqueue_references(
         if !normalized.is_empty() && seen.insert(normalized.to_vec()) {
             worklist.push_back(normalized.to_vec());
         }
-        if normalized == b"javax/microedition/media/control/ToneControl" {
-            let impl_name = b"javax/microedition/media/control/KiloxToneControl";
-            if seen.insert(impl_name.to_vec()) {
-                worklist.push_back(impl_name.to_vec());
+        let companion: Option<&[u8]> = match normalized {
+            b"javax/microedition/media/control/ToneControl" => {
+                Some(b"javax/microedition/media/control/KiloxToneControl")
             }
-        } else if normalized == b"javax/microedition/media/TimeBase" {
-            let impl_name = b"javax/microedition/media/KiloxTimeBase";
+            b"javax/microedition/media/control/RateControl" => {
+                Some(b"javax/microedition/media/control/KiloxRateControl")
+            }
+            b"javax/microedition/media/control/TempoControl" => {
+                Some(b"javax/microedition/media/control/KiloxTempoControl")
+            }
+            b"javax/microedition/media/control/PitchControl" => {
+                Some(b"javax/microedition/media/control/KiloxPitchControl")
+            }
+            b"javax/microedition/media/control/MIDIControl" => {
+                Some(b"javax/microedition/media/control/KiloxMidiControl")
+            }
+            b"javax/microedition/media/TimeBase" => Some(b"javax/microedition/media/KiloxTimeBase"),
+            b"javax/microedition/media/protocol/DataSource" => {
+                Some(b"javax/microedition/media/protocol/KiloxDataSourceHelper")
+            }
+            _ => None,
+        };
+        if let Some(impl_name) = companion {
             if seen.insert(impl_name.to_vec()) {
                 worklist.push_back(impl_name.to_vec());
             }
