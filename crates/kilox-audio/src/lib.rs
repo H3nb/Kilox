@@ -6,6 +6,7 @@ mod aac_voice;
 mod live_midi;
 mod mixer;
 mod mp3_voice;
+mod playback_failure;
 mod smf_sequencer;
 
 use std::fmt;
@@ -25,6 +26,7 @@ use rustysynth::{MidiFileError, SoundFont, SoundFontError, SynthesizerError};
 pub type LiveMidiMessage = LiveMidiEvent;
 
 pub use mixer::AudioRenderer;
+pub use playback_failure::{PlaybackFailure, PlaybackFailureKind};
 
 /// Loaded SoundFont SF2 bank shared safely across synthesizer voices.
 #[derive(Clone)]
@@ -229,6 +231,7 @@ impl AudioMixer {
     }
 
     /// Synchronizes all active voices including optional streaming AAC (`feature = "aac"`).
+    /// Use [`Self::sync_voices_report_failures`] to receive decoder failures during updates.
     pub fn sync_voices_with_aac(
         &self,
         pcm: &[PcmVoiceInput<'_>],
@@ -237,6 +240,20 @@ impl AudioMixer {
         aac: &[AacVoiceInput<'_>],
         live_midi: &[LiveMidiVoiceInput<'_>],
     ) {
+        let _ = self.sync_voices_report_failures(pcm, midi, mp3, aac, live_midi);
+    }
+
+    /// Synchronizes all voices and returns terminal compressed-audio failures.
+    /// Includes failures that arrived since the last poll, even for voices removed
+    /// by this update. An empty batch silences playback and retrieves outstanding failures.
+    pub fn sync_voices_report_failures(
+        &self,
+        pcm: &[PcmVoiceInput<'_>],
+        midi: &[MidiVoiceInput<'_>],
+        mp3: &[Mp3VoiceInput<'_>],
+        aac: &[AacVoiceInput<'_>],
+        live_midi: &[LiveMidiVoiceInput<'_>],
+    ) -> Vec<PlaybackFailure> {
         mixer::sync_voices(
             &self.state,
             self.output_sample_rate_hz,
@@ -248,7 +265,14 @@ impl AudioMixer {
                 aac,
                 live_midi,
             },
-        );
+        )
+    }
+
+    /// Retrieves terminal failures from the device callback without changing voices.
+    /// Poll from the host thread. Each failure is returned once, either here or
+    /// by [`Self::sync_voices_report_failures`].
+    pub fn take_playback_failures(&self) -> Vec<PlaybackFailure> {
+        mixer::take_playback_failures(&self.state)
     }
 
     /// Silences all active voices immediately (for example on pause or exit).

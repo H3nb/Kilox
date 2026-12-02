@@ -70,26 +70,26 @@ fn bounds_reads_and_rewinds_at_eof_and_distinguishes_io_failures() {
         (
             InputMode::Empty,
             -1,
-            Mp3End::NoSamplesAfterRewind,
+            StreamEnd::Failed(PlaybackFailureKind::NoSamplesAfterRewind),
             &[Access::Read, Access::Seek, Access::Read][..],
         ),
         (
             InputMode::Empty,
             i32::MAX,
-            Mp3End::NoSamplesAfterRewind,
+            StreamEnd::Failed(PlaybackFailureKind::NoSamplesAfterRewind),
             &[Access::Read, Access::Seek, Access::Read],
         ),
-        (InputMode::Empty, 1, Mp3End::EndOfMedia, &[Access::Read]),
+        (InputMode::Empty, 1, StreamEnd::EndOfMedia, &[Access::Read]),
         (
             InputMode::ReadError,
             -1,
-            Mp3End::ReadFailed,
+            StreamEnd::Failed(PlaybackFailureKind::ReadFailed),
             &[Access::Read],
         ),
         (
             InputMode::SeekError,
             -1,
-            Mp3End::RewindFailed,
+            StreamEnd::Failed(PlaybackFailureKind::RewindFailed),
             &[Access::Read, Access::Seek],
         ),
     ] {
@@ -145,7 +145,8 @@ fn short_mpeg_clip_loops_with_identical_pcm_and_restarts_after_eof() {
     let mut tail_left = [0.0; 1];
     let mut tail_right = [0.0; 1];
     once.mix_into(44_100, &mut tail_left, &mut tail_right);
-    assert_eq!(once.end, Some(Mp3End::EndOfMedia));
+    assert_eq!(once.end, Some(StreamEnd::EndOfMedia));
+    assert_eq!(once.take_failure(), None);
     assert_eq!((tail_left, tail_right), ([0.0], [0.0]));
 
     input.position_nanos = 10_000_000;
@@ -158,7 +159,7 @@ fn short_mpeg_clip_loops_with_identical_pcm_and_restarts_after_eof() {
     assert_eq!(resumed, reference);
 
     for (passes, expected_passes, expected_end) in [
-        (2, 1, Some(Mp3End::EndOfMedia)),
+        (2, 1, Some(StreamEnd::EndOfMedia)),
         (i32::MAX, i32::MAX - 2, None),
         (-1, -1, None),
     ] {

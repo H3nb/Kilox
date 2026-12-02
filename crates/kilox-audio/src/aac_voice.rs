@@ -49,19 +49,11 @@ mod imp {
 
     use super::AacFingerprint;
     use crate::mixer::{cubic_hermite, speed_pitch_ratio, GainRamp};
-    use crate::AacVoiceInput;
+    use crate::playback_failure::StreamEnd;
+    use crate::{AacVoiceInput, PlaybackFailureKind};
 
     // Reserve callback work for other voices when this stream cannot supply PCM yet.
     const MAX_SKIPPED_PACKETS_PER_MIX: usize = 32;
-
-    #[derive(Debug, PartialEq, Eq)]
-    enum AacEnd {
-        EndOfMedia,
-        PacketReadFailed,
-        DecodeFailed,
-        RewindFailed,
-        NoSamplesAfterRewind,
-    }
 
     pub(crate) struct ActiveAac {
         pub(crate) handle: u64,
@@ -84,10 +76,14 @@ mod imp {
         speed_milli: u32,
         pitch_milli: i32,
         last_position_nanos: u64,
-        end: Option<AacEnd>,
+        end: Option<StreamEnd>,
     }
 
     impl ActiveAac {
+        pub(crate) fn take_failure(&mut self) -> Option<PlaybackFailureKind> {
+            self.end.as_mut()?.take_failure()
+        }
+
         pub(crate) fn new(voice: &AacVoiceInput<'_>, fingerprint: AacFingerprint) -> Option<Self> {
             let owned = voice.aac_bytes.to_vec();
             let mss = MediaSourceStream::new(Box::new(Cursor::new(owned)), Default::default());
@@ -174,6 +170,9 @@ mod imp {
         }
 
         pub(crate) fn update_from(&mut self, voice: &AacVoiceInput<'_>) {
+            if self.end.as_ref().is_some_and(StreamEnd::is_failure) {
+                return;
+            }
             self.gain
                 .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
             self.speed_milli = if voice.speed_milli == 0 {
@@ -217,12 +216,12 @@ mod imp {
             self.last_position_nanos = voice.position_nanos;
         }
 
-        fn rewind_after_eof(&mut self) -> Result<(), AacEnd> {
+        fn rewind_after_eof(&mut self) -> Result<(), StreamEnd> {
             if self.awaiting_loop_samples {
-                return Err(AacEnd::NoSamplesAfterRewind);
+                return Err(StreamEnd::Failed(PlaybackFailureKind::NoSamplesAfterRewind));
             }
             if self.remaining_passes != -1 && self.remaining_passes <= 1 {
-                return Err(AacEnd::EndOfMedia);
+                return Err(StreamEnd::EndOfMedia);
             }
             self.format
                 .seek(
@@ -232,7 +231,7 @@ mod imp {
                         track_id: Some(self.track_id),
                     },
                 )
-                .map_err(|_| AacEnd::RewindFailed)?;
+                .map_err(|_| StreamEnd::Failed(PlaybackFailureKind::RewindFailed))?;
             self.decoder.reset();
             self.awaiting_loop_samples = true;
             if self.remaining_passes > 1 {
@@ -241,7 +240,7 @@ mod imp {
             Ok(())
         }
 
-        fn decode_packet(&mut self, packet: &Packet) -> Result<bool, AacEnd> {
+        fn decode_packet(&mut self, packet: &Packet) -> Result<bool, StreamEnd> {
             let decoded = match self.decoder.decode(packet) {
                 Ok(decoded) => decoded,
                 Err(SymphoniaError::DecodeError(_) | SymphoniaError::IoError(_)) => {
@@ -251,7 +250,7 @@ mod imp {
                     self.decoder.reset();
                     return Ok(false);
                 }
-                Err(_) => return Err(AacEnd::DecodeFailed),
+                Err(_) => return Err(StreamEnd::Failed(PlaybackFailureKind::DecodeFailed)),
             };
             let frames = decoded.frames();
             if frames == 0 {
@@ -286,7 +285,7 @@ mod imp {
             Ok(true)
         }
 
-        fn refill_chunk(&mut self, skip_budget: &mut usize) -> Result<bool, AacEnd> {
+        fn refill_chunk(&mut self, skip_budget: &mut usize) -> Result<bool, StreamEnd> {
             if self.chunk_frames > 0 {
                 self.prev_frame = self.frame_at(self.chunk_frames - 1);
                 self.have_prev = true;
@@ -309,7 +308,7 @@ mod imp {
                         self.rewind_after_eof()?;
                         continue;
                     }
-                    Err(_) => return Err(AacEnd::PacketReadFailed),
+                    Err(_) => return Err(StreamEnd::Failed(PlaybackFailureKind::ReadFailed)),
                 }
                 *skip_budget -= 1;
             }
@@ -386,7 +385,7 @@ mod imp {
     }
 
     #[cfg(test)]
-    mod tests;
+    pub(crate) mod tests;
 }
 
 #[cfg(not(feature = "aac"))]
@@ -419,4 +418,6 @@ mod imp {
     }
 }
 
+#[cfg(all(test, feature = "aac"))]
+pub(crate) use imp::tests::failing_aac_voice;
 pub(crate) use imp::ActiveAac;

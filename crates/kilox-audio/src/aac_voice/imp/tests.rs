@@ -188,6 +188,10 @@ fn scripted(
     (voice, calls)
 }
 
+pub(crate) fn failing_aac_voice() -> ActiveAac {
+    scripted(&tone_input(-1), vec![BAD_STREAM], 0, 1).0
+}
+
 #[test]
 fn ends_an_empty_rewound_pass_even_when_it_spans_callbacks() {
     let skipped = MAX_SKIPPED_PACKETS_PER_MIX;
@@ -205,7 +209,10 @@ fn ends_an_empty_rewound_pass_even_when_it_spans_callbacks() {
         assert_eq!(calls.rewinds.load(Relaxed), 1);
         assert_eq!(voice.end, None);
         voice.mix_into(SAMPLE_RATE, &mut left, &mut right);
-        assert_eq!(voice.end, Some(AacEnd::NoSamplesAfterRewind));
+        assert_eq!(
+            voice.end,
+            Some(StreamEnd::Failed(PlaybackFailureKind::NoSamplesAfterRewind))
+        );
         voice.mix_into(SAMPLE_RATE, &mut left, &mut right);
         assert_eq!(calls.reads.load(Relaxed), skipped + 3);
         assert_eq!(calls.rewinds.load(Relaxed), 1);
@@ -249,9 +256,24 @@ fn demuxer_failure_is_terminal_without_rewinding() {
     let mut left = [0.0; 2];
     let mut right = [0.0; 2];
     voice.mix_into(SAMPLE_RATE, &mut left, &mut right);
-    assert_eq!(voice.end, Some(AacEnd::PacketReadFailed));
+    assert_eq!(
+        voice.end,
+        Some(StreamEnd::Failed(PlaybackFailureKind::ReadFailed))
+    );
     assert_eq!(left, [0.25, 0.0]);
     assert_eq!(left, right);
+    assert_eq!(calls.rewinds.load(Relaxed), 0);
+    assert_eq!(voice.take_failure(), Some(PlaybackFailureKind::ReadFailed));
+    let mut updated = tone_input(-1);
+    updated.position_nanos = 300_000_000;
+    voice.update_from(&updated);
+    left.fill(0.0);
+    right.fill(0.0);
+    voice.mix_into(SAMPLE_RATE, &mut left, &mut right);
+    assert_eq!(left, [0.0; 2]);
+    assert_eq!(left, right);
+    assert_eq!(voice.take_failure(), None);
+    assert_eq!(calls.reads.load(Relaxed), 2);
     assert_eq!(calls.rewinds.load(Relaxed), 0);
 }
 
@@ -274,7 +296,7 @@ fn short_aac_clip_loops_with_identical_pcm_and_can_restart() {
                 reference.extend_from_slice(&once.chunk);
                 once.chunk_cursor_fp = once.chunk_frames as f64;
             }
-            Err(AacEnd::EndOfMedia) => break,
+            Err(StreamEnd::EndOfMedia) => break,
             other => panic!("unexpected refill {other:?}"),
         }
     }
@@ -283,8 +305,8 @@ fn short_aac_clip_loops_with_identical_pcm_and_can_restart() {
     assert_eq!(frames, 5 * 1024, "five AAC-LC packets in the fixture");
 
     for (passes, expected_end) in [
-        (1, Some(AacEnd::EndOfMedia)),
-        (2, Some(AacEnd::EndOfMedia)),
+        (1, Some(StreamEnd::EndOfMedia)),
+        (2, Some(StreamEnd::EndOfMedia)),
         (-1, None),
     ] {
         input.remaining_passes = passes;

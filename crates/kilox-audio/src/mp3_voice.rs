@@ -7,7 +7,8 @@ use std::sync::Arc;
 use nanomp3::{Channels, Reader, MAX_SAMPLES_PER_FRAME};
 
 use crate::mixer::{cubic_hermite, speed_pitch_ratio, GainRamp};
-use crate::Mp3VoiceInput;
+use crate::playback_failure::StreamEnd;
+use crate::{Mp3VoiceInput, PlaybackFailureKind};
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 
@@ -59,15 +60,7 @@ pub(crate) struct ActiveMp3 {
     speed_milli: u32,
     pitch_milli: i32,
     last_position_nanos: u64,
-    end: Option<Mp3End>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Mp3End {
-    EndOfMedia,
-    ReadFailed,
-    RewindFailed,
-    NoSamplesAfterRewind,
+    end: Option<StreamEnd>,
 }
 
 fn read_chunk<R: Read + Seek>(
@@ -75,22 +68,25 @@ fn read_chunk<R: Read + Seek>(
     chunk: &mut [f32],
     channels: usize,
     remaining_passes: &mut i32,
-) -> Result<usize, Mp3End> {
-    let samples = reader.read(chunk).map_err(|_| Mp3End::ReadFailed)?;
+) -> Result<usize, StreamEnd> {
+    let read_failed = |_| StreamEnd::Failed(PlaybackFailureKind::ReadFailed);
+    let samples = reader.read(chunk).map_err(read_failed)?;
     let complete_frames = |samples: usize| match samples {
-        0 => Err(Mp3End::EndOfMedia),
+        0 => Err(StreamEnd::EndOfMedia),
         samples if samples.is_multiple_of(channels) => Ok(samples / channels),
-        _ => Err(Mp3End::ReadFailed),
+        _ => Err(StreamEnd::Failed(PlaybackFailureKind::ReadFailed)),
     };
     if samples != 0 || (*remaining_passes != -1 && *remaining_passes <= 1) {
         return complete_frames(samples);
     }
 
-    reader.seek(0).map_err(|_| Mp3End::RewindFailed)?;
+    reader
+        .seek(0)
+        .map_err(|_| StreamEnd::Failed(PlaybackFailureKind::RewindFailed))?;
     // A complete read from the start must yield samples before another rewind is useful.
-    let samples = reader.read(chunk).map_err(|_| Mp3End::ReadFailed)?;
+    let samples = reader.read(chunk).map_err(read_failed)?;
     if samples == 0 {
-        return Err(Mp3End::NoSamplesAfterRewind);
+        return Err(StreamEnd::Failed(PlaybackFailureKind::NoSamplesAfterRewind));
     }
     let frames = complete_frames(samples)?;
     if *remaining_passes > 1 {
@@ -103,6 +99,10 @@ fn read_chunk<R: Read + Seek>(
 mod tests;
 
 impl ActiveMp3 {
+    pub(crate) fn take_failure(&mut self) -> Option<PlaybackFailureKind> {
+        self.end.as_mut()?.take_failure()
+    }
+
     pub(crate) fn new(voice: &Mp3VoiceInput<'_>, fingerprint: Mp3Fingerprint) -> Option<Self> {
         let owned: Arc<[u8]> = Arc::from(voice.mp3_bytes);
         let mut reader = Reader::<Cursor<Arc<[u8]>>, f32>::new(Cursor::new(owned)).ok()?;
@@ -145,6 +145,9 @@ impl ActiveMp3 {
     }
 
     pub(crate) fn update_from(&mut self, voice: &Mp3VoiceInput<'_>) {
+        if self.end.as_ref().is_some_and(StreamEnd::is_failure) {
+            return;
+        }
         self.gain
             .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
         self.speed_milli = if voice.speed_milli == 0 {

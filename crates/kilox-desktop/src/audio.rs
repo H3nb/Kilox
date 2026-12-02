@@ -9,7 +9,7 @@ use cpal::{SampleFormat, Stream, StreamConfig};
 use kilox::session::MidletRuntime;
 use kilox_audio::{
     AacVoiceInput, AudioMixer, AudioRenderer, LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput,
-    PcmVoiceInput, SoundBank,
+    PcmVoiceInput, PlaybackFailure, SoundBank,
 };
 
 use crate::config::RunConfig;
@@ -76,7 +76,10 @@ impl DesktopAudio {
 
     pub fn sync(&self, runtime: &MidletRuntime, paused: bool) {
         if paused || runtime.session().is_paused() {
-            self.mixer.clear();
+            log_playback_failures(
+                self.mixer
+                    .sync_voices_report_failures(&[], &[], &[], &[], &[]),
+            );
             return;
         }
         let pcm_iter = runtime
@@ -149,12 +152,21 @@ impl DesktopAudio {
         let mp3 = InlineVoices::collect(mp3_iter);
         let aac = InlineVoices::collect(aac_iter);
         let live = InlineVoices::collect(live_iter);
-        self.mixer.sync_voices_with_aac(
+        log_playback_failures(self.mixer.sync_voices_report_failures(
             pcm.as_slice(),
             midi.as_slice(),
             mp3.as_slice(),
             aac.as_slice(),
             live.as_slice(),
+        ));
+    }
+}
+
+fn log_playback_failures(failures: Vec<PlaybackFailure>) {
+    for failure in failures {
+        eprintln!(
+            "audio playback failed (player {}): {}",
+            failure.handle, failure.kind
         );
     }
 }
@@ -204,7 +216,10 @@ impl<T: Copy> InlineVoices<T> {
 
 impl Drop for DesktopAudio {
     fn drop(&mut self) {
-        self.mixer.clear();
+        log_playback_failures(
+            self.mixer
+                .sync_voices_report_failures(&[], &[], &[], &[], &[]),
+        );
     }
 }
 
