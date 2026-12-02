@@ -29,7 +29,7 @@ struct ActivePass {
 /// logical 1x guest resolution.
 #[derive(Debug, Default)]
 pub struct SoftwareRenderer3d {
-    textures: HashMap<u32, CachedTexture>,
+    textures: HashMap<kilox_host::TextureId, CachedTexture>,
     active: Option<ActivePass>,
     vertex_scratch: Vec<ClipVertex>,
 }
@@ -44,18 +44,18 @@ impl SoftwareRenderer3d {
         self.textures.len()
     }
 
-    pub fn has_texture(&self, key: kilox_host::ImageKey) -> bool {
+    pub fn has_texture(&self, key: kilox_host::TextureKey) -> bool {
         self.textures.get(&key.id).is_some_and(|tex| tex.key == key)
     }
 
-    pub fn retain_textures(&mut self, mut live: impl FnMut(u32) -> bool) {
-        self.textures.retain(|&id, _| live(id));
+    pub fn retain_textures(&mut self, mut live: impl FnMut(u64) -> bool) {
+        self.textures.retain(|&id, _| live(id.owner()));
     }
 
     /// Decode caller-defined consecutive mip levels directly from Java byte arrays.
     pub fn sync_texture_levels(
         &mut self,
-        key: kilox_host::ImageKey,
+        key: kilox_host::TextureKey,
         (mut width, mut height): (u32, u32),
         format: kilox_host::TextureFormat3d,
         mips: &[&[i8]],
@@ -251,13 +251,13 @@ impl Renderer3d for SoftwareRenderer3d {
         }
     }
 
-    fn has_texture(&self, key: kilox_host::ImageKey) -> bool {
+    fn has_texture(&self, key: kilox_host::TextureKey) -> bool {
         SoftwareRenderer3d::has_texture(self, key)
     }
 
     fn sync_texture_levels(
         &mut self,
-        key: kilox_host::ImageKey,
+        key: kilox_host::TextureKey,
         dimensions: (u32, u32),
         format: kilox_host::TextureFormat3d,
         mips: &[&[i8]],
@@ -265,11 +265,7 @@ impl Renderer3d for SoftwareRenderer3d {
         SoftwareRenderer3d::sync_texture_levels(self, key, dimensions, format, mips)
     }
 
-    fn release_texture(&mut self, texture_id: u32) {
-        self.textures.remove(&texture_id);
-    }
-
-    fn retain_textures(&mut self, live: &mut dyn FnMut(u32) -> bool) {
+    fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool) {
         SoftwareRenderer3d::retain_textures(self, live);
     }
 
@@ -325,7 +321,7 @@ impl Renderer3d for SoftwareRenderer3d {
 
 fn draw_batch(
     mut target: RasterTarget<'_>,
-    textures: &HashMap<u32, CachedTexture>,
+    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
     vertex_scratch: &mut Vec<ClipVertex>,
     state: &PipelineState3d,
     batch: &DrawBatch3d<'_>,
@@ -558,7 +554,7 @@ fn draw_batch(
 fn emit_line(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<u32, CachedTexture>,
+    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
     mut a: ClipVertex,
     b: ClipVertex,
 ) {
@@ -575,7 +571,7 @@ fn emit_line(
 fn emit_triangle(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<u32, CachedTexture>,
+    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
     mut v0: ClipVertex,
     mut v1: ClipVertex,
     v2: ClipVertex,

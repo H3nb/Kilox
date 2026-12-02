@@ -88,8 +88,8 @@ fn nio_views_and_egl_gles_framebuffer_survive_restore() {
 #[test]
 fn custom_host_renderer_3d_receives_gles_draws() {
     use kilox::host::{
-        Clear3d, DrawBatch3d, ImageKey, PipelineState3d, Rect, RenderTarget3d, Renderer3d,
-        TextureFormat3d, TextureUpload, Viewport3d,
+        Clear3d, DrawBatch3d, PipelineState3d, Rect, RenderTarget3d, Renderer3d, TextureFormat3d,
+        TextureKey, TextureUpload, Viewport3d,
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -117,7 +117,7 @@ fn custom_host_renderer_3d_receives_gles_draws() {
 
         fn sync_texture_levels(
             &mut self,
-            _key: ImageKey,
+            _key: TextureKey,
             _dimensions: (u32, u32),
             _format: TextureFormat3d,
             mips: &[&[i8]],
@@ -126,7 +126,7 @@ fn custom_host_renderer_3d_receives_gles_draws() {
             !mips.is_empty()
         }
 
-        fn release_texture(&mut self, _texture_id: u32) {}
+        fn retain_textures(&mut self, _: &mut dyn FnMut(u64) -> bool) {}
 
         fn draw(&mut self, _state: &PipelineState3d, _batch: &DrawBatch3d<'_>) {}
 

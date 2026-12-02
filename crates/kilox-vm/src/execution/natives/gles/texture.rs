@@ -3,12 +3,11 @@
 use super::{array_index, float_array, floats, integer, reserved};
 use crate::execution::{ExecutionError, IntMachine, ObjectBody, ObjectId, Value};
 use kilox_host::{
-    FilterMode, ImageKey, PipelineState3d, Renderer3d, TexEnvMode, TextureCoords3d,
-    TextureFormat3d, TextureUnitState, WrapMode, MAX_TEX_UNITS,
+    FilterMode, PipelineState3d, Renderer3d, TexEnvMode, TextureCoords3d, TextureFormat3d,
+    TextureId, TextureKey, TextureUnitState, WrapMode, MAX_TEX_UNITS,
 };
 
 const MAX_LEVELS: usize = 11;
-const SCRATCH_ID: u32 = u32::MAX - MAX_TEX_UNITS as u32 + 1;
 
 pub(super) enum Coordinates {
     Vertices(Vec<[f32; 3]>),
@@ -73,18 +72,10 @@ pub(super) fn prepare(
         else {
             return Err(ExecutionError::InvalidHeapState);
         };
-        let cached_id = u32::try_from(levels.0)
-            .ok()
-            .filter(|&id| id < SCRATCH_ID - 2);
-        let id = cached_id.unwrap_or(SCRATCH_ID + unit as u32);
-        let key = ImageKey {
-            id,
+        let key = TextureKey {
+            id: TextureId::Gles { levels: levels.0 },
             version: (u64::from(version_hi as u32) << 32) | u64::from(version_lo as u32),
         };
-        if cached_id.is_none() {
-            // These reserved slots have no stable guest-to-renderer identity.
-            renderer.retain_textures(&mut |old| old != id);
-        }
         if !renderer.has_texture(key) {
             let format = match format {
                 0x1906 => TextureFormat3d::Alpha8,

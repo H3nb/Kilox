@@ -24,8 +24,8 @@ pub use render3d::{
     BackgroundBlit, BackgroundRepeat, BlendEquation, BlendFactor, BlendFunc, Clear3d, CompareFunc,
     CullMode, DrawBatch3d, FilterMode, FogMode, FogState, Light3d, LightKind, Material3d,
     PipelineState3d, PrimitiveKind, RenderTarget3d, Renderer3d, ShadingMode, TexEnvMode,
-    TexGenMode, TextureCoords3d, TextureFormat3d, TextureUnitState, TextureUpload, Viewport3d,
-    Winding, WrapMode, IDENTITY_MATRIX, MAX_LIGHTS, MAX_TEX_UNITS,
+    TexGenMode, TextureCoords3d, TextureFormat3d, TextureId, TextureKey, TextureUnitState,
+    TextureUpload, Viewport3d, Winding, WrapMode, IDENTITY_MATRIX, MAX_LIGHTS, MAX_TEX_UNITS,
 };
 pub use storage::{RecordStorage, RecordStorageError};
 pub use surface::{ImageKey, Point, Rect, Surface, SurfaceError, MAX_PIXELS};

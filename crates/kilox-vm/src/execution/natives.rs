@@ -74,7 +74,6 @@ pub(super) enum NativeId {
     M3gBindTarget,
     M3gReleaseTarget,
     M3gClear,
-    M3gSyncTexture,
     M3gDrawBatch,
     M3gZlibInflate,
     GlesTargetInfo,
@@ -182,8 +181,7 @@ impl NativeId {
                 Some(Self::M3gReleaseTarget)
             }
             (M3G_G3D, b"nativeClear", b"(IIIIZIZIII[BIIIIII)V") => Some(Self::M3gClear),
-            (M3G_G3D, b"nativeSyncTexture", b"(IIIII[BZ)V") => Some(Self::M3gSyncTexture),
-            (M3G_G3D, b"nativeDrawBatch", b"([I[F[B[S[B[S[B[B[S[B[S[I)V") => {
+            (M3G_G3D, b"nativeDrawBatch", b"([I[F[B[S[B[S[B[B[S[B[S[I[B[B)V") => {
                 Some(Self::M3gDrawBatch)
             }
             (b"javax/microedition/m3g/Loader", b"nativeZlibInflate", b"([BIII)[B") => {
@@ -323,7 +321,6 @@ impl NativeId {
             | Self::M3gBindTarget
             | Self::M3gReleaseTarget
             | Self::M3gClear
-            | Self::M3gSyncTexture
             | Self::M3gDrawBatch
             | Self::GlesDownsample
             | Self::MediaToneSetSequence
@@ -549,7 +546,6 @@ pub(super) fn invoke(
         NativeId::M3gBindTarget => m3g::bind_target(machine, frame_index),
         NativeId::M3gReleaseTarget => m3g::release_target(machine, frame_index),
         NativeId::M3gClear => m3g::clear(machine, frame_index),
-        NativeId::M3gSyncTexture => m3g::sync_texture(machine, frame_index),
         NativeId::M3gDrawBatch => m3g::draw_batch(machine, frame_index),
         NativeId::M3gZlibInflate => m3g::zlib_inflate(machine, frame_index),
         NativeId::MediaToneSetSequence => invoke_tone_set_sequence(machine, frame_index),

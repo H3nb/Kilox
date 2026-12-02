@@ -5,9 +5,9 @@ use kilox_3d::math::{mat4_mul, mat4_ortho, mat4_perspective, mat4_rotate, mat4_t
 use kilox_3d::SoftwareRenderer3d;
 use kilox_host::{
     BackgroundBlit, BackgroundRepeat, BlendFunc, Clear3d, CompareFunc, CullMode, DrawBatch3d,
-    FilterMode, FogMode, FogState, ImageKey, Light3d, LightKind, Material3d, PipelineState3d,
-    Point, PrimitiveKind, Rect, RenderTarget3d, Renderer3d, ShadingMode, Surface, TexEnvMode,
-    TexGenMode, TextureFormat3d, TextureUnitState, TextureUpload, Viewport3d, Winding,
+    FilterMode, FogMode, FogState, Light3d, LightKind, Material3d, PipelineState3d, Point,
+    PrimitiveKind, Rect, RenderTarget3d, Renderer3d, ShadingMode, Surface, TexEnvMode, TexGenMode,
+    TextureFormat3d, TextureKey, TextureUnitState, TextureUpload, Viewport3d, Winding,
     IDENTITY_MATRIX,
 };
 
@@ -181,7 +181,10 @@ fn depth_buffer_and_backface_culling_resolve_overlapping_3d_faces() {
 fn perspective_correct_texturing_and_cache_version_refresh_work_accurately() {
     let (w, h) = (64, 64);
     let mut renderer = SoftwareRenderer3d::new();
-    let tex_key_v1 = ImageKey { id: 7, version: 1 };
+    let tex_key_v1 = TextureKey {
+        id: kilox_host::TextureId::Gles { levels: 7 },
+        version: 1,
+    };
 
     // 2x2 texture: left half white, right half black (so u=0.5 is the sharp vertical edge).
     let pixels_v1: [u8; 16] = [
@@ -267,8 +270,11 @@ fn perspective_correct_texturing_and_cache_version_refresh_work_accurately() {
     let affine_surface = render_once(&mut renderer, &state);
     assert_eq!(pixel(&affine_surface, 50, 32), 0xff00_0000);
 
-    // Bump ImageKey version to 2 with solid blue texture and confirm cache updates.
-    let tex_key_v2 = ImageKey { id: 7, version: 2 };
+    // Bump TextureKey version to 2 with solid blue texture and confirm cache updates.
+    let tex_key_v2 = TextureKey {
+        id: kilox_host::TextureId::Gles { levels: 7 },
+        version: 2,
+    };
     let pixels_v2: [u8; 16] = [
         0, 0, 255, 255, 0, 0, 255, 255, //
         0, 0, 255, 255, 0, 0, 255, 255, //
@@ -418,7 +424,10 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
     );
 
     // Mascot v3 SphereMap texgen: center of a 2x2 texture is green; head-on normal maps near (0.5, 0.5).
-    let env_key = ImageKey { id: 99, version: 1 };
+    let env_key = TextureKey {
+        id: kilox_host::TextureId::Gles { levels: 99 },
+        version: 1,
+    };
     let env_pixels: [u8; 16] = [
         255, 0, 0, 255, 0, 255, 0, 255, //
         0, 0, 255, 255, 255, 255, 0, 255, //
@@ -671,7 +680,10 @@ fn near_plane_clipping_fog_blending_scissor_and_2d_composition_succeed() {
 fn projective_texture_matrix_with_zero_q_is_guarded_against_division_by_zero() {
     let (w, h) = (16, 16);
     let mut renderer = SoftwareRenderer3d::new();
-    let tex_key = ImageKey { id: 77, version: 1 };
+    let tex_key = TextureKey {
+        id: kilox_host::TextureId::Gles { levels: 77 },
+        version: 1,
+    };
     let pixels: [u8; 4] = [0x20, 0xc0, 0x40, 0xff];
     renderer.sync_texture(TextureUpload {
         key: tex_key,
@@ -795,10 +807,16 @@ fn exp2_fog_blends_with_squared_density_distance() {
 fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload() {
     let (w, h) = (16, 16);
     let mut renderer = SoftwareRenderer3d::new();
-    let key_opaque = ImageKey { id: 42, version: 0 };
-    let key_keyed = ImageKey { id: 42, version: 1 };
-    let key_missing = ImageKey {
-        id: 42,
+    let key_opaque = TextureKey {
+        id: kilox_host::TextureId::Gles { levels: 42 },
+        version: 0,
+    };
+    let key_keyed = TextureKey {
+        id: kilox_host::TextureId::Gles { levels: 42 },
+        version: 1,
+    };
+    let key_missing = TextureKey {
+        id: kilox_host::TextureId::Gles { levels: 42 },
         version: 99,
     };
 
@@ -825,7 +843,7 @@ fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload()
     let uvs = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     let indices = [0u16, 1, 2, 0, 2, 3];
 
-    let render = |r: &mut SoftwareRenderer3d, key: ImageKey| -> Surface {
+    let render = |r: &mut SoftwareRenderer3d, key: TextureKey| -> Surface {
         let mut unit = TextureUnitState::new(key);
         unit.env_mode = TexEnvMode::Replace;
         let state = PipelineState3d {
@@ -871,6 +889,34 @@ fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload()
         r.end_target(Some(&mut s));
         s
     };
+
+    let m3g = TextureKey {
+        id: kilox_host::TextureId::M3g {
+            pixels: 42,
+            mipmaps: false,
+        },
+        version: 0,
+    };
+    let mascot = TextureKey {
+        id: kilox_host::TextureId::Mascot {
+            bitmap: 42,
+            color_key: false,
+        },
+        version: 0,
+    };
+    for (key, color) in [(m3g, [12, 35, 75, 255]), (mascot, [57, 90, 22, 255])] {
+        renderer.sync_texture(TextureUpload {
+            key,
+            width: 2,
+            height: 2,
+            format: TextureFormat3d::Rgba32,
+            pixels: &color.repeat(4),
+            generate_mipmaps: false,
+        });
+    }
+    assert_eq!(renderer.cached_texture_count(), 3);
+    assert_eq!(pixel(&render(&mut renderer, m3g), 8, 8), 0xff0c_234b);
+    assert_eq!(pixel(&render(&mut renderer, mascot), 8, 8), 0xff39_5a16);
 
     // Exact match renders red; mismatched version does not sample stale red texture.
     assert_eq!(pixel(&render(&mut renderer, key_opaque), 8, 8), 0xffff_0000);

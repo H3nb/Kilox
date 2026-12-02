@@ -38,7 +38,7 @@ public class Graphics3D {
     private int lightCount;
 
     // Reusable transfer buffers for nativeDrawBatch (zero per-draw heap churn).
-    private final int[] stateInts = new int[44];
+    private final int[] stateInts = new int[49];
     private final float[] stateFloats = new float[276];
     private M3gSpriteQuad spriteQuad;
     private final Transform scratchProjection = new Transform();
@@ -694,18 +694,19 @@ public class Graphics3D {
 
         // Texture units [0..MAX_TEX_UNITS]
         VertexArray[] uvArrs = new VertexArray[MAX_TEX_UNITS];
+        byte[] texture0 = null, texture1 = null;
         for (int u = 0; u < MAX_TEX_UNITS; u++) {
-            int iBase = 15 + u * 10;
+            int iBase = 15 + u * 13;
             int fBase = 65 + u * 24;
             Texture2D tex = appearance.getTexture(u);
             VertexArray uv = vertices.texCoords[u];
             if (tex != null && tex.getImage() != null && uv != null) {
                 Image2D img = tex.getImage();
-                boolean mipmaps = tex.getLevelFilter() != Texture2D.FILTER_BASE_LEVEL;
-                nativeSyncTexture(img.texId, img.version, img.width, img.height, img.format, img.pixels, mipmaps);
+                if (u == 0) texture0 = img.pixels;
+                else texture1 = img.pixels;
                 uvArrs[u] = uv;
                 stateInts[iBase] = 1;
-                stateInts[iBase + 1] = img.texId;
+                stateInts[iBase + 1] = img.width;
                 stateInts[iBase + 2] = tex.getWrappingS();
                 stateInts[iBase + 3] = tex.getWrappingT();
                 stateInts[iBase + 4] = tex.getLevelFilter();
@@ -713,7 +714,10 @@ public class Graphics3D {
                 stateInts[iBase + 6] = tex.getBlending();
                 stateInts[iBase + 7] = uv.componentSize;
                 stateInts[iBase + 8] = uv.componentCount;
-                stateInts[iBase + 9] = img.version;
+                stateInts[iBase + 9] = (int) img.version;
+                stateInts[iBase + 10] = (int) (img.version >>> 32);
+                stateInts[iBase + 11] = img.height;
+                stateInts[iBase + 12] = img.format;
 
                 tex.getCompositeTransform(scratchTexTransform);
                 scratchTexTransform.writeColumnMajor(stateFloats, fBase);
@@ -740,7 +744,7 @@ public class Graphics3D {
                 scratchModelView.postMultiply(lt);
 
                 int mode = light.getMode();
-                stateInts[35 + activeLights] = mode;
+                stateInts[41 + activeLights] = mode;
                 int fBase = 113 + activeLights * 20;
 
                 if (mode == Light.DIRECTIONAL) {
@@ -804,7 +808,7 @@ public class Graphics3D {
             uvArrs[0] != null ? uvArrs[0].shortValues : null,
             uvArrs[1] != null ? uvArrs[1].byteValues : null,
             uvArrs[1] != null ? uvArrs[1].shortValues : null,
-            triIndices
+            triIndices, texture0, texture1
         );
     }
 
@@ -852,16 +856,6 @@ public class Graphics3D {
         int modeY
     );
 
-    private static native void nativeSyncTexture(
-        int texId,
-        int version,
-        int width,
-        int height,
-        int format,
-        byte[] pixels,
-        boolean generateMipmaps
-    );
-
     private static native void nativeDrawBatch(
         int[] stateInts,
         float[] stateFloats,
@@ -874,6 +868,8 @@ public class Graphics3D {
         short[] uv0Shorts,
         byte[] uv1Bytes,
         short[] uv1Shorts,
-        int[] triIndices
+        int[] triIndices,
+        byte[] texture0,
+        byte[] texture1
     );
 }

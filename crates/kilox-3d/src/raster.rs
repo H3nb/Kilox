@@ -77,7 +77,7 @@ fn is_top_left(ax: f32, ay: f32, bx: f32, by: f32) -> bool {
 pub(crate) fn rasterize_triangle(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<u32, CachedTexture>,
+    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
     v0: &ScreenVertex,
     v1: &ScreenVertex,
     v2: &ScreenVertex,
@@ -266,7 +266,7 @@ pub(crate) fn rasterize_triangle(
 pub(crate) fn rasterize_line(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<u32, CachedTexture>,
+    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
     a: &ScreenVertex,
     b: &ScreenVertex,
 ) {
@@ -353,7 +353,7 @@ pub(crate) fn rasterize_line(
 pub(crate) fn rasterize_point(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
-    textures: &HashMap<u32, CachedTexture>,
+    textures: &HashMap<kilox_host::TextureId, CachedTexture>,
     v: &ScreenVertex,
 ) {
     let px = v.x.floor() as i32;

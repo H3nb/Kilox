@@ -3,7 +3,7 @@
 
 use crate::math::{clamp01, mat4_mul_vec4, vec3_normalize};
 use kilox_host::{
-    FilterMode, ImageKey, TexEnvMode, TextureFormat3d, TextureUnitState, TextureUpload, WrapMode,
+    FilterMode, TexEnvMode, TextureFormat3d, TextureKey, TextureUnitState, TextureUpload, WrapMode,
     MAX_PIXELS,
 };
 
@@ -18,7 +18,7 @@ pub(crate) struct MipLevel {
 /// Decoded, cache-owned texture stored inside `SoftwareRenderer3d`.
 #[derive(Debug, Clone)]
 pub(crate) struct CachedTexture {
-    pub key: ImageKey,
+    pub key: TextureKey,
     pub format: TextureFormat3d,
     pub levels: Vec<MipLevel>,
 }

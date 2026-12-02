@@ -8,8 +8,8 @@ use kilox_host::{
     BackgroundBlit, BackgroundRepeat, BlendFunc, Clear3d, CompareFunc, CullMode, DrawBatch3d,
     FilterMode, FogMode, FogState, ImageKey, Light3d, LightKind, Material3d, PipelineState3d,
     Point, PrimitiveKind, Rect, RenderTarget3d, Renderer3d, ShadingMode, Surface, TexEnvMode,
-    TexGenMode, TextureFormat3d, TextureUnitState, TextureUpload, Viewport3d, Winding, WrapMode,
-    MAX_LIGHTS, MAX_TEX_UNITS,
+    TexGenMode, TextureFormat3d, TextureId, TextureKey, TextureUnitState, TextureUpload,
+    Viewport3d, Winding, WrapMode, MAX_LIGHTS, MAX_TEX_UNITS,
 };
 
 const M3G_IMAGE_ALPHA: i32 = 96;
@@ -316,50 +316,6 @@ pub(super) fn clear(
     Ok(None)
 }
 
-pub(super) fn sync_texture(
-    machine: &mut IntMachine,
-    frame_index: usize,
-) -> Result<Option<Value>, LcduiFault> {
-    let tex_id = local_int(machine, frame_index, 0)? as u32;
-    let version = local_int(machine, frame_index, 1)? as u64;
-    let width = local_int(machine, frame_index, 2)?;
-    let height = local_int(machine, frame_index, 3)?;
-    let format = local_int(machine, frame_index, 4)?;
-    let pixels_val = local_value(machine, frame_index, 5)?;
-    let generate_mipmaps = local_int(machine, frame_index, 6)? != 0;
-
-    if width <= 0 || height <= 0 || pixels_val == Value::Null {
-        return Ok(None);
-    }
-    let Some(tex_fmt) = map_texture_format(format) else {
-        return Ok(None);
-    };
-
-    let mut rt = machine.m3g_runtime.take().unwrap_or_default();
-    let mut renderer = machine
-        .renderer_3d
-        .take()
-        .unwrap_or_else(Renderer3dSlot::default_software);
-    if let Ok(src) = byte_array_slice(machine, pixels_val) {
-        rt.tex_bytes.clear();
-        rt.tex_bytes.extend(src.iter().map(|&b| b as u8));
-        renderer.sync_texture(TextureUpload {
-            key: ImageKey {
-                id: tex_id,
-                version,
-            },
-            width: width as u32,
-            height: height as u32,
-            format: tex_fmt,
-            pixels: &rt.tex_bytes,
-            generate_mipmaps,
-        });
-    }
-    machine.renderer_3d = Some(renderer);
-    machine.m3g_runtime = Some(rt);
-    Ok(None)
-}
-
 pub(super) fn draw_batch(
     machine: &mut IntMachine,
     frame_index: usize,
@@ -396,7 +352,7 @@ fn draw_batch_with_runtime(
 
     let ints = int_array_slice(machine, ints_val)?;
     let float_bits = float_array_slice(machine, floats_val)?;
-    if ints.len() < 44 || float_bits.len() < 273 {
+    if ints.len() < 49 || float_bits.len() < 273 {
         return Err(ExecutionError::InvalidHeapState.into());
     }
     let f = |i: usize| f32::from_bits(float_bits[i]);
@@ -499,7 +455,7 @@ fn draw_batch_with_runtime(
     };
 
     for l in 0..usize::from(state.light_count) {
-        let mode = ints[35 + l];
+        let mode = ints[41 + l];
         let fb = 113 + l * 20;
         let rgb = [f(fb + 9), f(fb + 10), f(fb + 11), 1.0];
         let kind = match mode {
@@ -534,7 +490,7 @@ fn draw_batch_with_runtime(
     }
 
     for u in 0..MAX_TEX_UNITS {
-        let ib = 15 + u * 10;
+        let ib = 15 + u * 13;
         let fb = 65 + u * 24;
         if ints[ib] != 0 {
             let mut matrix = [0.0f32; 16];
@@ -556,11 +512,37 @@ fn draw_batch_with_runtime(
                 (_, 209) => FilterMode::LinearMipmapLinear,
                 _ => FilterMode::NearestMipmapLinear,
             };
-            state.textures[u] = Some(TextureUnitState {
-                texture: ImageKey {
-                    id: ints[ib + 1] as u32,
-                    version: ints[ib + 9] as u64,
+            let pixels = local_value(machine, frame_index, 12 + u)?;
+            let Value::Object(owner) = pixels else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let mipmaps = level_filter != 208;
+            let key = TextureKey {
+                id: TextureId::M3g {
+                    pixels: owner.0,
+                    mipmaps,
                 },
+                version: u64::from(ints[ib + 9] as u32) | (u64::from(ints[ib + 10] as u32) << 32),
+            };
+            if !renderer.has_texture(key) {
+                let src = byte_array_slice(machine, pixels)?;
+                rt.tex_bytes.clear();
+                rt.tex_bytes
+                    .try_reserve(src.len())
+                    .map_err(|_| ExecutionError::AllocationFailed)?;
+                rt.tex_bytes.extend(src.iter().map(|&b| b as u8));
+                renderer.sync_texture(TextureUpload {
+                    key,
+                    width: ints[ib + 1] as u32,
+                    height: ints[ib + 11] as u32,
+                    format: map_texture_format(ints[ib + 12])
+                        .ok_or(ExecutionError::InvalidHeapState)?,
+                    pixels: &rt.tex_bytes,
+                    generate_mipmaps: mipmaps,
+                });
+            }
+            state.textures[u] = Some(TextureUnitState {
+                texture: key,
                 matrix,
                 wrap_s: if ints[ib + 2] == 240 {
                     WrapMode::Clamp
@@ -685,7 +667,7 @@ fn draw_batch_with_runtime(
     let mut has_uv = [false; MAX_TEX_UNITS];
     for (u, &(ub, us)) in uv_vals.iter().enumerate() {
         rt.uvs[u].clear();
-        let ib = 15 + u * 10;
+        let ib = 15 + u * 13;
         let fb = 65 + u * 24;
         if ints[ib] == 0 {
             continue;

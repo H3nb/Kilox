@@ -155,7 +155,7 @@ impl Renderer3d for BootRenderer {
     }
     fn clear(&mut self, _: Clear3d<'_>, _: Viewport3d, _: Option<Rect>) {}
     fn sync_texture(&mut self, _: TextureUpload<'_>) {}
-    fn release_texture(&mut self, _: u32) {}
+    fn retain_textures(&mut self, _: &mut dyn FnMut(u64) -> bool) {}
     fn draw(&mut self, _: &PipelineState3d, _: &DrawBatch3d<'_>) {}
     fn end_target(&mut self, _: Option<&mut Surface>) {}
     fn invalidate_caches(&mut self) {}

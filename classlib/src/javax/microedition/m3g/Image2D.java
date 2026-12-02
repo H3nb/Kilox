@@ -11,10 +11,7 @@ public class Image2D extends Object3D {
     public static final int RGB = 99;
     public static final int RGBA = 100;
 
-    private static int nextTexId = 1;
-
-    final int texId;
-    int version = 1;
+    long version = 1;
     final int format;
     final int width;
     final int height;
@@ -35,7 +32,6 @@ public class Image2D extends Object3D {
         int[] argb = new int[w * h];
         lcdui.getRGB(argb, 0, w, 0, 0, w, h);
 
-        this.texId = allocTexId();
         this.format = format;
         this.width = w;
         this.height = h;
@@ -49,7 +45,6 @@ public class Image2D extends Object3D {
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException();
         }
-        this.texId = allocTexId();
         this.format = format;
         this.width = width;
         this.height = height;
@@ -65,7 +60,6 @@ public class Image2D extends Object3D {
         if (width <= 0 || height <= 0 || image.length < width * height * bpp) {
             throw new IllegalArgumentException();
         }
-        this.texId = allocTexId();
         this.format = format;
         this.width = width;
         this.height = height;
@@ -86,7 +80,6 @@ public class Image2D extends Object3D {
             throw new IllegalArgumentException();
         }
         int entries = palette.length / bpp;
-        this.texId = allocTexId();
         this.format = format;
         this.width = width;
         this.height = height;
@@ -138,17 +131,12 @@ public class Image2D extends Object3D {
     }
 
     private Image2D(int format, int width, int height, boolean mutable, byte[] src) {
-        this.texId = allocTexId();
         this.format = format;
         this.width = width;
         this.height = height;
         this.mutable = mutable;
         this.pixels = new byte[src.length];
         System.arraycopy(src, 0, this.pixels, 0, src.length);
-    }
-
-    private static synchronized int allocTexId() {
-        return nextTexId++;
     }
 
     Object3D duplicateImpl() {

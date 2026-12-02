@@ -1117,7 +1117,10 @@ mod tests {
         let mut state = lit_state();
         state[32] = 0;
         let tex = PrimitiveTexture {
-            unit: TextureUnitState::new(kilox_host::ImageKey { id: 12, version: 0 }),
+            unit: TextureUnitState::new(kilox_host::TextureKey {
+                id: kilox_host::TextureId::Gles { levels: 12 },
+                version: 0,
+            }),
             dimensions: (8, 8),
         };
         let batches = prepare_model(
@@ -1179,7 +1182,10 @@ mod tests {
         let mut state = lit_state();
         state[32] = 0;
         let tex = PrimitiveTexture {
-            unit: TextureUnitState::new(kilox_host::ImageKey { id: 12, version: 0 }),
+            unit: TextureUnitState::new(kilox_host::TextureKey {
+                id: kilox_host::TextureId::Gles { levels: 12 },
+                version: 0,
+            }),
             dimensions: (8, 8),
         };
         let batches = prepare_model(

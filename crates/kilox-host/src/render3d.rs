@@ -48,6 +48,32 @@ impl RenderTarget3d {
     }
 }
 
+/// Stable owner and representation of a cached texture. IDs are scoped to one renderer session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TextureId {
+    M3g { pixels: u64, mipmaps: bool },
+    Gles { levels: u64 },
+    Mascot { bitmap: u64, color_key: bool },
+}
+
+impl TextureId {
+    /// Heap identity of the backing data. The renderer holds a weak reference to it.
+    pub fn owner(self) -> u64 {
+        match self {
+            Self::M3g { pixels, .. } => pixels,
+            Self::Gles { levels } => levels,
+            Self::Mascot { bitmap, .. } => bitmap,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextureKey {
+    pub id: TextureId,
+    pub version: u64,
+}
+
 /// 3D viewport in top-left surface coordinates (matching `Rect` and M3G `setViewport`).
 ///
 /// Frontends using bottom-left viewport coordinates (such as JSR-239 `glViewport`)
@@ -108,7 +134,7 @@ impl TextureFormat3d {
 /// Borrowed pixel payload uploaded into a renderer's texture cache.
 #[derive(Debug, Clone, Copy)]
 pub struct TextureUpload<'a> {
-    pub key: ImageKey,
+    pub key: TextureKey,
     pub width: u32,
     pub height: u32,
     pub format: TextureFormat3d,
@@ -163,7 +189,7 @@ pub enum TextureCoords3d<'a> {
 /// Per-unit texture binding and sampling state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextureUnitState {
-    pub texture: ImageKey,
+    pub texture: TextureKey,
     pub matrix: [f32; 16],
     pub wrap_s: WrapMode,
     pub wrap_t: WrapMode,
@@ -175,7 +201,7 @@ pub struct TextureUnitState {
 }
 
 impl TextureUnitState {
-    pub fn new(texture: ImageKey) -> Self {
+    pub fn new(texture: TextureKey) -> Self {
         Self {
             texture,
             matrix: IDENTITY_MATRIX,
@@ -546,7 +572,7 @@ pub trait Renderer3d: Send {
     fn sync_texture(&mut self, upload: TextureUpload<'_>);
 
     /// Returns `true` if the exact `(key.id, key.version)` texture is already cached.
-    fn has_texture(&self, _key: ImageKey) -> bool {
+    fn has_texture(&self, _key: TextureKey) -> bool {
         false
     }
 
@@ -556,7 +582,7 @@ pub trait Renderer3d: Send {
     /// The default implementation validates and uploads level 0 via [`Self::sync_texture`].
     fn sync_texture_levels(
         &mut self,
-        key: ImageKey,
+        key: TextureKey,
         (width, height): (u32, u32),
         format: TextureFormat3d,
         mips: &[&[i8]],
@@ -585,11 +611,8 @@ pub trait Renderer3d: Send {
         true
     }
 
-    /// Releases a previously uploaded texture from backend caches.
-    fn release_texture(&mut self, texture_id: u32);
-
-    /// Retains only cached textures whose ID satisfies `live(id)` (used after VM GC).
-    fn retain_textures(&mut self, _live: &mut dyn FnMut(u32) -> bool) {}
+    /// Retains only textures whose stable owner satisfies `live(owner)` (used after VM GC).
+    fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool);
 
     /// Renders one fixed-function primitive batch.
     fn draw(&mut self, state: &PipelineState3d, batch: &DrawBatch3d<'_>);
