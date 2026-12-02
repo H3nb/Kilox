@@ -235,8 +235,23 @@ impl IntMachine {
                         return Err(ExecutionError::InvalidHeapState.into());
                     };
                     let ui = self.ui.as_mut().expect("existing UI");
-                    ui.screen.blit(image.surface(), rect, rect.origin);
-                    if ui.is_painting() {
+                    let painting = ui.is_painting();
+                    if let Some(screen) = self
+                        .renderer_3d
+                        .as_deref_mut()
+                        .and_then(|renderer| renderer.resident_screen())
+                    {
+                        screen
+                            .flush_game_buffer(&ui.screen, image.surface(), rect, painting)
+                            .map_err(ExecutionError::from)?;
+                        ui.mark_screen_rendered();
+                        if !painting {
+                            ui.publish_raster(self.renderer_3d.as_deref_mut())?;
+                        }
+                    } else {
+                        ui.screen.blit(image.surface(), rect, rect.origin);
+                    }
+                    if painting && !ui.raster.published_gpu {
                         if let Some(presented) = &mut ui.last_completed_screen {
                             presented.blit(image.surface(), rect, rect.origin);
                         }

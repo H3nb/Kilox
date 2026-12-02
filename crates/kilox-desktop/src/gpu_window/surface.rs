@@ -8,7 +8,7 @@ use std::{
 use kilox::surface::Surface;
 use kilox_wgpu::{
     create_instance_with, request_device, supports_format, wgpu, Effect, PresentationError,
-    Presenter, Sampling, Viewport, WgpuRenderer3d,
+    Presenter, PublishedScreen, Sampling, Viewport, WgpuRenderer3d,
 };
 use winit::{dpi::PhysicalSize, event_loop::ActiveEventLoop, window::Window};
 
@@ -62,6 +62,7 @@ pub(super) struct WindowSurface {
     options: FrameOptions,
     presenter: Option<(wgpu::TextureFormat, Presenter)>,
     viewport: Option<Viewport>,
+    resident: Option<PublishedScreen>,
 }
 
 impl WindowSurface {
@@ -84,8 +85,9 @@ impl WindowSurface {
         let on_lost = move |reason, message| {
             let _ = lost_sender.send(format!("{reason:?}: {message}"));
         };
+        let mut resident = None;
         let renderer = if let Some(scale) = scale {
-            let renderer = WgpuRenderer3d::with_screen_scale_and_device_lost_handler(
+            let mut renderer = WgpuRenderer3d::with_screen_scale_and_device_lost_handler(
                 device.clone(),
                 queue.clone(),
                 scale,
@@ -96,6 +98,9 @@ impl WindowSurface {
             })?;
             crate::gpu_3d::check_scale(&renderer, options.logical, scale)
                 .map_err(SurfaceError::Renderer3d)?;
+            resident = Some(renderer.enable_resident_screen().map_err(|err| {
+                SurfaceError::Renderer3d(format!("GPU screen initialization failed: {err}"))
+            })?);
             Some(renderer)
         } else {
             device.set_device_lost_callback(on_lost);
@@ -116,6 +121,7 @@ impl WindowSurface {
             options,
             presenter: None,
             viewport: None,
+            resident,
         };
         result.resize(window.inner_size())?;
         Ok((result, renderer))
@@ -221,13 +227,29 @@ impl WindowSurface {
         Ok(())
     }
 
-    pub fn draw(&mut self, window: &Arc<Window>, frame: &Surface) -> Result<(), SurfaceError> {
+    pub fn draw(
+        &mut self,
+        window: &Arc<Window>,
+        logical: Option<&Surface>,
+    ) -> Result<(), SurfaceError> {
         if let Ok(reason) = self.device_lost.try_recv() {
             return Err(SurfaceError::DeviceLost(reason));
         }
         let (Some(surface), Some(viewport)) = (&self.surface, self.viewport) else {
             return Ok(());
         };
+        let resident = self
+            .resident
+            .as_ref()
+            .map(PublishedScreen::texture)
+            .transpose()
+            .map_err(|err| {
+                SurfaceError::Renderer3d(format!("GPU screen publication failed: {err}"))
+            })?
+            .flatten();
+        if resident.is_none() && logical.is_none() {
+            return Ok(());
+        }
         let (texture, reconfigure) = match self.checked(|| surface.get_current_texture())? {
             wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
@@ -248,7 +270,11 @@ impl WindowSurface {
                 "window has no presentation pipeline",
             ));
         };
-        pollster::block_on(presenter.render(frame, &view, viewport))?;
+        if let Some(frame) = &resident {
+            pollster::block_on(presenter.render_texture(frame, &view, viewport))?;
+        } else if let Some(frame) = logical {
+            pollster::block_on(presenter.render(frame, &view, viewport))?;
+        }
         drop(view);
         window.pre_present_notify();
         self.checked(|| texture.present())?;
@@ -356,7 +382,7 @@ mod tests {
                 texture.present();
                 assert_eq!(renderer.transfer_stats().color_readbacks, 0);
                 let frame = Surface::new(logical.0, logical.1, 0xff3a7b42).unwrap();
-                surface.draw(&window, &frame).unwrap();
+                surface.draw(&window, Some(&frame)).unwrap();
                 surface.resize(PhysicalSize::new(0, 0)).unwrap();
                 assert!(surface.viewport().is_none());
                 let _ = window.request_inner_size(PhysicalSize::new(600, 400));
@@ -365,12 +391,12 @@ mod tests {
                 let expected = Viewport::fit(logical, (size.width, size.height));
                 surface.resize(size).unwrap();
                 assert_eq!(surface.viewport(), expected);
-                surface.draw(&window, &frame).unwrap();
+                surface.draw(&window, Some(&frame)).unwrap();
                 surface.suspend();
                 assert!(surface.surface.is_none());
                 surface.recreate(&window).unwrap();
                 assert_eq!(surface.viewport(), expected);
-                surface.draw(&window, &frame).unwrap();
+                surface.draw(&window, Some(&frame)).unwrap();
                 self.finished = true;
                 event_loop.exit();
             }

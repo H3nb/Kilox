@@ -726,6 +726,7 @@ pub(super) struct ScreenState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct UiState {
     pub screen: Surface,
+    pub(super) raster: super::screen_raster::ScreenRaster,
     // Host presentation cache. The checkpoint continues to carry the VM raster.
     pub(super) last_completed_screen: Option<Surface>,
     pub display: Option<ObjectId>,
@@ -791,6 +792,7 @@ impl UiState {
         Self {
             screen,
             last_completed_screen: None,
+            raster: Default::default(),
             display: None,
             current: None,
             pending: None,
@@ -1918,7 +1920,9 @@ impl SchedulerMachine {
 
     pub fn presented_ui_surface(&self) -> Option<&Surface> {
         let ui = self.engine.ui.as_ref()?;
-        if ui.is_painting() {
+        if ui.raster.published_gpu {
+            None
+        } else if ui.is_painting() {
             ui.last_completed_screen.as_ref()
         } else {
             Some(&ui.screen)
@@ -2159,6 +2163,9 @@ impl SchedulerMachine {
             return Ok(());
         };
         let mut result = self.pump_ui_inner(&mut ui, handler);
+        if result.is_ok() && !ui.is_painting() {
+            result = ui.publish_raster(self.engine.renderer_3d.as_deref_mut());
+        }
         if result.is_ok() && ui.active.is_none() {
             if let Some(runnable) = ui.serial_runnables.pop_front() {
                 result = self.start_serial_runnable(&mut ui, runnable);
@@ -2290,6 +2297,9 @@ impl SchedulerMachine {
                 self.wake_service_repaints(&batch.waiters)?;
                 return Ok(());
             }
+            if active.kind == 2 {
+                ui.publish_raster(self.engine.renderer_3d.as_deref_mut())?;
+            }
             if active.kind == 1 {
                 let display = ui.screen.dimensions();
                 let canvas = ui
@@ -2342,6 +2352,7 @@ impl SchedulerMachine {
         if let Some(state) = alert::get(&self.engine.objects, current) {
             if state.dirty || previous_visible != Some(current) {
                 let scroll = state.scroll;
+                ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
                 alert::paint(&mut self.engine.objects, current, &mut ui.screen, scroll)?;
             }
             while let Some(event) = handler.ui_input() {
@@ -2366,6 +2377,7 @@ impl SchedulerMachine {
         }
         if let Some(list) = list::get(&self.engine.objects, current) {
             if list.dirty || previous_visible != Some(current) {
+                ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
                 list::paint(&mut self.engine.objects, current, &mut ui.screen)?;
             }
             while let Some(event) = handler.ui_input() {
@@ -2397,6 +2409,7 @@ impl SchedulerMachine {
         if let Some(form) = form::get(&self.engine.objects, current) {
             if form.dirty || previous_visible != Some(current) {
                 let scroll = form.scroll;
+                ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
                 form::paint(&mut self.engine.objects, current, &mut ui.screen, scroll)?;
             }
             while let Some(event) = handler.ui_input() {
@@ -2422,6 +2435,7 @@ impl SchedulerMachine {
                 displayable::screen_paint_key(&self.engine.program, &self.engine.objects, current);
             let painted_key = ui.screen_state(current).and_then(|s| s.painted_key);
             if previous_visible != Some(current) || painted_key != Some(key) {
+                ui.cpu_write(self.engine.renderer_3d.as_deref_mut())?;
                 let painted = displayable::paint_screen_instance(
                     &self.engine.program,
                     &self.engine.objects,
@@ -2599,7 +2613,7 @@ impl SchedulerMachine {
             .dimensions(ui.screen.dimensions());
         let state = GraphicsState::from_parts(dimensions, Point { x: 0, y: 0 }, dirty, 0xff00_0000)
             .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
-        if !ui.is_painting() {
+        if !ui.is_painting() && !ui.raster.published_gpu {
             let (width, height) = ui.screen.dimensions();
             let previous = match &mut ui.last_completed_screen {
                 Some(previous) => previous,
@@ -2647,14 +2661,28 @@ impl SchedulerMachine {
                 .expect("current Canvas")
                 .commands
                 .iter()
-                .filter_map(|&id| self.engine.command_data(id))
+                .filter_map(|&id| {
+                    super::command::command_data(&self.engine.program, &self.engine.objects, id)
+                })
                 .min_by_key(|data| data.priority)
                 .ok_or_else(|| {
                     diagnostics::record_runtime_detail("start_canvas_paint: missing command_data");
                     ExecutionError::InvalidHeapState
                 })?
                 .short_label;
-            form_render::paint_canvas_command_row(&mut ui.screen, dimensions.1, label)?;
+            let (width, height) = ui.screen.dimensions();
+            ui.with_screen_layer(
+                self.engine.renderer_3d.as_deref_mut(),
+                Rect {
+                    origin: Point {
+                        x: 0,
+                        y: dimensions.1 as i32,
+                    },
+                    width,
+                    height: height - dimensions.1,
+                },
+                |surface, _| form_render::paint_canvas_command_row(surface, dimensions.1, label),
+            )?;
         }
         Ok(lease)
     }
@@ -3099,6 +3127,7 @@ pub(super) fn decode(
         started,
         screen,
         last_completed_screen: None,
+        raster: Default::default(),
         display,
         current,
         pending,

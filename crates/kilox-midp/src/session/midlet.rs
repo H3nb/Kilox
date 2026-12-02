@@ -394,6 +394,11 @@ impl MidletRuntime {
         &self.session
     }
 
+    /// Explicitly resolves the completed frame for CPU consumers such as PPM export.
+    pub fn read_presented_surface(&mut self) -> Result<Option<&Surface>, ExecutionError> {
+        self.session.read_presented_surface()
+    }
+
     /// Releases live MIDI backlog through each synthesizer's delivered sequence.
     pub fn acknowledge_midi_delivery(&mut self, delivered: impl FnMut(HostObjectHandle) -> u64) {
         self.session.acknowledge_midi_delivery(delivered);

@@ -82,11 +82,11 @@ pub(super) fn draw_image(
             let Some(ui) = machine.ui.as_mut() else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            let mut graphics =
-                Graphics::bind_screen(&mut ui.screen, state).map_err(graphics_error)?;
-            graphics
-                .draw_nokia_image(source.surface(), Point { x, y }, anchor, manipulation)
-                .map_err(graphics_error)?;
+            ui.draw_screen(machine.renderer_3d.as_deref_mut(), state, |mut graphics| {
+                graphics
+                    .draw_nokia_image(source.surface(), Point { x, y }, anchor, manipulation)
+                    .map_err(graphics_error)
+            })?;
         }
         GraphicsTarget::Image(target_id) => {
             let target_idx = machine.lcdui_index(Value::Object(target_id), ClassId::Image)?;
@@ -95,7 +95,7 @@ pub(super) fn draw_image(
                     ObjectBody::Image(img) => img.surface().clone(),
                     _ => return Err(ExecutionError::InvalidHeapState.into()),
                 };
-                with_graphics(machine, g_idx, |graphics| {
+                with_graphics(machine, g_idx, false, |graphics| {
                     graphics
                         .draw_nokia_image(&source_snapshot, Point { x, y }, anchor, manipulation)
                         .map_err(graphics_error)
@@ -172,7 +172,7 @@ pub(super) fn draw_triangle(
     };
     let argb = local_int(machine, frame_index, 7)? as u32;
     let fill = local_int(machine, frame_index, 8)? != 0;
-    with_graphics(machine, g_idx, |graphics| {
+    with_graphics(machine, g_idx, false, |graphics| {
         if fill {
             graphics.fill_nokia_triangle(a, b, c, argb);
         } else {
@@ -212,7 +212,7 @@ pub(super) fn fill_polygon(
         .try_reserve_exact(count)
         .map_err(|_| ExecutionError::AllocationFailed)?;
     vertices.extend(xs.iter().zip(ys).map(|(&x, &y)| Point { x, y }));
-    with_graphics(machine, graphics, |graphics| {
+    with_graphics(machine, graphics, false, |graphics| {
         graphics
             .fill_nokia_polygon(&vertices, argb)
             .map_err(surface_fault)
@@ -247,7 +247,7 @@ pub(super) fn draw_int_pixels(
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
 
-    with_graphics(machine, g_idx, |graphics| {
+    with_graphics(machine, g_idx, false, |graphics| {
         graphics
             .draw_nokia_pixels(&pixels, layout, region, manipulation, format, transparency)
             .map_err(nokia_fault)
@@ -282,7 +282,7 @@ pub(super) fn draw_short_pixels(
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
 
-    with_graphics(machine, g_idx, |graphics| {
+    with_graphics(machine, g_idx, false, |graphics| {
         graphics
             .draw_nokia_short_pixels(&pixels, layout, region, manipulation, format, transparency)
             .map_err(nokia_fault)
@@ -314,7 +314,7 @@ pub(super) fn get_int_pixels(
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
 
-    with_graphics(machine, g_idx, |graphics| {
+    with_graphics(machine, g_idx, true, |graphics| {
         graphics
             .read_nokia_pixels(&mut buffer, layout, region, format)
             .map_err(nokia_fault)
@@ -352,7 +352,7 @@ pub(super) fn get_short_pixels(
         _ => return Err(ExecutionError::InvalidHeapState.into()),
     };
 
-    with_graphics(machine, g_idx, |graphics| {
+    with_graphics(machine, g_idx, true, |graphics| {
         graphics
             .read_nokia_short_pixels(&mut buffer, layout, region, format)
             .map_err(nokia_fault)
@@ -369,6 +369,7 @@ pub(super) fn get_short_pixels(
 fn with_graphics(
     machine: &mut IntMachine,
     g_idx: usize,
+    read: bool,
     action: impl FnOnce(&mut Graphics<'_>) -> Result<(), LcduiFault>,
 ) -> Result<(), LcduiFault> {
     let target = match &machine.objects[g_idx].body {
@@ -395,9 +396,16 @@ fn with_graphics(
             let Some(ui) = machine.ui.as_mut() else {
                 return Err(ExecutionError::InvalidHeapState.into());
             };
-            let mut graphics =
-                Graphics::bind_screen(&mut ui.screen, state).map_err(graphics_error)?;
-            action(&mut graphics)
+            if read {
+                ui.read_screen(machine.renderer_3d.as_deref_mut())?;
+                let mut graphics =
+                    Graphics::bind_screen(&mut ui.screen, state).map_err(graphics_error)?;
+                action(&mut graphics)
+            } else {
+                ui.draw_screen(machine.renderer_3d.as_deref_mut(), state, |mut graphics| {
+                    action(&mut graphics)
+                })
+            }
         }
     }
 }

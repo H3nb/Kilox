@@ -254,18 +254,47 @@ impl Transfers {
         depth: Option<&mut [u32]>,
         stats: &mut TransferStats3d,
     ) -> Result<(), RenderError3d> {
+        self.read(gpu, src, Some(output), depth, stats)
+    }
+
+    pub fn read_depth(
+        &mut self,
+        gpu: &Gpu,
+        src: &Attachments,
+        depth: &mut [u32],
+        stats: &mut TransferStats3d,
+    ) -> Result<(), RenderError3d> {
+        self.read(gpu, src, None, Some(depth), stats)
+    }
+
+    fn read(
+        &mut self,
+        gpu: &Gpu,
+        src: &Attachments,
+        output: Option<&mut Surface>,
+        depth: Option<&mut [u32]>,
+        stats: &mut TransferStats3d,
+    ) -> Result<(), RenderError3d> {
         let (width, height) = src.size.physical;
-        if output.dimensions() != (width, height) {
+        if output
+            .as_ref()
+            .is_some_and(|out| out.dimensions() != (width, height))
+        {
             return Err(RenderError3d::TargetMismatch);
         }
         let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let plane = u64::from(row) * u64::from(height);
         let depth_texture = if depth.is_some() {
-            src.depth.as_ref()
+            Some(
+                src.depth
+                    .as_ref()
+                    .ok_or(RenderError3d::DepthAttachmentMismatch)?,
+            )
         } else {
             None
         };
-        let len = plane * if depth_texture.is_some() { 2 } else { 1 };
+        let depth_offset = if output.is_some() { plane } else { 0 };
+        let len = depth_offset + if depth_texture.is_some() { plane } else { 0 };
         if len > gpu.device.limits().max_buffer_size {
             return Err(RenderError3d::AllocationFailed);
         }
@@ -303,9 +332,11 @@ impl Transfers {
                     extent(src.size.physical),
                 )
             };
-            copy(&src.color, wgpu::TextureAspect::All, 0);
+            if output.is_some() {
+                copy(&src.color, wgpu::TextureAspect::All, 0);
+            }
             if let Some(texture) = depth_texture {
-                copy(texture, wgpu::TextureAspect::DepthOnly, plane);
+                copy(texture, wgpu::TextureAspect::DepthOnly, depth_offset);
             }
             gpu.queue.submit([encoder.finish()])
         })?;
@@ -327,19 +358,23 @@ impl Transfers {
         {
             let mapped = slice.get_mapped_range();
             let width = width as usize;
-            for (dst, bytes) in output
-                .pixels_mut()
-                .chunks_exact_mut(width)
-                .zip(mapped[..plane as usize].chunks_exact(row as usize))
-            {
-                for (dest, &[r, g, b, a]) in dst.iter_mut().zip(bytes.as_chunks::<4>().0) {
-                    *dest = u32::from_be_bytes([a, r, g, b]);
+            if let Some(output) = output {
+                for (dst, bytes) in output
+                    .pixels_mut()
+                    .chunks_exact_mut(width)
+                    .zip(mapped[..plane as usize].chunks_exact(row as usize))
+                {
+                    for (dest, &[r, g, b, a]) in dst.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                        *dest = u32::from_be_bytes([a, r, g, b]);
+                    }
                 }
+                output.set_known_opaque(output.pixels().iter().all(|pixel| pixel >> 24 == 255));
+                stats.color_readbacks += 1;
             }
             if let Some(depth) = depth {
                 for (dst, bytes) in depth
                     .chunks_exact_mut(width)
-                    .zip(mapped[plane as usize..].chunks_exact(row as usize))
+                    .zip(mapped[depth_offset as usize..].chunks_exact(row as usize))
                 {
                     for (dest, &texel) in dst.iter_mut().zip(bytes.as_chunks::<4>().0) {
                         *dest = u32::from_le_bytes(texel);
@@ -350,8 +385,6 @@ impl Transfers {
         }
         staging.unmap();
         self.readback = Some(staging);
-        output.set_known_opaque(output.pixels().iter().all(|pixel| pixel >> 24 == 255));
-        stats.color_readbacks += 1;
         Ok(())
     }
 }

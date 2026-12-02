@@ -3,6 +3,7 @@
 mod draw;
 mod geometry;
 mod rescale;
+mod resident;
 mod scale;
 mod target;
 mod target_ops;
@@ -45,6 +46,7 @@ pub struct TransferStats3d {
     pub draw_pipeline_creations: u64,
 }
 
+pub use resident::PublishedScreen;
 pub use scale::GPU_3D_ATTACHMENT_BUDGET_BYTES;
 
 /// Fixed-function 3D renderer on a native wgpu device.
@@ -63,6 +65,7 @@ pub struct WgpuRenderer3d {
     draw: Draw,
     textures: Textures,
     stats: TransferStats3d,
+    resident: Option<resident::Screen>,
 }
 
 struct Bound {
@@ -138,6 +141,7 @@ impl WgpuRenderer3d {
             target_ops,
             transfers: Transfers::default(),
             stats: TransferStats3d::default(),
+            resident: None,
         })
     }
 
@@ -191,6 +195,14 @@ fn upload_color(
 }
 
 impl Renderer3d for WgpuRenderer3d {
+    fn resident_screen(&mut self) -> Option<&mut dyn kilox_host::render3d::ResidentScreen> {
+        if self.resident.is_some() {
+            Some(self)
+        } else {
+            None
+        }
+    }
+
     fn begin_target(
         &mut self,
         target: RenderTarget3d,
@@ -431,6 +443,9 @@ impl Renderer3d for WgpuRenderer3d {
         self.active = None;
         self.reusable = None;
         self.immediate = None;
+        if let Some(screen) = &mut self.resident {
+            screen.invalidate();
+        }
         if let Some(rescale) = &mut self.rescale {
             rescale.invalidate();
         }
@@ -524,3 +539,6 @@ pub(crate) fn block_on<T>(future: impl Future<Output = T>) -> T {
 mod hd_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod resident_tests;

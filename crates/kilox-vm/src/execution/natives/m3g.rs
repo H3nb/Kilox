@@ -110,7 +110,11 @@ pub(super) fn bind_target(
                     .renderer_3d
                     .get_or_insert_with(Renderer3dSlot::default_software);
                 // Preserve existing screen pixels outside the active Canvas clip (e.g. softkey bar).
-                renderer.begin_target(target, clip, depth_buffer, Some(&ui.screen))?;
+                if let Some(screen) = renderer.resident_screen() {
+                    screen.begin_3d(&ui.screen, clip, depth_buffer)?;
+                } else {
+                    renderer.begin_target(target, clip, depth_buffer, Some(&ui.screen))?;
+                }
                 rt.bound_target = Some(target);
                 rt.bound_origin = origin;
             }
@@ -263,13 +267,18 @@ fn resolve_target(
     };
     let (actual, surface) = match *place {
         GraphicsTarget::Screen { .. } => {
-            let screen = &mut machine
-                .ui
-                .as_mut()
-                .ok_or(RenderError3d::TargetMismatch)?
-                .screen;
-            let (width, height) = screen.dimensions();
-            (RenderTarget3d::Screen { width, height }, screen)
+            let ui = machine.ui.as_mut().ok_or(RenderError3d::TargetMismatch)?;
+            let (width, height) = ui.screen.dimensions();
+            let actual = RenderTarget3d::Screen { width, height };
+            if actual != target {
+                return Err(RenderError3d::TargetMismatch.into());
+            }
+            if let Some(screen) = renderer.resident_screen() {
+                screen.end_3d(target)?;
+                ui.mark_screen_rendered();
+                return Ok(());
+            }
+            (actual, &mut ui.screen)
         }
         GraphicsTarget::Image(image_id) => {
             let index = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;

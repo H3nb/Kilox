@@ -88,7 +88,7 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
             #[cfg(not(feature = "wgpu"))]
             Renderer::Gpu => Err("GPU windows require a build with --features wgpu".to_owned()),
         }
-        .and_then(|()| dump_window_frame(&runtime, config))
+        .and_then(|()| dump_window_frame(&mut runtime, config))
     };
     log.snapshot(&runtime, "end");
     if result.is_ok() {
@@ -382,10 +382,17 @@ fn run_window(
     Ok(())
 }
 
-fn dump_window_frame(runtime: &MidletRuntime, config: &RunConfig) -> Result<(), String> {
-    if let (Some(ppm_path), Some(surface)) =
-        (&config.dump_ppm, runtime.session().presented_surface())
-    {
+pub(crate) fn dump_window_frame(
+    runtime: &mut MidletRuntime,
+    config: &RunConfig,
+) -> Result<(), String> {
+    if let Some(ppm_path) = &config.dump_ppm {
+        let Some(surface) = runtime
+            .read_presented_surface()
+            .map_err(|error| format!("could not read the completed frame: {error:?}"))?
+        else {
+            return Ok(());
+        };
         write_ppm(ppm_path, surface)?;
         eprintln!("Saved final frame to {}", ppm_path.display());
     }

@@ -2,7 +2,10 @@
 //! Borrow VM-owned LCDUI color and depth attachments for immediate 3D draws.
 
 use crate::execution::*;
-use kilox_host::{Point, Rect, RenderError3d, RenderTarget3d, RenderTargetId, Surface};
+use kilox_host::{
+    DrawBatch3d, PipelineState3d, Point, Rect, RenderError3d, RenderTarget3d, RenderTargetId,
+    Renderer3d, Surface,
+};
 
 fn object_slot(machine: &IntMachine, value: Value) -> Option<usize> {
     match value {
@@ -113,6 +116,61 @@ impl Info {
         }
     }
 
+    pub(in crate::execution::natives) fn with_draw(
+        self,
+        machine: &mut IntMachine,
+        depth: Value,
+        renderer: &mut dyn Renderer3d,
+        draw: impl FnOnce(&mut Immediate<'_>) -> Result<(), ExecutionError>,
+    ) -> Result<bool, ExecutionError> {
+        let Value::Object(owner) = depth else {
+            return Err(ExecutionError::InvalidHeapState);
+        };
+        if matches!(self.place, Place::Screen(_)) {
+            if let Some(screen) = renderer.resident_screen() {
+                let ui = machine
+                    .ui
+                    .as_mut()
+                    .ok_or(ExecutionError::InvalidHeapState)?;
+                if ui.raster.depth_owner != Some(owner) {
+                    super::super::screen_raster::sync_depth_owner(
+                        screen,
+                        &mut machine.objects,
+                        &mut ui.raster.depth_owner,
+                    )?;
+                }
+            }
+        }
+        let mut changed = false;
+        let mut depth_changed = false;
+        let result = self.with_attachments(machine, depth, |target, surface, depth| {
+            let mut ctx = Immediate {
+                renderer,
+                target,
+                surface,
+                owner: owner.0,
+                depth,
+                changed: false,
+                depth_changed: false,
+            };
+            let result = draw(&mut ctx);
+            changed = ctx.changed;
+            depth_changed = ctx.depth_changed;
+            result
+        });
+        if changed {
+            let ui = machine
+                .ui
+                .as_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            ui.mark_screen_rendered();
+            if depth_changed {
+                ui.raster.depth_owner = Some(owner);
+            }
+        }
+        result
+    }
+
     pub(in crate::execution::natives) fn with_attachments(
         self,
         machine: &mut IntMachine,
@@ -175,5 +233,60 @@ impl Info {
             }
         }
         Ok(true)
+    }
+}
+
+pub(in crate::execution::natives) struct Immediate<'a> {
+    renderer: &'a mut dyn Renderer3d,
+    target: RenderTarget3d,
+    surface: &'a mut Surface,
+    owner: u64,
+    depth: &'a mut [u32],
+    changed: bool,
+    depth_changed: bool,
+}
+
+impl Immediate<'_> {
+    pub(in crate::execution::natives) fn clear_depth(&mut self) -> Result<(), ExecutionError> {
+        if let RenderTarget3d::Screen { width, height } = self.target {
+            if let Some(screen) = self.renderer.resident_screen() {
+                screen.clear_depth(
+                    self.owner,
+                    Rect {
+                        origin: Point { x: 0, y: 0 },
+                        width,
+                        height,
+                    },
+                    1.0,
+                )?;
+            }
+        }
+        self.depth.fill(1.0f32.to_bits());
+        Ok(())
+    }
+
+    pub(in crate::execution::natives) fn draw(
+        &mut self,
+        clip: Rect,
+        state: &PipelineState3d,
+        batch: &DrawBatch3d<'_>,
+    ) -> Result<(), ExecutionError> {
+        if matches!(self.target, RenderTarget3d::Screen { .. }) {
+            if let Some(screen) = self.renderer.resident_screen() {
+                screen.draw_3d(self.surface, (self.owner, self.depth), clip, state, batch)?;
+                self.changed = true;
+                self.depth_changed |= state.depth_test && state.depth_write;
+                return Ok(());
+            }
+        }
+        self.renderer.draw_into(
+            self.target,
+            self.surface,
+            Some(self.depth),
+            clip,
+            state,
+            batch,
+        )?;
+        Ok(())
     }
 }

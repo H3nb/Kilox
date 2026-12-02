@@ -55,8 +55,8 @@ pub(super) fn paint_canvas_command_row(
     screen.fill(row, WHITE);
     let mut state = GraphicsState::from_parts((width, height), row.origin, row, TITLE_COLOR)
         .map_err(|_| ExecutionError::InvalidHeapState)?;
-    let mut graphics =
-        Graphics::bind(screen, &mut state).map_err(|_| ExecutionError::InvalidHeapState)?;
+    let mut graphics = Graphics::bind_screen_layer(screen, &mut state)
+        .map_err(|_| ExecutionError::InvalidHeapState)?;
     draw_title(
         &mut graphics,
         label,

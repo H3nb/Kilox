@@ -46,6 +46,7 @@ mod reference;
 mod rms;
 mod rms_binding;
 mod rms_enumeration;
+mod screen_raster;
 mod stack_map;
 mod string_buffer;
 mod strings;

@@ -1230,12 +1230,12 @@ impl IntMachine {
                     let ObjectBody::Graphics { state, .. } = &mut graphics.body else {
                         unreachable!("validated Graphics");
                     };
-                    let mut graphics = Graphics::bind_screen(
-                        &mut self.ui.as_mut().expect("validated screen").screen,
-                        state,
-                    )
-                    .map_err(graphics_error)?;
-                    blit(call, &mut graphics, &source.body, &arguments[1..])?;
+                    self.ui
+                        .as_mut()
+                        .ok_or(ExecutionError::InvalidHeapState)?
+                        .draw_screen(self.renderer_3d.as_deref_mut(), state, |mut graphics| {
+                            blit(call, &mut graphics, &source.body, &arguments[1..])
+                        })?;
                 }
                 Ok(None)
             }
@@ -1289,12 +1289,13 @@ impl IntMachine {
                     else {
                         unreachable!("Graphics")
                     };
-                    let mut graphics = Graphics::bind_screen(
-                        &mut self.ui.as_mut().expect("validated screen").screen,
-                        state,
-                    )
-                    .map_err(|_| ExecutionError::UnsupportedClassOperation)?;
-                    draw(call, &mut graphics, &arguments[1..]);
+                    self.ui
+                        .as_mut()
+                        .ok_or(ExecutionError::InvalidHeapState)?
+                        .draw_screen(self.renderer_3d.as_deref_mut(), state, |mut graphics| {
+                            draw(call, &mut graphics, &arguments[1..]);
+                            Ok::<_, LcduiFault>(())
+                        })?;
                     return Ok(None);
                 }
                 let GraphicsTarget::Image(target) = target else {

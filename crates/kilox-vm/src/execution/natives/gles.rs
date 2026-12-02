@@ -141,25 +141,57 @@ fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionErro
             color_mask |= 0xff << shift;
         }
     }
-    target.with_attachments(machine, args[1], |_, surface, depths| {
+    let mut renderer = machine.renderer_3d.take();
+    let resident = matches!(target.place, super::render_target::Place::Screen(_))
+        .then(|| {
+            renderer
+                .as_deref_mut()
+                .and_then(|renderer| renderer.resident_screen())
+        })
+        .flatten();
+    let write_color = mask & 0x4000 != 0 && color_mask != 0;
+    let write_depth = mask & 0x0100 != 0 && state[8] & 2 != 0;
+    let mut gpu_color = false;
+    let result = target.with_attachments(machine, args[1], |_, surface, depths| {
         let stride = surface.dimensions().0 as usize;
         if area.width == 0 || area.height == 0 {
             return Ok(());
         }
+        if let Some(screen) = resident {
+            if write_depth {
+                let Value::Object(owner) = args[1] else {
+                    return Err(ExecutionError::InvalidHeapState);
+                };
+                screen.clear_depth(owner.0, area, f32::from_bits(depth_value))?;
+            }
+            if write_color {
+                screen.clear_color(surface, area, color, color_mask)?;
+                gpu_color = true;
+            }
+        }
         for row in (area.origin.y as usize)..(area.origin.y as usize + area.height as usize) {
             let start = row * stride + area.origin.x as usize;
             let span = start..start + area.width as usize;
-            if mask & 0x4000 != 0 && color_mask != 0 {
+            if write_color && !gpu_color {
                 for pixel in &mut surface.pixels_mut()[span.clone()] {
                     *pixel = (*pixel & !color_mask) | (color & color_mask);
                 }
             }
-            if mask & 0x0100 != 0 && state[8] & 2 != 0 {
+            if write_depth {
                 depths[span].fill(depth_value);
             }
         }
         Ok(())
-    })
+    });
+    machine.renderer_3d = renderer;
+    if gpu_color {
+        machine
+            .ui
+            .as_mut()
+            .ok_or(ExecutionError::InvalidHeapState)?
+            .mark_screen_rendered();
+    }
+    result
 }
 
 fn draw(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionError> {
@@ -284,9 +316,8 @@ fn draw_with_renderer(
         indices: indices.as_deref(),
     };
 
-    target.with_attachments(machine, args[1], |id, surface, depths| {
-        renderer.draw_into(id, surface, Some(depths), target.clip, &pipeline, &batch)?;
-        Ok(())
+    target.with_draw(machine, args[1], renderer, |ctx| {
+        ctx.draw(target.clip, &pipeline, &batch)
     })
 }
 

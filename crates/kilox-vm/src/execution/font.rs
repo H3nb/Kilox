@@ -504,15 +504,15 @@ impl IntMachine {
             let units = source.map(text_units).unwrap_or(&character);
             draw(graphics, &units[selection])?;
         } else {
-            let graphics = Graphics::bind_screen(
-                &mut self.ui.as_mut().expect("validated screen").screen,
-                &mut state,
-            )
-            .map_err(lcdui::graphics_error)?;
             let units = source
                 .map(|i| text_units(&self.objects[i]))
                 .unwrap_or(&character);
-            draw(graphics, &units[selection])?;
+            self.ui
+                .as_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?
+                .draw_screen(self.renderer_3d.as_deref_mut(), &mut state, |graphics| {
+                    draw(graphics, &units[selection])
+                })?;
         }
         Ok(None)
     }

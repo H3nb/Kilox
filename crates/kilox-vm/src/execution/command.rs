@@ -463,7 +463,7 @@ impl IntMachine {
     }
 }
 
-fn command_data<'a>(
+pub(super) fn command_data<'a>(
     program: &IntProgram,
     objects: &'a [ObjectRecord],
     id: ObjectId,

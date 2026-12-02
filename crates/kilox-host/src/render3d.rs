@@ -604,6 +604,12 @@ pub struct Clear3d<'a> {
 /// pass owns its pending color and depth until a successful resolve or an
 /// explicit discard. Returning control to the VM leaves the pass active.
 pub trait Renderer3d: Send {
+    /// Optional GPU-owned screen. Software and ordinary offscreen hosts use
+    /// the logical attachments passed to the methods below.
+    fn resident_screen(&mut self) -> Option<&mut dyn ResidentScreen> {
+        None
+    }
+
     /// Begins a 3D rendering pass for `target` bounded by `clip`.
     /// `initial_color` supplies existing 2D pixels for 2D-to-3D composition.
     fn begin_target(
@@ -680,6 +686,45 @@ pub trait Renderer3d: Send {
 
     /// Discards all cached textures and any unresolved pass (e.g. checkpoint restore or GPU reset).
     fn invalidate_caches(&mut self);
+}
+
+/// Ordered operations on a screen whose authoritative color lives on the host.
+/// All coordinates and input rasters are logical. The host keeps its published
+/// frame separate from the raster modified by the guest.
+pub trait ResidentScreen: Send {
+    fn compose(&mut self, cpu: &Surface, layer: &Surface, area: Rect) -> Result<(), RenderError3d>;
+    fn flush_game_buffer(
+        &mut self,
+        cpu: &Surface,
+        buffer: &Surface,
+        area: Rect,
+        during_paint: bool,
+    ) -> Result<(), RenderError3d>;
+    fn clear_color(
+        &mut self,
+        cpu: &Surface,
+        area: Rect,
+        color: u32,
+        mask: u32,
+    ) -> Result<(), RenderError3d>;
+    fn clear_depth(&mut self, owner: u64, area: Rect, value: f32) -> Result<(), RenderError3d>;
+    fn publish(&mut self, cpu: &Surface) -> Result<(), RenderError3d>;
+    /// Returns false until the requested raster has been initialized.
+    fn read(&mut self, output: &mut Surface, published: bool) -> Result<bool, RenderError3d>;
+    /// Preserves a depth buffer before its GPU attachment is reused for a different owner.
+    fn read_depth(&mut self, owner: u64, output: &mut [u32]) -> Result<(), RenderError3d>;
+    /// CPU writes now own the working raster. The prior published frame remains valid.
+    fn invalidate_color(&mut self);
+    fn begin_3d(&mut self, cpu: &Surface, clip: Rect, depth: bool) -> Result<(), RenderError3d>;
+    fn end_3d(&mut self, screen: RenderTarget3d) -> Result<(), RenderError3d>;
+    fn draw_3d(
+        &mut self,
+        cpu: &Surface,
+        depth: (u64, &[u32]),
+        clip: Rect,
+        state: &PipelineState3d,
+        batch: &DrawBatch3d<'_>,
+    ) -> Result<(), RenderError3d>;
 }
 
 #[cfg(test)]

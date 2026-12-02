@@ -1626,7 +1626,14 @@ impl SchedulerMachine {
     /// Encode a bounded scheduler image at the current instruction boundary.
     #[cfg(feature = "legacy-checkpoint")]
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
-        if self.failure.is_some() || self.contexts.iter().any(|c| c.pending_sync_entry) {
+        if self.failure.is_some()
+            || self.contexts.iter().any(|c| c.pending_sync_entry)
+            || self
+                .engine
+                .ui
+                .as_ref()
+                .is_some_and(|ui| ui.raster.cpu_stale || ui.raster.depth_owner.is_some())
+        {
             return Err(CheckpointError::UnsupportedState);
         }
         if self

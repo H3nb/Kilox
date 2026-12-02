@@ -40,6 +40,8 @@ pub(super) fn check_scale(
 #[cfg(test)]
 mod hd_tests;
 #[cfg(test)]
+mod mixed_tests;
+#[cfg(test)]
 mod tests {
     use kilox::{
         archive::PackageArchive,
@@ -56,6 +58,11 @@ mod tests {
     }
 
     pub(super) fn renderer_at_scale(scale: u32) -> Option<WgpuRenderer3d> {
+        let (device, queue) = test_device()?;
+        Some(WgpuRenderer3d::with_screen_scale(device, queue, scale).expect("initialize GPU 3D"))
+    }
+
+    pub(super) fn test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance = create_instance().expect("test build has a native backend");
         let (adapter, device, queue) = match pollster::block_on(request_device(&instance, None)) {
             Ok(gpu) => gpu,
@@ -81,7 +88,7 @@ mod tests {
             "guest GPU adapter: {} ({:?}, {:?})",
             info.name, info.backend, info.device_type
         );
-        Some(WgpuRenderer3d::with_screen_scale(device, queue, scale).expect("initialize GPU 3D"))
+        Some((device, queue))
     }
 
     #[test]

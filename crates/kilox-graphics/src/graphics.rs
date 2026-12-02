@@ -349,11 +349,19 @@ impl<'a> Graphics<'a> {
         target: &'a mut Surface,
         state: &'a mut GraphicsState,
     ) -> Result<Self, GraphicsError> {
+        Self::bind_screen_layer(target, state)?.require_opaque()
+    }
+
+    /// Rasterizes one screen operation on a transparent straight-ARGB layer.
+    pub fn bind_screen_layer(
+        target: &'a mut Surface,
+        state: &'a mut GraphicsState,
+    ) -> Result<Self, GraphicsError> {
         let (width, height) = target.dimensions();
         if state.dimensions.0 != width || state.dimensions.1 > height {
             return Err(GraphicsError::TargetMismatch);
         }
-        Self { target, state }.require_opaque()
+        Ok(Self { target, state })
     }
 
     fn require_opaque(self) -> Result<Self, GraphicsError> {

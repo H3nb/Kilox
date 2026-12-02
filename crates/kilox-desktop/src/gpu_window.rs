@@ -216,9 +216,7 @@ impl App<'_> {
         }
         self.update_title();
         if let Some((window, surface)) = &mut self.window {
-            if let Some(frame) = self.runtime.session().presented_surface() {
-                surface.draw(window, frame)?;
-            }
+            surface.draw(window, self.runtime.session().presented_surface())?;
         }
         Ok(())
     }

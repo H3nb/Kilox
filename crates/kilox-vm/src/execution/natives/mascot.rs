@@ -259,13 +259,12 @@ fn draw(
         };
         vec![prepared]
     };
-    target.with_attachments(machine, depth, |id, surface, depths| {
+    target.with_draw(machine, depth, renderer, |ctx| {
         if clear == Value::Int(1) {
-            depths.fill(1.0f32.to_bits());
+            ctx.clear_depth()?;
         }
         for prepared in &batches {
-            let batch = prepared.batch();
-            renderer.draw_into(id, surface, Some(depths), clip, &prepared.pipeline, &batch)?;
+            ctx.draw(clip, &prepared.pipeline, &prepared.batch())?;
         }
         Ok(())
     })

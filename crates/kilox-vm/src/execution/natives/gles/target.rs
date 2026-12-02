@@ -61,6 +61,7 @@ pub(super) fn read(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
     };
     match info.place {
         Place::Screen(_) => {
+            machine.sync_screen()?;
             let surface = &machine
                 .ui
                 .as_ref()
@@ -117,6 +118,7 @@ pub(super) fn copy(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
     };
     match source.place {
         Place::Screen(_) => {
+            machine.sync_screen()?;
             let surface = &machine
                 .ui
                 .as_ref()

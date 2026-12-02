@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Ordered CPU-rasterized screen layers and explicit pixel observation.
+
+use kilox_graphics::graphics::{Graphics, GraphicsState};
+use kilox_host::{Point, Rect, Renderer3d, Surface};
+
+use super::{
+    lcdui::graphics_error, object_index, ui::UiState, ExecutionError, IntMachine, ObjectBody,
+    ObjectId, SchedulerMachine,
+};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct ScreenRaster {
+    layer: Option<Surface>,
+    pub(super) cpu_stale: bool,
+    pub(super) depth_owner: Option<super::ObjectId>,
+    pending_publish: bool,
+    pub(super) published_gpu: bool,
+}
+
+impl UiState {
+    pub(super) fn with_screen_layer<T, E: From<ExecutionError>>(
+        &mut self,
+        renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
+        clip: Rect,
+        rasterize: impl FnOnce(&mut Surface, bool) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let Some(screen) = renderer.and_then(Renderer3d::resident_screen) else {
+            return rasterize(&mut self.screen, false);
+        };
+        let size = self.screen.dimensions();
+        let layer = match &mut self.raster.layer {
+            Some(layer) => layer,
+            slot @ None => slot.insert(
+                Surface::new(size.0, size.1, 0).map_err(|_| ExecutionError::AllocationFailed)?,
+            ),
+        };
+        let result = rasterize(layer, true);
+        if let Some(area) = layer_bounds(layer, clip) {
+            let composite = if result.is_ok() {
+                screen.compose(&self.screen, layer, area)
+            } else {
+                Ok(())
+            };
+            layer.fill(area, 0);
+            composite.map_err(ExecutionError::from)?;
+            if result.is_ok() {
+                self.mark_screen_rendered();
+            }
+        }
+        result
+    }
+
+    pub(super) fn draw_screen<T, E>(
+        &mut self,
+        renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
+        state: &mut GraphicsState,
+        draw: impl FnOnce(Graphics<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<ExecutionError> + From<super::lcdui::LcduiFault>,
+    {
+        self.with_screen_layer(renderer, state.physical_clip(), |surface, layer| {
+            let graphics = if layer {
+                Graphics::bind_screen_layer(surface, state)
+            } else {
+                Graphics::bind_screen(surface, state)
+            };
+            draw(graphics.map_err(graphics_error)?)
+        })
+    }
+
+    pub(super) fn mark_screen_rendered(&mut self) {
+        self.raster.cpu_stale = true;
+        self.raster.pending_publish = true;
+    }
+
+    pub(super) fn read_screen(
+        &mut self,
+        renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
+    ) -> Result<(), ExecutionError> {
+        if self.raster.cpu_stale {
+            let screen = renderer
+                .and_then(Renderer3d::resident_screen)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            if !screen.read(&mut self.screen, false)? {
+                return Err(ExecutionError::InvalidHeapState);
+            }
+            self.raster.cpu_stale = false;
+        }
+        Ok(())
+    }
+
+    pub(super) fn cpu_write(
+        &mut self,
+        renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
+    ) -> Result<(), ExecutionError> {
+        if let Some(screen) = renderer.and_then(Renderer3d::resident_screen) {
+            if self.raster.cpu_stale {
+                if !screen.read(&mut self.screen, false)? {
+                    return Err(ExecutionError::InvalidHeapState);
+                }
+                self.raster.cpu_stale = false;
+            }
+            screen.invalidate_color();
+            self.raster.pending_publish = true;
+        }
+        Ok(())
+    }
+
+    pub(super) fn publish_raster(
+        &mut self,
+        renderer: Option<&mut (dyn Renderer3d + Send + 'static)>,
+    ) -> Result<(), ExecutionError> {
+        if self.raster.pending_publish {
+            if let Some(screen) = renderer.and_then(Renderer3d::resident_screen) {
+                screen.publish(&self.screen)?;
+                self.raster.published_gpu = true;
+            }
+            self.raster.pending_publish = false;
+        }
+        Ok(())
+    }
+}
+
+/// Materializes the saved depth owner only when switching or exporting state.
+pub(super) fn sync_depth_owner(
+    renderer: &mut dyn kilox_host::render3d::ResidentScreen,
+    objects: &mut [super::ObjectRecord],
+    owner: &mut Option<ObjectId>,
+) -> Result<(), ExecutionError> {
+    if let Some(id) = *owner {
+        if let Some(index) = object_index(objects, id) {
+            let ObjectBody::FloatArray(depth) = &mut objects[index].body else {
+                return Err(ExecutionError::InvalidHeapState);
+            };
+            renderer.read_depth(id.0, depth)?;
+        }
+        *owner = None;
+    }
+    Ok(())
+}
+
+impl IntMachine {
+    pub(super) fn sync_screen(&mut self) -> Result<(), ExecutionError> {
+        if let Some(ui) = &mut self.ui {
+            ui.read_screen(self.renderer_3d.as_deref_mut())?;
+        }
+        Ok(())
+    }
+}
+
+impl SchedulerMachine {
+    /// Synchronizes guest-visible logical screen pixels for host observation or
+    /// legacy checkpoint encoding after installing a resident screen backend.
+    pub fn sync_ui_surface(&mut self) -> Result<(), ExecutionError> {
+        self.engine.sync_screen()?;
+        if let Some(ui) = &mut self.engine.ui {
+            if let Some(screen) = self
+                .engine
+                .renderer_3d
+                .as_deref_mut()
+                .and_then(Renderer3d::resident_screen)
+            {
+                sync_depth_owner(screen, &mut self.engine.objects, &mut ui.raster.depth_owner)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the completed frame without observing a paint in progress.
+    pub fn read_presented_ui_surface(&mut self) -> Result<Option<&Surface>, ExecutionError> {
+        let Some(ui) = &mut self.engine.ui else {
+            return Ok(None);
+        };
+        if ui.raster.published_gpu {
+            let screen = self
+                .engine
+                .renderer_3d
+                .as_deref_mut()
+                .and_then(Renderer3d::resident_screen)
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            let (width, height) = ui.screen.dimensions();
+            let previous = match &mut ui.last_completed_screen {
+                Some(previous) => previous,
+                slot @ None => slot.insert(
+                    Surface::new(width, height, 0).map_err(|_| ExecutionError::AllocationFailed)?,
+                ),
+            };
+            if !screen.read(previous, true)? {
+                return Err(ExecutionError::InvalidHeapState);
+            }
+            return Ok(Some(previous));
+        }
+        Ok(if ui.is_painting() {
+            ui.last_completed_screen.as_ref()
+        } else {
+            Some(&ui.screen)
+        })
+    }
+}
+
+fn layer_bounds(layer: &Surface, clip: Rect) -> Option<Rect> {
+    let stride = layer.dimensions().0 as usize;
+    let x = clip.origin.x as usize;
+    let right = x.saturating_add(clip.width as usize).min(stride);
+    let y = clip.origin.y as usize;
+    let bottom = y
+        .saturating_add(clip.height as usize)
+        .min(layer.dimensions().1 as usize);
+    if x >= right || y >= bottom {
+        return None;
+    }
+    let mut bounds = [right, bottom, x, y];
+    for row in y..bottom {
+        let span = &layer.pixels()[row * stride + x..row * stride + right];
+        if let Some(first) = span.iter().position(|pixel| pixel >> 24 != 0) {
+            let last = span.iter().rposition(|pixel| pixel >> 24 != 0)?;
+            bounds[0] = bounds[0].min(x + first);
+            bounds[1] = bounds[1].min(row);
+            bounds[2] = bounds[2].max(x + last + 1);
+            bounds[3] = row + 1;
+        }
+    }
+    (bounds[0] < bounds[2]).then(|| Rect {
+        origin: Point {
+            x: bounds[0] as i32,
+            y: bounds[1] as i32,
+        },
+        width: (bounds[2] - bounds[0]) as u32,
+        height: (bounds[3] - bounds[1]) as u32,
+    })
+}

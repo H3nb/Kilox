@@ -514,6 +514,7 @@ impl HeadlessSession {
         self.scheduler.terminate_host_request(token, outcome)
     }
 
+    /// CPU raster. With a resident backend, use `read_surface` for current pixels.
     pub fn surface(&self) -> &Surface {
         self.surface
             .as_ref()
@@ -521,11 +522,26 @@ impl HeadlessSession {
     }
 
     /// The latest completed display raster, even while a subsequent paint runs.
-    /// A session restored during its first paint has no cached frame yet.
+    /// A GPU-owned or uncached frame is available through `read_presented_surface`.
     pub fn presented_surface(&self) -> Option<&Surface> {
         self.surface
             .as_ref()
             .or_else(|| self.scheduler.presented_ui_surface())
+    }
+
+    /// Reads the latest completed logical frame, resolving a resident backend
+    /// only when a host explicitly requests CPU pixels.
+    pub fn read_presented_surface(&mut self) -> Result<Option<&Surface>, ExecutionError> {
+        if let Some(surface) = &self.surface {
+            return Ok(Some(surface));
+        }
+        self.scheduler.read_presented_ui_surface()
+    }
+
+    /// Obtains the latest working logical raster, including any current paint.
+    pub fn read_surface(&mut self) -> Result<&Surface, ExecutionError> {
+        self.scheduler.sync_ui_surface()?;
+        Ok(self.surface())
     }
 
     /// Returns true while a `Canvas.paint(Graphics)` callback is actively executing.
