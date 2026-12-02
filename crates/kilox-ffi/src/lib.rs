@@ -8,12 +8,14 @@
 
 use std::fmt;
 
+use kilox::execution::{ExecutionError, HostObjectHandle};
 use kilox::session::{
     DeviceProfile, MidletError, MidletLimits, MidletRuntime, MidletState, RecordSlotError,
     RecordStorage, TimelineError,
 };
 use kilox_audio::{
-    AudioError, AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, SoundBank,
+    AudioError, AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, PlaybackFailure,
+    SoundBank,
 };
 use kilox_host::{KeyInput, Point, PointerInput, Surface, SurfaceError, TimedInput};
 
@@ -68,7 +70,7 @@ pub struct FrameStep {
     pub width: u32,
     /// Logical framebuffer height in pixels.
     pub height: u32,
-    /// Whether any guest audio voice (PCM or MIDI) is currently active.
+    /// Whether any guest audio voice is currently active.
     pub has_active_audio: bool,
 }
 
@@ -86,6 +88,8 @@ pub enum FfiError {
     Storage(RecordSlotError),
     /// SoundFont or software audio mixer error.
     Audio(AudioError),
+    /// The VM could not queue a terminal audio playback failure for the guest.
+    PlaybackReport(ExecutionError),
     /// MIDlet constructor did not finish within the startup step budget.
     BootIncomplete,
 }
@@ -98,6 +102,9 @@ impl fmt::Display for FfiError {
             Self::Timeline(err) => write!(f, "timeline/input error: {err:?}"),
             Self::Storage(err) => write!(f, "record storage error: {err:?}"),
             Self::Audio(err) => write!(f, "audio error: {err}"),
+            Self::PlaybackReport(err) => {
+                write!(f, "could not deliver audio playback failure: {err:?}")
+            }
             Self::BootIncomplete => f.write_str("MIDlet did not finish startup within budget"),
         }
     }
@@ -112,6 +119,8 @@ pub struct KiloxEngine {
     renderer: AudioRenderer,
     frame_budget: usize,
     sample_rate_hz: u32,
+    audio_players: Vec<HostObjectHandle>,
+    paused_audio_failures: Vec<PlaybackFailure>,
 }
 
 impl KiloxEngine {
@@ -194,6 +203,8 @@ impl KiloxEngine {
             renderer,
             frame_budget: DEFAULT_FRAME_BUDGET,
             sample_rate_hz,
+            audio_players: Vec::new(),
+            paused_audio_failures: Vec::new(),
         })
     }
 
@@ -215,6 +226,7 @@ impl KiloxEngine {
     /// Loads an in-memory SoundFont SF2 bank for MIDI synthesis.
     pub fn set_sound_bank_bytes(&mut self, sf2_bytes: &[u8]) -> Result<(), FfiError> {
         let bank = SoundBank::from_bytes(sf2_bytes).map_err(FfiError::Audio)?;
+        self.flush_audio_failures()?;
         self.mixer = AudioMixer::new(self.sample_rate_hz, Some(bank));
         self.renderer = self.mixer.renderer();
         Ok(())
@@ -223,12 +235,13 @@ impl KiloxEngine {
     /// Advances the virtual clock by `dt_nanos`, executes one bounded frame slice,
     /// and synchronizes active audio voices into the software mixer.
     pub fn step_frame(&mut self, dt_nanos: u64) -> Result<FrameStep, FfiError> {
+        self.flush_audio_failures()?;
         if self.runtime.state() != Some(MidletState::Destroyed) {
             self.runtime
                 .drive(dt_nanos, self.frame_budget)
                 .map_err(FfiError::Midlet)?;
         }
-        let has_active_audio = self.sync_audio();
+        let has_active_audio = self.sync_audio()?;
         let (width, height) = self.framebuffer_dimensions();
         Ok(FrameStep {
             state: EngineState::from(self.runtime.state()),
@@ -268,7 +281,11 @@ impl KiloxEngine {
     /// Pauses VM execution and silences active audio playback.
     pub fn pause(&mut self) {
         self.runtime.pause();
-        self.mixer.clear();
+        self.paused_audio_failures
+            .extend(
+                self.mixer
+                    .sync_voices_report_failures(&[], &[], &[], &[], &[]),
+            );
     }
 
     /// Resumes VM execution after [`pause`](Self::pause).
@@ -308,11 +325,45 @@ impl KiloxEngine {
         self.runtime.package_digest()
     }
 
-    fn sync_audio(&self) -> bool {
-        if self.runtime.session().is_paused() {
-            self.mixer.clear();
-            return false;
+    fn flush_audio_failures(&mut self) -> Result<(), FfiError> {
+        let pending = std::mem::take(&mut self.paused_audio_failures);
+        self.report_audio_failures(&[], pending)?;
+        if self.audio_players.is_empty() {
+            return Ok(());
         }
+        self.report_audio_failures(&[], self.mixer.take_playback_failures())
+    }
+
+    fn report_audio_failures(
+        &mut self,
+        current: &[HostObjectHandle],
+        failures: Vec<PlaybackFailure>,
+    ) -> Result<(), FfiError> {
+        for failure in failures {
+            if let Some(&player) = current
+                .iter()
+                .chain(&self.audio_players)
+                .find(|player| player.logical_id() == failure.handle)
+            {
+                self.runtime
+                    .report_audio_playback_failure(player)
+                    .map_err(FfiError::PlaybackReport)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sync_audio(&mut self) -> Result<bool, FfiError> {
+        if self.runtime.session().is_paused() {
+            self.report_audio_failures(
+                &[],
+                self.mixer
+                    .sync_voices_report_failures(&[], &[], &[], &[], &[]),
+            )?;
+            self.audio_players.clear();
+            return Ok(false);
+        }
+        let mut players = Vec::new();
         let pcm: Vec<PcmVoiceInput<'_>> = self
             .runtime
             .session()
@@ -350,37 +401,43 @@ impl KiloxEngine {
             .runtime
             .session()
             .playing_mp3()
-            .map(|voice| kilox_audio::Mp3VoiceInput {
-                handle: voice.player.logical_id(),
-                mp3_bytes: voice.mp3_bytes,
-                content_hash: voice.content_hash,
-                sample_rate_hz: voice.sample_rate_hz,
-                channels: voice.channels,
-                position_nanos: voice.position_nanos,
-                duration_nanos: voice.duration_nanos,
-                remaining_passes: voice.remaining_passes,
-                volume: voice.volume,
-                speed_milli: voice.speed_milli,
-                pitch_milli: voice.pitch_milli,
+            .map(|voice| {
+                players.push(voice.player);
+                kilox_audio::Mp3VoiceInput {
+                    handle: voice.player.logical_id(),
+                    mp3_bytes: voice.mp3_bytes,
+                    content_hash: voice.content_hash,
+                    sample_rate_hz: voice.sample_rate_hz,
+                    channels: voice.channels,
+                    position_nanos: voice.position_nanos,
+                    duration_nanos: voice.duration_nanos,
+                    remaining_passes: voice.remaining_passes,
+                    volume: voice.volume,
+                    speed_milli: voice.speed_milli,
+                    pitch_milli: voice.pitch_milli,
+                }
             })
             .collect();
         let aac: Vec<kilox_audio::AacVoiceInput<'_>> = self
             .runtime
             .session()
             .playing_aac()
-            .map(|voice| kilox_audio::AacVoiceInput {
-                handle: voice.player.logical_id(),
-                aac_bytes: voice.aac_bytes,
-                content_hash: voice.content_hash,
-                sample_rate_hz: voice.sample_rate_hz,
-                channels: voice.channels,
-                is_isobmff: voice.is_isobmff,
-                position_nanos: voice.position_nanos,
-                duration_nanos: voice.duration_nanos,
-                remaining_passes: voice.remaining_passes,
-                volume: voice.volume,
-                speed_milli: voice.speed_milli,
-                pitch_milli: voice.pitch_milli,
+            .map(|voice| {
+                players.push(voice.player);
+                kilox_audio::AacVoiceInput {
+                    handle: voice.player.logical_id(),
+                    aac_bytes: voice.aac_bytes,
+                    content_hash: voice.content_hash,
+                    sample_rate_hz: voice.sample_rate_hz,
+                    channels: voice.channels,
+                    is_isobmff: voice.is_isobmff,
+                    position_nanos: voice.position_nanos,
+                    duration_nanos: voice.duration_nanos,
+                    remaining_passes: voice.remaining_passes,
+                    volume: voice.volume,
+                    speed_milli: voice.speed_milli,
+                    pitch_milli: voice.pitch_milli,
+                }
             })
             .collect();
         let live_midi: Vec<kilox_audio::LiveMidiVoiceInput<'_>> = self
@@ -394,22 +451,83 @@ impl KiloxEngine {
                 pitch_milli: voice.pitch_milli,
             })
             .collect();
-        let active = !pcm.is_empty()
-            || !midi.is_empty()
-            || !mp3.is_empty()
-            || !aac.is_empty()
-            || !live_midi.is_empty();
-        self.mixer
-            .sync_voices_with_aac(&pcm, &midi, &mp3, &aac, &live_midi);
-        active
+        let uncompressed_active = !pcm.is_empty() || !midi.is_empty() || !live_midi.is_empty();
+        let failures = self
+            .mixer
+            .sync_voices_report_failures(&pcm, &midi, &mp3, &aac, &live_midi);
+        let compressed_active = if failures.is_empty() {
+            !players.is_empty()
+        } else {
+            self.report_audio_failures(&players, failures)?;
+            self.runtime.session().playing_mp3().next().is_some()
+                || self.runtime.session().playing_aac().next().is_some()
+        };
+        self.audio_players = players;
+        Ok(uncompressed_active || compressed_active)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use kilox::execution::Value;
+    use kilox_audio::{AacVoiceInput, PlaybackFailureKind};
+
     use super::*;
 
     const CANVAS_JAR: &[u8] = include_bytes!("../../../tests/fixtures/canvas-scene-45_3.jar");
+    const AUDIO_FAILURE_JAR: &[u8] =
+        include_bytes!("../../../tests/fixtures/playback-failure-48_0.jar");
+
+    #[test]
+    fn embedding_reports_unavailable_aac_to_the_guest_and_keeps_mpeg_playing() {
+        let probe = AudioMixer::new(44_100, None);
+        let input = AacVoiceInput {
+            handle: 1,
+            aac_bytes: include_bytes!("../../kilox-audio/tests/fixtures/sine-440.m4a"),
+            content_hash: 0,
+            sample_rate_hz: 44_100,
+            channels: 1,
+            is_isobmff: true,
+            position_nanos: 0,
+            duration_nanos: 80_000_000,
+            remaining_passes: 1,
+            volume: 100,
+            speed_milli: 100_000,
+            pitch_milli: 0,
+        };
+        let unavailable = match probe
+            .sync_voices_report_failures(&[], &[], &[], &[input], &[])
+            .as_slice()
+        {
+            [] => false,
+            [failure] if failure.kind == PlaybackFailureKind::DecoderUnavailable => true,
+            other => panic!("test tone could not be opened: {other:?}"),
+        };
+
+        let mut engine = KiloxEngine::create_runtime(AUDIO_FAILURE_JAR, None, 1, 1).unwrap();
+        for _ in 0..2 {
+            let frame = engine.step_frame(0).unwrap();
+            assert_eq!(frame.state, EngineState::Active);
+            assert!(frame.has_active_audio);
+        }
+        let session = engine.runtime.session();
+        assert_eq!(session.playing_mp3().count(), 1);
+        assert_eq!(session.playing_aac().count(), usize::from(!unavailable));
+        let field = |name: &[u8]| {
+            session
+                .scheduler()
+                .static_field_for_class(b"audio/PlaybackFailureMidlet", name, b"I")
+        };
+        assert_eq!(field(b"streamOrder"), Some(Value::Int(1)));
+        assert_eq!(
+            field(b"locatorOrder"),
+            Some(Value::Int(if unavailable { 12 } else { 1 }))
+        );
+        assert_eq!(field(b"failures"), Some(Value::Int(0)));
+        let mut pcm = [0; 4096];
+        engine.pull_audio_pcm(&mut pcm);
+        assert!(pcm.iter().any(|&sample| sample.unsigned_abs() > 1000));
+    }
 
     #[test]
     fn kilox_engine_is_send_and_static() {

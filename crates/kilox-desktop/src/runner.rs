@@ -246,7 +246,7 @@ fn run_window(
         Duration::from_nanos((1_000_000_000u64 / u64::from(config.fps)) * 5 / 6);
     let mut last_commands = String::new();
 
-    let audio = DesktopAudio::start(config)?;
+    let mut audio = DesktopAudio::start(config)?;
     update_wall_clock(runtime);
     let mut last_tick = Instant::now();
 
@@ -264,8 +264,8 @@ fn run_window(
             paused = !paused;
             if paused {
                 runtime.pause();
-                if let Some(audio_sink) = &audio {
-                    audio_sink.sync(runtime, true);
+                if let Some(audio_sink) = &mut audio {
+                    audio_sink.sync(runtime, true)?;
                 }
             } else {
                 runtime.resume();
@@ -287,6 +287,9 @@ fn run_window(
         }
 
         if !paused {
+            if let Some(audio_sink) = &audio {
+                audio_sink.report_pending_failures(runtime)?;
+            }
             dispatch_keyboard(runtime, edges, &mut held_keys, &mut command_keys);
             dispatch_pointer(
                 runtime,
@@ -309,8 +312,8 @@ fn run_window(
                 print_guest_stderr(runtime);
                 break;
             }
-            if let Some(audio_sink) = &audio {
-                audio_sink.sync(runtime, false);
+            if let Some(audio_sink) = &mut audio {
+                audio_sink.sync(runtime, false)?;
             }
         }
 

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
+use kilox::execution::HostObjectHandle;
 use kilox::session::MidletRuntime;
 use kilox_audio::{
     AacVoiceInput, AudioMixer, AudioRenderer, LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput,
@@ -18,6 +19,7 @@ use crate::save::data_root_dir;
 pub struct DesktopAudio {
     _stream: Stream,
     mixer: AudioMixer,
+    players: InlineVoices<HostObjectHandle>,
 }
 
 impl DesktopAudio {
@@ -71,17 +73,30 @@ impl DesktopAudio {
         Ok(Some(Self {
             _stream: stream,
             mixer,
+            players: InlineVoices::Empty,
         }))
     }
 
-    pub fn sync(&self, runtime: &MidletRuntime, paused: bool) {
+    pub fn report_pending_failures(&self, runtime: &mut MidletRuntime) -> Result<(), String> {
+        self.report_failures(runtime, &[], self.mixer.take_playback_failures())
+    }
+
+    pub fn sync(&mut self, runtime: &mut MidletRuntime, paused: bool) -> Result<(), String> {
         if paused || runtime.session().is_paused() {
-            log_playback_failures(
-                self.mixer
-                    .sync_voices_report_failures(&[], &[], &[], &[], &[]),
-            );
-            return;
+            let failures = self
+                .mixer
+                .sync_voices_report_failures(&[], &[], &[], &[], &[]);
+            self.report_failures(runtime, &[], failures)?;
+            self.players = InlineVoices::Empty;
+            return Ok(());
         }
+        let players = InlineVoices::collect(
+            runtime
+                .session()
+                .playing_mp3()
+                .map(|voice| voice.player)
+                .chain(runtime.session().playing_aac().map(|voice| voice.player)),
+        );
         let pcm_iter = runtime
             .session()
             .playing_audio()
@@ -152,13 +167,42 @@ impl DesktopAudio {
         let mp3 = InlineVoices::collect(mp3_iter);
         let aac = InlineVoices::collect(aac_iter);
         let live = InlineVoices::collect(live_iter);
-        log_playback_failures(self.mixer.sync_voices_report_failures(
+        let failures = self.mixer.sync_voices_report_failures(
             pcm.as_slice(),
             midi.as_slice(),
             mp3.as_slice(),
             aac.as_slice(),
             live.as_slice(),
-        ));
+        );
+        self.report_failures(runtime, players.as_slice(), failures)?;
+        self.players = players;
+        Ok(())
+    }
+
+    fn report_failures(
+        &self,
+        runtime: &mut MidletRuntime,
+        current: &[HostObjectHandle],
+        failures: Vec<PlaybackFailure>,
+    ) -> Result<(), String> {
+        for failure in failures {
+            eprintln!(
+                "audio playback failed (player {}): {}",
+                failure.handle, failure.kind
+            );
+            if let Some(&player) = current
+                .iter()
+                .chain(self.players.as_slice())
+                .find(|player| player.logical_id() == failure.handle)
+            {
+                runtime
+                    .report_audio_playback_failure(player)
+                    .map_err(|error| {
+                        format!("could not deliver audio playback failure: {error:?}")
+                    })?;
+            }
+        }
+        Ok(())
     }
 }
 
