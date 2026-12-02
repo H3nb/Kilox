@@ -1088,6 +1088,7 @@ fn prepare_bundle_program_inner(
     }
     let mut pointer_canvases = allow_session_services.then_some(canvas_classes);
     let mut media_listeners = media::uses_listeners(&environment);
+    let mut media_cleanup = environment.class(ClassId::MediaManager).is_some();
     loop {
         let Some((owner, member_index)) = pending.pop_front() else {
             // Append these callbacks after the existing method closure to
@@ -1106,6 +1107,8 @@ fn prepare_bundle_program_inner(
                 ui::prepare_pointer_callbacks(&mut queue, &canvases)?;
             } else if std::mem::take(&mut media_listeners) {
                 ui::prepare_listeners(&mut queue, ClassId::PlayerListener, media::UPDATE)?;
+            } else if std::mem::take(&mut media_cleanup) {
+                media::prepare_stream_cleanup(&mut queue)?;
             } else {
                 break;
             }

@@ -2,6 +2,32 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "playback-failure-48_0.jar",
+      "source": "java/PlaybackFailureMidlet.java",
+      "source_sha256": "748e1bb22f3cdf3a160a4067f8ee5be7e5343d4ed9b63cfe71039610bf30a39d",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "authoring": "Original guest classes and synthetic tones from crates/kilox-audio/tests/fixtures. Compile-only MIDlet and media declarations are excluded from the JAR.",
+      "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -d target/playback-failure-classes tests/fixtures/java/PlaybackFailureMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-media/javax/microedition/media/Control.java tests/fixtures/api-media/javax/microedition/media/Controllable.java tests/fixtures/api-media/javax/microedition/media/Manager.java tests/fixtures/api-media/javax/microedition/media/MediaException.java tests/fixtures/api-media/javax/microedition/media/Player.java classlib/stubs/javax/microedition/media/PlayerListener.java",
+      "packaging": "python tests/fixtures/generate_playback_failure.py target/playback-failure-classes",
+      "generator_sha256": "0e184eec93f8559bd240701caf43cf71f39cb1d3476e275c59435a4c46f01141",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 6431,
+      "sha256": "558b68ef83d8fe1d9781c441f3b5ad5abae85abe402e8ff678995c3c38c723b6",
+      "classes": [
+        { "path": "audio/PlaybackFailureMidlet.class", "sha256": "467cb2c14d6ea24b89531eba00daab39f138710480b2fd46367165ca3902b514" },
+        { "path": "audio/PlaybackFailureStream.class", "sha256": "521887467103fa0f75b9b24a0cd2bf2eaba003fa62f9d0fce03fa60bcc5fd6c6" }
+      ],
+      "resources": [
+        { "path": "audio/tone.mp3", "sha256": "a8658cc865918d878ddc8aa9c638a9f27f2ba8190b45e4feed67d966a71021c1" },
+        { "path": "audio/tone.m4a", "sha256": "04795ec0502df6a7ce8dcd11a7aa44eb36956672045d88b984d3545d4d1e1919" }
+      ],
+      "expected": "The guest observes ordered STARTED and ERROR events with correct data, sees CLOSED during ERROR, and checks that its stream is closed once despite IOException. The separate player keeps running until its own failure is reported.",
+      "specification": "JSR-135 MMAPI 1.2 Player life cycle and ordered asynchronous events, and PlayerListener.ERROR with String event data."
+    },
+    {
       "path": "compiled/ObjectStringProof.class",
       "source": "java/ObjectStringProof.java",
       "source_sha256": "cb18342114a5acc3f0b4bdcfb32f0941cd968bd7b9be2b114c1915d92bee5560",

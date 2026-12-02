@@ -11,6 +11,7 @@ mod midi;
 mod midi_device;
 mod mp3;
 mod ota;
+mod playback_failure;
 mod player;
 mod smaf;
 mod stream;
@@ -20,6 +21,7 @@ mod wave;
 use super::{byte_io::integer, *};
 use events::Kind;
 pub use midi_device::LiveMidiEvent;
+pub(super) use playback_failure::prepare_stream_cleanup;
 pub(super) use player::Player;
 #[cfg(feature = "legacy-checkpoint")]
 pub(super) use player::{decode, encode};
@@ -906,112 +908,6 @@ impl PlayingAudio<'_> {
 }
 
 impl SchedulerMachine {
-    pub(super) fn pump_media(&mut self, now: u64) -> Result<(), ExecutionError> {
-        if self.engine.player_objects.is_empty() {
-            return Ok(());
-        }
-        if !uses_listeners(&self.engine.program.class_environment) {
-            return finish_due(&mut self.engine.objects, &self.engine.player_objects, now);
-        }
-        while let Some((player, context)) = self.engine.player_objects.iter().find_map(|&id| {
-            let object = heap_object(&self.engine.objects, id)?;
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
-            let active = player.events.active?;
-            self.context(active)?.terminal.as_ref()?;
-            Some((id, active))
-        }) {
-            self.retire_callback(context).map_err(|e| {
-                diagnostics::record_runtime_detail(format!("pump_media retire_callback: {e:?}"));
-                ExecutionError::InvalidHeapState
-            })?;
-            let state = player_mut(&mut self.engine.objects, player);
-            state.events.pending.pop_front();
-            state.events.active = None;
-        }
-        finish_due(&mut self.engine.objects, &self.engine.player_objects, now)?;
-        if self.contexts.len() >= MAX_THREADS {
-            return Ok(());
-        }
-        let Some((player, delivery)) = self.engine.player_objects.iter().find_map(|&id| {
-            let object = heap_object(&self.engine.objects, id)?;
-            let ObjectBody::Player(player) = &object.body else {
-                return None;
-            };
-            if player.events.active.is_some() {
-                return None;
-            }
-            player
-                .events
-                .pending
-                .front()
-                .map(|&delivery| (id, delivery))
-        }) else {
-            return Ok(());
-        };
-        let event_name = delivery.kind.name();
-        let mut units = [0; b"volumeChanged".len()];
-        let units = &mut units[..event_name.len()];
-        for (unit, &byte) in units.iter_mut().zip(event_name) {
-            *unit = u16::from(byte);
-        }
-        let name = self.engine.canonical_string(units);
-        let timestamp = matches!(delivery.kind, Kind::Started | Kind::Stopped | Kind::End);
-        let needed = usize::from(name.is_none()) + usize::from(timestamp);
-        if self.engine.objects.len() + needed > self.engine.heap_limits.object_records
-            || name.is_none() && self.engine.string_budget(units.len() * 2).is_err()
-        {
-            let plan = self
-                .engine
-                .plan_collection(&self.contexts, &self.monitors)?;
-            self.engine
-                .apply_collection(plan, &mut self.monitors, Some(&mut self.active_monitors));
-        }
-        if self.engine.objects.len() + needed > self.engine.heap_limits.object_records {
-            return Err(ExecutionError::ObjectLimitExceeded);
-        }
-        let name = match name {
-            Some(id) => id,
-            None => {
-                let text =
-                    JavaString::from_units(units).map_err(|_| ExecutionError::AllocationFailed)?;
-                self.engine
-                    .allocate_string(text, true)
-                    .map_err(|fault| match fault {
-                        StringFault::Host(reason) => reason,
-                        StringFault::Guest(_) => ExecutionError::InvalidHeapState,
-                    })?
-            }
-        };
-        let data = match delivery.kind {
-            Kind::Closed => Value::Null,
-            Kind::Volume => Value::Object(player),
-            _ => Value::Object(
-                self.engine
-                    .allocate_boxed_long((delivery.position / 1_000) as i64)?,
-            ),
-        };
-        let id = self
-            .spawn_callback_from_args(
-                delivery.listener,
-                UPDATE.0,
-                UPDATE.1,
-                &[Value::Object(player), Value::Object(name), data],
-            )
-            .map_err(|error| {
-                diagnostics::record_runtime_detail(format!(
-                    "pump_media spawn playerUpdate err={error:?}"
-                ));
-                match error {
-                    SchedulerActivationError::AllocationFailed => ExecutionError::AllocationFailed,
-                    _ => ExecutionError::InvalidHeapState,
-                }
-            })?;
-        player_mut(&mut self.engine.objects, player).events.active = Some(id);
-        Ok(())
-    }
-
     pub fn playing_audio(&self, now: u64) -> impl Iterator<Item = PlayingAudio<'_>> {
         self.engine.player_objects.iter().filter_map(move |&id| {
             let object = heap_object(&self.engine.objects, id)?;
@@ -1783,17 +1679,11 @@ impl IntMachine {
                 }
                 None
             }
-            Call::Close => {
-                state.events.reserve(1)?;
-                state.events.emit(Kind::Closed, 0);
-                state.events.listeners.clear();
-                let source = state.source.map_or(Value::Null, Value::Object);
-                *state = Player {
-                    events: std::mem::take(&mut state.events),
-                    ..player::closed()
-                };
-                Some(source)
-            }
+            Call::Close => Some(
+                state
+                    .close_with_event(Kind::Closed)?
+                    .map_or(Value::Null, Value::Object),
+            ),
             Call::AddListener => {
                 if let Value::Object(listener) = argument {
                     state.events.add(listener)?;
@@ -2026,12 +1916,14 @@ impl IntMachine {
 
 pub(super) fn active_player(object: &ObjectRecord) -> bool {
     matches!(&object.body, ObjectBody::Player(player)
-        if player.phase == Phase::Started || !player.events.pending.is_empty())
+        if player.phase == Phase::Started || !player.events.pending.is_empty()
+            || player.events.source_cleanup.is_some())
 }
 
 pub(super) fn owns_context(objects: &[ObjectRecord], id: u64) -> bool {
     objects.iter().any(|object| {
-        matches!(&object.body, ObjectBody::Player(player) if player.events.active == Some(id))
+        matches!(&object.body, ObjectBody::Player(player) if player.events.active == Some(id)
+            || player.events.source_cleanup.is_some_and(|cleanup| cleanup.context == Some(id)))
     })
 }
 
@@ -2039,6 +1931,7 @@ pub(super) fn player_references(player: &Player) -> impl Iterator<Item = ObjectI
     player
         .source
         .into_iter()
+        .chain(player.events.source_cleanup.map(|cleanup| cleanup.source))
         .chain(player.events.listeners.iter().copied())
         .chain(
             player

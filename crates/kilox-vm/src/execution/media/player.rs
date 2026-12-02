@@ -309,6 +309,25 @@ impl Player {
         }
     }
 
+    pub(super) fn close_with_event(
+        &mut self,
+        kind: Kind,
+    ) -> Result<Option<ObjectId>, ExecutionError> {
+        if kind == Kind::Error {
+            self.events.emit_error()?;
+        } else {
+            self.events.reserve(1)?;
+            self.events.emit(kind, 0);
+        }
+        self.events.listeners.clear();
+        let source = self.source;
+        *self = Self {
+            events: std::mem::take(&mut self.events),
+            ..closed()
+        };
+        Ok(source)
+    }
+
     pub fn seek(&mut self, micros: i64) -> i64 {
         if self.is_midi_device() {
             return (self.position / 1_000) as i64;
@@ -323,7 +342,7 @@ impl Player {
         let mut closing = false;
         let is_midi_dev = self.is_midi_device();
         if self.events.pending.iter().any(|event| {
-            if event.kind == Kind::Closed {
+            if matches!(event.kind, Kind::Closed | Kind::Error) {
                 closing = true;
                 self.phase != Phase::Closed
             } else {
@@ -371,6 +390,9 @@ pub(in crate::execution) fn encode(
     writer: &mut CheckpointWriter,
     player: &Player,
 ) -> Result<(), CheckpointError> {
+    if player.events.source_cleanup.is_some() {
+        return Err(CheckpointError::UnsupportedState);
+    }
     writer.u8(player.phase as u8 | (u8::from(player.events.has_state()) << 7))?;
     if player.events.has_state() {
         player.events.encode(writer)?;

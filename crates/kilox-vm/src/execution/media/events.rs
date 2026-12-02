@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod pump;
+
 const MAX_LISTENERS: usize = 8;
 const MAX_PENDING: usize = 128;
 
@@ -13,6 +15,7 @@ pub(super) enum Kind {
     End,
     Closed,
     Volume,
+    Error,
 }
 
 impl Kind {
@@ -23,6 +26,7 @@ impl Kind {
             Self::End => b"endOfMedia",
             Self::Closed => b"closed",
             Self::Volume => b"volumeChanged",
+            Self::Error => b"error",
         }
     }
 }
@@ -39,6 +43,7 @@ pub(super) struct Events {
     pub listeners: Vec<ObjectId>,
     pub pending: VecDeque<Delivery>,
     pub active: Option<u64>,
+    pub source_cleanup: Option<super::playback_failure::SourceCleanup>,
 }
 
 impl Events {
@@ -61,7 +66,7 @@ impl Events {
 
     pub fn reserve(&mut self, event_count: u128) -> Result<(), ExecutionError> {
         let deliveries = event_count * self.listeners.len() as u128;
-        if deliveries > (MAX_PENDING - self.pending.len()) as u128 {
+        if deliveries > MAX_PENDING.saturating_sub(self.pending.len()) as u128 {
             return Err(ExecutionError::SessionServiceRejected);
         }
         self.pending
@@ -78,8 +83,20 @@ impl Events {
             }));
     }
 
+    pub(super) fn emit_error(&mut self) -> Result<(), ExecutionError> {
+        // A terminal event follows any events already queued for these listeners.
+        self.pending
+            .try_reserve(self.listeners.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
+        self.emit(Kind::Error, 0);
+        Ok(())
+    }
+
     #[cfg(feature = "legacy-checkpoint")]
     pub fn encode(&self, writer: &mut CheckpointWriter) -> Result<(), CheckpointError> {
+        if self.pending.iter().any(|event| event.kind == Kind::Error) {
+            return Err(CheckpointError::UnsupportedState);
+        }
         writer.u8(self.listeners.len() as u8)?;
         for &listener in &self.listeners {
             writer.object_id(listener)?;
@@ -143,6 +160,7 @@ impl Events {
             listeners,
             pending,
             active: (active != 0).then_some(active),
+            source_cleanup: None,
         })
     }
 }

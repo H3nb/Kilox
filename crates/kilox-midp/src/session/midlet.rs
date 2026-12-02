@@ -15,8 +15,8 @@ use crate::descriptor::{
     PackageMatchError, SUITE_IDENTITY,
 };
 use crate::execution::{
-    HostObjectHandle, MidletNotification, ObjectId, SchedulerActivationError, SchedulerFailure,
-    SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
+    ExecutionError, HostObjectHandle, MidletNotification, ObjectId, SchedulerActivationError,
+    SchedulerFailure, SchedulerMachine, SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome,
 };
 use crate::surface::Surface;
 
@@ -378,6 +378,17 @@ impl MidletRuntime {
     /// Read-only access prevents bypassing lifecycle ordering through raw hooks.
     pub fn session(&self) -> &HeadlessSession {
         &self.session
+    }
+
+    /// Forwards a terminal decoder failure for a compressed voice published by this MIDlet.
+    pub fn report_audio_playback_failure(
+        &mut self,
+        player: HostObjectHandle,
+    ) -> Result<bool, ExecutionError> {
+        if self.state() == Some(MidletState::Destroyed) {
+            return Ok(false);
+        }
+        self.session.report_audio_playback_failure(player)
     }
 
     /// Attaches an explicit HTTP adapter for guest GCF requests.
