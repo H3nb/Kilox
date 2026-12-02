@@ -4,10 +4,13 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::aac_voice::{AacFingerprint, ActiveAac};
 use crate::live_midi::ActiveLiveMidi;
 use crate::mp3_voice::{ActiveMp3, Mp3Fingerprint};
 use crate::smf_sequencer::{ParsedSmf, SmfSequencer};
-use crate::{LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput, SoundBank};
+use crate::{
+    AacVoiceInput, LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput, SoundBank,
+};
 
 const MAX_PAUSED_MIDI: usize = 4;
 const MIDI_RESUME_TOLERANCE_NANOS: u64 = 250_000_000;
@@ -514,6 +517,7 @@ pub(crate) struct MixerState {
     midi: Vec<ActiveMidi>,
     paused_midi: Vec<ActiveMidi>,
     mp3: Vec<ActiveMp3>,
+    aac: Vec<ActiveAac>,
     live_midi: Vec<ActiveLiveMidi>,
     mix_left: Vec<f32>,
     mix_right: Vec<f32>,
@@ -529,6 +533,7 @@ impl MixerState {
             midi: Vec::new(),
             paused_midi: Vec::new(),
             mp3: Vec::new(),
+            aac: Vec::new(),
             live_midi: Vec::new(),
             mix_left: Vec::new(),
             mix_right: Vec::new(),
@@ -580,6 +585,13 @@ impl MixerState {
                 &mut self.mix_right[..frames],
             );
         }
+        for voice in &mut self.aac {
+            voice.mix_into(
+                rate,
+                &mut self.mix_left[..frames],
+                &mut self.mix_right[..frames],
+            );
+        }
         for voice in &mut self.midi {
             voice.mix_into(
                 rate,
@@ -601,23 +613,37 @@ impl MixerState {
     }
 }
 
+pub(crate) struct SyncBatch<'a> {
+    pub(crate) pcm: &'a [PcmVoiceInput<'a>],
+    pub(crate) midi: &'a [MidiVoiceInput<'a>],
+    pub(crate) mp3: &'a [Mp3VoiceInput<'a>],
+    pub(crate) aac: &'a [AacVoiceInput<'a>],
+    pub(crate) live_midi: &'a [LiveMidiVoiceInput<'a>],
+}
+
 pub(crate) fn sync_voices(
     state: &Arc<Mutex<MixerState>>,
     output_rate_hz: u32,
     bank: Option<&SoundBank>,
-    pcm_inputs: &[PcmVoiceInput<'_>],
-    midi_inputs: &[MidiVoiceInput<'_>],
-    mp3_inputs: &[Mp3VoiceInput<'_>],
-    live_midi_inputs: &[LiveMidiVoiceInput<'_>],
+    batch: SyncBatch<'_>,
 ) {
+    let SyncBatch {
+        pcm: pcm_inputs,
+        midi: midi_inputs,
+        mp3: mp3_inputs,
+        aac: aac_inputs,
+        live_midi: live_midi_inputs,
+    } = batch;
     if pcm_inputs.is_empty()
         && midi_inputs.is_empty()
         && mp3_inputs.is_empty()
+        && aac_inputs.is_empty()
         && live_midi_inputs.is_empty()
     {
         let mut guard = lock_unpoisoned(state);
         guard.pcm.clear();
         guard.mp3.clear();
+        guard.aac.clear();
         guard.live_midi.clear();
         let active_midi = std::mem::take(&mut guard.midi);
         for voice in active_midi {
@@ -630,10 +656,11 @@ pub(crate) fn sync_voices(
     let midi_fingerprints: Vec<MidiFingerprint> =
         midi_inputs.iter().map(MidiFingerprint::of).collect();
     let mp3_fingerprints: Vec<Mp3Fingerprint> = mp3_inputs.iter().map(Mp3Fingerprint::of).collect();
+    let aac_fingerprints: Vec<AacFingerprint> = aac_inputs.iter().map(AacFingerprint::of).collect();
 
     // Identify brand-new voices so parsing and synth construction run off-lock.
     // Seeks on existing SMF voices now execute in-place in O(events) without rebuilding.
-    let (new_pcm_indices, new_midi_indices, new_mp3_indices, new_live_indices) = {
+    let (new_pcm_indices, new_midi_indices, new_mp3_indices, new_aac_indices, new_live_indices) = {
         let guard = lock_unpoisoned(state);
         let new_pcm: Vec<usize> = pcm_inputs
             .iter()
@@ -675,6 +702,18 @@ pub(crate) fn sync_voices(
                 .then_some(idx)
             })
             .collect();
+        let new_aac: Vec<usize> = aac_inputs
+            .iter()
+            .zip(&aac_fingerprints)
+            .enumerate()
+            .filter_map(|(idx, (v, &fp))| {
+                (!guard
+                    .aac
+                    .iter()
+                    .any(|active| active.handle == v.handle && active.fingerprint == fp))
+                .then_some(idx)
+            })
+            .collect();
         let new_live: Vec<usize> = live_midi_inputs
             .iter()
             .enumerate()
@@ -686,7 +725,7 @@ pub(crate) fn sync_voices(
                 .then_some(idx)
             })
             .collect();
-        (new_pcm, new_midi, new_mp3, new_live)
+        (new_pcm, new_midi, new_mp3, new_aac, new_live)
     };
 
     let mut prepared_pcm = Vec::with_capacity(new_pcm_indices.len());
@@ -737,6 +776,13 @@ pub(crate) fn sync_voices(
     for idx in new_mp3_indices {
         if let Some(active) = ActiveMp3::new(&mp3_inputs[idx], mp3_fingerprints[idx]) {
             prepared_mp3.push(active);
+        }
+    }
+
+    let mut prepared_aac = Vec::with_capacity(new_aac_indices.len());
+    for idx in new_aac_indices {
+        if let Some(active) = ActiveAac::new(&aac_inputs[idx], aac_fingerprints[idx]) {
+            prepared_aac.push(active);
         }
     }
 
@@ -819,6 +865,23 @@ pub(crate) fn sync_voices(
     for item in prepared_mp3 {
         if !guard.mp3.iter().any(|a| a.handle == item.handle) {
             guard.mp3.push(item);
+        }
+    }
+
+    guard.aac.retain(|active| {
+        aac_inputs
+            .iter()
+            .zip(&aac_fingerprints)
+            .any(|(v, &fp)| v.handle == active.handle && fp == active.fingerprint)
+    });
+    for active in &mut guard.aac {
+        if let Some(v) = aac_inputs.iter().find(|v| v.handle == active.handle) {
+            active.update_from(v);
+        }
+    }
+    for item in prepared_aac {
+        if !guard.aac.iter().any(|a| a.handle == item.handle) {
+            guard.aac.push(item);
         }
     }
 

@@ -2,7 +2,8 @@
 //! MIDP Player clock and recoverable PCM state.
 
 use super::{
-    events::Events, midi::MidiClip, midi_device::MidiDeviceState, mp3::Mp3Clip, wave::Clip, *,
+    aac::AacClip, events::Events, midi::MidiClip, midi_device::MidiDeviceState, mp3::Mp3Clip,
+    wave::Clip, *,
 };
 
 pub(super) const DEFAULT_RATE_MILLI: i32 = 100_000;
@@ -21,6 +22,7 @@ pub(in crate::execution) enum MediaClip {
     ToneSequence(Clip),
     Midi(MidiClip),
     Mp3(Mp3Clip),
+    Aac(AacClip),
     MidiDevice,
 }
 
@@ -30,6 +32,7 @@ impl MediaClip {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.duration(),
             Self::Midi(clip) => clip.duration(),
             Self::Mp3(clip) => clip.duration(),
+            Self::Aac(clip) => clip.duration(),
             Self::MidiDevice => 0,
         }
     }
@@ -39,6 +42,7 @@ impl MediaClip {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.samples.len() * 2,
             Self::Midi(clip) => clip.bytes.len(),
             Self::Mp3(clip) => clip.bytes.len(),
+            Self::Aac(clip) => clip.bytes.len(),
             Self::MidiDevice => 0,
         }
     }
@@ -50,13 +54,14 @@ impl MediaClip {
             Self::ToneSequence(_) => super::TONE_SEQ,
             Self::Midi(_) | Self::MidiDevice => super::MIDI,
             Self::Mp3(_) => super::MP3,
+            Self::Aac(_) => super::AAC,
         }
     }
 
     pub fn pcm_clip(&self) -> Option<&Clip> {
         match self {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => Some(clip),
-            Self::Midi(_) | Self::Mp3(_) | Self::MidiDevice => None,
+            Self::Midi(_) | Self::Mp3(_) | Self::Aac(_) | Self::MidiDevice => None,
         }
     }
 
@@ -84,6 +89,7 @@ impl MediaClip {
             Self::Wave(clip) | Self::Amr(clip) | Self::ToneSequence(clip) => clip.valid(),
             Self::Midi(clip) => clip.valid(),
             Self::Mp3(clip) => clip.valid(),
+            Self::Aac(clip) => clip.valid(),
             Self::MidiDevice => true,
         }
     }

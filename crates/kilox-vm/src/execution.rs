@@ -67,7 +67,9 @@ use java_thread::{ThreadCall, ThreadConstructor};
 use lcdui::is_lcdui_class;
 use lcdui::{is_lcdui_object_class, LcduiCall, LcduiFault};
 use math::MathCall;
-pub use media::{LiveMidiEvent, PlayingAudio, PlayingLiveMidi, PlayingMidi, PlayingMp3};
+pub use media::{
+    LiveMidiEvent, PlayingAac, PlayingAudio, PlayingLiveMidi, PlayingMidi, PlayingMp3,
+};
 pub use rms::{RmsMutation, RmsServiceError};
 use rms_binding::RmsCall;
 use strings::{StringCall, StringConstructor, StringFault};

@@ -8,8 +8,8 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use kilox::session::MidletRuntime;
 use kilox_audio::{
-    AudioMixer, AudioRenderer, LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput, PcmVoiceInput,
-    SoundBank,
+    AacVoiceInput, AudioMixer, AudioRenderer, LiveMidiVoiceInput, MidiVoiceInput, Mp3VoiceInput,
+    PcmVoiceInput, SoundBank,
 };
 
 use crate::config::RunConfig;
@@ -121,6 +121,20 @@ impl DesktopAudio {
             speed_milli: voice.speed_milli,
             pitch_milli: voice.pitch_milli,
         });
+        let aac_iter = runtime.session().playing_aac().map(|voice| AacVoiceInput {
+            handle: voice.player.logical_id(),
+            aac_bytes: voice.aac_bytes,
+            content_hash: voice.content_hash,
+            sample_rate_hz: voice.sample_rate_hz,
+            channels: voice.channels,
+            is_isobmff: voice.is_isobmff,
+            position_nanos: voice.position_nanos,
+            duration_nanos: voice.duration_nanos,
+            remaining_passes: voice.remaining_passes,
+            volume: voice.volume,
+            speed_milli: voice.speed_milli,
+            pitch_milli: voice.pitch_milli,
+        });
         let live_iter = runtime
             .session()
             .playing_live_midi()
@@ -133,11 +147,13 @@ impl DesktopAudio {
         let pcm = InlineVoices::collect(pcm_iter);
         let midi = InlineVoices::collect(midi_iter);
         let mp3 = InlineVoices::collect(mp3_iter);
+        let aac = InlineVoices::collect(aac_iter);
         let live = InlineVoices::collect(live_iter);
-        self.mixer.sync_voices_extended(
+        self.mixer.sync_voices_with_aac(
             pcm.as_slice(),
             midi.as_slice(),
             mp3.as_slice(),
+            aac.as_slice(),
             live.as_slice(),
         );
     }

@@ -364,6 +364,25 @@ impl KiloxEngine {
                 pitch_milli: voice.pitch_milli,
             })
             .collect();
+        let aac: Vec<kilox_audio::AacVoiceInput<'_>> = self
+            .runtime
+            .session()
+            .playing_aac()
+            .map(|voice| kilox_audio::AacVoiceInput {
+                handle: voice.player.logical_id(),
+                aac_bytes: voice.aac_bytes,
+                content_hash: voice.content_hash,
+                sample_rate_hz: voice.sample_rate_hz,
+                channels: voice.channels,
+                is_isobmff: voice.is_isobmff,
+                position_nanos: voice.position_nanos,
+                duration_nanos: voice.duration_nanos,
+                remaining_passes: voice.remaining_passes,
+                volume: voice.volume,
+                speed_milli: voice.speed_milli,
+                pitch_milli: voice.pitch_milli,
+            })
+            .collect();
         let live_midi: Vec<kilox_audio::LiveMidiVoiceInput<'_>> = self
             .runtime
             .session()
@@ -375,10 +394,13 @@ impl KiloxEngine {
                 pitch_milli: voice.pitch_milli,
             })
             .collect();
-        let active =
-            !pcm.is_empty() || !midi.is_empty() || !mp3.is_empty() || !live_midi.is_empty();
+        let active = !pcm.is_empty()
+            || !midi.is_empty()
+            || !mp3.is_empty()
+            || !aac.is_empty()
+            || !live_midi.is_empty();
         self.mixer
-            .sync_voices_extended(&pcm, &midi, &mp3, &live_midi);
+            .sync_voices_with_aac(&pcm, &midi, &mp3, &aac, &live_midi);
         active
     }
 }

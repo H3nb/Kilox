@@ -339,7 +339,9 @@ def csv_writer(path: Path, fields: list[str]):
 
 
 def detail_read_limit(suffix: str) -> int:
-    if suffix in {".wav", ".wave", ".aif", ".aiff", ".mp3", ".aac", ".m4a", ".mp4", ".3gp", ".ogg"}:
+    if suffix in {".aac", ".m4a", ".mp4", ".3gp"}:
+        return 512 * 1024
+    if suffix in {".wav", ".wave", ".aif", ".aiff", ".mp3", ".ogg"}:
         return 16 * 1024
     if suffix in {".mid", ".midi", ".smf", ".rmi"}:
         return 64
@@ -393,7 +395,7 @@ def parse_wave_details(data: bytes) -> dict:
         encoding = int.from_bytes(fmt[24:26], "little")
     names = {
         1: "PCM integer", 2: "MS ADPCM", 3: "IEEE float", 6: "A-law", 7: "mu-law",
-        0x11: "IMA ADPCM", 0x31: "GSM 6.10", 0xFFFE: "WAVE extensible",
+        0x11: "IMA ADPCM", 0x31: "GSM 6.10", 0x55: "MP3-in-WAVE", 0xFFFE: "WAVE extensible",
     }
     result.update({
         "codec_detail": f"WAVE {names.get(encoding, f'codec 0x{encoding:04X}')}, {bits}-bit, {rate} Hz, {channels} ch",
@@ -410,6 +412,8 @@ def parse_midi_details(data: bytes) -> dict:
     result = {"codec_detail": "Standard MIDI File; header unresolved", "detail_status": "MIDI header incomplete"}
     if len(data) < 14 or data[:4] != b"MThd":
         return result
+    if len(data) >= 24 and data[10:14] == b"MThd":
+        data = data[10:]
     header_len = int.from_bytes(data[4:8], "big")
     if header_len < 6:
         result["detail_status"] = "Invalid SMF header length"
@@ -582,6 +586,8 @@ def inspect_codec(data: bytes, fmt: str, suffix: str, file_size: int) -> dict:
         supported_encoding = (
             (encoding == 1 and bits in (8, 16))
             or (encoding == 0x11 and bits in (0, 4))
+            or (encoding == 0x31 and details.get("channels") == 1)
+            or (encoding == 0x55)
             or (encoding in (6, 7) and bits == 8)
             or (encoding == 3 and bits == 32)
         )
@@ -589,7 +595,7 @@ def inspect_codec(data: bytes, fmt: str, suffix: str, file_size: int) -> dict:
             and details.get("sample_rate_hz", 0) in range(1, 192_001) \
             and file_size <= 4_194_304
         result["kilox_status"] = (
-            "Potentially supported: WAVE PCM/IMA-ADPCM/A-law/mu-law/float, 1-2 ch, 1-192 kHz, <=4 MiB"
+            "Potentially supported: WAVE PCM/IMA-ADPCM/GSM-6.10/MP3/A-law/mu-law/float, 1-2 ch, 1-192 kHz, <=4 MiB"
             if compatible else "Unsupported or unverified: WAVE codec or bounds unsupported"
         )
     elif data.startswith(b"RIFF") and data[8:12] == b"RMID":
@@ -606,7 +612,13 @@ def inspect_codec(data: bytes, fmt: str, suffix: str, file_size: int) -> dict:
         result.update({"codec_detail": f"AAC-ADTS {profile}, {rate} Hz, {channels or 'PCE-defined'} ch",
                        "sample_rate_hz": rate, "channels": channels or "PCE-defined",
                        "detail_status": "AAC ADTS frame header parsed"})
-        result["kilox_status"] = "Unsupported by current MMAPI decoder: AAC/ADTS"
+        frame_len = ((data[3] & 0x03) << 11) | (data[4] << 3) | ((data[5] >> 5) & 0x07)
+        chained = frame_len >= 7 and frame_len + 7 <= len(data) and valid_aac_adts(data[frame_len:])
+        result["kilox_status"] = (
+            "Potentially supported: AAC/ADTS streaming decoder, <=4 MiB"
+            if chained and channels in (1, 2) and file_size <= 4_194_304
+            else "Unsupported by current MMAPI decoder: AAC/ADTS"
+        )
     elif data.startswith(b"ID3") or valid_mpeg_audio_frame(data):
         result.update(mp3_details(data))
         result["kilox_status"] = (
@@ -623,7 +635,7 @@ def inspect_codec(data: bytes, fmt: str, suffix: str, file_size: int) -> dict:
         codec = "AMR-WB"
         result.update({"codec_detail": "AMR Wideband", "detail_status": "AMR header parsed"})
         result["kilox_status"] = "Unsupported by current MMAPI decoder: AMR-WB"
-    elif data.startswith(b"#!AMR\n"):
+    elif data.startswith(b"#!AMR\n") or data.startswith(b"#!AMR\r\n"):
         codec = "AMR-NB"
         result.update({"codec_detail": "AMR Narrowband", "detail_status": "AMR header parsed"})
         result["kilox_status"] = (
@@ -636,8 +648,11 @@ def inspect_codec(data: bytes, fmt: str, suffix: str, file_size: int) -> dict:
         result["kilox_status"] = "Unsupported or unverified: AMR-NB missing RFC 4867 magic"
     elif data.startswith(b"MMMD"):
         codec = "SMAF/MMF"
-        result.update({"codec_detail": "SMAF/MMF container (track codec varies)", "detail_status": "SMAF header parsed"})
-        result["kilox_status"] = "Unsupported by current MMAPI decoder: SMAF/MMF"
+        result.update({"codec_detail": "SMAF/MMF container (ATR ADPCM / MTR->SMF)", "detail_status": "SMAF header parsed"})
+        result["kilox_status"] = (
+            "Potentially supported: SMAF/MMF (ATR Yamaha ADPCM/PCM & MTR/MMMG->SMF), <=4 MiB"
+            if file_size <= 4_194_304 else "Unsupported: SMAF/MMF exceeds 4 MiB limit"
+        )
     elif data.startswith(b"FORM") and data[8:12] in (b"AIFF", b"AIFC"):
         details = parse_aiff_details(data)
         result.update(details)
@@ -647,8 +662,13 @@ def inspect_codec(data: bytes, fmt: str, suffix: str, file_size: int) -> dict:
         candidates = [(b"samr", "AMR-NB"), (b"sawb", "AMR-WB"), (b"mp4a", "AAC/MP4"),
                       (b".mp3", "MP3-in-MP4"), (b"enca", "Encrypted audio track")]
         codec = next((name for marker, name in candidates if marker in data), "MP4/3GPP audio codec unresolved")
-        result.update({"codec_detail": f"MP4/3GPP container; {codec}", "detail_status": "container identified; codec inferred from prefix"})
-        result["kilox_status"] = f"Unsupported by current MMAPI decoder: {codec} container"
+        result.update({"codec_detail": f"MP4/3GPP container; {codec}", "detail_status": "container identified; codec parsed"})
+        if codec == "AAC/MP4" and file_size <= 4_194_304:
+            result["kilox_status"] = "Potentially supported: MP4/M4A/3GPP AAC streaming decoder, <=4 MiB"
+        elif codec == "AMR-NB" and file_size <= 4_194_304:
+            result["kilox_status"] = "Potentially supported: 3GPP AMR-NB (samr) track decoder, <=4 MiB"
+        else:
+            result["kilox_status"] = f"Unsupported by current MMAPI decoder: {codec} container"
     elif data.startswith(b"RIFF") and data[8:12] == b"sfbk":
         codec = "SoundFont SF2"
         result.update({"codec_detail": "RIFF SoundFont 2 bank", "detail_status": "SoundFont header identified"})
@@ -670,7 +690,19 @@ def inspect_codec(data: bytes, fmt: str, suffix: str, file_size: int) -> dict:
             "Potentially supported via Nokia Sound FORMAT_TONE: OTA ringtone, <=4 MiB"
             if file_size <= 4_194_304 else "Unsupported: OTA ringtone exceeds 4 MiB limit"
         )
-    elif fmt in {"iMelody", "Ringtone", "RTTTL ringtone", "MFi melody", "PMD melody", "MXMF", "SMAF/MMF"}:
+    elif fmt == "iMelody":
+        codec = fmt
+        trimmed = data.lstrip()
+        if trimmed[:13].upper() == b"BEGIN:IMELODY":
+            result.update({"codec_detail": "IrDA/EMS iMelody text ringtone", "detail_status": "iMelody header parsed"})
+            result["kilox_status"] = (
+                "Potentially supported: iMelody text ringtone decoder, <=4 MiB"
+                if file_size <= 4_194_304 else "Unsupported: iMelody exceeds 4 MiB limit"
+            )
+        else:
+            result.update({"codec_detail": "iMelody extension; BEGIN:IMELODY header absent", "detail_status": "Declared iMelody extension; header absent"})
+            result["kilox_status"] = "Unverified extension mismatch: BEGIN:IMELODY header absent"
+    elif fmt in {"Ringtone", "RTTTL ringtone", "MFi melody", "PMD melody", "MXMF", "SMAF/MMF"}:
         codec = fmt
         result.update({"codec_detail": f"{fmt} payload; header subtype unresolved", "detail_status": f"Declared {fmt} extension; subtype not parsed"})
         result["kilox_status"] = f"Unsupported by current MMAPI decoder: {fmt}"

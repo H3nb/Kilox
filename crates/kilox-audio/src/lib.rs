@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 //! Host-neutral software audio mixer and SoundFont SF2 MIDI synthesizer for Kilox.
 
+mod aac_voice;
 mod live_midi;
 mod mixer;
 mod mp3_voice;
@@ -144,6 +145,26 @@ pub struct Mp3VoiceInput<'a> {
     pub pitch_milli: i32,
 }
 
+/// Snapshot of an active guest compressed AAC (MP4/M4A/3GPP/ADTS) voice at the current VM clock.
+#[derive(Debug, Clone, Copy)]
+pub struct AacVoiceInput<'a> {
+    pub handle: u64,
+    pub aac_bytes: &'a [u8],
+    /// Precomputed FNV-64 content hash (pass `0` to compute on demand).
+    pub content_hash: u64,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
+    pub is_isobmff: bool,
+    pub position_nanos: u64,
+    pub duration_nanos: u64,
+    pub remaining_passes: i32,
+    pub volume: i32,
+    /// Effective playback speed in milli-percentage (`0` or `100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
+}
+
 /// Snapshot of an active real-time `MIDIControl` / `device://midi` synthesizer voice.
 #[derive(Debug, Clone, Copy)]
 pub struct LiveMidiVoiceInput<'a> {
@@ -204,20 +225,35 @@ impl AudioMixer {
         mp3: &[Mp3VoiceInput<'_>],
         live_midi: &[LiveMidiVoiceInput<'_>],
     ) {
+        self.sync_voices_with_aac(pcm, midi, mp3, &[], live_midi);
+    }
+
+    /// Synchronizes all active voices including optional streaming AAC (`feature = "aac"`).
+    pub fn sync_voices_with_aac(
+        &self,
+        pcm: &[PcmVoiceInput<'_>],
+        midi: &[MidiVoiceInput<'_>],
+        mp3: &[Mp3VoiceInput<'_>],
+        aac: &[AacVoiceInput<'_>],
+        live_midi: &[LiveMidiVoiceInput<'_>],
+    ) {
         mixer::sync_voices(
             &self.state,
             self.output_sample_rate_hz,
             self.sound_bank.as_ref(),
-            pcm,
-            midi,
-            mp3,
-            live_midi,
+            mixer::SyncBatch {
+                pcm,
+                midi,
+                mp3,
+                aac,
+                live_midi,
+            },
         );
     }
 
     /// Silences all active voices immediately (for example on pause or exit).
     pub fn clear(&self) {
-        self.sync_voices_extended(&[], &[], &[], &[]);
+        self.sync_voices_with_aac(&[], &[], &[], &[], &[]);
     }
 }
 
@@ -783,5 +819,56 @@ mod tests {
             quiet_peak < unmuted_peak * 0.25,
             "expected mid-note MIDIControl CC#7=0 to strongly attenuate SMF channel (unmuted={unmuted_peak}, quiet={quiet_peak})"
         );
+    }
+
+    #[test]
+    fn aac_voice_handles_invalid_bytes_safely_and_streams_optional_m4a() {
+        let mixer = AudioMixer::new(44_100, None);
+        let renderer = mixer.renderer();
+        let bad = AacVoiceInput {
+            handle: 101,
+            aac_bytes: b"NOT_VALID_M4A",
+            content_hash: 1,
+            sample_rate_hz: 44_100,
+            channels: 2,
+            is_isobmff: true,
+            position_nanos: 0,
+            duration_nanos: 1_000_000_000,
+            remaining_passes: 1,
+            volume: 100,
+            speed_milli: 100_000,
+            pitch_milli: 0,
+        };
+        mixer.sync_voices_with_aac(&[], &[], &[], &[bad], &[]);
+        let mut out = [0.0f32; 128];
+        renderer.render_interleaved_f32(&mut out, 2);
+        assert!(out.iter().all(|&s| s == 0.0));
+
+        #[cfg(all(feature = "aac", feature = "std-fs"))]
+        if let Some(path) = std::env::var_os("KILOX_TEST_M4A") {
+            let bytes = std::fs::read(path).expect("read KILOX_TEST_M4A");
+            let good = AacVoiceInput {
+                handle: 102,
+                aac_bytes: &bytes,
+                content_hash: 0,
+                sample_rate_hz: 44_100,
+                channels: 2,
+                is_isobmff: true,
+                position_nanos: 0,
+                duration_nanos: 5_000_000_000,
+                remaining_passes: 1,
+                volume: 100,
+                speed_milli: 100_000,
+                pitch_milli: 0,
+            };
+            mixer.sync_voices_with_aac(&[], &[], &[], &[good], &[]);
+            let mut pcm = vec![0.0f32; 4_410 * 2];
+            renderer.render_interleaved_f32(&mut pcm, 2);
+            let peak = pcm.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+            assert!(
+                peak > 0.001,
+                "expected audible AAC streaming from KILOX_TEST_M4A, got peak {peak}"
+            );
+        }
     }
 }

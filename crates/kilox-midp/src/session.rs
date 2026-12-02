@@ -572,6 +572,13 @@ impl HeadlessSession {
             .filter(|_| !self.is_paused())
     }
 
+    /// Active compressed AAC (MP4/M4A/3GPP/ADTS) streams at the current virtual clock instant.
+    pub fn playing_aac(&self) -> impl Iterator<Item = crate::execution::PlayingAac<'_>> {
+        self.scheduler
+            .playing_aac(self.timeline.now_nanos())
+            .filter(|_| !self.is_paused())
+    }
+
     /// Active real-time MIDIControl / `device://midi` synthesizer event streams.
     pub fn playing_live_midi(&self) -> impl Iterator<Item = crate::execution::PlayingLiveMidi<'_>> {
         self.scheduler

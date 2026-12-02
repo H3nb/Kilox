@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Optional real-time streaming AAC (MP4/M4A/3GPP/ADTS) voice backed by `symphonia` (`feature = "aac"`).
+
+use crate::AacVoiceInput;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AacFingerprint {
+    len: usize,
+    duration_nanos: u64,
+    fnv64: u64,
+}
+
+impl AacFingerprint {
+    pub(crate) fn of(voice: &AacVoiceInput<'_>) -> Self {
+        let hash = if voice.content_hash != 0 {
+            voice.content_hash
+        } else {
+            fnv64_fallback(voice.aac_bytes)
+        };
+        Self {
+            len: voice.aac_bytes.len(),
+            duration_nanos: voice.duration_nanos,
+            fnv64: hash,
+        }
+    }
+}
+
+fn fnv64_fallback(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+#[cfg(feature = "aac")]
+mod imp {
+    use std::io::Cursor;
+
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_AAC};
+    use symphonia::core::errors::Error as SymphoniaError;
+    use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+    use symphonia::core::units::Time;
+
+    use super::AacFingerprint;
+    use crate::mixer::{cubic_hermite, speed_pitch_ratio, GainRamp};
+    use crate::AacVoiceInput;
+
+    pub(crate) struct ActiveAac {
+        pub(crate) handle: u64,
+        pub(crate) fingerprint: AacFingerprint,
+        format: Box<dyn FormatReader>,
+        decoder: Box<dyn Decoder>,
+        track_id: u32,
+        source_rate_hz: u32,
+        channels: usize,
+        sample_buf: Option<SampleBuffer<f32>>,
+        chunk: Vec<f32>,
+        chunk_frames: usize,
+        chunk_cursor_fp: f64,
+        prev_frame: (f32, f32),
+        have_prev: bool,
+        last_vm_remaining: i32,
+        remaining_passes: i32,
+        gain: GainRamp,
+        speed_milli: u32,
+        pitch_milli: i32,
+        last_position_nanos: u64,
+        finished: bool,
+    }
+
+    impl ActiveAac {
+        pub(crate) fn new(voice: &AacVoiceInput<'_>, fingerprint: AacFingerprint) -> Option<Self> {
+            let owned = voice.aac_bytes.to_vec();
+            let mss = MediaSourceStream::new(Box::new(Cursor::new(owned)), Default::default());
+            let mut hint = Hint::new();
+            if voice.is_isobmff {
+                hint.with_extension("m4a");
+            } else {
+                hint.with_extension("aac");
+            }
+            let probed = symphonia::default::get_probe()
+                .format(
+                    &hint,
+                    mss,
+                    &FormatOptions::default(),
+                    &MetadataOptions::default(),
+                )
+                .ok()?;
+            let mut format = probed.format;
+            let track = format
+                .tracks()
+                .iter()
+                .find(|t| t.codec_params.codec == CODEC_TYPE_AAC)
+                .or_else(|| format.default_track())?;
+            let track_id = track.id;
+            let source_rate_hz = track
+                .codec_params
+                .sample_rate
+                .filter(|&r| r > 0)
+                .unwrap_or(voice.sample_rate_hz.max(8_000));
+            let channels = track
+                .codec_params
+                .channels
+                .map(|c| c.count())
+                .unwrap_or_else(|| usize::from(voice.channels.clamp(1, 2)))
+                .clamp(1, 2);
+            let mut decoder = symphonia::default::get_codecs()
+                .make(&track.codec_params, &DecoderOptions::default())
+                .ok()?;
+
+            if voice.position_nanos > 20_000_000 {
+                let secs = voice.position_nanos / 1_000_000_000;
+                let frac = (voice.position_nanos % 1_000_000_000) as f64 / 1_000_000_000.0;
+                if format
+                    .seek(
+                        SeekMode::Coarse,
+                        SeekTo::Time {
+                            time: Time::new(secs, frac),
+                            track_id: Some(track_id),
+                        },
+                    )
+                    .is_ok()
+                {
+                    decoder.reset();
+                }
+            }
+
+            Some(Self {
+                handle: voice.handle,
+                fingerprint,
+                format,
+                decoder,
+                track_id,
+                source_rate_hz,
+                channels,
+                sample_buf: None,
+                chunk: Vec::new(),
+                chunk_frames: 0,
+                chunk_cursor_fp: 0.0,
+                prev_frame: (0.0, 0.0),
+                have_prev: false,
+                last_vm_remaining: voice.remaining_passes,
+                remaining_passes: voice.remaining_passes,
+                gain: GainRamp::new(voice.volume.clamp(0, 100) as f32 / 100.0),
+                speed_milli: if voice.speed_milli == 0 {
+                    100_000
+                } else {
+                    voice.speed_milli
+                },
+                pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
+                last_position_nanos: voice.position_nanos,
+                finished: false,
+            })
+        }
+
+        pub(crate) fn update_from(&mut self, voice: &AacVoiceInput<'_>) {
+            self.gain
+                .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
+            self.speed_milli = if voice.speed_milli == 0 {
+                100_000
+            } else {
+                voice.speed_milli
+            };
+            self.pitch_milli = voice.pitch_milli.clamp(-12_000, 12_000);
+            let remaining_changed = voice.remaining_passes != self.last_vm_remaining;
+            if remaining_changed {
+                self.remaining_passes = voice.remaining_passes;
+                self.last_vm_remaining = voice.remaining_passes;
+            }
+            let seeked_backward = voice.position_nanos + 50_000_000 < self.last_position_nanos
+                && self.last_position_nanos + 50_000_000 < voice.duration_nanos;
+            let seeked_forward = voice.position_nanos > self.last_position_nanos + 250_000_000;
+            let restarted = self.finished
+                && (voice.position_nanos < self.last_position_nanos || remaining_changed);
+            if seeked_backward || seeked_forward || restarted {
+                let secs = voice.position_nanos / 1_000_000_000;
+                let frac = (voice.position_nanos % 1_000_000_000) as f64 / 1_000_000_000.0;
+                if self
+                    .format
+                    .seek(
+                        SeekMode::Coarse,
+                        SeekTo::Time {
+                            time: Time::new(secs, frac),
+                            track_id: Some(self.track_id),
+                        },
+                    )
+                    .is_ok()
+                {
+                    self.decoder.reset();
+                    self.chunk_frames = 0;
+                    self.chunk_cursor_fp = 0.0;
+                    self.have_prev = false;
+                    self.finished = false;
+                }
+            }
+            self.last_position_nanos = voice.position_nanos;
+        }
+
+        fn seek_start(&mut self) -> bool {
+            if self
+                .format
+                .seek(
+                    SeekMode::Coarse,
+                    SeekTo::Time {
+                        time: Time::new(0, 0.0),
+                        track_id: Some(self.track_id),
+                    },
+                )
+                .is_ok()
+            {
+                self.decoder.reset();
+                true
+            } else {
+                false
+            }
+        }
+
+        fn refill_chunk(&mut self) -> bool {
+            if self.chunk_frames > 0 {
+                self.prev_frame = self.frame_at(self.chunk_frames - 1);
+                self.have_prev = true;
+                self.chunk_cursor_fp -= self.chunk_frames as f64;
+                if self.chunk_cursor_fp < 0.0 {
+                    self.chunk_cursor_fp = 0.0;
+                }
+            }
+            let mut skipped_errors = 0u32;
+            loop {
+                match self.format.next_packet() {
+                    Ok(packet) => {
+                        if packet.track_id() != self.track_id {
+                            continue;
+                        }
+                        match self.decoder.decode(&packet) {
+                            Ok(decoded) => {
+                                let spec = *decoded.spec();
+                                let frames = decoded.frames();
+                                if frames == 0 {
+                                    continue;
+                                }
+                                let ch = spec.channels.count().max(1);
+                                self.source_rate_hz = spec.rate.max(8_000);
+                                let needed = frames.saturating_mul(ch);
+                                let buf = self.sample_buf.get_or_insert_with(|| {
+                                    SampleBuffer::<f32>::new(decoded.capacity() as u64, spec)
+                                });
+                                if buf.capacity() < needed {
+                                    *buf =
+                                        SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+                                }
+                                buf.copy_interleaved_ref(decoded);
+                                let samples = buf.samples();
+                                self.chunk.clear();
+                                if ch == 1 {
+                                    self.channels = 1;
+                                    self.chunk.extend_from_slice(samples);
+                                } else {
+                                    self.channels = 2;
+                                    self.chunk.reserve(frames * 2);
+                                    for frame in samples.chunks_exact(ch) {
+                                        self.chunk.push(frame[0]);
+                                        self.chunk.push(frame[1]);
+                                    }
+                                }
+                                self.chunk_frames = frames;
+                                return true;
+                            }
+                            Err(SymphoniaError::ResetRequired) => {
+                                self.decoder.reset();
+                                skipped_errors += 1;
+                                if skipped_errors > 8 {
+                                    self.finished = true;
+                                    return false;
+                                }
+                            }
+                            Err(SymphoniaError::DecodeError(_)) => {
+                                skipped_errors += 1;
+                                if skipped_errors > 16 {
+                                    self.finished = true;
+                                    return false;
+                                }
+                            }
+                            Err(_) => {
+                                self.finished = true;
+                                return false;
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        if self.remaining_passes == -1 {
+                            if !self.seek_start() {
+                                self.finished = true;
+                                return false;
+                            }
+                        } else if self.remaining_passes > 1 {
+                            self.remaining_passes -= 1;
+                            if !self.seek_start() {
+                                self.finished = true;
+                                return false;
+                            }
+                        } else {
+                            self.chunk_frames = 0;
+                            self.finished = true;
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+
+        #[inline]
+        fn frame_at(&self, index: usize) -> (f32, f32) {
+            if self.channels == 1 {
+                let s = self.chunk[index];
+                (s, s)
+            } else {
+                let base = index * 2;
+                (self.chunk[base], self.chunk[base + 1])
+            }
+        }
+
+        pub(crate) fn mix_into(
+            &mut self,
+            output_rate_hz: u32,
+            left: &mut [f32],
+            right: &mut [f32],
+        ) {
+            if self.finished || self.remaining_passes == 0 {
+                return;
+            }
+            let slew = GainRamp::step_for_rate(output_rate_hz);
+
+            for (l_slot, r_slot) in left.iter_mut().zip(right.iter_mut()) {
+                while self.chunk_frames == 0 || self.chunk_cursor_fp >= self.chunk_frames as f64 {
+                    if !self.refill_chunk() {
+                        return;
+                    }
+                }
+                let step = (f64::from(self.source_rate_hz) / f64::from(output_rate_hz))
+                    * speed_pitch_ratio(self.speed_milli, self.pitch_milli);
+                let idx1 = self.chunk_cursor_fp.floor() as usize;
+                let frac = (self.chunk_cursor_fp - idx1 as f64) as f32;
+                let f1 = self.frame_at(idx1);
+                let f0 = if idx1 > 0 {
+                    self.frame_at(idx1 - 1)
+                } else if self.have_prev {
+                    self.prev_frame
+                } else {
+                    f1
+                };
+                let f2 = if idx1 + 1 < self.chunk_frames {
+                    self.frame_at(idx1 + 1)
+                } else {
+                    f1
+                };
+                let f3 = if idx1 + 2 < self.chunk_frames {
+                    self.frame_at(idx1 + 2)
+                } else {
+                    f2
+                };
+                let g = self.gain.next(slew);
+                if g > 0.0 {
+                    let l = cubic_hermite(f0.0, f1.0, f2.0, f3.0, frac);
+                    let r = cubic_hermite(f0.1, f1.1, f2.1, f3.1, frac);
+                    *l_slot += l * g;
+                    *r_slot += r * g;
+                }
+                self.chunk_cursor_fp += step;
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "aac"))]
+mod imp {
+    use super::AacFingerprint;
+    use crate::AacVoiceInput;
+
+    pub(crate) struct ActiveAac {
+        pub(crate) handle: u64,
+        pub(crate) fingerprint: AacFingerprint,
+    }
+
+    impl ActiveAac {
+        pub(crate) fn new(
+            _voice: &AacVoiceInput<'_>,
+            _fingerprint: AacFingerprint,
+        ) -> Option<Self> {
+            None
+        }
+
+        pub(crate) fn update_from(&mut self, _voice: &AacVoiceInput<'_>) {}
+
+        pub(crate) fn mix_into(
+            &mut self,
+            _output_rate_hz: u32,
+            _left: &mut [f32],
+            _right: &mut [f32],
+        ) {
+        }
+    }
+}
+
+pub(crate) use imp::ActiveAac;

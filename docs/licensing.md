@@ -19,7 +19,8 @@ Third-party bundled assets (such as GNU Unifont under `assets/fonts/`) remain un
 
 Before adding any new crate to `Cargo.toml`:
 1. Confirm the Rust standard library or existing workspace crates are not sufficient.
-2. Verify all direct and transitive dependencies use `GPL-3.0-only`-compatible licenses (such as `MIT`, `Apache-2.0`, `Zlib`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `ISC`). **Do not add `GPL-2.0-only` crates.**
+2. Verify all direct and transitive dependencies use `GPL-3.0-only`-compatible licenses (such as `MIT`, `Apache-2.0`, `Zlib`, `BSD-2-Clause`, `BSD-3-Clause`, `0BSD`, `ISC`, or weak copyleft `MPL-2.0` where explicitly approved). **Do not add `GPL-2.0-only` crates.**
+   - Current `MPL-2.0` exception: optional `symphonia` (`isomp4` + `aac` only, gated behind `kilox-audio`'s `aac` feature) for streaming MP4/M4A/3GPP/ADTS AAC decoding; `kilox-vm` remains free of `symphonia`/`MPL-2.0`.
 3. Commit `Cargo.lock` so builds stay reproducible.
 
 ## Public Release Checklist

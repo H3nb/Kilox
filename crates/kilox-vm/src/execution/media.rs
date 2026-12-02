@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! MIDP audio Player bindings and guest-owned playback state.
 
+mod aac;
 mod amr;
 mod controls;
 mod events;
@@ -41,6 +42,7 @@ const WAV: &str = "audio/x-wav";
 const MIDI: &str = "audio/midi";
 const AMR: &str = "audio/amr";
 const MP3: &str = "audio/mpeg";
+const AAC: &str = "audio/aac";
 const TONE_SEQ: &str = "audio/x-tone-seq";
 const LOCATOR: &str = "resource";
 const DEVICE_LOCATOR: &str = "device";
@@ -623,6 +625,7 @@ enum MediaFormat {
     Midi,
     Amr,
     Mp3,
+    Aac,
     ToneSeq,
     Imelody,
     Smaf,
@@ -711,6 +714,18 @@ fn smaf_type(text: &JavaString) -> bool {
         || units_match_ascii_case(base, "audio/x-mmf")
         || units_match_ascii_case(base, "audio/smaf")
         || units_match_ascii_case(base, "audio/x-smaf")
+}
+
+fn aac_type(text: &JavaString) -> bool {
+    let base = mime_base_units(text);
+    units_match_ascii_case(base, AAC)
+        || units_match_ascii_case(base, "audio/mp4")
+        || units_match_ascii_case(base, "audio/m4a")
+        || units_match_ascii_case(base, "audio/x-m4a")
+        || units_match_ascii_case(base, "audio/3gpp")
+        || units_match_ascii_case(base, "audio/mp4a-latm")
+        || units_match_ascii_case(base, "video/3gpp")
+        || units_match_ascii_case(base, "video/mp4")
 }
 
 const INVALID: StringFault = StringFault::Guest(ClassId::IllegalArgumentException);
@@ -815,6 +830,26 @@ pub struct PlayingMp3<'a> {
     pub content_hash: u64,
     pub sample_rate_hz: u32,
     pub channels: u16,
+    pub position_nanos: u64,
+    pub duration_nanos: u64,
+    /// Remaining passes, including the current one. -1 means looping indefinitely.
+    pub remaining_passes: i32,
+    /// Effective output gain, from 0 through 100.
+    pub volume: i32,
+    /// Effective playback speed in milli-percentage (`100_000` = 1.0x).
+    pub speed_milli: u32,
+    /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
+    pub pitch_milli: i32,
+}
+
+/// Active compressed AAC (MP4/M4A/3GPP/ADTS) stream and clock position on the session clock.
+pub struct PlayingAac<'a> {
+    pub player: HostObjectHandle,
+    pub aac_bytes: &'a [u8],
+    pub content_hash: u64,
+    pub sample_rate_hz: u32,
+    pub channels: u16,
+    pub is_isobmff: bool,
     pub position_nanos: u64,
     pub duration_nanos: u64,
     /// Remaining passes, including the current one. -1 means looping indefinitely.
@@ -1057,6 +1092,33 @@ impl SchedulerMachine {
         })
     }
 
+    pub fn playing_aac(&self, now: u64) -> impl Iterator<Item = PlayingAac<'_>> {
+        self.engine.player_objects.iter().filter_map(move |&id| {
+            let object = heap_object(&self.engine.objects, id)?;
+            let ObjectBody::Player(player) = &object.body else {
+                return None;
+            };
+            let (position_nanos, remaining_passes, active) = player.project(now);
+            let Some(MediaClip::Aac(aac)) = player.clip.as_ref().filter(|_| active) else {
+                return None;
+            };
+            Some(PlayingAac {
+                player: self.engine.host_handle(id),
+                aac_bytes: &aac.bytes,
+                content_hash: aac.fnv64,
+                sample_rate_hz: aac.sample_rate_hz,
+                channels: aac.channels,
+                is_isobmff: aac.is_isobmff,
+                position_nanos,
+                duration_nanos: aac.duration_nanos,
+                remaining_passes,
+                volume: if player.muted { 0 } else { player.volume },
+                speed_milli: player.effective_speed_milli(),
+                pitch_milli: player.pitch_milli,
+            })
+        })
+    }
+
     pub fn playing_live_midi(&self, now: u64) -> impl Iterator<Item = PlayingLiveMidi<'_>> {
         self.engine.player_objects.iter().filter_map(move |&id| {
             let object = heap_object(&self.engine.objects, id)?;
@@ -1243,6 +1305,9 @@ impl IntMachine {
             None if amr::is_amr_nb(bytes) => Some(MediaFormat::Amr),
             None if smaf::is_smaf(bytes) => Some(MediaFormat::Smaf),
             None if imy::is_imelody(bytes) => Some(MediaFormat::Imelody),
+            None if aac::looks_like_isobmff(bytes) || aac::looks_like_adts(bytes) => {
+                Some(MediaFormat::Aac)
+            }
             None if mp3::looks_like_mp3(bytes) => Some(MediaFormat::Mp3),
             None => None,
         };
@@ -1254,6 +1319,10 @@ impl IntMachine {
             Some(MediaFormat::Midi) => MediaClip::Midi(midi::decode(bytes).map_err(map_midi_err)?),
             Some(MediaFormat::Amr) => MediaClip::Amr(amr::decode(bytes).map_err(map_wave_err)?),
             Some(MediaFormat::Mp3) => MediaClip::Mp3(mp3::decode(bytes).map_err(map_mp3_err)?),
+            Some(MediaFormat::Aac) => match aac::decode(bytes).map_err(map_wave_err)? {
+                aac::DecodedContainer::Aac(clip) => MediaClip::Aac(clip),
+                aac::DecodedContainer::Amr(clip) => MediaClip::Amr(clip),
+            },
             Some(MediaFormat::ToneSeq) => {
                 let signed: Vec<i8> = bytes.iter().map(|&b| b as i8).collect();
                 MediaClip::ToneSequence(tone::decode_sequence(&signed).map_err(map_wave_err)?)
@@ -1282,6 +1351,11 @@ impl IntMachine {
                     }
                 } else if let Ok(clip) = imy::decode(bytes) {
                     MediaClip::ToneSequence(clip)
+                } else if let Ok(decoded) = aac::decode(bytes) {
+                    match decoded {
+                        aac::DecodedContainer::Aac(clip) => MediaClip::Aac(clip),
+                        aac::DecodedContainer::Amr(clip) => MediaClip::Amr(clip),
+                    }
                 } else if let Ok(clip) = mp3::decode(bytes) {
                     MediaClip::Mp3(clip)
                 } else {
@@ -1457,6 +1531,7 @@ impl IntMachine {
                         || midi_type(arg)
                         || amr_type(arg)
                         || mp3_type(arg)
+                        || aac_type(arg)
                         || imelody_type(arg)
                         || smaf_type(arg)
                 }) =>
@@ -1803,6 +1878,8 @@ impl IntMachine {
             Ok(Some(MediaFormat::Amr))
         } else if mp3_type(text) {
             Ok(Some(MediaFormat::Mp3))
+        } else if aac_type(text) {
+            Ok(Some(MediaFormat::Aac))
         } else if tone_seq_type(text) {
             Ok(Some(MediaFormat::ToneSeq))
         } else if imelody_type(text) {
