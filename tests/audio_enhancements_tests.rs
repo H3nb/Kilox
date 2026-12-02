@@ -14,6 +14,32 @@ const AUDIO_ENHANCE_CLASS: &[u8] = include_bytes!("fixtures/compiled/AudioEnhanc
 const MEMORY_DS_CLASS: &[u8] = include_bytes!("fixtures/compiled/MemoryDataSource.class");
 const MEMORY_SS_CLASS: &[u8] = include_bytes!("fixtures/compiled/MemorySourceStream.class");
 
+#[test]
+fn siemens_play_tone_uses_hertz_and_milliseconds_and_ignores_nonpositive_values() {
+    let jar = include_bytes!("fixtures/siemens-tone-48_0.jar");
+    let mut vm =
+        MidletRuntime::new_from_package(jar, None, 1, Surface::new(1, 1, 0).unwrap()).unwrap();
+    assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    vm.run(2_000).unwrap();
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    {
+        let mut voices = vm.session().playing_audio();
+        let tone = voices.next().expect("one positive tone request");
+        assert!(voices.next().is_none());
+        assert_eq!((tone.sample_rate_hz, tone.channels), (16_000, 1));
+        assert_eq!(tone.samples.len(), 1_600);
+        // At 16 kHz, the 500 Hz waveform crosses upward once every 32 samples.
+        for ix in (160..320).step_by(32) {
+            assert!(tone.samples[ix - 1] < 0);
+            assert_eq!(tone.samples[ix], 0);
+            assert!(tone.samples[ix + 1] > 0);
+        }
+    }
+    vm.drive(100_000_000, 2_000).unwrap();
+    assert!(vm.session().playing_audio().next().is_none());
+}
+
 fn build_ima_adpcm_wav() -> Vec<u8> {
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");

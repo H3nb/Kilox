@@ -2,6 +2,24 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "siemens-tone-48_0.jar",
+      "source": "java/SiemensToneMidlet.java",
+      "source_sha256": "09c6f6cbf51d72f326083a3129b254296bc659ef76605c9536b5a7ad0129cc63",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -cp classlib/kilox-classlib.jar -sourcepath tests/fixtures/api-lifecycle -d target/surgical-fixture-classes tests/fixtures/java/SiemensToneMidlet.java",
+      "packaging": "Normalize the guest class with normalize_classfile() from tools/build_classlib.py, then use pack() from tests/fixtures/generate_embedding.py with stem siemens-tone and MIDlet SiemensToneMidlet.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 852,
+      "sha256": "13743ee718eb7860077bcfc2c54765baaae641f2d8acba43a336d3c7740320d9",
+      "classes": [
+        { "path": "SiemensToneMidlet.class", "sha256": "4aaadcd1ee8db188ce4ea6819a0d3593df3e505c8c5a578fa6307d90ee811376" }
+      ],
+      "expected": "A positive request produces one 500 Hz PCM voice for 100 ms. Nonpositive inputs produce no extra voices."
+    },
+    {
       "path": "live-midi-burst-48_0.jar",
       "source": "java/LiveMidiBurstMidlet.java",
       "source_sha256": "da8ae81fc6df1b56b97c64901736f841fbce7eb4fef6a342635686f6408b7a59",

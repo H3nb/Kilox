@@ -293,7 +293,7 @@ impl NativeId {
                 b"(Ljavax/microedition/media/Player;II)V",
             ) => Some(Self::MediaMidiSetChannelVolume),
             (
-                b"com/nokia/mid/sound/Sound",
+                b"com/nokia/mid/sound/Sound" | b"com/siemens/mp/game/Sound",
                 b"nativeCreateFreqPlayer",
                 b"(IJ)Ljavax/microedition/media/Player;",
             ) => Some(Self::NokiaSoundCreateFreq),
