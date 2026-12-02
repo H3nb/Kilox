@@ -4,11 +4,13 @@
 use super::Renderer3dSlot;
 use crate::execution::lcdui::LcduiFault;
 use crate::execution::*;
+mod lighting;
+
 use kilox_host::{
     BackgroundBlit, BackgroundRepeat, BlendFunc, Clear3d, CompareFunc, CullMode, DrawBatch3d,
-    FilterMode, FogMode, FogState, Light3d, LightKind, Material3d, PipelineState3d, Point,
-    PrimitiveKind, Rect, RenderError3d, RenderTarget3d, RenderTargetId, Renderer3d, ShadingMode,
-    Surface, TexEnvMode, TexGenMode, TextureFormat3d, TextureId, TextureKey, TextureUnitState,
+    FilterMode, FogMode, FogState, Light3d, Material3d, PipelineState3d, Point, PrimitiveKind,
+    Rect, RenderError3d, RenderTarget3d, RenderTargetId, Renderer3d, ShadingMode, Surface,
+    TexEnvMode, TexGenMode, TextureFormat3d, TextureId, TextureKey, TextureUnitState,
     TextureUpload, Viewport3d, Winding, WrapMode, MAX_LIGHTS, MAX_TEX_UNITS,
 };
 
@@ -511,38 +513,7 @@ fn draw_batch_with_runtime(
     };
 
     for l in 0..usize::from(state.light_count) {
-        let mode = ints[41 + l];
-        let fb = 113 + l * 20;
-        let rgb = [f(fb + 9), f(fb + 10), f(fb + 11), 1.0];
-        let kind = match mode {
-            128 => LightKind::Ambient,
-            130 => LightKind::Point,
-            131 => LightKind::Spot,
-            _ => LightKind::Directional,
-        };
-        state.lights[l] = Light3d {
-            kind,
-            position: [f(fb), f(fb + 1), f(fb + 2), f(fb + 3)],
-            spot_direction: [f(fb + 4), f(fb + 5), f(fb + 6)],
-            spot_exponent: f(fb + 7),
-            spot_cutoff_deg: f(fb + 8),
-            ambient: if kind == LightKind::Ambient {
-                rgb
-            } else {
-                [0.0, 0.0, 0.0, 1.0]
-            },
-            diffuse: if kind == LightKind::Ambient {
-                [0.0, 0.0, 0.0, 1.0]
-            } else {
-                rgb
-            },
-            specular: if kind == LightKind::Ambient {
-                [0.0, 0.0, 0.0, 1.0]
-            } else {
-                rgb
-            },
-            attenuation: [f(fb + 13), f(fb + 14), f(fb + 15)],
-        };
+        state.lights[l] = lighting::decode_light(ints[41 + l], |offset| f(113 + l * 20 + offset));
     }
 
     for u in 0..MAX_TEX_UNITS {
