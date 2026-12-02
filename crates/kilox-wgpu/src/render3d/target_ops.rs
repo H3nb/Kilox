@@ -174,6 +174,7 @@ impl TargetOps {
                 bg.crop_height as f32,
             ]);
             params[13] = u8::from(bg.mode_x == BackgroundRepeat::Repeat).into();
+            params[15] = target.size.scale as f32;
             params[14] = u8::from(bg.mode_y == BackgroundRepeat::Repeat).into();
             gpu.checked(|| {
                 transfers.upload_color(gpu, texture, bg.image)?;
@@ -193,7 +194,7 @@ impl TargetOps {
         depth: &[u32],
     ) -> Result<(), RenderError3d> {
         let pipeline = self.pipeline(gpu, PassKind::DepthSeed, true)?;
-        let size = target.size;
+        let size = target.size.logical;
         let (texture, group) = self.depth_seed.get(
             gpu,
             &self.layout,
@@ -203,14 +204,17 @@ impl TargetOps {
         )?;
         gpu.checked(|| {
             transfers.upload_depth(gpu, texture, size, depth)?;
+            let mut params = [0; 16];
+            params[15] = (target.size.scale as f32).to_bits();
+            gpu.write_words(&self.uniform, params);
             paint(
                 gpu,
                 target,
                 Area {
                     x: 0,
                     y: 0,
-                    width: size.0,
-                    height: size.1,
+                    width: target.size.physical.0,
+                    height: target.size.physical.1,
                 },
                 &pipeline,
                 group,

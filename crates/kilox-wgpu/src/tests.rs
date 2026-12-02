@@ -67,7 +67,11 @@ fn wait(device: &wgpu::Device, index: wgpu::SubmissionIndex) {
         .expect("wait for GPU submission");
 }
 
-fn readback(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
+pub(crate) fn readback(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+) -> Vec<[u8; 4]> {
     let row = texture.width() * 4;
     let alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let stride = row.div_ceil(alignment) * alignment;

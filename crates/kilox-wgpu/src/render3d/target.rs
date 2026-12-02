@@ -5,7 +5,12 @@ use std::{sync::mpsc, time::Duration};
 
 use kilox_host::{RenderError3d, Surface, MAX_PIXELS};
 
-use super::{geometry::reserve, Gpu, TransferStats3d};
+use super::{
+    geometry::reserve,
+    rescale::{Bindings, Rescale},
+    scale::RasterSize,
+    Gpu, TransferStats3d,
+};
 
 pub(super) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub(super) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -81,42 +86,47 @@ pub(super) struct Attachments {
     pub color_view: wgpu::TextureView,
     pub depth: Option<wgpu::Texture>,
     pub depth_view: Option<wgpu::TextureView>,
-    pub size: (u32, u32),
+    pub size: RasterSize,
+    pub bindings: Option<Bindings>,
 }
 
 impl Attachments {
-    pub fn new(gpu: &Gpu, size: (u32, u32), depth: bool) -> Self {
+    pub fn new(gpu: &Gpu, size: RasterSize, depth: bool, rescale: Option<&Rescale>) -> Self {
         use wgpu::TextureUsages as U;
         let color = texture(
             gpu,
-            size,
+            size.physical,
             1,
             COLOR,
-            U::RENDER_ATTACHMENT | U::COPY_SRC | U::COPY_DST,
+            U::RENDER_ATTACHMENT | U::COPY_SRC | U::COPY_DST | U::TEXTURE_BINDING,
             "Kilox 3D color",
         );
         let depth = depth.then(|| {
             texture(
                 gpu,
-                size,
+                size.physical,
                 1,
                 DEPTH,
-                U::RENDER_ATTACHMENT | U::COPY_SRC,
+                U::RENDER_ATTACHMENT | U::COPY_SRC | U::TEXTURE_BINDING,
                 "Kilox 3D depth",
             )
         });
+        let color_view = color.create_view(&Default::default());
+        let depth_view = depth
+            .as_ref()
+            .map(|tex| tex.create_view(&Default::default()));
+        let bindings = rescale.map(|resolve| resolve.bind(gpu, &color_view, depth_view.as_ref()));
         Self {
-            color_view: color.create_view(&Default::default()),
-            depth_view: depth
-                .as_ref()
-                .map(|tex| tex.create_view(&Default::default())),
             color,
+            color_view,
             depth,
+            depth_view,
             size,
+            bindings,
         }
     }
 
-    pub fn matches(&self, size: (u32, u32), depth: bool) -> bool {
+    pub fn matches(&self, size: RasterSize, depth: bool) -> bool {
         self.size == size && self.depth.is_some() == depth
     }
 
@@ -147,6 +157,25 @@ impl Attachments {
                     stencil_ops: None,
                 }
             }),
+            ..Default::default()
+        })
+    }
+
+    pub fn color_only_pass<'a>(
+        &'a self,
+        encoder: &'a mut wgpu::CommandEncoder,
+    ) -> wgpu::RenderPass<'a> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Kilox HD color transfer"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
             ..Default::default()
         })
     }
@@ -221,7 +250,10 @@ impl Transfers {
         depth: Option<&mut [u32]>,
         stats: &mut TransferStats3d,
     ) -> Result<(), RenderError3d> {
-        let (width, height) = src.size;
+        let (width, height) = src.size.physical;
+        if output.dimensions() != (width, height) {
+            return Err(RenderError3d::TargetMismatch);
+        }
         let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let plane = u64::from(row) * u64::from(height);
         let depth_texture = if depth.is_some() {
@@ -264,7 +296,7 @@ impl Transfers {
                             rows_per_image: Some(height),
                         },
                     },
-                    extent(src.size),
+                    extent(src.size.physical),
                 )
             };
             copy(&src.color, wgpu::TextureAspect::All, 0);

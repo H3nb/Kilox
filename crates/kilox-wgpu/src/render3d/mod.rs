@@ -2,6 +2,8 @@
 
 mod draw;
 mod geometry;
+mod rescale;
+mod scale;
 mod target;
 mod target_ops;
 mod textures;
@@ -24,6 +26,8 @@ use kilox_host::{
 
 use self::{
     draw::Draw,
+    rescale::Rescale,
+    scale::RasterSize,
     target::{Attachments, Transfers},
     target_ops::TargetOps,
     textures::Textures,
@@ -41,15 +45,19 @@ pub struct TransferStats3d {
     pub draw_pipeline_creations: u64,
 }
 
-/// Logical-resolution fixed-function 3D renderer on a native wgpu device.
+pub use scale::GPU_3D_ATTACHMENT_BUDGET_BYTES;
+
+/// Fixed-function 3D renderer on a native wgpu device.
 ///
 /// Bound color and depth live in GPU attachments until resolve. Immediate
 /// draws use separate attachments and load/store the caller's logical pixels.
 pub struct WgpuRenderer3d {
     gpu: Gpu,
     active: Option<Bound>,
-    reusable: Option<Attachments>,
-    immediate: Option<Attachments>,
+    reusable: Option<(RenderTarget3d, Attachments)>,
+    immediate: Option<(RenderTarget3d, Attachments)>,
+    screen_scale: u32,
+    rescale: Option<Rescale>,
     transfers: Transfers,
     target_ops: TargetOps,
     draw: Draw,
@@ -73,6 +81,19 @@ impl WgpuRenderer3d {
     /// Constructs a renderer using the supplied native device and its queue.
     /// The renderer installs the device's loss callback.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Result<Self, RenderError3d> {
+        Self::with_screen_scale(device, queue, 1)
+    }
+
+    /// Configures an integer screen raster scale. Targets that exceed the
+    /// adapter or attachment budget return `InvalidDimensions` before allocation.
+    pub fn with_screen_scale(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        scale: u32,
+    ) -> Result<Self, RenderError3d> {
+        if scale == 0 {
+            return Err(RenderError3d::InvalidDimensions);
+        }
         let lost = Arc::new(AtomicBool::new(false));
         let notify = Arc::clone(&lost);
         device.set_device_lost_callback(move |_, _| notify.store(true, Ordering::Release));
@@ -81,17 +102,24 @@ impl WgpuRenderer3d {
             queue,
             lost,
         };
-        let (textures, draw, target_ops) = gpu.checked(|| {
+        let (textures, draw, target_ops, rescale) = gpu.checked(|| {
             let textures = Textures::new(&gpu);
             let draw = Draw::new(&gpu, &textures);
             let target_ops = TargetOps::new(&gpu);
-            (textures, draw, target_ops)
+            (
+                textures,
+                draw,
+                target_ops,
+                (scale > 1).then(|| Rescale::new(&gpu)),
+            )
         })?;
         Ok(Self {
             gpu,
             active: None,
             reusable: None,
             immediate: None,
+            screen_scale: scale,
+            rescale,
             textures,
             draw,
             target_ops,
@@ -100,8 +128,52 @@ impl WgpuRenderer3d {
         })
     }
 
+    /// Greatest scale allowed for a logical screen of this size and depth format.
+    pub fn max_screen_scale(&self, size: (u32, u32), depth: bool) -> Result<u32, RenderError3d> {
+        scale::maximum(&self.gpu, size, depth)
+    }
+
+    /// Physical color of the active bound screen, or the most recently released
+    /// bound screen while its attachment is retained. An offscreen target never
+    /// appears here. The texture can be sampled on this renderer's device.
+    pub fn screen_color_attachment(&self) -> Option<&wgpu::Texture> {
+        if let Some(pass) = &self.active {
+            return matches!(pass.id, RenderTarget3d::Screen { .. })
+                .then_some(&pass.attachments.color);
+        }
+        screen_color(self.reusable.as_ref())
+    }
+
+    /// Physical color retained from the most recent immediate draw to a screen.
+    pub fn immediate_screen_color_attachment(&self) -> Option<&wgpu::Texture> {
+        screen_color(self.immediate.as_ref())
+    }
+
     pub fn transfer_stats(&self) -> TransferStats3d {
         self.stats
+    }
+}
+
+fn screen_color(pass: Option<&(RenderTarget3d, Attachments)>) -> Option<&wgpu::Texture> {
+    let (id, att) = pass?;
+    matches!(id, RenderTarget3d::Screen { .. }).then_some(&att.color)
+}
+
+fn upload_color(
+    gpu: &Gpu,
+    rescale: &mut Option<Rescale>,
+    transfers: &mut Transfers,
+    att: &Attachments,
+    surface: &Surface,
+    resolve_depth: bool,
+) -> Result<(), RenderError3d> {
+    if att.size.scale == 1 {
+        gpu.checked(|| transfers.upload_color(gpu, &att.color, surface))?
+    } else {
+        rescale
+            .as_mut()
+            .ok_or(RenderError3d::BackendFailure)?
+            .upload_color(gpu, transfers, att, surface, resolve_depth)
     }
 }
 
@@ -116,24 +188,36 @@ impl Renderer3d for WgpuRenderer3d {
         if self.active.is_some() {
             return Err(RenderError3d::TargetAlreadyActive);
         }
-        let size = target.dimensions();
-        target::check_size(&self.gpu, size)?;
-        if initial_color.is_some_and(|src| src.dimensions() != size) {
+        let size = RasterSize::for_target(&self.gpu, target, self.screen_scale, depth_enabled)?;
+        if initial_color.is_some_and(|src| src.dimensions() != size.logical) {
             return Err(RenderError3d::TargetMismatch);
         }
         let gpu = &self.gpu;
         let attachments = gpu.checked(|| {
-            let attachments = self
-                .reusable
+            self.reusable
                 .take()
+                .map(|(_, att)| att)
                 .filter(|att| att.matches(size, depth_enabled))
-                .unwrap_or_else(|| Attachments::new(gpu, size, depth_enabled));
-            if let Some(src) = initial_color {
-                self.transfers.upload_color(gpu, &attachments.color, src)?;
-            }
-            attachments.initialize(gpu, initial_color.is_some());
-            Ok(attachments)
-        })??;
+                .unwrap_or_else(|| {
+                    Attachments::new(
+                        gpu,
+                        size,
+                        depth_enabled,
+                        self.rescale.as_ref().filter(|_| size.scale > 1),
+                    )
+                })
+        })?;
+        if let Some(src) = initial_color {
+            upload_color(
+                gpu,
+                &mut self.rescale,
+                &mut self.transfers,
+                &attachments,
+                src,
+                false,
+            )?;
+        }
+        gpu.checked(|| attachments.initialize(gpu, initial_color.is_some()))?;
         self.stats.color_uploads += u64::from(initial_color.is_some());
         self.active = Some(Bound {
             id: target,
@@ -151,14 +235,16 @@ impl Renderer3d for WgpuRenderer3d {
     ) -> Result<(), RenderError3d> {
         self.gpu.check_live()?;
         let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
-        if let Some(area) = geometry::area(pass.attachments.size, pass.clip, viewport, scissor) {
+        if let Some(area) =
+            geometry::area(pass.attachments.size.logical, pass.clip, viewport, scissor)
+        {
             self.target_ops.clear(
                 &self.gpu,
                 &mut self.transfers,
                 &pass.attachments,
                 clear,
                 viewport,
-                area,
+                pass.attachments.size.scissor(area),
             )?;
         }
         Ok(())
@@ -198,7 +284,7 @@ impl Renderer3d for WgpuRenderer3d {
         let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
         geometry::validate(state)?;
         if let Some(area) = geometry::area(
-            pass.attachments.size,
+            pass.attachments.size.logical,
             pass.clip,
             state.viewport,
             state.scissor,
@@ -230,7 +316,7 @@ impl Renderer3d for WgpuRenderer3d {
         if surface.dimensions() != size {
             return Err(RenderError3d::TargetMismatch);
         }
-        target::check_size(&self.gpu, size)?;
+        let raster = RasterSize::for_target(&self.gpu, target, self.screen_scale, depth.is_some())?;
         geometry::validate(state)?;
         let stride = size.0 as usize;
         let required = geometry::area(size, clip, Viewport3d::full(size.0, size.1), None)
@@ -247,14 +333,27 @@ impl Renderer3d for WgpuRenderer3d {
         };
         let gpu = &self.gpu;
         let attachments = gpu.checked(|| {
-            let att = self
-                .immediate
+            self.immediate
                 .take()
-                .filter(|att| att.matches(size, depth.is_some()))
-                .unwrap_or_else(|| Attachments::new(gpu, size, depth.is_some()));
-            self.transfers.upload_color(gpu, &att.color, surface)?;
-            Ok(att)
-        })??;
+                .map(|(_, att)| att)
+                .filter(|att| att.matches(raster, depth.is_some()))
+                .unwrap_or_else(|| {
+                    Attachments::new(
+                        gpu,
+                        raster,
+                        depth.is_some(),
+                        self.rescale.as_ref().filter(|_| raster.scale > 1),
+                    )
+                })
+        })?;
+        upload_color(
+            gpu,
+            &mut self.rescale,
+            &mut self.transfers,
+            &attachments,
+            surface,
+            depth.is_some(),
+        )?;
         self.stats.color_uploads += 1;
         // Depth32Float is not a valid WebGPU copy destination. Seed its values
         // from a color-format source via the depth-writing fullscreen pass.
@@ -272,9 +371,17 @@ impl Renderer3d for WgpuRenderer3d {
             batch,
             &mut self.stats,
         )?;
+        let resolved = if raster.scale > 1 {
+            self.rescale
+                .as_mut()
+                .ok_or(RenderError3d::BackendFailure)?
+                .reduce(gpu, &attachments, true, depth.is_some())?
+        } else {
+            &attachments
+        };
         self.transfers
-            .resolve(gpu, &attachments, surface, depth, &mut self.stats)?;
-        self.immediate = Some(attachments);
+            .resolve(gpu, resolved, surface, depth, &mut self.stats)?;
+        self.immediate = Some((target, attachments));
         Ok(())
     }
 
@@ -292,10 +399,18 @@ impl Renderer3d for WgpuRenderer3d {
             return Err(RenderError3d::TargetMismatch);
         }
         if let Some(dst) = dst_logical {
+            let resolved = if pass.attachments.size.scale > 1 {
+                self.rescale
+                    .as_mut()
+                    .ok_or(RenderError3d::BackendFailure)?
+                    .reduce(&self.gpu, &pass.attachments, false, false)?
+            } else {
+                &pass.attachments
+            };
             self.transfers
-                .resolve(&self.gpu, &pass.attachments, dst, None, &mut self.stats)?;
+                .resolve(&self.gpu, resolved, dst, None, &mut self.stats)?;
         }
-        self.reusable = self.active.take().map(|pass| pass.attachments);
+        self.reusable = self.active.take().map(|pass| (pass.id, pass.attachments));
         Ok(())
     }
 
@@ -303,6 +418,9 @@ impl Renderer3d for WgpuRenderer3d {
         self.active = None;
         self.reusable = None;
         self.immediate = None;
+        if let Some(rescale) = &mut self.rescale {
+            rescale.invalidate();
+        }
         self.textures.retain(&mut |_| false);
     }
 }
@@ -389,5 +507,7 @@ pub(crate) fn block_on<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
+#[cfg(test)]
+mod hd_tests;
 #[cfg(test)]
 mod tests;

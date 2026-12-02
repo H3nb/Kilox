@@ -33,13 +33,13 @@ fn color_depth() -> ClearOut {
 
 @fragment
 fn depth_seed(@builtin(position) position: vec4f) -> ClearOut {
-    return ClearOut(vec4f(0.0), textureLoad(image, vec2i(position.xy), 0).r);
+    return ClearOut(vec4f(0.0), textureLoad(image, vec2i(position.xy) / i32(params.options.w), 0).r);
 }
 
 @fragment
 fn background(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let dims = vec2i(textureDimensions(image));
-    let relative = (floor(position.xy) - params.viewport.xy) / params.viewport.zw;
+    let relative = (floor(position.xy / params.options.w) - params.viewport.xy) / params.viewport.zw;
     // Resolve crop and border per axis in top-left pixel coordinates.
     let pos = vec2i(params.crop.xy + floor(relative * params.crop.zw));
     let wrap = params.options.yz != vec2f(0.0);

@@ -14,6 +14,7 @@ pub(super) fn encode(
     state: &PipelineState3d,
     models: [u32; MAX_TEX_UNITS],
     topology: wgpu::PrimitiveTopology,
+    scale: u32,
 ) -> [u8; UNIFORM_SIZE] {
     let mut bytes = [0; UNIFORM_SIZE];
     let mut store = |word: usize, values: [u32; 4]| {
@@ -66,7 +67,7 @@ pub(super) fn encode(
         [
             a,
             b,
-            state.polygon_offset_factor,
+            state.polygon_offset_factor * scale as f32,
             state.polygon_offset_units,
         ]
         .map(f32::to_bits),

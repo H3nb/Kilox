@@ -10,7 +10,7 @@ use std::{collections::TryReserveError, fmt};
 
 pub use geometry::Viewport;
 use kilox_host::{Surface, MAX_PIXELS};
-pub use render3d::{TransferStats3d, WgpuRenderer3d};
+pub use render3d::{TransferStats3d, WgpuRenderer3d, GPU_3D_ATTACHMENT_BUDGET_BYTES};
 pub use wgpu;
 
 const SOURCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;

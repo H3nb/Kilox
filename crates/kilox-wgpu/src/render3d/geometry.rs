@@ -85,6 +85,7 @@ impl Geometry {
         state: &PipelineState3d,
         batch: &DrawBatch3d<'_>,
         target: (u32, u32),
+        scale: u32,
         max_bytes: u64,
     ) -> Result<u32, RenderError3d> {
         self.vertices.clear();
@@ -103,8 +104,9 @@ impl Geometry {
         if primitives == 0 || (arity == 3 && state.cull_mode == CullMode::Both) {
             return Ok(0);
         }
+        let expanded = scale > 1 && arity < 3;
         let capacity = primitives
-            .checked_mul(STRIDE * arity)
+            .checked_mul(STRIDE * if expanded { 6 } else { arity })
             .filter(|&size| size as u64 <= max_bytes)
             .ok_or(RenderError3d::AllocationFailed)?;
         reserve(&mut self.bytes, capacity)?;
@@ -211,30 +213,112 @@ impl Geometry {
             {
                 continue;
             }
-            for v in vertices {
-                // OpenGL uses the final submitted vertex for flat shading in
-                // these primitives. Copy its lighting inputs before clipping.
-                let shade = if state.shading == ShadingMode::Flat {
-                    vertices[arity - 1]
-                } else {
-                    *v
+            if expanded {
+                let center_outside = |axis: usize, edge: f64, sign: f64| {
+                    vertices.iter().all(|v| {
+                        sign * (f64::from(v.clip[axis]) - edge * f64::from(v.clip[3])) > 0.0
+                    })
                 };
-                for component in v
-                    .clip
-                    .into_iter()
-                    .chain(shade.color)
-                    .chain(v.texture[0])
-                    .chain([-v.eye[2]])
-                    .chain(v.texture[1])
-                    .chain(cartesian(shade.eye))
-                    .chain(shade.normal)
+                if center_outside(0, tx - sx, -1.0)
+                    || center_outside(0, tx + sx, 1.0)
+                    || center_outside(1, ty - sy, -1.0)
+                    || center_outside(1, ty + sy, 1.0)
                 {
-                    self.bytes.extend_from_slice(&component.to_le_bytes());
+                    continue;
+                }
+                let corners = if arity == 1 {
+                    point_quad(a.clip, width, height)
+                } else {
+                    line_quad(a.clip, b.clip, width, height)
+                };
+                if let Some(corners) = corners {
+                    for i in [0, 1, 2, 2, 1, 3] {
+                        let v = vertices[(i / 2).min(arity - 1)];
+                        encode(
+                            &mut self.bytes,
+                            corners[i],
+                            v,
+                            shade_vertex(state, vertices, v),
+                        );
+                    }
+                }
+            } else {
+                for &v in vertices {
+                    encode(&mut self.bytes, v.clip, v, shade_vertex(state, vertices, v));
                 }
             }
         }
         u32::try_from(self.bytes.len() / STRIDE).map_err(|_| RenderError3d::AllocationFailed)
     }
+}
+
+fn shade_vertex<'a>(
+    state: &PipelineState3d,
+    vertices: &[&'a Vertex],
+    source: &'a Vertex,
+) -> &'a Vertex {
+    // The final submitted vertex supplies the lighting inputs for flat shading.
+    if state.shading == ShadingMode::Flat {
+        vertices[vertices.len() - 1]
+    } else {
+        source
+    }
+}
+
+fn encode(bytes: &mut Vec<u8>, clip: [f32; 4], v: &Vertex, shade: &Vertex) {
+    for c in clip
+        .into_iter()
+        .chain(shade.color)
+        .chain(v.texture[0])
+        .chain([-v.eye[2]])
+        .chain(v.texture[1])
+        .chain(cartesian(shade.eye))
+        .chain(shade.normal)
+    {
+        bytes.extend_from_slice(&c.to_le_bytes());
+    }
+}
+
+// A one-pixel guest point owns the logical cell containing its center.
+fn point_quad([x, y, z, w]: [f32; 4], width: f64, height: f64) -> Option<[[f32; 4]; 4]> {
+    if w <= 0.0 || z < 0.0 || z > w || x < -w || x > w || y < -w || y > w {
+        return None;
+    }
+    let x = ((f64::from(x) / f64::from(w) + 1.0) * width * 0.5).floor();
+    let y = ((1.0 - f64::from(y) / f64::from(w)) * height * 0.5).floor();
+    Some(
+        [[x, y], [x, y + 1.0], [x + 1.0, y], [x + 1.0, y + 1.0]].map(|[x, y]| {
+            [
+                ((2.0 * x / width - 1.0) * f64::from(w)) as f32,
+                ((1.0 - 2.0 * y / height) * f64::from(w)) as f32,
+                z,
+                w,
+            ]
+        }),
+    )
+}
+
+// A half logical pixel on either side of the segment. The homogeneous
+// difference gives the projected direction even for endpoints behind the eye.
+fn line_quad(a: [f32; 4], b: [f32; 4], width: f64, height: f64) -> Option<[[f32; 4]; 4]> {
+    let aw = f64::from(a[3]);
+    let bw = f64::from(b[3]);
+    let dx = (f64::from(b[0]) * aw - f64::from(a[0]) * bw) * width;
+    let dy = (f64::from(b[1]) * aw - f64::from(a[1]) * bw) * height;
+    let length = dx.hypot(dy);
+    if length == 0.0 {
+        return None;
+    }
+    let shift = |[x, y, z, w]: [f32; 4], side: f64| {
+        let shift = side * f64::from(w) / length;
+        [
+            (f64::from(x) - dy * shift / width) as f32,
+            (f64::from(y) + dx * shift / height) as f32,
+            z,
+            w,
+        ]
+    };
+    Some([shift(a, -1.0), shift(a, 1.0), shift(b, -1.0), shift(b, 1.0)])
 }
 
 fn mul(m: &[f32; 16], v: [f32; 4]) -> [f32; 4] {

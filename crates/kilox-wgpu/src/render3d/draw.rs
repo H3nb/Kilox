@@ -115,16 +115,20 @@ impl Draw {
         stats: &mut TransferStats3d,
     ) -> Result<(), RenderError3d> {
         let max_bytes = gpu.device.limits().max_buffer_size;
-        let vertex_count = self
-            .geometry
-            .assemble(state, batch, target.size, max_bytes)?;
+        let vertex_count = self.geometry.assemble(
+            state,
+            batch,
+            target.size.logical,
+            target.size.scale,
+            max_bytes,
+        )?;
         if vertex_count == 0 {
             return Ok(());
         }
         let (texture0, model0) = textures.binding(state.textures[0])?;
         let (texture1, model1) = textures.binding(state.textures[1])?;
         let topology = topology(batch.primitive);
-        let key = Key::new(state, target.depth.is_some(), topology);
+        let key = Key::new(state, target.depth.is_some(), topology, target.size.scale);
         if !self.pipelines.contains_key(&key) {
             self.pipelines
                 .try_reserve(1)
@@ -160,7 +164,7 @@ impl Draw {
             gpu.queue.write_buffer(
                 &self.uniform,
                 0,
-                &uniform::encode(state, [model0, model1], topology),
+                &uniform::encode(state, [model0, model1], topology, target.size.scale),
             );
             gpu.queue.write_buffer(vertices, 0, &self.geometry.bytes);
             let mut encoder = gpu.encoder();
@@ -170,11 +174,12 @@ impl Draw {
                 pass.set_viewport(
                     0.0,
                     0.0,
-                    target.size.0 as f32,
-                    target.size.1 as f32,
+                    target.size.physical.0 as f32,
+                    target.size.physical.1 as f32,
                     vp.min_depth.min(vp.max_depth),
                     vp.min_depth.max(vp.max_depth),
                 );
+                let area = target.size.scissor(area);
                 pass.set_scissor_rect(area.x, area.y, area.width, area.height);
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(0, vertices.slice(..size));
@@ -239,7 +244,12 @@ impl Draw {
 }
 
 impl Key {
-    fn new(state: &PipelineState3d, has_depth: bool, topology: wgpu::PrimitiveTopology) -> Self {
+    fn new(
+        state: &PipelineState3d,
+        has_depth: bool,
+        topology: wgpu::PrimitiveTopology,
+        scale: u32,
+    ) -> Self {
         let depth = has_depth.then(|| {
             if state.depth_test {
                 (depth_compare(state.depth_func), state.depth_write)
@@ -274,7 +284,11 @@ impl Key {
             |mask, (flag, enabled)| if enabled { mask | flag } else { mask },
         );
         Self {
-            topology,
+            topology: if scale > 1 {
+                wgpu::PrimitiveTopology::TriangleList
+            } else {
+                topology
+            },
             shader_depth,
             depth,
             cull,
