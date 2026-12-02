@@ -19,6 +19,9 @@ cargo run -p kilox-desktop -- path/to/game.jar
 # Opt in to a resizable GPU window with CRT scanlines
 cargo run -p kilox-desktop --features wgpu -- path/to/game.jar --renderer gpu --shader crt
 
+# Try logical-resolution GPU 3D in a release build
+cargo run --locked --release -p kilox-desktop --features wgpu -- tests/fixtures/m3g-gpu-subset.jar --3d gpu
+
 # Run with a diagnostic log (press F12 in the window for a thread snapshot)
 cargo run -p kilox-desktop -- path/to/game.jar --log kilox-session.log
 
@@ -38,7 +41,7 @@ cargo test --locked -p kilox-host -p kilox-graphics -p kilox-3d -p kilox-audio -
 cargo test --locked --test classlib_runtime_tests --test surface_tests --test presentation_tests --test session_tests
 ```
 
-Desktop defaults to `--renderer software`. GPU windows support `--filter nearest|linear` and `--shader none|crt`, with nearest sampling and no effect by default. GPU presentation letterboxes the completed software framebuffer and maps mouse and touch input to guest coordinates. `--smoke-ticks` always runs headless and `--dump-ppm` saves the logical framebuffer.
+Desktop defaults to `--renderer software` and `--3d software`. `--renderer gpu` selects GPU presentation and supports `--filter nearest|linear` and `--shader none|crt`. GPU presentation letterboxes the completed logical framebuffer and maps mouse and touch input to guest coordinates. `--3d gpu` independently selects the initial GPU 3D subset and works with either window renderer or `--smoke-ticks`. Use `--3d software` for guests that need lighting, fog, multiple texture units, toon shading, polygon offset, points or lines. `--dump-ppm` saves the logical framebuffer.
 
 ## Documentation
 

@@ -60,6 +60,12 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
         .map_err(|err| format!("invalid logical screen dimensions: {err}"))?;
 
     let mut runtime = open_runtime(&jar_bytes, jad_bytes.as_deref(), config, logical_surface)?;
+    if config.renderer_3d == Renderer::Gpu {
+        #[cfg(feature = "wgpu")]
+        crate::gpu_3d::install(&mut runtime)?;
+        #[cfg(not(feature = "wgpu"))]
+        return Err("--3d gpu requires a build with --features wgpu".to_owned());
+    }
     runtime.set_device_profile(config.device_profile);
     runtime.set_aac_playback_supported(true);
     save::attach_record_slot(&mut runtime, config);

@@ -44,6 +44,7 @@ pub struct RunConfig {
     pub scale: u32,
     pub fps: u32,
     pub renderer: Renderer,
+    pub renderer_3d: Renderer,
     pub filter: Filter,
     pub shader: Shader,
     pub step_budget: usize,
@@ -70,6 +71,7 @@ pub fn usage() -> &'static str {
        --scale <factor>     Integer window scale 1..=8 (default: 2)\n\
        --fps <hz>           Target frame rate 1..=120 (default: 60)\n\
        --renderer <mode>    software | gpu (default: software, gpu requires feature wgpu)\n\
+       --3d <mode>          software | gpu (default: software, gpu requires feature wgpu)\n\
        --filter <mode>      nearest | linear (GPU window, default: nearest)\n\
        --shader <effect>    none | crt (GPU window, default: none)\n\
        --budget <steps>     Max VM steps per run slice (default: 50000)\n\
@@ -120,6 +122,7 @@ impl RunConfig {
         let mut scale = DEFAULT_SCALE;
         let mut fps = DEFAULT_FPS;
         let mut renderer = Renderer::default();
+        let mut renderer_3d = Renderer::default();
         let mut filter = Filter::default();
         let mut shader = Shader::default();
         let mut step_budget = DEFAULT_STEP_BUDGET;
@@ -182,16 +185,21 @@ impl RunConfig {
                     let value = next_value(&mut iter, "--fps")?;
                     fps = parse_range_u32(&value, "--fps", 1, 120)?;
                 }
-                "--renderer" => {
-                    renderer = match next_value(&mut iter, &arg)?.as_str() {
+                "--renderer" | "--3d" => {
+                    let mode = match next_value(&mut iter, &arg)?.as_str() {
                         "software" => Renderer::Software,
                         "gpu" => Renderer::Gpu,
                         value => {
                             return Err(format!(
-                                "invalid --renderer '{value}': expected gpu or software"
+                                "invalid {arg} '{value}': expected gpu or software"
                             ))
                         }
                     };
+                    if arg == "--3d" {
+                        renderer_3d = mode;
+                    } else {
+                        renderer = mode;
+                    }
                 }
                 "--filter" => {
                     filter = match next_value(&mut iter, &arg)?.as_str() {
@@ -311,6 +319,7 @@ impl RunConfig {
             scale,
             fps,
             renderer,
+            renderer_3d,
             filter,
             shader,
             step_budget,
@@ -329,6 +338,9 @@ impl RunConfig {
     }
 
     fn validate_window_options(&self) -> Result<(), String> {
+        if self.renderer_3d == Renderer::Gpu && !cfg!(feature = "wgpu") {
+            return Err("--3d gpu requires a build with --features wgpu".to_owned());
+        }
         if self.smoke_ticks.is_some() {
             return Ok(());
         }
@@ -488,6 +500,23 @@ mod tests {
         assert_eq!(smoke.smoke_ticks, Some(1));
         assert_eq!(smoke.filter, Filter::Linear);
         assert_eq!(smoke.shader, Shader::Crt);
+    }
+
+    #[test]
+    fn gpu_3d_selection_is_independent_of_window_and_smoke_options() {
+        let parse = |args: &[&str]| RunConfig::parse(args.iter().copied().map(String::from));
+        let default = parse(&["demo.jar"]).unwrap().unwrap();
+        assert_eq!(default.renderer_3d, Renderer::Software);
+        assert!(parse(&["demo.jar", "--3d", "invalid"]).is_err());
+        let explicit = parse(&["demo.jar", "--smoke-ticks", "1", "--3d", "gpu"]);
+        if cfg!(feature = "wgpu") {
+            let cfg = explicit.unwrap().unwrap();
+            assert_eq!(cfg.renderer, Renderer::Software);
+            assert_eq!(cfg.renderer_3d, Renderer::Gpu);
+            assert_eq!(cfg.smoke_ticks, Some(1));
+        } else {
+            assert!(explicit.unwrap_err().contains("--features wgpu"));
+        }
     }
 
     #[test]
