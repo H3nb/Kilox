@@ -17,7 +17,7 @@ use kilox::surface::{Point, Surface};
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 
 use crate::audio::DesktopAudio;
-use crate::config::RunConfig;
+use crate::config::{Renderer, RunConfig};
 use crate::keymap::{key_transition, map_key, softkey_slot, KeyEvents};
 use crate::runtime_log::RuntimeLog;
 use crate::save;
@@ -70,7 +70,16 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     let result = if let Some(ticks) = config.smoke_ticks {
         run_smoke(&mut runtime, config, ticks, log)
     } else {
-        run_window(&mut runtime, config, log)
+        match config.renderer {
+            Renderer::Software => run_window(&mut runtime, config, log),
+            #[cfg(feature = "wgpu")]
+            Renderer::Gpu => {
+                crate::gpu_window::run(&mut runtime, config, log).map_err(|err| err.to_string())
+            }
+            #[cfg(not(feature = "wgpu"))]
+            Renderer::Gpu => Err("GPU windows require a build with --features wgpu".to_owned()),
+        }
+        .and_then(|()| dump_window_frame(&runtime, config))
     };
     log.snapshot(&runtime, "end");
     if result.is_ok() {
@@ -351,6 +360,10 @@ fn run_window(
         }
     }
 
+    Ok(())
+}
+
+fn dump_window_frame(runtime: &MidletRuntime, config: &RunConfig) -> Result<(), String> {
     if let (Some(ppm_path), Some(surface)) =
         (&config.dump_ppm, runtime.session().presented_surface())
     {
@@ -361,7 +374,7 @@ fn run_window(
     Ok(())
 }
 
-fn print_guest_stderr(runtime: &MidletRuntime) {
+pub(crate) fn print_guest_stderr(runtime: &MidletRuntime) {
     let Some(bytes) = runtime.session().scheduler().standard_error() else {
         return;
     };
@@ -373,7 +386,7 @@ fn print_guest_stderr(runtime: &MidletRuntime) {
     eprintln!("--- Guest System.err ---\n{}", text.trim_end());
 }
 
-fn drive_window_frame(
+pub(crate) fn drive_window_frame(
     runtime: &mut MidletRuntime,
     step_budget: usize,
     last_tick: &mut Instant,
@@ -431,9 +444,9 @@ fn drive_window_frame(
     }
 }
 
-fn dispatch_keyboard(
+pub(crate) fn dispatch_keyboard(
     runtime: &mut MidletRuntime,
-    edges: Vec<(Key, bool)>,
+    edges: impl IntoIterator<Item = (Key, bool)>,
     held_keys: &mut BTreeSet<Key>,
     command_keys: &mut BTreeSet<i32>,
 ) {
@@ -492,7 +505,6 @@ fn dispatch_pointer(
         })
     });
 
-    let now = runtime.session().timeline().now_nanos();
     let event = match (is_down, *pointer_down, logical_point) {
         (true, false, Some(pt)) => {
             *pointer_down = true;
@@ -513,10 +525,15 @@ fn dispatch_pointer(
     };
 
     if let Some(pointer_event) = event {
-        match runtime.enqueue_pointer(now, pointer_event) {
-            Ok(()) | Err(TimelineError::PointerUnavailable | TimelineError::QueueFull) => {}
-            Err(err) => eprintln!("pointer event skipped: {err:?}"),
-        }
+        enqueue_pointer(runtime, pointer_event);
+    }
+}
+
+pub(crate) fn enqueue_pointer(runtime: &mut MidletRuntime, event: PointerInput) {
+    let now = runtime.session().timeline().now_nanos();
+    match runtime.enqueue_pointer(now, event) {
+        Ok(()) | Err(TimelineError::PointerUnavailable | TimelineError::QueueFull) => {}
+        Err(err) => eprintln!("pointer event skipped: {err:?}"),
     }
 }
 
@@ -529,7 +546,7 @@ fn visible_command_labels(runtime: &MidletRuntime) -> Vec<String> {
         .collect()
 }
 
-fn update_wall_clock(runtime: &mut MidletRuntime) {
+pub(crate) fn update_wall_clock(runtime: &mut MidletRuntime) {
     if let Ok(duration) = SystemTime::now().duration_since(UNIX_EPOCH) {
         if let Ok(millis) = i64::try_from(duration.as_millis()) {
             runtime.set_wall_clock_millis(millis);
@@ -549,7 +566,11 @@ fn write_ppm(path: &Path, surface: &Surface) -> Result<(), String> {
     fs::write(path, out).map_err(|err| format!("failed to write PPM '{}': {err}", path.display()))
 }
 
-fn format_runtime_error(phase: &str, err: &MidletError, runtime: &MidletRuntime) -> String {
+pub(crate) fn format_runtime_error(
+    phase: &str,
+    err: &MidletError,
+    runtime: &MidletRuntime,
+) -> String {
     let mut msg = format!("{phase}: {err:?}");
     if let Some(detail) = kilox::execution::last_runtime_error_detail() {
         msg.push_str(&format!("\nDetail: {detail}"));

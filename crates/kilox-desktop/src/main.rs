@@ -5,6 +5,8 @@
 
 mod audio;
 mod config;
+#[cfg(feature = "wgpu")]
+mod gpu_window;
 mod keymap;
 mod runner;
 mod runtime_log;

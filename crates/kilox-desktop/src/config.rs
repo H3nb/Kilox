@@ -12,6 +12,27 @@ pub const DEFAULT_FPS: u32 = 60;
 pub const DEFAULT_STEP_BUDGET: usize = 50_000;
 const MIB: usize = 1024 * 1024;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Renderer {
+    #[default]
+    Software,
+    Gpu,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    Nearest,
+    Linear,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Shader {
+    #[default]
+    None,
+    Crt,
+}
+
 #[derive(Debug, Clone)]
 pub struct RunConfig {
     pub jar_path: PathBuf,
@@ -22,6 +43,9 @@ pub struct RunConfig {
     pub height: u32,
     pub scale: u32,
     pub fps: u32,
+    pub renderer: Renderer,
+    pub filter: Filter,
+    pub shader: Shader,
     pub step_budget: usize,
     pub limits: MidletLimits,
     pub device_profile: DeviceProfile,
@@ -45,6 +69,9 @@ pub fn usage() -> &'static str {
        --height <px>        Logical screen height (default: 320)\n\
        --scale <factor>     Integer window scale 1..=8 (default: 2)\n\
        --fps <hz>           Target frame rate 1..=120 (default: 60)\n\
+       --renderer <mode>    software | gpu (default: software, gpu requires feature wgpu)\n\
+       --filter <mode>      nearest | linear (GPU window, default: nearest)\n\
+       --shader <effect>    none | crt (GPU window, default: none)\n\
        --budget <steps>     Max VM steps per run slice (default: 50000)\n\
        --device <profile> Device properties: k800i | generic (default: k800i)\n\
        --heap <profile>     Heap profile: legacy | expanded | large (default: large)\n\
@@ -92,6 +119,9 @@ impl RunConfig {
         let mut height = DEFAULT_HEIGHT;
         let mut scale = DEFAULT_SCALE;
         let mut fps = DEFAULT_FPS;
+        let mut renderer = Renderer::default();
+        let mut filter = Filter::default();
+        let mut shader = Shader::default();
         let mut step_budget = DEFAULT_STEP_BUDGET;
         let mut device_profile = DeviceProfile::SonyEricssonK800i;
         let defaults = MidletLimits::frontend_defaults();
@@ -151,6 +181,37 @@ impl RunConfig {
                 "--fps" => {
                     let value = next_value(&mut iter, "--fps")?;
                     fps = parse_range_u32(&value, "--fps", 1, 120)?;
+                }
+                "--renderer" => {
+                    renderer = match next_value(&mut iter, &arg)?.as_str() {
+                        "software" => Renderer::Software,
+                        "gpu" => Renderer::Gpu,
+                        value => {
+                            return Err(format!(
+                                "invalid --renderer '{value}': expected gpu or software"
+                            ))
+                        }
+                    };
+                }
+                "--filter" => {
+                    filter = match next_value(&mut iter, &arg)?.as_str() {
+                        "nearest" => Filter::Nearest,
+                        "linear" => Filter::Linear,
+                        value => {
+                            return Err(format!(
+                                "invalid --filter '{value}': expected nearest or linear"
+                            ))
+                        }
+                    };
+                }
+                "--shader" => {
+                    shader = match next_value(&mut iter, &arg)?.as_str() {
+                        "none" => Shader::None,
+                        "crt" => Shader::Crt,
+                        value => {
+                            return Err(format!("invalid --shader '{value}': expected none or crt"))
+                        }
+                    };
                 }
                 "--budget" => {
                     let value = next_value(&mut iter, "--budget")?;
@@ -240,7 +301,7 @@ impl RunConfig {
             ..defaults
         };
 
-        Ok(Some(Self {
+        let config = Self {
             jar_path,
             jad_path,
             midlet_number,
@@ -249,6 +310,9 @@ impl RunConfig {
             height,
             scale,
             fps,
+            renderer,
+            filter,
+            shader,
             step_budget,
             limits: MidletLimits { archive, heap },
             device_profile,
@@ -259,7 +323,24 @@ impl RunConfig {
             smoke_ticks,
             dump_ppm,
             log_path,
-        }))
+        };
+        config.validate_window_options()?;
+        Ok(Some(config))
+    }
+
+    fn validate_window_options(&self) -> Result<(), String> {
+        if self.smoke_ticks.is_some() {
+            return Ok(());
+        }
+        match self.renderer {
+            Renderer::Gpu if !cfg!(feature = "wgpu") => {
+                Err("GPU windows require a build with --features wgpu".to_owned())
+            }
+            Renderer::Software if self.filter != Filter::Nearest || self.shader != Shader::None => {
+                Err("--filter linear and --shader crt require --renderer gpu".to_owned())
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -365,6 +446,48 @@ mod tests {
     #[test]
     fn help_returns_none() {
         assert!(RunConfig::parse(["--help".into()]).unwrap().is_none());
+    }
+
+    #[test]
+    fn gpu_window_options_are_opt_in_and_smoke_stays_headless() {
+        let parse = |args: &[&str]| RunConfig::parse(args.iter().copied().map(String::from));
+        let defaults = parse(&["demo.jar"]).unwrap().unwrap();
+        assert_eq!(defaults.renderer, Renderer::Software);
+        assert_eq!(defaults.filter, Filter::Nearest);
+        assert_eq!(defaults.shader, Shader::None);
+        assert!(parse(&["demo.jar", "--filter", "linear"]).is_err());
+        assert!(parse(&["demo.jar", "--shader", "crt"]).is_err());
+        assert!(parse(&["demo.jar", "--shader", "bloom"]).is_err());
+        let window = parse(&[
+            "demo.jar",
+            "--renderer",
+            "gpu",
+            "--filter",
+            "linear",
+            "--shader",
+            "crt",
+        ]);
+        if cfg!(feature = "wgpu") {
+            assert_eq!(window.unwrap().unwrap().renderer, Renderer::Gpu);
+        } else {
+            assert!(window.unwrap_err().contains("--features wgpu"));
+        }
+        let smoke = parse(&[
+            "demo.jar",
+            "--renderer",
+            "gpu",
+            "--filter",
+            "linear",
+            "--shader",
+            "crt",
+            "--smoke-ticks",
+            "1",
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(smoke.smoke_ticks, Some(1));
+        assert_eq!(smoke.filter, Filter::Linear);
+        assert_eq!(smoke.shader, Shader::Crt);
     }
 
     #[test]
