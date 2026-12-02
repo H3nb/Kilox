@@ -90,7 +90,11 @@ fn midlet_subclass_constructs_and_restores_a_lifecycle_hook() {
         );
         assert_eq!(target.run(100), SchedulerRunStop::Complete);
         assert_eq!(trace(&target), if unconditional { 1213 } else { 1214 });
-        assert_eq!(target.scheduler().object_count(), 1);
+        assert_eq!(
+            target.scheduler().object_count(),
+            2,
+            "MIDlet and emergency OutOfMemoryError"
+        );
     }
 }
 

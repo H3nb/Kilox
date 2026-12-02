@@ -282,15 +282,15 @@ fn lifecycle_restore_rejects_a_second_midlet_instance_accepted_by_the_raw_graph_
     let core_len =
         u32::from_be_bytes(invalid[SESSION + 42..SESSION + 46].try_into().unwrap()) as usize;
     let end = CORE + core_len;
-    // This fixture has one int field, no statics/monitors, and one terminal
-    // constructor context. Its object record is 13 bytes before the 18-byte
-    // monitor/context suffix. Duplicate that record with a fresh object ID.
-    let count = end - 33;
-    assert_eq!(&invalid[count..count + 4], &[0, 1, 0, 1]);
+    // The 13-byte MIDlet record and 8-byte emergency record precede the
+    // 18-byte monitor/context suffix. Append a second MIDlet after both.
+    let count = end - (2 + 13 + 8 + 18);
+    assert_eq!(&invalid[count..count + 4], &[0, 2, 0, 1]);
+    assert_eq!(&invalid[count + 15..count + 17], &[0, 2]);
     let mut object = invalid[count + 2..count + 15].to_vec();
-    object[..2].copy_from_slice(&2u16.to_be_bytes());
-    invalid[count..count + 2].copy_from_slice(&2u16.to_be_bytes());
-    invalid.splice(count + 15..count + 15, object);
+    object[..2].copy_from_slice(&3u16.to_be_bytes());
+    invalid[count..count + 2].copy_from_slice(&3u16.to_be_bytes());
+    invalid.splice(count + 23..count + 23, object);
     invalid[SESSION + 42..SESSION + 46].copy_from_slice(&((core_len + 13) as u32).to_be_bytes());
     let payload = u32::from_be_bytes(invalid[CORE + 12..CORE + 16].try_into().unwrap());
     invalid[CORE + 12..CORE + 16].copy_from_slice(&(payload + 13).to_be_bytes());
@@ -305,7 +305,7 @@ fn lifecycle_restore_rejects_a_second_midlet_instance_accepted_by_the_raw_graph_
             .unwrap();
     raw.restore_checkpoint(&invalid[SESSION..session_end])
         .unwrap();
-    assert_eq!(raw.scheduler().object_count(), 2);
+    assert_eq!(raw.scheduler().object_count(), 3);
     assert_eq!(
         vm.restore_checkpoint(&invalid),
         Err(MidletError::InvalidImage)
