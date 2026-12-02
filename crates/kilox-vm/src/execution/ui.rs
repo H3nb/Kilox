@@ -824,6 +824,19 @@ impl UiState {
         }
     }
 
+    fn apply_pending_selection(&mut self, objects: &[ObjectRecord]) {
+        if let Some(next) = self.pending.take() {
+            let return_to = self.pending_alert_return.take();
+            if let Some(id) = next {
+                self.current = Some(id);
+                self.alert = alert::get(objects, id).map(|_| AlertPresentation {
+                    return_to,
+                    timer: AlertTimer::Idle,
+                });
+            }
+        }
+    }
+
     fn schedule_alert_return(&mut self) {
         let presentation = self.alert.expect("current Alert");
         self.pending_alert_return = None;
@@ -2102,6 +2115,11 @@ impl SchedulerMachine {
     ) -> Result<(), ExecutionError> {
         if let Some(ui) = &self.engine.ui {
             if self.initial_canvas_startup(ui).is_some() {
+                // startApp may poll getCurrent before it can finish initializing the Canvas.
+                // Apply the selection here while keeping the first presentation deferred.
+                if let Some(ui) = &mut self.engine.ui {
+                    ui.apply_pending_selection(&self.engine.objects);
+                }
                 return Ok(());
             }
             // Fast path: when a UI callback (e.g. Canvas.paint) is actively executing
@@ -2313,16 +2331,7 @@ impl SchedulerMachine {
             }
         }
         let previous_visible = ui.current.filter(|_| ui.foreground);
-        if let Some(next) = ui.pending.take() {
-            let return_to = ui.pending_alert_return.take();
-            if let Some(id) = next {
-                ui.current = Some(id);
-                ui.alert = alert::get(&self.engine.objects, id).map(|_| AlertPresentation {
-                    return_to,
-                    timer: AlertTimer::Idle,
-                });
-            }
-        }
+        ui.apply_pending_selection(&self.engine.objects);
         ui.foreground = foreground;
         let Some(current) = ui.current.filter(|_| ui.foreground) else {
             while handler.ui_input().is_some() {

@@ -2,6 +2,25 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "startup-selection-48_0.jar",
+      "source": "java/StartupSelectionMidlet.java",
+      "source_sha256": "2f2e4c9f49f3936620619160734045ddc4f53a6061db64f25600cb397312f068",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -sourcepath 'tests/fixtures/api-lifecycle;tests/fixtures/api-canvas;tests/fixtures/api-lcdui' -d target/surgical-fixture-classes tests/fixtures/java/StartupSelectionMidlet.java",
+      "packaging": "Normalize the guest classes with normalize_classfile() from tools/build_classlib.py. Use pack() from tests/fixtures/generate_embedding.py with stem startup-selection, MIDlet StartupSelectionMidlet, and support class StartupSelectionCanvas.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1736,
+      "sha256": "c0a2114e98b9c4edd78157c572af8620ef7ab379b23f32e276fb177b35efd792",
+      "classes": [
+        { "path": "StartupSelectionMidlet.class", "sha256": "a51d0b2f01be7f939b4b1623f12b3c94dbb6c3838d4ef3e6d3dbc637d1c48451" },
+        { "path": "StartupSelectionCanvas.class", "sha256": "4a68ac8fbd9147bde9fcc49188d769a6e8ffd53d4e6edb2bb68602ecc2c20c46" }
+      ],
+      "expected": "A polling startApp observes its requested first Canvas, returns, and produces a painted frame."
+    },
+    {
       "path": "canvas-size-dispatch-48_0.jar",
       "source": "java/CanvasSizeDispatchMidlet.java",
       "source_sha256": "2973d9827d25ed4cca4d093da835324832233a646b1371bc75bebf0d4ffb8154",
