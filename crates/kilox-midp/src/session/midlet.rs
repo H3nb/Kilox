@@ -394,6 +394,11 @@ impl MidletRuntime {
         &self.session
     }
 
+    /// Releases live MIDI backlog through each synthesizer's delivered sequence.
+    pub fn acknowledge_midi_delivery(&mut self, delivered: impl FnMut(HostObjectHandle) -> u64) {
+        self.session.acknowledge_midi_delivery(delivered);
+    }
+
     /// Forwards a terminal decoder failure for a compressed voice published by this MIDlet.
     pub fn report_audio_playback_failure(
         &mut self,

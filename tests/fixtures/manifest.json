@@ -2,6 +2,25 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "live-midi-burst-48_0.jar",
+      "source": "java/LiveMidiBurstMidlet.java",
+      "source_sha256": "da8ae81fc6df1b56b97c64901736f841fbce7eb4fef6a342635686f6408b7a59",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "Microsoft OpenJDK 17.0.20",
+      "command": "javac --release 8 -g:none -cp classlib/kilox-classlib.jar -sourcepath 'tests/fixtures/api-lifecycle;tests/fixtures/api-canvas;tests/fixtures/api-lcdui;tests/fixtures/api-media' -d target/live-midi-fixture tests/fixtures/java/LiveMidiBurstMidlet.java",
+      "packaging": "Normalize the two guest classes with normalize_classfile() from tools/build_classlib.py. Use pack() from tests/fixtures/generate_embedding.py with stem live-midi-burst, MIDlet LiveMidiBurstMidlet and support class LiveMidiBurstCanvas.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 3009,
+      "sha256": "c36b4e36fb128406e55a1c34e50c436e0d5a24accff307848dcb270c5ccadb60",
+      "classes": [
+        { "path": "LiveMidiBurstMidlet.class", "sha256": "9b24ed262f2e3176fa444c5672459810e89d2dc2527114a36379b9d073c6fe08" },
+        { "path": "LiveMidiBurstCanvas.class", "sha256": "4d30728790ee336998514c995510c974b0ba2024f8b911bdeb775e73589aff8c" }
+      ],
+      "expected": "Ordered delivery of a 608-message live MIDI burst, sustained PCM, delayed drain, host pause and resume, and silence or fresh notes after guest stop and restart."
+    },
+    {
       "path": "runtime-lookup-48_0.jar",
       "source": "java/RuntimeLookupMidlet.java",
       "source_sha256": "081e245c81887c2f6ff958bb79bd6c3c2ca9deeeca9a94f6f80217653e06c4e5",

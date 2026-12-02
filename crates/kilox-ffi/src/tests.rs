@@ -18,6 +18,87 @@ const CONFIG_JAR: &[u8] = include_bytes!("../../../tests/fixtures/embedding-conf
 const CONFIG_CLASS: &[u8] = b"EmbeddingConfigMidlet";
 const SOUNDFONT: &[u8] = include_bytes!("../../../tests/fixtures/embedding-sine.sf2");
 
+#[test]
+fn live_midi_survives_delayed_pulls_and_resets_on_guest_restart() {
+    const JAR: &[u8] = include_bytes!("../../../tests/fixtures/live-midi-burst-48_0.jar");
+    let config = EngineConfig {
+        sound_bank: Some(SoundBank::from_bytes(SOUNDFONT).unwrap()),
+        ..EngineConfig::default()
+    };
+    let mut engine = KiloxEngine::prepare_runtime(JAR, None, 1, 8, 8, config).unwrap();
+    assert_eq!(engine.boot(0).unwrap(), RunStatus::Complete);
+    let voice = engine.runtime.session().playing_live_midi().next().unwrap();
+    let handle = voice.player.logical_id();
+    assert_eq!(voice.events.len(), 608);
+    assert_eq!(
+        voice.events[..6]
+            .iter()
+            .map(|event| (event.channel, event.command, event.data1, event.data2))
+            .collect::<Vec<_>>(),
+        [
+            (1, 0xB0, 0, 1),
+            (1, 0xB0, 32, 1),
+            (1, 0xC0, 42, 0),
+            (0, 0xB0, 64, 127),
+            (0, 0x90, 60, 110),
+            (0, 0x80, 60, 0),
+        ]
+    );
+    assert_eq!(engine.mixer.delivered_midi_sequence(handle), 0);
+
+    let pull_peak = |engine: &mut KiloxEngine| {
+        let mut stereo = [0i16; 8192];
+        assert_eq!(engine.pull_audio_pcm(&mut stereo), 4096);
+        stereo.into_iter().map(i16::unsigned_abs).max().unwrap()
+    };
+    assert!(pull_peak(&mut engine) > 100);
+    assert_eq!(engine.mixer.delivered_midi_sequence(handle), 256);
+
+    engine.pause();
+    assert_eq!(pull_peak(&mut engine), 0);
+    assert_eq!(engine.mixer.delivered_midi_sequence(handle), 256);
+    engine.resume();
+    engine.step_frame(0).unwrap();
+    let tail = engine.runtime.session().playing_live_midi().next().unwrap();
+    assert_eq!(tail.events.first().unwrap().seq, 257);
+    assert_eq!(tail.events.last().unwrap().seq, 608);
+    assert!(pull_peak(&mut engine) > 100);
+    assert_eq!(engine.mixer.delivered_midi_sequence(handle), 512);
+    pull_peak(&mut engine);
+    assert_eq!(engine.mixer.delivered_midi_sequence(handle), 608);
+    // The synth's effect tail can outlive the last channel message.
+    for _ in 0..16 {
+        pull_peak(&mut engine);
+    }
+    assert!(pull_peak(&mut engine) < 5);
+    engine.step_frame(0).unwrap();
+    assert!(engine
+        .runtime
+        .session()
+        .playing_live_midi()
+        .next()
+        .unwrap()
+        .events
+        .is_empty());
+
+    let press = |engine: &mut KiloxEngine, key: u8| {
+        engine.send_key(i32::from(key), true).unwrap();
+        engine.step_frame(16_666_667).unwrap();
+    };
+    press(&mut engine, b'1');
+    assert_eq!(engine.mixer.delivered_midi_sequence(handle), 608);
+    press(&mut engine, b'2'); // Stop and start occur in one guest callback.
+    let voice = engine.runtime.session().playing_live_midi().next().unwrap();
+    assert!(voice.events[0].is_stream_reset());
+    assert_eq!(pull_peak(&mut engine), 0);
+    press(&mut engine, b'3');
+    assert!(pull_peak(&mut engine) > 100);
+    press(&mut engine, b'4');
+    assert_eq!(pull_peak(&mut engine), 0);
+    press(&mut engine, b'5');
+    assert!(pull_peak(&mut engine) > 100);
+}
+
 fn int_field(runtime: &MidletRuntime, class: &[u8], name: &[u8]) -> i32 {
     let value = runtime
         .session()

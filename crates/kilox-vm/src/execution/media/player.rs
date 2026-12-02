@@ -254,6 +254,7 @@ impl Player {
             self.anchor = if playing { now } else { 0 };
             if !playing {
                 self.phase = Phase::Prefetched;
+                self.reset_midi_playback();
             }
         }
     }
@@ -306,6 +307,14 @@ impl Player {
         if self.phase == Phase::Started {
             self.phase = Phase::Prefetched;
             self.anchor = 0;
+            self.reset_midi_playback();
+        }
+    }
+
+    fn reset_midi_playback(&mut self) {
+        let standalone = self.is_midi_device();
+        if let Some(midi) = &mut self.midi_state {
+            midi.reset_playback(standalone);
         }
     }
 

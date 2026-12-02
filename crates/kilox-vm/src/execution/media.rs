@@ -1039,6 +1039,25 @@ impl SchedulerMachine {
         })
     }
 
+    /// Reclaims only messages the host synthesizer has processed.
+    pub fn acknowledge_midi_delivery(
+        &mut self,
+        mut delivered: impl FnMut(HostObjectHandle) -> u64,
+    ) {
+        for &id in &self.engine.player_objects {
+            let handle = self.engine.host_handle(id);
+            if let Some(ObjectRecord {
+                body: ObjectBody::Player(player),
+                ..
+            }) = heap_object_mut(&mut self.engine.objects, id)
+            {
+                if let Some(midi) = &mut player.midi_state {
+                    midi.acknowledge(delivered(handle));
+                }
+            }
+        }
+    }
+
     pub fn stop_audio(&mut self, now: u64) {
         for &id in &self.engine.player_objects {
             if let Some(ObjectRecord {

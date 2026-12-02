@@ -596,6 +596,11 @@ impl HeadlessSession {
             .filter(|_| !self.is_paused())
     }
 
+    /// Releases live MIDI backlog through each synthesizer's delivered sequence.
+    pub fn acknowledge_midi_delivery(&mut self, delivered: impl FnMut(HostObjectHandle) -> u64) {
+        self.scheduler.acknowledge_midi_delivery(delivered);
+    }
+
     /// SHA-256 package digest used to bind durable host storage (`RecordSlot`).
     pub fn package_digest(&self) -> &[u8; 32] {
         &self.package_digest

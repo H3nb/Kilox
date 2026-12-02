@@ -1,19 +1,72 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Real-time `MIDIControl` / `device://midi` SF2 synthesizer voice management.
 
+use std::collections::VecDeque;
+
+use kilox_host::MAX_LIVE_MIDI_BACKLOG;
 use rustysynth::{Synthesizer, SynthesizerSettings};
 
 use crate::mixer::GainRamp;
 use crate::{LiveMidiEvent, LiveMidiVoiceInput, SoundBank};
 
-const MAX_PENDING_MESSAGES: usize = 256;
+const MAX_MESSAGES_PER_RENDER: usize = 256;
+
+#[derive(Default)]
+pub(crate) struct LiveMidiQueue {
+    last_seq: u64,
+    pub(crate) delivered_seq: u64,
+    pending: VecDeque<LiveMidiEvent>,
+}
+
+impl LiveMidiQueue {
+    pub(crate) fn enqueue(&mut self, events: &[LiveMidiEvent]) {
+        if events
+            .first()
+            .is_some_and(|event| event.is_stream_reset() && event.seq > self.last_seq)
+        {
+            self.pending.clear();
+        }
+        let first = events.partition_point(|event| event.seq <= self.last_seq);
+        // Allow the VM's full backlog and one playback boundary to be staged at once.
+        let remaining = MAX_LIVE_MIDI_BACKLOG + 1 - self.pending.len();
+        let count = (events.len() - first).min(remaining);
+        if count > 0 {
+            let new = &events[first..first + count];
+            self.pending.extend(new.iter().copied());
+            self.last_seq = new[count - 1].seq;
+        }
+    }
+
+    pub(crate) fn deliver(&mut self, synth: &mut Synthesizer, standalone: bool) {
+        let count = self.pending.len().min(MAX_MESSAGES_PER_RENDER);
+        for event in self.pending.drain(..count) {
+            if event.is_stream_reset() {
+                if standalone {
+                    synth.reset();
+                } else {
+                    synth.note_off_all(true);
+                    for channel in 0..16 {
+                        synth.process_midi_message(channel, 0xB0, 64, 0);
+                    }
+                }
+            } else {
+                synth.process_midi_message(
+                    i32::from(event.channel),
+                    i32::from(event.command),
+                    i32::from(event.data1),
+                    i32::from(event.data2),
+                );
+            }
+            self.delivered_seq = event.seq;
+        }
+    }
+}
 
 pub(crate) struct ActiveLiveMidi {
     pub(crate) handle: u64,
     synth: Synthesizer,
     synth_sample_rate: u32,
-    last_seq: u64,
-    pending: Vec<LiveMidiEvent>,
+    pub(crate) messages: LiveMidiQueue,
     gain: GainRamp,
     pitch_milli: i32,
 }
@@ -31,8 +84,7 @@ impl ActiveLiveMidi {
             handle: voice.handle,
             synth,
             synth_sample_rate: synth_rate,
-            last_seq: 0,
-            pending: Vec::with_capacity(32),
+            messages: LiveMidiQueue::default(),
             gain: GainRamp::new(voice.volume.clamp(0, 100) as f32 / 100.0),
             pitch_milli: voice.pitch_milli.clamp(-12_000, 12_000),
         };
@@ -44,14 +96,7 @@ impl ActiveLiveMidi {
         self.gain
             .set_target(voice.volume.clamp(0, 100) as f32 / 100.0);
         self.pitch_milli = voice.pitch_milli.clamp(-12_000, 12_000);
-        for &ev in voice.events {
-            if ev.seq > self.last_seq {
-                if self.pending.len() < MAX_PENDING_MESSAGES {
-                    self.pending.push(ev);
-                }
-                self.last_seq = ev.seq;
-            }
-        }
+        self.messages.enqueue(voice.events);
     }
 
     pub(crate) fn mix_into(
@@ -62,14 +107,7 @@ impl ActiveLiveMidi {
         out_left: &mut [f32],
         out_right: &mut [f32],
     ) {
-        for ev in self.pending.drain(..) {
-            self.synth.process_midi_message(
-                i32::from(ev.channel),
-                i32::from(ev.command),
-                i32::from(ev.data1),
-                i32::from(ev.data2),
-            );
-        }
+        self.messages.deliver(&mut self.synth, true);
         let out_frames = out_left.len();
         let slew = GainRamp::step_for_rate(output_rate_hz);
         let pitch_factor = if self.pitch_milli == 0 {

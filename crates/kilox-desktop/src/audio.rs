@@ -77,19 +77,30 @@ impl DesktopAudio {
         }))
     }
 
-    pub fn report_pending_failures(&self, runtime: &mut MidletRuntime) -> Result<(), String> {
+    pub fn poll_delivery(&self, runtime: &mut MidletRuntime) -> Result<(), String> {
+        runtime.acknowledge_midi_delivery(|player| {
+            self.mixer.delivered_midi_sequence(player.logical_id())
+        });
         self.report_failures(runtime, &[], self.mixer.take_playback_failures())
     }
 
     pub fn sync(&mut self, runtime: &mut MidletRuntime, paused: bool) -> Result<(), String> {
         if paused || runtime.session().is_paused() {
-            let failures = self
-                .mixer
-                .sync_voices_report_failures(&[], &[], &[], &[], &[]);
+            let failures = self.mixer.suspend_voices();
             self.report_failures(runtime, &[], failures)?;
             self.players = InlineVoices::Empty;
             return Ok(());
         }
+        let (players, failures) = Self::sync_mixer(&self.mixer, runtime);
+        self.report_failures(runtime, players.as_slice(), failures)?;
+        self.players = players;
+        Ok(())
+    }
+
+    fn sync_mixer(
+        mixer: &AudioMixer,
+        runtime: &MidletRuntime,
+    ) -> (InlineVoices<HostObjectHandle>, Vec<PlaybackFailure>) {
         let players = InlineVoices::collect(
             runtime
                 .session()
@@ -167,16 +178,14 @@ impl DesktopAudio {
         let mp3 = InlineVoices::collect(mp3_iter);
         let aac = InlineVoices::collect(aac_iter);
         let live = InlineVoices::collect(live_iter);
-        let failures = self.mixer.sync_voices_report_failures(
+        let failures = mixer.sync_voices_report_failures(
             pcm.as_slice(),
             midi.as_slice(),
             mp3.as_slice(),
             aac.as_slice(),
             live.as_slice(),
         );
-        self.report_failures(runtime, players.as_slice(), failures)?;
-        self.players = players;
-        Ok(())
+        (players, failures)
     }
 
     fn report_failures(
@@ -378,4 +387,66 @@ fn first_sf2_in(dir: &Path) -> Option<PathBuf> {
         .collect();
     matches.sort();
     matches.into_iter().next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kilox::{session::KeyInput, surface::Surface};
+
+    #[test]
+    fn desktop_mixer_handoff_drains_a_burst_and_restarts_silently() {
+        let jar = include_bytes!("../../../tests/fixtures/live-midi-burst-48_0.jar");
+        let bank = include_bytes!("../../../tests/fixtures/embedding-sine.sf2");
+        let mut runtime =
+            MidletRuntime::new_from_package(jar, None, 1, Surface::new(8, 8, 0).unwrap()).unwrap();
+        runtime.run(50_000).unwrap();
+        runtime.request_start().unwrap();
+        runtime.run(50_000).unwrap();
+        let mixer = AudioMixer::new(44_000, Some(SoundBank::from_bytes(bank).unwrap()));
+        let renderer = mixer.renderer();
+        let handle = runtime
+            .session()
+            .playing_live_midi()
+            .next()
+            .unwrap()
+            .player
+            .logical_id();
+        assert!(DesktopAudio::sync_mixer(&mixer, &runtime).1.is_empty());
+
+        let mut pcm = [0i16; 8192];
+        for expected in [256, 512, 608] {
+            renderer.render_interleaved_i16(&mut pcm, 2);
+            assert_eq!(mixer.delivered_midi_sequence(handle), expected);
+            if expected == 256 {
+                assert!(pcm.iter().any(|sample| sample.unsigned_abs() > 100));
+            }
+        }
+        runtime
+            .acknowledge_midi_delivery(|player| mixer.delivered_midi_sequence(player.logical_id()));
+        assert!(runtime
+            .session()
+            .playing_live_midi()
+            .next()
+            .unwrap()
+            .events
+            .is_empty());
+        for key in *b"123" {
+            runtime
+                .enqueue_input(kilox::session::TimedInput {
+                    at_nanos: runtime.session().timeline().now_nanos(),
+                    key: KeyInput::Pressed(i32::from(key)),
+                })
+                .unwrap();
+            runtime.drive(16_666_667, 50_000).unwrap();
+            assert!(DesktopAudio::sync_mixer(&mixer, &runtime).1.is_empty());
+            if key != b'1' {
+                renderer.render_interleaved_i16(&mut pcm, 2);
+                assert_eq!(
+                    pcm.iter().any(|sample| sample.unsigned_abs() > 100),
+                    key == b'3'
+                );
+            }
+        }
+    }
 }

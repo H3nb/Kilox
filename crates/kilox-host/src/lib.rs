@@ -13,7 +13,7 @@ pub mod render3d;
 pub mod storage;
 pub mod surface;
 
-pub use audio::LiveMidiEvent;
+pub use audio::{LiveMidiEvent, MAX_LIVE_MIDI_BACKLOG};
 pub use input::{InputEvent, KeyInput, PointerInput, TimedInput};
 pub use net::{HttpRequest, HttpResponse, HttpTransport, HttpTransportError};
 pub use platform::{

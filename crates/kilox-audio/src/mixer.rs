@@ -520,6 +520,7 @@ pub(crate) struct MixerState {
     paused_midi: Vec<ActiveMidi>,
     streams: Streams,
     live_midi: Vec<ActiveLiveMidi>,
+    live_midi_suspended: bool,
     mix_left: Vec<f32>,
     mix_right: Vec<f32>,
     voice_left: Vec<f32>,
@@ -535,6 +536,7 @@ impl MixerState {
             paused_midi: Vec::new(),
             streams: Streams::default(),
             live_midi: Vec::new(),
+            live_midi_suspended: false,
             mix_left: Vec::new(),
             mix_right: Vec::new(),
             voice_left: Vec::new(),
@@ -592,14 +594,16 @@ impl MixerState {
                 &mut self.mix_right[..frames],
             );
         }
-        for voice in &mut self.live_midi {
-            voice.mix_into(
-                rate,
-                &mut self.voice_left,
-                &mut self.voice_right,
-                &mut self.mix_left[..frames],
-                &mut self.mix_right[..frames],
-            );
+        if !self.live_midi_suspended {
+            for voice in &mut self.live_midi {
+                voice.mix_into(
+                    rate,
+                    &mut self.voice_left,
+                    &mut self.voice_right,
+                    &mut self.mix_left[..frames],
+                    &mut self.mix_right[..frames],
+                );
+            }
         }
     }
 }
@@ -610,6 +614,25 @@ pub(crate) struct SyncBatch<'a> {
     pub(crate) mp3: &'a [Mp3VoiceInput<'a>],
     pub(crate) aac: &'a [AacVoiceInput<'a>],
     pub(crate) live_midi: &'a [LiveMidiVoiceInput<'a>],
+    pub(crate) suspend_live_midi: bool,
+}
+
+pub(crate) fn delivered_midi_sequence(state: &Mutex<MixerState>, handle: u64) -> u64 {
+    let guard = lock_unpoisoned(state);
+    guard
+        .live_midi
+        .iter()
+        .find(|voice| voice.handle == handle)
+        .map(|voice| voice.messages.delivered_seq)
+        .or_else(|| {
+            guard
+                .midi
+                .iter()
+                .chain(&guard.paused_midi)
+                .find(|voice| voice.handle == handle)
+                .map(|voice| voice.sequencer.live_messages.delivered_seq)
+        })
+        .unwrap_or(0)
 }
 
 pub(crate) fn take_playback_failures(state: &Mutex<MixerState>) -> Vec<PlaybackFailure> {
@@ -628,6 +651,7 @@ pub(crate) fn sync_voices(
         mp3: mp3_inputs,
         aac: aac_inputs,
         live_midi: live_midi_inputs,
+        suspend_live_midi,
     } = batch;
     if pcm_inputs.is_empty()
         && midi_inputs.is_empty()
@@ -638,7 +662,10 @@ pub(crate) fn sync_voices(
         let mut guard = lock_unpoisoned(state);
         guard.pcm.clear();
         let failures = guard.streams.clear();
-        guard.live_midi.clear();
+        guard.live_midi_suspended = suspend_live_midi;
+        if !suspend_live_midi {
+            guard.live_midi.clear();
+        }
         let active_midi = std::mem::take(&mut guard.midi);
         for voice in active_midi {
             guard.park_midi(voice);
@@ -810,6 +837,7 @@ pub(crate) fn sync_voices(
 
     let failures = guard.streams.sync(&streams, prepared_streams);
 
+    guard.live_midi_suspended = false;
     guard
         .live_midi
         .retain(|active| live_midi_inputs.iter().any(|v| v.handle == active.handle));

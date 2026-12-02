@@ -515,10 +515,7 @@ impl KiloxEngine {
     pub fn pause(&mut self) {
         self.runtime.pause();
         self.paused_audio_failures
-            .extend(
-                self.mixer
-                    .sync_voices_report_failures(&[], &[], &[], &[], &[]),
-            );
+            .extend(self.mixer.suspend_voices());
     }
 
     /// Resumes VM execution after [`pause`](Self::pause).
@@ -559,6 +556,9 @@ impl KiloxEngine {
     }
 
     fn flush_audio_failures(&mut self) -> Result<(), FfiError> {
+        self.runtime.acknowledge_midi_delivery(|player| {
+            self.mixer.delivered_midi_sequence(player.logical_id())
+        });
         let pending = std::mem::take(&mut self.paused_audio_failures);
         self.report_audio_failures(&[], pending)?;
         if self.audio_players.is_empty() {
@@ -588,11 +588,7 @@ impl KiloxEngine {
 
     fn sync_audio(&mut self) -> Result<bool, FfiError> {
         if self.runtime.session().is_paused() {
-            self.report_audio_failures(
-                &[],
-                self.mixer
-                    .sync_voices_report_failures(&[], &[], &[], &[], &[]),
-            )?;
+            self.report_audio_failures(&[], self.mixer.suspend_voices())?;
             self.audio_players.clear();
             return Ok(false);
         }

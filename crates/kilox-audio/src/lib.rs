@@ -124,7 +124,7 @@ pub struct MidiVoiceInput<'a> {
     pub speed_milli: u32,
     /// Pitch shift in milli-semitones (`0` = normal, `-12_000..=12_000`).
     pub pitch_milli: i32,
-    /// Real-time `MIDIControl` messages targeting this SMF player's synthesizer.
+    /// Undelivered `MIDIControl` messages in increasing sequence order, with any stream reset first.
     pub live_events: &'a [LiveMidiEvent],
 }
 
@@ -171,6 +171,7 @@ pub struct AacVoiceInput<'a> {
 #[derive(Debug, Clone, Copy)]
 pub struct LiveMidiVoiceInput<'a> {
     pub handle: u64,
+    /// Undelivered messages in increasing sequence order, with any stream reset first.
     pub events: &'a [LiveMidiEvent],
     pub volume: i32,
     pub pitch_milli: i32,
@@ -264,6 +265,29 @@ impl AudioMixer {
                 mp3,
                 aac,
                 live_midi,
+                suspend_live_midi: false,
+            },
+        )
+    }
+
+    /// Returns the latest live MIDI sequence applied by this player's synthesizer.
+    pub fn delivered_midi_sequence(&self, handle: u64) -> u64 {
+        mixer::delivered_midi_sequence(&self.state, handle)
+    }
+
+    /// Silences voices for a host pause while retaining live MIDI state for resume.
+    pub fn suspend_voices(&self) -> Vec<PlaybackFailure> {
+        mixer::sync_voices(
+            &self.state,
+            self.output_sample_rate_hz,
+            self.sound_bank.as_ref(),
+            mixer::SyncBatch {
+                pcm: &[],
+                midi: &[],
+                mp3: &[],
+                aac: &[],
+                live_midi: &[],
+                suspend_live_midi: true,
             },
         )
     }
@@ -844,6 +868,55 @@ mod tests {
             quiet_peak < unmuted_peak * 0.25,
             "expected mid-note MIDIControl CC#7=0 to strongly attenuate SMF channel (unmuted={unmuted_peak}, quiet={quiet_peak})"
         );
+    }
+
+    #[test]
+    fn smf_live_midi_drains_controller_tail_after_a_delayed_pull() {
+        let bank =
+            SoundBank::from_bytes(include_bytes!("../../../tests/fixtures/embedding-sine.sf2"))
+                .unwrap();
+        let mixer = AudioMixer::new(44_100, Some(bank));
+        let renderer = mixer.renderer();
+        let smf = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x60MTrk\x00\x00\x00\x0C\x00\x90\x45\x60\x60\x80\x45\x00\x00\xFF\x2F\x00";
+        let mut events: Vec<_> = (1..=600)
+            .map(|seq| LiveMidiEvent {
+                seq,
+                channel: 1,
+                command: 0xB0,
+                data1: 1,
+                data2: (seq % 128) as u8,
+            })
+            .collect();
+        events.push(LiveMidiEvent {
+            seq: 601,
+            channel: 0,
+            command: 0xB0,
+            data1: 120,
+            data2: 0,
+        });
+        let voice = MidiVoiceInput {
+            handle: 1,
+            smf_bytes: smf,
+            content_hash: 1,
+            position_nanos: 0,
+            duration_nanos: 500_000_000,
+            remaining_passes: 1,
+            volume: 100,
+            speed_milli: 100_000,
+            pitch_milli: 0,
+            live_events: &events,
+        };
+        mixer.sync_voices(&[], &[voice]);
+        mixer.sync_voices(&[], &[voice]);
+        assert_eq!(mixer.delivered_midi_sequence(1), 0);
+        let mut pcm = [0i16; 8192];
+        renderer.render_interleaved_i16(&mut pcm, 2);
+        assert!(pcm.iter().any(|sample| sample.unsigned_abs() > 100));
+        assert_eq!(mixer.delivered_midi_sequence(1), 256);
+        renderer.render_interleaved_i16(&mut pcm, 2);
+        assert_eq!(mixer.delivered_midi_sequence(1), 512);
+        renderer.render_interleaved_i16(&mut pcm, 2);
+        assert_eq!(mixer.delivered_midi_sequence(1), 601);
     }
 
     #[test]

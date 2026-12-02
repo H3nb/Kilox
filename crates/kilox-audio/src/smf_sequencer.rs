@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::live_midi::LiveMidiQueue;
 use kilox_host::LiveMidiEvent;
 use rustysynth::{Synthesizer, SynthesizerSettings};
 
@@ -16,7 +17,6 @@ use crate::SoundBank;
 const MAX_TRACKS: usize = 128;
 const MAX_TEMPO_EVENTS: usize = 4_096;
 const MAX_SMF_EVENTS: usize = 262_144;
-const MAX_PENDING_LIVE: usize = 256;
 const DEFAULT_TEMPO_MICROS: u64 = 500_000;
 const MIN_DURATION_NANOS: u64 = 1_000_000;
 const BLOCK_FRAMES: usize = 64;
@@ -313,8 +313,7 @@ pub(crate) struct SmfSequencer {
     speed: f64,
     looping: bool,
     ended: bool,
-    live_last_seq: u64,
-    pending_live: Vec<LiveMidiEvent>,
+    pub(crate) live_messages: LiveMidiQueue,
 }
 
 impl SmfSequencer {
@@ -336,8 +335,7 @@ impl SmfSequencer {
             speed: speed.clamp(0.25, 4.0),
             looping,
             ended: false,
-            live_last_seq: 0,
-            pending_live: Vec::new(),
+            live_messages: LiveMidiQueue::default(),
         })
     }
 
@@ -387,25 +385,11 @@ impl SmfSequencer {
 
     /// Queues real-time `MIDIControl` messages targeting this SMF synthesizer.
     pub(crate) fn push_live_events(&mut self, events: &[LiveMidiEvent]) {
-        for &ev in events {
-            if ev.seq > self.live_last_seq {
-                if self.pending_live.len() < MAX_PENDING_LIVE {
-                    self.pending_live.push(ev);
-                }
-                self.live_last_seq = ev.seq;
-            }
-        }
+        self.live_messages.enqueue(events);
     }
 
     pub(crate) fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
-        for ev in self.pending_live.drain(..) {
-            self.synth.process_midi_message(
-                i32::from(ev.channel),
-                i32::from(ev.command),
-                i32::from(ev.data1),
-                i32::from(ev.data2),
-            );
-        }
+        self.live_messages.deliver(&mut self.synth, false);
 
         let total = left.len().min(right.len());
         let nanos_per_frame = 1_000_000_000.0 / f64::from(self.sample_rate_hz);

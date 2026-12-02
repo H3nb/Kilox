@@ -289,7 +289,7 @@ fn run_window(
 
         if !paused {
             if let Some(audio_sink) = &audio {
-                audio_sink.report_pending_failures(runtime)?;
+                audio_sink.poll_delivery(runtime)?;
             }
             dispatch_keyboard(runtime, edges, &mut held_keys, &mut command_keys);
             dispatch_pointer(
