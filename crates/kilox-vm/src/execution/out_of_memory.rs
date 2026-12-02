@@ -62,7 +62,11 @@ pub(super) fn heap_memory(machine: &IntMachine) -> (i64, i64) {
 
 impl IntMachine {
     pub(super) fn reserve_out_of_memory(&mut self) -> Result<(), ExecutionError> {
-        let Some(class) = self.program.class_environment.id_for_name(CLASS_NAME) else {
+        let environment = &self.program.class_environment;
+        let Some(class) = environment
+            .id_for_name(CLASS_NAME)
+            .filter(|&class| environment.is_bootstrap_class(class))
+        else {
             return Ok(());
         };
         // This VM-owned record is additional to the host's normal allocation budget.

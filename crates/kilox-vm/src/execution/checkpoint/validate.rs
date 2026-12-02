@@ -1877,7 +1877,9 @@ pub(in crate::execution) fn validate_object_graph(
         if program.class_environment.is_throwable(object.class) {
             if let Some(trace) = &object.throwable_trace {
                 validate_throwable_trace(program, object.class, trace)?;
-            } else if class.name != out_of_memory::CLASS_NAME {
+            } else if class.name != out_of_memory::CLASS_NAME
+                || !program.class_environment.is_bootstrap_class(object.class)
+            {
                 return Err(CheckpointError::InvalidObjectGraph);
             }
         } else if object.throwable_trace.is_some() {
