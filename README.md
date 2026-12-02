@@ -6,7 +6,7 @@ The goal is a clean, high-performance, modular VM core that can power **desktop,
 
 ## Project Status (on `dev`)
 
-- **Core VM & MIDP runtime (10-crate Rust workspace + `classlib/`):** `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-desktop`, and thin root facade `kilox`, paired with 201 clean-room Java classes in `classlib/src/` loaded on demand via `NativeRegistry` (including CLDC `Random`/`Vector`/`Stack`/`Hashtable`, MIDP `Layer`/`Sprite`/`TiledLayer`/`LayerManager`, M3G 1.1, OpenGL ES 1.1/EGL, Mascot Capsule v3, Nokia UI 1.1, and JSR extensions).
+- **Core VM & MIDP runtime (11-crate Rust workspace + `classlib/`):** `kilox-classfile`, `kilox-host`, `kilox-graphics`, `kilox-3d`, `kilox-audio`, `kilox-vm`, `kilox-midp`, `kilox-ffi`, `kilox-desktop`, `kilox-wgpu`, and thin root facade `kilox`, paired with 201 clean-room Java classes in `classlib/src/` loaded on demand via `NativeRegistry` (including CLDC `Random`/`Vector`/`Stack`/`Hashtable`, MIDP `Layer`/`Sprite`/`TiledLayer`/`LayerManager`, M3G 1.1, OpenGL ES 1.1/EGL, Mascot Capsule v3, Nokia UI 1.1, and JSR extensions).
 - **Desktop runner (`crates/kilox-desktop`) & FFI facade (`crates/kilox-ffi`):** Desktop runner opens `.jar`/`.jad` MIDlets with scaled output, keyboard/softkey/pointer controls, disk RMS saves, `cpal` + SF2 MIDI/PCM audio, and `--smoke-ticks` diagnostics; `kilox-ffi` exposes a `'static + Send`, zero-`std::fs` `KiloxEngine` ready for Android/iOS/WASM hosts.
 - **Active priorities:** Execute the remaining roadmap packages in [docs/AUDIT_EXECUTION_PLAN.md](docs/AUDIT_EXECUTION_PLAN.md): `WP-4` (unified `Renderer3d` 3D pipeline, GLES fog/alpha-test/polygon-offset, Mascot `ActionTable` + MBAC) and `WP-5` (staged Nokia UI 1.0–1.6 support). (`WP-1`, `WP-2`, `WP-3`, and `WP-6` are complete.)
 
@@ -15,6 +15,9 @@ The goal is a clean, high-performance, modular VM core that can power **desktop,
 ```sh
 # Run a MIDlet JAR in the desktop window
 cargo run -p kilox-desktop -- path/to/game.jar
+
+# Opt in to a resizable GPU window with CRT scanlines
+cargo run -p kilox-desktop --features wgpu -- path/to/game.jar --renderer gpu --shader crt
 
 # Run with a diagnostic log (press F12 in the window for a thread snapshot)
 cargo run -p kilox-desktop -- path/to/game.jar --log kilox-session.log
@@ -35,11 +38,13 @@ cargo test --locked -p kilox-host -p kilox-graphics -p kilox-3d -p kilox-audio -
 cargo test --locked --test classlib_runtime_tests --test surface_tests --test presentation_tests --test session_tests
 ```
 
+Desktop defaults to `--renderer software`. GPU windows support `--filter nearest|linear` and `--shader none|crt`, with nearest sampling and no effect by default. GPU presentation letterboxes the completed software framebuffer and maps mouse and touch input to guest coordinates. `--smoke-ticks` always runs headless and `--dump-ppm` saves the logical framebuffer.
+
 ## Documentation
 
 See [docs/README.md](docs/README.md) for the documentation index:
 - [AGENTS.md](AGENTS.md) — Contributor & AI agent guidelines
-- [docs/architecture.md](docs/architecture.md) — Current 7-crate architecture & migration target
+- [docs/architecture.md](docs/architecture.md) — Current workspace architecture & migration target
 - [docs/roadmap.md](docs/roadmap.md) — Staged product roadmap
 - [docs/AUDIT_EXECUTION_PLAN.md](docs/AUDIT_EXECUTION_PLAN.md) — Active AI execution plan (`WP-1`–`WP-6`)
 - [docs/licensing.md](docs/licensing.md) — Clean-room & `GPL-3.0-only` boundaries

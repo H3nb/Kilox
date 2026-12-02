@@ -1,16 +1,16 @@
 # Kilox Architecture
 
-This document is the single source of truth for **Kilox's 10-crate workspace architecture**, host boundary contracts, and remaining technical debt.
+This document is the single source of truth for **Kilox's 11-crate workspace architecture**, host boundary contracts, and remaining technical debt.
 
 ## Design Principles
 
 1. **Host-neutral, logical-resolution core:** The VM and MIDP runtime operate strictly in logical display coordinates (e.g., 240×320) and never own OS windows, GPU contexts, audio devices, or OS file handles. Hosts plug in via `kilox-host` traits and handle upscaling, HD 2D/3D rasterization, audio output, and storage.
 2. **Modular scaling via `classlib/` + `NativeRegistry`:** Standard Java ME, JSR, and vendor classes live as clean-room Java in `classlib/src/` and call Rust only through `Op::NativeCall(NativeId)`—never by adding hardcoded `ClassId`/`Op` variants to the VM core.
-3. **Memory safety & hostile-input discipline:** All 10 crates enforce `#![forbid(unsafe_code)]` and validate untrusted JARs, bytecode, descriptors, bounds, and arithmetic explicitly.
+3. **Memory safety & hostile-input discipline:** All 11 crates enforce `#![forbid(unsafe_code)]` and validate untrusted JARs, bytecode, descriptors, bounds, and arithmetic explicitly.
 4. **Embeddable across platforms:** `HeadlessSession`, `MidletRuntime`, and `KiloxEngine` are `'static + Send` (owned `Arc<[u8]>`, `Send` host traits, `#[non_exhaustive]` public enums, zero `std::fs` without `fs`/`std-fs` features) so third-party Rust, Kotlin/Android (UniFFI), Swift/iOS (UniFFI), C, and WebAssembly frontends can embed Kilox cleanly.
 5. **Determinism & virtual time by design:** All observable guest state lives inside VM structs, derived render caches are rebuildable from heap state, and all guest clocks flow from a single host-driven virtual timeline—keeping future save/load state, rewind, speedhack, and memory inspection straightforward without speculative scaffolding today.
 
-## Current Workspace Layout (10 Crates)
+## Current Workspace Layout (11 Crates)
 
 ```text
 kilox/
@@ -27,7 +27,8 @@ kilox/
 │   ├── kilox-midp/        # MIDP session layer: HeadlessSession, MidletRuntime, DeviceProfile,
 │   │                      # timeline, pacing, wall_clock, resource_streams, and optional `fs` RecordSlot
 │   ├── kilox-ffi/         # Thin, zero-`std::fs`, `'static + Send` KiloxEngine facade (UniFFI/WASM/C ready)
-│   └── kilox-desktop/     # Desktop frontend (minifb windowing, cpal audio, disk RMS saves)
+│   ├── kilox-wgpu/        # Host-side ARGB framebuffer upload, aspect fit, sampling, and WGSL
+│   └── kilox-desktop/     # minifb or opt-in winit windowing, cpal audio, disk RMS saves
 ├── src/lib.rs             # Thin root `kilox` facade re-exporting workspace crates
 ├── classlib/              # Clean-room Java libraries (201 classes in src/, compile-only stubs/)
 │   └── kilox-classlib.jar # Reproducible 48.0 JAR built via `python tools/build_classlib.py`
@@ -37,7 +38,7 @@ kilox/
 
 ## Remaining Technical Debt (Tracked in `docs/AUDIT_EXECUTION_PLAN.md`)
 
-1. **3D backend contract (`F.1a` / `F.1b`):** M3G, GLES, and Mascot Capsule all route through `Box<dyn Renderer3d + Send>` (`SoftwareRenderer3d` is constructed only as the default CPU backend in `natives.rs`), but cross-API texture key namespacing, persistent depth load/store in `draw_into`, and authored mipmap preservation still need tightening before adding `kilox-wgpu`.
+1. **3D backend contract (`F.1a` / `F.1b`):** M3G, GLES, and Mascot Capsule all route through `Box<dyn Renderer3d + Send>` (`SoftwareRenderer3d` is constructed only as the default CPU backend in `natives.rs`), but cross-API texture key namespacing, persistent depth load/store in `draw_into`, and authored mipmap preservation still need tightening before GPU 3D.
 2. **Remaining legacy hardcoded classes:** `RecordEnumeration` (`rms_enumeration.rs`, coupled to `RecordStore`), `StringBuffer`, `Timer`, and `HttpConnection` remain in `kilox-vm`; `Random`, `Hashtable`, `Vector`/`Stack`, and `Layer`/`Sprite` have been migrated to `classlib/src/`.
 
 ## Host Boundary Contract
@@ -49,6 +50,8 @@ kilox/
 
 ### Presentation, Limits & 3D State Ownership
 - **Tear-free display sampling:** Hosts sample completed frames via `HeadlessSession::presented_surface()`; while a `Canvas.paint()` is in progress, it returns the last completed raster.
+- **Optional GPU presentation:** `kilox-wgpu` reads the completed logical `0xAARRGGBB` pixels into a reusable RGBA upload buffer and an `Rgba8UnormSrgb` texture. Presentation is opaque, like software desktop output. Sampling and CRT operate on linear RGB. The render target encodes sRGB once via an sRGB view or an explicit WGSL transfer for an 8-bit UNORM view. RGBA and BGRA views are both supported. The guest framebuffer supplies both guest readbacks and desktop PPM output.
+- **Desktop GPU window ownership:** The desktop `wgpu` feature enables `winit` window events and safe shared window handles. The same physical viewport drives letterboxing and guest mouse/touch mapping. Desktop reconfigures on resize and recreates a lost window surface. Device loss reports an error. The software and headless paths work without GPU initialization.
 - **Host-supplied limits:** Desktop and `kilox-ffi` share the `Large` heap profile and archive admission defaults. Hosts configure archive and heap ceilings independently via `MidletLimits`. Arrays use Java's `int` length and an aggregate payload budget of 32 MiB by default on both frontends. Payload buffers are allocated on demand.
 - **Other resource bounds:** Archive byte and entry counts are admission policy. Class-file widths and the frozen checkpoint encoding are representation bounds. Verifier locals, operand stack and handlers, VM frame depth, native codec and surface ceilings, and RMS capacity are Kilox resource policies. `MAX_RUN_STEPS` limits work per scheduler call.
 - **Embedding startup:** `EngineConfig` supplies limits, device profile, RMS, SoundFont and an optional renderer to `KiloxEngine::prepare_runtime` or `prepare_runtime_for_class`. Preparation also allows the host to install a platform request policy before calling `boot`. Emulation `pause` / `resume` are independent of the explicit AMS lifecycle requests.
