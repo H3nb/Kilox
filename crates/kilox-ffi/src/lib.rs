@@ -8,10 +8,12 @@
 
 use std::fmt;
 
-use kilox::execution::{ExecutionError, HostObjectHandle};
+use kilox::execution::{
+    ExecutionError, HostObjectHandle, SchedulerHostPrecondition, SchedulerRunStop, MAX_RUN_STEPS,
+};
 use kilox::session::{
-    DeviceProfile, MidletError, MidletHeapProfile, MidletLimits, MidletRuntime, MidletState,
-    RecordSlotError, RecordStorage, TimelineError,
+    DeviceProfile, MidletError, MidletFault, MidletHeapProfile, MidletLimits, MidletRuntime,
+    MidletState, RecordSlotError, RecordStorage, TimelineError,
 };
 use kilox_audio::{
     AudioError, AudioMixer, AudioRenderer, MidiVoiceInput, PcmVoiceInput, PlaybackFailure,
@@ -94,11 +96,27 @@ impl From<Option<MidletState>> for EngineState {
     }
 }
 
+/// Why a budgeted call returned to the embedding host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunStatus {
+    /// Startup finished, or there are no remaining guest contexts for this frame.
+    Complete,
+    /// The guest has blocked contexts and no code is currently runnable.
+    Quiescent,
+    /// The configured execution budget was used. Another call can continue.
+    BudgetExhausted,
+    /// Emulation is paused by the host.
+    Paused,
+}
+
 /// Summary returned by [`KiloxEngine::step_frame`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FrameStep {
     /// Current MIDlet lifecycle state after stepping.
     pub state: EngineState,
+    /// Scheduler status after the frame's execution budget.
+    pub execution: RunStatus,
     /// Logical framebuffer width in pixels.
     pub width: u32,
     /// Logical framebuffer height in pixels.
@@ -123,8 +141,12 @@ pub enum FfiError {
     Audio(AudioError),
     /// The VM could not queue a terminal audio playback failure for the guest.
     PlaybackReport(ExecutionError),
-    /// A startup hook did not finish.
+    /// Convenience startup used its execution budget before finishing.
     BootIncomplete,
+    /// Convenience startup needs another host call to continue.
+    BootWaiting,
+    /// The scheduler could not execute an operation without the required host state.
+    HostPrecondition(SchedulerHostPrecondition),
     /// The engine has been prepared and still needs to complete startup.
     NotBooted,
 }
@@ -141,6 +163,8 @@ impl fmt::Display for FfiError {
                 write!(f, "could not deliver audio playback failure: {err:?}")
             }
             Self::BootIncomplete => f.write_str("MIDlet did not finish startup within budget"),
+            Self::BootWaiting => f.write_str("MIDlet startup is waiting for guest progress"),
+            Self::HostPrecondition(err) => write!(f, "VM host precondition failed: {err:?}"),
             Self::NotBooted => f.write_str("MIDlet has not completed startup"),
         }
     }
@@ -153,6 +177,7 @@ pub struct KiloxEngine {
     runtime: MidletRuntime,
     mixer: AudioMixer,
     renderer: AudioRenderer,
+    boot_budget: usize,
     frame_budget: usize,
     sample_rate_hz: u32,
     audio_players: Vec<HostObjectHandle>,
@@ -208,7 +233,7 @@ impl KiloxEngine {
                 ..EngineConfig::default()
             },
         )?;
-        engine.boot(0)?;
+        engine.boot_immediately()?;
         Ok(engine)
     }
 
@@ -226,7 +251,7 @@ impl KiloxEngine {
             height,
             EngineConfig::default(),
         )?;
-        engine.boot(0)?;
+        engine.boot_immediately()?;
         Ok(engine)
     }
 
@@ -283,6 +308,7 @@ impl KiloxEngine {
             runtime,
             mixer,
             renderer,
+            boot_budget: DEFAULT_BOOT_BUDGET,
             frame_budget: DEFAULT_FRAME_BUDGET,
             sample_rate_hz,
             audio_players: Vec::new(),
@@ -291,32 +317,82 @@ impl KiloxEngine {
         })
     }
 
-    /// Runs the constructor and the first AMS activation. Call this after configuring the host.
-    pub fn boot(&mut self, dt_nanos: u64) -> Result<(), FfiError> {
+    fn boot_immediately(&mut self) -> Result<(), FfiError> {
+        match self.boot(0)? {
+            RunStatus::Complete => Ok(()),
+            RunStatus::BudgetExhausted => Err(FfiError::BootIncomplete),
+            RunStatus::Quiescent | RunStatus::Paused => Err(FfiError::BootWaiting),
+        }
+    }
+
+    /// Runs startup after host configuration, advancing virtual time once by `dt_nanos`.
+    ///
+    /// The constructor and first AMS activation each have their own startup budget.
+    /// Call again after a budget stop or when the host can advance time for a waiting
+    /// guest. Ordinary frame stepping becomes available once startup is complete.
+    pub fn boot(&mut self, dt_nanos: u64) -> Result<RunStatus, FfiError> {
         if self.boot_phase == BootPhase::Ready {
-            return Ok(());
+            return Ok(RunStatus::Complete);
         }
-        self.runtime
-            .drive(dt_nanos, DEFAULT_BOOT_BUDGET)
-            .map_err(FfiError::Midlet)?;
-        if self.runtime.pending_operation().is_some() {
-            return Err(FfiError::BootIncomplete);
-        }
+        self.flush_audio_failures()?;
+        let mut status = self.run_slices(dt_nanos, self.boot_budget, true)?;
         if self.boot_phase == BootPhase::Construct
+            && status == RunStatus::Complete
             && self.runtime.state() == Some(MidletState::Paused)
         {
             self.runtime.request_start().map_err(FfiError::Midlet)?;
             self.boot_phase = BootPhase::Start;
-            self.runtime
-                .run(DEFAULT_BOOT_BUDGET)
-                .map_err(FfiError::Midlet)?;
-            if self.runtime.pending_operation().is_some() {
-                return Err(FfiError::BootIncomplete);
-            }
+            status = self.run_slices(0, self.boot_budget, true)?;
         }
-        self.boot_phase = BootPhase::Ready;
         self.sync_audio()?;
-        Ok(())
+        if status == RunStatus::Complete {
+            self.boot_phase = BootPhase::Ready;
+        }
+        Ok(status)
+    }
+
+    /// Sets the instruction budget per startup hook per [`Self::boot`] call, at least one step.
+    pub fn set_boot_budget(&mut self, budget: usize) {
+        self.boot_budget = budget.max(1);
+    }
+
+    fn run_slices(
+        &mut self,
+        elapsed_nanos: u64,
+        mut budget: usize,
+        stop_after_hook: bool,
+    ) -> Result<RunStatus, FfiError> {
+        let mut slice = budget.min(MAX_RUN_STEPS);
+        // Drive once so further slices see the same clock and input frontier.
+        let mut stop = self
+            .runtime
+            .drive(elapsed_nanos, slice)
+            .map_err(FfiError::Midlet)?;
+        loop {
+            let status = match stop {
+                SchedulerRunStop::Complete => RunStatus::Complete,
+                SchedulerRunStop::Quiescent => RunStatus::Quiescent,
+                SchedulerRunStop::Paused => return Ok(RunStatus::Paused),
+                SchedulerRunStop::BudgetExhausted => RunStatus::BudgetExhausted,
+                SchedulerRunStop::HostPrecondition(error) => {
+                    return Err(FfiError::HostPrecondition(error))
+                }
+                SchedulerRunStop::ExecutionFailed(error) => {
+                    return Err(FfiError::Midlet(MidletError::Fault(
+                        MidletFault::Execution(error),
+                    )));
+                }
+            };
+            if stop_after_hook && self.runtime.pending_operation().is_none() {
+                return Ok(RunStatus::Complete);
+            }
+            budget -= slice;
+            if status != RunStatus::BudgetExhausted || budget == 0 {
+                return Ok(status);
+            }
+            slice = budget.min(MAX_RUN_STEPS);
+            stop = self.runtime.run(slice).map_err(FfiError::Midlet)?;
+        }
     }
 
     /// Installs the policy for guest `platformRequest` calls, including during startup.
@@ -391,20 +467,17 @@ impl KiloxEngine {
         Ok(())
     }
 
-    /// Advances the virtual clock by `dt_nanos`, executes one bounded frame slice,
+    /// Advances the virtual clock by `dt_nanos`, runs within the frame budget,
     /// and synchronizes active audio voices into the software mixer.
     pub fn step_frame(&mut self, dt_nanos: u64) -> Result<FrameStep, FfiError> {
         self.check_booted()?;
         self.flush_audio_failures()?;
-        if self.runtime.state() != Some(MidletState::Destroyed) {
-            self.runtime
-                .drive(dt_nanos, self.frame_budget)
-                .map_err(FfiError::Midlet)?;
-        }
+        let execution = self.run_slices(dt_nanos, self.frame_budget, false)?;
         let has_active_audio = self.sync_audio()?;
         let (width, height) = self.framebuffer_dimensions();
         Ok(FrameStep {
             state: EngineState::from(self.runtime.state()),
+            execution,
             width,
             height,
             has_active_audio,

@@ -40,7 +40,7 @@ def soundfont():
     )
 
 
-def pack(fixtures, classes, stem, names, resources=()):
+def pack(fixtures, classes, stem, names, resources=(), support=()):
     manifest = [
         "Manifest-Version: 1.0",
         "MIDlet-Name: Embedding Tests",
@@ -54,7 +54,7 @@ def pack(fixtures, classes, stem, names, resources=()):
     ]
     with ZipFile(fixtures / f"{stem}-48_0.jar", "w", allowZip64=False) as jar:
         entries = [("META-INF/MANIFEST.MF", "\r\n".join(manifest).encode("ascii"))]
-        for name in names:
+        for name in [*names, *support]:
             data = (classes / f"{name}.class").read_bytes()
             if data[:8] != bytes.fromhex("cafebabe00000030"):
                 raise ValueError(f"{name} must use class-file version 48.0")
@@ -71,4 +71,8 @@ if __name__ == "__main__":
     # Format 0, 96 ticks per quarter, A4 on, off after a quarter, then end.
     midi = bytes.fromhex("4d546864000000060000000100604d54726b0000000c009045606080450000ff2f00")
     pack(fixtures, classes, "embedding-config", ["EmbeddingConfigMidlet"], [("note.mid", midi)])
+    pack(
+        fixtures, classes, "embedding-budget",
+        ["EmbeddingBudgetMidlet", "EmbeddingBudgetFaultMidlet"], support=["EmbeddingBudgetCanvas"],
+    )
     (fixtures / "embedding-sine.sf2").write_bytes(soundfont())

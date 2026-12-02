@@ -124,7 +124,7 @@ fn host_configuration_is_installed_before_constructor_and_start() {
         storage.load().unwrap().as_deref(),
         Some(committed.as_slice())
     );
-    engine.boot(0).unwrap();
+    assert_eq!(engine.boot(0).unwrap(), RunStatus::Complete);
     let mut desktop = open();
     desktop.set_device_profile(profile);
     desktop.set_platform_request_policy(StartupPolicy);
@@ -182,6 +182,109 @@ fn host_configuration_is_installed_before_constructor_and_start() {
         engine.acknowledge_platform_request(request.sequence, true),
         Ok(Some(request))
     );
+}
+
+mod budgets {
+    use super::*;
+    use kilox::session::MidletOperation;
+
+    const JAR: &[u8] = include_bytes!("../../../tests/fixtures/embedding-budget-48_0.jar");
+    const CLASS: &[u8] = b"EmbeddingBudgetMidlet";
+    const SUM: i32 = 71_994_000;
+
+    fn open() -> KiloxEngine {
+        KiloxEngine::prepare_runtime(JAR, None, 1, 16, 24, EngineConfig::default()).unwrap()
+    }
+
+    #[test]
+    fn startup_resumes_after_budget_wait_and_emulator_pause() {
+        let mut engine = open();
+        engine.set_boot_budget(MAX_RUN_STEPS);
+        engine.pause();
+        assert_eq!(engine.boot(1_000_000).unwrap(), RunStatus::Paused);
+        engine.resume();
+
+        assert_eq!(engine.boot(0).unwrap(), RunStatus::BudgetExhausted);
+        assert_eq!(
+            engine.runtime.pending_operation(),
+            Some(MidletOperation::Construct)
+        );
+        assert_eq!(int_field(&engine.runtime, CLASS, b"constructed"), 0);
+
+        assert_eq!(engine.boot(0).unwrap(), RunStatus::BudgetExhausted);
+        assert_eq!(
+            engine.runtime.pending_operation(),
+            Some(MidletOperation::Start)
+        );
+        assert_eq!(int_field(&engine.runtime, CLASS, b"constructed"), SUM);
+        assert_eq!(int_field(&engine.runtime, CLASS, b"startWork"), 0);
+        assert!(matches!(engine.step_frame(0), Err(FfiError::NotBooted)));
+
+        assert_eq!(engine.boot(0).unwrap(), RunStatus::Quiescent);
+        assert_eq!(int_field(&engine.runtime, CLASS, b"workerRuns"), 1);
+        assert_eq!(int_field(&engine.runtime, CLASS, b"awake"), 0);
+        assert_eq!(engine.boot(9_999_999).unwrap(), RunStatus::Quiescent);
+        assert_eq!(engine.boot(1).unwrap(), RunStatus::Complete);
+        assert_eq!(engine.boot(500_000_000).unwrap(), RunStatus::Complete);
+        assert_eq!(engine.runtime.session().timeline().now_nanos(), 10_000_000);
+        assert_eq!(int_field(&engine.runtime, CLASS, b"awake"), 1);
+        assert_eq!(int_field(&engine.runtime, CLASS, b"startCalls"), 1);
+    }
+
+    #[test]
+    fn large_budgets_complete_multiple_slices_and_keep_frame_time_and_audio_aligned() {
+        let mut engine = open();
+        assert_eq!(engine.boot(2_000_000).unwrap(), RunStatus::Quiescent);
+        assert_eq!(int_field(&engine.runtime, CLASS, b"constructed"), SUM);
+        assert_eq!(int_field(&engine.runtime, CLASS, b"startWork"), SUM);
+        assert_eq!(engine.runtime.session().timeline().now_nanos(), 2_000_000);
+        assert_eq!(engine.boot(10_000_000).unwrap(), RunStatus::Complete);
+        assert!(engine.step_frame(0).unwrap().has_active_audio);
+        assert_eq!(engine.framebuffer_argb()[0], 0xff11_2233);
+
+        engine.set_frame_budget(MAX_RUN_STEPS);
+        engine.send_key(i32::from(b'1'), true).unwrap();
+        let step = engine.step_frame(5_000_000).unwrap();
+        assert_eq!(step.execution, RunStatus::BudgetExhausted);
+        assert!(engine.runtime.is_painting());
+        assert_eq!(engine.framebuffer_argb()[0], 0xff11_2233);
+        assert_eq!(int_field(&engine.runtime, CLASS, b"painted"), 0);
+        assert_eq!(engine.runtime.session().timeline().now_nanos(), 17_000_000);
+
+        engine.set_frame_budget(4 * MAX_RUN_STEPS);
+        engine.send_key(i32::from(b'2'), true).unwrap();
+        let step = engine.step_frame(10_000_000).unwrap();
+        assert_ne!(step.execution, RunStatus::BudgetExhausted);
+        assert_eq!(engine.framebuffer_argb()[0], 0xff77_8899);
+        assert_eq!(int_field(&engine.runtime, CLASS, b"painted"), SUM);
+        assert_eq!(engine.runtime.session().timeline().now_nanos(), 27_000_000);
+        let voice = engine.runtime.session().playing_audio().next().unwrap();
+        assert_eq!(
+            voice.frame as u64,
+            15 * u64::from(voice.sample_rate_hz) / 1000
+        );
+        let mut pcm = [0; 512];
+        engine.pull_audio_pcm(&mut pcm);
+        assert!(pcm.iter().any(|&sample| sample != 0));
+        assert!(!engine.step_frame(100_000_000).unwrap().has_active_audio);
+        engine.pull_audio_pcm(&mut pcm);
+        assert!(pcm.iter().all(|&sample| sample == 0));
+    }
+
+    #[test]
+    fn startup_distinguishes_guest_execution_failure_from_waiting() {
+        assert!(matches!(
+            KiloxEngine::create_runtime(JAR, None, 16, 24),
+            Err(FfiError::BootWaiting)
+        ));
+        let mut config = EngineConfig::default();
+        config.limits.heap.array_bytes = 1024;
+        let mut engine = KiloxEngine::prepare_runtime(JAR, None, 2, 16, 24, config).unwrap();
+        assert!(
+            matches!(engine.boot(0), Err(FfiError::Midlet(MidletError::Fault(MidletFault::Execution(failure))))
+            if failure.reason == ExecutionError::ArrayLimitExceeded)
+        );
+    }
 }
 
 #[test]
