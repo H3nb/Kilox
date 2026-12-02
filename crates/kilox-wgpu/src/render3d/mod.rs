@@ -91,12 +91,25 @@ impl WgpuRenderer3d {
         queue: wgpu::Queue,
         scale: u32,
     ) -> Result<Self, RenderError3d> {
+        Self::with_screen_scale_and_device_lost_handler(device, queue, scale, |_, _| {})
+    }
+
+    /// Installs a single loss callback when a host shares this renderer's device.
+    pub fn with_screen_scale_and_device_lost_handler(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        scale: u32,
+        notify_host: impl Fn(wgpu::DeviceLostReason, String) + Send + 'static,
+    ) -> Result<Self, RenderError3d> {
         if scale == 0 {
             return Err(RenderError3d::InvalidDimensions);
         }
         let lost = Arc::new(AtomicBool::new(false));
         let notify = Arc::clone(&lost);
-        device.set_device_lost_callback(move |_, _| notify.store(true, Ordering::Release));
+        device.set_device_lost_callback(move |reason, message| {
+            notify.store(true, Ordering::Release);
+            notify_host(reason, message);
+        });
         let gpu = Gpu {
             device,
             queue,

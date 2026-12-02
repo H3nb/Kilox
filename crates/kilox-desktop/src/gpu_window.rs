@@ -28,10 +28,10 @@ use winit::{
 
 use crate::{
     audio::DesktopAudio,
-    config::{Filter, RunConfig, Shader},
+    config::{Filter, Renderer, RunConfig, Shader},
     runner::{
-        dispatch_keyboard, drive_window_frame, enqueue_pointer, format_runtime_error,
-        print_guest_stderr, update_wall_clock,
+        boot_with_log, dispatch_keyboard, drive_window_frame, enqueue_pointer,
+        format_runtime_error, print_guest_stderr, update_wall_clock,
     },
     runtime_log::RuntimeLog,
 };
@@ -145,7 +145,7 @@ impl App<'_> {
                     .create_window(attributes)
                     .map_err(WindowError::Window)?,
             );
-            let surface = WindowSurface::new(
+            let (surface, renderer) = WindowSurface::new_with_renderer(
                 event_loop,
                 &window,
                 FrameOptions {
@@ -159,7 +159,13 @@ impl App<'_> {
                         Shader::Crt => Effect::Crt,
                     },
                 },
+                (config.renderer_3d == Renderer::Gpu).then(|| config.scale_3d.unwrap_or(1)),
             )?;
+            if let Some(renderer) = renderer {
+                self.runtime.set_renderer_3d(Box::new(renderer));
+                boot_with_log(self.runtime, config, self.log).map_err(WindowError::Guest)?;
+            }
+
             self.window = Some((window, surface));
         }
         update_wall_clock(self.runtime);

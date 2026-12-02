@@ -8,7 +8,7 @@ use std::{
 use kilox::surface::Surface;
 use kilox_wgpu::{
     create_instance_with, request_device, supports_format, wgpu, Effect, PresentationError,
-    Presenter, Sampling, Viewport,
+    Presenter, Sampling, Viewport, WgpuRenderer3d,
 };
 use winit::{dpi::PhysicalSize, event_loop::ActiveEventLoop, window::Window};
 
@@ -19,6 +19,7 @@ pub(crate) enum SurfaceError {
     Validation(wgpu::Error),
     Acquire,
     DeviceLost(String),
+    Renderer3d(String),
     Presentation(PresentationError),
 }
 
@@ -33,6 +34,7 @@ impl fmt::Display for SurfaceError {
             Self::Acquire => f.write_str("GPU window surface rejected frame acquisition"),
             Self::DeviceLost(reason) => write!(f, "GPU presentation device lost: {reason}"),
             Self::Presentation(err) => err.fmt(f),
+            Self::Renderer3d(err) => f.write_str(err),
         }
     }
 }
@@ -63,11 +65,12 @@ pub(super) struct WindowSurface {
 }
 
 impl WindowSurface {
-    pub fn new(
+    pub fn new_with_renderer(
         event_loop: &ActiveEventLoop,
         window: &Arc<Window>,
         options: FrameOptions,
-    ) -> Result<Self, SurfaceError> {
+        scale: Option<u32>,
+    ) -> Result<(Self, Option<WgpuRenderer3d>), SurfaceError> {
         let descriptor = wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
             event_loop.owned_display_handle(),
         ));
@@ -78,9 +81,26 @@ impl WindowSurface {
         let (adapter, device, queue) =
             pollster::block_on(request_device(&instance, Some(&surface)))?;
         let (lost_sender, device_lost) = mpsc::channel();
-        device.set_device_lost_callback(move |reason, message| {
+        let on_lost = move |reason, message| {
             let _ = lost_sender.send(format!("{reason:?}: {message}"));
-        });
+        };
+        let renderer = if let Some(scale) = scale {
+            let renderer = WgpuRenderer3d::with_screen_scale_and_device_lost_handler(
+                device.clone(),
+                queue.clone(),
+                scale,
+                on_lost,
+            )
+            .map_err(|err| {
+                SurfaceError::Renderer3d(format!("GPU 3D initialization failed: {err}"))
+            })?;
+            crate::gpu_3d::check_scale(&renderer, options.logical, scale)
+                .map_err(SurfaceError::Renderer3d)?;
+            Some(renderer)
+        } else {
+            device.set_device_lost_callback(on_lost);
+            None
+        };
         let info = adapter.get_info();
         eprintln!(
             "GPU presentation adapter: {} ({:?})",
@@ -98,7 +118,7 @@ impl WindowSurface {
             viewport: None,
         };
         result.resize(window.inner_size())?;
-        Ok(result)
+        Ok((result, renderer))
     }
 
     pub fn viewport(&self) -> Option<Viewport> {
@@ -285,7 +305,7 @@ mod tests {
                 );
                 let initial = window.inner_size();
                 let logical = (240, 320);
-                let mut surface = WindowSurface::new(
+                let (mut surface, renderer) = WindowSurface::new_with_renderer(
                     event_loop,
                     &window,
                     FrameOptions {
@@ -293,8 +313,48 @@ mod tests {
                         sampling: Sampling::Nearest,
                         effect: Effect::Crt,
                     },
+                    Some(2),
                 )
                 .unwrap();
+                use kilox::host::{Clear3d, Point, Rect, RenderTarget3d, Renderer3d, Viewport3d};
+                let mut renderer = renderer.unwrap();
+                let screen = RenderTarget3d::Screen {
+                    width: logical.0,
+                    height: logical.1,
+                };
+                let clip = Rect {
+                    origin: Point { x: 0, y: 0 },
+                    width: logical.0,
+                    height: logical.1,
+                };
+                renderer.begin_target(screen, clip, false, None).unwrap();
+                renderer
+                    .clear(
+                        Clear3d {
+                            color: Some(0xff3a7b42),
+                            ..Default::default()
+                        },
+                        Viewport3d::full(logical.0, logical.1),
+                        None,
+                    )
+                    .unwrap();
+                renderer.end_target(screen, None).unwrap();
+                let color = renderer.screen_color_attachment().unwrap();
+                assert_eq!((color.width(), color.height()), (480, 640));
+                let viewport = surface.viewport().unwrap();
+                let swapchain = surface.surface.as_ref().unwrap();
+                let texture = match swapchain.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(texture)
+                    | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+                    error => panic!("could not acquire test window frame: {error:?}"),
+                };
+                let view = texture.texture.create_view(&Default::default());
+                let (_, presenter) = surface.presenter.as_mut().unwrap();
+                pollster::block_on(presenter.render_texture(color, &view, viewport)).unwrap();
+                drop(view);
+                window.pre_present_notify();
+                texture.present();
+                assert_eq!(renderer.transfer_stats().color_readbacks, 0);
                 let frame = Surface::new(logical.0, logical.1, 0xff3a7b42).unwrap();
                 surface.draw(&window, &frame).unwrap();
                 surface.resize(PhysicalSize::new(0, 0)).unwrap();

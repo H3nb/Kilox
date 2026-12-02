@@ -60,7 +60,10 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
         .map_err(|err| format!("invalid logical screen dimensions: {err}"))?;
 
     let mut runtime = open_runtime(&jar_bytes, jad_bytes.as_deref(), config, logical_surface)?;
-    if config.renderer_3d == Renderer::Gpu {
+    let shared_gpu = config.renderer_3d == Renderer::Gpu
+        && config.renderer == Renderer::Gpu
+        && config.smoke_ticks.is_none();
+    if config.renderer_3d == Renderer::Gpu && !shared_gpu {
         #[cfg(feature = "wgpu")]
         crate::gpu_3d::install(&mut runtime, config.scale_3d.unwrap_or(1))?;
         #[cfg(not(feature = "wgpu"))]
@@ -69,9 +72,9 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     runtime.set_device_profile(config.device_profile);
     runtime.set_aac_playback_supported(true);
     save::attach_record_slot(&mut runtime, config);
-    let boot = boot_midlet(&mut runtime, config.step_budget);
-    log.snapshot(&runtime, "startup");
-    boot?;
+    if !shared_gpu {
+        boot_with_log(&mut runtime, config, log)?;
+    }
 
     let result = if let Some(ticks) = config.smoke_ticks {
         run_smoke(&mut runtime, config, ticks, log)
@@ -114,6 +117,16 @@ fn open_runtime(
     };
 
     result.map_err(|err| format_load_error(&err, jar_bytes, config))
+}
+
+pub(crate) fn boot_with_log(
+    runtime: &mut MidletRuntime,
+    config: &RunConfig,
+    log: &mut RuntimeLog,
+) -> Result<(), String> {
+    let boot = boot_midlet(runtime, config.step_budget);
+    log.snapshot(runtime, "startup");
+    boot
 }
 
 fn boot_midlet(runtime: &mut MidletRuntime, budget: usize) -> Result<(), String> {

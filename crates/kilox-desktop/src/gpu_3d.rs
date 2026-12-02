@@ -11,7 +11,21 @@ pub(super) fn install(runtime: &mut MidletRuntime, scale: u32) -> Result<(), Str
         .map_err(|err| format!("GPU 3D initialization failed: {err}"))?;
     let renderer = WgpuRenderer3d::with_screen_scale(device, queue, scale)
         .map_err(|err| format!("GPU 3D renderer initialization failed: {err}"))?;
-    let (width, height) = runtime.session().surface().dimensions();
+    check_scale(&renderer, runtime.session().surface().dimensions(), scale)?;
+    let info = adapter.get_info();
+    eprintln!(
+        "GPU 3D: {} ({:?}), {scale}x internal scale",
+        info.name, info.backend
+    );
+    runtime.set_renderer_3d(Box::new(renderer));
+    Ok(())
+}
+
+pub(super) fn check_scale(
+    renderer: &WgpuRenderer3d,
+    (width, height): (u32, u32),
+    scale: u32,
+) -> Result<(), String> {
     let max = renderer
         .max_screen_scale((width, height), true)
         .map_err(|err| format!("GPU 3D screen {width}x{height}: {err}"))?;
@@ -20,12 +34,6 @@ pub(super) fn install(runtime: &mut MidletRuntime, scale: u32) -> Result<(), Str
             "--3d-scale {scale} exceeds maximum {max} for {width}x{height} with color and depth"
         ));
     }
-    let info = adapter.get_info();
-    eprintln!(
-        "GPU 3D: {} ({:?}), {scale}x internal scale",
-        info.name, info.backend
-    );
-    runtime.set_renderer_3d(Box::new(renderer));
     Ok(())
 }
 
@@ -94,30 +102,37 @@ mod tests {
     }
 
     #[test]
-    fn lit_m3g_guest_matches_software_pixels() {
-        let Some(gpu) = renderer() else { return };
+    fn m3g_offscreen_texture_reuse_matches_software_at_1x_and_4x() {
         let fixture = include_bytes!("../../../tests/fixtures/m3g-immediate.jar");
         let class = b"m3gprobe/M3gImmediateProof";
         let software = run_fixture(fixture, class, (64, 64), None);
-        let hardware = run_fixture(fixture, class, (64, 64), Some(gpu));
-        for field in [
-            b"rendered".as_slice(),
-            b"afterSet",
-            b"afterTarget",
-            b"projectiveTexture",
-            b"clipped",
-        ] {
-            let expected = image_field(&software, field);
-            let actual = image_field(&hardware, field);
-            assert_eq!(actual.dimensions(), expected.dimensions());
-            for (i, (&a, &b)) in actual.pixels().iter().zip(expected.pixels()).enumerate() {
-                assert_pixel(a, b, field, i);
+        for scale in [1, 4] {
+            let Some(gpu) = renderer_at_scale(scale) else {
+                return;
+            };
+            let hardware = run_fixture(fixture, class, (64, 64), Some(gpu));
+            for field in [
+                b"rendered".as_slice(),
+                b"afterSet",
+                b"afterTarget",
+                b"projectiveTexture",
+                b"clipped",
+            ] {
+                let expected = image_field(&software, field);
+                let actual = image_field(&hardware, field);
+                assert_eq!(actual.dimensions(), expected.dimensions());
+                for (i, (&a, &b)) in actual.pixels().iter().zip(expected.pixels()).enumerate() {
+                    assert_pixel(a, b, field, i);
+                }
+            }
+            for (field, argb) in [
+                (b"rendered".as_slice(), 0xfff0_1414),
+                (b"afterSet", 0xff14_f014),
+                (b"afterTarget", 0xff14_14f0),
+            ] {
+                assert_eq!(image_field(&hardware, field).pixels()[32 * 64 + 32], argb);
             }
         }
-        assert_eq!(
-            image_field(&hardware, b"rendered").pixels()[32 * 64 + 32],
-            0xfff0_1414
-        );
     }
 
     #[test]
