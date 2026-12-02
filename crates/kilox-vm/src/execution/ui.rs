@@ -2677,6 +2677,12 @@ impl SchedulerMachine {
             graphics: None,
             delivery: None,
         });
+        // Visibility lifecycle callbacks (`sizeChanged`, `showNotify`, `hideNotify`)
+        // must complete promptly before background worker threads observe a
+        // half-transitioned `Canvas.isShown()` state.
+        if matches!(kind, 0 | 1 | 5) {
+            self.promote_ready_context(context);
+        }
         Ok(())
     }
 }

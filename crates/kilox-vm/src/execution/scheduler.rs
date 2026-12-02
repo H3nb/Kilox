@@ -1496,6 +1496,8 @@ impl SchedulerMachine {
                         | SchedulerStep::ReturnedVoid { .. }
                         | SchedulerStep::Uncaught { .. }
                         | SchedulerStep::GarbageCollected { .. }
+                        | SchedulerStep::TimerBlocked { .. }
+                        | SchedulerStep::MonitorBlocked { .. }
                 ) || matches!(
                     next_op,
                     Some(
@@ -1827,16 +1829,38 @@ impl SchedulerMachine {
         self.select_next();
     }
 
+    /// Preempts the currently selected thread so a newly spawned urgent UI
+    /// lifecycle callback (such as `sizeChanged`, `showNotify`, or `hideNotify`)
+    /// completes its visibility transition before background threads observe
+    /// intermediate `isShown()` state.
+    pub(super) fn promote_ready_context(&mut self, id: u64) {
+        if self.selected == Some(id) {
+            return;
+        }
+        let Some(pos) = self.ready.iter().position(|&queued| queued == id) else {
+            return;
+        };
+        self.ready.remove(pos);
+        if let Some(previous) = self.selected.replace(id) {
+            self.ready.push_front(previous);
+        }
+        self.priority_skips.remove(&id);
+        self.remaining_quantum = self.quantum;
+    }
+
     pub(super) fn select_next(&mut self) {
-        self.selected = if self.ready.len() > 1 && java_thread::has_priorities(&self.engine.program)
-        {
-            // The active LCDUI callback and startup before the first Canvas
-            // get the same scheduling opportunity as the highest guest priority.
-            let display_context = self.engine.ui.as_ref().and_then(|ui| {
-                ui.active
-                    .map(|active| active.context)
-                    .or_else(|| self.initial_canvas_startup(ui))
-            });
+        // The active LCDUI callback and startup before the first Canvas
+        // get the same scheduling opportunity as the highest guest priority,
+        // even when the MIDlet never calls Thread.setPriority.
+        let display_context = self.engine.ui.as_ref().and_then(|ui| {
+            ui.active
+                .map(|active| active.context)
+                .or_else(|| self.initial_canvas_startup(ui))
+        });
+        let use_priority = self.ready.len() > 1
+            && (java_thread::has_priorities(&self.engine.program)
+                || display_context.is_some_and(|id| self.ready.contains(&id)));
+        self.selected = if use_priority {
             let index = self
                 .ready
                 .iter()

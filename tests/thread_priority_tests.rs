@@ -187,3 +187,46 @@ MIDlet-1: Starvation Test, , PriorityStarvationMidlet\n\n";
     assert_eq!(vm.run(30_000).unwrap(), SchedulerRunStop::Complete);
     assert_field(&vm, b"normProgress", 42);
 }
+
+#[test]
+fn canvas_worker_thread_observes_is_shown_after_show_notify() {
+    let manifest = b"Manifest-Version: 1.0\n\
+MIDlet-Name: Canvas Shown Worker Test\n\
+MIDlet-Version: 1.0\n\
+MIDlet-Vendor: Kilox Tests\n\
+MicroEdition-Configuration: CLDC-1.1\n\
+MicroEdition-Profile: MIDP-2.1\n\
+MIDlet-1: Shown Worker Test, , CanvasShownWorkerMidlet\n\n";
+    let entries: &[(&str, &[u8])] = &[
+        ("META-INF/MANIFEST.MF", manifest),
+        (
+            "CanvasShownWorkerMidlet.class",
+            include_bytes!("fixtures/compiled/CanvasShownWorkerMidlet.class"),
+        ),
+        (
+            "ShownCheckCanvas.class",
+            include_bytes!("fixtures/compiled/ShownCheckCanvas.class"),
+        ),
+    ];
+    let mut zip = rawzip::ZipArchiveWriter::new(Vec::new());
+    for &(name, data) in entries {
+        let (entry, config) = zip.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(data).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = zip.finish().unwrap();
+    let mut vm =
+        MidletRuntime::new_from_package(&suite, None, 1, Surface::new(2, 2, 0xff00_0000).unwrap())
+            .unwrap();
+    assert_eq!(vm.run(256).unwrap(), SchedulerRunStop::Complete);
+    vm.request_start().unwrap();
+    assert_eq!(vm.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    assert_eq!(vm.state(), Some(MidletState::Active));
+    assert_field(&vm, b"sizeChangedBeforeRun", 1);
+    assert_field(&vm, b"showNotifyBeforeRun", 1);
+    assert_field(&vm, b"shownOnFirstRun", 1);
+    assert_field(&vm, b"paintCount", 1);
+    assert_eq!(vm.session().surface().pixels(), &[0xff00_ff00; 4]);
+}
