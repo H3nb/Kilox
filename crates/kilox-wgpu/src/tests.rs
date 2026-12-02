@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use kilox_host::Point;
 
 use super::{render3d::block_on, *};
 
-pub(crate) fn test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+pub(crate) fn test_device() -> Option<(MutexGuard<'static, ()>, wgpu::Device, wgpu::Queue)> {
+    // Parallel adapters can exhaust the driver's GPU allocations even for
+    // small targets. Keep each test's device alive under the same guard.
+    static DEVICE_TEST: Mutex<()> = Mutex::new(());
+    let serial = DEVICE_TEST.lock().unwrap_or_else(PoisonError::into_inner);
     let instance = create_instance().expect("wgpu built with a backend on this test platform");
     let (adapter, device, queue) = match block_on(request_device(&instance, None)) {
         Ok(device) => device,
@@ -30,7 +34,7 @@ pub(crate) fn test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         "offscreen adapter: {} ({:?}, {:?})",
         info.name, info.backend, info.device_type
     );
-    Some((device, queue))
+    Some((serial, device, queue))
 }
 
 fn target(
@@ -152,7 +156,7 @@ fn no_adapter_is_a_typed_error() {
 
 #[test]
 fn offscreen_formats_filter_effect_resize_and_validation() {
-    let Some((device, queue)) = test_device() else {
+    let Some((_serial, device, queue)) = test_device() else {
         return;
     };
     use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba8Unorm, Rgba8UnormSrgb};
@@ -283,7 +287,7 @@ fn offscreen_formats_filter_effect_resize_and_validation() {
 #[test]
 #[ignore = "local presentation timing"]
 fn offscreen_submission_cost() {
-    let Some((device, queue)) = test_device() else {
+    let Some((_serial, device, queue)) = test_device() else {
         return;
     };
     const FRAMES: usize = 120;

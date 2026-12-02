@@ -41,7 +41,7 @@ cargo test --locked -p kilox-host -p kilox-graphics -p kilox-3d -p kilox-audio -
 cargo test --locked --test classlib_runtime_tests --test surface_tests --test presentation_tests --test session_tests
 ```
 
-Desktop defaults to `--renderer software` and `--3d software`. `--renderer gpu` selects GPU presentation and supports `--filter nearest|linear` and `--shader none|crt`. GPU presentation letterboxes the completed logical framebuffer and maps mouse and touch input to guest coordinates. `--3d gpu` independently selects the initial GPU 3D subset and works with either window renderer or `--smoke-ticks`. Use `--3d software` for guests that need lighting, fog, multiple texture units, toon shading, polygon offset, points or lines. `--dump-ppm` saves the logical framebuffer.
+Desktop defaults to `--renderer software` and `--3d software`. `--renderer gpu` selects GPU presentation and supports `--filter nearest|linear` and `--shader none|crt`. GPU presentation letterboxes the completed logical framebuffer and maps mouse and touch input to guest coordinates. `--3d gpu` independently selects logical-resolution fixed-function GPU 3D and works with either window renderer or `--smoke-ticks`. `--dump-ppm` saves the logical framebuffer.
 
 ## Documentation
 

@@ -28,9 +28,10 @@ const VIEW: Viewport3d = Viewport3d {
     max_depth: 1.,
 };
 
-fn renderer() -> Option<WgpuRenderer3d> {
-    let (device, queue) = crate::tests::test_device()?;
-    Some(WgpuRenderer3d::new(device, queue).expect("compile fixed-function GPU shaders"))
+fn renderer() -> Option<(std::sync::MutexGuard<'static, ()>, WgpuRenderer3d)> {
+    let (serial, device, queue) = crate::tests::test_device()?;
+    let renderer = WgpuRenderer3d::new(device, queue).expect("compile fixed-function GPU shaders");
+    Some((serial, renderer))
 }
 
 fn quad(positions: &[[f32; 3]], color: [u8; 4]) -> DrawBatch3d<'_> {
@@ -52,7 +53,7 @@ fn positions(z: f32) -> [[f32; 3]; 4] {
 
 #[test]
 fn shared_fixed_function_pixels() {
-    if let Some(mut gpu) = renderer() {
+    if let Some((_serial, mut gpu)) = renderer() {
         fixed_function::geometry(&mut gpu);
         fixed_function::lines(&mut gpu);
         fixed_function::fragments(&mut gpu);
@@ -66,7 +67,9 @@ fn shared_fixed_function_pixels() {
 
 #[test]
 fn bound_color_and_depth_stay_on_the_gpu_across_draw_calls() {
-    let Some(mut gpu) = renderer() else { return };
+    let Some((_serial, mut gpu)) = renderer() else {
+        return;
+    };
     let mut framebuffer = Surface::new(8, 8, 0x1234_5678).unwrap();
     let mut immediate = Surface::new(8, 8, 0xff11_2233).unwrap();
     let mut depth = [0.5f32.to_bits(); 56];
@@ -160,7 +163,9 @@ fn bound_color_and_depth_stay_on_the_gpu_across_draw_calls() {
 
 #[test]
 fn background_border_and_repeat_keep_clear_alpha_and_logical_origin() {
-    let Some(mut gpu) = renderer() else { return };
+    let Some((_serial, mut gpu)) = renderer() else {
+        return;
+    };
     let mut bg = Surface::new(2, 2, 0).unwrap();
     bg.pixels_mut()
         .copy_from_slice(&[0x12ff_0000, 0x3400_ff00, 0x5600_00ff, 0x78ff_ffff]);
@@ -202,7 +207,9 @@ fn background_border_and_repeat_keep_clear_alpha_and_logical_origin() {
 
 #[test]
 fn indexed_fan_reverse_depth_and_texture_retention() {
-    let Some(mut gpu) = renderer() else { return };
+    let Some((_serial, mut gpu)) = renderer() else {
+        return;
+    };
     let mut dst = Surface::new(8, 8, 0xff00_0000).unwrap();
     let key = TextureKey {
         id: TextureId::Gles { levels: 9 },
@@ -293,7 +300,9 @@ fn indexed_fan_reverse_depth_and_texture_retention() {
 
 #[test]
 fn gpu_validation_and_device_loss_return_typed_errors() {
-    let Some(mut gpu) = renderer() else { return };
+    let Some((_serial, mut gpu)) = renderer() else {
+        return;
+    };
     let p = positions(0.);
     let triangle = quad(&p, [255; 4]);
     let base = PipelineState3d {
@@ -324,7 +333,9 @@ fn gpu_validation_and_device_loss_return_typed_errors() {
 fn uniform_state_and_offset_values_reuse_pipelines() {
     use kilox_host::{FogMode, FogState, Light3d, ShadingMode};
 
-    let Some(mut gpu) = renderer() else { return };
+    let Some((_serial, mut gpu)) = renderer() else {
+        return;
+    };
     let vertices = positions(0.);
     let triangle = quad(&vertices, [255, 0, 0, 255]);
     let key = TextureKey {

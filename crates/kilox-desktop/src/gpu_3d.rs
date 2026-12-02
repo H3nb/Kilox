@@ -20,7 +20,8 @@ pub(super) fn install(runtime: &mut MidletRuntime) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use kilox::{
-        execution::SchedulerRunStop,
+        archive::PackageArchive,
+        execution::{last_runtime_error_detail, SchedulerRunStop, Value},
         session::{MidletLimits, MidletRuntime},
         surface::Surface,
     };
@@ -28,8 +29,7 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn clean_room_midlet_pixels_match_software_across_scheduler_slices() {
+    fn renderer() -> Option<WgpuRenderer3d> {
         let instance = create_instance().expect("test build has a native backend");
         let (adapter, device, queue) = match pollster::block_on(request_device(&instance, None)) {
             Ok(gpu) => gpu,
@@ -41,7 +41,7 @@ mod tests {
                     }))
                 else {
                     eprintln!("skipped guest GPU test: no hardware or software adapter ({error})");
-                    return;
+                    return None;
                 };
                 let (device, queue) =
                     pollster::block_on(adapter.request_device(&Default::default()))
@@ -55,7 +55,12 @@ mod tests {
             "guest GPU adapter: {} ({:?}, {:?})",
             info.name, info.backend, info.device_type
         );
-        let gpu = WgpuRenderer3d::new(device, queue).expect("initialize GPU 3D");
+        Some(WgpuRenderer3d::new(device, queue).expect("initialize GPU 3D"))
+    }
+
+    #[test]
+    fn clean_room_midlet_pixels_match_software_across_scheduler_slices() {
+        let Some(gpu) = renderer() else { return };
         let software = run_guest(None);
         let rendered = run_guest(Some(gpu));
         assert_eq!(rendered, software);
@@ -70,19 +75,180 @@ mod tests {
         assert_eq!(pixel(18, 18), 0xffa0_2080);
     }
 
-    fn run_guest(gpu: Option<WgpuRenderer3d>) -> Surface {
+    #[test]
+    fn lit_m3g_guest_matches_software_pixels() {
+        let Some(gpu) = renderer() else { return };
+        let fixture = include_bytes!("../../../tests/fixtures/m3g-immediate.jar");
+        let class = b"m3gprobe/M3gImmediateProof";
+        let software = run_fixture(fixture, class, (64, 64), None);
+        let hardware = run_fixture(fixture, class, (64, 64), Some(gpu));
+        for field in [
+            b"rendered".as_slice(),
+            b"afterSet",
+            b"afterTarget",
+            b"projectiveTexture",
+            b"clipped",
+        ] {
+            let expected = image_field(&software, field);
+            let actual = image_field(&hardware, field);
+            assert_eq!(actual.dimensions(), expected.dimensions());
+            for (i, (&a, &b)) in actual.pixels().iter().zip(expected.pixels()).enumerate() {
+                assert_pixel(a, b, field, i);
+            }
+        }
+        assert_eq!(
+            image_field(&hardware, b"rendered").pixels()[32 * 64 + 32],
+            0xfff0_1414
+        );
+    }
+
+    #[test]
+    fn gles_guest_readback_matches_software_pixels() {
+        let Some(gpu) = renderer() else { return };
+        let fixture = probe_package(
+            include_bytes!("../../../tests/fixtures/gles-effects.jar"),
+            "GlesEffectsProbe.class",
+            include_bytes!("../../../tests/fixtures/compiled/GlesEffectsProbe.class"),
+        );
+        let software = run_fixture(fixture, b"GlesEffectsProbe", (16, 16), None);
+        let hardware = run_fixture(fixture, b"GlesEffectsProbe", (16, 16), Some(gpu));
+        for name in [
+            b"alphaRejected".as_slice(),
+            b"alphaAccepted",
+            b"linearFogPixel",
+            b"exp2FogPixel",
+            b"coplanarWithoutOffset",
+            b"coplanarWithOffset",
+            b"cullBoth",
+        ] {
+            assert_pixel(field(&hardware, name), field(&software, name), name, 0);
+        }
+        for flag in [
+            b"done".as_slice(),
+            b"viewportLimit",
+            b"invalidBlend",
+            b"packedRead",
+            b"selfCopy",
+        ] {
+            assert_eq!(field(&hardware, flag), 1, "{flag:?}");
+        }
+        assert_eq!(field(&hardware, b"glError"), 0);
+    }
+
+    #[test]
+    fn mascot_guest_pixels_match_software() {
+        let Some(gpu) = renderer() else { return };
+        let fixture = probe_package(
+            include_bytes!("../../../tests/fixtures/mascot-primitives.jar"),
+            "MascotPrimitiveProbe.class",
+            include_bytes!("../../../tests/fixtures/compiled/MascotPrimitiveProbe.class"),
+        );
+        let software = run_fixture(fixture, b"MascotPrimitiveProbe", (16, 16), None);
+        let hardware = run_fixture(fixture, b"MascotPrimitiveProbe", (16, 16), Some(gpu));
+        for name in [
+            b"transparent".as_slice(),
+            b"topRight",
+            b"bottomLeft",
+            b"bottomRight",
+            b"clipped",
+            b"nearest",
+            b"commandPixel",
+            b"commandLayout",
+            b"figureLeft",
+            b"figureRight",
+            b"figureImmediate",
+            b"optionalPrimitiveTexture",
+            b"perspectiveUp",
+        ] {
+            assert_pixel(field(&hardware, name), field(&software, name), name, 0);
+        }
+        assert_eq!(field(&hardware, b"stage"), 2);
+        assert_eq!(field(&hardware, b"outsideCommand"), 1);
+    }
+
+    fn probe_package(jar: &'static [u8], name: &str, class: &[u8]) -> &'static [u8] {
+        let archive = PackageArchive::open(jar).unwrap();
+        assert_eq!(
+            archive.read(name).unwrap().as_deref(),
+            Some(class),
+            "refresh {name} in its GPU fixture JAR"
+        );
+        jar
+    }
+
+    fn assert_pixel(actual: u32, expected: u32, field: &[u8], index: usize) {
+        let same = actual
+            .to_be_bytes()
+            .into_iter()
+            .zip(expected.to_be_bytes())
+            .all(|(a, b)| a.abs_diff(b) <= 1);
+        assert!(
+            same,
+            "{} pixel {index} {actual:08x} != {expected:08x}",
+            String::from_utf8_lossy(field)
+        );
+    }
+
+    fn field(runtime: &MidletRuntime, name: &[u8]) -> u32 {
+        match runtime.session().scheduler().static_field(name, b"I") {
+            Some(Value::Int(value)) => value as u32,
+            value => panic!("missing test field {name:?}: {value:?}"),
+        }
+    }
+
+    fn image_field<'a>(runtime: &'a MidletRuntime, name: &[u8]) -> &'a Surface {
+        let scheduler = runtime.session().scheduler();
+        let image = scheduler
+            .static_object_field(name, b"Ljavax/microedition/lcdui/Image;")
+            .expect("guest rendered its offscreen image");
+        scheduler.image(image).unwrap().surface()
+    }
+
+    fn runtime(
+        fixture: &[u8],
+        class: &[u8],
+        size: (u32, u32),
+        gpu: Option<WgpuRenderer3d>,
+    ) -> MidletRuntime {
         let mut runtime = MidletRuntime::new_with_limits(
-            include_bytes!("../../../tests/fixtures/m3g-gpu-subset.jar"),
-            b"m3gprobe/GpuSubsetProof",
-            Surface::new(32, 32, 0xff00_0000).unwrap(),
+            fixture,
+            class,
+            Surface::new(size.0, size.1, 0xff00_0000).unwrap(),
             MidletLimits::frontend_defaults(),
         )
         .unwrap();
         if let Some(gpu) = gpu {
             runtime.set_renderer_3d(Box::new(gpu));
         }
-        assert_eq!(runtime.run(500), Ok(SchedulerRunStop::Complete));
+        assert_eq!(runtime.run(2_000), Ok(SchedulerRunStop::Complete));
         runtime.request_start().unwrap();
+        runtime
+    }
+
+    fn run_fixture(
+        fixture: &[u8],
+        class: &[u8],
+        size: (u32, u32),
+        gpu: Option<WgpuRenderer3d>,
+    ) -> MidletRuntime {
+        let mut runtime = runtime(fixture, class, size, gpu);
+        for _ in 0..10 {
+            match runtime.drive(5_000_000, 100_000) {
+                Ok(SchedulerRunStop::Complete) => return runtime,
+                Ok(SchedulerRunStop::Quiescent | SchedulerRunStop::BudgetExhausted) => {}
+                other => panic!("guest stopped: {other:?} {:?}", last_runtime_error_detail()),
+            }
+        }
+        panic!("guest did not complete");
+    }
+
+    fn run_guest(gpu: Option<WgpuRenderer3d>) -> Surface {
+        let mut runtime = runtime(
+            include_bytes!("../../../tests/fixtures/m3g-gpu-subset.jar"),
+            b"m3gprobe/GpuSubsetProof",
+            (32, 32),
+            gpu,
+        );
         let mut slices = 0;
         loop {
             match runtime.run(31).expect("execute original 3D guest") {
@@ -93,10 +259,6 @@ mod tests {
             assert!(slices < 2000, "guest blocked");
         }
         assert!(slices > 1, "guest ran across scheduler slices");
-        let scheduler = runtime.session().scheduler();
-        let image = scheduler
-            .static_object_field(b"rendered", b"Ljavax/microedition/lcdui/Image;")
-            .expect("guest rendered its offscreen image");
-        scheduler.image(image).unwrap().surface().clone()
+        image_field(&runtime, b"rendered").clone()
     }
 }
