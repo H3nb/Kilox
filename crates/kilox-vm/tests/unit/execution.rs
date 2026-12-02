@@ -2410,7 +2410,7 @@ fn expanded_heap_byte_arrays_share_the_existing_payload_budget() {
         EXPANDED_MIDLET_HEAP_OBJECT_RECORDS,
     );
     assert_eq!(
-        vm.allocate_array(ClassId::CharArray, MAX_ARRAY_ELEMENTS + 1),
+        vm.allocate_array(ClassId::CharArray, MAX_ARRAY_PAYLOAD_BYTES / 2 + 1),
         Err(ExecutionError::ArrayLimitExceeded)
     );
     let length = 1_738_360;
@@ -2432,7 +2432,7 @@ fn char_record_budget_is_checked_before_reading_or_allocating_its_payload() {
     let features = HeapFeatures::of(&program);
     for (length, used, expected) in [
         (
-            MAX_ARRAY_ELEMENTS as u32 + 1,
+            (MAX_ARRAY_PAYLOAD_BYTES / 2) as u32 + 1,
             0,
             CheckpointError::InputTooLarge,
         ),
@@ -2546,7 +2546,7 @@ fn array_record_decode_checks_budget_and_metadata_before_payload_allocation() {
             CheckpointError::InvalidEncoding,
         ),
         (
-            record(9, 1, MAX_ARRAY_ELEMENTS as u32 + 1, &[], 0),
+            record(9, 1, (MAX_ARRAY_PAYLOAD_BYTES / 4) as u32 + 1, &[], 0),
             true,
             0,
             CheckpointError::InputTooLarge,

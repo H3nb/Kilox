@@ -11,7 +11,7 @@ pub enum MidletHeapProfile {
     Legacy,
     /// A 256-record heap.
     Expanded,
-    /// Compatibility preset for larger MIDlets. Hosts can override its budgets.
+    /// Compatibility preset for larger MIDlets, with a 32 MiB array budget.
     Large,
 }
 
@@ -50,7 +50,10 @@ impl From<MidletHeapProfile> for MidletHeapLimits {
         Self {
             profile,
             object_records: profile.max_object_records(),
-            array_bytes: MAX_ARRAY_PAYLOAD_BYTES,
+            array_bytes: match profile {
+                MidletHeapProfile::Large => 32 * 1024 * 1024,
+                _ => MAX_ARRAY_PAYLOAD_BYTES,
+            },
             image_bytes: match profile {
                 MidletHeapProfile::Large => 8 * 1024 * 1024,
                 _ => 4 * 1024 * 1024,

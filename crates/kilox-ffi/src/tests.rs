@@ -92,6 +92,7 @@ fn host_configuration_is_installed_before_constructor_and_start() {
         ..EngineConfig::default()
     };
     assert_eq!(config.limits.heap, MidletHeapProfile::Large.into());
+    assert_eq!(config.limits.heap.array_bytes, 32 * 1024 * 1024);
     assert_eq!(
         config.limits.archive,
         MidletLimits::frontend_defaults().archive

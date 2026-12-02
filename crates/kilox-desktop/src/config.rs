@@ -49,7 +49,7 @@ pub fn usage() -> &'static str {
        --device <profile> Device properties: k800i | generic (default: k800i)\n\
        --heap <profile>     Heap profile: legacy | expanded | large (default: large)\n\
        --heap-objects <N>   Override simultaneous heap object records\n\
-       --heap-array-mib <N> Override aggregate array payload budget in MiB\n\
+       --heap-array-mib <N> Override aggregate array payload budget (large default: 32 MiB)\n\
        --heap-image-mib <N> Override decoded image payload budget in MiB\n\
        --heap-fields <N>    Override aggregate user-instance field slots\n\
        --jar-mib <N>        JAR input size limit in MiB (default: 64)\n\
@@ -352,6 +352,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(generic.device_profile, DeviceProfile::Generic);
+        assert_eq!(generic.limits.heap.array_bytes, 32 * MIB);
         assert_eq!(generic.log_path, None);
         assert_eq!(cfg.save_dir, Some(PathBuf::from("saves/demo")));
         assert!(!cfg.no_save);

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{CheckpointError, ExecutionError, SchedulerRunStop, Value},
+    execution::{CheckpointError, SchedulerRunStop, SchedulerTerminalOutcome, Value},
     session::{
-        HeadlessSession, MidletError, MidletFault, MidletHeapProfile, MidletRuntime, MidletState,
-        SessionError,
+        HeadlessSession, MidletError, MidletFault, MidletHeapProfile, MidletLimits, MidletRuntime,
+        MidletState, SessionError,
     },
     surface::Surface,
 };
@@ -342,8 +342,17 @@ fn large_midlet_heap_keeps_the_expanded_byte_array_budget() {
 }
 
 #[test]
-fn legacy_midlet_heap_rejects_the_same_large_guest_array() {
-    let mut vm = heap_profile_runtime(MidletHeapProfile::Legacy);
+fn explicit_array_budget_rejects_the_same_large_guest_array() {
+    let mut limits = MidletLimits::from(MidletHeapProfile::Legacy);
+    limits.heap.array_bytes = 1024 * 1024;
+    let mut vm = MidletRuntime::new_from_package_with_limits(
+        large_suite(),
+        None,
+        2,
+        Surface::new(1, 1, 0).unwrap(),
+        limits,
+    )
+    .unwrap();
     assert_eq!(vm.run(4_096).unwrap(), SchedulerRunStop::Complete);
     vm.request_start().unwrap();
     let mut failure = None;
@@ -356,11 +365,19 @@ fn legacy_midlet_heap_rejects_the_same_large_guest_array() {
             }
         }
     }
-    assert!(matches!(
-        failure,
-        Some(MidletError::Fault(MidletFault::Execution(failure)))
-            if failure.reason == ExecutionError::ArrayLimitExceeded
-    ));
+    let Some(MidletError::Fault(MidletFault::UnsupportedException(exception))) = failure else {
+        panic!("expected guest exhaustion, got {failure:?}");
+    };
+    let scheduler = vm.session().scheduler();
+    let thread = scheduler.thread_id_at(0).unwrap();
+    assert_eq!(
+        scheduler.thread_terminal_outcome(thread),
+        Some(SchedulerTerminalOutcome::Uncaught(exception))
+    );
+    assert_eq!(
+        scheduler.object_class_name(scheduler.thread_uncaught_exception(thread).unwrap()),
+        Some(b"java/lang/OutOfMemoryError".as_slice())
+    );
     assert_eq!(int_field(&vm, ARRAY_MIDLET, b"phase"), 0);
 }
 

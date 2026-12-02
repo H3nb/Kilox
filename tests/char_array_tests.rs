@@ -175,7 +175,7 @@ fn char_checkpoint_profiles_preserve_frames_and_reject_downgrades_atomically() {
             assert_eq!(positions.len(), 1, "known big-endian first char record");
             let mut oversized = image.clone();
             oversized[positions[0] + 5..positions[0] + 9]
-                .copy_from_slice(&1048577u32.to_be_bytes());
+                .copy_from_slice(&(2_097_152u32 + 1).to_be_bytes());
             rechecksum_core(&mut oversized);
             assert_eq!(
                 target.restore_checkpoint(&oversized),
