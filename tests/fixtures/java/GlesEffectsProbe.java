@@ -14,6 +14,11 @@ public final class GlesEffectsProbe extends MIDlet {
     static int exp2FogPixel;
     static int coplanarWithoutOffset;
     static int coplanarWithOffset;
+    static int cullBoth;
+    static int viewportLimit;
+    static int invalidBlend;
+    static int packedRead;
+    static int selfCopy;
     static int glError;
 
     private static int readCenter(GL11 gl, ByteBuffer buf) {
@@ -110,6 +115,52 @@ public final class GlesEffectsProbe extends MIDlet {
         gl.glDrawArrays(GL11.GL_TRIANGLE_FAN, 0, 4);
         coplanarWithOffset = readCenter(gl, px);
         gl.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
+
+        gl.glDisable(GL11.GL_DEPTH_TEST);
+        gl.glEnable(GL11.GL_CULL_FACE);
+        gl.glCullFace(GL11.GL_FRONT_AND_BACK);
+        gl.glColor4f(0, 0, 1, 1);
+        gl.glDrawArrays(GL11.GL_TRIANGLE_FAN, 0, 4);
+        cullBoth = readCenter(gl, px);
+        gl.glDisable(GL11.GL_CULL_FACE);
+
+        int[] dims = new int[2];
+        int[] viewport = new int[4];
+        gl.glGetIntegerv(GL11.GL_MAX_VIEWPORT_DIMS, dims, 0);
+        gl.glViewport(0, 0, Integer.MAX_VALUE, Integer.MAX_VALUE);
+        gl.glGetIntegerv(GL11.GL_VIEWPORT, viewport, 0);
+        if (viewport[2] == dims[0] && viewport[3] == dims[1]) viewportLimit = 1;
+        gl.glViewport(0, 0, 16, 16);
+
+        gl.glBlendFunc(GL11.GL_ONE, GL11.GL_ZERO);
+        gl.glBlendFunc(GL11.GL_SRC_COLOR, GL11.GL_ZERO);
+        int srcError = gl.glGetError();
+        gl.glBlendFunc(GL11.GL_ONE, GL11.GL_DST_COLOR);
+        int dstError = gl.glGetError();
+        gl.glEnable(GL11.GL_BLEND);
+        gl.glColor4f(0.5f, 0.5f, 0.5f, 1);
+        gl.glDrawArrays(GL11.GL_TRIANGLE_FAN, 0, 4);
+        if (srcError == GL11.GL_INVALID_ENUM && dstError == GL11.GL_INVALID_ENUM
+                && readCenter(gl, px) == 0xff808080) invalidBlend = 1;
+        gl.glDisable(GL11.GL_BLEND);
+
+        // Clear ignores viewport but honors scissor in EGL's bottom-left coordinates.
+        gl.glClearColor(1, 0, 0, 1);
+        gl.glViewport(5, 5, 1, 1);
+        gl.glEnable(GL11.GL_SCISSOR_TEST);
+        gl.glScissor(0, 0, 1, 1);
+        gl.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        gl.glDisable(GL11.GL_SCISSOR_TEST);
+        ByteBuffer packed = ByteBuffer.allocateDirect(16);
+        for (int i = 0; i < 16; i++) packed.put(i, (byte) 0x77);
+        packed.position(2);
+        gl.glReadPixels(-1, -1, 2, 2, GL11.GL_RGB, GL11.GL_UNSIGNED_BYTE, packed);
+        if (packed.position() == 2 && packed.get(8) == 0x77 && packed.get(9) == 0x77
+                && (packed.get(13) & 0xff) == 255 && packed.get(14) == 0 && packed.get(15) == 0) {
+            packedRead = 1;
+        }
+        if (egl.eglCopyBuffers(display, surface, image.getGraphics())
+                && readCenter(gl, px) == 0xff808080) selfCopy = 1;
 
         glError = gl.glGetError();
         done = 1;

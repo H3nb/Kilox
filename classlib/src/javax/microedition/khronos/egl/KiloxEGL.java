@@ -262,7 +262,7 @@ final class KiloxEGL implements EGL11 {
         read.owner = thread;
         c.draw = draw;
         c.read = read;
-        c.gl.bind(thread, draw.target, draw.depth, draw.width, draw.height, read.target, read.width, read.height);
+        c.gl.bind(thread, draw.target, draw.depth, draw.width, draw.height, read.target);
         currents.put(thread, c);
         return true;
     }

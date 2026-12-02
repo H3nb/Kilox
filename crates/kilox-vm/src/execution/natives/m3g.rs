@@ -31,7 +31,7 @@ pub(in crate::execution) struct M3gRuntime {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<[u8; 4]>,
-    uvs: [Vec<[f32; 2]>; MAX_TEX_UNITS],
+    uvs: [Vec<[f32; 3]>; MAX_TEX_UNITS],
     indices: Vec<u16>,
 }
 
@@ -733,6 +733,7 @@ fn draw_batch_with_runtime(
         let scale = f(fb + 20);
         let bias_u = f(fb + 21);
         let bias_v = f(fb + 22);
+        let bias_r = f(fb + 23);
         if comp_size == 1 && ub != Value::Null {
             let src = byte_array_slice(machine, ub)?;
             if src.len() >= vertex_count * comp_count {
@@ -742,6 +743,11 @@ fn draw_batch_with_runtime(
                     rt.uvs[u].push([
                         f32::from(src[o]) * scale + bias_u,
                         f32::from(src[o + 1]) * scale + bias_v,
+                        if comp_count == 3 {
+                            f32::from(src[o + 2]) * scale + bias_r
+                        } else {
+                            0.0
+                        },
                     ]);
                 }
                 has_uv[u] = true;
@@ -755,6 +761,11 @@ fn draw_batch_with_runtime(
                     rt.uvs[u].push([
                         f32::from(src[o]) * scale + bias_u,
                         f32::from(src[o + 1]) * scale + bias_v,
+                        if comp_count == 3 {
+                            f32::from(src[o + 2]) * scale + bias_r
+                        } else {
+                            0.0
+                        },
                     ]);
                 }
                 has_uv[u] = true;
@@ -788,8 +799,8 @@ fn draw_batch_with_runtime(
         colors: has_colors.then_some(rt.colors.as_slice()),
         default_color,
         tex_coords: [
-            has_uv[0].then_some(kilox_host::TextureCoords3d::Uv(&rt.uvs[0])),
-            has_uv[1].then_some(kilox_host::TextureCoords3d::Uv(&rt.uvs[1])),
+            has_uv[0].then_some(kilox_host::TextureCoords3d::Uvr(&rt.uvs[0])),
+            has_uv[1].then_some(kilox_host::TextureCoords3d::Uvr(&rt.uvs[1])),
         ],
         indices: Some(&rt.indices),
     };

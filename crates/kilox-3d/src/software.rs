@@ -419,15 +419,21 @@ fn draw_batch(
                             *dst = coords;
                             continue;
                         }
-                        Some(TextureCoords3d::Uv(coords)) => {
+                        Some(TextureCoords3d::Uvr(coords)) => {
                             coords.get(i).copied().unwrap_or_default()
                         }
-                        None => [0.0, 0.0],
+                        Some(TextureCoords3d::Uv(coords)) => {
+                            let [s, t] = coords.get(i).copied().unwrap_or_default();
+                            [s, t, 0.0]
+                        }
+                        _ => [0.0, 0.0, 0.0],
                     },
-                    TexGenMode::SphereMap => sphere_map_uv(eye_normal),
+                    TexGenMode::SphereMap => {
+                        let [s, t] = sphere_map_uv(eye_normal);
+                        [s, t, 0.0]
+                    }
                 };
-                let [s, t] = transform_uv(&unit_state.matrix, uv);
-                *dst = [s, t, 1.0];
+                *dst = transform_uv(&unit_state.matrix, uv);
             }
         }
 
@@ -626,11 +632,10 @@ fn emit_triangle(
             Winding::Ccw => is_ccw,
             Winding::Cw => !is_ccw,
         };
-        let culled = match state.cull_mode {
-            CullMode::None => false,
-            CullMode::Back => !is_front,
-            CullMode::Front => is_front,
-        };
+        let culled = matches!(
+            (state.cull_mode, is_front),
+            (CullMode::Back, false) | (CullMode::Front, true) | (CullMode::Both, _)
+        );
         if culled {
             continue;
         }

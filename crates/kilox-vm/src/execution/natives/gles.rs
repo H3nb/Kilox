@@ -367,10 +367,12 @@ fn pipeline(
         },
         cull_mode: if flags & 4 == 0 {
             CullMode::None
-        } else if state[10] == 0x0404 {
-            CullMode::Front
         } else {
-            CullMode::Back
+            match state[10] {
+                0x0404 => CullMode::Front,
+                0x0408 => CullMode::Both,
+                _ => CullMode::Back,
+            }
         },
         front_face: if state[11] == 0x0900 {
             Winding::Cw

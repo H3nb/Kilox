@@ -100,6 +100,8 @@ fn assert_rendered(runtime: &MidletRuntime) {
     for (field, color) in [
         (b"afterSet".as_slice(), 0xff14_f014),
         (b"afterTarget", 0xff14_14f0),
+        // s=0.8, r=1, q=1+r. Projected s=0.4 lies in the first texel.
+        (b"projectiveTexture", 0xffff_0000),
     ] {
         let handle = scheduler
             .static_object_field(field, b"Ljavax/microedition/lcdui/Image;")

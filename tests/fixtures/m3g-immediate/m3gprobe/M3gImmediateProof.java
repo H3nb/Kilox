@@ -25,6 +25,7 @@ public class M3gImmediateProof extends MIDlet {
     public static Image clipped;
     public static Image afterSet;
     public static Image afterTarget;
+    public static Image projectiveTexture;
     public static int viewportOk;
     public static int propsOk;
     public static int transformOk;
@@ -170,6 +171,15 @@ public class M3gImmediateProof extends MIDlet {
         g3d.clear(updated);
         g3d.releaseTarget();
         afterTarget = renderTexture(g3d, nearVb, strip, nearApp);
+
+        VertexArray coords3 = new VertexArray(4, 3, 1);
+        coords3.set(0, 4, new byte[] { 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1 });
+        nearVb.setTexCoords(0, coords3, 0.5f, new float[] { 0.8f, 0.0f, 0.5f });
+        tex.setImage(new Image2D(Image2D.RGB, 2, 1, new byte[] { -1, 0, 0, 0, 0, -1 }));
+        Transform projective = new Transform();
+        projective.set(new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1 });
+        tex.setTransform(projective);
+        projectiveTexture = renderTexture(g3d, nearVb, strip, nearApp);
 
         // Also test direct Image2D offscreen target clear + release.
         Image2D off = new Image2D(Image2D.RGB, 8, 8);

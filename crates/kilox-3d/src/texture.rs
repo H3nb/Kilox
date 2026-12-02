@@ -135,15 +135,16 @@ impl CachedTexture {
         } else {
             0.0
         };
-        if lod <= mag_threshold || !lod.is_finite() {
+        if lod <= mag_threshold || lod.is_nan() {
             return sample(0, unit.mag_filter == FilterMode::Linear);
         }
         let lod = lod.min((self.levels.len() - 1) as f32);
         match unit.min_filter {
             FilterMode::Nearest => sample(0, false),
             FilterMode::Linear => sample(0, true),
-            FilterMode::NearestMipmapNearest => sample(lod.round() as usize, false),
-            FilterMode::LinearMipmapNearest => sample(lod.round() as usize, true),
+            // ES 1.1 equation 3.19 selects the lower level at an exact tie.
+            FilterMode::NearestMipmapNearest => sample((lod - 0.5).ceil() as usize, false),
+            FilterMode::LinearMipmapNearest => sample((lod - 0.5).ceil() as usize, true),
             FilterMode::NearestMipmapLinear | FilterMode::LinearMipmapLinear => {
                 let linear = unit.min_filter == FilterMode::LinearMipmapLinear;
                 let low = lod as usize;
@@ -287,14 +288,10 @@ fn sample_linear(level: &MipLevel, u: f32, v: f32, wrap_s: WrapMode, wrap_t: Wra
     ]
 }
 
-/// Applies the texture unit's 4x4 texture matrix to a `(u, v)` coordinate pair.
-pub(crate) fn transform_uv(matrix: &[f32; 16], uv: [f32; 2]) -> [f32; 2] {
-    let out = mat4_mul_vec4(matrix, [uv[0], uv[1], 0.0, 1.0]);
-    if out[3].abs() > 1e-12 && out[3] != 1.0 {
-        [out[0] / out[3], out[1] / out[3]]
-    } else {
-        [out[0], out[1]]
-    }
+/// Keeps the texture Q until after interpolation and clipping.
+pub(crate) fn transform_uv(matrix: &[f32; 16], [s, t, r]: [f32; 3]) -> [f32; 3] {
+    let [s, t, _, q] = mat4_mul_vec4(matrix, [s, t, r, 1.0]);
+    [s, t, q]
 }
 
 /// Computes Mascot Capsule Micro3D v3 spherical environment-map texture coordinates
@@ -382,6 +379,34 @@ pub(crate) fn apply_tex_env(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearest_mipmap_selects_the_lower_level_at_half_integer_lod() {
+        let key = TextureKey {
+            id: kilox_host::TextureId::Gles { levels: 1 },
+            version: 0,
+        };
+        let mut unit = TextureUnitState::new(key);
+        unit.min_filter = FilterMode::NearestMipmapNearest;
+        let texture = CachedTexture {
+            key,
+            format: TextureFormat3d::Rgba32,
+            levels: vec![
+                MipLevel {
+                    width: 2,
+                    height: 1,
+                    rgba: vec![[255, 0, 0, 255]; 2],
+                },
+                MipLevel {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![[0, 0, 255, 255]],
+                },
+            ],
+        };
+        assert_eq!(texture.sample(0.25, 0.5, &unit, 0.5), [1., 0., 0., 1.]);
+        assert_eq!(texture.sample(0.25, 0.5, &unit, 0.51), [0., 0., 1., 1.]);
+    }
 
     #[test]
     fn tex_env_respects_texture_format_channel_rules() {

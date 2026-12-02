@@ -86,7 +86,11 @@ abstract class GlesState implements GL11 {
         raster[slot + 3] = h;
     }
 
-    public final void glViewport(int x, int y, int w, int h) { rectangle(0, x, y, w, h); }
+    private static final int MAX_VIEWPORT_DIMENSION = 1024;
+
+    public final void glViewport(int x, int y, int w, int h) {
+        rectangle(0, x, y, Math.min(w, MAX_VIEWPORT_DIMENSION), Math.min(h, MAX_VIEWPORT_DIMENSION));
+    }
     public final void glScissor(int x, int y, int w, int h) { rectangle(4, x, y, w, h); }
 
     static float fixed(int value) { return value / 65536.0f; }
@@ -208,7 +212,9 @@ abstract class GlesState implements GL11 {
         return f == GL_ZERO || f == GL_ONE || f >= GL_SRC_COLOR && f <= GL_SRC_ALPHA_SATURATE;
     }
     public final void glBlendFunc(int s, int d) {
-        if (!blendFactor(s) || !blendFactor(d) || d == GL_SRC_ALPHA_SATURATE) {
+        if (!blendFactor(s) || !blendFactor(d)
+                || s == GL_SRC_COLOR || s == GL_ONE_MINUS_SRC_COLOR
+                || d == GL_DST_COLOR || d == GL_ONE_MINUS_DST_COLOR || d == GL_SRC_ALPHA_SATURATE) {
             fail(GL_INVALID_ENUM);
             return;
         }
@@ -258,7 +264,7 @@ abstract class GlesState implements GL11 {
         switch (name) {
             case GL_VIEWPORT: System.arraycopy(raster, 0, query, 0, 4); return 4;
             case GL_SCISSOR_BOX: System.arraycopy(raster, 4, query, 0, 4); return 4;
-            case GL_MAX_VIEWPORT_DIMS: query[0] = 1024; query[1] = 1024; return 2;
+            case GL_MAX_VIEWPORT_DIMS: query[0] = MAX_VIEWPORT_DIMENSION; query[1] = MAX_VIEWPORT_DIMENSION; return 2;
             case GL_MAX_LIGHTS: query[0] = 8; break;
             case GL_MATRIX_MODE: query[0] = mode; break;
             case GL_PACK_ALIGNMENT: query[0] = packAlignment; break;

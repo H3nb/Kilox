@@ -725,7 +725,7 @@ public class Graphics3D {
                 stateFloats[fBase + 20] = vertices.texScale[u];
                 stateFloats[fBase + 21] = vertices.texBias[u][0];
                 stateFloats[fBase + 22] = vertices.texBias[u][1];
-                stateFloats[fBase + 23] = 0.0f;
+                stateFloats[fBase + 23] = vertices.texBias[u][2];
             } else {
                 stateInts[iBase] = 0;
             }

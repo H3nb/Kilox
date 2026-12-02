@@ -219,9 +219,15 @@ pub enum TexGenMode {
 
 /// Vertex texture coordinates in the form used by each guest API.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum TextureCoords3d<'a> {
+    /// Untransformed `(s, t)`, with r=0 and q=1.
     Uv(&'a [[f32; 2]]),
+    /// Untransformed `(s, t, r)`, with q=1.
+    Uvr(&'a [[f32; 3]]),
+    /// Already transformed `(s, t, q)`, divided by q after interpolation.
     Projective(&'a [[f32; 3]]),
+    /// Already transformed constant `(s, t, q)`.
     Constant([f32; 3]),
 }
 
@@ -256,11 +262,14 @@ impl TextureUnitState {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CullMode {
     #[default]
     None,
     Back,
     Front,
+    /// OpenGL ES FRONT_AND_BACK. Points and lines remain unaffected.
+    Both,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

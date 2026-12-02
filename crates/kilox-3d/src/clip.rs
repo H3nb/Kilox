@@ -3,8 +3,6 @@
 
 use kilox_host::MAX_TEX_UNITS;
 
-const CLIP_W_EPSILON: f32 = 1e-6;
-
 /// Clip-space vertex carrying interpolated attributes prior to perspective division.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ClipVertex {
@@ -18,41 +16,8 @@ pub(crate) struct ClipVertex {
     pub tex_coords: [[f32; 3]; MAX_TEX_UNITS],
 }
 
-impl ClipVertex {
-    pub fn lerp(a: &Self, b: &Self, t: f32) -> Self {
-        let tex_coords = std::array::from_fn(|unit| {
-            std::array::from_fn(|c| {
-                a.tex_coords[unit][c] + (b.tex_coords[unit][c] - a.tex_coords[unit][c]) * t
-            })
-        });
-        Self {
-            clip: [
-                a.clip[0] + (b.clip[0] - a.clip[0]) * t,
-                a.clip[1] + (b.clip[1] - a.clip[1]) * t,
-                a.clip[2] + (b.clip[2] - a.clip[2]) * t,
-                a.clip[3] + (b.clip[3] - a.clip[3]) * t,
-            ],
-            eye_depth: a.eye_depth + (b.eye_depth - a.eye_depth) * t,
-            color: lerp4(a.color, b.color, t),
-            back_color: lerp4(a.back_color, b.back_color, t),
-            tex_coords,
-        }
-    }
-}
-
-#[inline]
-fn lerp4(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-        a[3] + (b[3] - a[3]) * t,
-    ]
-}
-
 #[derive(Clone, Copy)]
 enum ClipPlane {
-    WPositive,
     Left,
     Right,
     Bottom,
@@ -61,8 +26,7 @@ enum ClipPlane {
     Far,
 }
 
-const ALL_PLANES: [ClipPlane; 7] = [
-    ClipPlane::WPositive,
+const ALL_PLANES: [ClipPlane; 6] = [
     ClipPlane::Near,
     ClipPlane::Far,
     ClipPlane::Left,
@@ -72,10 +36,9 @@ const ALL_PLANES: [ClipPlane; 7] = [
 ];
 
 #[inline]
-fn plane_distance(v: &ClipVertex, plane: ClipPlane) -> f32 {
-    let [x, y, z, w] = v.clip;
+fn plane_distance(v: &ClipVertex, plane: ClipPlane) -> f64 {
+    let [x, y, z, w] = v.clip.map(f64::from);
     match plane {
-        ClipPlane::WPositive => w - CLIP_W_EPSILON,
         ClipPlane::Left => w + x,
         ClipPlane::Right => w - x,
         ClipPlane::Bottom => w + y,
@@ -85,14 +48,32 @@ fn plane_distance(v: &ClipVertex, plane: ClipPlane) -> f32 {
     }
 }
 
+// Use the inside endpoint first so a shared edge gets the same clip point
+// in either winding. Widen the dot products before adding/subtracting.
+fn intersection(inside: ClipVertex, outside: ClipVertex, di: f64, do_: f64) -> ClipVertex {
+    let extent = di - do_;
+    let in_weight = -do_ / extent;
+    let out_weight = di / extent;
+    let blend = |a, b| (f64::from(a) * in_weight + f64::from(b) * out_weight) as f32;
+    ClipVertex {
+        clip: std::array::from_fn(|i| blend(inside.clip[i], outside.clip[i])),
+        eye_depth: blend(inside.eye_depth, outside.eye_depth),
+        color: std::array::from_fn(|i| blend(inside.color[i], outside.color[i])),
+        back_color: std::array::from_fn(|i| blend(inside.back_color[i], outside.back_color[i])),
+        tex_coords: std::array::from_fn(|u| {
+            std::array::from_fn(|i| blend(inside.tex_coords[u][i], outside.tex_coords[u][i]))
+        }),
+    }
+}
+
 /// Returns `true` if a single clip-space point lies completely inside the OpenGL frustum.
 pub(crate) fn point_in_frustum(v: &ClipVertex) -> bool {
     let [x, y, z, w] = v.clip;
-    w >= CLIP_W_EPSILON && x >= -w && x <= w && y >= -w && y <= w && z >= -w && z <= w
+    w.is_finite() && w > 0.0 && x >= -w && x <= w && y >= -w && y <= w && z >= -w && z <= w
 }
 
 /// Fixed-capacity polygon buffer returned by `clip_triangle` (a triangle clipped
-/// against 7 half-spaces produces at most 10 vertices; 12 leaves comfortable slack).
+/// against six half-spaces produces at most nine vertices).
 pub(crate) struct ClippedPolygon {
     vertices: [ClipVertex; 12],
     len: usize,
@@ -104,7 +85,7 @@ impl ClippedPolygon {
     }
 }
 
-/// Clips a triangle against all 6 homogeneous frustum planes plus `w >= eps`.
+/// Clips a triangle against the six homogeneous frustum planes.
 pub(crate) fn clip_triangle(v0: ClipVertex, v1: ClipVertex, v2: ClipVertex) -> ClippedPolygon {
     // Fast path: all vertices strictly inside frustum.
     if point_in_frustum(&v0) && point_in_frustum(&v1) && point_in_frustum(&v2) {
@@ -113,6 +94,16 @@ pub(crate) fn clip_triangle(v0: ClipVertex, v1: ClipVertex, v2: ClipVertex) -> C
         vertices[1] = v1;
         vertices[2] = v2;
         return ClippedPolygon { vertices, len: 3 };
+    }
+
+    if [v0, v1, v2]
+        .iter()
+        .any(|v| !v.clip.iter().all(|x| x.is_finite()))
+    {
+        return ClippedPolygon {
+            vertices: [v0; 12],
+            len: 0,
+        };
     }
 
     // Fast reject: all 3 vertices outside the same frustum plane.
@@ -144,37 +135,24 @@ pub(crate) fn clip_triangle(v0: ClipVertex, v1: ClipVertex, v2: ClipVertex) -> C
         let mut prev = cur[cur_len - 1];
         let mut prev_dist = plane_distance(&prev, plane);
         for &curr in &cur[..cur_len] {
-            let curr_dist = plane_distance(&curr, plane);
-            let prev_in = prev_dist >= 0.0;
-            let curr_in = curr_dist >= 0.0;
-            if curr_in {
-                if !prev_in {
-                    let denom = prev_dist - curr_dist;
-                    let t = if denom.abs() > 1e-12 {
-                        (prev_dist / denom).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    if next_len < next.len() {
-                        next[next_len] = ClipVertex::lerp(&prev, &curr, t);
-                        next_len += 1;
-                    }
-                }
-                if next_len < next.len() {
-                    next[next_len] = curr;
-                    next_len += 1;
-                }
-            } else if prev_in {
-                let denom = prev_dist - curr_dist;
-                let t = if denom.abs() > 1e-12 {
-                    (prev_dist / denom).clamp(0.0, 1.0)
-                } else {
-                    0.0
+            if next_len > next.len() - 2 {
+                // Rounding can disturb convexity at a plane intersection.
+                return ClippedPolygon {
+                    vertices: cur,
+                    len: 0,
                 };
-                if next_len < next.len() {
-                    next[next_len] = ClipVertex::lerp(&prev, &curr, t);
-                    next_len += 1;
-                }
+            }
+            let curr_dist = plane_distance(&curr, plane);
+            if prev_dist < 0.0 && curr_dist > 0.0 {
+                next[next_len] = intersection(curr, prev, curr_dist, prev_dist);
+                next_len += 1;
+            } else if prev_dist > 0.0 && curr_dist < 0.0 {
+                next[next_len] = intersection(prev, curr, prev_dist, curr_dist);
+                next_len += 1;
+            }
+            if curr_dist >= 0.0 {
+                next[next_len] = curr;
+                next_len += 1;
             }
             prev = curr;
             prev_dist = curr_dist;
@@ -183,14 +161,23 @@ pub(crate) fn clip_triangle(v0: ClipVertex, v1: ClipVertex, v2: ClipVertex) -> C
         cur_len = next_len;
     }
 
-    ClippedPolygon {
-        vertices: cur,
-        len: cur_len,
+    // The homogeneous origin has no screen-space position. It cannot add
+    // any projected area to a polygon.
+    let mut len = 0;
+    for i in 0..cur_len {
+        if cur[i].clip[3] > 0.0 {
+            cur[len] = cur[i];
+            len += 1;
+        }
     }
+    ClippedPolygon { vertices: cur, len }
 }
 
 /// Clips a line segment against all homogeneous frustum planes.
 pub(crate) fn clip_line(mut a: ClipVertex, mut b: ClipVertex) -> Option<[ClipVertex; 2]> {
+    if [a, b].iter().any(|v| !v.clip.iter().all(|x| x.is_finite())) {
+        return None;
+    }
     for plane in ALL_PLANES {
         let da = plane_distance(&a, plane);
         let db = plane_distance(&b, plane);
@@ -198,22 +185,18 @@ pub(crate) fn clip_line(mut a: ClipVertex, mut b: ClipVertex) -> Option<[ClipVer
             return None;
         }
         if da < 0.0 {
-            let denom = da - db;
-            let t = if denom.abs() > 1e-12 {
-                (da / denom).clamp(0.0, 1.0)
+            a = if db == 0.0 {
+                b
             } else {
-                0.0
+                intersection(b, a, db, da)
             };
-            a = ClipVertex::lerp(&a, &b, t);
         } else if db < 0.0 {
-            let denom = da - db;
-            let t = if denom.abs() > 1e-12 {
-                (da / denom).clamp(0.0, 1.0)
+            b = if da == 0.0 {
+                a
             } else {
-                0.0
+                intersection(a, b, da, db)
             };
-            b = ClipVertex::lerp(&a, &b, t);
         }
     }
-    Some([a, b])
+    (a.clip[3] > 0.0 && b.clip[3] > 0.0).then_some([a, b])
 }

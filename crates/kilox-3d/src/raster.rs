@@ -18,7 +18,7 @@ pub(crate) struct ScreenVertex {
     pub x: f32,
     pub y: f32,
     pub z: f32,
-    pub inv_w: f32,
+    pub inv_w: f64,
     pub eye_depth: f32,
     pub color: [f32; 4],
     pub tex_coords: [[f32; 3]; MAX_TEX_UNITS],
@@ -26,14 +26,9 @@ pub(crate) struct ScreenVertex {
 
 impl ScreenVertex {
     pub fn from_clip(v: &ClipVertex, viewport: &Viewport3d, use_back_color: bool) -> Self {
-        let inv_w = if v.clip[3].abs() > 1e-12 {
-            1.0 / v.clip[3]
-        } else {
-            1.0
-        };
-        let ndc_x = v.clip[0] * inv_w;
-        let ndc_y = v.clip[1] * inv_w;
-        let ndc_z = v.clip[2] * inv_w;
+        let inv_w = f64::from(v.clip[3]).recip();
+        let [ndc_x, ndc_y, ndc_z] = [v.clip[0], v.clip[1], v.clip[2]]
+            .map(|coordinate| (f64::from(coordinate) * inv_w) as f32);
         let x = viewport.x as f32 + (ndc_x * 0.5 + 0.5) * viewport.width as f32;
         let y = viewport.y as f32 + (0.5 - ndc_y * 0.5) * viewport.height as f32;
         let z =
@@ -127,42 +122,26 @@ pub(crate) fn rasterize_triangle(
             Some((unit_state, tex))
         });
 
-    let projective: [bool; MAX_TEX_UNITS] =
-        std::array::from_fn(|unit| [v0, v1, v2].iter().any(|v| v.tex_coords[unit][2] != 1.0));
-    // Estimate triangle-wide minification from the larger screen-space derivative.
-    let unit_lods: [f32; MAX_TEX_UNITS] = std::array::from_fn(|unit| {
-        let Some((_, tex)) = bound_textures[unit] else {
-            return 0.0;
+    let perspective = state.perspective_correction;
+    let verts = [v0, v1, v2];
+    let projective = std::array::from_fn::<_, MAX_TEX_UNITS, _>(|unit| {
+        verts.iter().any(|vertex| vertex.tex_coords[unit][2] != 1.0)
+    });
+    let inv_w = verts.map(|v| if perspective { v.inv_w } else { 1.0 });
+    let dx = [v2.y - v0.y, v0.y - v1.y].map(|d| f64::from(d) * f64::from(inv_area));
+    let dy = [v0.x - v2.x, v1.x - v0.x].map(|d| f64::from(d) * f64::from(inv_area));
+    let lods: [TextureLod; MAX_TEX_UNITS] = std::array::from_fn(|unit| {
+        let Some((_, texture)) = bound_textures[unit] else {
+            return TextureLod::Fixed(0.0);
         };
-        let base = &tex.levels[0];
-        let [[s0, t0], [s1, t1], [s2, t2]] = [v0, v1, v2].map(|v| {
-            let [s, t, q] = v.tex_coords[unit];
-            let (u, v_coord) = if q.abs() > 1e-12 {
-                (s / q, t / q)
-            } else {
-                (s, t)
-            };
-            [u * base.width as f32, v_coord * base.height as f32]
-        });
-        let x10 = v1.x - v0.x;
-        let y10 = v1.y - v0.y;
-        let x20 = v2.x - v0.x;
-        let y20 = v2.y - v0.y;
-        let derivative_sq = |d10: f32, d20: f32| {
-            let ds = d10 * (s2 - s0) - d20 * (s1 - s0);
-            let dt = d10 * (t2 - t0) - d20 * (t1 - t0);
-            (ds * ds + dt * dt) * inv_area * inv_area
-        };
-        let rho_sq = derivative_sq(x10, x20).max(derivative_sq(y10, y20));
-        if rho_sq > 0.0 && rho_sq.is_finite() {
-            0.5 * rho_sq.log2()
-        } else {
-            0.0
-        }
+        let [a, b, c] =
+            std::array::from_fn(|i| verts[i].tex_coords[unit].map(|v| f64::from(v) * inv_w[i]));
+        let gradient =
+            |[k1, k2]: [f64; 2]| std::array::from_fn(|i| k1 * (b[i] - a[i]) + k2 * (c[i] - a[i]));
+        TextureLod::new(texture, gradient(dx), gradient(dy), a[2])
     });
 
     let stride = target.width as usize;
-    let perspective = state.perspective_correction;
     let start_x = min_x as f32 + 0.5;
     let start_y = min_y as f32 + 0.5;
     let dx0 = v1.y - v2.y;
@@ -203,14 +182,10 @@ pub(crate) fn rasterize_triangle(
                 };
 
                 if depth_passes {
-                    let (w0, w1, w2) = if perspective {
-                        let p0 = b0 * v0.inv_w;
-                        let p1 = b1 * v1.inv_w;
-                        let p2 = b2 * v2.inv_w;
-                        let inv_sum = 1.0 / (p0 + p1 + p2).max(1e-24);
-                        (p0 * inv_sum, p1 * inv_sum, p2 * inv_sum)
+                    let ([w0, w1, w2], inverse_w) = if perspective {
+                        perspective_weights([b0, b1, b2], inv_w)
                     } else {
-                        (b0, b1, b2)
+                        ([b0, b1, b2], 1.0)
                     };
 
                     let mut frag = [
@@ -222,22 +197,22 @@ pub(crate) fn rasterize_triangle(
 
                     for unit in 0..MAX_TEX_UNITS {
                         if let Some((unit_state, tex)) = bound_textures[unit] {
-                            let mut u = w0 * v0.tex_coords[unit][0]
+                            let s = w0 * v0.tex_coords[unit][0]
                                 + w1 * v1.tex_coords[unit][0]
                                 + w2 * v2.tex_coords[unit][0];
-                            let mut v = w0 * v0.tex_coords[unit][1]
+                            let t = w0 * v0.tex_coords[unit][1]
                                 + w1 * v1.tex_coords[unit][1]
                                 + w2 * v2.tex_coords[unit][1];
-                            if projective[unit] {
-                                let q = w0 * v0.tex_coords[unit][2]
+                            let q = if projective[unit] {
+                                w0 * v0.tex_coords[unit][2]
                                     + w1 * v1.tex_coords[unit][2]
-                                    + w2 * v2.tex_coords[unit][2];
-                                if q.abs() > 1e-12 {
-                                    u /= q;
-                                    v /= q;
-                                }
-                            }
-                            let texel = tex.sample(u, v, unit_state, unit_lods[unit]);
+                                    + w2 * v2.tex_coords[unit][2]
+                            } else {
+                                1.0
+                            };
+                            let uv = project_uv([s, t, q]);
+                            let lod = lods[unit].at(uv, f64::from(q) * inverse_w);
+                            let texel = tex.sample(uv[0], uv[1], unit_state, lod);
                             frag = apply_tex_env(
                                 frag,
                                 texel,
@@ -262,6 +237,66 @@ pub(crate) fn rasterize_triangle(
     }
 }
 
+#[inline]
+fn perspective_weights<const N: usize>(barycentric: [f32; N], inv_w: [f64; N]) -> ([f32; N], f64) {
+    let weighted: [f64; N] = std::array::from_fn(|i| f64::from(barycentric[i]) * inv_w[i]);
+    let sum = weighted.iter().sum::<f64>();
+    let inverse = sum.recip();
+    (weighted.map(|weight| (weight * inverse) as f32), sum)
+}
+
+#[inline]
+fn project_uv([s, t, q]: [f32; 3]) -> [f32; 2] {
+    // The API leaves division by zero undefined. Keep a finite sampling path.
+    if q != 1.0 && q.is_finite() && q != 0.0 {
+        [s / q, t / q]
+    } else {
+        [s, t]
+    }
+}
+
+enum TextureLod {
+    Fixed(f32),
+    Projective {
+        dx: [f64; 3],
+        dy: [f64; 3],
+        extent: [f64; 2],
+    },
+}
+
+impl TextureLod {
+    fn new(texture: &CachedTexture, dx: [f64; 3], dy: [f64; 3], q: f64) -> Self {
+        let base = &texture.levels[0];
+        let lod = Self::Projective {
+            dx,
+            dy,
+            extent: [f64::from(base.width), f64::from(base.height)],
+        };
+        if dx[2] == 0.0 && dy[2] == 0.0 {
+            Self::Fixed(lod.at([0.0; 2], q))
+        } else {
+            lod
+        }
+    }
+
+    #[inline]
+    fn at(&self, uv: [f32; 2], q: f64) -> f32 {
+        match *self {
+            Self::Fixed(lod) => lod,
+            Self::Projective { dx, dy, extent } if q != 0.0 && q.is_finite() => {
+                // The quotient rule gives d(S/Q) = (dS - (S/Q)*dQ)/Q.
+                let magnitude = |[ds, dt, dq]: [f64; 3]| {
+                    let du = (ds - f64::from(uv[0]) * dq) * extent[0] / q;
+                    let dv = (dt - f64::from(uv[1]) * dq) * extent[1] / q;
+                    du * du + dv * dv
+                };
+                (0.5 * magnitude(dx).max(magnitude(dy)).log2()) as f32
+            }
+            _ => 0.0,
+        }
+    }
+}
+
 /// Rasterizes a clipped screen-space line segment using DDA stepping.
 pub(crate) fn rasterize_line(
     target: &mut RasterTarget<'_>,
@@ -273,6 +308,27 @@ pub(crate) fn rasterize_line(
     let dx = b.x - a.x;
     let dy = b.y - a.y;
     let steps = dx.abs().max(dy.abs()).ceil() as i32;
+    let perspective = state.perspective_correction;
+    let inv_w = [a, b].map(|v| if perspective { v.inv_w } else { 1.0 });
+    let unit_textures: [Option<_>; MAX_TEX_UNITS] = std::array::from_fn(|unit| {
+        let binding = state.textures[unit].as_ref()?;
+        let tex = textures
+            .get(&binding.texture.id)
+            .filter(|t| t.key == binding.texture)?;
+        let length = f64::from(dx).hypot(f64::from(dy));
+        let q = f64::from(a.tex_coords[unit][2]) * inv_w[0];
+        let lod = if length == 0.0 {
+            TextureLod::Fixed(0.0)
+        } else {
+            let gradient = std::array::from_fn(|i| {
+                let first = f64::from(a.tex_coords[unit][i]) * inv_w[0];
+                let last = f64::from(b.tex_coords[unit][i]) * inv_w[1];
+                (last - first) / length
+            });
+            TextureLod::new(tex, gradient, [0.0; 3], q)
+        };
+        Some((binding, tex, lod))
+    });
     let total = steps.max(1);
     for i in 0..=steps {
         let t = if steps == 0 {
@@ -299,13 +355,10 @@ pub(crate) fn rasterize_line(
                 }
             }
         }
-        let (wa, wb) = if state.perspective_correction {
-            let pa = (1.0 - t) * a.inv_w;
-            let pb = t * b.inv_w;
-            let inv = 1.0 / (pa + pb).max(1e-24);
-            (pa * inv, pb * inv)
+        let ([wa, wb], inverse_w) = if perspective {
+            perspective_weights([1.0 - t, t], inv_w)
         } else {
-            (1.0 - t, t)
+            ([1.0 - t, t], 1.0)
         };
         let mut frag = [
             wa * a.color[0] + wb * b.color[0],
@@ -313,35 +366,19 @@ pub(crate) fn rasterize_line(
             wa * a.color[2] + wb * b.color[2],
             wa * a.color[3] + wb * b.color[3],
         ];
-        for unit in 0..MAX_TEX_UNITS {
-            if let Some(ref unit_state) = state.textures[unit] {
-                if let Some(tex) = textures
-                    .get(&unit_state.texture.id)
-                    .filter(|tex| tex.key == unit_state.texture)
-                {
-                    let u = wa * a.tex_coords[unit][0] + wb * b.tex_coords[unit][0];
-                    let v = wa * a.tex_coords[unit][1] + wb * b.tex_coords[unit][1];
-                    let aq = a.tex_coords[unit][2];
-                    let bq = b.tex_coords[unit][2];
-                    let q = if aq == 1.0 && bq == 1.0 {
-                        1.0
-                    } else {
-                        wa * aq + wb * bq
-                    };
-                    let (su, sv) = if q.abs() > 1e-12 {
-                        (u / q, v / q)
-                    } else {
-                        (u, v)
-                    };
-                    let texel = tex.sample(su, sv, unit_state, 0.0);
-                    frag = apply_tex_env(
-                        frag,
-                        texel,
-                        tex.format,
-                        unit_state.env_mode,
-                        unit_state.env_color,
-                    );
-                }
+        for (unit, info) in unit_textures.iter().enumerate() {
+            if let Some((binding, tex, lod)) = info {
+                let coords = std::array::from_fn(|i| {
+                    wa * a.tex_coords[unit][i] + wb * b.tex_coords[unit][i]
+                });
+                let uv = project_uv(coords);
+                let texel = tex.sample(
+                    uv[0],
+                    uv[1],
+                    binding,
+                    lod.at(uv, f64::from(coords[2]) * inverse_w),
+                );
+                frag = apply_tex_env(frag, texel, tex.format, binding.env_mode, binding.env_color);
             }
         }
         let eye_depth = wa * a.eye_depth + wb * b.eye_depth;
@@ -380,12 +417,7 @@ pub(crate) fn rasterize_point(
                 .get(&unit_state.texture.id)
                 .filter(|tex| tex.key == unit_state.texture)
             {
-                let [s, t, q] = v.tex_coords[unit];
-                let (su, sv) = if q.abs() > 1e-12 {
-                    (s / q, t / q)
-                } else {
-                    (s, t)
-                };
+                let [su, sv] = project_uv(v.tex_coords[unit]);
                 let texel = tex.sample(su, sv, unit_state, 0.0);
                 frag = apply_tex_env(
                     frag,
@@ -424,7 +456,11 @@ fn commit_fragment(
     }
 
     if let Some((func, reference)) = state.alpha_test {
-        if !func.test_f32(clamp01(frag[3]), reference) {
+        // The reference and fragment alpha use the same RGBA8 quantization.
+        if !func.test_f32(
+            (clamp01(frag[3]) * 255.0).round(),
+            (clamp01(reference) * 255.0).round(),
+        ) {
             return;
         }
     }
@@ -467,7 +503,7 @@ fn apply_fog(frag: [f32; 4], eye_depth: f32, fog: FogState) -> [f32; 4] {
     let f = match fog.mode {
         FogMode::Linear { start, end } => {
             let denom = end - start;
-            if denom.abs() < 1e-12 {
+            if denom == 0.0 {
                 if dist >= end {
                     0.0
                 } else {

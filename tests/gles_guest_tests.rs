@@ -291,4 +291,13 @@ fn gles_alpha_test_fog_and_polygon_offset_render_expected_pixels() {
         field(&rt, b"coplanarWithOffset") as u32 & 0x00ff_ffff,
         0x0000_ff00
     );
+    assert_eq!(field(&rt, b"cullBoth") as u32, 0xff00_ff00);
+    for name in [
+        b"viewportLimit".as_slice(),
+        b"invalidBlend",
+        b"packedRead",
+        b"selfCopy",
+    ] {
+        assert_eq!(field(&rt, name), 1, "{name:?}");
+    }
 }

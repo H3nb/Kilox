@@ -14,39 +14,47 @@ pub(super) fn read(machine: &mut IntMachine, args: &[Value]) -> Result<bool, Exe
     let Some(info) = Info::resolve(machine, args[0]) else {
         return Ok(false);
     };
-    let (x, y, width, height) = (
-        positive(args[1])?,
-        positive(args[2])?,
-        positive(args[3])?,
-        positive(args[4])?,
-    );
+    let x = i64::from(integer(args[1])?);
+    let y = i64::from(integer(args[2])?);
+    let (width, height) = (positive(args[3])?, positive(args[4])?);
+    let count = width
+        .checked_mul(height)
+        .ok_or(ExecutionError::InvalidHeapState)?;
     let (logical_w, logical_h) = (info.size.0 as usize, info.size.1 as usize);
-    if width == 0
-        || height == 0
-        || x > logical_w
-        || y > logical_h
-        || width > logical_w - x
-        || height > logical_h - y
-    {
-        return Ok(false);
-    }
     let output_index = array_index(machine, args[5])?;
     let convert = |surface: &Surface, output: &mut ObjectBody| -> Result<bool, ExecutionError> {
         let ObjectBody::IntArray(words) = output else {
             return Err(ExecutionError::InvalidHeapState);
         };
         let (source_w, source_h) = surface.dimensions();
-        if source_w as usize != logical_w
-            || (source_h as usize) < logical_h
-            || words.len() < width * height
-        {
+        let Some(out) = words.get_mut(..count) else {
+            return Ok(false);
+        };
+        if source_w as usize != logical_w || (source_h as usize) < logical_h {
             return Ok(false);
         }
-        for row in 0..height {
-            let offset = (logical_h - y - row - 1) * logical_w + x;
-            let source = &surface.pixels()[offset..offset + width];
-            for (dst, &pixel) in words[row * width..(row + 1) * width].iter_mut().zip(source) {
-                *dst = pixel as i32;
+        // ES leaves pixels outside the drawable undefined. Zero just those
+        // pixels so reads stay deterministic and retain their requested layout.
+        let cols = (-x).clamp(0, width as i64) as usize
+            ..(logical_w as i64 - x).clamp(0, width as i64) as usize;
+        let rows = (-y).clamp(0, height as i64) as usize
+            ..(logical_h as i64 - y).clamp(0, height as i64) as usize;
+        if out.is_empty() || cols.is_empty() {
+            out.fill(0);
+            return Ok(true);
+        }
+        let start_x = (x + cols.start as i64) as usize;
+        for (row, dest) in out.chunks_mut(width).enumerate() {
+            if rows.contains(&row) {
+                let start = (logical_h - (y + row as i64) as usize - 1) * logical_w + start_x;
+                let src = &surface.pixels()[start..start + cols.len()];
+                dest[..cols.start].fill(0);
+                dest[cols.end..].fill(0);
+                for (dst, &pixel) in dest[cols.clone()].iter_mut().zip(src) {
+                    *dst = pixel as i32;
+                }
+            } else {
+                dest.fill(0);
             }
         }
         Ok(true)

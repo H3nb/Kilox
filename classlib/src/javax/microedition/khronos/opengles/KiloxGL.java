@@ -14,7 +14,6 @@ public final class KiloxGL extends GlesTextures {
     private Object drawable;
     private Object readable;
     private float[] depth;
-    private int readWidth, readHeight;
     private boolean firstBind = true;
     private final GlesArray vertices = new GlesArray();
     private final GlesArray colors = new GlesArray();
@@ -30,13 +29,11 @@ public final class KiloxGL extends GlesTextures {
     private int[] readPixels = new int[0];
 
     public void bind(Thread thread, Object draw, float[] depths, int width, int height,
-            Object read, int readWidth, int readHeight) {
+            Object read) {
         owner = thread;
         drawable = draw;
         readable = read;
         depth = depths;
-        this.readWidth = readWidth;
-        this.readHeight = readHeight;
         if (firstBind) {
             initialViewport(width, height);
             firstBind = false;
@@ -233,14 +230,17 @@ public final class KiloxGL extends GlesTextures {
 
     public void glReadPixels(int x, int y, int width, int height, int format, int type, Buffer pixels) {
         if ((format != GL_RGBA && format != GL_RGB) || type != GL_UNSIGNED_BYTE) { fail(GL_INVALID_ENUM); return; }
-        if (x < 0 || y < 0 || width < 0 || height < 0 || x > readWidth || y > readHeight
-                || width > readWidth - x || height > readHeight - y) { fail(GL_INVALID_VALUE); return; }
+        if (width < 0 || height < 0) { fail(GL_INVALID_VALUE); return; }
         if (!(pixels instanceof ByteBuffer)) throw new IllegalArgumentException();
         if (width == 0 || height == 0 || !current()) return;
         int bpp = format == GL_RGBA ? 4 : 3;
-        int row = width * bpp;
-        int stride = (row + packAlignment - 1) & -packAlignment;
-        require(pixels.remaining(), (height - 1) * stride + row);
+        long row = (long) width * bpp;
+        long packedStride = (row + packAlignment - 1) & -packAlignment;
+        long remaining = pixels.remaining();
+        if (row > remaining || height - 1 > (remaining - row) / packedStride) {
+            throw new IllegalArgumentException("Buffer too small");
+        }
+        int stride = height > 1 ? (int) packedStride : 0;
         if (readPixels.length < width * height) readPixels = new int[width * height];
         if (!nativeRead(readable, x, y, width, height, readPixels)) { fail(GL_INVALID_OPERATION); return; }
         ByteBuffer dest = (ByteBuffer) pixels;
