@@ -41,7 +41,7 @@ cargo test --locked -p kilox-host -p kilox-graphics -p kilox-3d -p kilox-audio -
 cargo test --locked --test classlib_runtime_tests --test surface_tests --test presentation_tests --test session_tests
 ```
 
-Desktop defaults to `--renderer software` and `--3d software`. `--renderer gpu` selects GPU presentation and supports `--filter nearest|linear` and `--shader none|crt`. GPU presentation letterboxes the completed logical framebuffer and maps mouse and touch input to guest coordinates. `--3d gpu` independently selects GPU 3D and works with either window renderer or `--smoke-ticks`. With that backend, `--3d-scale N` sets the integer screen raster scale (default 1). The adapter's dimension limit and 64 MiB per color/depth attachment set determine the maximum. Offscreen images, guest input and `--dump-ppm` use logical pixels.
+Desktop defaults to `--renderer software` and `--3d software`. `--renderer gpu` selects GPU presentation and supports `--filter nearest|linear` and `--shader none|crt`. GPU presentation letterboxes completed frames and maps mouse and touch input to guest coordinates. Combining `--renderer gpu --3d gpu` presents the composited HD frame directly, with logical CPU pixels resolved on demand. `--3d gpu` independently selects GPU 3D and works with either window renderer or `--smoke-ticks`. With that backend, `--3d-scale N` sets the integer screen raster scale (default 1). The adapter's dimension limit and 64 MiB per color/depth attachment set determine the maximum. Offscreen images, guest input and `--dump-ppm` use logical pixels.
 
 ## Documentation
 

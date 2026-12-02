@@ -132,6 +132,7 @@ impl Info {
                     .ui
                     .as_mut()
                     .ok_or(ExecutionError::InvalidHeapState)?;
+                ui.flush_screen_layer(screen)?;
                 if ui.raster.depth_owner != Some(owner) {
                     super::super::screen_raster::sync_depth_owner(
                         screen,
@@ -273,9 +274,10 @@ impl Immediate<'_> {
     ) -> Result<(), ExecutionError> {
         if matches!(self.target, RenderTarget3d::Screen { .. }) {
             if let Some(screen) = self.renderer.resident_screen() {
-                screen.draw_3d(self.surface, (self.owner, self.depth), clip, state, batch)?;
-                self.changed = true;
-                self.depth_changed |= state.depth_test && state.depth_write;
+                if screen.draw_3d(self.surface, (self.owner, self.depth), clip, state, batch)? {
+                    self.changed = true;
+                    self.depth_changed |= state.depth_test && state.depth_write;
+                }
                 return Ok(());
             }
         }

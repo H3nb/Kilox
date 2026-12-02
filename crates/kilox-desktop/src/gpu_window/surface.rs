@@ -353,7 +353,12 @@ mod tests {
                     width: logical.0,
                     height: logical.1,
                 };
-                renderer.begin_target(screen, clip, false, None).unwrap();
+                let frame = Surface::new(logical.0, logical.1, 0xff3a7b42).unwrap();
+                renderer
+                    .resident_screen()
+                    .unwrap()
+                    .begin_3d(&frame, clip, false)
+                    .unwrap();
                 renderer
                     .clear(
                         Clear3d {
@@ -364,25 +369,19 @@ mod tests {
                         None,
                     )
                     .unwrap();
-                renderer.end_target(screen, None).unwrap();
-                let color = renderer.screen_color_attachment().unwrap();
+                let resident = renderer.resident_screen().unwrap();
+                resident.end_3d(screen).unwrap();
+                resident.publish(&frame).unwrap();
+                let color = surface
+                    .resident
+                    .as_ref()
+                    .unwrap()
+                    .texture()
+                    .unwrap()
+                    .unwrap();
                 assert_eq!((color.width(), color.height()), (480, 640));
-                let viewport = surface.viewport().unwrap();
-                let swapchain = surface.surface.as_ref().unwrap();
-                let texture = match swapchain.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(texture)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
-                    error => panic!("could not acquire test window frame: {error:?}"),
-                };
-                let view = texture.texture.create_view(&Default::default());
-                let (_, presenter) = surface.presenter.as_mut().unwrap();
-                pollster::block_on(presenter.render_texture(color, &view, viewport)).unwrap();
-                drop(view);
-                window.pre_present_notify();
-                texture.present();
+                surface.draw(&window, None).unwrap();
                 assert_eq!(renderer.transfer_stats().color_readbacks, 0);
-                let frame = Surface::new(logical.0, logical.1, 0xff3a7b42).unwrap();
-                surface.draw(&window, Some(&frame)).unwrap();
                 surface.resize(PhysicalSize::new(0, 0)).unwrap();
                 assert!(surface.viewport().is_none());
                 let _ = window.request_inner_size(PhysicalSize::new(600, 400));
@@ -391,12 +390,12 @@ mod tests {
                 let expected = Viewport::fit(logical, (size.width, size.height));
                 surface.resize(size).unwrap();
                 assert_eq!(surface.viewport(), expected);
-                surface.draw(&window, Some(&frame)).unwrap();
+                surface.draw(&window, None).unwrap();
                 surface.suspend();
                 assert!(surface.surface.is_none());
                 surface.recreate(&window).unwrap();
                 assert_eq!(surface.viewport(), expected);
-                surface.draw(&window, Some(&frame)).unwrap();
+                surface.draw(&window, None).unwrap();
                 self.finished = true;
                 event_loop.exit();
             }

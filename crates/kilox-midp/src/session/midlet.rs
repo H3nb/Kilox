@@ -394,6 +394,11 @@ impl MidletRuntime {
         &self.session
     }
 
+    /// Synchronizes the working raster and current depth owner before a legacy checkpoint.
+    pub fn read_surface(&mut self) -> Result<&Surface, ExecutionError> {
+        self.session.read_surface()
+    }
+
     /// Explicitly resolves the completed frame for CPU consumers such as PPM export.
     pub fn read_presented_surface(&mut self) -> Result<Option<&Surface>, ExecutionError> {
         self.session.read_presented_surface()

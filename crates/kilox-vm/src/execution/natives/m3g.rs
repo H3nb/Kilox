@@ -97,7 +97,7 @@ pub(super) fn bind_target(
         }
         match target_kind {
             GraphicsTarget::Screen { .. } => {
-                let Some(ui) = machine.ui.as_ref() else {
+                let Some(ui) = machine.ui.as_mut() else {
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
                 let (screen_w, screen_h) = ui.screen.dimensions();
@@ -111,6 +111,7 @@ pub(super) fn bind_target(
                     .get_or_insert_with(Renderer3dSlot::default_software);
                 // Preserve existing screen pixels outside the active Canvas clip (e.g. softkey bar).
                 if let Some(screen) = renderer.resident_screen() {
+                    ui.flush_screen_layer(screen)?;
                     screen.begin_3d(&ui.screen, clip, depth_buffer)?;
                 } else {
                     renderer.begin_target(target, clip, depth_buffer, Some(&ui.screen))?;
@@ -274,6 +275,7 @@ fn resolve_target(
                 return Err(RenderError3d::TargetMismatch.into());
             }
             if let Some(screen) = renderer.resident_screen() {
+                ui.flush_screen_layer(screen)?;
                 screen.end_3d(target)?;
                 ui.mark_screen_rendered();
                 return Ok(());

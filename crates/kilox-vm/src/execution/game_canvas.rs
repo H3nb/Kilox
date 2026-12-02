@@ -241,6 +241,7 @@ impl IntMachine {
                         .as_deref_mut()
                         .and_then(|renderer| renderer.resident_screen())
                     {
+                        ui.flush_screen_layer(screen)?;
                         screen
                             .flush_game_buffer(&ui.screen, image.surface(), rect, painting)
                             .map_err(ExecutionError::from)?;

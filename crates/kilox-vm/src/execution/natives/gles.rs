@@ -141,16 +141,30 @@ fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionErro
             color_mask |= 0xff << shift;
         }
     }
-    let mut renderer = machine.renderer_3d.take();
-    let resident = matches!(target.place, super::render_target::Place::Screen(_))
-        .then(|| {
-            renderer
-                .as_deref_mut()
-                .and_then(|renderer| renderer.resident_screen())
-        })
-        .flatten();
     let write_color = mask & 0x4000 != 0 && color_mask != 0;
     let write_depth = mask & 0x0100 != 0 && state[8] & 2 != 0;
+    let on_screen = matches!(target.place, super::render_target::Place::Screen(_));
+    if on_screen && write_color {
+        if let Some(screen) = machine
+            .renderer_3d
+            .as_deref_mut()
+            .and_then(|renderer| renderer.resident_screen())
+        {
+            machine
+                .ui
+                .as_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?
+                .flush_screen_layer(screen)?;
+        }
+    }
+    let mut renderer = machine.renderer_3d.take();
+    let resident = if on_screen {
+        renderer
+            .as_deref_mut()
+            .and_then(|renderer| renderer.resident_screen())
+    } else {
+        None
+    };
     let mut gpu_color = false;
     let result = target.with_attachments(machine, args[1], |_, surface, depths| {
         let stride = surface.dimensions().0 as usize;

@@ -2681,7 +2681,9 @@ impl SchedulerMachine {
                     width,
                     height: height - dimensions.1,
                 },
-                |surface, _| form_render::paint_canvas_command_row(surface, dimensions.1, label),
+                |surface, layer| {
+                    form_render::paint_canvas_command_row(surface, dimensions.1, label, layer)
+                },
             )?;
         }
         Ok(lease)

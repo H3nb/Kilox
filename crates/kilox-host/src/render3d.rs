@@ -724,7 +724,7 @@ pub trait ResidentScreen: Send {
         clip: Rect,
         state: &PipelineState3d,
         batch: &DrawBatch3d<'_>,
-    ) -> Result<(), RenderError3d>;
+    ) -> Result<bool, RenderError3d>;
 }
 
 #[cfg(test)]

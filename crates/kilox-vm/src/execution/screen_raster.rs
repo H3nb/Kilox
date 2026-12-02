@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Ordered CPU-rasterized screen layers and explicit pixel observation.
 
-use kilox_graphics::graphics::{Graphics, GraphicsState};
-use kilox_host::{Point, Rect, Renderer3d, Surface};
+use kilox_graphics::graphics::{source_over, Graphics, GraphicsState};
+use kilox_host::{render3d::ResidentScreen, Point, Rect, Renderer3d, Surface};
 
 use super::{
     lcdui::graphics_error, object_index, ui::UiState, ExecutionError, IntMachine, ObjectBody,
@@ -12,6 +12,8 @@ use super::{
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct ScreenRaster {
     layer: Option<Surface>,
+    pending_layer: Option<Surface>,
+    pending_area: Option<Rect>,
     pub(super) cpu_stale: bool,
     pub(super) depth_owner: Option<super::ObjectId>,
     pending_publish: bool,
@@ -37,18 +39,102 @@ impl UiState {
         };
         let result = rasterize(layer, true);
         if let Some(area) = layer_bounds(layer, clip) {
-            let composite = if result.is_ok() {
-                screen.compose(&self.screen, layer, area)
+            let queued = if result.is_ok() {
+                self.queue_layer(screen, area)
             } else {
                 Ok(())
             };
-            layer.fill(area, 0);
-            composite.map_err(ExecutionError::from)?;
+            if let Some(layer) = &mut self.raster.layer {
+                layer.fill(area, 0);
+            }
+            queued?;
             if result.is_ok() {
                 self.mark_screen_rendered();
             }
         }
         result
+    }
+
+    fn queue_layer(
+        &mut self,
+        screen: &mut dyn ResidentScreen,
+        area: Rect,
+    ) -> Result<(), ExecutionError> {
+        let size = self.screen.dimensions();
+        if self.raster.pending_layer.is_none() {
+            self.raster.pending_layer = Some(
+                Surface::new(size.0, size.1, 0).map_err(|_| ExecutionError::AllocationFailed)?,
+            );
+        }
+        let layer = self
+            .raster
+            .layer
+            .as_ref()
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        let pending = self
+            .raster
+            .pending_layer
+            .as_mut()
+            .ok_or(ExecutionError::InvalidHeapState)?;
+        let fractional = |pixel: u32| {
+            let alpha = pixel >> 24;
+            alpha != 0 && alpha != 255
+        };
+        let rows = || {
+            (0..area.height as usize).map(|y| {
+                let start = (area.origin.y as usize + y) * size.0 as usize + area.origin.x as usize;
+                start..start + area.width as usize
+            })
+        };
+        // Two fractional layers over an unknown destination must round
+        // separately. Disjoint pixels, replacement and opaque destinations
+        // can be folded without changing the byte result.
+        if self.raster.pending_area.is_some()
+            && rows().any(|row| {
+                layer.pixels()[row.clone()]
+                    .iter()
+                    .zip(&pending.pixels()[row])
+                    .any(|(&src, &dst)| fractional(src) && fractional(dst))
+            })
+        {
+            if let Some(previous) = self.raster.pending_area {
+                screen.compose(&self.screen, pending, previous)?;
+                pending.fill(previous, 0);
+                self.raster.pending_area = None;
+            }
+        }
+        for row in rows() {
+            let input = &layer.pixels()[row.clone()];
+            for (&pixel, out) in input
+                .iter()
+                .zip(&mut pending.pixels_mut_preserving_opacity()[row])
+            {
+                *out = source_over(pixel, *out);
+            }
+        }
+        self.raster.pending_area = Some(
+            self.raster
+                .pending_area
+                .map_or(area, |previous| union(previous, area)),
+        );
+        Ok(())
+    }
+
+    pub(super) fn flush_screen_layer(
+        &mut self,
+        screen: &mut dyn ResidentScreen,
+    ) -> Result<(), ExecutionError> {
+        if let Some(area) = self.raster.pending_area {
+            let pending = self
+                .raster
+                .pending_layer
+                .as_mut()
+                .ok_or(ExecutionError::InvalidHeapState)?;
+            screen.compose(&self.screen, pending, area)?;
+            pending.fill(area, 0);
+            self.raster.pending_area = None;
+        }
+        Ok(())
     }
 
     pub(super) fn draw_screen<T, E>(
@@ -83,6 +169,7 @@ impl UiState {
             let screen = renderer
                 .and_then(Renderer3d::resident_screen)
                 .ok_or(ExecutionError::InvalidHeapState)?;
+            self.flush_screen_layer(screen)?;
             if !screen.read(&mut self.screen, false)? {
                 return Err(ExecutionError::InvalidHeapState);
             }
@@ -97,6 +184,7 @@ impl UiState {
     ) -> Result<(), ExecutionError> {
         if let Some(screen) = renderer.and_then(Renderer3d::resident_screen) {
             if self.raster.cpu_stale {
+                self.flush_screen_layer(screen)?;
                 if !screen.read(&mut self.screen, false)? {
                     return Err(ExecutionError::InvalidHeapState);
                 }
@@ -114,6 +202,7 @@ impl UiState {
     ) -> Result<(), ExecutionError> {
         if self.raster.pending_publish {
             if let Some(screen) = renderer.and_then(Renderer3d::resident_screen) {
+                self.flush_screen_layer(screen)?;
                 screen.publish(&self.screen)?;
                 self.raster.published_gpu = true;
             }
@@ -197,6 +286,18 @@ impl SchedulerMachine {
         } else {
             Some(&ui.screen)
         })
+    }
+}
+
+fn union(a: Rect, b: Rect) -> Rect {
+    let x = a.origin.x.min(b.origin.x);
+    let y = a.origin.y.min(b.origin.y);
+    let right = (a.origin.x as u32 + a.width).max(b.origin.x as u32 + b.width);
+    let bottom = (a.origin.y as u32 + a.height).max(b.origin.y as u32 + b.height);
+    Rect {
+        origin: Point { x, y },
+        width: right - x as u32,
+        height: bottom - y as u32,
     }
 }
 

@@ -896,7 +896,8 @@ fn intersect_bounds(origin: (i64, i64), size: (u32, u32), bounds: Rect) -> Rect 
     }
 }
 
-fn source_over(source: u32, destination: u32) -> u32 {
+/// Combines straight ARGB pixels with the LCDUI per-operation rounding rule.
+pub fn source_over(source: u32, destination: u32) -> u32 {
     let source_alpha = source >> 24;
     if source_alpha == 0 {
         return destination;

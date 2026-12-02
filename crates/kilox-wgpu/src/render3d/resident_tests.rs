@@ -128,6 +128,25 @@ fn resident_immediate_keeps_hd_depth_and_reads_color_only_on_request() {
         [1.0, 1.0, 0.0],
     ];
     let full = rect(0, 0, 4, 4);
+    assert_eq!(
+        gpu.draw_3d(
+            &bg,
+            (1, &depth[..4]),
+            full,
+            &state,
+            &strip(&near, [255, 0, 0, 255])
+        ),
+        Err(RenderError3d::DepthAttachmentMismatch),
+    );
+    assert!(!gpu
+        .draw_3d(
+            &bg,
+            (1, &depth),
+            rect(0, 0, 0, 4),
+            &state,
+            &strip(&near, [255, 0, 0, 255]),
+        )
+        .unwrap());
     gpu.draw_3d(
         &bg,
         (1, &depth),

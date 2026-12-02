@@ -42,6 +42,7 @@ pub(super) fn paint_canvas_command_row(
     screen: &mut Surface,
     top: u32,
     label: &[u16],
+    screen_layer: bool,
 ) -> Result<(), ExecutionError> {
     let (width, height) = screen.dimensions();
     let row = Rect {
@@ -55,8 +56,12 @@ pub(super) fn paint_canvas_command_row(
     screen.fill(row, WHITE);
     let mut state = GraphicsState::from_parts((width, height), row.origin, row, TITLE_COLOR)
         .map_err(|_| ExecutionError::InvalidHeapState)?;
-    let mut graphics = Graphics::bind_screen_layer(screen, &mut state)
-        .map_err(|_| ExecutionError::InvalidHeapState)?;
+    let mut graphics = if screen_layer {
+        Graphics::bind_screen_layer(screen, &mut state)
+    } else {
+        Graphics::bind(screen, &mut state)
+    }
+    .map_err(|_| ExecutionError::InvalidHeapState)?;
     draw_title(
         &mut graphics,
         label,

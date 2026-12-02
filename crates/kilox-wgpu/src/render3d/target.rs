@@ -231,6 +231,9 @@ impl Transfers {
         src: &[u32],
     ) -> Result<(), RenderError3d> {
         let len = (size.0 * size.1) as usize;
+        if src.len() > len {
+            return Err(RenderError3d::DepthAttachmentMismatch);
+        }
         self.bytes.clear();
         reserve(&mut self.bytes, len * 4)?;
         for &bits in src {
@@ -281,6 +284,12 @@ impl Transfers {
             .is_some_and(|out| out.dimensions() != (width, height))
         {
             return Err(RenderError3d::TargetMismatch);
+        }
+        if depth.as_ref().is_some_and(|values| {
+            values.len() > width as usize * height as usize
+                || !values.len().is_multiple_of(width as usize)
+        }) {
+            return Err(RenderError3d::DepthAttachmentMismatch);
         }
         let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let plane = u64::from(row) * u64::from(height);

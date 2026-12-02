@@ -347,6 +347,8 @@ fn target((width, height): (u32, u32)) -> RenderTarget3d {
 }
 
 impl WgpuRenderer3d {
+    /// Opts in before installing this renderer in a native runtime. The host
+    /// presents the returned handle and requests CPU pixels at observation boundaries.
     pub fn enable_resident_screen(&mut self) -> Result<PublishedScreen, RenderError3d> {
         if let Some(screen) = &self.resident {
             return Ok(screen.frame.clone());
@@ -676,13 +678,20 @@ impl ResidentScreen for WgpuRenderer3d {
         clip: Rect,
         state: &PipelineState3d,
         batch: &DrawBatch3d<'_>,
-    ) -> Result<(), RenderError3d> {
+    ) -> Result<bool, RenderError3d> {
         geometry::validate(state)?;
         let size = cpu.dimensions();
-        self.ensure_screen(cpu)?;
         let Some(area) = geometry::area(size, clip, state.viewport, state.scissor) else {
-            return Ok(());
+            return Ok(false);
         };
+        let stride = size.0 as usize;
+        if depth.len() < (area.y + area.height) as usize * stride
+            || depth.len() > cpu.pixels().len()
+            || !depth.len().is_multiple_of(stride)
+        {
+            return Err(RenderError3d::DepthAttachmentMismatch);
+        }
+        self.ensure_screen(cpu)?;
         let gpu = &self.gpu;
         let raster = RasterSize::for_target(gpu, target(size), self.screen_scale, true)?;
         let screen = self
@@ -724,6 +733,6 @@ impl ResidentScreen for WgpuRenderer3d {
         )?;
         copy_color(gpu, immediate, working)?;
         screen.center_read = true;
-        Ok(())
+        Ok(true)
     }
 }
