@@ -479,8 +479,10 @@ pub(super) fn invoke(
         | NativeId::MascotLoadFigure
         | NativeId::MascotLoadActionTable
         | NativeId::MascotDrawFigure => mascot::invoke(id, machine, frame_index),
-        NativeId::RuntimeTotalMemory => Ok(Some(Value::Long(total_memory_bytes(machine)))),
-        NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(free_memory_bytes(machine)))),
+        NativeId::RuntimeTotalMemory => {
+            Ok(Some(Value::Long(out_of_memory::heap_memory(machine).0)))
+        }
+        NativeId::RuntimeFreeMemory => Ok(Some(Value::Long(out_of_memory::heap_memory(machine).1))),
         NativeId::NokiaCreateImage => nokia::create_image(machine, frame_index),
         NativeId::NokiaSetArgbColor => nokia::set_argb_color(machine, frame_index),
         NativeId::NokiaGetAlphaComponent => nokia::get_alpha_component(machine, frame_index),
@@ -870,33 +872,4 @@ pub(super) fn device_backlight_level(program: &IntProgram, statics: &[Value]) ->
         Value::Int(encoded) if (1..=101).contains(encoded) => Some((*encoded - 1) as u8),
         _ => None,
     }
-}
-
-fn total_memory_bytes(machine: &IntMachine) -> i64 {
-    machine
-        .heap_limits
-        .array_bytes
-        .max(machine.heap_limits.image_bytes)
-        .min(i64::MAX as usize) as i64
-}
-
-fn free_memory_bytes(machine: &IntMachine) -> i64 {
-    let total = total_memory_bytes(machine);
-    let mut used: i64 = 0;
-    for object in &machine.objects {
-        let array_bytes = object.array_bytes().unwrap_or(0) as i64;
-        let field_bytes = object
-            .instance_fields()
-            .map_or(0, |fields| (fields.len() * 8) as i64);
-        let image_bytes = match &object.body {
-            ObjectBody::Image(img) => (img.surface().pixels().len() * 4) as i64,
-            _ => 0,
-        };
-        used = used
-            .saturating_add(32)
-            .saturating_add(array_bytes)
-            .saturating_add(field_bytes)
-            .saturating_add(image_bytes);
-    }
-    (total - used).max(0)
 }

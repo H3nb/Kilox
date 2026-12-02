@@ -426,9 +426,15 @@ fn string_under_pressure(engine: &IntMachine, requested: usize) -> bool {
 }
 
 pub(super) fn array_under_pressure(engine: &IntMachine, requested: usize) -> bool {
+    array_bytes(engine)
+        .and_then(|used| used.checked_add(requested))
+        .is_none_or(|total| total > engine.heap_limits.array_bytes)
+}
+
+pub(super) fn array_bytes(engine: &IntMachine) -> Option<usize> {
     // Java arrays have fixed lengths. RMS enumeration buffers share the budget
     // but can change during an enumeration.
-    let used = if engine.record_enumeration_count == 0 {
+    if engine.record_enumeration_count == 0 {
         Some(engine.fixed_array_bytes)
     } else {
         engine
@@ -442,9 +448,7 @@ pub(super) fn array_under_pressure(engine: &IntMachine, requested: usize) -> boo
                     _ => Some(used),
                 }
             })
-    };
-    used.and_then(|used| used.checked_add(requested))
-        .is_none_or(|total| total > engine.heap_limits.array_bytes)
+    }
 }
 
 pub(super) fn under_pressure(engine: &IntMachine, need: AllocationNeed) -> bool {
@@ -753,6 +757,9 @@ impl IntMachine {
             &self.program.class_environment,
             reference::referent_slot(&self.program),
         )?;
+        if let Some(id) = self.out_of_memory {
+            marker.object(id)?;
+        }
         for object in &self.objects {
             if matches!(object.body, ObjectBody::String { interned: true, .. })
                 || matches!(object.body, ObjectBody::RecordStore { opens, .. } if opens != 0)

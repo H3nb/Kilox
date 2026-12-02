@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox::{
-    execution::{ExecutionError, SchedulerRunStop, SchedulerStep, Value},
+    execution::{SchedulerRunStop, SchedulerStep, SchedulerTerminalOutcome, Value},
     session::{
         MidletError, MidletFault, MidletHeapProfile, MidletLimits, MidletRuntime, MidletState,
     },
@@ -16,6 +16,52 @@ const TRANSFER: &str = "KILOX_MIDLET_HEAP_PROFILE_TRANSFER";
 const LARGE_TRANSFER: &str = "KILOX_MIDLET_LARGE_HEAP_TRANSFER";
 const MIDLET_CLASS: &[u8] = b"HeapProfileMidlet";
 const OVERFLOW_CLASS: &[u8] = b"HeapProfileOverflowMidlet";
+
+#[test]
+fn exhausted_heap_throws_preallocated_error_and_remains_usable_after_gc() {
+    let jar = include_bytes!("fixtures/allocation-recovery-48_0.jar");
+    let mut limits = MidletLimits::frontend_defaults();
+    limits.heap.object_records = 24;
+    limits.heap.array_bytes = 8192;
+    limits.heap.image_bytes = 1024;
+    let open = || {
+        MidletRuntime::new_from_package_with_limits(
+            jar,
+            None,
+            1,
+            Surface::new(1, 1, 0).unwrap(),
+            limits,
+        )
+        .unwrap()
+    };
+    let mut vm = open();
+    construct(&mut vm);
+    assert!(start_to_completion(&mut vm) >= 2);
+    let check = |runtime: &MidletRuntime| {
+        let scheduler = runtime.session().scheduler();
+        let class = b"AllocationRecoveryMidlet";
+        assert_eq!(
+            scheduler.static_field_for_class(class, b"results", b"I"),
+            Some(Value::Int(255))
+        );
+        let error = scheduler
+            .static_object_field_for_class(class, b"saved", b"Ljava/lang/OutOfMemoryError;")
+            .unwrap();
+        assert!(scheduler.throwable_trace(error).is_none());
+        let image = scheduler
+            .static_object_field_for_class(class, b"image", b"Ljavax/microedition/lcdui/Image;")
+            .unwrap();
+        assert_eq!(
+            scheduler.image(image).unwrap().surface().pixels(),
+            &[0xff123456; 4]
+        );
+    };
+    check(&vm);
+    let image = vm.checkpoint().unwrap();
+    let mut target = open();
+    target.restore_checkpoint(&image).unwrap();
+    check(&target);
+}
 
 #[test]
 fn host_budget_permits_int_arrays_above_the_former_element_cap() {
@@ -332,16 +378,25 @@ fn run_to_object_limit(vm: &mut MidletRuntime, limit: usize) {
         let scheduler = vm.session().scheduler();
         let before_count = scheduler.object_count();
         match vm.step() {
-            Err(MidletError::Fault(MidletFault::Execution(failure))) => {
-                assert_eq!(failure.reason, ExecutionError::ObjectLimitExceeded);
-                assert_eq!(before_count, limit);
+            Err(MidletError::Fault(MidletFault::UnsupportedException(exception))) => {
+                assert_eq!(
+                    before_count,
+                    limit + 1,
+                    "includes the VM's emergency record"
+                );
                 let scheduler = vm.session().scheduler();
                 assert_eq!(scheduler.object_count(), before_count);
+                let thread = scheduler.thread_id_at(0).unwrap();
                 assert_eq!(
-                    scheduler.thread_frame_pc(failure.thread_id, 0),
-                    Some(failure.pc)
+                    scheduler.thread_terminal_outcome(thread),
+                    Some(SchedulerTerminalOutcome::Uncaught(exception))
                 );
-                assert_eq!(scheduler.failure(), Some(failure));
+                let handle = scheduler.thread_uncaught_exception(thread).unwrap();
+                assert_eq!(
+                    scheduler.object_class_name(handle),
+                    Some(b"java/lang/OutOfMemoryError".as_slice())
+                );
+                assert_eq!(scheduler.failure(), None);
                 return;
             }
             Err(error) => panic!("unexpected MIDlet failure: {error:?}"),

@@ -2,10 +2,14 @@
 import javax.microedition.midlet.MIDlet;
 
 public final class EmbeddingBudgetFaultMidlet extends MIDlet {
-    static byte[] allocation;
+    static int value;
 
     public EmbeddingBudgetFaultMidlet() {
-        allocation = new byte[2048];
+        value = recur(10000);
+    }
+
+    private static int recur(int depth) {
+        return depth == 0 ? 0 : 1 + recur(depth - 1);
     }
 
     protected void startApp() {}

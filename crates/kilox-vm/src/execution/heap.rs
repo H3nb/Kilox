@@ -204,12 +204,7 @@ impl ObjectHeap {
             return None;
         }
         if self.index.is_empty() {
-            let direct = usize::try_from(id.0 - 1).ok()?;
-            return self
-                .records
-                .get(direct)
-                .is_some_and(|object| object.id == id)
-                .then_some(direct);
+            return self.records.as_slice().find_index(id);
         }
         let mask = self.index.len() - 1;
         let mut slot = hash_slot(id.0, self.shift);
@@ -283,8 +278,12 @@ impl ObjectHeap {
             .saturating_mul(2)
             .max(MIN_INDEX_CAPACITY)
             .next_power_of_two();
-        self.shift = 64 - cap.trailing_zeros();
         self.index.clear();
+        // The records remain sorted if allocating a derived index fails.
+        if self.index.try_reserve_exact(cap).is_err() {
+            return;
+        }
+        self.shift = 64 - cap.trailing_zeros();
         self.index.resize(cap, 0);
         for idx in 0..self.records.len() {
             let id = self.records[idx].id.0;

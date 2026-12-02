@@ -282,12 +282,11 @@ mod budgets {
             KiloxEngine::create_runtime(JAR, None, 16, 24),
             Err(FfiError::BootWaiting)
         ));
-        let mut config = EngineConfig::default();
-        config.limits.heap.array_bytes = 1024;
-        let mut engine = KiloxEngine::prepare_runtime(JAR, None, 2, 16, 24, config).unwrap();
+        let mut engine =
+            KiloxEngine::prepare_runtime(JAR, None, 2, 16, 24, EngineConfig::default()).unwrap();
         assert!(
             matches!(engine.boot(0), Err(FfiError::Midlet(MidletError::Fault(MidletFault::Execution(failure))))
-            if failure.reason == ExecutionError::ArrayLimitExceeded)
+            if failure.reason == ExecutionError::CallDepthExceeded)
         );
     }
 }

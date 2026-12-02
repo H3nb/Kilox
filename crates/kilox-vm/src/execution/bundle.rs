@@ -765,7 +765,8 @@ pub(super) fn prepare_bundle_program(
     callbacks: &[CallbackEntry<'_>],
     mode: BundleMode,
 ) -> Result<IntProgram, PrepareError> {
-    let classlib_buffers = classlib::collect_needed_classes(class_files)?;
+    let classlib_buffers =
+        classlib::collect_needed_classes(class_files, mode == BundleMode::MidletSession)?;
     if classlib_buffers.is_empty() {
         return prepare_bundle_program_inner(
             class_files,

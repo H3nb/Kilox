@@ -18,6 +18,7 @@ const CLASSLIB_JAR: &[u8] = include_bytes!("../../../../classlib/kilox-classlib.
 /// transitively referenced by `guest_classes`, in deterministic name order.
 pub(super) fn collect_needed_classes(
     guest_classes: &[ClassFile<'_>],
+    midlet: bool,
 ) -> Result<Vec<Vec<u8>>, PrepareError> {
     let archive = PackageArchive::open(CLASSLIB_JAR).map_err(|_| {
         error(
@@ -30,6 +31,11 @@ pub(super) fn collect_needed_classes(
     let mut worklist: VecDeque<Vec<u8>> = VecDeque::new();
     let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
     let uses_for_name = guest_classes.iter().any(references_class_for_name);
+    if midlet {
+        let name = super::out_of_memory::CLASS_NAME.to_vec();
+        seen.insert(name.clone());
+        worklist.push_back(name);
+    }
 
     for class in guest_classes {
         if let Some(name) = class.class_name_bytes() {

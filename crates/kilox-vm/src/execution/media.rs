@@ -46,6 +46,7 @@ const AMR: &str = "audio/amr";
 const MP3: &str = "audio/mpeg";
 const AAC: &str = "audio/aac";
 const TONE_SEQ: &str = "audio/x-tone-seq";
+pub(super) const AUDIO_HEAP_BUDGET: usize = wave::MAX_PCM_BYTES;
 const LOCATOR: &str = "resource";
 const DEVICE_LOCATOR: &str = "device";
 const TONE_DEVICE_LOCATOR: &str = "device://tone";

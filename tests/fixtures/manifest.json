@@ -2,6 +2,24 @@
   "schema": 1,
   "fixtures": [
     {
+      "path": "allocation-recovery-48_0.jar",
+      "source": "java/AllocationRecoveryMidlet.java",
+      "source_sha256": "4748bdb2e94ce409146e1b37040ba5ed4bca5dae860f779828eaeb3744b64952",
+      "source_sha256_normalization": "UTF-8 source normalized to LF",
+      "license": "GPL-3.0-only",
+      "compiler": "ECJ 3.26.0, Microsoft OpenJDK 17.0.20",
+      "command": "java -jar ecj-3.26.0.jar -source 1.4 -target 1.4 -g:none -warn:none -cp classlib/kilox-classlib.jar -d target/core-budget-classes tests/fixtures/java/AllocationRecoveryMidlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDlet.java tests/fixtures/api-lifecycle/javax/microedition/midlet/MIDletStateChangeException.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Image.java tests/fixtures/api-lcdui/javax/microedition/lcdui/Graphics.java",
+      "packaging": "Call pack(Path('tests/fixtures'), Path('target/core-budget-classes'), 'allocation-recovery', ['AllocationRecoveryMidlet']) from tests/fixtures/generate_embedding.py.",
+      "class_file_version": "48.0",
+      "preverified": false,
+      "bytes": 1847,
+      "sha256": "a345e3c858278d6f82a9f52eed496e4d932f52d34fca742fbab1f3036dd7b7ef",
+      "classes": [
+        { "path": "AllocationRecoveryMidlet.class", "sha256": "3eb1795d1f234a480f98d63840e64a487ec33ca33eac4c4b401720519550e792" }
+      ],
+      "expected": "The guest keeps temporary arguments across collection, catches a preallocated OutOfMemoryError through its standard supertypes for array, object, and native image exhaustion and continues to allocate after clearing roots. A negative dimension throws NegativeArraySizeException."
+    },
+    {
       "path": "array-policy-48_0.jar",
       "source": "java/ArrayPolicyMidlet.java",
       "source_sha256": "3258a0bac5d815a8ccca0c270ed7172c0dfd3860024cec4f9492122bfe081337",
@@ -25,21 +43,21 @@
       "source_sha256": "907eaa0285f3479e75ab65919c60dd48f4c4a2148c02e390007bf78ed37039c0",
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "license": "GPL-3.0-only",
-      "authoring": "Original MIDlets. Second source: java/EmbeddingBudgetFaultMidlet.java (SHA-256 728862944d59ef5991b0f2243039d1f38b29c94ea5d9ce40c4bebfd7c1d2f1b4). Compile-only declarations are excluded.",
+      "authoring": "Original MIDlets. Second source: java/EmbeddingBudgetFaultMidlet.java (SHA-256 f05a211b33dc737faa7b291cb2158d4521daf882ac80c5439a302d1fab217c1c). Compile-only declarations are excluded.",
       "compiler": "ECJ 3.26.0, compiler SHA-256 ac0ba5876eaf7ebb47749a0d1be179c51f194b9dd0b875d1c09e1b530f5a2db5; Microsoft OpenJDK 17.0.20",
       "command": "Same ECJ invocation as embedding-config-48_0.jar, additionally passing tests/fixtures/java/EmbeddingBudgetMidlet.java, tests/fixtures/java/EmbeddingBudgetFaultMidlet.java and the Java sources under tests/fixtures/api-canvas and tests/fixtures/api-lcdui.",
       "packaging": "python tests/fixtures/generate_embedding.py target/embedding-classes",
       "generator_sha256": "907f7a0c8be3a3d44b7e53a33a017e256276deb5caf35b2dd0726a7a7f334326",
       "class_file_version": "48.0",
       "preverified": false,
-      "bytes": 2966,
-      "sha256": "8a2702cdae08b537b6ef848ba3b3182fc0cdac6ee838ecb428dc62a9bd046c63",
+      "bytes": 3029,
+      "sha256": "2dd13a55b57d67bb8e6c454157ad2c1c6bcc136eca39fbba15849c724ac46d52",
       "classes": [
         { "path": "EmbeddingBudgetMidlet.class", "sha256": "4775c60261c6c529f8b7e1023be1ca5b566324ecb1adf0bf569e5a10e3b46cd6" },
-        { "path": "EmbeddingBudgetFaultMidlet.class", "sha256": "a346b8fa5fb0251642e1a8778766f82b3bf0f19c46a2b4e8cc4c34bc77f051ae" },
+        { "path": "EmbeddingBudgetFaultMidlet.class", "sha256": "7ade256d023fbd23e303794ff5e53a619b52e2e234f3a12dd258ae472a94075d" },
         { "path": "EmbeddingBudgetCanvas.class", "sha256": "2be9618d6bacef84a65fba37f097561bfad027e33208c4c711391b5584fc743f" }
       ],
-      "expected": "The constructor, startApp and a key-triggered paint each perform more than one scheduler slice of work. Thread.yield lets a worker run and Thread.sleep wakes only after sufficient virtual time. The second MIDlet exceeds an explicitly small host array budget."
+      "expected": "The constructor, startApp and a key-triggered paint each perform more than one scheduler slice of work. Thread.yield lets a worker run and Thread.sleep wakes only after sufficient virtual time. The second MIDlet exceeds the interpreter's call depth budget."
     },
     {
       "path": "embedding-config-48_0.jar",

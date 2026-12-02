@@ -76,6 +76,9 @@ impl SchedulerMachine {
         }
         print_stream::install_standard(&mut engine)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
+        engine
+            .reserve_out_of_memory()
+            .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         let mut contexts = Vec::new();
         contexts
             .try_reserve_exact(MAX_THREADS)
@@ -88,9 +91,9 @@ impl SchedulerMachine {
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
         let mut monitors = Vec::new();
         monitors
-            .try_reserve_exact(heap_limits.object_records)
+            .try_reserve_exact(engine.heap_limits.object_records)
             .map_err(|_| error(0, PrepareErrorKind::AllocationFailed))?;
-        monitors.resize_with(heap_limits.object_records, || None);
+        monitors.resize_with(engine.heap_limits.object_records, || None);
         for (index, root_method) in engine.program.entries.iter().copied().enumerate() {
             let frames = vec![IntFrame::new(
                 root_method,
@@ -1031,6 +1034,8 @@ impl SchedulerMachine {
                         self.engine.incomplete_clean = true;
                     }
                 }
+                Err(ExecutionError::AllocationFailed)
+                    if pressure && self.engine.out_of_memory.is_some() => {}
                 Err(reason) => {
                     let thread_id = self.selected.unwrap_or(1);
                     let frame = self
@@ -1197,6 +1202,7 @@ impl SchedulerMachine {
                 None,
             )
         };
+        let result = self.engine.allocation_exception(result, pc, owns_monitor);
         self.contexts[context_index].frames = std::mem::take(&mut self.engine.frames);
         if let Some(block) = explicit_block {
             self.contexts[context_index].blocked = Some(block);
@@ -1699,6 +1705,8 @@ impl SchedulerMachine {
             image,
             self.engine.heap_limits,
         )?;
+        self.engine
+            .validate_out_of_memory_reserve(&candidate.objects)?;
         package_input::restore_backing(&mut candidate.objects, archive)?;
         class_init::validate(
             &self.engine.program,

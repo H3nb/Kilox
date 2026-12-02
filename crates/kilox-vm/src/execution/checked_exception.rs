@@ -725,8 +725,13 @@ pub(super) fn step_trace(machine: &mut IntMachine, current: usize, op: Op) -> St
             };
             let trace_length = heap_object(&machine.objects, id)
                 .filter(|object| machine.program.class_environment.is_throwable(object.class))
-                .and_then(|object| object.throwable_trace.as_deref())
-                .map(<[ThrowableTraceFrame]>::len)
+                .and_then(|object| {
+                    object
+                        .throwable_trace
+                        .as_ref()
+                        .map(|trace| trace.len())
+                        .or_else(|| (machine.out_of_memory == Some(id)).then_some(0))
+                })
                 .filter(|&length| length <= MAX_FRAMES)
                 .and_then(|length| i32::try_from(length).ok());
             let Some(trace_length) = trace_length else {

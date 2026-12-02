@@ -650,6 +650,7 @@ pub struct IntMachine {
     pub(super) literal_string_ids: Vec<Option<ObjectId>>,
     pub(super) user_instance_field_slots_total: Option<(usize, usize)>,
     pub(super) heap_limits: MidletHeapLimits,
+    pub(super) out_of_memory: Option<ObjectId>,
     pub(super) next_object_id: u64,
     // Lower bound on the ID of any incomplete construction. IDs only become
     // incomplete when allocated, and compaction preserves their order.

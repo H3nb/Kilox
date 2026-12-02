@@ -38,6 +38,7 @@ impl IntMachine {
             literal_string_ids: self.literal_string_ids.clone(),
             user_instance_field_slots_total: self.user_instance_field_slots_total,
             heap_limits: self.heap_limits,
+            out_of_memory: self.out_of_memory,
             next_object_id: self.next_object_id,
             incomplete_scan_from: self.incomplete_scan_from,
             incomplete_clean: self.incomplete_clean,
@@ -228,7 +229,9 @@ impl IntMachine {
         );
         let mut machine = Self::without_frames(program);
         machine.frames.push(frame);
-        if let Err(reason) = print_stream::install_standard(&mut machine) {
+        if let Err(reason) = print_stream::install_standard(&mut machine)
+            .and_then(|()| machine.reserve_out_of_memory())
+        {
             machine.outcome = MachineOutcome::Failed(reason);
         }
         machine
@@ -334,6 +337,7 @@ impl IntMachine {
             literal_string_ids: vec![None; literal_count],
             user_instance_field_slots_total: Some((0, 0)),
             heap_limits,
+            out_of_memory: None,
             next_object_id: 1,
             incomplete_scan_from: 1,
             incomplete_clean: true,
@@ -623,7 +627,10 @@ impl IntMachine {
             next_user_slots =
                 next_user_slots.and_then(|used| used.checked_add(info.instance_layout.len()));
         }
-        let mut fields = Vec::with_capacity(info.instance_layout.len());
+        let mut fields = Vec::new();
+        fields
+            .try_reserve_exact(info.instance_layout.len())
+            .map_err(|_| ExecutionError::AllocationFailed)?;
         for field_id in &info.instance_layout {
             let field = self
                 .program
@@ -633,6 +640,9 @@ impl IntMachine {
             fields.push(default_value(field.value_type));
         }
         let id = self.available_object_id()?;
+        self.objects
+            .try_reserve(1)
+            .map_err(|_| ExecutionError::AllocationFailed)?;
         let body =
             match form::storage_class(&self.program.class_environment, class).unwrap_or(class) {
                 ClassId::String => ObjectBody::String {
@@ -974,6 +984,7 @@ impl IntMachine {
             .as_ref()
             .ok_or(CheckpointError::UnboundProgram)?;
         let candidate = decode_checkpoint(&self.program, identity, image)?;
+        self.validate_out_of_memory_reserve(&candidate.objects)?;
         class_init::validate(
             &self.program,
             &candidate.class_initialization,
@@ -1767,6 +1778,8 @@ impl IntMachine {
                         self.incomplete_clean = true;
                     }
                 }
+                Err(ExecutionError::AllocationFailed)
+                    if pressure && self.out_of_memory.is_some() => {}
                 Err(reason) => {
                     self.outcome = MachineOutcome::Failed(reason);
                     return Step::Failed(reason);
@@ -1785,11 +1798,10 @@ impl IntMachine {
             if self.has_synchronized_instance_methods {
                 self.exited_sync_receivers.clear();
             }
-            return self.step_with_scheduler_context_inner(reserved_frames, scheduler);
+            return self.step_with_allocation_exception(reserved_frames, scheduler);
         }
         self.exited_sync_receivers.clear();
-        let result =
-            self.step_with_scheduler_context_inner(reserved_frames, scheduler.as_deref_mut());
+        let result = self.step_with_allocation_exception(reserved_frames, scheduler.as_deref_mut());
         if self.exited_sync_receivers.is_empty() {
             return result;
         }
