@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Host GPU presentation of the Kilox logical framebuffer"
+description = "Host GPU presentation and logical fixed-function 3D rendering"
 publish = false
 
 [dependencies]

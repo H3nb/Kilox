@@ -1,34 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::future::Future;
-use std::sync::{mpsc, Arc};
-use std::task::{Context, Poll, Wake, Waker};
-use std::thread;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use kilox_host::Point;
 
-use super::*;
+use super::{render3d::block_on, *};
 
-fn block_on<T>(future: impl Future<Output = T>) -> T {
-    struct ThreadWaker(thread::Thread);
-    impl Wake for ThreadWaker {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
-    let mut context = Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    loop {
-        match future.as_mut().poll(&mut context) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => thread::park(),
-        }
-    }
-}
-
-fn test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+pub(crate) fn test_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = create_instance().expect("wgpu built with a backend on this test platform");
     let (adapter, device, queue) = match block_on(request_device(&instance, None)) {
         Ok(device) => device,

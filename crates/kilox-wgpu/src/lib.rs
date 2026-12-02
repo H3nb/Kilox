@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! GPU presentation of a completed logical framebuffer.
+//! GPU presentation and fixed-function rendering at logical resolution.
 
 #![forbid(unsafe_code)]
 
 mod geometry;
+mod render3d;
 
 use std::{collections::TryReserveError, fmt};
 
 pub use geometry::Viewport;
 use kilox_host::{Surface, MAX_PIXELS};
+pub use render3d::{TransferStats3d, WgpuRenderer3d};
 pub use wgpu;
 
 const SOURCE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;

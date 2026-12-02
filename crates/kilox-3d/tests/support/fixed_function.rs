@@ -136,15 +136,6 @@ pub fn geometry(renderer: &mut dyn Renderer3d) {
     assert_eq!(pixel(&image, 3, 0), BLACK);
     assert_eq!(pixel(&image, 6, 3), BLACK);
 
-    state.cull_mode = CullMode::Both;
-    let line = [[-0.5, -0.125, 0.], [1., 0.125, -1.]];
-    let mut line = batch(PrimitiveKind::Lines, &line, [255; 4]);
-    line.position_w = Some(&[1., -1.]);
-    let image = render(renderer, &state, &line);
-    assert_eq!(pixel(&image, 2, 4), WHITE);
-    assert_eq!(pixel(&image, 5, 4), BLACK);
-    state.cull_mode = CullMode::None;
-
     let ws = [1., 2., 4.];
     let positions = std::array::from_fn::<_, 3, _>(|i| TRIANGLE[i].map(|p| p * ws[i]));
     let mut colors = batch(PrimitiveKind::Triangles, &positions, [255; 4]);
@@ -168,7 +159,18 @@ pub fn geometry(renderer: &mut dyn Renderer3d) {
         .all(|p| *p == 0xff40_0000));
 }
 
-pub fn fragments(renderer: &mut dyn Renderer3d) {
+pub fn lines(renderer: &mut dyn Renderer3d) {
+    let mut state = state();
+    state.cull_mode = CullMode::Both;
+    let line = [[-0.5, -0.125, 0.], [1., 0.125, -1.]];
+    let mut line = batch(PrimitiveKind::Lines, &line, [255; 4]);
+    line.position_w = Some(&[1., -1.]);
+    let image = render(renderer, &state, &line);
+    assert_eq!(pixel(&image, 2, 4), WHITE);
+    assert_eq!(pixel(&image, 5, 4), BLACK);
+}
+
+pub fn fragments(renderer: &mut dyn Renderer3d, polygon_offset: bool) {
     let mut state = state();
     let mut image = surface(BLACK);
     renderer
@@ -255,9 +257,11 @@ pub fn fragments(renderer: &mut dyn Renderer3d) {
     );
     let far_green = batch(PrimitiveKind::TriangleStrip, &far, [0, 255, 0, 255]);
     assert_eq!(draw(&state, &far_green), RED);
-    state.polygon_offset_units = -4.;
-    assert_eq!(draw(&state, &far_green), GREEN);
-    state.polygon_offset_units = 0.;
+    if polygon_offset {
+        state.polygon_offset_units = -4.;
+        assert_eq!(draw(&state, &far_green), GREEN);
+        state.polygon_offset_units = 0.;
+    }
     state.depth_func = CompareFunc::Gequal;
     state.color_write_mask = [false, true, true, false];
     assert_eq!(
@@ -265,7 +269,7 @@ pub fn fragments(renderer: &mut dyn Renderer3d) {
             &state,
             &batch(PrimitiveKind::TriangleStrip, &far, [255, 0, 255, 128])
         ),
-        BLUE
+        if polygon_offset { BLUE } else { 0xffff_00ff }
     );
     assert_eq!(depth[35], 0.75f32.to_bits());
 
@@ -293,9 +297,10 @@ pub fn fragments(renderer: &mut dyn Renderer3d) {
         .unwrap();
     // Source and destination weighted by 128/255 and 127/255 respectively.
     assert_rounded(pixel(&mixed, 3, 4), 0x406e_283c);
+}
 
-    state.blend = None;
-    state.color_write_mask = [true; 4];
+pub fn fog(renderer: &mut dyn Renderer3d) {
+    let mut state = state();
     let at_z_two = QUAD.map(|[x, y, _]| [x, y, -2.]);
     state.projection[10] = 0.;
     for (mode, factor) in [
