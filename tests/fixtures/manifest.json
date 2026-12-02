@@ -4,7 +4,7 @@
     {
       "path": "playback-failure-48_0.jar",
       "source": "java/PlaybackFailureMidlet.java",
-      "source_sha256": "748e1bb22f3cdf3a160a4067f8ee5be7e5343d4ed9b63cfe71039610bf30a39d",
+      "source_sha256": "9246c3b696509a67a0bb0c15d87f34ca90d33bf5a42ea9101152c6d7678df6ed",
       "source_sha256_normalization": "UTF-8 source normalized to LF",
       "license": "GPL-3.0-only",
       "authoring": "Original guest classes and synthetic tones from crates/kilox-audio/tests/fixtures. Compile-only MIDlet and media declarations are excluded from the JAR.",
@@ -14,18 +14,18 @@
       "generator_sha256": "0e184eec93f8559bd240701caf43cf71f39cb1d3476e275c59435a4c46f01141",
       "class_file_version": "48.0",
       "preverified": false,
-      "bytes": 6431,
-      "sha256": "558b68ef83d8fe1d9781c441f3b5ad5abae85abe402e8ff678995c3c38c723b6",
+      "bytes": 6992,
+      "sha256": "4846eef8257a2339382f8c3192bcca9135c02813d94234957baee66ce8026a00",
       "classes": [
-        { "path": "audio/PlaybackFailureMidlet.class", "sha256": "467cb2c14d6ea24b89531eba00daab39f138710480b2fd46367165ca3902b514" },
+        { "path": "audio/PlaybackFailureMidlet.class", "sha256": "dd8da835c01d0d237b5a6d9a3ebd7f6731c2d34ff5b343fc0e82ed51e95dcf36" },
         { "path": "audio/PlaybackFailureStream.class", "sha256": "521887467103fa0f75b9b24a0cd2bf2eaba003fa62f9d0fce03fa60bcc5fd6c6" }
       ],
       "resources": [
         { "path": "audio/tone.mp3", "sha256": "a8658cc865918d878ddc8aa9c638a9f27f2ba8190b45e4feed67d966a71021c1" },
         { "path": "audio/tone.m4a", "sha256": "04795ec0502df6a7ce8dcd11a7aa44eb36956672045d88b984d3545d4d1e1919" }
       ],
-      "expected": "The guest observes ordered STARTED and ERROR events with correct data, sees CLOSED during ERROR, and checks that its stream is closed once despite IOException. The separate player keeps running until its own failure is reported.",
-      "specification": "JSR-135 MMAPI 1.2 Player life cycle and ordered asynchronous events, and PlayerListener.ERROR with String event data."
+      "expected": "The guest observes ordered STARTED and ERROR events with correct data, sees CLOSED during ERROR, and checks that its stream is closed once despite IOException. The other player keeps running until its own failure is reported. Hosts that declare AAC unavailable omit AAC from discovery and reject AAC stream and locator creation with MediaException.",
+      "specification": "JSR-135 MMAPI 1.2 Manager capability queries and createPlayer overloads, Player life cycle and event ordering, and PlayerListener.ERROR with String event data."
     },
     {
       "path": "compiled/ObjectStringProof.class",

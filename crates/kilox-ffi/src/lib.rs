@@ -184,6 +184,7 @@ impl KiloxEngine {
         mut runtime: MidletRuntime,
         audio_sample_rate_hz: u32,
     ) -> Result<Self, FfiError> {
+        runtime.set_aac_playback_supported(cfg!(feature = "aac"));
         runtime.run(DEFAULT_BOOT_BUDGET).map_err(FfiError::Midlet)?;
         match runtime.state() {
             Some(MidletState::Paused) => {
@@ -470,7 +471,6 @@ impl KiloxEngine {
 #[cfg(test)]
 mod tests {
     use kilox::execution::Value;
-    use kilox_audio::{AacVoiceInput, PlaybackFailureKind};
 
     use super::*;
 
@@ -479,31 +479,8 @@ mod tests {
         include_bytes!("../../../tests/fixtures/playback-failure-48_0.jar");
 
     #[test]
-    fn embedding_reports_unavailable_aac_to_the_guest_and_keeps_mpeg_playing() {
-        let probe = AudioMixer::new(44_100, None);
-        let input = AacVoiceInput {
-            handle: 1,
-            aac_bytes: include_bytes!("../../kilox-audio/tests/fixtures/sine-440.m4a"),
-            content_hash: 0,
-            sample_rate_hz: 44_100,
-            channels: 1,
-            is_isobmff: true,
-            position_nanos: 0,
-            duration_nanos: 80_000_000,
-            remaining_passes: 1,
-            volume: 100,
-            speed_milli: 100_000,
-            pitch_milli: 0,
-        };
-        let unavailable = match probe
-            .sync_voices_report_failures(&[], &[], &[], &[input], &[])
-            .as_slice()
-        {
-            [] => false,
-            [failure] if failure.kind == PlaybackFailureKind::DecoderUnavailable => true,
-            other => panic!("test tone could not be opened: {other:?}"),
-        };
-
+    fn embedding_aac_feature_matches_guest_discovery_and_pcm() {
+        let aac_enabled = cfg!(feature = "aac");
         let mut engine = KiloxEngine::create_runtime(AUDIO_FAILURE_JAR, None, 1, 1).unwrap();
         for _ in 0..2 {
             let frame = engine.step_frame(0).unwrap();
@@ -512,7 +489,7 @@ mod tests {
         }
         let session = engine.runtime.session();
         assert_eq!(session.playing_mp3().count(), 1);
-        assert_eq!(session.playing_aac().count(), usize::from(!unavailable));
+        assert_eq!(session.playing_aac().count(), usize::from(aac_enabled));
         let field = |name: &[u8]| {
             session
                 .scheduler()
@@ -521,12 +498,31 @@ mod tests {
         assert_eq!(field(b"streamOrder"), Some(Value::Int(1)));
         assert_eq!(
             field(b"locatorOrder"),
-            Some(Value::Int(if unavailable { 12 } else { 1 }))
+            Some(Value::Int(i32::from(aac_enabled)))
         );
+        assert_eq!(
+            field(b"aacQueries"),
+            Some(Value::Int(if aac_enabled { 7 } else { 0 }))
+        );
+        for name in [b"aacStreamUnsupported".as_slice(), b"aacLocatorUnsupported"] {
+            assert_eq!(field(name), Some(Value::Int(i32::from(!aac_enabled))));
+        }
         assert_eq!(field(b"failures"), Some(Value::Int(0)));
+        let mpeg = session.playing_mp3().next().unwrap().player;
         let mut pcm = [0; 4096];
         engine.pull_audio_pcm(&mut pcm);
         assert!(pcm.iter().any(|&sample| sample.unsigned_abs() > 1000));
+
+        // Retire MPEG and verify the next output contains PCM from AAC alone.
+        assert!(engine.runtime.report_audio_playback_failure(mpeg).unwrap());
+        assert_eq!(engine.step_frame(0).unwrap().has_active_audio, aac_enabled);
+        assert_eq!(engine.runtime.session().playing_mp3().count(), 0);
+        engine.pull_audio_pcm(&mut pcm);
+        if aac_enabled {
+            assert!(pcm.iter().any(|&sample| sample.unsigned_abs() > 1000));
+        } else {
+            assert!(pcm.iter().all(|&sample| sample == 0));
+        }
     }
 
     #[test]

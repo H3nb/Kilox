@@ -14,10 +14,16 @@ public final class PlaybackFailureMidlet extends MIDlet implements PlayerListene
     static int locatorOrder;
     static int closes;
     static int failures;
+    static int aacQueries;
+    static int aacStreamUnsupported;
+    static int aacLocatorUnsupported;
     private Player stream;
     private Player locator;
 
     protected void startApp() {
+        if (hasAac(Manager.getSupportedContentTypes(null))) aacQueries |= 1;
+        if (hasAac(Manager.getSupportedContentTypes("resource"))) aacQueries |= 2;
+        if (Manager.getSupportedProtocols("audio/aac").length == 1) aacQueries |= 4;
         try {
             InputStream source = getClass().getResourceAsStream("/audio/tone.mp3");
             stream = Manager.createPlayer(new PlaybackFailureStream(source), "audio/mpeg");
@@ -25,7 +31,20 @@ public final class PlaybackFailureMidlet extends MIDlet implements PlayerListene
             stream.setLoopCount(-1);
             stream.start();
 
-            locator = Manager.createPlayer("resource:/audio/tone.m4a");
+            InputStream aac = getClass().getResourceAsStream("/audio/tone.m4a");
+            try {
+                Manager.createPlayer(aac, "audio/aac").close();
+            } catch (MediaException unsupported) {
+                aacStreamUnsupported++;
+                aac.close();
+            }
+
+            try {
+                locator = Manager.createPlayer("resource:/audio/tone.m4a");
+            } catch (MediaException unsupported) {
+                aacLocatorUnsupported++;
+                return;
+            }
             locator.addPlayerListener(this);
             locator.setLoopCount(-1);
             locator.start();
@@ -34,6 +53,13 @@ public final class PlaybackFailureMidlet extends MIDlet implements PlayerListene
         } catch (MediaException error) {
             failures++;
         }
+    }
+
+    private static boolean hasAac(String[] types) {
+        for (int i = 0; i < types.length; i++) {
+            if ("audio/aac".equals(types[i])) return true;
+        }
+        return false;
     }
 
     public void playerUpdate(Player player, String event, Object data) {

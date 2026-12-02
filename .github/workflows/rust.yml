@@ -61,6 +61,7 @@ jobs:
           cargo check --locked -p kilox --lib
           cargo check --locked -p kilox-ffi --lib
           cargo test --locked -p kilox-ffi
+          cargo test --locked -p kilox-ffi --no-default-features
 
       - name: Test standalone audio with and without AAC
         run: |

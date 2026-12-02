@@ -177,6 +177,11 @@ impl SessionService {
 
 pub trait SessionServiceHandler {
     fn now_nanos(&self) -> u64;
+    /// AAC playback support declared by the host. Unspecified hosts can consume
+    /// exported AAC voices themselves.
+    fn aac_playback_supported(&self) -> Option<bool> {
+        None
+    }
     fn http_request(
         &mut self,
         _request: &kilox_host::HttpRequest,

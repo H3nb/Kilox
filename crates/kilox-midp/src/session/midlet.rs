@@ -684,6 +684,11 @@ impl MidletRuntime {
         self.session.set_device_profile(profile);
     }
 
+    /// Declares whether the host can render AAC voices. Set before guest execution.
+    pub fn set_aac_playback_supported(&mut self, supported: bool) {
+        self.session.set_aac_playback_supported(supported);
+    }
+
     /// Supplies a Unix wall-clock sample independently of guest timer pacing.
     pub fn set_wall_clock_millis(&mut self, unix_millis: i64) {
         self.session.set_wall_clock_millis(unix_millis);

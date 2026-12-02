@@ -61,6 +61,7 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
 
     let mut runtime = open_runtime(&jar_bytes, jad_bytes.as_deref(), config, logical_surface)?;
     runtime.set_device_profile(config.device_profile);
+    runtime.set_aac_playback_supported(true);
     save::attach_record_slot(&mut runtime, config);
     let boot = boot_midlet(&mut runtime, config.step_budget);
     log.snapshot(&runtime, "startup");

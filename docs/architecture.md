@@ -51,6 +51,7 @@ kilox/
 - **Tear-free display sampling:** Hosts sample completed frames via `HeadlessSession::presented_surface()`; while a `Canvas.paint()` is in progress, it returns the last completed raster.
 - **Host-supplied budgets:** Hosts configure archive (`--jar-*`) and heap (`--heap` / `--heap-*`) ceilings independently via `MidletLimits` (desktop defaults to `large`).
 - **Compressed audio failures:** Desktop and embedding report mixer failures using the scoped player handle from a submitted voice. The VM closes the player, schedules `InputStream.close()` where applicable, and delivers `PlayerListener.ERROR` in order through the guest scheduler. Legacy checkpoints reject this transition while cleanup or error delivery is pending.
+- **AAC capability:** Desktop and `kilox-ffi` enable AAC by default. The FFI `aac` feature enables only the audio decoder and can be disabled with `default-features = false`. The hosts declare support before guest startup so MMAPI reflects it in capability queries and rejects unsupported AAC at player creation. Low-level hosts can declare their own AAC support when consuming exported voices.
 - **3D heap ownership:** M3G 1.1, JSR-239 EGL/GLES 1.1 (`java.nio`), and Mascot Capsule Micro3D v3 (primitives, command lists, bounded MBAC v5 figures) keep all guest textures, buffers, and depth attachments on the VM heap; `kilox-3d` texture caches are derived and rebuildable on demand.
 
 ### Device Profiles & Capability Advertising

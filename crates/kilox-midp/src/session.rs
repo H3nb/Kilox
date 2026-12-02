@@ -108,6 +108,7 @@ pub struct HeadlessSession {
     checkpoint_identity: [u8; 32],
     app_properties: AppProperties,
     device_profile: DeviceProfile,
+    aac_playback_supported: Option<bool>,
     scheduler: SchedulerMachine,
     surface: Option<Surface>,
     records: SessionRecords,
@@ -304,6 +305,7 @@ impl HeadlessSession {
             checkpoint_identity,
             app_properties,
             device_profile: DeviceProfile::default(),
+            aac_playback_supported: None,
             scheduler,
             surface,
             records: SessionRecords::default(),
@@ -938,6 +940,7 @@ impl HeadlessSession {
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
+            aac_playback_supported: self.aac_playback_supported,
             archive: &archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
@@ -971,6 +974,7 @@ impl HeadlessSession {
             package_digest: &self.package_digest,
             app_properties: &self.app_properties,
             device_profile: self.device_profile,
+            aac_playback_supported: self.aac_playback_supported,
             archive: &archive,
             streams: &mut self.streams,
             timeline: &mut self.timeline,
@@ -988,6 +992,11 @@ impl HeadlessSession {
     /// Call before running or restoring guest code.
     pub fn set_device_profile(&mut self, profile: DeviceProfile) {
         self.device_profile = profile;
+    }
+
+    /// Declares whether the host can render AAC voices. Set before guest execution.
+    pub fn set_aac_playback_supported(&mut self, supported: bool) {
+        self.aac_playback_supported = Some(supported);
     }
 
     fn checkpoint_device_identity(&self) -> [u8; 32] {
@@ -1168,6 +1177,7 @@ struct ServiceState<'a, 'jar, 'transport> {
     package_digest: &'a [u8; 32],
     app_properties: &'a AppProperties,
     device_profile: DeviceProfile,
+    aac_playback_supported: Option<bool>,
     archive: &'a PackageArchive<'jar>,
     streams: &'a mut ResourceStreams,
     timeline: &'a mut SessionTimeline,
@@ -1195,6 +1205,10 @@ fn apply_rms_mutation(
 }
 
 impl SessionServiceHandler for ServiceState<'_, '_, '_> {
+    fn aac_playback_supported(&self) -> Option<bool> {
+        self.aac_playback_supported
+    }
+
     fn system_property(&self, key: &[u16]) -> Option<&'static [u8]> {
         let matches = |name: &str| key.iter().copied().eq(name.encode_utf16());
         if matches("microedition.m3g.version") || matches("microedition.media.version") {

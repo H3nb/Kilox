@@ -10,6 +10,10 @@ keywords = ["j2me", "midp", "emulator", "ffi", "uniffi"]
 categories = ["emulators", "api-bindings"]
 publish = false
 
+[features]
+default = ["aac"]
+aac = ["kilox-audio/aac"]
+
 [dependencies]
 kilox = { path = "../..", default-features = false, features = ["software-3d"] }
 kilox-audio = { path = "../kilox-audio", default-features = false }

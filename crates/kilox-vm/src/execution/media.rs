@@ -1125,8 +1125,8 @@ pub(super) fn allocation_need(
         }
         Call::ContentType => gc::AllocationNeed::String(TONE_SEQ.len() * 2),
         Call::ContentTypes => gc::AllocationNeed::ArrayBatch {
-            objects: 6,
-            bytes: ArrayKind::Reference.element_bytes() * 5,
+            objects: 7,
+            bytes: ArrayKind::Reference.element_bytes() * 6,
         },
         Call::Protocols => gc::AllocationNeed::ArrayBatch {
             objects: 3,
@@ -1181,6 +1181,7 @@ impl IntMachine {
         bytes: &[u8],
         expected: Option<MediaFormat>,
         source: Option<ObjectId>,
+        aac_supported: Option<bool>,
     ) -> Result<Value, StringFault> {
         let map_wave_err = |reason| match reason {
             wave::WaveError::Invalid => UNSUPPORTED,
@@ -1259,6 +1260,9 @@ impl IntMachine {
                 }
             }
         };
+        if aac_supported == Some(false) && matches!(clip, MediaClip::Aac(_)) {
+            return Err(UNSUPPORTED);
+        }
         self.install_clip(clip, source)
     }
 
@@ -1406,16 +1410,28 @@ impl IntMachine {
         Ok(ParsedLocator::Resource(raw_path.to_owned()))
     }
 
-    fn query_media(&mut self, call: Call, value: Value) -> Result<Value, StringFault> {
+    fn query_media(
+        &mut self,
+        call: Call,
+        value: Value,
+        aac_supported: Option<bool>,
+    ) -> Result<Value, StringFault> {
         let argument = if value == Value::Null {
             None
         } else {
             Some(self.string_value(value)?)
         };
         let results: &[&str] = match call {
+            Call::ContentTypes if argument.is_none() && aac_supported == Some(true) => {
+                &[WAV, MIDI, AMR, MP3, TONE_SEQ, AAC]
+            }
             Call::ContentTypes if argument.is_none() => &[WAV, MIDI, AMR, MP3, TONE_SEQ],
             Call::ContentTypes if argument.is_some_and(|arg| text_matches(arg, LOCATOR)) => {
-                &[WAV, MIDI]
+                if aac_supported == Some(true) {
+                    &[WAV, MIDI, AAC]
+                } else {
+                    &[WAV, MIDI]
+                }
             }
             Call::ContentTypes if argument.is_some_and(|arg| text_matches(arg, DEVICE_LOCATOR)) => {
                 &[TONE_SEQ, MIDI]
@@ -1427,7 +1443,7 @@ impl IntMachine {
                         || midi_type(arg)
                         || amr_type(arg)
                         || mp3_type(arg)
-                        || aac_type(arg)
+                        || (aac_supported != Some(false) && aac_type(arg))
                         || imelody_type(arg)
                         || smaf_type(arg)
                 }) =>
@@ -1787,6 +1803,7 @@ impl IntMachine {
         args: [Value; 4],
         services: Option<&dyn SessionServiceHandler>,
     ) -> Result<Option<Value>, StringFault> {
+        let aac_supported = || services.and_then(SessionServiceHandler::aac_playback_supported);
         let result = match call {
             Call::CheckStream => {
                 if args[0] == Value::Null {
@@ -1828,7 +1845,7 @@ impl IntMachine {
                     .try_reserve_exact(bytes.len())
                     .map_err(|_| ExecutionError::AllocationFailed)?;
                 owned.extend(bytes.iter().map(|&byte| byte as u8));
-                Some(self.install_player(&owned, expected, Some(source))?)
+                Some(self.install_player(&owned, expected, Some(source), aac_supported())?)
             }
             Call::CreateLocator => match self.parse_locator(args[0])? {
                 ParsedLocator::ToneDevice => {
@@ -1852,7 +1869,7 @@ impl IntMachine {
                             _ => error.into(),
                         })?
                         .ok_or(StringFault::Guest(ClassId::IoException))?;
-                    Some(self.install_player(&bytes, None, None)?)
+                    Some(self.install_player(&bytes, None, None, aac_supported())?)
                 }
             },
             Call::CreateDataSource => {
@@ -1869,7 +1886,9 @@ impl IntMachine {
                 self.play_tone(integer(args[0]), integer(args[1]), integer(args[2]), now)?;
                 None
             }
-            Call::ContentTypes | Call::Protocols => Some(self.query_media(call, args[0])?),
+            Call::ContentTypes | Call::Protocols => {
+                Some(self.query_media(call, args[0], aac_supported())?)
+            }
             _ => {
                 let Value::Object(receiver) = args[0] else {
                     return Err(ExecutionError::InvalidHeapState.into());
