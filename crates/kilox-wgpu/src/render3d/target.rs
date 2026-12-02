@@ -93,14 +93,18 @@ pub(super) struct Attachments {
 impl Attachments {
     pub fn new(gpu: &Gpu, size: RasterSize, depth: bool, rescale: Option<&Rescale>) -> Self {
         use wgpu::TextureUsages as U;
-        let color = texture(
-            gpu,
-            size.physical,
-            1,
-            COLOR,
-            U::RENDER_ATTACHMENT | U::COPY_SRC | U::COPY_DST | U::TEXTURE_BINDING,
-            "Kilox 3D color",
-        );
+        // Fixed-function blending uses encoded byte values. The presenter
+        // can sample those same bytes through an sRGB view for display.
+        let color = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Kilox 3D color"),
+            size: extent(size.physical),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: COLOR,
+            usage: U::RENDER_ATTACHMENT | U::COPY_SRC | U::COPY_DST | U::TEXTURE_BINDING,
+            view_formats: &[crate::SOURCE_FORMAT],
+        });
         let depth = depth.then(|| {
             texture(
                 gpu,

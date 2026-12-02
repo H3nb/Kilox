@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! GPU presentation and fixed-function rendering at logical resolution.
+//! GPU presentation and fixed-function rendering for logical and HD targets.
 
 #![forbid(unsafe_code)]
 
@@ -125,6 +125,8 @@ pub struct Presenter {
     queue: wgpu::Queue,
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
+    sampler: wgpu::Sampler,
+    gpu_source: Option<(wgpu::Texture, wgpu::BindGroup)>,
     pipeline: wgpu::RenderPipeline,
     upload: Vec<u8>,
 }
@@ -176,7 +178,7 @@ impl Presenter {
         })
         .await
         .map_err(PresentationError::Shader)?;
-        let (texture, bind_group, pipeline) = checked(device, || {
+        let (texture, bind_group, sampler, pipeline) = checked(device, || {
             let constants = [
                 ("encode_srgb", f64::from(u8::from(!format.is_srgb()))),
                 ("crt", f64::from(u8::from(effect == Effect::Crt))),
@@ -232,23 +234,8 @@ impl Presenter {
                 min_filter: filter,
                 ..Default::default()
             });
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Kilox framebuffer and sampler"),
-                layout: &pipeline.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(
-                            &texture.create_view(&Default::default()),
-                        ),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            });
-            (texture, bind_group, pipeline)
+            let bind_group = source_binding(device, &pipeline, &sampler, &texture);
+            (texture, bind_group, sampler, pipeline)
         })
         .await
         .map_err(PresentationError::Resources)?;
@@ -258,6 +245,8 @@ impl Presenter {
             queue: queue.clone(),
             texture,
             bind_group,
+            sampler,
+            gpu_source: None,
             pipeline,
             upload,
         })
@@ -295,36 +284,121 @@ impl Presenter {
                 },
                 size,
             );
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Kilox presentation encoder"),
-                });
-            {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Kilox presentation pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                });
-                let [x, y, width, height] = viewport.rect;
-                pass.set_viewport(x, y, width, height, 0.0, 1.0);
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &self.bind_group, &[]);
-                pass.draw(0..3, 0..1);
-            }
-            self.queue.submit([encoder.finish()])
+            self.submit(&self.bind_group, target, viewport)
         })
         .await
         .map_err(PresentationError::Render)
     }
+
+    /// Presents a same-device GPU attachment without a CPU upload or readback.
+    ///
+    /// RGB bytes carry sRGB display colors. An RGBA8 UNORM source must allow an
+    /// RGBA8 sRGB view. The texture must be a single-sampled 2D image at a
+    /// uniform integer scale of the logical size and distinct from the output.
+    pub async fn render_texture(
+        &mut self,
+        source: &wgpu::Texture,
+        target: &wgpu::TextureView,
+        viewport: Viewport,
+    ) -> Result<wgpu::SubmissionIndex, PresentationError> {
+        let logical = (self.texture.width(), self.texture.height());
+        if viewport.logical != logical
+            || viewport.output != (target.texture().width(), target.texture().height())
+            || !source.width().is_multiple_of(logical.0)
+            || source.width() / logical.0 != source.height() / logical.1
+            || !source.height().is_multiple_of(logical.1)
+            || source.dimension() != wgpu::TextureDimension::D2
+            || source.depth_or_array_layers() != 1
+            || source.sample_count() != 1
+        {
+            return Err(PresentationError::ExtentMismatch);
+        }
+        if !matches!(
+            source.format(),
+            wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Rgba8UnormSrgb
+        ) {
+            return Err(PresentationError::UnsupportedFormat(source.format()));
+        }
+        if let Some((cached, binding)) = &self.gpu_source {
+            if cached == source {
+                return checked(&self.device, || self.submit(binding, target, viewport))
+                    .await
+                    .map_err(PresentationError::Render);
+            }
+        }
+        let binding = checked(&self.device, || {
+            source_binding(&self.device, &self.pipeline, &self.sampler, source)
+        })
+        .await
+        .map_err(PresentationError::Resources)?;
+        let submission = checked(&self.device, || self.submit(&binding, target, viewport))
+            .await
+            .map_err(PresentationError::Render)?;
+        self.gpu_source = Some((source.clone(), binding));
+        Ok(submission)
+    }
+
+    fn submit(
+        &self,
+        binding: &wgpu::BindGroup,
+        target: &wgpu::TextureView,
+        viewport: Viewport,
+    ) -> wgpu::SubmissionIndex {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Kilox presentation encoder"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Kilox presentation pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            let [x, y, width, height] = viewport.rect;
+            pass.set_viewport(x, y, width, height, 0.0, 1.0);
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, binding, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.queue.submit([encoder.finish()])
+    }
+}
+
+fn source_binding(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    sampler: &wgpu::Sampler,
+    source: &wgpu::Texture,
+) -> wgpu::BindGroup {
+    let view = source.create_view(&wgpu::TextureViewDescriptor {
+        format: Some(SOURCE_FORMAT),
+        usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
+        mip_level_count: Some(1),
+        ..Default::default()
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Kilox framebuffer and sampler"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
 }
 
 async fn checked<T>(device: &wgpu::Device, action: impl FnOnce() -> T) -> Result<T, wgpu::Error> {

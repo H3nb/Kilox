@@ -279,3 +279,217 @@ fn scale_limits_account_for_depth_and_reject_before_allocating() {
     assert!(gpu.reusable.is_none());
     assert_eq!(gpu.transfer_stats(), TransferStats3d::default());
 }
+
+#[test]
+fn presents_native_3d_coverage_at_each_scale_without_color_transfers() {
+    use crate::{tests::readback, Effect, Presenter, Sampling, Viewport};
+
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    let logical = (4, 4);
+    let screen = RenderTarget3d::Screen {
+        width: 4,
+        height: 4,
+    };
+    let viewport = Viewport::fit(logical, (16, 16)).unwrap();
+    let format = crate::SOURCE_FORMAT;
+    let mut presenter = block_on(Presenter::new(
+        &device,
+        &queue,
+        logical,
+        format,
+        Sampling::Nearest,
+        Effect::None,
+    ))
+    .unwrap();
+    let mut crt = block_on(Presenter::new(
+        &device,
+        &queue,
+        logical,
+        format,
+        Sampling::Nearest,
+        Effect::Crt,
+    ))
+    .unwrap();
+
+    // The edge falls at logical x = 2.3, with physical sample centers
+    // (p + 0.5) / scale. Nearest presentation repeats each sample 4 / scale times.
+    let quad = [
+        [0.15, -1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [0.15, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+    let state = PipelineState3d {
+        viewport: Viewport3d::full(4, 4),
+        ..PipelineState3d::default()
+    };
+    let ink = [128, 64, 32, 255];
+    for (scale, edge) in [(1, 8), (2, 10), (4, 9)] {
+        let mut renderer =
+            WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+        let output = target::texture(
+            &renderer.gpu,
+            (16, 16),
+            1,
+            format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            "direct 3D presentation test target",
+        );
+        let view = output.create_view(&Default::default());
+        renderer
+            .begin_target(screen, rect(0, 0, 4, 4), false, None)
+            .unwrap();
+        renderer
+            .clear(
+                Clear3d {
+                    color: Some(0xff00_0000),
+                    ..Default::default()
+                },
+                state.viewport,
+                None,
+            )
+            .unwrap();
+        renderer
+            .draw(&state, &batch(PrimitiveKind::TriangleStrip, &quad, ink))
+            .unwrap();
+        renderer.end_target(screen, None).unwrap();
+        let source = renderer.screen_color_attachment().unwrap();
+        assert_eq!((source.width(), source.height()), (4 * scale, 4 * scale));
+
+        // Repeat each source to cover reuse of the presentation bind group.
+        for _ in 0..2 {
+            block_on(presenter.render_texture(source, &view, viewport)).unwrap();
+        }
+        let pixels = readback(&device, &queue, &output);
+        for row in pixels.as_chunks::<16>().0 {
+            assert_eq!(&row[..edge], &[[0, 0, 0, 255]; 16][..edge], "{scale}x");
+            assert_eq!(&row[edge..], &[ink; 16][edge..], "{scale}x");
+        }
+
+        block_on(crt.render_texture(source, &view, viewport)).unwrap();
+        let pixels = readback(&device, &queue, &output);
+        assert_eq!(pixels[edge], ink);
+        let dark = pixels[16 + edge];
+        assert_eq!(dark[3], 255);
+        assert!(dark[..3]
+            .iter()
+            .zip(&ink)
+            .all(|(&actual, &original)| actual > 0 && actual < original));
+        assert_eq!(renderer.transfer_stats().color_uploads, 0);
+        assert_eq!(renderer.transfer_stats().color_readbacks, 0);
+    }
+}
+
+#[test]
+#[ignore = "release-mode GPU render and presentation transfer timing"]
+fn compare_direct_and_logical_presentation_cost() {
+    use std::time::{Duration, Instant};
+
+    use crate::{Effect, Presenter, Sampling, Viewport};
+
+    let Some((_serial, device, queue)) = crate::tests::test_device() else {
+        return;
+    };
+    const SAMPLES: usize = 120;
+    let logical = (240, 320);
+    let screen = RenderTarget3d::Screen {
+        width: logical.0,
+        height: logical.1,
+    };
+    let clip = rect(0, 0, logical.0, logical.1);
+    let state = PipelineState3d {
+        viewport: Viewport3d::full(logical.0, logical.1),
+        ..PipelineState3d::default()
+    };
+    let physical = (logical.0 * 4, logical.1 * 4);
+    let viewport = Viewport::fit(logical, physical).unwrap();
+    let format = crate::SOURCE_FORMAT;
+    let quad = [
+        [-0.8, -0.9, 0.0],
+        [0.8, -0.9, 0.0],
+        [-0.5, 0.8, 0.0],
+        [0.5, 0.8, 0.0],
+    ];
+    for scale in [1, 2, 4] {
+        let mut renderer =
+            WgpuRenderer3d::with_screen_scale(device.clone(), queue.clone(), scale).unwrap();
+        let mut presenter = block_on(Presenter::new(
+            &device,
+            &queue,
+            logical,
+            format,
+            Sampling::Nearest,
+            Effect::None,
+        ))
+        .unwrap();
+        let output = target::texture(
+            &renderer.gpu,
+            physical,
+            1,
+            format,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+            "3D presentation timing target",
+        );
+        let view = output.create_view(&Default::default());
+        let mut logical_frame = Surface::new(logical.0, logical.1, 0).unwrap();
+        for direct in [false, true] {
+            let before = renderer.transfer_stats().color_readbacks;
+            let mut samples = [Duration::ZERO; SAMPLES];
+            // Reuse the same depth/color set and pipelines across both paths.
+            // Warm up the per-path resolve or sampling resources separately.
+            for sample in [Duration::ZERO; 20].iter_mut().chain(samples.iter_mut()) {
+                let start = Instant::now();
+                renderer.begin_target(screen, clip, true, None).unwrap();
+                renderer
+                    .clear(
+                        Clear3d {
+                            color: Some(0xff10_2030),
+                            depth: Some(1.0),
+                            ..Default::default()
+                        },
+                        state.viewport,
+                        None,
+                    )
+                    .unwrap();
+                for red in [0, 32, 64, 96, 128, 160, 192, 224] {
+                    renderer
+                        .draw(
+                            &state,
+                            &batch(PrimitiveKind::TriangleStrip, &quad, [red, 64, 32, 255]),
+                        )
+                        .unwrap();
+                }
+                let done = if direct {
+                    renderer.end_target(screen, None).unwrap();
+                    let source = renderer.screen_color_attachment().unwrap();
+                    block_on(presenter.render_texture(source, &view, viewport))
+                } else {
+                    renderer
+                        .end_target(screen, Some(&mut logical_frame))
+                        .unwrap();
+                    block_on(presenter.render(&logical_frame, &view, viewport))
+                }
+                .unwrap();
+                device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: Some(done),
+                        timeout: Some(Duration::from_secs(10)),
+                    })
+                    .unwrap();
+                *sample = start.elapsed();
+            }
+            let reads = renderer.transfer_stats().color_readbacks - before;
+            assert_eq!(reads, if direct { 0 } else { (SAMPLES + 20) as u64 });
+            samples.sort_unstable();
+            let ms = |index: usize| samples[index].as_secs_f64() * 1000.0;
+            let path = if direct {
+                "direct GPU"
+            } else {
+                "CPU logical resolve and upload"
+            };
+            eprintln!("{scale}x {path}: median {:.3} ms, p95 {:.3} ms, {reads} color readbacks including warmup", ms(SAMPLES / 2), ms(SAMPLES * 95 / 100 - 1));
+        }
+    }
+}
