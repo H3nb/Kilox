@@ -97,10 +97,14 @@ pub(crate) fn shade_vertex(
                 1.0f32,
             ),
             LightKind::Point | LightKind::Spot => {
-                let to_light = vec3_sub(
-                    [light.position[0], light.position[1], light.position[2]],
-                    eye_pos,
-                );
+                let [x, y, z, w] = light.position;
+                // Positional lights are homogeneous in the GLES API.
+                let position = if w == 0.0 {
+                    [x, y, z]
+                } else {
+                    [x / w, y / w, z / w]
+                };
+                let to_light = vec3_sub(position, eye_pos);
                 let dist = vec3_length(to_light);
                 let dir = if dist > 1e-12 {
                     let inv = 1.0 / dist;
@@ -113,46 +117,34 @@ pub(crate) fn shade_vertex(
                     + light.attenuation[2] * dist * dist;
                 let dist_att = if denom > 1e-12 { 1.0 / denom } else { 1.0 };
 
-                let spot_att = if light.kind == LightKind::Spot && light.spot_cutoff_deg < 180.0 {
-                    let spot_dir = vec3_normalize(light.spot_direction);
-                    let cos_angle = vec3_dot([-dir[0], -dir[1], -dir[2]], spot_dir);
-                    let cos_cutoff = light.spot_cutoff_deg.clamp(0.0, 90.0).to_radians().cos();
-                    if cos_angle < cos_cutoff {
-                        0.0
-                    } else if light.spot_exponent > 0.0 {
-                        cos_angle.max(0.0).powf(light.spot_exponent)
-                    } else {
-                        1.0
-                    }
-                } else {
-                    1.0
-                };
-                (dir, dist_att * spot_att)
+                (dir, dist_att)
             }
             LightKind::Ambient => unreachable!(),
         };
 
-        if attenuation <= 0.0 {
-            continue;
-        }
-
-        let raw_ndotl = vec3_dot(normal, light_dir).max(0.0);
-        let ndotl = match state.shading {
-            ShadingMode::Toon {
-                threshold,
-                high,
-                low,
-            } => {
-                if raw_ndotl >= threshold {
-                    high
-                } else {
-                    low
-                }
+        let attenuation = if light.kind != LightKind::Point && light.spot_cutoff_deg < 180.0 {
+            let spot_dir = vec3_normalize(light.spot_direction);
+            let cos_angle = vec3_dot(light_dir.map(|v| -v), spot_dir);
+            let cutoff = light
+                .spot_cutoff_deg
+                .clamp(0.0, 90.0)
+                .to_radians()
+                .cos()
+                .max(0.0);
+            if cos_angle < cutoff {
+                continue;
             }
-            ShadingMode::Flat | ShadingMode::Smooth => raw_ndotl,
+            if light.spot_exponent > 0.0 {
+                attenuation * cos_angle.powf(light.spot_exponent)
+            } else {
+                attenuation
+            }
+        } else {
+            attenuation
         };
 
-        let spec_factor = if raw_ndotl > 0.0
+        let ndotl = vec3_dot(normal, light_dir).max(0.0);
+        let spec_factor = if ndotl > 0.0
             && (mat.specular[0] > 0.0 || mat.specular[1] > 0.0 || mat.specular[2] > 0.0)
         {
             let half_vec = vec3_normalize(vec3_add(light_dir, view_dir));

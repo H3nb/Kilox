@@ -384,7 +384,13 @@ fn draw_batch(
             .unwrap_or(1.0);
         let position = [pos[0], pos[1], pos[2], w];
         let eye = mat4_mul_vec4(&state.model_view, position);
-        let eye_pos = [eye[0], eye[1], eye[2]];
+        let eye_depth = -eye[2];
+        let [x, y, z, w] = eye;
+        let eye_pos = if w == 0.0 {
+            [x, y, z]
+        } else {
+            [x / w, y / w, z / w]
+        };
         let clip = mat4_mul_vec4(&mvp, position);
 
         let raw_normal = batch
@@ -439,7 +445,7 @@ fn draw_batch(
 
         vertex_scratch.push(ClipVertex {
             clip,
-            eye_depth: -eye_pos[2],
+            eye_depth,
             color: front_color,
             back_color,
             tex_coords,
@@ -589,7 +595,7 @@ fn emit_line(
     if matches!(state.shading, ShadingMode::Flat) {
         a.color = b.color;
     }
-    if let Some([ca, cb]) = clip_line(a, b) {
+    if let Some([ca, cb]) = clip_line(a, b, state.perspective_correction) {
         let sa = ScreenVertex::from_clip(&ca, &state.viewport, false);
         let sb = ScreenVertex::from_clip(&cb, &state.viewport, false);
         rasterize_line(target, state, textures, &sa, &sb);
@@ -611,7 +617,7 @@ fn emit_triangle(
         v1.back_color = v2.back_color;
     }
 
-    let poly = clip_triangle(v0, v1, v2);
+    let poly = clip_triangle(v0, v1, v2, state.perspective_correction);
     let verts = poly.as_slice();
     if verts.len() < 3 {
         return;

@@ -50,13 +50,31 @@ fn plane_distance(v: &ClipVertex, plane: ClipPlane) -> f64 {
 
 // Use the inside endpoint first so a shared edge gets the same clip point
 // in either winding. Widen the dot products before adding/subtracting.
-fn intersection(inside: ClipVertex, outside: ClipVertex, di: f64, do_: f64) -> ClipVertex {
+fn intersection(
+    inside: ClipVertex,
+    outside: ClipVertex,
+    di: f64,
+    do_: f64,
+    perspective: bool,
+) -> ClipVertex {
     let extent = di - do_;
     let in_weight = -do_ / extent;
     let out_weight = di / extent;
-    let blend = |a, b| (f64::from(a) * in_weight + f64::from(b) * out_weight) as f32;
+    let clip = std::array::from_fn(|i| {
+        (f64::from(inside.clip[i]) * in_weight + f64::from(outside.clip[i]) * out_weight) as f32
+    });
+    // Extrapolate in screen space for affine varyings; clip position itself
+    // stays homogeneous. A vertex at W=0 has no screen-space coordinate.
+    let wi = f64::from(inside.clip[3]) * in_weight;
+    let wo = f64::from(outside.clip[3]) * out_weight;
+    let (a_weight, b_weight) = if perspective || wi + wo == 0.0 {
+        (in_weight, out_weight)
+    } else {
+        (wi / (wi + wo), wo / (wi + wo))
+    };
+    let blend = |a, b| (f64::from(a) * a_weight + f64::from(b) * b_weight) as f32;
     ClipVertex {
-        clip: std::array::from_fn(|i| blend(inside.clip[i], outside.clip[i])),
+        clip,
         eye_depth: blend(inside.eye_depth, outside.eye_depth),
         color: std::array::from_fn(|i| blend(inside.color[i], outside.color[i])),
         back_color: std::array::from_fn(|i| blend(inside.back_color[i], outside.back_color[i])),
@@ -86,7 +104,12 @@ impl ClippedPolygon {
 }
 
 /// Clips a triangle against the six homogeneous frustum planes.
-pub(crate) fn clip_triangle(v0: ClipVertex, v1: ClipVertex, v2: ClipVertex) -> ClippedPolygon {
+pub(crate) fn clip_triangle(
+    v0: ClipVertex,
+    v1: ClipVertex,
+    v2: ClipVertex,
+    perspective: bool,
+) -> ClippedPolygon {
     // Fast path: all vertices strictly inside frustum.
     if point_in_frustum(&v0) && point_in_frustum(&v1) && point_in_frustum(&v2) {
         let mut vertices = [v0; 12];
@@ -144,10 +167,10 @@ pub(crate) fn clip_triangle(v0: ClipVertex, v1: ClipVertex, v2: ClipVertex) -> C
             }
             let curr_dist = plane_distance(&curr, plane);
             if prev_dist < 0.0 && curr_dist > 0.0 {
-                next[next_len] = intersection(curr, prev, curr_dist, prev_dist);
+                next[next_len] = intersection(curr, prev, curr_dist, prev_dist, perspective);
                 next_len += 1;
             } else if prev_dist > 0.0 && curr_dist < 0.0 {
-                next[next_len] = intersection(prev, curr, prev_dist, curr_dist);
+                next[next_len] = intersection(prev, curr, prev_dist, curr_dist, perspective);
                 next_len += 1;
             }
             if curr_dist >= 0.0 {
@@ -174,7 +197,11 @@ pub(crate) fn clip_triangle(v0: ClipVertex, v1: ClipVertex, v2: ClipVertex) -> C
 }
 
 /// Clips a line segment against all homogeneous frustum planes.
-pub(crate) fn clip_line(mut a: ClipVertex, mut b: ClipVertex) -> Option<[ClipVertex; 2]> {
+pub(crate) fn clip_line(
+    mut a: ClipVertex,
+    mut b: ClipVertex,
+    perspective: bool,
+) -> Option<[ClipVertex; 2]> {
     if [a, b].iter().any(|v| !v.clip.iter().all(|x| x.is_finite())) {
         return None;
     }
@@ -188,13 +215,13 @@ pub(crate) fn clip_line(mut a: ClipVertex, mut b: ClipVertex) -> Option<[ClipVer
             a = if db == 0.0 {
                 b
             } else {
-                intersection(b, a, db, da)
+                intersection(b, a, db, da, perspective)
             };
         } else if db < 0.0 {
             b = if da == 0.0 {
                 a
             } else {
-                intersection(a, b, da, db)
+                intersection(a, b, da, db, perspective)
             };
         }
     }

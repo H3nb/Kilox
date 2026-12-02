@@ -297,7 +297,7 @@ impl TextureLod {
     }
 }
 
-/// Rasterizes a clipped screen-space line segment using DDA stepping.
+/// Rasterizes a clipped screen-space line using half-open major-axis coverage.
 pub(crate) fn rasterize_line(
     target: &mut RasterTarget<'_>,
     state: &PipelineState3d,
@@ -307,7 +307,22 @@ pub(crate) fn rasterize_line(
 ) {
     let dx = b.x - a.x;
     let dy = b.y - a.y;
-    let steps = dx.abs().max(dy.abs()).ceil() as i32;
+    let x_major = dx.abs() >= dy.abs();
+    let (major_a, major_b, minor_a, minor_delta, clip_start, clip_size) = if x_major {
+        (a.x, b.x, a.y, dy, target.clip.origin.x, target.clip.width)
+    } else {
+        (a.y, b.y, a.x, dx, target.clip.origin.y, target.clip.height)
+    };
+    let first = major_a.floor() as i32;
+    let last = major_b.floor() as i32;
+    // Include the starting pixel and exclude the terminal pixel. Each major
+    // coordinate is visited once, so adjacent segments blend a joint once.
+    let (start, end) = if first <= last {
+        (first, last)
+    } else {
+        (last.saturating_add(1), first.saturating_add(1))
+    };
+    let clip_end = (i64::from(clip_start) + i64::from(clip_size)) as i32;
     let perspective = state.perspective_correction;
     let inv_w = [a, b].map(|v| if perspective { v.inv_w } else { 1.0 });
     let unit_textures: [Option<_>; MAX_TEX_UNITS] = std::array::from_fn(|unit| {
@@ -329,17 +344,14 @@ pub(crate) fn rasterize_line(
         };
         Some((binding, tex, lod))
     });
-    let total = steps.max(1);
-    for i in 0..=steps {
-        let t = if steps == 0 {
-            0.0
+    for major in start.max(clip_start)..end.min(clip_end) {
+        let t = ((major as f32 + 0.5 - major_a) / (major_b - major_a)).clamp(0.0, 1.0);
+        let minor = (minor_a + minor_delta * t).floor() as i32;
+        let (px, py) = if x_major {
+            (major, minor)
         } else {
-            i as f32 / total as f32
+            (minor, major)
         };
-        let sx = a.x + dx * t;
-        let sy = a.y + dy * t;
-        let px = sx.floor() as i32;
-        let py = sy.floor() as i32;
         if !point_in_clip(px, py, target.clip, target.width, target.height) {
             continue;
         }

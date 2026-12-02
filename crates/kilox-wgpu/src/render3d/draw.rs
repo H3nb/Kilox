@@ -3,19 +3,21 @@
 use std::collections::HashMap;
 
 use kilox_host::{
-    BlendEquation, BlendFactor, BlendFunc, CompareFunc, CullMode, DrawBatch3d, FilterMode,
-    PipelineState3d, RenderError3d, TexEnvMode, Winding,
+    BlendEquation, BlendFactor, BlendFunc, CompareFunc, CullMode, DrawBatch3d, PipelineState3d,
+    RenderError3d, Winding,
 };
 
 use super::{
-    geometry::{Area, Geometry, STRIDE},
+    geometry::{topology, Area, Geometry, STRIDE},
     target::{Attachments, COLOR, DEPTH},
     textures::Textures,
-    Gpu, TransferStats3d,
+    uniform, Gpu, TransferStats3d,
 };
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 struct Key {
+    topology: wgpu::PrimitiveTopology,
+    shader_depth: bool,
     depth: Option<(wgpu::CompareFunction, bool)>,
     front_face: wgpu::FrontFace,
     cull: Option<wgpu::Face>,
@@ -35,12 +37,25 @@ pub(super) struct Draw {
 
 impl Draw {
     pub fn new(gpu: &Gpu, textures: &Textures) -> Self {
-        let uniform = gpu.uniform("Kilox fixed-function state");
+        let uniform = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Kilox fixed-function state"),
+            size: uniform::UNIFORM_SIZE as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let layout = gpu
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Kilox fixed-function uniforms"),
-                entries: &[super::uniform_entry()],
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(uniform::UNIFORM_SIZE as u64),
+                    },
+                    ..super::uniform_entry()
+                }],
             });
         let inputs = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Kilox fixed-function uniforms"),
@@ -54,14 +69,25 @@ impl Draw {
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("Kilox fixed-function pipeline layout"),
-                bind_group_layouts: &[Some(&layout), Some(&textures.layout)],
+                bind_group_layouts: &[
+                    Some(&layout),
+                    Some(&textures.layout),
+                    Some(&textures.layout),
+                ],
                 immediate_size: 0,
             });
         let shader = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Kilox fixed-function WGSL"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("fixed_function.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("lighting.wgsl"),
+                        "\n",
+                        include_str!("fixed_function.wgsl")
+                    )
+                    .into(),
+                ),
             });
         Self {
             shader,
@@ -95,8 +121,10 @@ impl Draw {
         if vertex_count == 0 {
             return Ok(());
         }
-        let (texture, model) = textures.binding(state.textures[0])?;
-        let key = Key::new(state, target.depth.is_some());
+        let (texture0, model0) = textures.binding(state.textures[0])?;
+        let (texture1, model1) = textures.binding(state.textures[1])?;
+        let topology = topology(batch.primitive);
+        let key = Key::new(state, target.depth.is_some(), topology);
         if !self.pipelines.contains_key(&key) {
             self.pipelines
                 .try_reserve(1)
@@ -117,7 +145,7 @@ impl Draw {
         {
             self.vertices = Some(gpu.checked(|| {
                 gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Kilox fixed-function triangles"),
+                    label: Some("Kilox fixed-function geometry"),
                     size: size.next_power_of_two().min(max_bytes) & !3,
                     usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
@@ -129,7 +157,11 @@ impl Draw {
             .as_ref()
             .ok_or(RenderError3d::BackendFailure)?;
         gpu.checked(|| {
-            gpu.write_words(&self.uniform, words(state, model));
+            gpu.queue.write_buffer(
+                &self.uniform,
+                0,
+                &uniform::encode(state, [model0, model1], topology),
+            );
             gpu.queue.write_buffer(vertices, 0, &self.geometry.bytes);
             let mut encoder = gpu.encoder();
             {
@@ -147,7 +179,8 @@ impl Draw {
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(0, vertices.slice(..size));
                 pass.set_bind_group(0, &self.inputs, &[]);
-                pass.set_bind_group(1, texture, &[]);
+                pass.set_bind_group(1, texture0, &[]);
+                pass.set_bind_group(2, texture1, &[]);
                 pass.draw(0..vertex_count, 0..1);
             }
             gpu.queue.submit([encoder.finish()]);
@@ -157,8 +190,10 @@ impl Draw {
     }
 
     fn make_pipeline(&self, gpu: &Gpu, key: Key) -> wgpu::RenderPipeline {
-        const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-            wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x3];
+        const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x4, 2 => Float32x4,
+            3 => Float32x3, 4 => Float32x3, 5 => Float32x3
+        ];
         gpu.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("Kilox fixed-function pipeline"),
@@ -174,6 +209,7 @@ impl Draw {
                     }],
                 },
                 primitive: wgpu::PrimitiveState {
+                    topology: key.topology,
                     front_face: key.front_face,
                     cull_mode: key.cull,
                     ..Default::default()
@@ -188,7 +224,7 @@ impl Draw {
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &self.shader,
-                    entry_point: Some("fs"),
+                    entry_point: Some(if key.shader_depth { "fs_offset" } else { "fs" }),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: COLOR,
@@ -203,7 +239,7 @@ impl Draw {
 }
 
 impl Key {
-    fn new(state: &PipelineState3d, has_depth: bool) -> Self {
+    fn new(state: &PipelineState3d, has_depth: bool, topology: wgpu::PrimitiveTopology) -> Self {
         let depth = has_depth.then(|| {
             if state.depth_test {
                 (depth_compare(state.depth_func), state.depth_write)
@@ -211,12 +247,18 @@ impl Key {
                 (wgpu::CompareFunction::Always, state.depth_write)
             }
         });
-        let cull = match state.cull_mode {
-            CullMode::Back => Some(wgpu::Face::Back),
-            CullMode::Front => Some(wgpu::Face::Front),
+        let triangles = topology == wgpu::PrimitiveTopology::TriangleList;
+        let shader_depth = has_depth
+            && triangles
+            && (state.polygon_offset_factor != 0.0 || state.polygon_offset_units != 0.0);
+        let cull = match (triangles, state.cull_mode) {
+            (true, CullMode::Back) => Some(wgpu::Face::Back),
+            (true, CullMode::Front) => Some(wgpu::Face::Front),
             _ => None,
         };
-        let front_face = if cull.is_some() && state.front_face == Winding::Cw {
+        let uses_winding =
+            triangles && (cull.is_some() || (state.lighting_enabled && state.two_sided_lighting));
+        let front_face = if uses_winding && state.front_face == Winding::Cw {
             wgpu::FrontFace::Cw
         } else {
             wgpu::FrontFace::Ccw
@@ -232,6 +274,8 @@ impl Key {
             |mask, (flag, enabled)| if enabled { mask | flag } else { mask },
         );
         Self {
+            topology,
+            shader_depth,
             depth,
             cull,
             front_face,
@@ -316,48 +360,5 @@ fn blend_factor(factor: BlendFactor, alpha: bool) -> wgpu::BlendFactor {
         BlendFactor::OneMinusSrcAlpha => F::OneMinusSrcAlpha,
         BlendFactor::DstAlpha => F::DstAlpha,
         BlendFactor::OneMinusDstAlpha => F::OneMinusDstAlpha,
-    }
-}
-
-fn words(state: &PipelineState3d, model: u32) -> [u32; 16] {
-    let mut words = [0; 16];
-    if let Some(unit) = state.textures[0] {
-        words[..4].copy_from_slice(&unit.env_color.map(f32::to_bits));
-        words[4] = filter(unit.min_filter);
-        words[5] = filter(unit.mag_filter);
-        words[6] = match unit.env_mode {
-            TexEnvMode::Modulate => 0,
-            TexEnvMode::Decal => 1,
-            TexEnvMode::Blend => 2,
-            TexEnvMode::Replace => 3,
-            TexEnvMode::Add => 4,
-        };
-        words[7] = model;
-        words[11] = 1;
-    }
-    let (compare, reference) = state.alpha_test.unwrap_or((CompareFunc::Always, 0.0));
-    words[8] = u32::from(state.perspective_correction);
-    words[9] = match compare {
-        CompareFunc::Never => 0,
-        CompareFunc::Less => 1,
-        CompareFunc::Equal => 2,
-        CompareFunc::Lequal => 3,
-        CompareFunc::Greater => 4,
-        CompareFunc::Notequal => 5,
-        CompareFunc::Gequal => 6,
-        CompareFunc::Always => 7,
-    };
-    words[10] = (reference.clamp(0.0, 1.0) * 255.0).round() as u32;
-    words
-}
-
-fn filter(filter: FilterMode) -> u32 {
-    match filter {
-        FilterMode::Nearest => 0,
-        FilterMode::Linear => 1,
-        FilterMode::NearestMipmapNearest => 2,
-        FilterMode::LinearMipmapNearest => 3,
-        FilterMode::NearestMipmapLinear => 4,
-        FilterMode::LinearMipmapLinear => 5,
     }
 }

@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use kilox_host::{
-    BackgroundBlit, BackgroundRepeat, CompareFunc, FogMode, FogState, Point, PrimitiveKind,
-    RenderTargetId, ShadingMode, TexGenMode, TextureId, TextureUnitState,
+    BackgroundBlit, BackgroundRepeat, CompareFunc, Point, PrimitiveKind, RenderTargetId, TextureId,
+    TextureUnitState,
 };
 
 use super::*;
 
-#[allow(
-    dead_code,
-    reason = "the same suite has explicit software-only F.4 cases"
-)]
 #[path = "../../../kilox-3d/tests/support/fixed_function.rs"]
 mod fixed_function;
 
@@ -58,8 +54,13 @@ fn positions(z: f32) -> [[f32; 3]; 4] {
 fn shared_fixed_function_pixels() {
     if let Some(mut gpu) = renderer() {
         fixed_function::geometry(&mut gpu);
-        fixed_function::fragments(&mut gpu, false);
+        fixed_function::lines(&mut gpu);
+        fixed_function::fragments(&mut gpu);
+        fixed_function::fog(&mut gpu);
         fixed_function::textures(&mut gpu);
+        fixed_function::second_texture(&mut gpu);
+        fixed_function::lights(&mut gpu);
+        fixed_function::polygon_slope(&mut gpu);
     }
 }
 
@@ -291,7 +292,7 @@ fn indexed_fan_reverse_depth_and_texture_retention() {
 }
 
 #[test]
-fn unsupported_state_and_gpu_validation_return_typed_errors() {
+fn gpu_validation_and_device_loss_return_typed_errors() {
     let Some(mut gpu) = renderer() else { return };
     let p = positions(0.);
     let triangle = quad(&p, [255; 4]);
@@ -299,73 +300,7 @@ fn unsupported_state_and_gpu_validation_return_typed_errors() {
         viewport: VIEW,
         ..Default::default()
     };
-    let key = TextureKey {
-        id: TextureId::Gles { levels: 1 },
-        version: 0,
-    };
-    let unit = TextureUnitState::new(key);
     gpu.begin_target(TARGET, CLIP, false, None).unwrap();
-    for state in [
-        PipelineState3d {
-            lighting_enabled: true,
-            ..base
-        },
-        PipelineState3d {
-            fog: Some(FogState {
-                mode: FogMode::Exp { density: 1. },
-                color: [0.; 4],
-            }),
-            ..base
-        },
-        PipelineState3d {
-            textures: [None, Some(unit)],
-            ..base
-        },
-        PipelineState3d {
-            textures: [
-                Some(TextureUnitState {
-                    tex_gen: TexGenMode::SphereMap,
-                    ..unit
-                }),
-                None,
-            ],
-            ..base
-        },
-        PipelineState3d {
-            shading: ShadingMode::Toon {
-                threshold: 0.5,
-                high: 1.,
-                low: 0.,
-            },
-            ..base
-        },
-        PipelineState3d {
-            polygon_offset_units: 1.,
-            ..base
-        },
-    ] {
-        assert_eq!(
-            gpu.draw(&state, &triangle),
-            Err(RenderError3d::BackendFailure)
-        );
-    }
-    for primitive in [
-        PrimitiveKind::Points,
-        PrimitiveKind::Lines,
-        PrimitiveKind::LineStrip,
-        PrimitiveKind::LineLoop,
-    ] {
-        assert_eq!(
-            gpu.draw(
-                &base,
-                &DrawBatch3d {
-                    primitive,
-                    ..triangle
-                }
-            ),
-            Err(RenderError3d::BackendFailure)
-        );
-    }
     assert_eq!(gpu.transfer_stats().draw_submissions, 0);
     assert!(matches!(
         gpu.gpu
@@ -383,4 +318,91 @@ fn unsupported_state_and_gpu_validation_return_typed_errors() {
         Err(RenderError3d::BackendFailure)
     );
     gpu.invalidate_caches();
+}
+
+#[test]
+fn uniform_state_and_offset_values_reuse_pipelines() {
+    use kilox_host::{FogMode, FogState, Light3d, ShadingMode};
+
+    let Some(mut gpu) = renderer() else { return };
+    let vertices = positions(0.);
+    let triangle = quad(&vertices, [255, 0, 0, 255]);
+    let key = TextureKey {
+        id: TextureId::Gles { levels: 17 },
+        version: 0,
+    };
+    gpu.sync_texture(TextureUpload {
+        key,
+        width: 1,
+        height: 1,
+        format: TextureFormat3d::Rgba32,
+        pixels: &[255; 4],
+        generate_mipmaps: false,
+    })
+    .unwrap();
+    let mut state = PipelineState3d {
+        viewport: VIEW,
+        depth_func: CompareFunc::Always,
+        ..Default::default()
+    };
+    let mut dst = Surface::new(8, 8, 0).unwrap();
+    gpu.begin_target(TARGET, CLIP, true, None).unwrap();
+    let mut cold = std::time::Duration::ZERO;
+    let mut warm = std::time::Duration::ZERO;
+    for i in 0..16 {
+        let started = std::time::Instant::now();
+        state.lighting_enabled = i % 2 == 0;
+        state.light_count = 1;
+        state.lights[0] = Light3d::default();
+        state.shading = if i % 2 == 0 {
+            ShadingMode::Toon {
+                threshold: 0.5,
+                high: 1.,
+                low: 0.5,
+            }
+        } else {
+            ShadingMode::Flat
+        };
+        state.perspective_correction = i % 2 != 0;
+        state.fog = (i % 3 != 0).then_some(FogState {
+            mode: FogMode::Exp2 {
+                density: i as f32 * 0.125,
+            },
+            color: [0., 0., 1., 1.],
+        });
+        state.textures[1] = (i % 4 == 0).then_some(TextureUnitState::new(key));
+        state.polygon_offset_units = 0.;
+        gpu.draw(&state, &triangle).unwrap();
+        state.polygon_offset_units = 1.0 + i as f32 * 0.5;
+        gpu.draw(&state, &triangle).unwrap();
+        let points = DrawBatch3d {
+            primitive: PrimitiveKind::Points,
+            positions: &[[0.125, -0.125, 0.]],
+            ..triangle
+        };
+        gpu.draw(&state, &points).unwrap();
+        let lines = DrawBatch3d {
+            primitive: PrimitiveKind::Lines,
+            positions: &[[-0.625, 0.625, 0.], [0.625, 0.625, 0.]],
+            ..triangle
+        };
+        gpu.draw(&state, &lines).unwrap();
+        if i == 0 {
+            cold = started.elapsed();
+        } else {
+            warm += started.elapsed();
+        }
+    }
+    let stats = gpu.transfer_stats();
+    assert_eq!(stats.draw_submissions, 64);
+    assert_eq!(stats.draw_pipeline_creations, 4);
+    assert_eq!(stats.color_uploads, 0);
+    assert_eq!(stats.color_readbacks, 0);
+    eprintln!(
+        "F.4 cache: 64 draws, 4 created, 60 reused (93.75%); CPU submit (4 draws) cold {:.3} ms, warm mean {:.3} ms",
+        cold.as_secs_f64() * 1_000.0,
+        warm.as_secs_f64() * 1_000.0 / 15.0,
+    );
+    gpu.end_target(TARGET, Some(&mut dst)).unwrap();
+    assert!(dst.pixels().iter().all(|&p| p == 0xffff_0000));
 }

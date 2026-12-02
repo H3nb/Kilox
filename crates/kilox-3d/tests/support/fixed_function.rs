@@ -146,6 +146,21 @@ pub fn geometry(renderer: &mut dyn Renderer3d) {
     // and renormalize to (40,6,3)/49 (§3.5.1 equation 3.6).
     assert_rounded(pixel(&render(renderer, &state, &colors), 1, 6), 0xffd0_1f10);
 
+    // Vertex B is clipped at the near plane halfway across the projected
+    // edge. Affine colors at the probe keep the original (10,3,3)/16 weights.
+    let clipped_positions = [[-1., -1., 0.], [2., -2., -4.], [-1., 1., 0.]];
+    colors.positions = &clipped_positions;
+    colors.position_w = Some(&[1., 2., 1.]);
+    state.perspective_correction = false;
+    assert_rounded(pixel(&render(renderer, &state, &colors), 1, 6), 0xff9f_3030);
+    state.perspective_correction = true;
+
+    let mut flat = triangle;
+    flat.colors = Some(&[[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]]);
+    state.shading = kilox_host::ShadingMode::Flat;
+    assert_eq!(pixel(&render(renderer, &state, &flat), 1, 6), BLUE);
+    state.shading = kilox_host::ShadingMode::Smooth;
+
     // Complementary halves own each pixel once, including their common diagonal.
     state.blend = Some(BlendFunc::simple(
         BlendFactor::One,
@@ -168,9 +183,37 @@ pub fn lines(renderer: &mut dyn Renderer3d) {
     let image = render(renderer, &state, &line);
     assert_eq!(pixel(&image, 2, 4), WHITE);
     assert_eq!(pixel(&image, 5, 4), BLACK);
+    // Lines/loops use native pixel coverage; choose interior probes away from endpoints.
+    let square = [
+        [-0.625, 0.625, 0.],
+        [0.625, 0.625, 0.],
+        [0.625, -0.625, 0.],
+        [-0.625, -0.625, 0.],
+    ];
+    let mut indexed = batch(PrimitiveKind::LineStrip, &square, [255; 4]);
+    indexed.indices = Some(&[0, 1, 2, 3]);
+    for primitive in [PrimitiveKind::LineStrip, PrimitiveKind::LineLoop] {
+        indexed.primitive = primitive;
+        let image = render(renderer, &state, &indexed);
+        assert_eq!(pixel(&image, 3, 1), WHITE);
+        assert_eq!(pixel(&image, 6, 3), WHITE);
+        assert_eq!(pixel(&image, 3, 6), WHITE);
+        assert_eq!(
+            pixel(&image, 1, 3),
+            if primitive == PrimitiveKind::LineLoop {
+                WHITE
+            } else {
+                BLACK
+            }
+        );
+    }
+    let point = batch(PrimitiveKind::Points, &[[0.125, -0.125, 0.]], [255; 4]);
+    let image = render(renderer, &state, &point);
+    assert_eq!(pixel(&image, 4, 4), WHITE);
+    assert_eq!(image.pixels().iter().filter(|&&p| p != BLACK).count(), 1);
 }
 
-pub fn fragments(renderer: &mut dyn Renderer3d, polygon_offset: bool) {
+pub fn fragments(renderer: &mut dyn Renderer3d) {
     let mut state = state();
     let mut image = surface(BLACK);
     renderer
@@ -257,11 +300,9 @@ pub fn fragments(renderer: &mut dyn Renderer3d, polygon_offset: bool) {
     );
     let far_green = batch(PrimitiveKind::TriangleStrip, &far, [0, 255, 0, 255]);
     assert_eq!(draw(&state, &far_green), RED);
-    if polygon_offset {
-        state.polygon_offset_units = -4.;
-        assert_eq!(draw(&state, &far_green), GREEN);
-        state.polygon_offset_units = 0.;
-    }
+    state.polygon_offset_units = -4.;
+    assert_eq!(draw(&state, &far_green), GREEN);
+    state.polygon_offset_units = 0.;
     state.depth_func = CompareFunc::Gequal;
     state.color_write_mask = [false, true, true, false];
     assert_eq!(
@@ -269,7 +310,7 @@ pub fn fragments(renderer: &mut dyn Renderer3d, polygon_offset: bool) {
             &state,
             &batch(PrimitiveKind::TriangleStrip, &far, [255, 0, 255, 128])
         ),
-        if polygon_offset { BLUE } else { 0xffff_00ff }
+        BLUE
     );
     assert_eq!(depth[35], 0.75f32.to_bits());
 
@@ -438,4 +479,182 @@ pub fn textures(renderer: &mut dyn Renderer3d) {
         };
         assert_eq!(pixel(&render(renderer, &state, &affine), 3, 4), expected);
     }
+
+    // A horizontal line spans six pixels with ds=1, so rho=16/6 and
+    // nearest mip filtering selects level 1 away from endpoint coverage.
+    let mut line = batch(
+        PrimitiveKind::Lines,
+        &[[-0.75, 0.125, 0.], [0.75, 0.125, 0.]],
+        [255; 4],
+    );
+    line.tex_coords[0] = Some(TextureCoords3d::Uv(&[[0., 0.], [1., 0.]]));
+    assert_eq!(pixel(&render(renderer, &state, &line), 3, 3), GREEN);
+}
+
+/// Independently calculated lighting and toon results shared by both backends.
+pub fn lights(renderer: &mut dyn Renderer3d) {
+    use kilox_host::{Light3d, LightKind, Material3d, ShadingMode};
+
+    let mut state = state();
+    state.lighting_enabled = true;
+    state.global_ambient = [0.; 4];
+    state.material = Material3d {
+        diffuse: [1., 0., 0., 0.8],
+        ..Default::default()
+    };
+    let p = [[0.25, -0.25, -1.]];
+    let mut point = batch(PrimitiveKind::Points, &p, [0, 255, 0, 127]);
+    point.position_w = Some(&[2.]);
+    let draw_point = |renderer: &mut dyn Renderer3d, state: &PipelineState3d| {
+        pixel(&render(renderer, state, &point), 4, 4)
+    };
+
+    // Cartesian eye point (.125,-.125,-.5) and positional light (.125,-.125,1).
+    // At distance 1.5 the attenuation denominator is .5 + 1.5 + 2*1.5^2 = 6.5.
+    state.light_count = 1;
+    state.lights[0] = Light3d {
+        kind: LightKind::Point,
+        position: [0.25, -0.25, 2., 2.],
+        attenuation: [0.5, 1., 2.],
+        ..Light3d::default()
+    };
+    assert_rounded(draw_point(renderer, &state), 0xcc27_0000);
+    state.lights[0].kind = LightKind::Spot;
+    state.lights[0].spot_direction = [3.0f32.sqrt() * 0.5, 0., -0.5];
+    state.lights[0].spot_cutoff_deg = 89.;
+    state.lights[0].spot_exponent = 2.;
+    // cos(60 degrees)^2 is one quarter, applied after distance attenuation.
+    assert_rounded(draw_point(renderer, &state), 0xcc0a_0000);
+    state.lights[0].spot_cutoff_deg = 45.;
+    assert_eq!(draw_point(renderer, &state), 0xcc00_0000);
+    state.lights[0].kind = LightKind::Directional;
+    assert_eq!(draw_point(renderer, &state), 0xcc00_0000);
+
+    // Pass zero, one, and eight contributions through the same uniform layout.
+    state.lights.fill(Light3d {
+        kind: LightKind::Ambient,
+        ambient: [0.125, 0., 0., 1.],
+        ..Default::default()
+    });
+    state.material.ambient = [0.5, 0., 0., 1.];
+    state.material.emissive = [0., 0., 0.25, 1.];
+    state.light_count = 8;
+    assert_rounded(draw_point(renderer, &state), 0xcc80_0040);
+    state.color_material = true;
+    state.global_ambient = [0., 0.5, 0., 1.];
+    assert_rounded(draw_point(renderer, &state), 0x7f00_8040);
+
+    state.color_material = false;
+    state.global_ambient = [0.; 4];
+    state.material = Material3d {
+        diffuse: [1., 0., 0., 1.],
+        specular: [0., 1., 0., 1.],
+        shininess: 4.,
+        ..Default::default()
+    };
+    state.light_count = 1;
+    state.lights[0] = Light3d::default();
+    assert_rounded(draw_point(renderer, &state), 0xffff_ff00);
+    state.local_viewer = true;
+    // cos(half angle)^4 = ((1 + normal dot V) / 2)^2.
+    let cos_eye = 0.5f32 / (0.5f32 * 0.5 + 2.0 * 0.125 * 0.125).sqrt();
+    let spec = (((1.0 + cos_eye) * 0.5).powi(2) * 255.0).round() as u32;
+    assert_rounded(draw_point(renderer, &state), 0xffff_0000 | (spec << 8));
+
+    state.local_viewer = false;
+    state.material.specular = [0.; 4];
+    let mut quad = batch(PrimitiveKind::TriangleStrip, &QUAD, [255; 4]);
+    quad.normals = Some(&[[0., 0., 0.5]; 4]);
+    state.normalize_normals = false;
+    assert_rounded(pixel(&render(renderer, &state, &quad), 3, 4), 0xff80_0000);
+    state.normalize_normals = true;
+    assert_eq!(pixel(&render(renderer, &state, &quad), 3, 4), RED);
+    state.two_sided_lighting = true;
+    state.front_face = Winding::Cw;
+    assert_eq!(pixel(&render(renderer, &state, &quad), 3, 4), BLACK);
+    state.front_face = Winding::Ccw;
+
+    state.shading = ShadingMode::Toon {
+        threshold: 0.75,
+        high: 0.8,
+        low: 0.2,
+    };
+    assert_rounded(pixel(&render(renderer, &state, &quad), 3, 4), 0xffcc_0000);
+    state.normalize_normals = false;
+    assert_rounded(pixel(&render(renderer, &state, &quad), 3, 4), 0xff33_0000);
+}
+
+pub fn second_texture(renderer: &mut dyn Renderer3d) {
+    use kilox_host::TexGenMode;
+    let base = TextureKey {
+        id: TextureId::Gles { levels: 10 },
+        version: 0,
+    };
+    let sphere = TextureKey {
+        id: TextureId::Mascot {
+            bitmap: 11,
+            color_key: false,
+        },
+        version: 0,
+    };
+    for (key, width, pixels) in [
+        (base, 1, &[255, 0, 0, 128][..]),
+        (sphere, 2, &[0, 255, 0, 255, 0, 0, 255, 255][..]),
+    ] {
+        renderer
+            .sync_texture(TextureUpload {
+                key,
+                width,
+                height: 1,
+                pixels,
+                format: TextureFormat3d::Rgba32,
+                generate_mipmaps: false,
+            })
+            .unwrap();
+    }
+    let mut unit0 = TextureUnitState::new(base);
+    unit0.env_mode = TexEnvMode::Replace;
+    let mut unit1 = TextureUnitState::new(sphere);
+    unit1.tex_gen = TexGenMode::SphereMap;
+    unit1.wrap_s = WrapMode::Clamp;
+    unit1.env_color = [0., 1., 1., 1.];
+    let mut state = state();
+    let mut quad = batch(PrimitiveKind::TriangleStrip, &QUAD, [255; 4]);
+    quad.normals = Some(&[[1., 0., 0.]; 4]);
+    quad.tex_coords[1] = Some(TextureCoords3d::Constant([0., 0., 1.])); // ignored by texgen
+    for (mode, expected) in [
+        (TexEnvMode::Replace, BLUE),
+        (TexEnvMode::Decal, 0x8000_00ff),
+        (TexEnvMode::Modulate, 0x8000_0000),
+        (TexEnvMode::Add, 0x80ff_00ff),
+        (TexEnvMode::Blend, 0x80ff_00ff),
+    ] {
+        unit1.env_mode = mode;
+        state.textures = [Some(unit0), Some(unit1)];
+        assert_rounded(pixel(&render(renderer, &state, &quad), 3, 4), expected);
+    }
+    // Reversing S maps the +X normal to the first texel. Unit one can act alone.
+    unit1.env_mode = TexEnvMode::Replace;
+    unit1.matrix[0] = -1.;
+    unit1.matrix[12] = 1.;
+    state.textures = [None, Some(unit1)];
+    assert_eq!(pixel(&render(renderer, &state, &quad), 3, 4), GREEN);
+}
+
+pub fn polygon_slope(renderer: &mut dyn Renderer3d) {
+    let mut state = state();
+    state.depth_test = true;
+    state.depth_write = true;
+    let mut depth = [1.0f32.to_bits(); (SIZE * SIZE) as usize];
+    let mut image = surface(BLACK);
+    let tilted = QUAD.map(|[x, y, _]| [x, y, if x < 0. { 0. } else { 0.5 }]);
+    let quad = batch(PrimitiveKind::TriangleStrip, &tilted, [255, 0, 0, 255]);
+    state.polygon_offset_factor = -2.;
+    renderer
+        .draw_into(TARGET, &mut image, Some(&mut depth), full(), &state, &quad)
+        .unwrap();
+    assert_eq!(pixel(&image, 3, 4), RED);
+    // Fragment center x=3.5, slope 1/32 and bias -1/16.
+    let expected = 0.5 + 3.5 / 32.0 - 1.0 / 16.0;
+    assert!((f32::from_bits(depth[35]) - expected).abs() < 1e-6);
 }

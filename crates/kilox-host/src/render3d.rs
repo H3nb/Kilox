@@ -415,7 +415,8 @@ pub enum LightKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Light3d {
     pub kind: LightKind,
-    /// Eye-space position `(x, y, z, 1.0)` for point/spot or direction `(x, y, z, 0.0)` toward light.
+    /// Homogeneous eye-space position for point/spot lights, with Cartesian
+    /// coordinates `(x/w, y/w, z/w)`, or `(x, y, z, 0.0)` toward a directional light.
     pub position: [f32; 4],
     pub spot_direction: [f32; 3],
     pub spot_exponent: f32,

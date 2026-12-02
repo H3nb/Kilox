@@ -5,6 +5,7 @@ mod geometry;
 mod target;
 mod target_ops;
 mod textures;
+mod uniform;
 
 use std::{
     future::Future,
@@ -195,7 +196,7 @@ impl Renderer3d for WgpuRenderer3d {
     ) -> Result<(), RenderError3d> {
         self.gpu.check_live()?;
         let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
-        geometry::validate(state, batch)?;
+        geometry::validate(state)?;
         if let Some(area) = geometry::area(
             pass.attachments.size,
             pass.clip,
@@ -230,7 +231,7 @@ impl Renderer3d for WgpuRenderer3d {
             return Err(RenderError3d::TargetMismatch);
         }
         target::check_size(&self.gpu, size)?;
-        geometry::validate(state, batch)?;
+        geometry::validate(state)?;
         let stride = size.0 as usize;
         let required = geometry::area(size, clip, Viewport3d::full(size.0, size.1), None)
             .map_or(0, |a| (a.y + a.height) as usize * stride);
