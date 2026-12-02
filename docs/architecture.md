@@ -37,7 +37,7 @@ kilox/
 
 ## Remaining Technical Debt (Tracked in `docs/AUDIT_EXECUTION_PLAN.md`)
 
-1. **3D backend consistency (`WP-4`):** M3G uses `Box<dyn Renderer3d + Send>`, whereas GLES and Mascot Capsule still hardcode `kilox_3d::SoftwareRenderer3d`. Target: unify all 3D APIs on a single host-injectable `Box<dyn Renderer3d + Send>`.
+1. **3D backend contract (`F.1a` / `F.1b`):** M3G, GLES, and Mascot Capsule all route through `Box<dyn Renderer3d + Send>` (`SoftwareRenderer3d` is constructed only as the default CPU backend in `natives.rs`), but cross-API texture key namespacing, persistent depth load/store in `draw_into`, and authored mipmap preservation still need tightening before adding `kilox-wgpu`.
 2. **Remaining legacy hardcoded classes:** `RecordEnumeration` (`rms_enumeration.rs`, coupled to `RecordStore`), `StringBuffer`, `Timer`, and `HttpConnection` remain in `kilox-vm`; `Random`, `Hashtable`, `Vector`/`Stack`, and `Layer`/`Sprite` have been migrated to `classlib/src/`.
 
 ## Host Boundary Contract
