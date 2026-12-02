@@ -10,8 +10,14 @@ keywords = ["j2me", "midp", "emulator", "desktop"]
 categories = ["emulators", "games"]
 publish = false
 
+[features]
+wgpu = ["dep:kilox-wgpu", "dep:winit", "dep:pollster"]
+
 [dependencies]
 kilox = { path = "../..", default-features = false, features = ["fs", "software-3d"] }
 kilox-audio = { path = "../kilox-audio" }
 minifb = "0.29.0"
 cpal = "0.18.2"
+kilox-wgpu = { path = "../kilox-wgpu", optional = true }
+winit = { version = "=0.30.13", optional = true }
+pollster = { version = "=0.4.0", optional = true }

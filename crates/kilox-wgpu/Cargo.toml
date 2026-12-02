@@ -1,0 +1,13 @@
+[package]
+name = "kilox-wgpu"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Host GPU presentation of the Kilox logical framebuffer"
+publish = false
+
+[dependencies]
+kilox-host = { path = "../kilox-host" }
+wgpu = { version = "=29.0.4", default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan", "gles"] }
