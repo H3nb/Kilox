@@ -4,19 +4,33 @@
 use kilox::session::MidletRuntime;
 use kilox_wgpu::{create_instance, request_device, WgpuRenderer3d};
 
-pub(super) fn install(runtime: &mut MidletRuntime) -> Result<(), String> {
+pub(super) fn install(runtime: &mut MidletRuntime, scale: u32) -> Result<(), String> {
     let instance =
         create_instance().map_err(|err| format!("GPU 3D initialization failed: {err}"))?;
     let (adapter, device, queue) = pollster::block_on(request_device(&instance, None))
         .map_err(|err| format!("GPU 3D initialization failed: {err}"))?;
-    let renderer = WgpuRenderer3d::new(device, queue)
+    let renderer = WgpuRenderer3d::with_screen_scale(device, queue, scale)
         .map_err(|err| format!("GPU 3D renderer initialization failed: {err}"))?;
+    let (width, height) = runtime.session().surface().dimensions();
+    let max = renderer
+        .max_screen_scale((width, height), true)
+        .map_err(|err| format!("GPU 3D screen {width}x{height}: {err}"))?;
+    if scale > max {
+        return Err(format!(
+            "--3d-scale {scale} exceeds maximum {max} for {width}x{height} with color and depth"
+        ));
+    }
     let info = adapter.get_info();
-    eprintln!("GPU 3D: {} ({:?})", info.name, info.backend);
+    eprintln!(
+        "GPU 3D: {} ({:?}), {scale}x internal scale",
+        info.name, info.backend
+    );
     runtime.set_renderer_3d(Box::new(renderer));
     Ok(())
 }
 
+#[cfg(test)]
+mod hd_tests;
 #[cfg(test)]
 mod tests {
     use kilox::{
@@ -30,6 +44,10 @@ mod tests {
     use super::*;
 
     fn renderer() -> Option<WgpuRenderer3d> {
+        renderer_at_scale(1)
+    }
+
+    pub(super) fn renderer_at_scale(scale: u32) -> Option<WgpuRenderer3d> {
         let instance = create_instance().expect("test build has a native backend");
         let (adapter, device, queue) = match pollster::block_on(request_device(&instance, None)) {
             Ok(gpu) => gpu,
@@ -55,7 +73,7 @@ mod tests {
             "guest GPU adapter: {} ({:?}, {:?})",
             info.name, info.backend, info.device_type
         );
-        Some(WgpuRenderer3d::new(device, queue).expect("initialize GPU 3D"))
+        Some(WgpuRenderer3d::with_screen_scale(device, queue, scale).expect("initialize GPU 3D"))
     }
 
     #[test]

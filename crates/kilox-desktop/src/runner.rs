@@ -62,7 +62,7 @@ fn run_session(config: &RunConfig, log: &mut RuntimeLog) -> Result<(), String> {
     let mut runtime = open_runtime(&jar_bytes, jad_bytes.as_deref(), config, logical_surface)?;
     if config.renderer_3d == Renderer::Gpu {
         #[cfg(feature = "wgpu")]
-        crate::gpu_3d::install(&mut runtime)?;
+        crate::gpu_3d::install(&mut runtime, config.scale_3d.unwrap_or(1))?;
         #[cfg(not(feature = "wgpu"))]
         return Err("--3d gpu requires a build with --features wgpu".to_owned());
     }
