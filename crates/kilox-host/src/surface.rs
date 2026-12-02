@@ -18,14 +18,6 @@ pub struct Rect {
     pub height: u32,
 }
 
-/// Stable identity and mutation counter for any VM-owned image or texture.
-/// Renderers cache uploaded textures by `id` and refresh only when `version` changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ImageKey {
-    pub id: u32,
-    pub version: u64,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SurfaceError {

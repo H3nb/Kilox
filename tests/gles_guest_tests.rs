@@ -88,8 +88,8 @@ fn nio_views_and_egl_gles_framebuffer_survive_restore() {
 #[test]
 fn custom_host_renderer_3d_receives_gles_draws() {
     use kilox::host::{
-        Clear3d, DrawBatch3d, PipelineState3d, Rect, RenderTarget3d, Renderer3d, TextureFormat3d,
-        TextureKey, TextureUpload, Viewport3d,
+        Clear3d, DrawBatch3d, PipelineState3d, Rect, RenderError3d, RenderTarget3d, Renderer3d,
+        TextureFormat3d, TextureKey, TextureUpload, Viewport3d,
     };
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
@@ -99,6 +99,7 @@ fn custom_host_renderer_3d_receives_gles_draws() {
     struct CountingRenderer3d {
         draw_into_calls: Arc<AtomicUsize>,
         texture_level_uploads: Arc<AtomicUsize>,
+        fail_draw: bool,
     }
 
     impl Renderer3d for CountingRenderer3d {
@@ -108,12 +109,22 @@ fn custom_host_renderer_3d_receives_gles_draws() {
             _clip: Rect,
             _depth_enabled: bool,
             _initial_color: Option<&Surface>,
-        ) {
+        ) -> Result<(), RenderError3d> {
+            Ok(())
         }
 
-        fn clear(&mut self, _clear: Clear3d<'_>, _viewport: Viewport3d, _scissor: Option<Rect>) {}
+        fn clear(
+            &mut self,
+            _clear: Clear3d<'_>,
+            _viewport: Viewport3d,
+            _scissor: Option<Rect>,
+        ) -> Result<(), RenderError3d> {
+            Ok(())
+        }
 
-        fn sync_texture(&mut self, _upload: TextureUpload<'_>) {}
+        fn sync_texture(&mut self, _upload: TextureUpload<'_>) -> Result<(), RenderError3d> {
+            Ok(())
+        }
 
         fn sync_texture_levels(
             &mut self,
@@ -121,27 +132,46 @@ fn custom_host_renderer_3d_receives_gles_draws() {
             _dimensions: (u32, u32),
             _format: TextureFormat3d,
             mips: &[&[i8]],
-        ) -> bool {
+        ) -> Result<(), RenderError3d> {
             self.texture_level_uploads.fetch_add(1, Ordering::Relaxed);
-            !mips.is_empty()
+            assert!(!mips.is_empty());
+            Ok(())
         }
 
         fn retain_textures(&mut self, _: &mut dyn FnMut(u64) -> bool) {}
 
-        fn draw(&mut self, _state: &PipelineState3d, _batch: &DrawBatch3d<'_>) {}
+        fn draw(
+            &mut self,
+            _state: &PipelineState3d,
+            _batch: &DrawBatch3d<'_>,
+        ) -> Result<(), RenderError3d> {
+            Ok(())
+        }
 
         fn draw_into(
             &mut self,
+            _target: RenderTarget3d,
             _surface: &mut Surface,
             _depth: Option<&mut [u32]>,
             _clip: Rect,
             _state: &PipelineState3d,
             _batch: &DrawBatch3d<'_>,
-        ) {
+        ) -> Result<(), RenderError3d> {
             self.draw_into_calls.fetch_add(1, Ordering::Relaxed);
+            if self.fail_draw {
+                Err(RenderError3d::BackendFailure)
+            } else {
+                Ok(())
+            }
         }
 
-        fn end_target(&mut self, _dst_logical: Option<&mut Surface>) {}
+        fn end_target(
+            &mut self,
+            _target: RenderTarget3d,
+            _dst_logical: Option<&mut Surface>,
+        ) -> Result<(), RenderError3d> {
+            Ok(())
+        }
 
         fn invalidate_caches(&mut self) {}
     }
@@ -152,6 +182,7 @@ fn custom_host_renderer_3d_receives_gles_draws() {
     rt.set_renderer_3d(Box::new(CountingRenderer3d {
         draw_into_calls: Arc::clone(&draw_into_calls),
         texture_level_uploads: Arc::clone(&texture_level_uploads),
+        fail_draw: false,
     }));
     assert_eq!(rt.run(2_000).unwrap(), SchedulerRunStop::Complete);
     rt.request_start().unwrap();
@@ -166,7 +197,21 @@ fn custom_host_renderer_3d_receives_gles_draws() {
         draw_into_calls.load(Ordering::Relaxed) > 0,
         "expected host-injected Renderer3d::draw_into to be called by GLES"
     );
-    let _ = texture_level_uploads;
+
+    let mut rt = runtime();
+    rt.set_renderer_3d(Box::new(CountingRenderer3d {
+        draw_into_calls,
+        texture_level_uploads,
+        fail_draw: true,
+    }));
+    assert_eq!(rt.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    rt.request_start().unwrap();
+    assert!(rt.drive(5_000_000, 100_000).is_err());
+    let failure = rt.session().scheduler().failure().unwrap();
+    assert_eq!(
+        failure.reason,
+        kilox::execution::ExecutionError::Renderer3d(RenderError3d::BackendFailure)
+    );
 }
 
 #[test]

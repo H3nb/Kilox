@@ -453,6 +453,12 @@ pub(super) enum LcduiFault {
     Guest(ClassId),
     Host(ExecutionError),
 }
+
+impl From<kilox_host::RenderError3d> for LcduiFault {
+    fn from(error: kilox_host::RenderError3d) -> Self {
+        ExecutionError::from(error).into()
+    }
+}
 impl From<ExecutionError> for LcduiFault {
     fn from(value: ExecutionError) -> Self {
         Self::Host(value)

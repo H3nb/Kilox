@@ -2,7 +2,7 @@
 //! Borrow VM-owned LCDUI color and depth attachments for immediate 3D draws.
 
 use crate::execution::*;
-use kilox_host::{Point, Rect, Surface};
+use kilox_host::{Point, Rect, RenderError3d, RenderTarget3d, RenderTargetId, Surface};
 
 fn object_slot(machine: &IntMachine, value: Value) -> Option<usize> {
     match value {
@@ -117,19 +117,23 @@ impl Info {
         self,
         machine: &mut IntMachine,
         depth: Value,
-        draw: impl FnOnce(&mut Surface, &mut [u32]),
+        draw: impl FnOnce(RenderTarget3d, &mut Surface, &mut [u32]) -> Result<(), ExecutionError>,
     ) -> Result<bool, ExecutionError> {
         let index = object_slot(machine, depth).ok_or(ExecutionError::InvalidHeapState)?;
         let expected = self.size.0 as usize * self.size.1 as usize;
         let ObjectBody::FloatArray(values) = &machine.objects[index].body else {
             return Err(ExecutionError::InvalidHeapState);
         };
-        if values.len() != expected
-            || self
-                .surface(machine)
-                .is_none_or(|s| s.dimensions().0 != self.size.0)
-        {
+        if values.len() != expected {
+            // A resized Canvas can invalidate the guest's existing EGL attachment.
+            // The frontend reports an invalid operation and can bind a fresh surface.
             return Ok(false);
+        }
+        if self.surface(machine).is_none_or(|surface| {
+            let (width, height) = surface.dimensions();
+            width != self.size.0 || height < self.size.1
+        }) {
+            return Err(RenderError3d::TargetMismatch.into());
         }
         match self.place {
             Place::Screen(_) => {
@@ -141,22 +145,32 @@ impl Info {
                 let ObjectBody::FloatArray(values) = &mut machine.objects[index].body else {
                     return Err(ExecutionError::InvalidHeapState);
                 };
-                draw(screen, values);
+                let (width, height) = screen.dimensions();
+                draw(RenderTarget3d::Screen { width, height }, screen, values)?;
             }
             Place::Image(image_index) => {
                 if image_index == index {
                     return Err(ExecutionError::InvalidHeapState);
                 }
                 let (image, depth) = distinct_objects_mut(&mut machine.objects, image_index, index);
+                let id = RenderTargetId::LcduiImage(image.id.0);
                 let (ObjectBody::Image(image), ObjectBody::FloatArray(values)) =
                     (&mut image.body, &mut depth.body)
                 else {
                     return Err(ExecutionError::InvalidHeapState);
                 };
                 if let Some(surface) = image.render_surface() {
-                    draw(surface, values);
+                    draw(
+                        RenderTarget3d::Offscreen {
+                            id,
+                            width: self.size.0,
+                            height: self.size.1,
+                        },
+                        surface,
+                        values,
+                    )?;
                 } else {
-                    return Ok(false);
+                    return Err(RenderError3d::TargetMismatch.into());
                 }
             }
         }

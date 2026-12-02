@@ -903,8 +903,12 @@ impl IntMachine {
     #[cfg(feature = "legacy-checkpoint")]
     pub fn checkpoint(&self) -> Result<Vec<u8>, CheckpointError> {
         if self
-            .pending_host_call
-            .is_some_and(|call| call.operation == HostOperation::UnsupportedResource)
+            .m3g_runtime
+            .as_ref()
+            .is_some_and(natives::m3g::M3gRuntime::has_active_target)
+            || self
+                .pending_host_call
+                .is_some_and(|call| call.operation == HostOperation::UnsupportedResource)
         {
             return Err(CheckpointError::UnsupportedWhileActive);
         }

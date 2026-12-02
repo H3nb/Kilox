@@ -23,6 +23,8 @@ import javax.microedition.m3g.VertexBuffer;
 public class M3gImmediateProof extends MIDlet {
     public static Image rendered;
     public static Image clipped;
+    public static Image afterSet;
+    public static Image afterTarget;
     public static int viewportOk;
     public static int propsOk;
     public static int transformOk;
@@ -115,7 +117,8 @@ public class M3gImmediateProof extends MIDlet {
             (byte) 240, 20, 20,  (byte) 240, 20, 20,
             (byte) 240, 20, 20,  (byte) 240, 20, 20
         };
-        Image2D texImg = new Image2D(Image2D.RGB, 2, 2, redTexPixels);
+        Image2D texImg = new Image2D(Image2D.RGB, 2, 2);
+        texImg.set(0, 0, 2, 2, redTexPixels);
         Texture2D tex = new Texture2D(texImg);
         tex.setBlending(Texture2D.FUNC_MODULATE);
         tex.setFiltering(Texture2D.FILTER_BASE_LEVEL, Texture2D.FILTER_NEAREST);
@@ -155,6 +158,19 @@ public class M3gImmediateProof extends MIDlet {
         g3d.render(farVb, strip, farApp, null);
         g3d.releaseTarget();
 
+        // Both mutation paths must refresh the same Texture2D with the same sampler.
+        texImg.set(0, 0, 2, 2, new byte[] {
+            20, (byte) 240, 20,  20, (byte) 240, 20,
+            20, (byte) 240, 20,  20, (byte) 240, 20
+        });
+        afterSet = renderTexture(g3d, nearVb, strip, nearApp);
+        g3d.bindTarget(texImg, false, 0);
+        Background updated = new Background();
+        updated.setColor(0xff1414f0);
+        g3d.clear(updated);
+        g3d.releaseTarget();
+        afterTarget = renderTexture(g3d, nearVb, strip, nearApp);
+
         // Also test direct Image2D offscreen target clear + release.
         Image2D off = new Image2D(Image2D.RGB, 8, 8);
         g3d.bindTarget(off, false, Graphics3D.OVERWRITE);
@@ -188,5 +204,15 @@ public class M3gImmediateProof extends MIDlet {
         g3d.clear(bg);
         g3d.releaseTarget();
 
+    }
+
+    private static Image renderTexture(Graphics3D g3d, VertexBuffer vertices,
+                                       TriangleStripArray faces, Appearance appearance) {
+        Image target = Image.createImage(64, 64);
+        g3d.bindTarget(target.getGraphics());
+        g3d.clear(null);
+        g3d.render(vertices, faces, appearance, null);
+        g3d.releaseTarget();
+        return target;
     }
 }

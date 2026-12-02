@@ -141,10 +141,10 @@ fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionErro
             color_mask |= 0xff << shift;
         }
     }
-    target.with_attachments(machine, args[1], |surface, depths| {
+    target.with_attachments(machine, args[1], |_, surface, depths| {
         let stride = surface.dimensions().0 as usize;
         if area.width == 0 || area.height == 0 {
-            return;
+            return Ok(());
         }
         for row in (area.origin.y as usize)..(area.origin.y as usize + area.height as usize) {
             let start = row * stride + area.origin.x as usize;
@@ -158,6 +158,7 @@ fn clear(machine: &mut IntMachine, args: &[Value]) -> Result<bool, ExecutionErro
                 depths[span].fill(depth_value);
             }
         }
+        Ok(())
     })
 }
 
@@ -283,8 +284,9 @@ fn draw_with_renderer(
         indices: indices.as_deref(),
     };
 
-    target.with_attachments(machine, args[1], |surface, depths| {
-        renderer.draw_into(surface, Some(depths), target.clip, &pipeline, &batch);
+    target.with_attachments(machine, args[1], |id, surface, depths| {
+        renderer.draw_into(id, surface, Some(depths), target.clip, &pipeline, &batch)?;
+        Ok(())
     })
 }
 

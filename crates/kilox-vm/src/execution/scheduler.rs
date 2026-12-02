@@ -1629,6 +1629,14 @@ impl SchedulerMachine {
         if self.failure.is_some() || self.contexts.iter().any(|c| c.pending_sync_entry) {
             return Err(CheckpointError::UnsupportedState);
         }
+        if self
+            .engine
+            .m3g_runtime
+            .as_ref()
+            .is_some_and(natives::m3g::M3gRuntime::has_active_target)
+        {
+            return Err(CheckpointError::UnsupportedWhileActive);
+        }
         let identity = self
             .engine
             .program

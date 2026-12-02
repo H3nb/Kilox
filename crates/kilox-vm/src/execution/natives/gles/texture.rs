@@ -96,14 +96,12 @@ pub(super) fn prepare(
             for (out, &level) in payloads.iter_mut().zip(levels) {
                 *out = pixels(machine, level)?;
             }
-            if !renderer.sync_texture_levels(
+            renderer.sync_texture_levels(
                 key,
                 (width as u32, height as u32),
                 format,
                 &payloads[..mips],
-            ) {
-                return Err(ExecutionError::InvalidHeapState);
-            }
+            )?;
         }
         let mut state = TextureUnitState::new(key);
         state.wrap_s = wrap(wrap_s);

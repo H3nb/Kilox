@@ -11,6 +11,11 @@ use kilox_host::{
     IDENTITY_MATRIX,
 };
 
+fn screen_target(surface: &Surface) -> RenderTarget3d {
+    let (width, height) = surface.dimensions();
+    RenderTarget3d::Screen { width, height }
+}
+
 fn full_rect(w: u32, h: u32) -> Rect {
     Rect {
         origin: Point { x: 0, y: 0 },
@@ -39,24 +44,28 @@ fn depth_buffer_and_backface_culling_resolve_overlapping_3d_faces() {
     let mut renderer = SoftwareRenderer3d::new();
     let vp = Viewport3d::full(w, h);
 
-    renderer.begin_target(
-        RenderTarget3d::Screen {
-            width: w,
-            height: h,
-        },
-        full_rect(w, h),
-        true,
-        None,
-    );
-    renderer.clear(
-        Clear3d {
-            color: Some(0xff10_2030),
-            depth: Some(1.0),
-            background_image: None,
-        },
-        vp,
-        None,
-    );
+    renderer
+        .begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            true,
+            None,
+        )
+        .unwrap();
+    renderer
+        .clear(
+            Clear3d {
+                color: Some(0xff10_2030),
+                depth: Some(1.0),
+                background_image: None,
+            },
+            vp,
+            None,
+        )
+        .unwrap();
 
     let proj = mat4_perspective(60.0, 1.0, 0.5, 50.0);
     let mut state = PipelineState3d {
@@ -78,19 +87,21 @@ fn depth_buffer_and_backface_culling_resolve_overlapping_3d_faces() {
         [-0.5, 0.5, -2.0],
     ];
     let quad_indices = [0u16, 1, 2, 0, 2, 3];
-    renderer.draw(
-        &state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &near_positions,
-            position_w: None,
-            normals: None,
-            colors: None,
-            default_color: [220, 30, 30, 255],
-            tex_coords: [None, None],
-            indices: Some(&quad_indices),
-        },
-    );
+    renderer
+        .draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &near_positions,
+                position_w: None,
+                normals: None,
+                colors: None,
+                default_color: [220, 30, 30, 255],
+                tex_coords: [None, None],
+                indices: Some(&quad_indices),
+            },
+        )
+        .unwrap();
 
     // Draw FAR larger green quad second (z = -4.0); center must remain red due to depth test.
     let far_positions = [
@@ -99,19 +110,21 @@ fn depth_buffer_and_backface_culling_resolve_overlapping_3d_faces() {
         [2.0, 2.0, -4.0],
         [-2.0, 2.0, -4.0],
     ];
-    renderer.draw(
-        &state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &far_positions,
-            position_w: None,
-            normals: None,
-            colors: None,
-            default_color: [30, 200, 40, 255],
-            tex_coords: [None, None],
-            indices: Some(&quad_indices),
-        },
-    );
+    renderer
+        .draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &far_positions,
+                position_w: None,
+                normals: None,
+                colors: None,
+                default_color: [30, 200, 40, 255],
+                tex_coords: [None, None],
+                indices: Some(&quad_indices),
+            },
+        )
+        .unwrap();
 
     // Draw CLOSER blue quad with CW winding (back-facing under CCW); must be culled!
     let cw_indices = [0u16, 2, 1, 0, 3, 2];
@@ -121,45 +134,51 @@ fn depth_buffer_and_backface_culling_resolve_overlapping_3d_faces() {
         [0.5, 0.5, -1.5],
         [-0.5, 0.5, -1.5],
     ];
-    renderer.draw(
-        &state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &closer_positions,
-            position_w: None,
-            normals: None,
-            colors: None,
-            default_color: [20, 40, 250, 255],
-            tex_coords: [None, None],
-            indices: Some(&cw_indices),
-        },
-    );
+    renderer
+        .draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &closer_positions,
+                position_w: None,
+                normals: None,
+                colors: None,
+                default_color: [20, 40, 250, 255],
+                tex_coords: [None, None],
+                indices: Some(&cw_indices),
+            },
+        )
+        .unwrap();
 
     // Verify rotating cube renders non-empty, watertight PPM output.
     state.model_view = mat4_mul(
         &mat4_translate(0.9, -0.5, -3.5),
         &mat4_rotate(35.0, 1.0, 1.0, 0.0),
     );
-    renderer.draw(
-        &state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::TriangleStrip,
-            positions: &[
-                [-0.4, 0.4, 0.4],
-                [-0.4, -0.4, 0.4],
-                [0.4, 0.4, 0.4],
-                [0.4, -0.4, 0.4],
-            ],
-            position_w: None,
-            normals: None,
-            colors: None,
-            default_color: [240, 220, 40, 255],
-            tex_coords: [None, None],
-            indices: None,
-        },
-    );
+    renderer
+        .draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::TriangleStrip,
+                positions: &[
+                    [-0.4, 0.4, 0.4],
+                    [-0.4, -0.4, 0.4],
+                    [0.4, 0.4, 0.4],
+                    [0.4, -0.4, 0.4],
+                ],
+                position_w: None,
+                normals: None,
+                colors: None,
+                default_color: [240, 220, 40, 255],
+                tex_coords: [None, None],
+                indices: None,
+            },
+        )
+        .unwrap();
 
-    renderer.end_target(Some(&mut surface));
+    renderer
+        .end_target(screen_target(&surface), Some(&mut surface))
+        .unwrap();
 
     // Center pixel is near red quad (not overwritten by far green or culled blue).
     assert_eq!(pixel(&surface, 32, 32), 0xffdc_1e1e);
@@ -191,14 +210,16 @@ fn perspective_correct_texturing_and_cache_version_refresh_work_accurately() {
         255, 255, 255, 255, 0, 0, 0, 255, //
         255, 255, 255, 255, 0, 0, 0, 255, //
     ];
-    renderer.sync_texture(TextureUpload {
-        key: tex_key_v1,
-        width: 2,
-        height: 2,
-        format: TextureFormat3d::Rgba32,
-        pixels: &pixels_v1,
-        generate_mipmaps: true,
-    });
+    renderer
+        .sync_texture(TextureUpload {
+            key: tex_key_v1,
+            width: 2,
+            height: 2,
+            format: TextureFormat3d::Rgba32,
+            pixels: &pixels_v1,
+            generate_mipmaps: true,
+        })
+        .unwrap();
     assert_eq!(renderer.cached_texture_count(), 1);
 
     // Strongly foreshortened quad: left edge at z=-1 (close), right edge at z=-9 (far).
@@ -239,7 +260,8 @@ fn perspective_correct_texturing_and_cache_version_refresh_work_accurately() {
             full_rect(w, h),
             false,
             None,
-        );
+        )
+        .unwrap();
         r.draw(
             st,
             &DrawBatch3d {
@@ -252,8 +274,9 @@ fn perspective_correct_texturing_and_cache_version_refresh_work_accurately() {
                 tex_coords: [Some(kilox_host::TextureCoords3d::Uv(&uvs)), None],
                 indices: Some(&indices),
             },
-        );
-        r.end_target(Some(&mut s));
+        )
+        .unwrap();
+        r.end_target(screen_target(&s), Some(&mut s)).unwrap();
         s
     };
 
@@ -279,14 +302,16 @@ fn perspective_correct_texturing_and_cache_version_refresh_work_accurately() {
         0, 0, 255, 255, 0, 0, 255, 255, //
         0, 0, 255, 255, 0, 0, 255, 255, //
     ];
-    renderer.sync_texture(TextureUpload {
-        key: tex_key_v2,
-        width: 2,
-        height: 2,
-        format: TextureFormat3d::Rgba32,
-        pixels: &pixels_v2,
-        generate_mipmaps: false,
-    });
+    renderer
+        .sync_texture(TextureUpload {
+            key: tex_key_v2,
+            width: 2,
+            height: 2,
+            format: TextureFormat3d::Rgba32,
+            pixels: &pixels_v2,
+            generate_mipmaps: false,
+        })
+        .unwrap();
     state.textures[0].as_mut().unwrap().texture = tex_key_v2;
     let updated_surface = render_once(&mut renderer, &state);
     assert_eq!(pixel(&updated_surface, 32, 32), 0xff00_00ff);
@@ -348,29 +373,35 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
     };
 
     let mut surface = Surface::new(w, h, 0xff00_0000).unwrap();
-    renderer.begin_target(
-        RenderTarget3d::Screen {
-            width: w,
-            height: h,
-        },
-        full_rect(w, h),
-        false,
-        None,
-    );
-    renderer.draw(
-        &state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &positions,
-            position_w: None,
-            normals: Some(&normals),
-            colors: None,
-            default_color: [255, 255, 255, 255],
-            tex_coords: [None, None],
-            indices: Some(&indices),
-        },
-    );
-    renderer.end_target(Some(&mut surface));
+    renderer
+        .begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            false,
+            None,
+        )
+        .unwrap();
+    renderer
+        .draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &positions,
+                position_w: None,
+                normals: Some(&normals),
+                colors: None,
+                default_color: [255, 255, 255, 255],
+                tex_coords: [None, None],
+                indices: Some(&indices),
+            },
+        )
+        .unwrap();
+    renderer
+        .end_target(screen_target(&surface), Some(&mut surface))
+        .unwrap();
 
     let left_r = rgb(pixel(&surface, 0, 16)).0;
     let right_r = rgb(pixel(&surface, 31, 16)).0;
@@ -387,29 +418,38 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
         low: 0.2,
     };
     let mut toon_amb_surface = Surface::new(w, h, 0xff00_0000).unwrap();
-    renderer.begin_target(
-        RenderTarget3d::Screen {
-            width: w,
-            height: h,
-        },
-        full_rect(w, h),
-        false,
-        None,
-    );
-    renderer.draw(
-        &state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &positions,
-            position_w: None,
-            normals: Some(&normals),
-            colors: None,
-            default_color: [255, 255, 255, 255],
-            tex_coords: [None, None],
-            indices: Some(&indices),
-        },
-    );
-    renderer.end_target(Some(&mut toon_amb_surface));
+    renderer
+        .begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            false,
+            None,
+        )
+        .unwrap();
+    renderer
+        .draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &positions,
+                position_w: None,
+                normals: Some(&normals),
+                colors: None,
+                default_color: [255, 255, 255, 255],
+                tex_coords: [None, None],
+                indices: Some(&indices),
+            },
+        )
+        .unwrap();
+    renderer
+        .end_target(
+            screen_target(&toon_amb_surface),
+            Some(&mut toon_amb_surface),
+        )
+        .unwrap();
     let toon_left = rgb(pixel(&toon_amb_surface, 0, 16)).0;
     let toon_right = rgb(pixel(&toon_amb_surface, 31, 16)).0;
     // Left: 0.4 + 0.5 * 1.0 = 0.9 >= 0.6 -> high (0.8 * 255 = 204).
@@ -432,14 +472,16 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
         255, 0, 0, 255, 0, 255, 0, 255, //
         0, 0, 255, 255, 255, 255, 0, 255, //
     ];
-    renderer.sync_texture(TextureUpload {
-        key: env_key,
-        width: 2,
-        height: 2,
-        format: TextureFormat3d::Rgba32,
-        pixels: &env_pixels,
-        generate_mipmaps: false,
-    });
+    renderer
+        .sync_texture(TextureUpload {
+            key: env_key,
+            width: 2,
+            height: 2,
+            format: TextureFormat3d::Rgba32,
+            pixels: &env_pixels,
+            generate_mipmaps: false,
+        })
+        .unwrap();
     let mut env_unit = TextureUnitState::new(env_key);
     env_unit.tex_gen = TexGenMode::SphereMap;
     env_unit.env_mode = TexEnvMode::Replace;
@@ -457,29 +499,35 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
     };
     let flat_normals = [[0.0, 0.0, 1.0]; 4];
     let mut env_surface = Surface::new(w, h, 0xff00_0000).unwrap();
-    renderer.begin_target(
-        RenderTarget3d::Screen {
-            width: w,
-            height: h,
-        },
-        full_rect(w, h),
-        false,
-        None,
-    );
-    renderer.draw(
-        &sphere_state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &positions,
-            position_w: None,
-            normals: Some(&flat_normals),
-            colors: None,
-            default_color: [255, 255, 255, 255],
-            tex_coords: [None, None],
-            indices: Some(&indices),
-        },
-    );
-    renderer.end_target(Some(&mut env_surface));
+    renderer
+        .begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            false,
+            None,
+        )
+        .unwrap();
+    renderer
+        .draw(
+            &sphere_state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &positions,
+                position_w: None,
+                normals: Some(&flat_normals),
+                colors: None,
+                default_color: [255, 255, 255, 255],
+                tex_coords: [None, None],
+                indices: Some(&indices),
+            },
+        )
+        .unwrap();
+    renderer
+        .end_target(screen_target(&env_surface), Some(&mut env_surface))
+        .unwrap();
     // At exact center (eye_pos = (0,0,-2), normal = (0,0,1)), sphere_map_uv = (0.5, 0.5)
     // which bilinearly averages all 4 corners: R=128, G=128, B=64.
     let (er, eg, eb) = rgb(pixel(&env_surface, 16, 16));
@@ -502,58 +550,76 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
     };
     let head_on_neg_z = [[0.0, 0.0, -1.0]; 4];
     let mut mascot_env_surface = Surface::new(w, h, 0xff00_0000).unwrap();
-    renderer.begin_target(
-        RenderTarget3d::Screen {
-            width: w,
-            height: h,
-        },
-        full_rect(w, h),
-        false,
-        None,
-    );
-    renderer.draw(
-        &mascot_sphere_state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &positions,
-            position_w: None,
-            normals: Some(&head_on_neg_z),
-            colors: None,
-            default_color: [255, 255, 255, 255],
-            tex_coords: [None, None],
-            indices: Some(&indices),
-        },
-    );
-    renderer.end_target(Some(&mut mascot_env_surface));
+    renderer
+        .begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            false,
+            None,
+        )
+        .unwrap();
+    renderer
+        .draw(
+            &mascot_sphere_state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &positions,
+                position_w: None,
+                normals: Some(&head_on_neg_z),
+                colors: None,
+                default_color: [255, 255, 255, 255],
+                tex_coords: [None, None],
+                indices: Some(&indices),
+            },
+        )
+        .unwrap();
+    renderer
+        .end_target(
+            screen_target(&mascot_env_surface),
+            Some(&mut mascot_env_surface),
+        )
+        .unwrap();
     let (mr, mg, mb) = rgb(pixel(&mascot_env_surface, 16, 16));
     assert!((i16::from(mr) - 128).abs() <= 4, "mr={mr}");
     assert!((i16::from(mg) - 128).abs() <= 4, "mg={mg}");
     assert!((i16::from(mb) - 64).abs() <= 4, "mb={mb}");
 
     let tilted_normals = [[0.8, -0.6, 0.0]; 4];
-    renderer.begin_target(
-        RenderTarget3d::Screen {
-            width: w,
-            height: h,
-        },
-        full_rect(w, h),
-        false,
-        None,
-    );
-    renderer.draw(
-        &mascot_sphere_state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &positions,
-            position_w: None,
-            normals: Some(&tilted_normals),
-            colors: None,
-            default_color: [255, 255, 255, 255],
-            tex_coords: [None, None],
-            indices: Some(&indices),
-        },
-    );
-    renderer.end_target(Some(&mut mascot_env_surface));
+    renderer
+        .begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            false,
+            None,
+        )
+        .unwrap();
+    renderer
+        .draw(
+            &mascot_sphere_state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &positions,
+                position_w: None,
+                normals: Some(&tilted_normals),
+                colors: None,
+                default_color: [255, 255, 255, 255],
+                tex_coords: [None, None],
+                indices: Some(&indices),
+            },
+        )
+        .unwrap();
+    renderer
+        .end_target(
+            screen_target(&mascot_env_surface),
+            Some(&mut mascot_env_surface),
+        )
+        .unwrap();
     let (tr, tg, tb) = rgb(pixel(&mascot_env_surface, 16, 16));
     assert_eq!((tr, tg, tb), (255, 255, 0));
 }
@@ -569,15 +635,17 @@ fn near_plane_clipping_fog_blending_scissor_and_2d_composition_succeed() {
     // Prepare a 2x2 M3G background surface (magenta).
     let bg_img = Surface::new(2, 2, 0xffff_00ff).unwrap();
 
-    renderer.begin_target(
-        RenderTarget3d::Screen {
-            width: w,
-            height: h,
-        },
-        full_rect(w, h),
-        true,
-        Some(&surface),
-    );
+    renderer
+        .begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            true,
+            Some(&surface),
+        )
+        .unwrap();
     // Clear only the inner scissor box [4..28, 4..28] with the background image;
     // outer border must preserve the original 2D orange pixels!
     let scissor = Rect {
@@ -585,23 +653,25 @@ fn near_plane_clipping_fog_blending_scissor_and_2d_composition_succeed() {
         width: 24,
         height: 24,
     };
-    renderer.clear(
-        Clear3d {
-            color: None,
-            depth: Some(1.0),
-            background_image: Some(BackgroundBlit {
-                image: &bg_img,
-                crop_x: 0,
-                crop_y: 0,
-                crop_width: 2,
-                crop_height: 2,
-                mode_x: BackgroundRepeat::Repeat,
-                mode_y: BackgroundRepeat::Repeat,
-            }),
-        },
-        vp,
-        Some(scissor),
-    );
+    renderer
+        .clear(
+            Clear3d {
+                color: None,
+                depth: Some(1.0),
+                background_image: Some(BackgroundBlit {
+                    image: &bg_img,
+                    crop_x: 0,
+                    crop_y: 0,
+                    crop_width: 2,
+                    crop_height: 2,
+                    mode_x: BackgroundRepeat::Repeat,
+                    mode_y: BackgroundRepeat::Repeat,
+                }),
+            },
+            vp,
+            Some(scissor),
+        )
+        .unwrap();
 
     // Draw a triangle straddling behind the near plane (v0 at z=+2.0 behind camera!)
     // with 50% alpha blending and linear fog toward white.
@@ -623,19 +693,21 @@ fn near_plane_clipping_fog_blending_scissor_and_2d_composition_succeed() {
         ..PipelineState3d::default()
     };
 
-    renderer.draw(
-        &state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &[[-4.0, -4.0, 2.0], [4.0, -4.0, -3.0], [0.0, 4.0, -3.0]],
-            position_w: None,
-            normals: None,
-            colors: None,
-            default_color: [0, 0, 0, 128],
-            tex_coords: [None, None],
-            indices: None,
-        },
-    );
+    renderer
+        .draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &[[-4.0, -4.0, 2.0], [4.0, -4.0, -3.0], [0.0, 4.0, -3.0]],
+                position_w: None,
+                normals: None,
+                colors: None,
+                default_color: [0, 0, 0, 128],
+                tex_coords: [None, None],
+                indices: None,
+            },
+        )
+        .unwrap();
 
     // Also test a clipped line & point inside scissor.
     let line_state = PipelineState3d {
@@ -646,21 +718,25 @@ fn near_plane_clipping_fog_blending_scissor_and_2d_composition_succeed() {
         depth_test: false,
         ..PipelineState3d::default()
     };
-    renderer.draw(
-        &line_state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Lines,
-            positions: &[[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-            position_w: None,
-            normals: None,
-            colors: None,
-            default_color: [0, 255, 0, 255],
-            tex_coords: [None, None],
-            indices: None,
-        },
-    );
+    renderer
+        .draw(
+            &line_state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Lines,
+                positions: &[[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                position_w: None,
+                normals: None,
+                colors: None,
+                default_color: [0, 255, 0, 255],
+                tex_coords: [None, None],
+                indices: None,
+            },
+        )
+        .unwrap();
 
-    renderer.end_target(Some(&mut surface));
+    renderer
+        .end_target(screen_target(&surface), Some(&mut surface))
+        .unwrap();
 
     // Outer 2D border untouched (orange).
     assert_eq!(pixel(&surface, 0, 0), 0xffff_8000);
@@ -685,14 +761,16 @@ fn projective_texture_matrix_with_zero_q_is_guarded_against_division_by_zero() {
         version: 1,
     };
     let pixels: [u8; 4] = [0x20, 0xc0, 0x40, 0xff];
-    renderer.sync_texture(TextureUpload {
-        key: tex_key,
-        width: 1,
-        height: 1,
-        format: TextureFormat3d::Rgba32,
-        pixels: &pixels,
-        generate_mipmaps: false,
-    });
+    renderer
+        .sync_texture(TextureUpload {
+            key: tex_key,
+            width: 1,
+            height: 1,
+            format: TextureFormat3d::Rgba32,
+            pixels: &pixels,
+            generate_mipmaps: false,
+        })
+        .unwrap();
 
     // Texture matrix whose row 3 (q) evaluates to 0 everywhere: [0,0,0,0] in row 3.
     let mut zero_q_matrix = IDENTITY_MATRIX;
@@ -717,36 +795,42 @@ fn projective_texture_matrix_with_zero_q_is_guarded_against_division_by_zero() {
     };
 
     let mut surface = Surface::new(w, h, 0xff00_0000).unwrap();
-    renderer.begin_target(
-        RenderTarget3d::Screen {
-            width: w,
-            height: h,
-        },
-        full_rect(w, h),
-        false,
-        None,
-    );
-    renderer.draw(
-        &state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &[[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
-            position_w: None,
-            normals: None,
-            colors: None,
-            default_color: [255, 255, 255, 255],
-            tex_coords: [
-                Some(kilox_host::TextureCoords3d::Uv(&[
-                    [0.0, 0.0],
-                    [0.0, 1.0],
-                    [0.0, 0.5],
-                ])),
-                None,
-            ],
-            indices: None,
-        },
-    );
-    renderer.end_target(Some(&mut surface));
+    renderer
+        .begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            false,
+            None,
+        )
+        .unwrap();
+    renderer
+        .draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &[[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
+                position_w: None,
+                normals: None,
+                colors: None,
+                default_color: [255, 255, 255, 255],
+                tex_coords: [
+                    Some(kilox_host::TextureCoords3d::Uv(&[
+                        [0.0, 0.0],
+                        [0.0, 1.0],
+                        [0.0, 0.5],
+                    ])),
+                    None,
+                ],
+                indices: None,
+            },
+        )
+        .unwrap();
+    renderer
+        .end_target(screen_target(&surface), Some(&mut surface))
+        .unwrap();
     assert_eq!(pixel(&surface, 8, 8), 0xff20_c040);
 }
 
@@ -773,29 +857,35 @@ fn exp2_fog_blends_with_squared_density_distance() {
         [-1.0, 1.0, 0.0],
     ];
     let indices = [0u16, 1, 2, 0, 2, 3];
-    renderer.begin_target(
-        RenderTarget3d::Screen {
-            width: w,
-            height: h,
-        },
-        full_rect(w, h),
-        false,
-        None,
-    );
-    renderer.draw(
-        &state,
-        &DrawBatch3d {
-            primitive: PrimitiveKind::Triangles,
-            positions: &positions,
-            position_w: None,
-            normals: None,
-            colors: None,
-            default_color: [255, 255, 255, 255],
-            tex_coords: [None, None],
-            indices: Some(&indices),
-        },
-    );
-    renderer.end_target(Some(&mut surface));
+    renderer
+        .begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            false,
+            None,
+        )
+        .unwrap();
+    renderer
+        .draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &positions,
+                position_w: None,
+                normals: None,
+                colors: None,
+                default_color: [255, 255, 255, 255],
+                tex_coords: [None, None],
+                indices: Some(&indices),
+            },
+        )
+        .unwrap();
+    renderer
+        .end_target(screen_target(&surface), Some(&mut surface))
+        .unwrap();
     // dist = 2.0, density = 0.5 => f = exp(-(0.5 * 2.0)^2) = exp(-1) ~= 0.3679 => R ~= 94, G ~= 94, B = 255.
     let (r, g, b) = rgb(pixel(&surface, 8, 8));
     assert!((i16::from(r) - 94).abs() <= 3, "r={r}");
@@ -804,7 +894,7 @@ fn exp2_fog_blends_with_squared_density_distance() {
 }
 
 #[test]
-fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload() {
+fn texturing_keeps_api_identity_and_requires_the_exact_version() {
     let (w, h) = (16, 16);
     let mut renderer = SoftwareRenderer3d::new();
     let key_opaque = TextureKey {
@@ -825,14 +915,16 @@ fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload()
         255, 0, 0, 255, 255, 0, 0, 255, //
         255, 0, 0, 255, 255, 0, 0, 255, //
     ];
-    renderer.sync_texture(TextureUpload {
-        key: key_opaque,
-        width: 2,
-        height: 2,
-        format: TextureFormat3d::Rgba32,
-        pixels: &red_opaque,
-        generate_mipmaps: false,
-    });
+    renderer
+        .sync_texture(TextureUpload {
+            key: key_opaque,
+            width: 2,
+            height: 2,
+            format: TextureFormat3d::Rgba32,
+            pixels: &red_opaque,
+            generate_mipmaps: false,
+        })
+        .unwrap();
 
     let positions = [
         [-1.0, -1.0, 0.0],
@@ -863,7 +955,8 @@ fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload()
             full_rect(w, h),
             false,
             None,
-        );
+        )
+        .unwrap();
         r.clear(
             Clear3d {
                 color: Some(0xff00_00ff),
@@ -872,7 +965,8 @@ fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload()
             },
             state.viewport,
             None,
-        );
+        )
+        .unwrap();
         r.draw(
             &state,
             &DrawBatch3d {
@@ -885,8 +979,9 @@ fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload()
                 tex_coords: [Some(kilox_host::TextureCoords3d::Uv(&uvs)), None],
                 indices: Some(&indices),
             },
-        );
-        r.end_target(Some(&mut s));
+        )
+        .unwrap();
+        r.end_target(screen_target(&s), Some(&mut s)).unwrap();
         s
     };
 
@@ -905,14 +1000,16 @@ fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload()
         version: 0,
     };
     for (key, color) in [(m3g, [12, 35, 75, 255]), (mascot, [57, 90, 22, 255])] {
-        renderer.sync_texture(TextureUpload {
-            key,
-            width: 2,
-            height: 2,
-            format: TextureFormat3d::Rgba32,
-            pixels: &color.repeat(4),
-            generate_mipmaps: false,
-        });
+        renderer
+            .sync_texture(TextureUpload {
+                key,
+                width: 2,
+                height: 2,
+                format: TextureFormat3d::Rgba32,
+                pixels: &color.repeat(4),
+                generate_mipmaps: false,
+            })
+            .unwrap();
     }
     assert_eq!(renderer.cached_texture_count(), 3);
     assert_eq!(pixel(&render(&mut renderer, m3g), 8, 8), 0xff0c_234b);
@@ -927,24 +1024,28 @@ fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload()
 
     // Reupload same id with transparent keyed version 1 -> alpha_test discards, leaving blue bg.
     let keyed_transparent = [0u8; 16];
-    renderer.sync_texture(TextureUpload {
-        key: key_keyed,
-        width: 2,
-        height: 2,
-        format: TextureFormat3d::Rgba32,
-        pixels: &keyed_transparent,
-        generate_mipmaps: false,
-    });
+    renderer
+        .sync_texture(TextureUpload {
+            key: key_keyed,
+            width: 2,
+            height: 2,
+            format: TextureFormat3d::Rgba32,
+            pixels: &keyed_transparent,
+            generate_mipmaps: false,
+        })
+        .unwrap();
     assert_eq!(pixel(&render(&mut renderer, key_keyed), 8, 8), 0xff00_00ff);
 
     // Reupload same id back to opaque version 0 -> renders red again.
-    renderer.sync_texture(TextureUpload {
-        key: key_opaque,
-        width: 2,
-        height: 2,
-        format: TextureFormat3d::Rgba32,
-        pixels: &red_opaque,
-        generate_mipmaps: false,
-    });
+    renderer
+        .sync_texture(TextureUpload {
+            key: key_opaque,
+            width: 2,
+            height: 2,
+            format: TextureFormat3d::Rgba32,
+            pixels: &red_opaque,
+            generate_mipmaps: false,
+        })
+        .unwrap();
     assert_eq!(pixel(&render(&mut renderer, key_opaque), 8, 8), 0xffff_0000);
 }

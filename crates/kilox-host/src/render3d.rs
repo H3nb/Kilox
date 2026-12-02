@@ -9,7 +9,7 @@
 //! translate the exact same batches onto modern GPU APIs (Vulkan, DirectX 12,
 //! Metal, OpenGL ES 3.x / `wgpu`) at HD internal resolutions with shaders.
 
-use crate::surface::{ImageKey, Rect, Surface};
+use crate::surface::{Rect, Surface};
 
 /// Maximum simultaneous hardware/software fixed-function lights (GLES 1.1 / M3G 1.1).
 pub const MAX_LIGHTS: usize = 8;
@@ -27,16 +27,55 @@ pub const IDENTITY_MATRIX: [f32; 16] = [
 
 /// Destination of a 3D rendering pass in logical guest coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RenderTarget3d {
     /// Primary display surface; GPU hosts may back this with an HD render scale + MSAA.
     Screen { width: u32, height: u32 },
     /// Offscreen guest image; always resolves to exact logical 1x pixels on `end_target`.
     Offscreen {
-        key: ImageKey,
+        id: RenderTargetId,
         width: u32,
         height: u32,
     },
 }
+
+/// Identity of the VM-owned backing storage for an offscreen target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RenderTargetId {
+    LcduiImage(u64),
+    M3gPixels(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RenderError3d {
+    InvalidDimensions,
+    TargetMismatch,
+    TargetAlreadyActive,
+    NoActiveTarget,
+    DepthAttachmentMismatch,
+    InvalidTexture,
+    AllocationFailed,
+    BackendFailure,
+}
+
+impl std::fmt::Display for RenderError3d {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidDimensions => "invalid 3D target dimensions",
+            Self::TargetMismatch => "3D target or color attachment does not match",
+            Self::TargetAlreadyActive => "a 3D target is already active",
+            Self::NoActiveTarget => "there is no active 3D target",
+            Self::DepthAttachmentMismatch => "3D depth attachment does not cover the target",
+            Self::InvalidTexture => "invalid 3D texture dimensions, format or payload",
+            Self::AllocationFailed => "could not allocate 3D renderer storage",
+            Self::BackendFailure => "3D backend execution failed",
+        })
+    }
+}
+
+impl std::error::Error for RenderError3d {}
 
 impl RenderTarget3d {
     pub fn dimensions(self) -> (u32, u32) {
@@ -551,9 +590,9 @@ pub struct Clear3d<'a> {
 
 /// Host-neutral 3D execution backend.
 ///
-/// The VM owns all canonical guest state; implementations of `Renderer3d` are
-/// cache-only execution backends whose cached resources can always be dropped
-/// via [`Renderer3d::invalidate_caches`] and re-uploaded deterministically.
+/// VM-owned textures can be re-uploaded after cache invalidation. A bound
+/// pass owns its pending color and depth until a successful resolve or an
+/// explicit discard. Returning control to the VM leaves the pass active.
 pub trait Renderer3d: Send {
     /// Begins a 3D rendering pass for `target` bounded by `clip`.
     /// `initial_color` supplies existing 2D pixels for 2D-to-3D composition.
@@ -563,13 +602,18 @@ pub trait Renderer3d: Send {
         clip: Rect,
         depth_enabled: bool,
         initial_color: Option<&Surface>,
-    );
+    ) -> Result<(), RenderError3d>;
 
     /// Clears the active target within `viewport` (intersected with `scissor` and active `clip`).
-    fn clear(&mut self, clear: Clear3d<'_>, viewport: Viewport3d, scissor: Option<Rect>);
+    fn clear(
+        &mut self,
+        clear: Clear3d<'_>,
+        viewport: Viewport3d,
+        scissor: Option<Rect>,
+    ) -> Result<(), RenderError3d>;
 
     /// Uploads or refreshes a texture if `(key.id, key.version)` is not already cached.
-    fn sync_texture(&mut self, upload: TextureUpload<'_>);
+    fn sync_texture(&mut self, upload: TextureUpload<'_>) -> Result<(), RenderError3d>;
 
     /// Returns `true` if the exact `(key.id, key.version)` texture is already cached.
     fn has_texture(&self, _key: TextureKey) -> bool {
@@ -578,74 +622,53 @@ pub trait Renderer3d: Send {
 
     /// Uploads caller-defined consecutive mipmap levels from signed Java byte arrays.
     ///
-    /// Returns `false` if the payload dimensions or byte lengths are invalid.
-    /// The default implementation validates and uploads level 0 via [`Self::sync_texture`].
+    /// Requires exact level payloads. Authored levels replace any previously cached
+    /// version for the same identity after the complete upload succeeds.
     fn sync_texture_levels(
         &mut self,
         key: TextureKey,
-        (width, height): (u32, u32),
+        dimensions: (u32, u32),
         format: TextureFormat3d,
         mips: &[&[i8]],
-    ) -> bool {
-        if self.has_texture(key) {
-            return true;
-        }
-        let Some(&base) = mips.first() else {
-            return false;
-        };
-        let expected = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|pixels| pixels.checked_mul(format.bytes_per_pixel()));
-        if expected != Some(base.len()) {
-            return false;
-        }
-        let pixels: Vec<u8> = base.iter().map(|&b| b as u8).collect();
-        self.sync_texture(TextureUpload {
-            key,
-            width,
-            height,
-            format,
-            pixels: &pixels,
-            generate_mipmaps: mips.len() > 1,
-        });
-        true
-    }
+    ) -> Result<(), RenderError3d>;
 
     /// Retains only textures whose stable owner satisfies `live(owner)` (used after VM GC).
     fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool);
 
     /// Renders one fixed-function primitive batch.
-    fn draw(&mut self, state: &PipelineState3d, batch: &DrawBatch3d<'_>);
+    fn draw(
+        &mut self,
+        state: &PipelineState3d,
+        batch: &DrawBatch3d<'_>,
+    ) -> Result<(), RenderError3d>;
 
     /// Renders a single immediate-mode batch directly into a VM-owned logical framebuffer
     /// and optional IEEE-754 float-bit depth attachment (used by GLES 1.1 and Mascot Capsule).
     ///
-    /// The default implementation bridges through `begin_target` / `draw` / `end_target`;
-    /// backends that support guest-owned depth attachments (such as `SoftwareRenderer3d`)
-    /// override this method to read and update `depth` in place.
+    /// Load and store the supplied color and depth for this target. Depth rows
+    /// have the color stride and cover the effective target clip. A screen
+    /// can have extra color rows reserved for LCDUI. An independent bound pass
+    /// remains active throughout this operation.
     fn draw_into(
         &mut self,
+        target: RenderTarget3d,
         surface: &mut Surface,
         depth: Option<&mut [u32]>,
         clip: Rect,
         state: &PipelineState3d,
         batch: &DrawBatch3d<'_>,
-    ) {
-        let (width, height) = surface.dimensions();
-        let target = RenderTarget3d::Offscreen {
-            key: ImageKey { id: 0, version: 0 },
-            width,
-            height,
-        };
-        self.begin_target(target, clip, depth.is_some(), Some(surface));
-        self.draw(state, batch);
-        self.end_target(Some(surface));
-    }
+    ) -> Result<(), RenderError3d>;
 
     /// Ends the active 3D pass, optionally resolving logical 1x pixels into `dst_logical`.
-    fn end_target(&mut self, dst_logical: Option<&mut Surface>);
+    /// The target must match the active pass. A mismatched target or destination
+    /// leaves the pass active for the correct resolve. `None` explicitly discards it.
+    fn end_target(
+        &mut self,
+        target: RenderTarget3d,
+        dst_logical: Option<&mut Surface>,
+    ) -> Result<(), RenderError3d>;
 
-    /// Discards all cached backend textures and target buffers (e.g. checkpoint restore or GPU reset).
+    /// Discards all cached textures and any unresolved pass (e.g. checkpoint restore or GPU reset).
     fn invalidate_caches(&mut self);
 }
 

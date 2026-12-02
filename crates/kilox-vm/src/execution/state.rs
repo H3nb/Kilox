@@ -223,6 +223,7 @@ pub enum ExecutionError {
     ArrayLimitExceeded,
     StringLimitExceeded,
     AllocationFailed,
+    Renderer3d(kilox_host::RenderError3d),
     ImageLimitExceeded,
     GraphicsStateLimitExceeded,
     InvalidConstructorState,
@@ -236,6 +237,12 @@ pub enum ExecutionError {
     UnsupportedClassOperation,
     SessionServiceUnavailable,
     SessionServiceRejected,
+}
+
+impl From<kilox_host::RenderError3d> for ExecutionError {
+    fn from(error: kilox_host::RenderError3d) -> Self {
+        Self::Renderer3d(error)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

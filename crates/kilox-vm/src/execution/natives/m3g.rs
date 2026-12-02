@@ -6,10 +6,10 @@ use crate::execution::lcdui::LcduiFault;
 use crate::execution::*;
 use kilox_host::{
     BackgroundBlit, BackgroundRepeat, BlendFunc, Clear3d, CompareFunc, CullMode, DrawBatch3d,
-    FilterMode, FogMode, FogState, ImageKey, Light3d, LightKind, Material3d, PipelineState3d,
-    Point, PrimitiveKind, Rect, RenderTarget3d, Renderer3d, ShadingMode, Surface, TexEnvMode,
-    TexGenMode, TextureFormat3d, TextureId, TextureKey, TextureUnitState, TextureUpload,
-    Viewport3d, Winding, WrapMode, MAX_LIGHTS, MAX_TEX_UNITS,
+    FilterMode, FogMode, FogState, Light3d, LightKind, Material3d, PipelineState3d, Point,
+    PrimitiveKind, Rect, RenderError3d, RenderTarget3d, RenderTargetId, Renderer3d, ShadingMode,
+    Surface, TexEnvMode, TexGenMode, TextureFormat3d, TextureId, TextureKey, TextureUnitState,
+    TextureUpload, Viewport3d, Winding, WrapMode, MAX_LIGHTS, MAX_TEX_UNITS,
 };
 
 const M3G_IMAGE_ALPHA: i32 = 96;
@@ -20,12 +20,12 @@ const M3G_IMAGE_RGBA: i32 = 100;
 
 const M3G_OVERWRITE_HINT: i32 = 16;
 
-/// Cache-only M3G scratch buffers lazily attached to `IntMachine` on first M3G call.
+/// M3G binding state and reusable scratch buffers owned by the VM.
 /// The 3D backend itself lives in `IntMachine::renderer_3d` so M3G, GLES, and Mascot
 /// share one host-injectable `Box<dyn Renderer3d + Send>`.
 #[derive(Debug)]
 pub(in crate::execution) struct M3gRuntime {
-    bound_dims: Option<(u32, u32)>,
+    bound_target: Option<RenderTarget3d>,
     bound_origin: Point,
     tex_bytes: Vec<u8>,
     positions: Vec<[f32; 3]>,
@@ -38,7 +38,7 @@ pub(in crate::execution) struct M3gRuntime {
 impl Default for M3gRuntime {
     fn default() -> Self {
         Self {
-            bound_dims: None,
+            bound_target: None,
             bound_origin: Point { x: 0, y: 0 },
             tex_bytes: Vec::new(),
             positions: Vec::new(),
@@ -47,6 +47,13 @@ impl Default for M3gRuntime {
             uvs: [Vec::new(), Vec::new()],
             indices: Vec::new(),
         }
+    }
+}
+
+#[cfg(feature = "legacy-checkpoint")]
+impl M3gRuntime {
+    pub(in crate::execution) fn has_active_target(&self) -> bool {
+        self.bound_target.is_some()
     }
 }
 
@@ -100,10 +107,10 @@ pub(super) fn bind_target(
                 let renderer = machine
                     .renderer_3d
                     .get_or_insert_with(Renderer3dSlot::default_software);
-                rt.bound_dims = Some((screen_w, screen_h));
+                // Preserve existing screen pixels outside the active Canvas clip (e.g. softkey bar).
+                renderer.begin_target(target, clip, depth_buffer, Some(&ui.screen))?;
+                rt.bound_target = Some(target);
                 rt.bound_origin = origin;
-                // Always preserve existing screen pixels outside the active Canvas clip (e.g. softkey bar).
-                renderer.begin_target(target, clip, depth_buffer, Some(&ui.screen));
             }
             GraphicsTarget::Image(image_id) => {
                 let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
@@ -111,10 +118,7 @@ pub(super) fn bind_target(
                     return Err(ExecutionError::InvalidHeapState.into());
                 };
                 let target = RenderTarget3d::Offscreen {
-                    key: ImageKey {
-                        id: image_id.0 as u32,
-                        version: image.version(),
-                    },
+                    id: RenderTargetId::LcduiImage(image_id.0),
                     width: dims.0,
                     height: dims.1,
                 };
@@ -123,9 +127,9 @@ pub(super) fn bind_target(
                 let renderer = machine
                     .renderer_3d
                     .get_or_insert_with(Renderer3dSlot::default_software);
-                rt.bound_dims = Some(dims);
+                renderer.begin_target(target, clip, depth_buffer, initial)?;
+                rt.bound_target = Some(target);
                 rt.bound_origin = origin;
-                renderer.begin_target(target, clip, depth_buffer, initial);
             }
         }
         (clip, origin)
@@ -138,14 +142,17 @@ pub(super) fn bind_target(
         if w > 1024 || h > 1024 {
             return Err(LcduiFault::Guest(ClassId::IllegalArgumentException));
         }
-        let initial = if !overwrite && img_pixels_val != Value::Null {
+        let Value::Object(pixels) = img_pixels_val else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let initial = if !overwrite {
             let bytes = byte_array_slice(machine, img_pixels_val)?;
-            decode_m3g_image_to_surface(w, h, img_fmt, bytes)
+            Some(decode_m3g_image_to_surface(w, h, img_fmt, bytes)?)
         } else {
             None
         };
         let target = RenderTarget3d::Offscreen {
-            key: ImageKey { id: 0, version: 0 },
+            id: RenderTargetId::M3gPixels(pixels.0),
             width: w,
             height: h,
         };
@@ -156,9 +163,9 @@ pub(super) fn bind_target(
         };
         let origin = Point { x: 0, y: 0 };
         let (rt, renderer) = ensure_runtime(machine);
-        rt.bound_dims = Some((w, h));
+        renderer.begin_target(target, clip, depth_buffer, initial.as_ref())?;
+        rt.bound_target = Some(target);
         rt.bound_origin = origin;
-        renderer.begin_target(target, clip, depth_buffer, initial.as_ref());
         (clip, origin)
     };
 
@@ -185,70 +192,114 @@ pub(super) fn release_target(
     let img_fmt = local_int(machine, frame_index, 1)?;
     let img_pixels_val = local_value(machine, frame_index, 2)?;
 
-    let Some(mut rt) = machine.m3g_runtime.take() else {
-        return Ok(None);
-    };
-    let Some(mut renderer) = machine.renderer_3d.take() else {
-        machine.m3g_runtime = Some(rt);
-        return Ok(None);
-    };
-    let dims = rt.bound_dims.take();
-
-    let result = if g_val != Value::Null {
-        let g_idx = machine.lcdui_index(g_val, ClassId::Graphics)?;
-        let target_kind = match &machine.objects[g_idx].body {
-            ObjectBody::Graphics { target, .. } => target.clone(),
-            _ => return Err(ExecutionError::InvalidHeapState.into()),
-        };
-        match target_kind {
-            GraphicsTarget::Screen { .. } => {
-                if let Some(ui) = machine.ui.as_mut() {
-                    renderer.end_target(Some(&mut ui.screen));
-                    for px in ui.screen.pixels_mut_preserving_opacity() {
-                        *px |= 0xff00_0000;
-                    }
-                    ui.screen.set_known_opaque(true);
-                } else {
-                    renderer.end_target(None);
-                }
-            }
-            GraphicsTarget::Image(image_id) => {
-                let img_idx = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
-                if let ObjectBody::Image(image) = &mut machine.objects[img_idx].body {
-                    if let Some(surface) = image.render_surface() {
-                        renderer.end_target(Some(surface));
-                        for px in surface.pixels_mut_preserving_opacity() {
-                            *px |= 0xff00_0000;
-                        }
-                        surface.set_known_opaque(true);
-                    } else {
-                        renderer.end_target(None);
-                    }
-                } else {
-                    renderer.end_target(None);
-                }
-            }
-        }
-        Ok(None)
-    } else if let Some((w, h)) = dims {
-        let mut surface = Surface::new(w, h, 0).map_err(|_| ExecutionError::AllocationFailed)?;
-        renderer.end_target(Some(&mut surface));
-        if let Value::Object(px_id) = img_pixels_val {
-            if let Some(idx) = object_index(&machine.objects, px_id) {
-                if let ObjectBody::ByteArray(dst) = &mut machine.objects[idx].body {
-                    encode_surface_to_m3g_image(&surface, img_fmt, dst);
-                }
-            }
-        }
-        Ok(None)
-    } else {
-        renderer.end_target(None);
-        Ok(None)
-    };
-
+    let target = machine
+        .m3g_runtime
+        .as_ref()
+        .and_then(|runtime| runtime.bound_target)
+        .ok_or(RenderError3d::NoActiveTarget)?;
+    let mut renderer = machine
+        .renderer_3d
+        .take()
+        .ok_or(RenderError3d::NoActiveTarget)?;
+    let result = resolve_target(
+        machine,
+        &mut *renderer,
+        target,
+        g_val,
+        img_fmt,
+        img_pixels_val,
+    );
     machine.renderer_3d = Some(renderer);
-    machine.m3g_runtime = Some(rt);
-    result
+    if result.is_ok() {
+        if let Some(runtime) = &mut machine.m3g_runtime {
+            runtime.bound_target = None;
+        }
+    }
+    result?;
+    Ok(None)
+}
+
+fn resolve_target(
+    machine: &mut IntMachine,
+    renderer: &mut dyn Renderer3d,
+    target: RenderTarget3d,
+    graphics: Value,
+    format: i32,
+    pixels: Value,
+) -> Result<(), LcduiFault> {
+    if graphics == Value::Null {
+        let Value::Object(id) = pixels else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let (width, height) = target.dimensions();
+        let expected = RenderTarget3d::Offscreen {
+            id: RenderTargetId::M3gPixels(id.0),
+            width,
+            height,
+        };
+        if target != expected {
+            return Err(RenderError3d::TargetMismatch.into());
+        }
+        let idx = object_index(&machine.objects, id).ok_or(ExecutionError::InvalidHeapState)?;
+        let ObjectBody::ByteArray(bytes) = &mut machine.objects[idx].body else {
+            return Err(ExecutionError::InvalidHeapState.into());
+        };
+        let bpp = m3g_color_components(format)?;
+        if bytes.len() != width as usize * height as usize * bpp {
+            return Err(RenderError3d::InvalidTexture.into());
+        }
+        let mut surface =
+            Surface::new(width, height, 0).map_err(|_| RenderError3d::AllocationFailed)?;
+        renderer.end_target(target, Some(&mut surface))?;
+        encode_surface_to_m3g_image(&surface, bpp, bytes);
+        return Ok(());
+    }
+
+    let g_idx = machine.lcdui_index(graphics, ClassId::Graphics)?;
+    let ObjectBody::Graphics { target: place, .. } = &machine.objects[g_idx].body else {
+        return Err(ExecutionError::InvalidHeapState.into());
+    };
+    let (actual, surface) = match *place {
+        GraphicsTarget::Screen { .. } => {
+            let screen = &mut machine
+                .ui
+                .as_mut()
+                .ok_or(RenderError3d::TargetMismatch)?
+                .screen;
+            let (width, height) = screen.dimensions();
+            (RenderTarget3d::Screen { width, height }, screen)
+        }
+        GraphicsTarget::Image(image_id) => {
+            let index = machine.lcdui_index(Value::Object(image_id), ClassId::Image)?;
+            let ObjectBody::Image(image) = &mut machine.objects[index].body else {
+                return Err(ExecutionError::InvalidHeapState.into());
+            };
+            let (width, height) = image.surface().dimensions();
+            let actual = RenderTarget3d::Offscreen {
+                id: RenderTargetId::LcduiImage(image_id.0),
+                width,
+                height,
+            };
+            if target != actual {
+                return Err(RenderError3d::TargetMismatch.into());
+            }
+            (
+                actual,
+                image
+                    .render_surface()
+                    .ok_or(RenderError3d::TargetMismatch)?,
+            )
+        }
+    };
+    if target != actual {
+        return Err(RenderError3d::TargetMismatch.into());
+    }
+    renderer.end_target(target, Some(surface))?;
+    for px in surface.pixels_mut_preserving_opacity() {
+        *px |= 0xff00_0000;
+    }
+    surface.set_known_opaque(true);
+    Ok(())
 }
 
 pub(super) fn clear(
@@ -275,7 +326,12 @@ pub(super) fn clear(
 
     let bg_surface = if bg_pixels_val != Value::Null && bg_w > 0 && bg_h > 0 {
         let bytes = byte_array_slice(machine, bg_pixels_val)?;
-        decode_m3g_image_to_surface(bg_w as u32, bg_h as u32, bg_fmt, bytes)
+        Some(decode_m3g_image_to_surface(
+            bg_w as u32,
+            bg_h as u32,
+            bg_fmt,
+            bytes,
+        )?)
     } else {
         None
     };
@@ -312,7 +368,7 @@ pub(super) fn clear(
         depth: clear_depth.then_some(1.0),
         background_image: bg_blit,
     };
-    renderer.clear(clear_desc, vp, None);
+    renderer.clear(clear_desc, vp, None)?;
     Ok(None)
 }
 
@@ -539,7 +595,7 @@ fn draw_batch_with_runtime(
                         .ok_or(ExecutionError::InvalidHeapState)?,
                     pixels: &rt.tex_bytes,
                     generate_mipmaps: mipmaps,
-                });
+                })?;
             }
             state.textures[u] = Some(TextureUnitState {
                 texture: key,
@@ -737,7 +793,7 @@ fn draw_batch_with_runtime(
         ],
         indices: Some(&rt.indices),
     };
-    renderer.draw(&state, &batch);
+    renderer.draw(&state, &batch)?;
     Ok(None)
 }
 
@@ -789,42 +845,44 @@ fn map_texture_format(m3g_fmt: i32) -> Option<TextureFormat3d> {
     }
 }
 
-fn decode_m3g_image_to_surface(w: u32, h: u32, fmt: i32, src: &[i8]) -> Option<Surface> {
-    let count = (w as usize).checked_mul(h as usize)?;
-    let bpp = match fmt {
-        M3G_IMAGE_RGB => 3,
-        M3G_IMAGE_RGBA => 4,
-        _ => return None,
-    };
-    if src.len() < count.checked_mul(bpp)? {
-        return None;
+fn m3g_color_components(format: i32) -> Result<usize, RenderError3d> {
+    match format {
+        M3G_IMAGE_RGB => Ok(3),
+        M3G_IMAGE_RGBA => Ok(4),
+        _ => Err(RenderError3d::InvalidTexture),
     }
-    let mut pixels = Vec::with_capacity(count);
-    for i in 0..count {
-        let o = i * bpp;
-        let r = u32::from(src[o] as u8);
-        let g = u32::from(src[o + 1] as u8);
-        let b = u32::from(src[o + 2] as u8);
+}
+
+fn decode_m3g_image_to_surface(
+    w: u32,
+    h: u32,
+    fmt: i32,
+    src: &[i8],
+) -> Result<Surface, RenderError3d> {
+    let bpp = m3g_color_components(fmt)?;
+    let count = u64::from(w) * u64::from(h);
+    if count == 0 || count > kilox_host::MAX_PIXELS as u64 || src.len() != count as usize * bpp {
+        return Err(RenderError3d::InvalidTexture);
+    }
+    let mut surface = Surface::new(w, h, 0).map_err(|_| RenderError3d::AllocationFailed)?;
+    let pixels = surface.pixels_mut();
+    for (pixel, raw) in pixels.iter_mut().zip(src.chunks_exact(bpp)) {
+        let r = u32::from(raw[0] as u8);
+        let g = u32::from(raw[1] as u8);
+        let b = u32::from(raw[2] as u8);
         let a = if bpp == 4 {
-            u32::from(src[o + 3] as u8)
+            u32::from(raw[3] as u8)
         } else {
             255
         };
-        pixels.push((a << 24) | (r << 16) | (g << 8) | b);
+        *pixel = (a << 24) | (r << 16) | (g << 8) | b;
     }
-    Surface::from_pixels(w, h, pixels.into_boxed_slice()).ok()
+    surface.set_known_opaque(bpp == 3);
+    Ok(surface)
 }
 
-fn encode_surface_to_m3g_image(surface: &Surface, fmt: i32, dst: &mut [i8]) {
-    let bpp = match fmt {
-        M3G_IMAGE_RGB => 3,
-        M3G_IMAGE_RGBA => 4,
-        _ => return,
-    };
+fn encode_surface_to_m3g_image(surface: &Surface, bpp: usize, dst: &mut [i8]) {
     let pixels = surface.pixels();
-    if dst.len() < pixels.len() * bpp {
-        return;
-    }
     for (i, &px) in pixels.iter().enumerate() {
         let o = i * bpp;
         dst[o] = ((px >> 16) & 255) as u8 as i8;

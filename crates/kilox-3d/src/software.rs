@@ -10,13 +10,14 @@ use crate::raster::{
 use crate::texture::{sphere_map_uv, transform_uv, CachedTexture};
 use kilox_host::{
     BackgroundBlit, BackgroundRepeat, Clear3d, CullMode, DrawBatch3d, PipelineState3d, Point,
-    PrimitiveKind, Rect, RenderTarget3d, Renderer3d, ShadingMode, Surface, TexGenMode,
-    TextureCoords3d, TextureUpload, Viewport3d, Winding, MAX_PIXELS, MAX_TEX_UNITS,
+    PrimitiveKind, Rect, RenderError3d, RenderTarget3d, Renderer3d, ShadingMode, Surface,
+    TexGenMode, TextureCoords3d, TextureUpload, Viewport3d, Winding, MAX_PIXELS, MAX_TEX_UNITS,
 };
 use std::collections::HashMap;
 
 #[derive(Debug)]
 struct ActivePass {
+    target: RenderTarget3d,
     width: u32,
     height: u32,
     clip: Rect,
@@ -48,85 +49,14 @@ impl SoftwareRenderer3d {
         self.textures.get(&key.id).is_some_and(|tex| tex.key == key)
     }
 
-    pub fn retain_textures(&mut self, mut live: impl FnMut(u64) -> bool) {
-        self.textures.retain(|&id, _| live(id.owner()));
-    }
-
-    /// Decode caller-defined consecutive mip levels directly from Java byte arrays.
-    pub fn sync_texture_levels(
-        &mut self,
-        key: kilox_host::TextureKey,
-        (mut width, mut height): (u32, u32),
-        format: kilox_host::TextureFormat3d,
-        mips: &[&[i8]],
-    ) -> bool {
-        if self.has_texture(key) {
-            return true;
+    fn cache_texture(&mut self, decoded: CachedTexture) -> Result<(), RenderError3d> {
+        if !self.textures.contains_key(&decoded.key.id) {
+            self.textures
+                .try_reserve(1)
+                .map_err(|_| RenderError3d::AllocationFailed)?;
         }
-        if mips.is_empty() {
-            return false;
-        }
-        let mut levels = Vec::with_capacity(mips.len());
-        for &pixels in mips {
-            let Some(level) =
-                crate::texture::MipLevel::from_components(width, height, format, pixels, |b| {
-                    b as u8
-                })
-            else {
-                return false;
-            };
-            levels.push(level);
-            width = (width / 2).max(1);
-            height = (height / 2).max(1);
-        }
-        self.textures.insert(
-            key.id,
-            CachedTexture {
-                key,
-                format,
-                levels,
-            },
-        );
-        true
-    }
-
-    /// Rasterize directly into a VM-owned logical framebuffer. Depth values
-    /// use IEEE float bits, so Java float-array attachments can be borrowed.
-    pub fn draw_into(
-        &mut self,
-        surface: &mut Surface,
-        depth: Option<&mut [u32]>,
-        clip: Rect,
-        state: &PipelineState3d,
-        batch: &DrawBatch3d<'_>,
-    ) {
-        let (width, height) = surface.dimensions();
-        let clip = intersect_rect(
-            clip,
-            Rect {
-                origin: Point { x: 0, y: 0 },
-                width,
-                height,
-            },
-        );
-        let color = surface.pixels_mut();
-        let target = RasterTarget {
-            width,
-            height,
-            depth: depth.filter(|values| {
-                let bottom = clip.origin.y as usize + clip.height as usize;
-                values.len() >= bottom * width as usize
-            }),
-            color,
-            clip,
-        };
-        draw_batch(
-            target,
-            &self.textures,
-            &mut self.vertex_scratch,
-            state,
-            batch,
-        );
+        self.textures.insert(decoded.key.id, decoded);
+        Ok(())
     }
 
     /// Encodes a `Surface` as a binary PPM (`P6`) image for headless visual inspection/testing.
@@ -151,28 +81,35 @@ impl Renderer3d for SoftwareRenderer3d {
         clip: Rect,
         depth_enabled: bool,
         initial_color: Option<&Surface>,
-    ) {
-        let (width, height) = target.dimensions();
-        let Some(count) = u64::from(width)
-            .checked_mul(u64::from(height))
-            .filter(|&c| c > 0 && c <= MAX_PIXELS as u64)
-            .and_then(|c| usize::try_from(c).ok())
-        else {
-            self.active = None;
-            return;
-        };
-
-        let mut color = vec![0xff00_0000u32; count];
-        if let Some(src) = initial_color {
-            if src.dimensions() == (width, height) {
-                color.copy_from_slice(src.pixels());
-            }
+    ) -> Result<(), RenderError3d> {
+        if self.active.is_some() {
+            return Err(RenderError3d::TargetAlreadyActive);
         }
-        let depth = if depth_enabled {
-            vec![1.0f32.to_bits(); count]
+        let (width, height) = target.dimensions();
+        let count = u64::from(width) * u64::from(height);
+        if count == 0 || count > MAX_PIXELS as u64 {
+            return Err(RenderError3d::InvalidDimensions);
+        }
+        if initial_color.is_some_and(|src| src.dimensions() != (width, height)) {
+            return Err(RenderError3d::TargetMismatch);
+        }
+        let count = count as usize;
+        let mut color = Vec::new();
+        color
+            .try_reserve_exact(count)
+            .map_err(|_| RenderError3d::AllocationFailed)?;
+        if let Some(src) = initial_color {
+            color.extend_from_slice(src.pixels());
         } else {
-            Vec::new()
-        };
+            color.resize(count, 0xff00_0000);
+        }
+        let mut depth = Vec::new();
+        if depth_enabled {
+            depth
+                .try_reserve_exact(count)
+                .map_err(|_| RenderError3d::AllocationFailed)?;
+            depth.resize(count, 1.0f32.to_bits());
+        }
 
         let clamped_clip = intersect_rect(
             clip,
@@ -184,6 +121,7 @@ impl Renderer3d for SoftwareRenderer3d {
         );
 
         self.active = Some(ActivePass {
+            target,
             width,
             height,
             clip: clamped_clip,
@@ -191,12 +129,16 @@ impl Renderer3d for SoftwareRenderer3d {
             color,
             depth,
         });
+        Ok(())
     }
 
-    fn clear(&mut self, clear: Clear3d<'_>, viewport: Viewport3d, scissor: Option<Rect>) {
-        let Some(pass) = self.active.as_mut() else {
-            return;
-        };
+    fn clear(
+        &mut self,
+        clear: Clear3d<'_>,
+        viewport: Viewport3d,
+        scissor: Option<Rect>,
+    ) -> Result<(), RenderError3d> {
+        let pass = self.active.as_mut().ok_or(RenderError3d::NoActiveTarget)?;
         let mut area = intersect_rect(
             pass.clip,
             Rect {
@@ -212,7 +154,7 @@ impl Renderer3d for SoftwareRenderer3d {
             area = intersect_rect(area, sc);
         }
         if area.width == 0 || area.height == 0 {
-            return;
+            return Ok(());
         }
 
         let stride = pass.width as usize;
@@ -241,14 +183,14 @@ impl Renderer3d for SoftwareRenderer3d {
                 }
             }
         }
+        Ok(())
     }
 
-    fn sync_texture(&mut self, upload: TextureUpload<'_>) {
+    fn sync_texture(&mut self, upload: TextureUpload<'_>) -> Result<(), RenderError3d> {
         if !self.has_texture(upload.key) {
-            if let Some(decoded) = CachedTexture::from_upload(&upload) {
-                self.textures.insert(upload.key.id, decoded);
-            }
+            self.cache_texture(CachedTexture::from_upload(&upload)?)?;
         }
+        Ok(())
     }
 
     fn has_texture(&self, key: kilox_host::TextureKey) -> bool {
@@ -258,21 +200,49 @@ impl Renderer3d for SoftwareRenderer3d {
     fn sync_texture_levels(
         &mut self,
         key: kilox_host::TextureKey,
-        dimensions: (u32, u32),
+        (mut width, mut height): (u32, u32),
         format: kilox_host::TextureFormat3d,
         mips: &[&[i8]],
-    ) -> bool {
-        SoftwareRenderer3d::sync_texture_levels(self, key, dimensions, format, mips)
+    ) -> Result<(), RenderError3d> {
+        if self.has_texture(key) {
+            return Ok(());
+        }
+        let max_levels = (u32::BITS - width.max(height).leading_zeros()) as usize;
+        if mips.is_empty() || mips.len() > max_levels {
+            return Err(RenderError3d::InvalidTexture);
+        }
+        let mut levels = Vec::new();
+        levels
+            .try_reserve_exact(mips.len())
+            .map_err(|_| RenderError3d::AllocationFailed)?;
+        for &pixels in mips {
+            levels.push(crate::texture::MipLevel::from_components(
+                width,
+                height,
+                format,
+                pixels,
+                |byte| byte as u8,
+            )?);
+            width = (width / 2).max(1);
+            height = (height / 2).max(1);
+        }
+        self.cache_texture(CachedTexture {
+            key,
+            format,
+            levels,
+        })
     }
 
     fn retain_textures(&mut self, live: &mut dyn FnMut(u64) -> bool) {
-        SoftwareRenderer3d::retain_textures(self, live);
+        self.textures.retain(|&id, _| live(id.owner()));
     }
 
-    fn draw(&mut self, state: &PipelineState3d, batch: &DrawBatch3d<'_>) {
-        let Some(pass) = self.active.as_mut() else {
-            return;
-        };
+    fn draw(
+        &mut self,
+        state: &PipelineState3d,
+        batch: &DrawBatch3d<'_>,
+    ) -> Result<(), RenderError3d> {
+        let pass = self.active.as_mut().ok_or(RenderError3d::NoActiveTarget)?;
         let target = RasterTarget {
             width: pass.width,
             height: pass.height,
@@ -286,31 +256,80 @@ impl Renderer3d for SoftwareRenderer3d {
             &mut self.vertex_scratch,
             state,
             batch,
-        );
+        )
     }
 
     fn draw_into(
         &mut self,
+        target: RenderTarget3d,
         surface: &mut Surface,
         depth: Option<&mut [u32]>,
         clip: Rect,
         state: &PipelineState3d,
         batch: &DrawBatch3d<'_>,
-    ) {
-        SoftwareRenderer3d::draw_into(self, surface, depth, clip, state, batch);
-    }
-
-    fn end_target(&mut self, dst_logical: Option<&mut Surface>) {
-        let Some(pass) = self.active.take() else {
-            return;
-        };
-        if let Some(dst) = dst_logical {
-            if dst.dimensions() == (pass.width, pass.height) {
-                let all_opaque = pass.color.iter().all(|&px| (px >> 24) == 255);
-                dst.pixels_mut().copy_from_slice(&pass.color);
-                dst.set_known_opaque(all_opaque);
+    ) -> Result<(), RenderError3d> {
+        let (width, height) = surface.dimensions();
+        if target.dimensions() != (width, height) {
+            return Err(RenderError3d::TargetMismatch);
+        }
+        let clip = intersect_rect(
+            clip,
+            Rect {
+                origin: Point { x: 0, y: 0 },
+                width,
+                height,
+            },
+        );
+        if let Some(values) = depth.as_ref() {
+            let stride = width as usize;
+            let required = if clip.width == 0 || clip.height == 0 {
+                0
+            } else {
+                (clip.origin.y as usize + clip.height as usize) * stride
+            };
+            if values.len() < required
+                || values.len() > surface.pixels().len()
+                || !values.len().is_multiple_of(stride)
+            {
+                return Err(RenderError3d::DepthAttachmentMismatch);
             }
         }
+        let raster = RasterTarget {
+            width,
+            height,
+            color: surface.pixels_mut(),
+            depth,
+            clip,
+        };
+        draw_batch(
+            raster,
+            &self.textures,
+            &mut self.vertex_scratch,
+            state,
+            batch,
+        )
+    }
+
+    fn end_target(
+        &mut self,
+        target: RenderTarget3d,
+        dst_logical: Option<&mut Surface>,
+    ) -> Result<(), RenderError3d> {
+        let pass = self.active.as_ref().ok_or(RenderError3d::NoActiveTarget)?;
+        if pass.target != target
+            || dst_logical
+                .as_ref()
+                .is_some_and(|dst| dst.dimensions() != target.dimensions())
+        {
+            return Err(RenderError3d::TargetMismatch);
+        }
+        if let Some(dst) = dst_logical {
+            let all_opaque = pass.color.iter().all(|&px| (px >> 24) == 255);
+            dst.pixels_mut().copy_from_slice(&pass.color);
+            dst.set_known_opaque(all_opaque);
+        }
+        self.active = None;
+        Ok(())
     }
 
     fn invalidate_caches(&mut self) {
@@ -325,9 +344,9 @@ fn draw_batch(
     vertex_scratch: &mut Vec<ClipVertex>,
     state: &PipelineState3d,
     batch: &DrawBatch3d<'_>,
-) {
+) -> Result<(), RenderError3d> {
     if batch.positions.is_empty() || state.viewport.width == 0 || state.viewport.height == 0 {
-        return;
+        return Ok(());
     }
 
     target.clip = intersect_rect(
@@ -345,14 +364,16 @@ fn draw_batch(
         target.clip = intersect_rect(target.clip, scissor);
     }
     if target.clip.width == 0 || target.clip.height == 0 {
-        return;
+        return Ok(());
     }
 
     // Transform and light all vertices in the batch once.
     let mvp = mat4_mul(&state.projection, &state.model_view);
     let normal_mat = normal_matrix_from_mat4(&state.model_view);
     vertex_scratch.clear();
-    vertex_scratch.reserve(batch.positions.len());
+    vertex_scratch
+        .try_reserve(batch.positions.len())
+        .map_err(|_| RenderError3d::AllocationFailed)?;
 
     let default_color = rgba_bytes_to_f32(batch.default_color);
     for (i, &pos) in batch.positions.iter().enumerate() {
@@ -549,6 +570,7 @@ fn draw_batch(
             }
         }
     }
+    Ok(())
 }
 
 fn emit_line(

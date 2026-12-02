@@ -3,8 +3,8 @@
 
 use crate::math::{clamp01, mat4_mul_vec4, vec3_normalize};
 use kilox_host::{
-    FilterMode, TexEnvMode, TextureFormat3d, TextureKey, TextureUnitState, TextureUpload, WrapMode,
-    MAX_PIXELS,
+    FilterMode, RenderError3d, TexEnvMode, TextureFormat3d, TextureKey, TextureUnitState,
+    TextureUpload, WrapMode, MAX_PIXELS,
 };
 
 #[derive(Debug, Clone)]
@@ -24,7 +24,7 @@ pub(crate) struct CachedTexture {
 }
 
 impl MipLevel {
-    pub fn from_upload(upload: &TextureUpload<'_>) -> Option<Self> {
+    pub fn from_upload(upload: &TextureUpload<'_>) -> Result<Self, RenderError3d> {
         Self::from_components(
             upload.width,
             upload.height,
@@ -40,16 +40,20 @@ impl MipLevel {
         format: TextureFormat3d,
         pixels: &[T],
         byte: impl Fn(T) -> u8,
-    ) -> Option<Self> {
-        let count = u64::from(width).checked_mul(u64::from(height))?;
+    ) -> Result<Self, RenderError3d> {
+        let count = u64::from(width) * u64::from(height);
         if count == 0 || count > MAX_PIXELS as u64 {
-            return None;
+            return Err(RenderError3d::InvalidTexture);
         }
-        let pixel_count = usize::try_from(count).ok()?;
+        let pixel_count = count as usize;
         let bpp = format.bytes_per_pixel();
-        let required_bytes = pixel_count.checked_mul(bpp)?;
-        let src = pixels.get(..required_bytes)?;
-        let mut rgba = Vec::with_capacity(pixel_count);
+        if pixels.len() != pixel_count * bpp {
+            return Err(RenderError3d::InvalidTexture);
+        }
+        let src = pixels;
+        let mut rgba = Vec::new();
+        rgba.try_reserve_exact(pixel_count)
+            .map_err(|_| RenderError3d::AllocationFailed)?;
         match format {
             TextureFormat3d::Alpha8 => {
                 for &a in src {
@@ -83,10 +87,10 @@ impl MipLevel {
                     rgba.push([byte(r), byte(g), byte(b), byte(a)]);
                 }
             }
-            _ => return None,
+            _ => return Err(RenderError3d::InvalidTexture),
         }
 
-        Some(Self {
+        Ok(Self {
             width,
             height,
             rgba,
@@ -96,13 +100,17 @@ impl MipLevel {
 
 impl CachedTexture {
     /// Decodes a bounded RGBA8 texture with an optional generated mip chain.
-    pub fn from_upload(upload: &TextureUpload<'_>) -> Option<Self> {
-        let mut levels = vec![MipLevel::from_upload(upload)?];
+    pub fn from_upload(upload: &TextureUpload<'_>) -> Result<Self, RenderError3d> {
+        let mut levels = Vec::new();
+        levels
+            .try_reserve(1)
+            .map_err(|_| RenderError3d::AllocationFailed)?;
+        levels.push(MipLevel::from_upload(upload)?);
         if upload.generate_mipmaps {
-            build_mip_chain(&mut levels);
+            build_mip_chain(&mut levels)?;
         }
 
-        Some(Self {
+        Ok(Self {
             key: upload.key,
             format: upload.format,
             levels,
@@ -151,15 +159,16 @@ impl CachedTexture {
     }
 }
 
-fn build_mip_chain(levels: &mut Vec<MipLevel>) {
-    loop {
-        let prev = levels.last().expect("base mip exists");
+fn build_mip_chain(levels: &mut Vec<MipLevel>) -> Result<(), RenderError3d> {
+    while let Some(prev) = levels.last() {
         if prev.width <= 1 && prev.height <= 1 {
             break;
         }
         let next_w = (prev.width / 2).max(1);
         let next_h = (prev.height / 2).max(1);
-        let mut next = Vec::with_capacity((next_w * next_h) as usize);
+        let mut next = Vec::new();
+        next.try_reserve_exact((next_w * next_h) as usize)
+            .map_err(|_| RenderError3d::AllocationFailed)?;
         let pw = prev.width as usize;
         let ph = prev.height as usize;
         for y in 0..next_h as usize {
@@ -183,12 +192,16 @@ fn build_mip_chain(levels: &mut Vec<MipLevel>) {
                 next.push(avg);
             }
         }
+        levels
+            .try_reserve(1)
+            .map_err(|_| RenderError3d::AllocationFailed)?;
         levels.push(MipLevel {
             width: next_w,
             height: next_h,
             rgba: next,
         });
     }
+    Ok(())
 }
 
 #[inline]

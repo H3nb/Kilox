@@ -4,7 +4,7 @@ use kilox::execution::Value;
 use kilox::session::MidletHeapProfile;
 use kilox_host::{
     Clear3d, DrawBatch3d, PipelineState3d, PlatformRequestDisposition, RecordStorageError, Rect,
-    RenderTarget3d, TextureUpload, Viewport3d,
+    RenderError3d, RenderTarget3d, TextureFormat3d, TextureKey, TextureUpload, Viewport3d,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -142,7 +142,13 @@ impl PlatformRequestPolicy for StartupPolicy {
 struct BootRenderer(Arc<AtomicUsize>);
 
 impl Renderer3d for BootRenderer {
-    fn begin_target(&mut self, target: RenderTarget3d, _: Rect, _: bool, _: Option<&Surface>) {
+    fn begin_target(
+        &mut self,
+        target: RenderTarget3d,
+        _: Rect,
+        _: bool,
+        _: Option<&Surface>,
+    ) -> Result<(), RenderError3d> {
         assert!(matches!(
             target,
             RenderTarget3d::Offscreen {
@@ -152,12 +158,50 @@ impl Renderer3d for BootRenderer {
             }
         ));
         self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
-    fn clear(&mut self, _: Clear3d<'_>, _: Viewport3d, _: Option<Rect>) {}
-    fn sync_texture(&mut self, _: TextureUpload<'_>) {}
+    fn clear(
+        &mut self,
+        _: Clear3d<'_>,
+        _: Viewport3d,
+        _: Option<Rect>,
+    ) -> Result<(), RenderError3d> {
+        Ok(())
+    }
+    fn sync_texture(&mut self, _: TextureUpload<'_>) -> Result<(), RenderError3d> {
+        Ok(())
+    }
+    fn sync_texture_levels(
+        &mut self,
+        _: TextureKey,
+        _: (u32, u32),
+        _: TextureFormat3d,
+        _: &[&[i8]],
+    ) -> Result<(), RenderError3d> {
+        Ok(())
+    }
     fn retain_textures(&mut self, _: &mut dyn FnMut(u64) -> bool) {}
-    fn draw(&mut self, _: &PipelineState3d, _: &DrawBatch3d<'_>) {}
-    fn end_target(&mut self, _: Option<&mut Surface>) {}
+    fn draw(&mut self, _: &PipelineState3d, _: &DrawBatch3d<'_>) -> Result<(), RenderError3d> {
+        Ok(())
+    }
+    fn draw_into(
+        &mut self,
+        _: RenderTarget3d,
+        _: &mut Surface,
+        _: Option<&mut [u32]>,
+        _: Rect,
+        _: &PipelineState3d,
+        _: &DrawBatch3d<'_>,
+    ) -> Result<(), RenderError3d> {
+        Ok(())
+    }
+    fn end_target(
+        &mut self,
+        _: RenderTarget3d,
+        _: Option<&mut Surface>,
+    ) -> Result<(), RenderError3d> {
+        Ok(())
+    }
     fn invalidate_caches(&mut self) {}
 }
 

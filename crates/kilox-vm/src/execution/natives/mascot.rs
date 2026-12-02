@@ -238,7 +238,7 @@ fn draw(
                             format: TextureFormat3d::Rgba32,
                             pixels: &pixels,
                             generate_mipmaps: false,
-                        });
+                        })?;
                     }
                 }
             }
@@ -259,14 +259,15 @@ fn draw(
         };
         vec![prepared]
     };
-    target.with_attachments(machine, depth, |surface, depths| {
+    target.with_attachments(machine, depth, |id, surface, depths| {
         if clear == Value::Int(1) {
             depths.fill(1.0f32.to_bits());
         }
         for prepared in &batches {
             let batch = prepared.batch();
-            renderer.draw_into(surface, Some(depths), clip, &prepared.pipeline, &batch);
+            renderer.draw_into(id, surface, Some(depths), clip, &prepared.pipeline, &batch)?;
         }
+        Ok(())
     })
 }
 
@@ -341,7 +342,7 @@ fn upload(
             format: TextureFormat3d::Rgba32,
             pixels: &bitmap.rgba(keyed),
             generate_mipmaps: false,
-        });
+        })?;
     }
     let mut state = TextureUnitState::new(key);
     state.wrap_s = WrapMode::Clamp;
@@ -441,14 +442,16 @@ mod tests {
             version: 1,
         };
         for key in [m3g, gles] {
-            renderer.sync_texture(TextureUpload {
-                key,
-                width: 1,
-                height: 1,
-                format: TextureFormat3d::Alpha8,
-                pixels: &[255],
-                generate_mipmaps: false,
-            });
+            renderer
+                .sync_texture(TextureUpload {
+                    key,
+                    width: 1,
+                    height: 1,
+                    format: TextureFormat3d::Alpha8,
+                    pixels: &[255],
+                    generate_mipmaps: false,
+                })
+                .unwrap();
         }
 
         machine.engine.renderer_3d = Some(renderer);

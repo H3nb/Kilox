@@ -1222,27 +1222,40 @@ mod tests {
             width: 32,
             height: 32,
         };
+        use kilox_host::Renderer3d;
         let mut renderer = SoftwareRenderer3d::new();
         let mut surface_single = Surface::new(32, 32, 0xff00_0000).expect("surface");
         let b0 = unlit_batches[0].batch();
-        renderer.draw_into(
-            &mut surface_single,
-            None,
-            clip,
-            &unlit_batches[0].pipeline,
-            &b0,
-        );
+        renderer
+            .draw_into(
+                kilox_host::RenderTarget3d::Screen {
+                    width: 32,
+                    height: 32,
+                },
+                &mut surface_single,
+                None,
+                clip,
+                &unlit_batches[0].pipeline,
+                &b0,
+            )
+            .unwrap();
         assert_eq!(surface_single.pixels()[18 * 32 + 18], 0xff00_0000);
 
         let mut surface_double = Surface::new(32, 32, 0xff00_0000).expect("surface");
         let b1 = unlit_batches[1].batch();
-        renderer.draw_into(
-            &mut surface_double,
-            None,
-            clip,
-            &unlit_batches[1].pipeline,
-            &b1,
-        );
+        renderer
+            .draw_into(
+                kilox_host::RenderTarget3d::Screen {
+                    width: 32,
+                    height: 32,
+                },
+                &mut surface_double,
+                None,
+                clip,
+                &unlit_batches[1].pipeline,
+                &b1,
+            )
+            .unwrap();
         assert_eq!(surface_double.pixels()[18 * 32 + 18], 0xffff_ffff);
     }
 }
