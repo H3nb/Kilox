@@ -306,6 +306,7 @@ fn run_window(
             log.sample(runtime);
             if runtime.state() == Some(MidletState::Destroyed) {
                 eprintln!("MIDlet notified exit (Destroyed).");
+                print_guest_stderr(runtime);
                 break;
             }
             if let Some(audio_sink) = &audio {
@@ -341,6 +342,7 @@ fn run_window(
 
         if runtime.state() == Some(MidletState::Destroyed) {
             eprintln!("MIDlet notified exit (Destroyed).");
+            print_guest_stderr(runtime);
             break;
         }
     }
@@ -353,6 +355,18 @@ fn run_window(
     }
 
     Ok(())
+}
+
+fn print_guest_stderr(runtime: &MidletRuntime) {
+    let Some(bytes) = runtime.session().scheduler().standard_error() else {
+        return;
+    };
+    if bytes.is_empty() {
+        return;
+    }
+    let raw: Vec<u8> = bytes.iter().map(|&b| b as u8).collect();
+    let text = String::from_utf8_lossy(&raw);
+    eprintln!("--- Guest System.err ---\n{}", text.trim_end());
 }
 
 fn drive_window_frame(
