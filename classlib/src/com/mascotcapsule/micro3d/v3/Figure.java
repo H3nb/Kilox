@@ -10,7 +10,7 @@ public class Figure {
     int postureFrame;
     private Texture[] textures;
     private int textureIndex;
-    private int patternMask = 1;
+    int patternMask = 1;
 
     public Figure(byte[] data) {
         if (data == null) throw new NullPointerException();
@@ -53,21 +53,20 @@ public class Figure {
     public final int getNumTextures() { return textures == null ? 0 : textures.length; }
 
     public final void setTexture(Texture texture) {
-        if (texture == null) {
-            textures = null;
-        } else {
-            if (!texture.forModel) throw new IllegalArgumentException();
-            if (textures == null || textures.length != 1 || textures[0] != texture) {
-                textures = new Texture[] {texture};
-            }
+        if (texture == null) throw new NullPointerException();
+        if (!texture.forModel) throw new IllegalArgumentException();
+        if (textures == null || textures.length != 1 || textures[0] != texture) {
+            textures = new Texture[] {texture};
         }
         textureIndex = 0;
     }
     public final void setTexture(Texture[] values) { setTextures(values); }
     public final void setTextures(Texture[] values) {
+        if (values == null) throw new NullPointerException();
         Texture[] replacement = new Texture[values.length];
         for (int i = 0; i < values.length; i++) {
             Texture texture = values[i];
+            if (texture == null) throw new NullPointerException();
             if (!texture.forModel) throw new IllegalArgumentException();
             replacement[i] = texture;
         }

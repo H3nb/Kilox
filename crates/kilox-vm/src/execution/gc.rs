@@ -910,7 +910,13 @@ impl IntMachine {
         });
         if let Some(renderer) = &mut self.renderer_3d {
             renderer.retain_textures(&mut |id| {
-                heap_object(&self.objects, ObjectId(u64::from(id))).is_some()
+                // Bit 31 tags Mascot colorkey texture variants sharing the underlying byte[] object id.
+                let base_id = if id < u32::MAX - 5 {
+                    id & 0x7fff_ffff
+                } else {
+                    id
+                };
+                heap_object(&self.objects, ObjectId(u64::from(base_id))).is_some()
             });
         }
         if !self.player_objects.is_empty() {

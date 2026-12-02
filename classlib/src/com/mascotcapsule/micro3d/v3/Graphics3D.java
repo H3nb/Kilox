@@ -46,8 +46,8 @@ public class Graphics3D {
         if (disposed) return;
         if (graphics == null) throw new NullPointerException();
         if (target != graphics) throw new IllegalArgumentException();
+        if (first != null) flush();
         target = null;
-        first = last = null;
     }
 
     public final void renderPrimitives(Texture texture, int x, int y, FigureLayout layout, Effect3D effect,

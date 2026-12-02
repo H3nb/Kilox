@@ -36,6 +36,39 @@ pub(crate) fn shade_vertex(
         (mat.ambient, mat.diffuse)
     };
 
+    if let ShadingMode::Toon {
+        threshold,
+        high,
+        low,
+    } = state.shading
+    {
+        let active_lights = usize::from(state.light_count).min(MAX_LIGHTS);
+        let mut intensity = state.global_ambient[0];
+        for light in &state.lights[..active_lights] {
+            match light.kind {
+                LightKind::Ambient => intensity += light.ambient[0],
+                LightKind::Directional => {
+                    let dir =
+                        vec3_normalize([light.position[0], light.position[1], light.position[2]]);
+                    let ndotl = vec3_dot(normal, dir).max(0.0);
+                    intensity += light.diffuse[0] * ndotl;
+                }
+                LightKind::Point | LightKind::Spot => {}
+            }
+        }
+        let scale = if intensity.clamp(0.0, 1.0) >= threshold {
+            high
+        } else {
+            low
+        };
+        return [
+            clamp01(mat_diffuse[0] * scale),
+            clamp01(mat_diffuse[1] * scale),
+            clamp01(mat_diffuse[2] * scale),
+            clamp01(mat_diffuse[3]),
+        ];
+    }
+
     let mut out = [
         mat.emissive[0] + mat_ambient[0] * state.global_ambient[0],
         mat.emissive[1] + mat_ambient[1] * state.global_ambient[1],

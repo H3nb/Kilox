@@ -6,7 +6,7 @@ public class AffineTrans {
     public int m10, m11, m12, m13;
     public int m20, m21, m22, m23;
 
-    public AffineTrans() { setIdentity(); }
+    public AffineTrans() {}
     public AffineTrans(AffineTrans copy) { set(copy); }
     public AffineTrans(int[] matrix) { set(matrix); }
     public AffineTrans(int[] matrix, int offset) { set(matrix, offset); }
@@ -79,41 +79,54 @@ public class AffineTrans {
     public final void setRotationX(int angle) {
         double r = Util3D.radians(angle);
         int c = Util3D.fixed(Math.cos(r)), s = Util3D.fixed(Math.sin(r));
-        set(4096, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0);
+        m00 = 4096; m01 = 0; m02 = 0;
+        m10 = 0; m11 = c; m12 = -s;
+        m20 = 0; m21 = s; m22 = c;
     }
     public final void setRotationY(int angle) {
         double r = Util3D.radians(angle);
         int c = Util3D.fixed(Math.cos(r)), s = Util3D.fixed(Math.sin(r));
-        set(c, 0, s, 0, 0, 4096, 0, 0, -s, 0, c, 0);
+        m00 = c; m01 = 0; m02 = s;
+        m10 = 0; m11 = 4096; m12 = 0;
+        m20 = -s; m21 = 0; m22 = c;
     }
     public final void setRotationZ(int angle) {
         double r = Util3D.radians(angle);
         int c = Util3D.fixed(Math.cos(r)), s = Util3D.fixed(Math.sin(r));
-        set(c, -s, 0, 0, s, c, 0, 0, 0, 0, 4096, 0);
+        m00 = c; m01 = -s; m02 = 0;
+        m10 = s; m11 = c; m12 = 0;
+        m20 = 0; m21 = 0; m22 = 4096;
     }
     public final void rotationV(Vector3D axis, int angle) { setRotation(axis, angle); }
     public final void setRotation(Vector3D axis, int angle) {
+        if (axis == null) throw new NullPointerException();
         double length = Vector3D.length(axis.x, axis.y, axis.z);
-        if (length == 0) { setIdentity(); return; }
+        if (length == 0) {
+            m00 = 4096; m01 = 0; m02 = 0;
+            m10 = 0; m11 = 4096; m12 = 0;
+            m20 = 0; m21 = 0; m22 = 4096;
+            return;
+        }
         double x = axis.x / length, y = axis.y / length, z = axis.z / length;
         double r = Util3D.radians(angle), c = Math.cos(r), s = Math.sin(r), k = 1 - c;
-        set(Util3D.fixed(c+x*x*k), Util3D.fixed(x*y*k-z*s), Util3D.fixed(x*z*k+y*s), 0,
-                Util3D.fixed(y*x*k+z*s), Util3D.fixed(c+y*y*k), Util3D.fixed(y*z*k-x*s), 0,
-                Util3D.fixed(z*x*k-y*s), Util3D.fixed(z*y*k+x*s), Util3D.fixed(c+z*z*k), 0);
+        m00 = Util3D.fixed(c+x*x*k); m01 = Util3D.fixed(x*y*k-z*s); m02 = Util3D.fixed(x*z*k+y*s);
+        m10 = Util3D.fixed(y*x*k+z*s); m11 = Util3D.fixed(c+y*y*k); m12 = Util3D.fixed(y*z*k-x*s);
+        m20 = Util3D.fixed(z*x*k-y*s); m21 = Util3D.fixed(z*y*k+x*s); m22 = Util3D.fixed(c+z*z*k);
     }
 
     public final void setViewTrans(Vector3D pos, Vector3D look, Vector3D up) { lookAt(pos, look, up); }
     public final void lookAt(Vector3D pos, Vector3D look, Vector3D up) {
-        Vector3D forward = new Vector3D(look.x - pos.x, look.y - pos.y, look.z - pos.z);
+        if (pos == null || look == null || up == null) throw new NullPointerException();
+        Vector3D forward = new Vector3D(look);
         forward.unit();
         Vector3D upUnit = new Vector3D(up);
         upUnit.unit();
-        Vector3D right = Vector3D.outerProduct(upUnit, forward);
+        Vector3D right = Vector3D.outerProduct(forward, upUnit);
         right.unit();
-        Vector3D correctedUp = Vector3D.outerProduct(forward, right);
-        correctedUp.unit();
+        Vector3D down = Vector3D.outerProduct(forward, right);
+        down.unit();
         set(right.x, right.y, right.z, -right.innerProduct(pos),
-                correctedUp.x, correctedUp.y, correctedUp.z, -correctedUp.innerProduct(pos),
+                down.x, down.y, down.z, -down.innerProduct(pos),
                 forward.x, forward.y, forward.z, -forward.innerProduct(pos));
     }
 }

@@ -20,10 +20,10 @@ public class Light {
     public final void setAmbIntensity(int value) { setAmbientIntensity(value); }
     public final void setAmbientIntensity(int value) { ambient = value; }
     public final Vector3D getDirection() { return getParallelLightDirection(); }
-    public final Vector3D getParallelLightDirection() { return direction; }
+    public final Vector3D getParallelLightDirection() { return new Vector3D(direction); }
     public final void setDirection(Vector3D value) { setParallelLightDirection(value); }
     public final void setParallelLightDirection(Vector3D value) {
         if (value == null) throw new NullPointerException();
-        direction = value;
+        direction = new Vector3D(value);
     }
 }

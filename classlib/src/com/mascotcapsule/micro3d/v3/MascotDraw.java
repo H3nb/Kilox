@@ -74,6 +74,7 @@ final class MascotDraw {
         layout.write(state, x, y);
         effect.write(state);
         state[32] = (effect.getLight() == null ? 0 : PATTR_LIGHTING) | (sphere == null ? 0 : PATTR_SPHERE_MAP);
+        state[33] = figure.patternMask;
     }
 
     static int verticesPerPrimitive(int command) {

@@ -407,7 +407,7 @@ fn draw_batch(
                         }
                         None => [0.0, 0.0],
                     },
-                    TexGenMode::SphereMap => sphere_map_uv(eye_pos, eye_normal),
+                    TexGenMode::SphereMap => sphere_map_uv(eye_normal),
                 };
                 let [s, t] = transform_uv(&unit_state.matrix, uv);
                 *dst = [s, t, 1.0];

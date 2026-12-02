@@ -74,7 +74,9 @@ public final class MascotPrimitiveProbe extends MIDlet {
     }
 
     protected void startApp() {
-        if (Util3D.sin(1024) != 1024 || Util3D.cos(4096) != 1024 || Util3D.sqrt(-36) != 6) return;
+        if (Util3D.sin(1024) != 4096 || Util3D.cos(4096) != 4096
+                || Util3D.sin(3072) != -4096 || Util3D.cos(2048) != -4096
+                || Util3D.sqrt(-36) != 6) return;
         AffineTrans rotation = new AffineTrans();
         rotation.setRotationZ(1024);
         Vector3D turned = rotation.transform(new Vector3D(7, 0, 0));
@@ -135,8 +137,11 @@ public final class MascotPrimitiveProbe extends MIDlet {
         FigureLayout modelLayout = new FigureLayout(null, 4096, 4096, 0, 0);
         modelRenderer.renderFigure(figure, 2, 3, modelLayout, effect);
         if (pixel(figureTarget, 4, 7) != 0xff0000ff) return;
-        figure.setTexture((Texture) null);
-        if (figure.getTexture() != null || figure.getNumTextures() != 0) return;
+        try {
+            figure.setTexture((Texture) null);
+            return;
+        } catch (NullPointerException expected) {}
+        if (figure.getTexture() != figureTexture || figure.getNumTextures() != 1) return;
         figure.dispose();
         stage = 1;
         try { Thread.sleep(5); } catch (InterruptedException unexpected) { return; }
@@ -159,7 +164,9 @@ public final class MascotPrimitiveProbe extends MIDlet {
                 Graphics3D.PRIMITVE_TRIANGLES | Graphics3D.PDATA_COLOR_PER_FACE, 1,
                 new int[] {0, 2, 8, 5, 2, 8, 0, 7, 8}, null, null, new int[] {0xff8000});
         modelRenderer.flush();
-        perspectiveUp = pixel(figureTarget, 9, 4);
+        // Facing +Z with +Y up places world +X to screen left and +Y toward screen top.
+        if (pixel(figureTarget, 9, 4) != 0xff0000ff) return;
+        perspectiveUp = pixel(figureTarget, 7, 4);
         modelRenderer.release(modelGraphics);
         transparent = pixel(target, 5, 4);
         topRight = pixel(target, 9, 4);

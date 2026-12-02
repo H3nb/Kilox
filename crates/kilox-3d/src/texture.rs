@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Cached 3D textures, mipmap generation, texcoord generation, and fixed-function texenv combine.
 
-use crate::math::{clamp01, mat4_mul_vec4, vec3_dot, vec3_normalize, vec3_scale, vec3_sub};
+use crate::math::{clamp01, mat4_mul_vec4, vec3_normalize};
 use kilox_host::{
     FilterMode, ImageKey, TexEnvMode, TextureFormat3d, TextureUnitState, TextureUpload, WrapMode,
     MAX_PIXELS,
@@ -284,20 +284,11 @@ pub(crate) fn transform_uv(matrix: &[f32; 16], uv: [f32; 2]) -> [f32; 2] {
     }
 }
 
-/// Computes OpenGL / Mascot v3 spherical environment-map texture coordinates
-/// from eye-space vertex position and normalized eye-space surface normal.
-pub(crate) fn sphere_map_uv(eye_pos: [f32; 3], eye_normal: [f32; 3]) -> [f32; 2] {
-    let u = vec3_normalize(eye_pos);
+/// Computes Mascot Capsule Micro3D v3 spherical environment-map texture coordinates
+/// from the normalized eye-space surface normal (`u = 0.5 * nx + 0.5`, `v = -0.5 * ny + 0.5`).
+pub(crate) fn sphere_map_uv(eye_normal: [f32; 3]) -> [f32; 2] {
     let n = vec3_normalize(eye_normal);
-    let dot = vec3_dot(n, u);
-    let r = vec3_sub(u, vec3_scale(n, 2.0 * dot));
-    let rz_plus_1 = r[2] + 1.0;
-    let m = 2.0 * (r[0] * r[0] + r[1] * r[1] + rz_plus_1 * rz_plus_1).sqrt();
-    if m > 1e-12 && m.is_finite() {
-        [r[0] / m + 0.5, r[1] / m + 0.5]
-    } else {
-        [0.5, 0.5]
-    }
+    [0.5 * n[0] + 0.5, -0.5 * n[1] + 0.5]
 }
 
 /// Combines incoming fragment color `prev` with sampled texel `tex` using `mode`

@@ -12,7 +12,7 @@ pub struct Mtra<'a> {
     num_actions: usize,
     num_bones: usize,
     frames_per_action: Vec<usize>,
-    total_frame_bones: usize,
+    decoded_words: usize,
     body: &'a [i8],
 }
 
@@ -34,18 +34,20 @@ impl<'a> Mtra<'a> {
             return None;
         }
 
-        // First scan validates all action/bone tracks and counts total decoded words.
+        // First scan validates all action/bone tracks and computes checked decoded words/offsets.
         let mut cursor = 8usize;
         let mut frames_per_action = Vec::with_capacity(num_actions);
-        let mut total_frame_bones = 0usize;
+        let mut offset = num_actions.checked_mul(2)?.checked_add(2)?;
+        i32::try_from(offset).ok()?;
         for _ in 0..num_actions {
             let num_frames = read_u16(data, &mut cursor)?;
             if num_frames == 0 {
                 return None;
             }
             frames_per_action.push(num_frames);
-            total_frame_bones =
-                total_frame_bones.checked_add(num_frames.checked_mul(num_bones)?)?;
+            let action_words = num_frames.checked_mul(num_bones)?.checked_mul(12)?;
+            offset = offset.checked_add(action_words)?;
+            i32::try_from(offset).ok()?;
             for _ in 0..num_bones {
                 let track_type = read_u8(data, &mut cursor)?;
                 match track_type {
@@ -72,18 +74,19 @@ impl<'a> Mtra<'a> {
                 }
             }
         }
+        offset.checked_mul(std::mem::size_of::<i32>())?;
         Some(Self {
             num_actions,
             num_bones,
             frames_per_action,
-            total_frame_bones,
+            decoded_words: offset,
             body: data.get(8..cursor)?,
         })
     }
 
     /// Exact `int[]` length produced by [`Self::decode`], for VM heap pre-flight checks.
     pub fn decoded_words(&self) -> usize {
-        2 + self.num_actions * 2 + self.total_frame_bones * 12
+        self.decoded_words
     }
 
     /// Decodes all actions and bone tracks into a flat `Vec<i32>` stored in `ActionTable`.
@@ -95,23 +98,26 @@ impl<'a> Mtra<'a> {
     /// - `[2 + num_actions .. 2 + 2*num_actions]`: payload word offset per action
     /// - payload: per-action `[frame][bone][12]` 3x4 fixed-point matrices
     pub fn decode(&self) -> Option<Vec<i32>> {
-        let mut out = Vec::with_capacity(self.decoded_words());
+        let mut out = Vec::new();
+        out.try_reserve_exact(self.decoded_words).ok()?;
         out.push(self.num_actions as i32);
         out.push(self.num_bones as i32);
         for &frames in &self.frames_per_action {
             out.push(frames as i32);
         }
-        let mut offset = 2 + self.num_actions * 2;
+        let mut offset = 2usize.checked_add(self.num_actions.checked_mul(2)?)?;
         for &frames in &self.frames_per_action {
-            out.push(offset as i32);
-            offset = offset.checked_add(frames.checked_mul(self.num_bones)?.checked_mul(12)?)?;
+            out.push(i32::try_from(offset).ok()?);
+            let action_words = frames.checked_mul(self.num_bones)?.checked_mul(12)?;
+            offset = offset.checked_add(action_words)?;
         }
 
         let mut cursor = 0usize;
         for &num_frames in &self.frames_per_action {
             let _ = read_u16(self.body, &mut cursor)?;
             let action_start = out.len();
-            out.resize(action_start + num_frames * self.num_bones * 12, 0);
+            let action_words = num_frames.checked_mul(self.num_bones)?.checked_mul(12)?;
+            out.resize(action_start.checked_add(action_words)?, 0);
 
             for bone in 0..self.num_bones {
                 let track_type = read_u8(self.body, &mut cursor)?;
@@ -179,7 +185,7 @@ impl<'a> Mtra<'a> {
                 }
             }
         }
-        Some(out)
+        (out.len() == self.decoded_words).then_some(out)
     }
 }
 
@@ -287,4 +293,84 @@ fn read_mat3x4(data: &[i8], cursor: &mut usize) -> Option<[i32; 12]> {
         *slot = i32::from(i16::from_le_bytes([lo as u8, hi as u8]));
     }
     Some(mat)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn push_u16(out: &mut Vec<i8>, v: u16) {
+        for b in v.to_le_bytes() {
+            out.push(b as i8);
+        }
+    }
+
+    fn push_mat(out: &mut Vec<i8>, tx: i16) {
+        let mat = [4096i16, 0, 0, tx, 0, 4096, 0, 0, 0, 0, 4096, 0];
+        for v in mat {
+            push_u16(out, v as u16);
+        }
+    }
+
+    #[test]
+    fn parse_rejects_huge_word_expansion_overflow_without_allocating() {
+        // 1 action * 65535 frames * 4000 bones * 12 words = 3,145,680,000 > i32::MAX
+        let mut data = Vec::new();
+        data.extend_from_slice(&[b'M' as i8, b'T' as i8]);
+        push_u16(&mut data, 3);
+        push_u16(&mut data, 1);
+        push_u16(&mut data, 4000);
+        push_u16(&mut data, 65535);
+        data.resize(data.len() + 4000, 0);
+        assert!(Mtra::parse(&data).is_none());
+    }
+
+    #[test]
+    fn decoded_words_matches_decode_len_across_track_types() {
+        let mut data = Vec::new();
+        data.extend_from_slice(&[b'M' as i8, b'T' as i8]);
+        push_u16(&mut data, 3); // version
+        push_u16(&mut data, 2); // 2 actions
+        push_u16(&mut data, 2); // 2 bones
+
+        // Action 0: 2 frames, bone 0 track 0 (identity), bone 1 track 1 (constant)
+        push_u16(&mut data, 2);
+        data.push(0);
+        data.push(1);
+        push_mat(&mut data, 7);
+
+        // Action 1: 3 frames, bone 0 track 2 (per-frame), bone 1 track 3 (keyed)
+        push_u16(&mut data, 3);
+        data.push(2);
+        push_mat(&mut data, 1);
+        push_mat(&mut data, 2);
+        push_mat(&mut data, 3);
+        data.push(3);
+        push_u16(&mut data, 2); // 2 keys
+        push_u16(&mut data, 0);
+        push_mat(&mut data, 0);
+        push_u16(&mut data, 2);
+        push_mat(&mut data, 10);
+
+        let parsed = Mtra::parse(&data).expect("valid MTRA");
+        let decoded = parsed.decode().expect("decode succeeds");
+        assert_eq!(parsed.decoded_words(), decoded.len());
+        let mats = evaluate_action_bones(&decoded, 1, 1 << 16).expect("eval frame 1");
+        assert_eq!(mats[0][12], 2.0);
+        assert_eq!(mats[1][12], 5.0);
+    }
+
+    #[test]
+    fn parse_rejects_malformed_headers_and_tracks() {
+        // Zero actions
+        assert!(Mtra::parse(&[b'M' as i8, b'T' as i8, 3, 0, 0, 0, 1, 0]).is_none());
+        // Zero bones
+        assert!(Mtra::parse(&[b'M' as i8, b'T' as i8, 3, 0, 1, 0, 0, 0]).is_none());
+        // Zero frames
+        assert!(Mtra::parse(&[b'M' as i8, b'T' as i8, 3, 0, 1, 0, 1, 0, 0, 0, 0]).is_none());
+        // Zero key count in track 3
+        assert!(Mtra::parse(&[b'M' as i8, b'T' as i8, 3, 0, 1, 0, 1, 0, 2, 0, 3, 0, 0]).is_none());
+        // Unknown track type 4
+        assert!(Mtra::parse(&[b'M' as i8, b'T' as i8, 3, 0, 1, 0, 1, 0, 2, 0, 4]).is_none());
+    }
 }

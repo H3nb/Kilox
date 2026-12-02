@@ -17,7 +17,9 @@ final class MascotCommands {
         Effect3D effect = new Effect3D(sourceLight == null ? null : light, inputEffect.getShadingType(),
                 inputEffect.isTransparency(), inputEffect.getSphereTexture());
         effect.setToonParams(inputEffect.getToonThreshold(), inputEffect.getToonHigh(), inputEffect.getToonLow());
-        int attributes = ENV_ATTR_LIGHTING | ENV_ATTR_SPHERE_MAP | ENV_ATTR_SEMI_TRANSPARENT;
+        int attributes = ENV_ATTR_LIGHTING | ENV_ATTR_SPHERE_MAP
+                | (inputEffect.getShadingType() == Effect3D.TOON_SHADING ? ENV_ATTR_TOON_SHADING : 0)
+                | (inputEffect.isTransparency() ? ENV_ATTR_SEMI_TRANSPARENT : 0);
         int textureIndex = 0;
         int clip = -1;
         for (int at = 1; at < words.length;) {

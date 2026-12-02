@@ -143,3 +143,80 @@ fn mascot_flat_mbac_v4_and_mtra_action_table_animate_bone_posture() {
     expect(&rt, b"leftFrame1", 0xff00_0000);
     expect(&rt, b"rightFrame1", 0xff00_ff00);
 }
+
+#[test]
+fn mascot_contracts_and_release_drain_work_across_checkpoint_restore() {
+    let mut jar = rawzip::ZipArchiveWriter::new(Vec::new());
+    let entries: [(&str, &[u8]); 2] = [
+        (
+            "META-INF/MANIFEST.MF",
+            b"Manifest-Version: 1.0\nMIDlet-Name: Micro3D Contract Probe\nMIDlet-Version: 1.0\nMIDlet-Vendor: Kilox Tests\nMicroEdition-Configuration: CLDC-1.1\nMicroEdition-Profile: MIDP-2.0\nMIDlet-1: Micro3D Contract Probe, , MascotContractProbe\n\n",
+        ),
+        (
+            "MascotContractProbe.class",
+            include_bytes!("fixtures/compiled/MascotContractProbe.class"),
+        ),
+    ];
+    for (name, bytes) in entries {
+        let (entry, config) = jar.new_file(name).start().unwrap();
+        let mut writer = config.wrap(entry);
+        writer.write_all(bytes).unwrap();
+        let (entry, descriptor) = writer.finish().unwrap();
+        entry.finish(descriptor).unwrap();
+    }
+    let suite = jar.finish().unwrap();
+
+    let make = || {
+        MidletRuntime::new_from_package_with_limits(
+            &suite,
+            None,
+            1,
+            Surface::new(16, 16, 0).unwrap(),
+            MidletHeapProfile::Large.into(),
+        )
+        .unwrap_or_else(|error| panic!("{error:?}, {:?}", last_prepare_error_detail()))
+    };
+
+    let mut original = make();
+    assert_eq!(original.run(2_000).unwrap(), SchedulerRunStop::Complete);
+    original.request_start().unwrap();
+    assert_eq!(
+        original.run(200_000),
+        Ok(SchedulerRunStop::Quiescent),
+        "{:?}",
+        last_runtime_error_detail()
+    );
+    expect(&original, b"stage", 1);
+
+    let mut restored = make();
+    restored
+        .restore_checkpoint(&original.checkpoint().unwrap())
+        .unwrap();
+
+    for runtime in [&mut original, &mut restored] {
+        assert_eq!(
+            runtime.drive(5_000_000, 100_000),
+            Ok(SchedulerRunStop::Complete),
+            "{:?}",
+            last_runtime_error_detail()
+        );
+        expect(runtime, b"done", 1);
+        expect(runtime, b"affineZeroOk", 1);
+        expect(runtime, b"affineIdentityOk", 1);
+        expect(runtime, b"rotationPreservesTranslationOk", 1);
+        expect(runtime, b"perspectiveBoundsOk", 1);
+        expect(runtime, b"figureTextureContractOk", 1);
+        expect(runtime, b"releaseDrainPixel", 0xffff_0000);
+        expect(runtime, b"flushThenReleasePixel", 0xff80_8080);
+        expect(runtime, b"rejectedReleasePreservesPendingOk", 1);
+        expect(runtime, b"emptyReleaseBackgroundPixel", 0xff00_00ff);
+        expect(runtime, b"zeroScaleSpriteRecoveryPixel", 0xff12_3456);
+        expect(runtime, b"overflowMtraRejectedOk", 1);
+        expect(runtime, b"checkpointReleasePixel", 0xffab_cdef);
+        expect(runtime, b"lookAtContractOk", 1);
+    }
+    assert_eq!(
+        original.checkpoint().unwrap(),
+        restored.checkpoint().unwrap()
+    );
+}

@@ -371,6 +371,52 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
     assert!((i16::from(left_r) - 230).abs() <= 8, "left_r={left_r}");
     assert!((i16::from(right_r) - 64).abs() <= 8, "right_r={right_r}");
 
+    // Verify Toon threshold evaluates total intensity (ambient + directional * ndotl), not just raw ndotl,
+    // and applies high/low directly as final color multipliers.
+    state.global_ambient = [0.4, 0.4, 0.4, 1.0];
+    state.lights[0].diffuse = [0.5, 0.5, 0.5, 1.0];
+    state.shading = ShadingMode::Toon {
+        threshold: 0.6,
+        high: 0.8,
+        low: 0.2,
+    };
+    let mut toon_amb_surface = Surface::new(w, h, 0xff00_0000).unwrap();
+    renderer.begin_target(
+        RenderTarget3d::Screen {
+            width: w,
+            height: h,
+        },
+        full_rect(w, h),
+        false,
+        None,
+    );
+    renderer.draw(
+        &state,
+        &DrawBatch3d {
+            primitive: PrimitiveKind::Triangles,
+            positions: &positions,
+            position_w: None,
+            normals: Some(&normals),
+            colors: None,
+            default_color: [255, 255, 255, 255],
+            tex_coords: [None, None],
+            indices: Some(&indices),
+        },
+    );
+    renderer.end_target(Some(&mut toon_amb_surface));
+    let toon_left = rgb(pixel(&toon_amb_surface, 0, 16)).0;
+    let toon_right = rgb(pixel(&toon_amb_surface, 31, 16)).0;
+    // Left: 0.4 + 0.5 * 1.0 = 0.9 >= 0.6 -> high (0.8 * 255 = 204).
+    assert!(
+        (i16::from(toon_left) - 204).abs() <= 8,
+        "toon_left={toon_left}"
+    );
+    // Right: 0.4 + 0.5 * 0.0 = 0.4 < 0.6 -> low (0.2 * 255 = 51).
+    assert!(
+        (i16::from(toon_right) - 51).abs() <= 8,
+        "toon_right={toon_right}"
+    );
+
     // Mascot v3 SphereMap texgen: center of a 2x2 texture is green; head-on normal maps near (0.5, 0.5).
     let env_key = ImageKey { id: 99, version: 1 };
     let env_pixels: [u8; 16] = [
@@ -431,6 +477,76 @@ fn directional_lighting_mascot_toon_and_sphere_map_texgen_behave_as_specified() 
     assert!((i16::from(er) - 128).abs() <= 4, "er={er}");
     assert!((i16::from(eg) - 128).abs() <= 4, "eg={eg}");
     assert!((i16::from(eb) - 64).abs() <= 4, "eb={eb}");
+
+    // Mascot +Z eye-space check: -Z head-on normal maps to (0.5, 0.5) without singularity,
+    // and tilted normal [0.8, -0.6, 0.0] maps to (0.9, 0.8) -> bottom-right yellow quadrant.
+    env_unit.wrap_s = kilox_host::WrapMode::Clamp;
+    env_unit.wrap_t = kilox_host::WrapMode::Clamp;
+    let mascot_sphere_state = PipelineState3d {
+        viewport: Viewport3d::full(w, h),
+        projection: mat4_ortho(-1.0, 1.0, -1.0, 1.0, -5.0, -0.5),
+        model_view: mat4_translate(0.0, 0.0, 2.0),
+        depth_test: false,
+        lighting_enabled: false,
+        textures: [Some(env_unit), None],
+        ..PipelineState3d::default()
+    };
+    let head_on_neg_z = [[0.0, 0.0, -1.0]; 4];
+    let mut mascot_env_surface = Surface::new(w, h, 0xff00_0000).unwrap();
+    renderer.begin_target(
+        RenderTarget3d::Screen {
+            width: w,
+            height: h,
+        },
+        full_rect(w, h),
+        false,
+        None,
+    );
+    renderer.draw(
+        &mascot_sphere_state,
+        &DrawBatch3d {
+            primitive: PrimitiveKind::Triangles,
+            positions: &positions,
+            position_w: None,
+            normals: Some(&head_on_neg_z),
+            colors: None,
+            default_color: [255, 255, 255, 255],
+            tex_coords: [None, None],
+            indices: Some(&indices),
+        },
+    );
+    renderer.end_target(Some(&mut mascot_env_surface));
+    let (mr, mg, mb) = rgb(pixel(&mascot_env_surface, 16, 16));
+    assert!((i16::from(mr) - 128).abs() <= 4, "mr={mr}");
+    assert!((i16::from(mg) - 128).abs() <= 4, "mg={mg}");
+    assert!((i16::from(mb) - 64).abs() <= 4, "mb={mb}");
+
+    let tilted_normals = [[0.8, -0.6, 0.0]; 4];
+    renderer.begin_target(
+        RenderTarget3d::Screen {
+            width: w,
+            height: h,
+        },
+        full_rect(w, h),
+        false,
+        None,
+    );
+    renderer.draw(
+        &mascot_sphere_state,
+        &DrawBatch3d {
+            primitive: PrimitiveKind::Triangles,
+            positions: &positions,
+            position_w: None,
+            normals: Some(&tilted_normals),
+            colors: None,
+            default_color: [255, 255, 255, 255],
+            tex_coords: [None, None],
+            indices: Some(&indices),
+        },
+    );
+    renderer.end_target(Some(&mut mascot_env_surface));
+    let (tr, tg, tb) = rgb(pixel(&mascot_env_surface, 16, 16));
+    assert_eq!((tr, tg, tb), (255, 255, 0));
 }
 
 #[test]
@@ -673,4 +789,116 @@ fn exp2_fog_blends_with_squared_density_distance() {
     assert!((i16::from(r) - 94).abs() <= 3, "r={r}");
     assert!((i16::from(g) - 94).abs() <= 3, "g={g}");
     assert_eq!(b, 255);
+}
+
+#[test]
+fn texture_lookup_requires_exact_image_key_version_and_supports_keyed_reupload() {
+    let (w, h) = (16, 16);
+    let mut renderer = SoftwareRenderer3d::new();
+    let key_opaque = ImageKey { id: 42, version: 0 };
+    let key_keyed = ImageKey { id: 42, version: 1 };
+    let key_missing = ImageKey {
+        id: 42,
+        version: 99,
+    };
+
+    // Red opaque 2x2 texture under version 0.
+    let red_opaque: [u8; 16] = [
+        255, 0, 0, 255, 255, 0, 0, 255, //
+        255, 0, 0, 255, 255, 0, 0, 255, //
+    ];
+    renderer.sync_texture(TextureUpload {
+        key: key_opaque,
+        width: 2,
+        height: 2,
+        format: TextureFormat3d::Rgba32,
+        pixels: &red_opaque,
+        generate_mipmaps: false,
+    });
+
+    let positions = [
+        [-1.0, -1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+    ];
+    let uvs = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    let indices = [0u16, 1, 2, 0, 2, 3];
+
+    let render = |r: &mut SoftwareRenderer3d, key: ImageKey| -> Surface {
+        let mut unit = TextureUnitState::new(key);
+        unit.env_mode = TexEnvMode::Replace;
+        let state = PipelineState3d {
+            viewport: Viewport3d::full(w, h),
+            projection: mat4_ortho(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0),
+            depth_test: false,
+            alpha_test: Some((CompareFunc::Greater, 0.0)),
+            textures: [Some(unit), None],
+            ..PipelineState3d::default()
+        };
+        let mut s = Surface::new(w, h, 0xff00_00ff).unwrap();
+        r.begin_target(
+            RenderTarget3d::Screen {
+                width: w,
+                height: h,
+            },
+            full_rect(w, h),
+            false,
+            None,
+        );
+        r.clear(
+            Clear3d {
+                color: Some(0xff00_00ff),
+                depth: None,
+                background_image: None,
+            },
+            state.viewport,
+            None,
+        );
+        r.draw(
+            &state,
+            &DrawBatch3d {
+                primitive: PrimitiveKind::Triangles,
+                positions: &positions,
+                position_w: None,
+                normals: None,
+                colors: None,
+                default_color: [0, 255, 0, 255],
+                tex_coords: [Some(kilox_host::TextureCoords3d::Uv(&uvs)), None],
+                indices: Some(&indices),
+            },
+        );
+        r.end_target(Some(&mut s));
+        s
+    };
+
+    // Exact match renders red; mismatched version does not sample stale red texture.
+    assert_eq!(pixel(&render(&mut renderer, key_opaque), 8, 8), 0xffff_0000);
+    assert_eq!(
+        pixel(&render(&mut renderer, key_missing), 8, 8),
+        0xff00_ff00
+    );
+
+    // Reupload same id with transparent keyed version 1 -> alpha_test discards, leaving blue bg.
+    let keyed_transparent = [0u8; 16];
+    renderer.sync_texture(TextureUpload {
+        key: key_keyed,
+        width: 2,
+        height: 2,
+        format: TextureFormat3d::Rgba32,
+        pixels: &keyed_transparent,
+        generate_mipmaps: false,
+    });
+    assert_eq!(pixel(&render(&mut renderer, key_keyed), 8, 8), 0xff00_00ff);
+
+    // Reupload same id back to opaque version 0 -> renders red again.
+    renderer.sync_texture(TextureUpload {
+        key: key_opaque,
+        width: 2,
+        height: 2,
+        format: TextureFormat3d::Rgba32,
+        pixels: &red_opaque,
+        generate_mipmaps: false,
+    });
+    assert_eq!(pixel(&render(&mut renderer, key_opaque), 8, 8), 0xffff_0000);
 }

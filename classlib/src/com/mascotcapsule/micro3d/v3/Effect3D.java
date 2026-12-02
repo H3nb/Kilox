@@ -45,7 +45,7 @@ public class Effect3D {
     public final Texture getSphereTexture() { return sphere; }
     public final void setSphereMap(Texture value) { setSphereTexture(value); }
     public final void setSphereTexture(Texture value) {
-        if (value != null && value.forModel) throw new IllegalArgumentException();
+        if (value != null && (value.forModel || value.bitmap == null)) throw new IllegalArgumentException();
         sphere = value;
     }
 

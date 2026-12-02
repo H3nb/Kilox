@@ -8,7 +8,7 @@ mod primitive;
 
 pub use action::{evaluate_action_bones, Mtra};
 pub use bitmap::Bitmap;
-pub use model::{Mbac, BONE_WORDS, MODEL_HEADER_WORDS};
+pub use model::{Mbac, BONE_WORDS, MODEL_FLAG_POLY_MATERIALS, MODEL_HEADER_WORDS};
 pub use primitive::{
     prepare, prepare_model, ModelPosture, PreparedPrimitives, PrimitiveArrays, PrimitiveTexture,
 };

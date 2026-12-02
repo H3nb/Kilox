@@ -121,7 +121,9 @@ pub(crate) fn rasterize_triangle(
     let bound_textures: [Option<(&kilox_host::TextureUnitState, &CachedTexture)>; MAX_TEX_UNITS] =
         std::array::from_fn(|unit| {
             let unit_state = state.textures[unit].as_ref()?;
-            let tex = textures.get(&unit_state.texture.id)?;
+            let tex = textures
+                .get(&unit_state.texture.id)
+                .filter(|tex| tex.key == unit_state.texture)?;
             Some((unit_state, tex))
         });
 
@@ -135,7 +137,12 @@ pub(crate) fn rasterize_triangle(
         let base = &tex.levels[0];
         let [[s0, t0], [s1, t1], [s2, t2]] = [v0, v1, v2].map(|v| {
             let [s, t, q] = v.tex_coords[unit];
-            [s / q * base.width as f32, t / q * base.height as f32]
+            let (u, v_coord) = if q.abs() > 1e-12 {
+                (s / q, t / q)
+            } else {
+                (s, t)
+            };
+            [u * base.width as f32, v_coord * base.height as f32]
         });
         let x10 = v1.x - v0.x;
         let y10 = v1.y - v0.y;
@@ -308,7 +315,10 @@ pub(crate) fn rasterize_line(
         ];
         for unit in 0..MAX_TEX_UNITS {
             if let Some(ref unit_state) = state.textures[unit] {
-                if let Some(tex) = textures.get(&unit_state.texture.id) {
+                if let Some(tex) = textures
+                    .get(&unit_state.texture.id)
+                    .filter(|tex| tex.key == unit_state.texture)
+                {
                     let u = wa * a.tex_coords[unit][0] + wb * b.tex_coords[unit][0];
                     let v = wa * a.tex_coords[unit][1] + wb * b.tex_coords[unit][1];
                     let aq = a.tex_coords[unit][2];
@@ -318,7 +328,12 @@ pub(crate) fn rasterize_line(
                     } else {
                         wa * aq + wb * bq
                     };
-                    let texel = tex.sample(u / q, v / q, unit_state, 0.0);
+                    let (su, sv) = if q.abs() > 1e-12 {
+                        (u / q, v / q)
+                    } else {
+                        (u, v)
+                    };
+                    let texel = tex.sample(su, sv, unit_state, 0.0);
                     frag = apply_tex_env(
                         frag,
                         texel,
@@ -361,9 +376,17 @@ pub(crate) fn rasterize_point(
     let mut frag = v.color;
     for unit in 0..MAX_TEX_UNITS {
         if let Some(ref unit_state) = state.textures[unit] {
-            if let Some(tex) = textures.get(&unit_state.texture.id) {
+            if let Some(tex) = textures
+                .get(&unit_state.texture.id)
+                .filter(|tex| tex.key == unit_state.texture)
+            {
                 let [s, t, q] = v.tex_coords[unit];
-                let texel = tex.sample(s / q, t / q, unit_state, 0.0);
+                let (su, sv) = if q.abs() > 1e-12 {
+                    (s / q, t / q)
+                } else {
+                    (s, t)
+                };
+                let texel = tex.sample(su, sv, unit_state, 0.0);
                 frag = apply_tex_env(
                     frag,
                     texel,

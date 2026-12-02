@@ -15,6 +15,7 @@ public class FigureLayout {
     }
     FigureLayout(FigureLayout source) {
         transform = source.transform;
+        transforms = source.transforms;
         scaleX = source.scaleX;
         scaleY = source.scaleY;
         parallelWidth = source.parallelWidth;
@@ -31,8 +32,13 @@ public class FigureLayout {
     public final void setAffineTrans(AffineTrans transform) { this.transform = transform; }
     public final void setAffineTransArray(AffineTrans[] values) { setAffineTrans(values); }
     public final void setAffineTrans(AffineTrans[] values) {
-        for (int i = 0; i < values.length; i++) if (values[i] == null) throw new NullPointerException();
-        transforms = values;
+        if (values == null) throw new NullPointerException();
+        AffineTrans[] copy = new AffineTrans[values.length];
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] == null) throw new NullPointerException();
+            copy[i] = values[i];
+        }
+        transforms = copy;
     }
     public final void selectAffineTrans(int index) { transform = affineAt(index); }
     final AffineTrans affineAt(int index) {
@@ -75,7 +81,9 @@ public class FigureLayout {
         perspectiveHeight = height;
     }
     private static void checkDepth(int near, int far) {
-        if (near < 1 || near >= far || far > 32768) throw new IllegalArgumentException();
+        if (near < 1 || near >= 32767 || far < 2 || far >= 32768 || near >= far) {
+            throw new IllegalArgumentException();
+        }
     }
 
     final void write(int[] state, int x, int y) {
